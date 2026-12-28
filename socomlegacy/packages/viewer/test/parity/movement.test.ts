@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { GameFrameAccumulator, materialTable, modelGate, segmentHit, type WorldPoly } from '@s2u/scene';
 import { stanceGateMeets, TICK } from '../../src/mover';
 import { Button, type Command } from '../../src/net/protocol';
-import { flat, floor, poly, scene, still } from './world';
+import { flat, overhead, poly, scene, still } from './world';
 /** Research 230 §3: source movement predicates, reading, pending review.
  * Synthetic planes and a documented pose height isolate branches; no original-runtime/map-prevalence claim.
  * Setup/observations run outside it.fails, so infrastructure or fixture errors fail the suite normally.
@@ -17,13 +17,13 @@ describe('research 230: movement gaps', () => {
     let groundOnlyDown: number, headroom: boolean, stanceAfterCeiling: string, jumpStance: string;
     beforeAll(() => {
         for (const speed of [0, 40]) {
-            const s = flat([floor(25)]);
+            const s = flat([overhead(25)]);
             s.walker.state.vx = speed;
             // FUN_0057f150 D:L441263-441285: head+1 to head+21. 17.394 is a synthetic pose input (research 230 §3).
             expect(segmentHit(s.grid, [0, 18.394, 0], [0, 38.394, 0])?.point[1]).toBe(25);
             roofResults.set(speed, s.walker.jump());
         }
-        const clear = flat([floor(50)]);
+        const clear = flat([overhead(50)]);
         expect(segmentHit(clear.grid, [0, 18.394, 0], [0, 38.394, 0])).toBeNull();
         expect(clear.walker.jump()).toBe(true);
         const s = flat([poly('wall', [4, -10, -100, 4, -10, 100, 4, 100, 100, 4, 100, -100], 2)]);
@@ -43,7 +43,8 @@ describe('research 230: movement gaps', () => {
         carry = { beforeX, x: s.walker.state.x, vx: s.walker.state.vx };
         function slope(stance: 'stand' | 'prone', deg: number, ditype = 3) {
             const h = 100 * Math.tan(deg * Math.PI / 180);
-            const q = scene([poly('slope', [-100, -h, -100, 100, h, -100, 100, h, 100, -100, -h, 100], ditype)]);
+            // Wound with its own normal up, as the disc's ground is: the down probe is one-sided on a node (research 281 s8).
+            const q = scene([poly('slope', [-100, -h, -100, -100, -h, 100, 100, h, 100, 100, h, -100], ditype)]);
             expect(q.walker.place(0, 1, 0)).toBe(true);
             q.walker.stance = stance;
             const start = q.walker.state.x;
@@ -61,7 +62,7 @@ describe('research 230: movement gaps', () => {
         ];
         groundOnlyDown = slope('prone', 55, 1).reduce((a, b) => a + b, 0);
         expect(slope('stand', 49).reduce((a, b) => a + b, 0)).toBeCloseTo(0, 8);
-        const ceiling = flat([floor(15)]);
+        const ceiling = flat([overhead(15)]);
         ceiling.walker.stance = 'crouch';
         expect(ceiling.walker.headroom()).toBe(false);
         ceiling.owners[1]!.flags = 0x1000;
@@ -110,7 +111,7 @@ describe('research 230: movement gaps', () => {
 describe('research 230 §3.4: the headroom owner gate (D16)', () => {
     const ACTIVE_DI = 0x1001, DI_ONLY = 0x1000, ACTIVE_ONLY = 0x0001;
     function ceilingAt(flags: number, cameratype = 0) {
-        const s = flat([{ ...floor(15), cameratype }]);
+        const s = flat([{ ...overhead(15), cameratype }]);
         s.owners[1]!.flags = flags;
         s.grid.revision++;
         s.walker.stance = 'crouch';
@@ -124,7 +125,7 @@ describe('research 230 §3.4: the headroom owner gate (D16)', () => {
         expect(s.walker.stance).toBe('crouch');
     });
     it('an active owner with DI blocks prone -> crouch headroom (mode 1, the feet + 12)', () => {
-        const s = flat([floor(10)]);
+        const s = flat([overhead(10)]);
         s.walker.stance = 'prone';
         expect(s.walker.headroom('crouch')).toBe(false);
         s.owners[1]!.flags = DI_ONLY;
@@ -165,7 +166,7 @@ describe('research 230 §3.4: the headroom owner gate (D16)', () => {
  */
 describe('research 230 §3.4: the camera-class cast of the headroom and jump rays (PAR-50)', () => {
     const LEAFY = materialTable().findIndex((m) => m.name === 'LEAFY_TREE');
-    const at = (y: number, over: Partial<WorldPoly> = {}): WorldPoly => ({ ...floor(y), ...over });
+    const at = (y: number, over: Partial<WorldPoly> = {}): WorldPoly => ({ ...overhead(y), ...over });
     /** Crouched, the stand's ray is the feet + 7.504 to + 19; standing, the jump's the feet + 18.394 to + 38.394. */
     const headroom = (extra: WorldPoly[]) => {
         const c = flat(extra);

@@ -1,9 +1,10 @@
 import { ActionLifecycle, contextPrompt, isHoldContext, type ActionContext, type CancelCause, type ContextInputs } from './actionContext';
 import { DEFUSE_PROMPT_ICON_READING } from './bombPage';
 import type { ActionPrompt } from './hud';
-import { fastestWait } from './net/fireGate';
+import { FIRE_GATE_NONE, fastestWait, gapOpen, scheduleAfter, scheduleOpen } from './net/fireGate';
 import type { ServerEvent } from './net/protocol';
-import { GAME_FRAME_DT, GameFrameAccumulator } from '@s2u/scene';
+import { onLadder } from './traversal';
+import { GAME_FRAME_DT, GameFrameAccumulator, type WeaponRecord } from '@s2u/scene';
 
 /**
  * Sprint 27 wave 4 (socomlegacy/docs/research/214-demolition-as-built.md s7): the wiring `main.ts` gives the action button,
@@ -82,11 +83,13 @@ export interface SourcePages {
    * (`releasing`; absent, none).
    */
   turrets: { mounted(): number | null; prompt(): ActionPrompt | null; releasing?(): boolean };
-  traversal: { hudClimb(): { visible: boolean } | null; traversal(): { state(): { kind: string } } | null };
+  traversal: { hudClimb(): { visible: boolean } | null; traversal(): { state(): { kind: string }; climbAsked?(): boolean } | null };
   /** PF-34: the weapon drop the prompt offers (`WorldDrops.prompt`, its hold applied), or null; absent, none. */
   drops?: { prompt(): number | null; second?(): number | null };   // LkPaioX5 (c): `second`, the second candidate
   /** HX-4a: the hostage order the page offers (`HostagePage.offer`), or null; absent (the `hostages` part off), none. */
   hostages?: { offer(): unknown };
+  /** R0004-GATES: a rocket launcher in the hand (`ActionSources.launcherUp`); absent, none. */
+  launcherUp?(): boolean;
 }
 
 /**
@@ -103,7 +106,12 @@ export function pageSources(p: SourcePages): ActionSources {
     // keeps the press and sends nothing, and no door, switch or drop in reach takes it. A port-only window, no game value.
     mounted: () => p.turrets.mounted() !== null || (p.turrets.releasing?.() ?? false),
     locked: () => p.walk.isLocked(),
-    door: () => p.doors.target() !== null,
+    // R4-LADDER (research 389 s4; reading, pending review): r0004's CanPerformAction refuses a type-0 action object -- a
+    // DOOR -- while r4 0x554630(actor, 1, 1, 1) answers (`FUN_00599b40` D4:L493575-493576): on a ladder (`onLadder`), as
+    // the room refuses the door's ask (match `room.ts`, 'ladder').
+    // R4-LADDER head 2: and, online, while a ladder request waits (`FUN_00599b40` D4:L493577: `+0x1334` at 1 or more;
+    // `Traversal.climbAsked`), as the room refuses the door's ask ('climb asked').
+    door: () => p.doors.target() !== null && !onLadder(p.traversal.traversal()?.state().kind) && !(p.traversal.traversal()?.climbAsked?.() ?? false),
     switch: () => p.actions.armed ? p.actions.armed() : p.actions.target() !== null,
     bombPrompt: () => p.bomb?.prompt() ?? null,
     c4: () => p.grenade.c4Target() !== null,
@@ -113,6 +121,7 @@ export function pageSources(p: SourcePages): ActionSources {
     pickup2: () => (p.drops?.second?.() ?? null) !== null,   // LkPaioX5 (c): the second candidate (`FUN_00544c20`)
     escortee: () => (p.hostages?.offer() ?? null) !== null,
     gateShut: () => p.walk.actionGateShut?.() ?? false,
+    launcherUp: () => p.launcherUp?.() ?? false,                // CHARGE_OFFER_LAUNCHER_READING
   };
 }
 
@@ -145,7 +154,22 @@ export interface ActionSources {
   escortee?(): boolean;
   /** LATER 220: the action prompts' common gate shut (`WalkMode.actionGateShut`); absent, open. */
   gateShut?(): boolean;
+  /**
+   * R0004-GATES: a rocket launcher in the hand -- the original's hand word `+0xf79` at 4 (`CHARGE_OFFER_LAUNCHER_READING`;
+   * the page's `RocketLauncher.up()`, lent through `./matchActions`, C62); absent, none.
+   */
+  launcherUp?(): boolean;
 }
+
+/**
+ * R0004-GATES (the owner's second batch, R2488; the r0004 ledger's section 6 item 18; lead L60; research 389 s10; reading,
+ * pending review): r0004's PerformProximityActions `FUN_00599050` offers the charge placement (action 0x12, the port's
+ * `c4` context) only when the hand word `+0xf79` is not 4, a rocket launcher in the hand (D4:L493267), after r0001's terms
+ * (CanFire, C4 in the kit, the target's range and the pick, D4:L493257-493266 and D4:L493268-493285). r0001's
+ * `FUN_005937c0` asks no such thing (its gate D:L452393; the offer D:L452383-452409), so it offered C4 over a raised
+ * launcher. The offer is each console's own (research 389 s1): the room is not asked. [reading]
+ */
+export const CHARGE_OFFER_LAUNCHER_READING = 'refused with the launcher in the hand' as const;
 
 /**
  * The picker's inputs from the pages, each asked only when the picker reaches it (getters: the head's answer spares the
@@ -170,7 +194,8 @@ export function actionInputs(s: ActionSources): ContextInputs {
   const tests: Record<Context, () => boolean> = {
     victory: () => open() && (s.victory?.() ?? false),
     bombPlant: () => open() && bombIs('bomb'), bombDefuse: () => open() && bombIs(DEFUSE_PROMPT_ICON_READING), traversal: () => s.traversal(),
-    door: () => open() && s.door(), switch: () => open() && s.switch(), c4: () => open() && s.c4(), turret: () => open() && s.turret(),
+    // CHARGE_OFFER_LAUNCHER_READING: no charge placement with a launcher in the hand (D4:L493267).
+    door: () => open() && s.door(), switch: () => open() && s.switch(), c4: () => open() && !(s.launcherUp?.() ?? false) && s.c4(), turret: () => open() && s.turret(),
     bombDrop: () => open() && !s.turret() && bombIs('bomb_drop'),
     pickup: () => open() && (s.pickup?.() ?? false), pickup2: () => open() && (s.pickup2?.() ?? false), escortee: () => open() && (s.escortee?.() ?? false),
   };
@@ -349,6 +374,16 @@ export class TurretTrigger {
   /** The game frames counted since the latch (`GameFrameAccumulator`, PF.R8), a fresh count at each latch. */
   private sinceLatch = new GameFrameAccumulator();
   private latchFrames = 0;
+  /**
+   * `ROOM_GATE_MIRROR_ADAPTATION` (`./fireCore`; a browser adaptation: the original has no room gate) for the mounted gun:
+   * the room's 'rate' gate as this page's turret rounds have moved it (`room.ts` `turretRound`'s `lastFire`, `fireSchedule`)
+   * -- the last round's command and the chain's schedule (`./net/fireGate`) -- cleared off the mount, as the room clears its
+   * own at a mount.
+   */
+  private gateLast: number = FIRE_GATE_NONE;
+  private gateSchedule: number = FIRE_GATE_NONE;
+  /** The gate alone held back, on the last frame, a round a step had opened: it keeps that step's frame clock. */
+  private gated = false;
 
   /**
    * One frame of `dt` seconds -- the frame's real seconds (PAR-24, `./frameTime` `FrameTime.real`; research 252 s3), so a
@@ -356,8 +391,11 @@ export class TurretTrigger {
    * LATER 180: `lowered`, the gun a bullet class (PKM TURRET, LMG TURRET: class 205) and the body's raise below 1 -- the
    * pull's round waits the latch's game frame (the latch asked before the rate, D:L476423 before D:L476446). LATER 191:
    * `refused`, the kit gate's refusal (the own mount clip's `NoFire`, `./turretPage` `mountFireRefused`), after the latch.
+   * `gate` (`ROOM_GATE_MIRROR_ADAPTATION`): the turret's record and the command a round sent now would name; null, no room to
+   * name it to. Asked last, the timer unspent: a round the room would refuse 'rate' goes on the first later page frame whose
+   * command passes, if the trigger is still held -- never sooner than without it.
    */
-  frame(dt: number, held: boolean, interval: number | null, lowered = false, refused = false): boolean {
+  frame(dt: number, held: boolean, interval: number | null, lowered = false, refused = false, gate: { readonly record: WeaponRecord; readonly seq: number } | null = null): boolean {
     // LATER 588 (b): each whole game frame that ended runs the timer down (D:L476643-476647); the leftover carried.
     this.gameTime += Number.isFinite(dt) && dt > 0 ? dt : 0;
     const steps = Math.floor((this.gameTime + 1e-9) / GAME_FRAME_DT);
@@ -366,7 +404,10 @@ export class TurretTrigger {
     for (let k = 0; k < steps && this.wait > 0; k++) this.wait = Math.max(0, this.wait - GAME_FRAME_DT);
     // A round on a frame no step opened the gate on (a press, a lifted refusal) starts the timer's frame clock, as the
     // kit's press does (`./fire` `pull`, LATER 326's F1); one a step opened keeps it (its frame began at that step).
-    const opened = waiting && steps > 0 && this.wait <= 1e-9;
+    // So does one the room's gate alone has held back since (`gated`).
+    const opened = (waiting && steps > 0 && this.wait <= 1e-9) || this.gated;
+    this.gated = false;
+    if (interval === null) this.gateLast = this.gateSchedule = FIRE_GATE_NONE;   // off the mount
     if (this.pending) this.latchFrames += this.sinceLatch.advance(dt);
     if (!held || interval === null || interval <= 0) return false;
     if (lowered && !this.pending) {                     // the latch: its frame refused (D:L476423-476429)
@@ -380,6 +421,15 @@ export class TurretTrigger {
     if (refused) return false;
     if (this.wait > 1e-9) return false;
     if (lowered && this.latchFrames < 1) return false;  // its round no sooner than the next game frame
+    if (gate) {                                         // ROOM_GATE_MIRROR_ADAPTATION
+      if (gate.seq < this.gateLast) this.gateLast = this.gateSchedule = FIRE_GATE_NONE;   // a new connection's count
+      if (!(gapOpen(this.gateLast, gate.record, gate.seq) && scheduleOpen(this.gateSchedule, gate.record, gate.seq))) {
+        this.gated = opened;
+        return false;
+      }
+      this.gateLast = gate.seq;
+      this.gateSchedule = scheduleAfter(this.gateSchedule, gate.record, gate.seq);
+    }
     this.wait = interval;
     if (!opened) this.gameTime = 0;
     this.pending = false;                               // a round goes: the bit cleared (D:L476625-476627)

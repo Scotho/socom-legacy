@@ -8,7 +8,7 @@
 > dated; summarised in §9, the brief filed beside this document's plan). The numbers quoted from the CPS plan are its
 > measured cells; nothing was run for this document. The plan is written from it (`../plans/TEMPLATE.md`).
 
-**The owner's words (Craig, 2026-11-07, in the seat, verbatim).** "A full review of our VIDEO SETTINGS in the launcher
+**The owner's words (Scotho, 2026-11-07, in the seat, verbatim).** "A full review of our VIDEO SETTINGS in the launcher
 and in the game, and a full concerted effort to centralize these into a coherent and well thought out video page
 offering everything a modern game would expect (and that would not cause massive gameplay / competitive issues).
 Resolution/Render Scale, detail levels, shadows, automatic options, render selections, updates when saved instead of
@@ -141,7 +141,7 @@ never offered what crashes it.
 - **Rows**: PLAT-38 (open); LATER 286 (profiling incl. the Xbox's 1 GB), 295 (aliasing at small sizes), 357, 611,
   694 (the render-size cell that confirms Balanced), 699 (the shadow pass), 700 (GPU-box cells), 708 (the WebGPU
   flip), 709 (the black-world rig); H135, H193/H194, H381/H397, H398 (answered), H406; the settings-organisation spec
-  (layout A, Craig's review open).
+  (layout A, Scotho's review open).
 
 ## 4. The design
 
@@ -212,6 +212,8 @@ the native VIDEO patch's rows equal the schema's rows for `native` (through `vid
    - **Low memory**: `deviceMemory` under 4 on a non-Xbox.
    - **Standard**: everything else. **High**: a renderer string naming a discrete part on a desktop with `deviceMemory`
      8 (a table of vendor tokens, no benchmark download: detect-gpu's benchmark data stopped updating 2025-12).
+     **Widened 2026-12-23** (the owner's word, MAC-SHARP): or a renderer string naming a Mac's own Apple chip ("Apple M2":
+     Chrome, Edge, Firefox), whatever memory the browser tells. Safari names every Mac "Apple GPU" and stays Standard.
 2. **The class's start**: Xbox → WebGL2, antialias Off, ceiling 720p, render scale 75%, shadows Off (the 1.9 ms
    lever, CPS `:350-357`), HD packs and lobby prepare refused, the movie worker rested (the existing Xbox preset's
    set), frame cap 60 -- **frame cap 30 and the PS2 picture since WM-5a** (below). Software → Performance (shadows Off), ceiling 720p. Touch → Balanced (ratio at most 1, as a

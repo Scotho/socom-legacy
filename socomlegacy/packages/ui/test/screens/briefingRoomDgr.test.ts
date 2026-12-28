@@ -1,3 +1,4 @@
+import { gameDetailsPopupView } from '../../src/screens/gameDetailsPopup';
 import { describe, expect, it } from 'vitest';
 import { BriefingRoomCommands, currentGameDetails, gameDetails, type GameListEntry } from '../../src/screens/briefingRoomCommands';
 import type { MissionRecord } from '../../src/screens/createGameCommands';
@@ -40,6 +41,23 @@ describe("DGR A2 (OT.R137): the briefing room's GAME DETAILS name a respawn Dese
     expect(gameDetails(game(6, true), MISSIONS).mission!.typeWord).toBe('EXTRACTION');
     expect(gameDetails(game(71, true), MISSIONS, respawnAlso).mission!.typeWord).toBe('EXTRACTION');
     expect(gameDetails(game(2, true), MISSIONS, respawnAlso).mission!.typeWord).toBe('SUPPRESSION');
+  });
+
+  it('OT.R282: on a map of any mission type a respawn game names SUPPRESSION and no other mission, listed, own and in its popup; classic, its own', () => {
+    const WORDS = { 1: 'BREACH', 2: 'DEMOLITION', 3: 'ESCORT', 4: 'EXTRACTION', 5: 'SUPPRESSION' } as const;
+    const every = (_n: number, type: number): boolean => type >= 1 && type <= 4;   // the page's `ownerRespawnMap`
+    const table = [[61, 1], [72, 2], [52, 3], [71, 4], [2, 5]].map(([number, type]) => ({ number: number!, name: `MAP ${number}`, type: type!, multiplayer: true }));
+    for (const { number, type } of table) for (const respawn of [true, false]) {
+      const want = respawn ? 'SUPPRESSION' : WORDS[type as 1];
+      const v = new ValveStore();
+      v.set('mp_max_rounds', 1, VALVE_TYPE.PERM); v.set('mp_max_round_time', 1200, VALVE_TYPE.PERM); v.set('mp_allow_respawn', respawn ? 1 : 0, VALVE_TYPE.PERM);
+      const texts = [
+        gameDetails(game(number, respawn), table, every).mission!.text,
+        currentGameDetails(v, { playList: [number], mission: `mp${number}` }, table, every),
+        JSON.stringify(gameDetailsPopupView(game(number, respawn), table, every)),
+      ];
+      for (const t of texts) expect(Object.values(WORDS).filter((w) => t.includes(w)), `MP${number} respawn ${respawn}: ${t}`).toEqual([want]);
+    }
   });
 
   it("own game: mp_allow_respawn on with the hook, SUPPRESSION; off, or no hook, EXTRACTION", () => {

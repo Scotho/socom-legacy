@@ -15,8 +15,7 @@ import { TeamTactics, type TacticalIntent } from '../src/bots/teamTactics';
  * for a CPU's press of a door, shut or open -- that door's own leaf, where it stands now, bars the bot's way through the
  * door's swing box (`MatchBots.wantsDoor` / `leafBarsRoute`, `WalkingNavigation.legBar`). The review's findings:
  * (1) with two swing boxes overlapping a CPU pressed the first door in reach by index, whichever leaf was in its way
- *     (MP71's door_ft_2 and door_ft_5 overlap, a floor apart; every door's `elevation` is -1, so a CPU upstairs is in
- *     the lower one's reach);
+ *     (MP71's door_ft_2 and door_ft_5);
  * (2) any route from inside a box counted as crossing it, so after shutting door_ft_2's leaf off MP51's niche a CPU
  *     reopened the shut door at once (the reviewer's probe toward (960, 945): shut at t357, reopened at t466);
  * (3) the open-door press read the bot's own position, not its planned leg, so a CPU off its line inside an open
@@ -43,7 +42,7 @@ async function rig(stem: string) {
   const clips = simClipsFromBytes(read('RUN/MOTION_P.ZAR'), read('RUN/READERC.ZAR'));
   let now = 0;
   const room = new Room(map, clips, { rules: 'respawn', heldLaunch: true, now: () => now, random: () => 0.5 }, null, kits);
-  room.hello(1, { send: () => {}, close: () => {} }, { type: 'hello', version: PROTOCOL_VERSION, name: 'Craig', map: map.stem }, '', { host: true, side: 'terrorist' });
+  room.hello(1, { send: () => {}, close: () => {} }, { type: 'hello', version: PROTOCOL_VERSION, name: 'Scotho', map: map.stem }, '', { host: true, side: 'terrorist' });
   room.hello(2, { send: () => {}, close: () => {} }, { type: 'hello', version: PROTOCOL_VERSION, name: 'Seal', map: map.stem }, '', { side: 'seal' });
   const navigation = new WalkingNavigation(map, undefined, true);
   const tactics = new TeamTactics(navigation, () => 0.5, { seal: [], terrorist: [] });

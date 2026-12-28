@@ -9,26 +9,6 @@ report: its kill map plots each kill and death on it (LUI-19, the plan
   at, and the picture's bytes and sha256;
 - `manifest.json` -- every picture written, with its sha256, as `shared/map-stills/manifest.json` lists the stills.
 
-## The exception
-
-**These pictures are game data.** Each one is rendered from the disc -- the map's own geometry and textures, read
-through the repository's readers -- so it is held to the rules for disc data: RS.R8 for what git may hold, OT.R34
-for what a build may host ("a build hosts no game data" but the owner's named exceptions).
-
-They are kept in git, and may be served where a plan says, as **an exception the owner named under OT.R34, like the
-leaderboard's map stills** (`shared/map-stills`, LCM.R6):
-
-- LUI.R8 (2026-12-09, the owner in the frontend seat), verbatim: "an exception for the map overhead pictures, liike
-  the leaderboard."
-- 2026-12-09, the owner on his release board, his choice verbatim: **"Grant the exception and build it"** (the
-  question: the map overhead pictures in the launcher).
-
-The exception covers these overhead pictures and their JSON only. Like the stills they are **not** a build asset by
-default: a build ships them only where the launcher plan (LUI-19) or a later plan says. Like the stills' PNGs they are
-left out of the public export (H439's default for game imagery) -- `workflow/public-export.json` names the stills'
-pattern; these need the same line (`shared/map-overheads/*.png`), the controller's to add. Their JSON, this README and
-the manifest are our own text.
-
 ## How they are made
 
 On a box that holds the disc -- never the hub; a browser run, so it waits for the host lock where there is one --

@@ -10,38 +10,26 @@ import { TICK_HZ } from './protocol';
  * D:L476643-476647) -- so the gate is the port's (the room trusts no client's clock); what it holds a round to is the
  * console's rate (LATER 588 (a)).
  *
- * Two bounds, on the weapon's fastest enabled mode (the room does not know the page's mode; a slower mode only fires
- * slower -- BL-1, r0004 0x5c76f0 (`../accuracy` `fireInterval`): `FireWait` x 0.8 in burst and automatic, x 1.2 in single):
+ * Two bounds, on the weapon's fastest enabled mode (BL-1, r0004 0x5c76f0 (`../accuracy` `fireInterval`): `FireWait` x 0.8 in burst and automatic, x 1.2 in single):
  * - **the gap** (BL-1, LATER 326): a round's command at least the wait x `TICK_HZ`, less a tick, after the last round's;
  * - **the schedule** (LATER 588 (a), reading, pending review): the console's period, `Q` = 2 x `fireFrames` ticks -- its
  *   rounds `fireFrames` game frames apart (OBF-19, `../accuracy` `fireFrames`: the timer run down in float32), a game
  *   frame 2.002 ticks (`GAME_FRAME_DT` x `TICK_HZ`), so 2 x frames ticks is at most the console's period -- held over the
  *   chain, not per gap: a round at command `c` is taken only if `c` >= `S + Q - FIRE_SCHEDULE_SLACK_ADAPTATION`; then
  *   `S` moves on a period (`S + Q`) when `c` is at most `FIRE_SCHEDULE_WINDOW_ADAPTATION` past it, else to `c` (a new
- *   chain). A forger is held to a round per `Q` on average (the gap alone held it to the unquantised wait: an HK5
- *   automatic 12.5 a second against the console's 9.99).
+ *   chain). 
  */
 
 /**
- * LATER 588 (a) (an adaptation: the port's page jitter, not the original's): the ticks a round's command may come before
- * the schedule. Derived (LATER 588 (a)): the page named a press's round at the first command after it (`../netPage`
- * `fireEvent`, LATER 347) -- up to a tick after its moment -- and a step's at the tick at or before its own (LATER 338) --
- * up to a tick before -- so an honest chain's commands sat within a tick either side of its moments: two ticks.
+ * LATER 588 (a) (an adaptation: the port's page jitter, not the original's): a server tolerance on the schedule, in ticks.
  * LATER 1147 (research 443 §2; reading, pending review), re-derived and KEPT at 2: every trigger round of the page now
- * leaves at a kit step (`../fire` `update`; none at the press), named at the tick at or before its step, so one tick
- * would hold the page's honest rounds (`match/test/roomFireCadence.test.ts` passes at 1 at 30, 60 and 144 Hz and on
- * uneven frames), and the room's bots, named at the tick at or after their moments (`match/src/bots/roles.ts`
- * `BotFirePolicy`), pass at either (`match/test/botFireGate.test.ts`). Not tightened: at 1 a forged claim every command
- * stops meeting the one-tick-inside bloom (`room.ts` REFUSED_ROUND_BLOOM_TICKS, LATER 105) and lands a round each console
- * period instead of only its first (`match/test/roomRifleJitterBloom.test.ts` (b): 11 of 60 against 1) -- a change to the
- * room's answer to forged rounds, left for the controller's ruling.
+ * leaves at a kit step (`../fire` `update`; none at the press). (The rest of this note is not published.)
  */
 export const FIRE_SCHEDULE_SLACK_ADAPTATION = 2;
 
 /**
  * LATER 588 (a) (an adaptation, as above): the ticks a round may come after its period and still keep the chain's
- * schedule (`S + Q`, not `c`) -- at least a page frame under the page's 0.1 s clamp (PAR-24: 6 ticks) and a tick for the
- * naming, so a round late by a page frame does not move the schedule late for the rounds after it.
+ * schedule (`S + Q`, not `c`).
  */
 export const FIRE_SCHEDULE_WINDOW_ADAPTATION = 7;
 

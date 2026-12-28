@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { RdrNode } from '@s2u/archive';
 import {
-  arsenalOf, DEFAULT_RIFLE, HELD_RIFLE, HELD_SIDEARM, type CollisionOwner, type GridParams, type KitTable, type Loadout,
+  applyPicks, arsenalOf, DEFAULT_RIFLE, HELD_RIFLE, HELD_SIDEARM, type CollisionOwner, type GridParams, type KitTable, type Loadout,
   type MapArsenal, type SpawnSlot, type WeaponRecord, type WorldPoly,
 } from '@s2u/scene';
 import {
@@ -14,6 +14,8 @@ import { KEPT_RECONNECT_READING, LOADOUT_BURST, LOADOUT_EVERY, RESPAWN_FADE_S, R
 import { botLoadout } from '../src/bots/armory';
 import type { Team } from '../../viewer/src/net/protocol';
 import { originalSeating } from './helpers/originalSeating';
+import { UI_OF_ITEM } from '../../viewer/src/armoryState';
+import { bansKit, bansValves, NO_BANS, pickWithinLimit, type RoomBans } from '../../viewer/src/roomBans';
 
 /**
  * Protocol 7 (web sprint 4, M9; W4.R6): the weapon select's `loadout` request. The room replays the page's picks from
@@ -388,6 +390,213 @@ describe('CREATE GAME equipment limits (research 362 §2)', () => {
     expect(s.room.player(3)!.loadout).toEqual([84, 254, 194, 122, 151]);
     nextRound(s);
     expect(s.room.player(3)!.loadout).toEqual([84, 254, 194, 122, 151]);
+  });
+});
+
+describe('ROOM-BANS: a host\'s banned items and lethal-grenade limit (an intentional divergence, ruled in: the controller\'s R2933)', () => {
+  const M4A1 = 54, M4A1_SD = 62, MARK23 = 15, M67 = 121, HE = 126, SMOKE = 122;
+
+  it('a banned item leaves the type\'s own kit, its pick is refused, another is taken; every welcome is told', () => {
+    const s = setup({ heldLaunch: true, bans: { items: [M4A1], grenades: 9 } });
+    const t = s.join(1), seal = s.join(2);
+    for (const c of [t, seal]) expect(c.of('welcome')[0]!.bans).toEqual({ items: [M4A1], grenades: 9 });
+    s.loadout(2, [{ slot: 0, id: M4A1 }]);
+    expect(seal.of('loadout').at(-1)!.refused).toEqual({ reason: 'refused', at: 0 });
+    expect(seal.of('loadout').at(-1)!.kit).toEqual([M4A1_SD, MARK23, M67, 151, 194]);   // the type's M4A1 swapped
+    s.loadout(2, [{ slot: 0, id: M4A1_SD }]);
+    expect(seal.of('loadout').at(-1)!.refused).toBeNull();
+    expect(seal.of('loadout').at(-1)!.kit).toEqual([M4A1_SD, MARK23, M67, 151, 194]);
+    expect(s.room.launch(0)).toBe(true);
+    expect(s.room.player(2)!.loadout).toEqual([M4A1_SD, MARK23, M67, 151, 194]);
+    expect(s.room.player(1)!.loadout).toEqual(TERRORIST_KIT);
+  });
+
+  it('untouched, the type\'s kit spawns with its banned primary swapped for the next allowed rifle (the ARMORY\'s order)', () => {
+    const s = setup({ heldLaunch: true, bans: { items: [M4A1], grenades: 9 } });
+    s.join(1); s.join(2);
+    expect(s.room.launch(0)).toBe(true);
+    expect(s.room.player(2)!.loadout).toEqual([M4A1_SD, MARK23, M67, 151, 194]);
+  });
+
+  it('the grenade limit at 3: the type\'s second lethal slot takes the next item of the fill (the 2X AMMO); a pick past it refused where it goes over; anything else taken', () => {
+    const s = setup({ heldLaunch: true, bans: { items: [], grenades: 3 } });
+    const t = s.join(1); s.join(2);
+    expect(t.of('welcome')[0]!.bans).toEqual({ items: [], grenades: 3 });
+    s.loadout(1, []);
+    expect(t.of('loadout').at(-1)!.kit).toEqual([57, 5, M67, 194, 255]);   // ROOM-BANS-FILL: the type's own empty slot stays empty
+    s.loadout(1, [{ slot: 3, id: HE }]);
+    expect(t.of('loadout').at(-1)!.refused).toEqual({ reason: 'refused', at: 0 });
+    s.loadout(1, [{ slot: 3, id: SMOKE }, { slot: 4, id: HE }]);
+    expect(t.of('loadout').at(-1)!.refused).toEqual({ reason: 'refused', at: 1 });
+    s.loadout(1, [{ slot: 2, id: SMOKE }, { slot: 3, id: HE }]);
+    expect(t.of('loadout').at(-1)!.refused).toBeNull();
+    expect(t.of('loadout').at(-1)!.kit).toEqual([57, 5, SMOKE, HE, 255]);
+  });
+
+  it('the grenade limit at 6 keeps the type\'s two lethal slots and refuses a third; no bans, no welcome field', () => {
+    const s = setup({ heldLaunch: true, bans: { items: [], grenades: 6 } });
+    const t = s.join(1);
+    s.loadout(1, [{ slot: 4, id: M67 }]);
+    expect(t.of('loadout').at(-1)!.refused).toEqual({ reason: 'refused', at: 0 });
+    expect(t.of('loadout').at(-1)!.kit).toEqual(TERRORIST_KIT);
+    const plain = setup({ heldLaunch: true });
+    expect(plain.join(1).of('welcome')[0]!.bans).toBeUndefined();
+    const junk = setup({ heldLaunch: true, bans: { items: [MARK23, 151], grenades: 5 } as never });
+    expect(junk.join(1).of('welcome')[0]!.bans).toBeUndefined();   // a pistol and C4 are never bannable; 5 is no limit
+  });
+
+  it('the test seam `setRoomBans` (no production caller: bans are fixed at the create) changes them before the launch, the picks dropped, never after', () => {
+    const s = setup({ heldLaunch: true });
+    s.join(1); s.join(2);
+    s.loadout(2, [{ slot: 0, id: M4A1_SD }]);
+    expect(s.room.setRoomBans({ items: [M4A1_SD], grenades: 9 })).toBe(true);
+    expect(s.room.setRoomBans({ items: [M4A1_SD], grenades: 9 })).toBe(false);   // the same: nothing to do
+    expect(s.room.roomBans()).toEqual({ items: [M4A1_SD], grenades: 9 });
+    expect(s.room.launch(0)).toBe(true);
+    expect(s.room.player(2)!.loadout).toEqual(SEAL_KIT);
+    expect(s.room.setRoomBans({ items: [], grenades: 3 })).toBe(false);
+  });
+
+  it('a stored ARMORY record is re-chosen under the bans: its banned primary skipped, its pistol and the rest kept', () => {
+    const s = setup({ heldLaunch: true, bans: { items: [M4A1_SD], grenades: 9 } });
+    s.join(1); s.join(2);
+    const ui = (id: number): number => UI_OF_ITEM.get(id)!;
+    const items = [ui(M4A1_SD), ui(MARK23), ui(SMOKE), ui(151), ui(194)] as [number, number, number, number, number];
+    expect(s.room.launchStored(0, new Map([[2, { valid: true, charSet: 1, items }]]))).toBe(true);
+    expect(s.room.player(2)!.loadout).toEqual([M4A1, MARK23, SMOKE, 151, 194]);
+  });
+
+  // B355 (research 463 section 5): the page adds the pick that keeps the thermal scope's refill within the limit.
+  it('a sniper with the thermal scope changed for a rifle at the limit 3: the bare pick is refused, the page\'s list (`pickWithinLimit`) taken and spawned with', () => {
+    const M40A1 = 102, SCOPE = 195;
+    const arsenal = arsenalOf(['ZAMMO', [], 'ZWEAPON', [
+      weapon('M4A1', M4A1), weapon('M4A1 SD', M4A1_SD), weapon('M40A1', M40A1), weapon('Mark 23', 15), weapon('552', 57), weapon('M9', 5), weapon('M67', M67),
+      weapon('AN-M8', SMOKE), weapon('HE', HE), weapon('C4', 151), weapon('Double Ammo Load', 194), weapon('Thermal Scope', SCOPE),
+    ]] as RdrNode);
+    const scopedKits: SimKits = {
+      table: { ...table, arsenal, records: new Map([...table.records, [M40A1, rifle('M40A1', M40A1)]]) },
+      map: { ...map, valves: new Map([...valves, ['Enable_remington700', 9], ['Enable_ThermScope', 9]]) },
+    };
+    const bans: RoomBans = { items: [], grenades: 3 };
+    const s = setup({ heldLaunch: true, bans }, scopedKits);
+    s.join(1); const seal = s.join(2);
+    const scoped = [{ slot: 0, id: M40A1 }, { slot: 4, id: SCOPE }];
+    s.loadout(2, scoped);
+    expect(seal.of('loadout').at(-1)!).toMatchObject({ refused: null, kit: [M40A1, MARK23, M67, 151, SCOPE] });
+    s.loadout(2, [...scoped, { slot: 0, id: M4A1_SD }]);
+    expect(seal.of('loadout').at(-1)!).toMatchObject({ refused: { reason: 'refused', at: 2 }, kit: [M40A1, MARK23, M67, 151, SCOPE] });   // the report: the sniper back
+    const to = pickWithinLimit(arsenal, scopedKits.map!.valves, 'seal', kit(M40A1, MARK23, M67, 151, SCOPE), 0, M4A1_SD, bans);
+    s.loadout(2, [...scoped, ...to.picks]);
+    expect(seal.of('loadout').at(-1)!).toMatchObject({ refused: null, kit: [M4A1_SD, MARK23, M67, 151, 194] });
+    expect(s.room.launch(0)).toBe(true);
+    expect(s.room.player(2)!.loadout).toEqual([M4A1_SD, MARK23, M67, 151, 194]);
+  });
+
+  // The review of #1112's table, its 'none' cells filled (the room's own paths, a real Room each).
+  it('a stored ARMORY record under the grenade limit (3): a lethal grenade past it skipped in `readProfile`, its slot keeping the type\'s item; no bans, taken', () => {
+    const ui = (id: number): number => UI_OF_ITEM.get(id)!;
+    const items = [ui(M4A1), ui(MARK23), ui(M67), ui(151), ui(HE)] as [number, number, number, number, number];
+    const capped = setup({ heldLaunch: true, bans: { items: [], grenades: 3 } });
+    capped.join(1); capped.join(2);
+    expect(capped.room.launchStored(0, new Map([[2, { valid: true, charSet: 1, items }]]))).toBe(true);
+    expect(capped.room.player(2)!.loadout).toEqual([M4A1, MARK23, M67, 151, 194]);   // the HE past the limit: the 2X AMMO kept
+    const plain = setup({ heldLaunch: true });
+    plain.join(1); plain.join(2);
+    expect(plain.room.launchStored(0, new Map([[2, { valid: true, charSet: 1, items }]]))).toBe(true);
+    expect(plain.room.player(2)!.loadout).toEqual([M4A1, MARK23, M67, 151, HE]);       // no bans: the record as main reads it
+  });
+
+  // The second reading of #1112's fixes (F1): `readProfile` tests the limit only for the item it places, but placing a
+  // primary moves others -- a launcher primary leaving auto-fills its M203 and round slots (`@s2u/scene` `pick`, the
+  // auto-fill `autoFill`: the first allowed equipment item after it in the file's order). Here the file's order puts the
+  // M67 first after the M4A1-M203, so a stored record naming the M4A1 lands an M67 beside the type's own: two lethal
+  // slots, past the limit at 3. The finished kit is tested
+  // as the `loadout` request tests it; past the limit, the type's own kit stands. (No disc MP type reaches it: research
+  // 463 §5; the arsenal here is hand-built.)
+  it('a stored record whose primary change auto-fills lethal grenades past the limit (3) is refused: the type\'s own kit spawns', () => {
+    const M4_203 = 61, M203 = 141, M203_FRAG = 175;
+    const launcherArsenal = arsenalOf(['ZAMMO', [rec(['InternalName', '5.56 x 45mm'], ['ID', '8'])], 'ZWEAPON', [
+      weapon('M4A1', 54), weapon('M4A1 SD', 62), weapon('552', 57), weapon('AK-47', 58), weapon('Mark 23', 15), weapon('M9', 5),
+      weapon('M67', 121), weapon('AN-M8', 122), weapon('HE', 126), weapon('C4', 151), weapon('Double Ammo Load', 194, '2X AMMO'),
+      weapon('M203', M203), weapon('M203 FRAG', M203_FRAG), weapon('M4A1-M203', M4_203),
+    ]] as RdrNode);
+    const launcherKit = kit(M4_203, 15, M203, M203_FRAG, M67);
+    const launcherKits: SimKits = {
+      table: { ...table, arsenal: launcherArsenal, records: new Map([...table.records, [M4_203, rifle('M4A1-M203', M4_203)]]) },
+      map: { ...map, valves: new Map([...valves, ['Enable_m4Acarbine_203', 1], ['Enable_203FRAG', 1]]),
+        kits: { ...map.kits, seal: [{ type: 'Seal1', character: 'mp99_seal1', loadout: launcherKit }] } },
+    };
+    const ui = (id: number): number => UI_OF_ITEM.get(id)!;
+    const items = [ui(M4A1), ui(MARK23), ui(M67), ui(SMOKE), ui(M67)] as [number, number, number, number, number];   // the auto-fill's own
+    const capped = setup({ heldLaunch: true, bans: { items: [], grenades: 3 } }, launcherKits);
+    capped.join(1); capped.join(2);
+    expect(capped.room.launchStored(0, new Map([[2, { valid: true, charSet: 1, items }]]))).toBe(true);
+    expect(capped.room.player(2)!.loadout).toEqual(launcherKit);                        // past the limit: the type's own kit
+    const plain = setup({ heldLaunch: true }, launcherKits);
+    plain.join(1); plain.join(2);
+    expect(plain.room.launchStored(0, new Map([[2, { valid: true, charSet: 1, items }]]))).toBe(true);
+    expect(plain.room.player(2)!.loadout).toEqual([M4A1, MARK23, M67, SMOKE, M67]);    // no bans: the record as main reads it
+  });
+
+  // The review of 2db545d0df's LATER (the stored-profile fallback): the fixture above has one column, so "the type's own
+  // kit" cannot tell the record's column from the one the seat held. Two columns: the seat holds the first, its record
+  // names the second; past the limit the record's column spawns with that type's own kit, never the column held before.
+  it('a stored record past the limit (3) still takes its column: the second type, with its own kit, not the first the seat held', () => {
+    const M4_203 = 61, M203 = 141, M203_FRAG = 175;
+    const launcherArsenal = arsenalOf(['ZAMMO', [rec(['InternalName', '5.56 x 45mm'], ['ID', '8'])], 'ZWEAPON', [
+      weapon('M4A1', 54), weapon('M4A1 SD', 62), weapon('552', 57), weapon('AK-47', 58), weapon('Mark 23', 15), weapon('M9', 5),
+      weapon('M67', 121), weapon('AN-M8', 122), weapon('HE', 126), weapon('C4', 151), weapon('Double Ammo Load', 194, '2X AMMO'),
+      weapon('M203', M203), weapon('M203 FRAG', M203_FRAG), weapon('M4A1-M203', M4_203),
+    ]] as RdrNode);
+    const first = kit(M4A1, MARK23, SMOKE, 194, 194), launcherKit = kit(M4_203, 15, M203, M203_FRAG, M67);
+    const twoColumns: SimKits = {
+      table: { ...table, arsenal: launcherArsenal, records: new Map([...table.records, [M4_203, rifle('M4A1-M203', M4_203)]]) },
+      map: { ...map, valves: new Map([...valves, ['Enable_m4Acarbine_203', 1], ['Enable_203FRAG', 1]]),
+        kits: { ...map.kits, seal: [{ type: 'Seal1', character: 'mp99_seal1', loadout: first }, { type: 'Seal2', character: 'mp99_seal2', loadout: launcherKit }] } },
+    };
+    const ui = (id: number): number => UI_OF_ITEM.get(id)!;
+    const items = [ui(M4A1), ui(MARK23), ui(M67), ui(SMOKE), ui(M67)] as [number, number, number, number, number];
+    const capped = setup({ heldLaunch: true, bans: { items: [], grenades: 3 } }, twoColumns);
+    capped.join(1); capped.join(2);
+    expect(capped.room.player(2)!.nextChar).toBe(0);                                     // the seat holds the first type
+    capped.room.launchStored(0, new Map([[2, { valid: true, charSet: 2, items }]]));
+    expect(capped.room.player(2)!.char).toBe(1);                                         // the record's column
+    expect(capped.room.player(2)!.loadout).toEqual(launcherKit);                         // past the limit: that type's own kit
+    const plain = setup({ heldLaunch: true }, twoColumns);
+    plain.join(1); plain.join(2);
+    expect(plain.room.launchStored(0, new Map([[2, { valid: true, charSet: 2, items }]]))).toBe(true);
+    expect(plain.room.player(2)!.char).toBe(1);
+    expect(plain.room.player(2)!.loadout).toEqual([M4A1, MARK23, M67, SMOKE, M67]);    // no bans: the record as main reads it
+  });
+
+  it('no bans: the loadout request takes three lethal slots (the original\'s most); the lethal count refuses nothing', () => {
+    const s = setup({ heldLaunch: true });
+    const t = s.join(1); s.join(2);
+    s.loadout(1, [{ slot: 4, id: M67 }]);
+    expect(t.of('loadout').at(-1)!.refused).toBeNull();
+    expect(t.of('loadout').at(-1)!.kit).toEqual([57, 5, M67, HE, M67]);
+    expect(s.room.launch(0)).toBe(true);
+    expect(s.room.player(1)!.loadout).toEqual([57, 5, M67, HE, M67]);
+  });
+
+  it('a bot under the bans is issued an allowed primary, never the banned one or none', () => {
+    // the map's selectable lists as a disc map's carry them (this file's `map` lists none: a bot keeps its type's kit)
+    const listed: SimKits = { table, map: { ...map, selectable: { seal: [M4A1, M4A1_SD, MARK23, M67, HE, SMOKE], terrorist: [57, 58, 5] } } };
+    const banned = { items: [M4A1], grenades: 9 as const };
+    // the primary the room would give the bot: its picks over its type's kit as the room builds it
+    const primary = (out: ReturnType<typeof botLoadout>, b = NO_BANS as RoomBans): number | undefined => {
+      if (!out) return undefined;
+      const got = applyPicks(table.arsenal, bansValves(map.valves, b), 'seal', bansKit(map.kits.seal[out.char]!.loadout, b, map.valves, 'seal'), out.picks);
+      return 'refused' in got ? undefined : got.loadout[0];
+    };
+    expect(primary(botLoadout(listed, 'seal', () => 0, 'support'))).toBe(M4A1);              // unbanned: the first rifle drawn is the type's own
+    for (const r of [0, 0.5, 0.999]) expect(primary(botLoadout(listed, 'seal', () => r, 'support', undefined, banned), banned), `draw ${r}`).toBe(M4A1_SD);
+    // the grenade limit at 3: a bot's equipment keeps one lethal slot
+    let seed = 7;
+    const random = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const capped = botLoadout(listed, 'seal', random, 'support', undefined, { items: [], grenades: 3 })!;
+    const lethal = capped.picks.filter((p) => p.slot >= 2 && (p.id === M67 || p.id === HE)).length;
+    expect(lethal).toBeLessThanOrEqual(1);
   });
 });
 
@@ -831,17 +1040,17 @@ describe('protocol 9: the character types (web sprint 5 S2)', () => {
   });
 
   it('an unclean drop\'s reconnect while the old socket is live takes the seat over: its name, side and type, no "(2)", the old socket closed', () => {
-    const s = sixUp((t) => { helloAt(t, 2, 'Craig', LOCAL, { seal: 2 }, tok('A')); t.join(3); });
+    const s = sixUp((t) => { helloAt(t, 2, 'Scotho', LOCAL, { seal: 2 }, tok('A')); t.join(3); });
     const first = (s.room as unknown as { conns: Map<number, Client> }).conns.get(2)!;
     s.loadout(2, [{ slot: 2, id: 122 }]);
     killed(s, 2);
     const seen = s.room.lobby.players().length;
     // The network blinked: the page's retry comes before the heartbeat dropped the dead socket.
-    const again = helloAt(s, 7, 'Craig', LOCAL, { seal: 3 }, tok('A'));
+    const again = helloAt(s, 7, 'Scotho', LOCAL, { seal: 3 }, tok('A'));
     expect(first.closed).toEqual({ code: 4006, reason: 'replaced by a newer connection of this page' });
     expect(first.of('kicked')).toEqual([{ type: 'kicked', reason: 'replaced' }]);
-    expect(again.of('welcome')[0]).toMatchObject({ role: 'player', team: 'seal', name: 'Craig', char: 2 });
-    expect(s.room.lobby.players().map((m) => m.name).filter((n) => n.startsWith('Craig'))).toEqual(['Craig']);
+    expect(again.of('welcome')[0]).toMatchObject({ role: 'player', team: 'seal', name: 'Scotho', char: 2 });
+    expect(s.room.lobby.players().map((m) => m.name).filter((n) => n.startsWith('Scotho'))).toEqual(['Scotho']);
     expect(s.room.lobby.players()).toHaveLength(seen);                      // one seat, not two
     expect(s.room.player(2)).toBeUndefined();
     expect(s.room.player(7)).toMatchObject({ team: 'seal', nextChar: 2, picks: [{ slot: 2, id: 122 }], alive: false });
@@ -858,18 +1067,18 @@ describe('protocol 9: the character types (web sprint 5 S2)', () => {
   });
 
   it('a takeover carries the scoreboard row: the same person, its kills, deaths and score kept (research 95 §8)', () => {
-    const s = sixUp((t) => { helloAt(t, 2, 'Craig', LOCAL, { seal: 2 }, tok('A')); t.join(3); });
+    const s = sixUp((t) => { helloAt(t, 2, 'Scotho', LOCAL, { seal: 2 }, tok('A')); t.join(3); });
     Object.assign(s.room.player(2)!, { kills: 3, deaths: 1, score: 7, roundScore: 2 });
-    helloAt(s, 7, 'Craig', LOCAL, { seal: 2 }, tok('A'));
+    helloAt(s, 7, 'Scotho', LOCAL, { seal: 2 }, tok('A'));
     expect(s.room.player(7)).toMatchObject({ kills: 3, deaths: 1, score: 7, roundScore: 2 });
     // A new joiner is a new row, and a record kept across a leave is no row (a leave is a leave: research 91 §17).
     s.room.leave(7);
-    helloAt(s, 8, 'Craig', LOCAL, { seal: 2 }, tok('A'));
+    helloAt(s, 8, 'Scotho', LOCAL, { seal: 2 }, tok('A'));
     expect(s.room.player(8)).toMatchObject({ kills: 0, deaths: 0, score: 0 });
   });
 
   it('a takeover takes the new hello\'s name when it differs and is free, and keeps the seat\'s when another holds it', () => {
-    const s = sixUp((t) => { helloAt(t, 2, 'Craig', LOCAL, { seal: 2 }, tok('A')); t.join(3); });
+    const s = sixUp((t) => { helloAt(t, 2, 'Scotho', LOCAL, { seal: 2 }, tok('A')); t.join(3); });
     const seen = s.room.lobby.players().length;
     const renamed = helloAt(s, 7, 'Smith', LOCAL, { seal: 2 }, tok('A'));
     expect(renamed.of('welcome')[0]).toMatchObject({ role: 'player', name: 'Smith' });
@@ -882,7 +1091,7 @@ describe('protocol 9: the character types (web sprint 5 S2)', () => {
 
   it('JOIN-LEAVE-LINE (a browser adaptation, additive): a takeover\'s `joined` carries `from`, the old id; a plain join none', () => {
     let other!: Client;
-    const s = sixUp((t) => { helloAt(t, 2, 'Craig', LOCAL, { seal: 2 }, tok('A')); other = t.join(3); });
+    const s = sixUp((t) => { helloAt(t, 2, 'Scotho', LOCAL, { seal: 2 }, tok('A')); other = t.join(3); });
     expect(other.of('joined').filter((e) => e.id >= 4).every((e) => !('from' in e))).toBe(true);   // plain joins
     const seen = other.events.length;
     helloAt(s, 7, 'Smith', LOCAL, { seal: 2 }, tok('A'));                // the takeover, a new name
@@ -896,11 +1105,11 @@ describe('protocol 9: the character types (web sprint 5 S2)', () => {
   });
 
   it('a takeover whose hello watches where the seat played (or plays where it watched) replaces the connection and joins afresh', () => {
-    const s = sixUp((t) => { helloAt(t, 2, 'Craig', LOCAL, { seal: 2 }, tok('A')); t.join(3); });
+    const s = sixUp((t) => { helloAt(t, 2, 'Scotho', LOCAL, { seal: 2 }, tok('A')); t.join(3); });
     const first = (s.room as unknown as { conns: Map<number, Client> }).conns.get(2)!;
     const seen = s.room.lobby.players().length;
     const c = new Client();
-    s.room.hello(7, c, { type: 'hello', version: PROTOCOL_VERSION, name: 'Craig', map: 'MP99', watch: true, session: tok('A') }, LOCAL);
+    s.room.hello(7, c, { type: 'hello', version: PROTOCOL_VERSION, name: 'Scotho', map: 'MP99', watch: true, session: tok('A') }, LOCAL);
     expect(first.closed).toEqual({ code: 4006, reason: 'replaced by a newer connection of this page' });
     expect(first.of('kicked')).toEqual([{ type: 'kicked', reason: 'replaced' }]);
     expect(c.of('welcome')[0]).toMatchObject({ role: 'spectator', team: null });
@@ -908,7 +1117,7 @@ describe('protocol 9: the character types (web sprint 5 S2)', () => {
     expect(s.room.lobby.players()).toHaveLength(seen - 1);                  // the seat is left, not kept
     expect(s.room.player(7)).toBeUndefined();
     // Back to playing from the same tab: the watcher replaced, a fresh join as a player.
-    const d = helloAt(s, 8, 'Craig', LOCAL, { seal: 2 }, tok('A'));
+    const d = helloAt(s, 8, 'Scotho', LOCAL, { seal: 2 }, tok('A'));
     expect(c.closed).toEqual({ code: 4006, reason: 'replaced by a newer connection of this page' });
     expect(d.of('welcome')[0]).toMatchObject({ role: 'player' });
     expect(s.room.lobby.watching(8)).toBe(false);

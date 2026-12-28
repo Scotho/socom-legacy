@@ -19,13 +19,13 @@ const deck = (y: number): WorldPoly => ({
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 describe('a prop with its collision off', () => {
-  it('the layout keeps collision: false, refuses any other value, and is held back online', () => {
+  it('the layout keeps collision: false, refuses any other value, and is admitted online', () => {
     const text = (piece: Record<string, unknown>) => JSON.stringify({ forge: 1, base: { kind: 'map', archive: 'MP2' }, pieces: [{ asset: 'MP2:a_dumpster', m: IDENTITY, ...piece }], spawns: [] });
     const l = parseLayout(text({ collision: false }));
     expect(l.pieces[0]!.collision).toBe(false);
     expect(parseLayout(text({})).pieces[0]!.collision).toBeUndefined();
     expect(() => parseLayout(text({ collision: true }))).toThrow(/collision/);
-    expect(onlineCreatorLayoutRefusal(l).some((d) => d.text.includes('collision'))).toBe(true);
+    expect(onlineCreatorLayoutRefusal(l)).toEqual([]);
     expect(onlineCreatorLayoutRefusal(parseLayout(text({}))).some((d) => d.text.includes('collision'))).toBe(false);
   });
 

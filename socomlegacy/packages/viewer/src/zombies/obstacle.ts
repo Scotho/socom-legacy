@@ -26,8 +26,7 @@ export class ObstacleMove {
   input(w: Walker, moves: Traversal): WalkInput {
     this.ticks++;
     w.state.yaw = moves.yaw() ?? this.yaw;
-    if (moves.state().kind === 'hang') moves.stanceButton(w, 'stand');
-    else if (!moves.busy()) moves.action();
+    if (!moves.busy()) moves.action();                           // hanging, the stick ahead below pulls it up
     if (this.jump && !this.jumped && this.ticks === 8) this.jumped = w.jump();
     return PUSH;
   }

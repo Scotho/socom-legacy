@@ -691,6 +691,45 @@ medal over the tallest, in the guide marks' 1.5 stroke on the 24 grid) for the r
 Leaderboard, it draws. Additive: no earlier mark, class or token changes. The project's own work, the repository's
 GPL-3.0; decorative like the others. A browser adaptation: nothing of the game.
 
+## Overlays on moving content (2.5.0)
+
+Playback controls, media previews and floating tool palettes can opt in to the replay viewer's treatment.
+Use these surfaces where the picture behind a control changes. Keep standard menus and page layouts on
+their existing styles. The browser adaptation adds tokens only.
+
+| Surface | Placement |
+|---|---|
+| `--s2u-overlay-panel` | Group a short list and its controls on a single floating surface. |
+| `--s2u-overlay-dock` | Anchor related playback or editing controls along the edge of a preview. |
+| `--s2u-overlay-popover` | Give a temporary picker or confirmation its own nearly opaque background. |
+
+For example, a media preview can apply the dock locally.
+
+```css
+.preview__tools {
+  background: var(--s2u-overlay-dock);
+  border: 1px solid var(--s2u-overlay-edge);
+  border-radius: var(--s2u-radius-lx-row);
+  box-shadow: var(--s2u-overlay-shadow);
+  color: var(--s2u-lx-ink);
+}
+```
+
+- Keep the edge and shadow on the outer group. Use `--s2u-font-label` for actions and `--s2u-font-mono`
+  for clocks. Reserve `--s2u-overlay-muted` for secondary text. Pair team labels with
+  `--s2u-overlay-seal` (blue) and `--s2u-overlay-ter` (red) so the words also identify the side.
+- Use `--s2u-overlay-hover` for hover and `--s2u-overlay-selected` for a persistent selection. In a
+  toolbar inset the highlight 4px inside a 44px target. Keep each highlight separate, including
+  adjacent selections. Leave the hit area intact. Indicate selection with a check or underline and
+  `--s2u-lx-accent` or `--s2u-lx-accent-hi`. A solid gold button uses `--s2u-lx-on-accent` for its label.
+  Keep the shared focus ring visible immediately for keyboard and pad. Retain `--s2u-hit-min` touch
+  targets even when the icons are small.
+- Use `--s2u-overlay-rail` as a timeline guide with a gold playhead. Place `--s2u-overlay-mark` ticks
+  alongside it on the dark dock for contrast. Give precise positions a time readout.
+- Keep controls still as the picture moves. Use `--s2u-dur-fast` for optional hover fades so reduced
+  motion removes the transition. The token tests check text at 4.5:1 and marks and focus at 3:1 over
+  every surface stop against white at rest, on hover and when selected.
+
 ## Voice
 
 For words on a page or a control: sentence case for supporting copy; the least text that makes it clear (MU.R19);
@@ -699,3 +738,12 @@ disabled control; a player's words, no internals (agents, commits, sprint number
 generated section may show the repository's record, that is its point (MU.R7). A label says what happens, not how.
 A status says the next step (1.3.0, from the live launcher's "Insert your disc to begin"): what to do, not what is
 wrong.
+## Briefing controls (2.5.0)
+
+The launcher and leaderboard share straight selection rows with a gold leading edge.
+Import the regular design system entry. The additional component layer in `briefing.css` provides
+`.s2u-sheet` for panels and `.s2u-choice` for native buttons. Boards use `aria-current` to mark the active board.
+For a profile picker, use `role="radio"` with `aria-checked` and keep controller focus separate. Supply a visible check mark on the current choice. The outside focus outline stays visible as selection changes.
+Give the group a name, one tab stop, and arrow navigation. Use the existing `.s2u-action--primary` for
+the form's native submit button. Keep field values in the inputs and never interpolate passwords into HTML.
+The launcher owns transitions, input mode and viewport sizing. This is a browser adaptation.

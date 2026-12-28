@@ -37,9 +37,12 @@ const FLOOR: GroundData = packGround(
 const LENS = [0.2, 0.898, 0.2, 0.24] as const;
 const NIGHT = { night: { mission: true, lens: [...LENS] }, camera: null } as unknown as LoadedMap;
 
+/** The goggles' fog colour (`to_nvg_lens_fx`'s CAMERA; this rig holds no lens set, so `LENS_FOG_NO_SET_ADAPTATION`'s). */
+const NVG_FOG = [0, 0.02, 0];
+
 /** The firearm on a walking body on a night map; every `refreshFog` lens it asks and each round-end write ('base'), in order. */
 function goggleRig(extra: Partial<MatchFirearmDeps> = {}) {
-  const fogs: (readonly number[] | null | 'base')[] = [];
+  const fogs: (readonly number[] | null | 'base' | 'saved')[] = [];
   const scene = new Scene();
   const fly = new FlyCamera(document.createElement('canvas'));
   const walk = new WalkMode(fly);
@@ -48,6 +51,7 @@ function goggleRig(extra: Partial<MatchFirearmDeps> = {}) {
     view: () => null, map: () => NIGHT, body: () => null, net: () => null, blocked: () => false,
     refreshFog: (lens) => { fogs.push(lens ? [...lens] : null); }, fogRoundEnd: () => { fogs.push('base'); }, ...extra,
   });
+  firearm.effects.setCameraFog((c) => { fogs.push('restore' in c ? 'saved' : [...c.rgb]); });
   firearm.setView(NIGHT);
   walk.setGround(FLOOR, [0, 0, 0]);
   fly.setPose({ x: 5, y: 40, z: 6, yaw: 0, pitch: 0 });
@@ -65,12 +69,12 @@ function gogglesOn(r: ReturnType<typeof goggleRig>): void {
   r.frame();
 }
 
-describe('R4P-234: the round\'s end puts the fog\'s own colour back over the goggles\' tint (FUN_002ac270)', () => {
-  it('the goggles on: the fog carries the lens; at the round\'s end it is the fog\'s own again, once, and the goggles stay on', () => {
+describe('R4P-234: the round\'s end puts the fog\'s own colour back over the goggles\' colour (FUN_002ac270)', () => {
+  it('the goggles on: the fog carries the goggles\' colour; at the round\'s end it is the fog\'s own again, once, and the goggles stay on', () => {
     const r = goggleRig();
     gogglesOn(r);
     expect(r.firearm.zoom.view()).toBe('nightvision');
-    expect(r.fogs.at(-1)).toEqual([...LENS]);
+    expect(r.fogs.slice(-2)).toEqual([null, NVG_FOG]);   // the zoom tick's base, then the goggles' own colour (r0004 parity A11)
     const before = r.fogs.length;
     r.firearm.roundEndFog();
     expect(r.fogs.slice(before)).toEqual(['base']);
@@ -105,7 +109,7 @@ describe('R4P-234: the round\'s end puts the fog\'s own colour back over the gog
     expect(r.firearm.zoom.view()).not.toBe('nightvision');
   });
 
-  it('after the round\'s end the goggles taken off and put on again tint the fog as before', () => {
+  it('after the round\'s end the goggles taken off and put on again colour the fog as before', () => {
     const r = goggleRig();
     gogglesOn(r);
     r.firearm.roundEndFog();
@@ -114,7 +118,7 @@ describe('R4P-234: the round\'s end puts the fog\'s own colour back over the gog
     r.firearm.stepZoom('in');
     r.frame();
     expect(r.firearm.zoom.view()).toBe('nightvision');
-    expect(r.fogs.at(-1)).toEqual([...LENS]);
+    expect(r.fogs.at(-1)).toEqual(NVG_FOG);
   });
 
   it('names what the capture holds and what it does not', () => {

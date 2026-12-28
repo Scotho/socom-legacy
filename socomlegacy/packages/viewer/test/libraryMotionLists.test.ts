@@ -51,6 +51,35 @@ function spunNames(stem: string): Set<string> {
   }
   return out;
 }
+/**
+ * LATER 1952 batch 5 (`./worldState` `flightBegin`): the nodes a command-21 FLIGHT names (its node and its +9 frame) and
+ * the callers of a program whose flight names the caller (-6), which `readMapMeta` frames since -- left out as the spun.
+ * Batch 5c: a flying program's rotate (19, flags 0) reference too (`./worldState` DEBRIS_SETUP_ROTATION_READING).
+ */
+function flownNames(stem: string): Set<string> {
+  const bytes = new Uint8Array(readFileSync(resolve(DISC!, `RUN/${stem}.ZDB`)));
+  const out = new Set<string>(), byCaller = new Set<string>(), calls: [string, string][] = [];
+  for (const a of parseAnimSets(Zar.parse(zdbMember(bytes, parseZdb(bytes), 'MZANIM.ZAR'))).sets.flatMap((x) => x.anims)) {
+    const p = decodeEffectProgram(a);
+    const name = (node: number): string | null => { const n = p.nodes[node === -7 ? p.root : node > 0 ? node : -1]; return n && n !== 'NA' ? n.toLowerCase() : null; };
+    const refs: string[] = [];
+    let flies = false;
+    for (const q of p.sequences) for (const o of q.ops) {
+      if (o.op === 'rotate' && o.flags === 0 && o.ref > 0) { const r = name(o.ref); if (r && r !== 'camera') refs.push(r); }
+      if (o.op === 'motion' && (o.motion.flags & (MOTION.FIXED_LAUNCH | MOTION.RANDOM_LAUNCH | MOTION.CALLER_VELOCITY)) !== 0) flies = true;
+      if (o.op === 'call' && o.caller !== undefined) { const c = name(o.caller); if (c) calls.push([o.anim.toLowerCase(), c]); }
+      if (o.op !== 'motion' || (o.motion.flags & (MOTION.FIXED_LAUNCH | MOTION.RANDOM_LAUNCH | MOTION.CALLER_VELOCITY)) === 0) continue;
+      for (const node of [o.motion.node, o.motion.frame]) {
+        if (node === -6) { byCaller.add(p.name.toLowerCase()); continue; }
+        const n = node !== 0 ? name(node) : null;
+        if (n && n !== 'camera_effects') out.add(n);
+      }
+    }
+    if (flies) for (const r of refs) out.add(r);
+  }
+  for (const [anim, c] of calls) if (byCaller.has(anim)) out.add(c);
+  return out;
+}
 const leaf = (path: string): string => path.split('/').pop()!.split('=').pop()!.toLowerCase();
 const isLibrary = (m: MapMeta, path: string): boolean => (m.instanceByPath.get(path) ?? -1) >= (m.libraryFrom ?? Infinity);
 const lists = (m: MapMeta, keep: (path: string) => boolean) => ({
@@ -81,7 +110,7 @@ describe('LATER 1903: the motion lists take the library parts (disc)', () => {
     for (const stem of Object.keys(OWN_BEFORE)) {
       const { own, appended } = metas(stem);
       const before = OWN_BEFORE[stem]!;
-      const spun = spunNames(stem);
+      const spun = new Set([...spunNames(stem), ...flownNames(stem)]);
       const notSpun = (p: string): boolean => !spun.has(leaf(p)) || before.frames.includes(p);
       expect({ scrolled: own.motion?.scrolled ?? [], translated: own.motion?.translated ?? [], frames: [...(own.motion?.frames.keys() ?? [])].filter(notSpun) }, `${stem}: the own read`).toEqual(before);
       const mine = lists(appended, (p) => !isLibrary(appended, p));

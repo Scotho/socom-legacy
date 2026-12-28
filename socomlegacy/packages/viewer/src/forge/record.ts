@@ -54,6 +54,16 @@ export function savedLayoutHasWork(text: string): boolean {
 }
 
 /**
+ * The mark of an autosave whose layout opened half in (`page.ts` `halfOpen`): white space after its JSON, so it is written
+ * in one step with the text, every reader of the text takes it as before, and a page from before the mark ignores it. A
+ * text `JSON.stringify` made never ends so. Don't trim it off where the autosave is written or read: the layout would open the
+ * same, but as a whole one, and Save would write it over the good save of its name. A copy without it is only that.
+ */
+const HALF_OPEN_MARK = ' \n';
+export const markHalfOpen = (text: string): string => text + HALF_OPEN_MARK;
+export const markedHalfOpen = (text: string | null): boolean => text?.endsWith(HALF_OPEN_MARK) ?? false;
+
+/**
  * LATER 193: a kept text this build cannot read (a hand edit, a later build's record) -- not work to replace without a
  * word, and not nothing: the page sets it aside (`./saves` `setAsideAutosave`). False for no text and for a readable one.
  */

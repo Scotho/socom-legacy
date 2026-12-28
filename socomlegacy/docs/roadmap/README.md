@@ -82,12 +82,12 @@ the next number in its segment; a split task keeps its id with a letter (PLAT-19
 
 **The order:** [`SPRINTS.md`](SPRINTS.md) groups these tasks into web sprints 6-24 and 42 (sprint 20 is the scoped voice implementation sprint) with each
 sprint's seat, goal, validation gate, dependencies, owner needs and size, and the four owner windows beside them; every
-active task below appears there once. **Two seats** (the owner, 2026-10-01): Craig's lane was the front end offline
+active task below appears there once. **Two seats** (the owner, 2026-10-01): Scotho's lane was the front end offline
 (sprints 6, 7, 9, 11, 12, 13, 14), Chris's online end to end (15, 8, 10, 16-20). **[2026-10-02, OT.R7] The online
-path** ([the plan](../plans/2026-10-02-online-path-target.md)): Craig's lane does the whole path from the main menu to
+path** ([the plan](../plans/2026-10-02-online-path-target.md)): Scotho's lane does the whole path from the main menu to
 the match's start, for now -- sprints 8, 11, 16 and 17 after sprint 9 -- and every other sprint after 9 is parked
 until the path runs (OT.R6); sprint 23 (after the start) is not assigned by the ruling. **[2026-10-07, OT.R39 and
-OT.R40] Every roadmap sprint is Craig's**: the voice sprint (20) and then 15, 10, 22 and 18 run on the online track,
+OT.R40] Every roadmap sprint is Scotho's**: the voice sprint (20) and then 15, 10, 22 and 18 run on the online track,
 23 and then 19 on the gameplay track; only the offline front end's 21, 12, 13 and 14 stay parked, and Chris's seat
 holds no roadmap sprint (his own contributions, integrated by the merge controller). SPRINTS.md, "The two seats".
 
@@ -103,7 +103,7 @@ holds no roadmap sprint (his own contributions, integrated by the merge controll
 | [03-menus.md](03-menus.md) | MENU | 11 (+7 future scope) | the offline UI commands, the main menu, NEW GAME / LOAD GAME to the desktop-recompilation screen (ruled (a)), EXTRAS and its movies, jukebox and unlock viewers, the LAN item, the unplaced dialogs; future scope, not built: MENU-10..16 (reading (b): rank select, presets, the save prompt, LOAD GAME, mission selection, AOP movies, briefings and maps) |
 | [04-options-memory-card.md](04-options-memory-card.md) | OPT | 28 (+1 dropped) | the options save, PersistentValves, persistence rules, personas on the card, the card script set and each card state (OPT-05a..h), card timing, managing the card (moving it, OPT-08, dropped by R7), every OPTIONS screen, the desktop-only hooks, applying options to the engine, the owed offline captures, the ARMORY's `WeapProfile` file |
 | [05-online-front-end.md](05-online-front-end.md) | ONL | 40 | every online screen from LOGIN to the game lobby, loading, round and final screens, spectating, errors, chat panels, friends, ignore, clan pages, rankings, online music, the online reference set, the online dialogs read from the disc |
-| [06-online-services.md](06-online-services.md) | SVC | 45 | the service shape, the Medius message map, accounts, persistence, server texts, rooms and the game list, the match bridge, clans, stats (arithmetic, offsets, record), the ladder, rank gates, player info, friends, ignore, lobby and in-game chat, voice floor and transport, codec, headset, moderation; and the proven-level harness for the results, PROVE-1, its own prefix (2026-10-10) |
+| 06-online-services.md | SVC | 45 | the service shape, the Medius message map, accounts, persistence, server texts, rooms and the game list, the match bridge, clans, stats (arithmetic, offsets, record), the ladder, rank gates, player info, friends, ignore, lobby and in-game chat, voice floor and transport, codec, headset, moderation; and the proven-level harness for the results, PROVE-1, its own prefix (2026-10-10) |
 | [07-match.md](07-match.md) | MATCH | 5 | the in-round START menu online, ABORT back to the lobby, the ledger of the round's open 1:1 gaps, first person restored |
 | **Total** | | **181** (+7 future scope, +3 dropped) | |
 
@@ -387,8 +387,7 @@ settled on 2026-10-01 (R1-R7 above); it stays listed so the trail is kept.
   deviation: a saved password cannot be edited character by character (the keyboard on that row starts empty). The
   controller's default, which the owner may overturn: where the hosting cannot carry the cookie, YES behaves as NO.
   *(Until the same day this call read "ruled out (R4): a server-issued, revocable credential on the card"; the
-  owner's first R7 pick, the password kept obfuscated in the persona record, was replaced by the cookie.)* Open: the
-  token's idle lifetime and the login attempt limit's numbers (SVC-03).
+  owner's first R7 pick, the password kept obfuscated in the persona record, was replaced by the cookie.)*
 - **Card timing:** PCSX2's or the recomp's (instant) (OPT-06).
 - **Extras unlocks without a campaign:** an imported card, or the fresh-card state (MENU-04, MENU-OC-11). *(R7: there
   is no import; the call is the fresh-card state or another way the owner names.)*
@@ -407,8 +406,7 @@ settled on 2026-10-01 (R1-R7 above); it stays listed so the trail is kept.
 - **OC-2:** r0001 or r0004 (the patch prompt, the loader's card-patch path) (ONL-05, BOOT-11).
 - **OC-3:** the persona HOST value (ONL-06, OPT-04).
 - **SAVE PASSWORD: YES (R7, 2026-10-01) -- ruled:** a remember token in an HttpOnly cookie on the match server's host,
-  never the password ("The memory card" above; SVC-03, OPT-04, ONL-06). Open: the token's idle lifetime; the login
-  attempt limit's numbers (SVC-03).
+  never the password ("The memory card" above; SVC-03, OPT-04, ONL-06).
 - **OC-4:** the room set (ONL-11, SVC-06).
 - **OC-5:** the existing SOCOM Legacy lobby rulings (10 s countdown, idle kick, 16-player queue) vs the original's 30 s
   READY gate and host launch (ONL-16).
@@ -424,7 +422,7 @@ settled on 2026-10-01 (R1-R7 above); it stays listed so the trail is kept.
 - **Server data:** the host box, retention, migrating the hosted Horizon's accounts (SVC-04); our universe name, news,
   agreement and announcements (SVC-05, ONL-04, ONL-08).
 - **Server-side rules the original hides:** the clan cap (SVC-09), the clan and ladder rating formulas (SVC-11, SVC-13),
-  who posts the stats (SVC-07), the ban scope, a chat filter, the idle kick (SVC-23), registration name rules (ONL-07).
+  who posts the stats (SVC-07), a chat filter, the idle kick (SVC-23), registration name rules (ONL-07).
 
 **Windows and main-project work**
 - **Game-run windows** for the captures and traces: BOOT-01 (boot), OPT-19 (menus, options, card), ONL-32 (online,

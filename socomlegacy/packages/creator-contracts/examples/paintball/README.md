@@ -32,7 +32,7 @@ door or switch, so it plays on the Forge's blank floor and on any retail map bas
 | `points` | 1 | 0..100 | points to the shooter's side for each elimination |
 | `loadout` | `sidearms` | `sidearms`, `any` | `sidearms`: the markers are the sidearms only (P1); `any`: any weapon marks (P1's recorded alternative) |
 
-**P1, the default loadout** (the dispatcher's ruling, 2026-10-27; product-track taste, Craig may overturn): the
+**P1, the default loadout** (the dispatcher's ruling, 2026-10-27; product-track taste, Scotho may overturn): the
 sidearms only, a "marker" feel, everyone equal. The list's one entry is `pistol`, the room's own weapon-class name
 (`@s2u/scene`'s exported `ItemClass`, the `weaponClass` a `player.hit` carries and `hit.scale` filters by -- spec
 section 5): an authored choice, not a retail value. The ruling asked for the list as a config value; vocabulary 0 has no

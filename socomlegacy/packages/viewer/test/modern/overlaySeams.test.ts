@@ -18,7 +18,7 @@ import { fakeLauncher, fakeSession, settle } from './lobbies/fixtures';
  * the modern shell -- the overlay draws the console (OT.R60 (c)) -- so the cases that mounted them went too; the disc
  * store's read and the source scans stay.
  */
-vi.mock('../../src/touch', () => ({ touchDevice: vi.fn(() => false) }));
+vi.mock('../../src/touch', () => ({ touchDevice: vi.fn(() => false), wantsTouchControls: vi.fn(() => false) }));
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MODERN = resolve(here, '../../src/modern');

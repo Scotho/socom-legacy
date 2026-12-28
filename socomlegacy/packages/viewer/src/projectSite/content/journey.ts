@@ -99,6 +99,6 @@ export const journeyWorkflow: { title: string; note: string; intro: string; poin
     { title: 'Open about what is not done',
       text: 'Gaps and differences are written down and left for the developer to decide, not hidden or quietly patched. That is why these pages say plainly what is in the game and what is not yet.' },
     { title: 'Your disc, your copy',
-      text: 'Nothing from the game is hosted but the setup page’s background video, the one exception the project has made. Everything else is read from your own disc image, in your browser, and never uploaded.' },
+      text: 'The game is read from your own disc image, in your browser, and never uploaded.' },
   ],
 };

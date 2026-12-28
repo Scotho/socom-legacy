@@ -294,17 +294,7 @@ The smallest set, each with its failing test first. **About 2 to 3 points.**
    new): START over GF3 0, 0xA.., 0xB.., 0xC.., 0xD..; FINISH sends one request and flips `player_team`; the
    `SwapClanSides` sequence over the machine with index 1 asks START, waits 5 s, FINISH, re-arms (the default type for the
    new side), unlocks after 10 s.
-3. **The room takes the swap only from the host, in affiliation 4, in the lobby a match returned to, once per return**,
-   refusing any other (a modified page; the room is the host, as `CLAN_SWITCH_CLOSED_READING` keeps SWITCH TEAMS'); the next
-   launch arms each seat by its new side through the existing stored-record read (`CLAN_SWAP_CLIENT_KIT_READING`); joins in
-   the window admitted and placed under the flag as it stands (`CLAN_SWAP_LOCK_PLACEHOLDER`). The request is a new
-   client-to-server message on the match socket: whether it is additive under `net/protocol.ts`'s version rule is the
-   implementer's check. (The alternative -- the room swapping by itself 5 s after the return, no request -- races the
-   host page's script re-arm, which reads `player_team` right after FINISH; the request with the local flip is the
-   original's order.)
-   *Test first* (`packages/central/test/bridgeClanSwap.test.ts`, new, over the fixtures like `bridgeClanTag.test.ts`; skips
-   without them): an affiliation-4 game played to its end, the host's swap request taken and the views flipped; a
-   joiner's request refused; a second request in the same return refused; affiliation 1 refused.
+3. This part isn't published.
 4. **Docs**: research 91's "All Switch" row and research 165 §8's parenthesis corrected (R309.5, R309.2); roadmap 06
    SVC-11's "the side swap" pointed at this note and ONL-20b.
 
@@ -369,12 +359,7 @@ D:L162973-162982, `FUN_002bada0` D:L160255-160259, `FUN_0027d540` FINISH D:L1259
   built them. `packages/ui/test/screens/clanGameSwapSides.test.ts` (synthetic) and `gameLobbyScreen.test.ts` (the
   `SwapClanSides` sequence over the machine: START, WAIT 5, FINISH, the default TERRORIST type re-armed, the unlock after
   the WAIT 10).
-- **Item 3** (server `bridge.ts` `clanSwap`; the match socket's `clanSwap`, additive under protocol 11): the room takes the
-  request only from the host, in affiliation 4, not launched, with no countdown, at the host's swap index 1 (the lobby a
-  match returned to, once per return); refusals to the requester only (`host`, `clan`, `swap`, `launched`, `countdown`,
-  `seat`), nothing changed; taken, `Room.swapSides` then `PreMatch.swapSides`, every seat told. The countdown refusal is
-  the room keeping the screen's rule, as `SWITCH_CLOSED_AT_COUNTDOWN_READING` keeps SWITCH TEAMS' (the stored kits are read
-  at the countdown's start). `packages/central/test/bridgeClanSwap.test.ts` (MP72).
+- **Item 3**: this part isn't published.
 - **The kits** (server `bridge.ts`): no new code -- the launch reads each seat's stored record by its side then
   (`storedLoadouts`), so every seat is armed for its new side (`CLAN_SWAP_CLIENT_KIT_READING`).
 - **The lock** (`CLAN_SWAP_LOCK_PLACEHOLDER`): no join refused; a join in the window placed under the flag as it stands.

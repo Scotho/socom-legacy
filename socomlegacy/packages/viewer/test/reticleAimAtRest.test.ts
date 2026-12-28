@@ -13,7 +13,7 @@ import { PIP_RENDER_ORDER, type Reticle } from '../src/reticle';
 import { packGround, WalkMode, type Stance } from '../src/walk';
 
 /**
- * The root of Craig's playtest (2026-11-22, a release blocker; `reticleCentreStill.test.ts`) and the fresh review's F1-F4
+ * The root of Scotho's playtest (2026-11-22, a release blocker; `reticleCentreStill.test.ts`) and the fresh review's F1-F4
  * (2026-11-22, seat-kill): the reticle's centre mark and ring, driven through the page's real per-frame path -- the walk
  * (`WalkMode.frame`, the posed root, `PlayerCamera`'s tick and drawn view), `matchFirearm`'s `aimReticle` (the aim it
  * hands the reticle) and the `Reticle` class's own render (the ring's and the pip's meshes).
@@ -21,13 +21,15 @@ import { packGround, WalkMode, type Stance } from '../src/walk';
  * The original's centre is no projection: `(320 + kit+0x18 + kit+0x20, 224 + kit+0x1c + kit+0x24)` (`FUN_00216770`
  * D:L70421-70424), `+0x18/+0x1c` zeroed each pass (`FUN_005aa6e0` D:L464320-464321), its ring's and pip's corners
  * truncated (D:L70428-70430; `FUN_00364770` D:L261801-261802). Where the drawn camera is the game's, the page hands the
- * reticle the frame's exact centre, so nothing moves at rest; where the drawn camera is displaced (H309's near
- * clearance, the jump's overhead cap) the round's line is projected (`RETICLE_DISPLACED_CAMERA_AIM_ADAPTATION`) and added
- * after the truncated corner, so the real slide moves the mark smoothly, never a whole PS2 pixel at a time.
+ * reticle the frame's exact centre, so nothing moves at rest; where the drawn camera is displaced (since CAMERA C1, LATER
+ * 2248, only the jump's overhead cap; H309's near clearance and body-side pull-backs until it) the round's line is
+ * projected (`RETICLE_DISPLACED_CAMERA_AIM_ADAPTATION`) and added after the truncated corner, so the real slide moves the
+ * mark smoothly, never a whole PS2 pixel at a time.
  *
- * The re-review's R2 (2026-11-22): (e) puts real walls beside the body -- the x axis, the body-side pull-back, a pinned
- * peek's recheck, a parapet whose edge the breath crosses and a roof's edge met sideways in a jump. Where the drawn
- * camera itself jumps in one frame the mark moves with the picture (`expectMovesWithPicture`), more than a 1080p pixel.
+ * The re-review's R2 (2026-11-22): (e) puts real walls beside the body -- the x axis, a face the pass passes from behind,
+ * a pinned peek, a parapet whose edge the breath crosses and a roof's edge met sideways in a jump. Since CAMERA C1 (LATER
+ * 2248) the drawn camera is the game's at each of them and the mark is the original's centre, still (was: displaced by
+ * H309's guards, the mark moving with the picture).
  * The subject's reticle goes through `hudAim` (`matchFirearmSubject.test.ts`, R3).
  *
  * What this harness cannot reach (a served check): the Xbox prototype's path (it bypasses `hudAim`; the fork is frozen),
@@ -48,7 +50,7 @@ type Frame = typeof HD;
 const PIP_AT: [number, number] = [40, 30];
 
 interface Rig { fly: FlyCamera; walk: WalkMode; reticle: Reticle; aimReticle: (dt: number) => void; inner: Inner }
-interface Inner { walker: { jump(): boolean; airborne: boolean; action: { name: string } | null }; player: { jumping: boolean } }
+interface Inner { walker: { jump(): boolean; airborne: boolean; action: { name: string } | null } }
 
 function rig(polys: WorldPoly[], opts: { scoped?: boolean; yaw?: number; pitch?: number; stance?: Stance } = {}): Rig {
   const ground = packGround(
@@ -114,17 +116,6 @@ function expectStill(run: ReturnType<typeof frames>, label: string): void {
   }
 }
 
-/** The pip and the ring never step a whole frame pixel between two frames, on both frames. */
-function expectSmooth(run: ReturnType<typeof frames>, label: string): void {
-  for (const f of ['hd', 'ps2'] as const) {
-    for (const part of ['ring', 'pip'] as const) {
-      for (const axis of [0, 1] as const) {
-        expect(maxStep(run[f].map((d) => d[part][axis])), `${label}: ${f} ${part} axis ${axis}`).toBeLessThan(1);
-      }
-    }
-  }
-}
-
 describe('(a) standing still in the open: the drawn camera is the game\'s, the centre exact', () => {
   for (const [label, scoped, yaw, pitch] of [['the head view', true, 37, -5], ['third person', false, 37, -5], ['third person, level', false, 0, 0]] as const) {
     it(`${label}, 300 frames on the breathing root: the ring and the pip never move, the original's (320, 224)`, () => {
@@ -143,22 +134,24 @@ describe('(a) standing still in the open: the drawn camera is the game\'s, the c
   }
 });
 
-describe('(b) a roof inside the near rectangle (the drawn camera slid, H309), the breathing root across the margin', () => {
+describe('(b) a roof inside the near rectangle, the breathing root across the margin: since CAMERA C1 the drawn camera is the game\'s', () => {
   // The roof 26.3 over the floor: the standing third-person camera's near rectangle meets it on some breaths and not
-  // others, so the drawn eye slides under it by 0 .. 0.15 units at the idle's rhythm.
-  it('the drawn camera is displaced on some frames: the signal says so', () => {
+  // others. Was (H309 to C1): the drawn eye slid under it by 0 .. 0.15 units at the idle's rhythm and the mark moved with
+  // the slide (RETICLE_DISPLACED_CAMERA_AIM_ADAPTATION); since CAMERA C1 (LATER 2248, research 90 §10.2) the drawn camera
+  // is the pass's and the mark the original's centre on every frame.
+  it('the drawn camera is the game\'s on every frame: the signal says so', () => {
     const r = rig([floor, roof(26.3)]);
     let slid = 0, centred = 0;
     frames(r, 300, breathing(14.5, 0.05), () => { if (r.walk.aimCentred()) centred++; else slid++; });
-    expect(slid).toBeGreaterThan(0);
-    expect(centred).toBeGreaterThan(0);
+    expect(slid).toBe(0);
+    expect(centred).toBe(300);
   });
 
-  it('300 frames: the pip and the ring move with the slide, never a whole frame pixel frame to frame', () => {
+  it('300 frames: the pip and the ring never move, the original\'s centre', () => {
     const r = rig([floor, roof(26.3)]);
     const run = frames(r, 300, breathing(14.5, 0.05));
-    expectSmooth(run, 'the marginal roof');
-    expect(distinct(run.hd.map((d) => d.pip[1]))).toBeGreaterThan(1);     // the slide is real motion: it is shown
+    expectStill(run, 'the marginal roof');
+    expect(run.ps2[0]!.pip).toEqual([360, 254]);
   });
 
   it('a roof the camera always clears under the breath (26.46): the centre exact, as in the open', () => {
@@ -167,21 +160,21 @@ describe('(b) a roof inside the near rectangle (the drawn camera slid, H309), th
   });
 });
 
-describe('(c) a jump under a low face (the jump\'s overhead cap, JUMP_OVERHEAD_CAMERA_ADAPTATION)', () => {
+describe('(c) a jump under a low face: since the jump cap\'s removal the drawn camera is the game\'s, the mark exact', () => {
   // A standing jump's posed root rises to 15.08 (the clip's, `playerCamera.test.ts`; here a synthetic arc 11.484 ->
-  // 15.08 -> 11.484 over a second), so the look point rises through a roof at 24 and the cap lowers the drawn camera
-  // by 0 .. 3 units while the game's eye rises: the aim point leaves the frame's centre by up to ~1.5 PS2 pixels.
+  // 15.08 -> 11.484 over a second), so the look point rises through a roof at 24. Was (2026-11-22 to 2026-12-15): the cap
+  // (JUMP_OVERHEAD_CAMERA_ADAPTATION) lowered the drawn camera by 0 .. 3 units and the aim point left the frame's centre by
+  // up to ~1.5 PS2 pixels; removed on the owner's answer (research 90 §10.3: B-20's original sees over such a roof).
   const arc = (k: number): number => 11.484 + (15.08 - 11.484) * Math.sin((Math.PI * Math.min(k, 60)) / 60);
-  it('a standing jump under a roof at 24: the gate opens, the drawn camera moves, the pip never steps a whole frame pixel', () => {
+  it('a standing jump under a roof at 24: centred every frame, the ring and the pip still', () => {
     const r = rig([floor, roof(24)]);
     frames(r, 20, () => 11.484);
     expect(r.inner.walker.jump(), 'the jump starts').toBe(true);
-    let open = 0, slid = 0;
-    const run = frames(r, 80, arc, () => { if (r.inner.player.jumping) open++; if (!r.walk.aimCentred()) slid++; });
-    expect(open, 'the jump\'s gate was open').toBeGreaterThan(0);
-    expect(slid, 'the drawn camera was displaced').toBeGreaterThan(0);
-    expect(distinct(run.hd.map((d) => d.pip[1])), 'the drawn camera\'s slide is shown').toBeGreaterThan(2);
-    expectSmooth(run, 'the jump under the roof');
+    let air = 0, slid = 0;
+    const run = frames(r, 80, arc, () => { if (r.inner.walker.airborne || r.inner.walker.action) air++; if (!r.walk.aimCentred()) slid++; });
+    expect(air, 'the jump ran').toBeGreaterThan(0);
+    expect(slid, 'displaced on no frame').toBe(0);
+    expectStill(run, 'the jump under the roof');
   });
 });
 
@@ -206,89 +199,72 @@ function eyes(r: Rig): { x: number[]; y: number[]; z: number[]; push: () => void
   return out;
 }
 
-/**
- * A discrete move of the drawn camera (the near clearance engaging or letting go in one frame, the cap meeting a roof's
- * edge) moves the whole picture, and under RETICLE_DISPLACED_CAMERA_AIM_ADAPTATION's default the mark with it. What is
- * held: never a whole PS2 pixel on the PS2 frame (the old grid's step), and on 1080p no step of a frame pixel or more
- * on a frame where the drawn eye itself did not move by `jump` units -- the mark moves only with the picture.
- */
-function expectMovesWithPicture(run: ReturnType<typeof frames>, eye: ReturnType<typeof eyes>, label: string, jump = 0.4): number {
-  for (const part of ['ring', 'pip'] as const) {
-    for (const axis of [0, 1] as const) {
-      expect(maxStep(run.ps2.map((d) => d[part][axis])), `${label}: ps2 ${part} axis ${axis}`).toBeLessThan(1);
-    }
-  }
-  let worst = 0;
-  for (let k = 1; k < run.hd.length; k++) {
-    const step = Math.max(Math.abs(run.hd[k]!.pip[0] - run.hd[k - 1]!.pip[0]), Math.abs(run.hd[k]!.pip[1] - run.hd[k - 1]!.pip[1]));
-    const moved = Math.hypot(eye.x[k]! - eye.x[k - 1]!, eye.y[k]! - eye.y[k - 1]!, eye.z[k]! - eye.z[k - 1]!);
-    if (step >= 1) expect(moved, `${label}: frame ${k} the pip stepped ${step} hd px with the drawn eye still`).toBeGreaterThan(jump);
-    worst = Math.max(worst, step);
-  }
-  return worst;
-}
-
-describe('(e) a wall beside the body (the drawn camera slid on x, H309), the breathing root', () => {
-  it('a wall leaning in over the body, inside the near rectangle: the clearance slides the drawn eye on x every frame, the pip with it, never a whole frame pixel', () => {
+describe('(e) a wall beside the body, the breathing root: since CAMERA C1 the drawn camera is the game\'s, the mark exact', () => {
+  // Was (H309 to C1): the near clearance and the body-side pull-back moved the drawn camera here and the mark moved with it
+  // (RETICLE_DISPLACED_CAMERA_AIM_ADAPTATION, never a whole frame pixel); since CAMERA C1 (LATER 2248, research 90 §10.2)
+  // the drawn camera is the pass's, `aimCentred` holds on every frame and the ring and the pip are the original's centre.
+  it('a wall leaning in over the body, inside the near rectangle: centred every frame, the mark still', () => {
     const r = rig([floor, leaning(0.7, 4)]);
     frames(r, 30, breathing(14.5, 0.05));
     const eye = eyes(r);
     let slid = 0;
     const run = frames(r, 300, breathing(14.5, 0.05), () => { eye.push(); if (!r.walk.aimCentred()) slid++; });
-    expect(slid, 'displaced every frame').toBe(300);
-    expect(Math.max(...eye.x) - Math.min(...eye.x), 'the drawn eye slides on x with the breath').toBeGreaterThan(0.1);
-    expect(Math.abs(eye.x[299]! - r.walk.fireAim()!.eye[0]!), 'the slide is the drawn camera\'s, not the game\'s').toBeGreaterThan(0.3);
-    expectSmooth(run, 'the leaning wall');
-    expect(distinct(run.hd.map((d) => d.pip[0])), 'the slide on x is shown').toBeGreaterThan(1);
+    expect(slid, 'displaced on no frame').toBe(0);
+    expect(Math.abs(eye.x[299]! - r.walk.fireAim()!.eye[0]!), 'the drawn eye is the game\'s').toBeLessThan(1e-9);
+    expectStill(run, 'the leaning wall');
   });
 
-  it('a wall between the body and its eye, which the pass passes from behind: the body-side pull-back holds the drawn eye in, the pip steady', () => {
+  it('a wall between the body and its eye, which the pass passes from behind: the drawn eye is the pass\'s behind it, the mark still', () => {
+    // The one-sided pass passes the face from behind (LATER 1057), so the pass's eye stands behind the wall; the drawn eye
+    // is it (unguarded since C1: research 90 §10.2). Was: the body-side pull-back held the drawn eye in at z < 10.
     const r = rig([floor, wallZAway(10)]);
     frames(r, 30, breathing(14.5, 0.05));
     const eye = eyes(r);
     let slid = 0;
     const run = frames(r, 300, breathing(14.5, 0.05), () => { eye.push(); if (!r.walk.aimCentred()) slid++; });
-    expect(slid, 'displaced every frame').toBe(300);
-    expect(Math.max(...eye.z), 'the drawn eye pulled in to the wall\'s body side').toBeLessThan(10);
+    expect(slid, 'displaced on no frame').toBe(0);
     expect(r.walk.fireAim()!.eye[2], 'the game\'s eye the pass\'s').toBeCloseTo(28.75, 3);
-    expectSmooth(run, 'the pull-back');
+    expect(Math.min(...eye.z), 'the drawn eye is the pass\'s, behind the wall').toBeGreaterThan(10);
+    expectStill(run, 'the face passed from behind');
   });
 
-  it('a pinned peek beside a wall (the peek\'s two anchors and the frame\'s peek recheck): displaced, the pip never a whole frame pixel', () => {
+  it('a pinned peek beside a wall: centred every frame, the mark still', () => {
     const r = rig([floor, wallX(1)]);
     r.walk.peekPin = 1;
     frames(r, 30, breathing(14.5, 0.05));
     let slid = 0;
     const run = frames(r, 300, breathing(14.5, 0.05), () => { if (!r.walk.aimCentred()) slid++; });
-    expect(slid, 'displaced every frame').toBe(300);
-    expectSmooth(run, 'the peek beside the wall');
+    expect(slid, 'displaced on no frame').toBe(0);
+    expectStill(run, 'the peek beside the wall');
   });
 
-  it('a parapet whose edge the breath crosses: the clearance engages and lets go in one frame, the mark moves only with the picture', () => {
-    // The wall 1 beside the eye, its top at 23.5: the near rectangle's lower corners meet it on the low breaths only,
-    // and there the clearance pushes the drawn eye 0.9 units off it in one frame (measured here, 2026-11-22: the pip
-    // steps 1.84 px at 1080p, 0.62 PS2 px, with the picture; RETICLE_DISPLACED_CAMERA_AIM_ADAPTATION's default).
+  it('a parapet whose edge the breath crosses: centred every frame, the mark still (the clearance no longer engages and lets go)', () => {
+    // Was (H309 to C1): the clearance pushed the drawn eye 0.9 units off the parapet in one frame on the low breaths and the
+    // pip stepped 1.84 px at 1080p with the picture.
     const r = rig([floor, wallX(1, 23.5)]);
     frames(r, 30, breathing(14.5, 0.05));
     const eye = eyes(r);
-    let slid = 0, centred = 0;
-    const run = frames(r, 300, breathing(14.5, 0.05), () => { eye.push(); if (r.walk.aimCentred()) centred++; else slid++; });
-    expect(slid).toBeGreaterThan(0);
-    expect(centred).toBeGreaterThan(0);
-    expect(maxStep(eye.x), 'the drawn eye\'s own step on x').toBeGreaterThan(0.8);
-    expect(expectMovesWithPicture(run, eye, 'the parapet')).toBeGreaterThan(1);
+    let slid = 0;
+    const run = frames(r, 300, breathing(14.5, 0.05), () => { eye.push(); if (!r.walk.aimCentred()) slid++; });
+    expect(slid).toBe(0);
+    expect(maxStep(eye.x), 'the drawn eye no longer steps on x').toBeLessThan(1e-9);
+    expectStill(run, 'the parapet');
   });
 
-  it('a jump beside a roof\'s edge (the cap entered sideways): the cap moves the drawn camera, the mark only with it', () => {
+  it('a jump beside a roof\'s edge (not over the body\'s axis): the jump\'s cap does not open on it; centred every frame', () => {
+    // The cap casts on the body's axis (`JUMP_OVERHEAD_CAMERA_ADAPTATION`, `PlayerCamera.overheadTop`), and this roof starts
+    // 0.5 beside it. Was (H309 to C1): the near clearance and the body-side pull-back moved the drawn camera off the roof's
+    // edge in the jump and the mark with it; since CAMERA C1 nothing moves it there: the drawn camera is the pass's through
+    // the jump (unguarded: research 90 §10.2).
     const r = rig([floor, roofFrom(24, 0.5)]);
     frames(r, 20, () => 11.484);
     expect(r.inner.walker.jump(), 'the jump starts').toBe(true);
     const arc = (k: number): number => 11.484 + (15.08 - 11.484) * Math.sin((Math.PI * Math.min(k, 60)) / 60);
-    const eye = eyes(r);
-    let slid = 0;
-    const run = frames(r, 80, arc, () => { eye.push(); if (!r.walk.aimCentred()) slid++; });
-    expect(slid, 'the drawn camera was displaced').toBeGreaterThan(0);
-    expectMovesWithPicture(run, eye, 'the roof\'s edge');
+    let slid = 0, air = 0;
+    const run = frames(r, 80, arc, () => { if (r.inner.walker.airborne || r.inner.walker.action) air++; if (!r.walk.aimCentred()) slid++; });
+    expect(air, 'the jump ran').toBeGreaterThan(0);
+    expect(slid, 'the drawn camera was the game\'s throughout').toBe(0);
+    expectStill(run, 'the roof\'s edge');
   });
 });
 

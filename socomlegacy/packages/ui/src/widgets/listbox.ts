@@ -1,5 +1,6 @@
+import { variantName } from '@s2u/archive/mapNames';
 import type { DialogBinding, DialogWidget, ListboxColumn } from '../dialog';
-import { BINDING_DEFAULT_CODE, DIALOG_EVENTS } from '../dialog';
+import { BINDING_DEFAULT_CODE, DIALOG_BUTTONS, DIALOG_EVENTS } from '../dialog';
 import type { UiClip, UiDrawItem } from '../compositor/drawList';
 import { drawnAlpha, UI_FRAME } from '../compositor/frame';
 import { newSprite, stepImagePulse, type UiSprite } from '../compositor/scene';
@@ -215,6 +216,8 @@ const CELL_PRINT_BYTES = 800;
 export interface ListboxItem {
   captions: string[];
   codes: number[][];
+  /** CREATE GAME only (OT.R251, a browser adaptation): the fan map's credited name is fitted to the map column. */
+  fitMapLabel?: boolean;
   /** Per cell: an IMAGE column's cell, or null for a text cell (whose text is `captions` / `codes` at that index). */
   images: (ListboxImageCell | null)[];
   /** Per cell: a keyed cell's `COLOR` (LISTBOX_ARRAY_CELL_KEYS_READING), drawn over the row's colour; null for none. */
@@ -307,8 +310,12 @@ export class ListboxWidget implements Widget {
   }
 
   private item(captions: string[], binding: DialogBinding, focus: DialogBinding, userData: string | null, images: (ListboxImageCell | null)[] = []): ListboxItem {
+    const codes = captions.map((c) => captionCodes(c, this.ctx.captions).codes);
+    // The fan map's credited name may be wider than the stock mission column; every other caption as the original draws it.
+    const fitMapLabel = (this.name === 'AVAILABLE_MISSIONS' || this.name === 'SELECTED_MISSIONS') && !!captions[1]
+      && variantName(Number(captions[0]), 'xmas') === captions[1];
     return {
-      captions, codes: captions.map((c) => captionCodes(c, this.ctx.captions).codes), images: captions.map((_, i) => images[i] ?? null),
+      captions, codes, ...(fitMapLabel ? { fitMapLabel } : {}), images: captions.map((_, i) => images[i] ?? null),
       colors: captions.map(() => null), wrapped: captions.map(() => null), binding, focus, userData, selectable: true, column: false, glow: noGlow(),
       alpha: LISTBOX_ROW_ALPHA_START_READING,
     };
@@ -534,6 +541,17 @@ export class ListboxWidget implements Widget {
   }
 
   /**
+   * `LISTBOX_ROW_TAP_ADAPTATION`: whether a CROSS press is the list's -- a row's own binding or one of the list's names an
+   * animation the scripts have (`input`'s steps 1 and 2). A NOSELECT list with none (a ladder, a page of stats) has no row
+   * a pointer could choose.
+   */
+  takesCross(host: WidgetHost): boolean {
+    const cross = DIALOG_BUTTONS.CROSS!;
+    return this.items.some((it) => it.binding.code === cross && host.hasAnimation(it.binding.animation))
+      || this.bindings.some((b) => b.code === cross && b.state === PAD.FALLING && host.hasAnimation(b.animation));
+  }
+
+  /**
    * `LISTBOX_ROW_TAP_ADAPTATION`: the focus straight to row `index` -- the offset in the window from the top row (the tick
    * scrolls to it, as after `SetFocusIndex`), then the landing row's events alone, as one pad step fires them (`move`):
    * its FOCUS_ANIM, SELECTION, the list's ONFOCUS bindings by the argument rule. The rows between fire nothing (the
@@ -736,8 +754,14 @@ export class ListboxWidget implements Widget {
             return;
           }
           placed.cells.push({ item: i, column: c, kind: 'text', x: cx, y: cy, lines: [] });
+          let scale = listboxCellScale(s.scale, col);
+          if (it.fitMapLabel && c === 1 && this.face) {
+            const room = this.image.w - 2 * s.leftMargin - (col?.position ?? 0);
+            const width = measureText(this.face, codes, scale).width;
+            if (room > 0 && width > room) scale *= room / width;
+          }
           pushIf(out, glyphsAt(this.name, this.face, codes, cx, cy, {
-            scale: listboxCellScale(s.scale, col), rightJustified: col?.rightJustified ?? false, color: it.colors[c] ?? color, alpha: it.alpha,
+            scale, rightJustified: col?.rightJustified ?? false, color: it.colors[c] ?? color, alpha: it.alpha,
           }, scissor));
         });
       }

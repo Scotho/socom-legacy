@@ -34,12 +34,9 @@
    No glass needs to break first. **Whether a real map offers such a place** within reach is section 4's sweep.
 4. **The port differs on both sides** (P; section 3). The page picks C4's surface with `aimPick`: the first face
    that the movement does not skip, with no material rule. So a pane that takes the charge (Frostfire's `pane1`,
-   shield 0, research 210 section 6) is planted on. The room's `c4Line` counts every face before the point as a wall,
-   panes included, so it refuses a target behind glass (`c4 walled`) that the original would take.
-5. **The change** (section 5, ruled by the main controller): the page picks on the opaque record (`c4AimPick`), the
-   room's `c4Line` passes over what the aim looks through, the switch press keeps the old line (`actionLine`), and a
-   plant reached through a looked-through face is taken only inside the original's read reach,
-   `C4_THROUGH_REACH_READING` (19.9 u; section 5, item 4). Of the C4 targets on the disc, 21 panes and bottles are no
+   shield 0, research 210 section 6) is planted on. 
+5. **The change** (section 5, ruled by the main controller): the page picks on the opaque record (`c4AimPick`), and a plant reached through a looked-through face is taken only inside the original's read reach,
+   `C4_THROUGH_REACH_READING` (19.9 u). Of the C4 targets on the disc, 21 panes and bottles are no
    longer plantable; the 10 mixed keep a kept face (section 4).
 
 ## 1. The two records and who reads them (D)
@@ -97,13 +94,7 @@ On an unchanged surface that is never.
   `aimHitKept` (`viewer/src/net/aimQuery.ts`; `aimPickBlocks`, `scene/src/projectile.ts`). It keeps the opaque hit,
   but returns it only as the fallback of `.pick` (an action hit nearer than it wins). Its `opaquePath` names the node
   but not the point or the polygon.
-- **Room** (`match/src/room.ts` `placeCharge`, the C4 branch): `c4TargetAt(surface.path)`, `c4InReach`, then `c4Line`
-  (`viewer/src/equipment.ts`). `c4Line` returns `walled` on any face of another node before the point, and its
-  `firstAtPoint` takes the first face of the named node along each eye's line, both with no material rule. The
-  material it reports is the named node's face at the point, refused only when it is `INVISIBLE_DI`.
-- `c4Line`'s head line has no original: it is the port's guard against a page naming a surface it could not have
-  aimed at (PF-05, LATER 121, 139, 144). Because the room does not see the page's view, it is kept. Its walls must not
-  include what the original's aim looks through, or it refuses what the original takes.
+- This part isn't published.
 
 ## 4. The disc: which C4 targets carry looked-through surfaces (S)
 
@@ -154,8 +145,7 @@ box comes within 32 u along the ground of the target's kept faces' box, heights 
 
 (b) The original's reach is the hip's, `body+0x208 < 396` (19.9 u; section 1); the port's is `C4_REACH_READING`, 32 u
 from the feet along the ground (research 202 s2.1, 210 s9.1). The five rows marked "wider reach only" would be planted
-on through a pane or a fence only because the port's reach is wider. **Refused** by the main controller's ruling
-(section 5, item 4): a through-face plant is held to `C4_THROUGH_REACH_READING`. The gap is a lower bound on the
+on through a pane or a fence only because the port's reach is wider. **Refused** by the main controller's ruling: a through-face plant is held to `C4_THROUGH_REACH_READING`. The gap is a lower bound on the
 feet-to-point distance of any such plant (the head's line crosses the pane between the feet and the point), so each of
 the five is refused from every stand point; `c4GlassPick.test.ts` names each with its gap, and the within-reach rows as
 taken at their gap (a stand point that near may not exist on the map).
@@ -166,80 +156,7 @@ taken at their gap (a stand point that near may not exist on the map).
    `actionRayDetail` with the map's material table (`surfaceMaterial`, byte 0 the map's `defaultMaterial`) -- the eye
    query's admission, front faces only, the first face per owner, `aimHitKept`. `ActionRayDetail` gains `opaque`, the
    opaque record itself whether or not an action hit wins `.pick`. Was `aimPick`.
-2. **The room's C4 line** (`viewer/src/equipment.ts` `c4Line` and its `firstAtPoint`): a face the aim's material rule
-   looks through (`materialThrough`, `aimPickBlocks`) is neither a wall nor the aimed face (items 4-5). The head line
-   itself stays: it is the port's guard (section 3), not the original's.
-3. **The switch press keeps today's line**: `actionLine` (the line without the opaque rule). A switch's named face is
-   the action record's -- a hit the aim does not keep, on an action node (`FUN_005aa6e0` D:L464171-464194), such as an
-   `ACTION` volume -- which the opaque rule would refuse. Pinned by `match/test/roomBarriers.test.ts` ("a switch whose
-   named face is ACTION is still pressed"), red while the switch press called `c4Line`.
-
-4. **A through-face plant is held to the original's read reach** (the main controller's ruling, 2026-11-16, a choice
-   between readings logged for the owner): a plant whose target is reached through a face the aim looks through -- the
-   behaviour this fix opens -- is taken only when the struck point is within `C4_THROUGH_REACH_READING` of the feet.
-   **The measure**: the feet to the struck point along the ground, strict (`c4InReach`), the port's reach measure today;
-   it stands in for the original's 3-D distance from `skel_root` to the aimed point, `body+0x208 < 396`
-   (`FUN_005be9a0` D:L475400-475405; research 202 s2.1), until the hip gate is ported (LATER 1139). **What marks a plant
-   through** (the controller's cure A): only a face the aim's MATERIAL rule looks through (`materialThrough`,
-   `aimPickBlocks`: VOLUMETRIC, LIQUID, `PENETRATION` >= 0.98 without PICKUP), of another node, before the point on the
-   room's line from the head (`c4Line`). In the room `placeCharge` drops a through plant beyond the reading
-   `c4 reach`; every other plant keeps `C4_REACH_READING` (32). Why the original's number: where the fix creates
-   behaviour, it is created at the original's own number, so the port moves toward the original in all 21 +
-   through-face cases and away from it in none.
-5. **Every other face is judged exactly as before C4-GLASS** (cure A): `c4Line` passes over only what the material
-   rule looks through. A ground face with no side bit or a `m_cameratype` 2 face that the head's line crosses before
-   the point is a wall, as it always was (`c4Line`'s filter passes bit 18 only), and a line that passes above one is
-   clear: an ordinary plant at 20-32 u is taken or refused as today. (The first review's finding 1 had the room pass
-   such faces like the page's eye query; that is withdrawn here: the page follows the room instead, item 6.) A named
-   node's `INVISIBLE_DI` face within the slack is kept only when no other face of that node is, so a kept face behind
-   an `INVISIBLE_DI` shell wins on both sides, and a page naming the shell itself is still refused by name ('c4 surface').
-   **Census** (cure A's check; a throwaway dev-disc test, `agent/wm-swap-c4census` 6053e8409d, never merged; run on a
-   box with the disc, record `box/wm-swap-c4census-6053e8409/keep/c4-census.txt`, sha256 ddcfcb07c5bf...): for every
-   C4 target whose faces the aim all keeps, plants from stand points 20..31 u along the ground in front of each kept side
-   face, both sides (head by `headEye(headPoint)` standing), judged today (the line before C4-GLASS, reach 32), on the
-   head as first pushed (893873da11) and on this cure. **14,706 plants on 11 maps; today 4,545 taken. The cure changes
-   0.** The head as first pushed changed **2,725 verdicts** (MP6 990, MP61 641, MP73 375, MP62 288, MP7 188, MP82 156,
-   MP51 87) and, besides them, the reason of 1,233 refusals (walled -> `c4 reach`): the cure was needed (the author's
-   expectation that it changed only reasons was wrong). On the cure 238 of those plants are `through` (a looked-through
-   face before a solid target): walled today, refused beyond `C4_THROUGH_REACH_READING` now -- the same verdict.
-6. **The page follows the room's head line** (cure B). The room judges from the head (`placeCharge`: `headEye` on
-   `headPoint(startBody)`); the page has the same body (`WalkMode.startBody`, `GrenadeSource.startBody`, LATER 366's
-   function) and asks the same line from the same head, with its camera's eye among the eyes as the room's are
-   (`c4AimPick` with `head`): a line the room refuses (walled, missed) gives no target and no prompt, and the line's
-   `through` marks the pick. Where the camera's line and the head's differ -- a pane the head's line crosses below the
-   camera's, or one the camera's line crosses above the head's -- the page now answers as the room
-   (`c4GlassPick.test.ts`, cures A and B, one worked case each way). Without a body (a page with none; the tests'
-   `GrenadeThrower`) the camera's line alone decides `through` (`throughBefore`). Left as found: the page's pick drops
-   back faces where the head's line counts another node's back face a wall -- now the head's line decides, so the page
-   refuses with the room.
-
-**The head-line guard is the port's, and the page now shows it** (the main controller, 2026-11-16; LATER 1140). The
-room's line from the head to the struck point comes from ruling PF.R18 (2026-10-05, `docs/plans/2026-10-04-three-maps-and-feel.md`:
-"the room validates eligibility, reach, the final surface's material and a clear head line -- the `useDoor` split, 92
-s4"), widened by LATER 121, 139, 144 and 305 (research 210 s9.1). It is labelled neither a reading nor an adaptation: it
-is a controller's ruling, and its one named stand-in is its slack, `C4_SURFACE_SLACK_PLACEHOLDER` ("nothing of the
-game's", research 210 s9.1). By section 1 the original tests **no** line in the plant's start (`FUN_005be9a0`
-D:L475379-475453) or its callback (`FUN_005c1970` D:L476905-476985): where the head's line is walled but the aim's
-opaque record rests on an accepting target inside reach -- a wall between the head and a point the camera sees over it,
-say -- the original shows the prompt and takes the plant. Before C4-GLASS the port showed that prompt and the room then
-refused the plant (`c4 walled`); with cure B the page hides the prompt there too. So in those walled cases the fix makes
-the page agree with **the room, not the original** (finding 1 of the second follow-up, standing as built: a prompt the
-room then refuses is worse than none). Whether the original plants through a solid wall inside reach, and what label the
-guard carries, is LATER 1140, for the owner.
-
-**Every caller of the two lines** (the whole workspace: viewer, match, central, tools, shared):
-
-| caller | calls | why |
-|---|---|---|
-| `match/src/room.ts` `placeCharge` (the C4 branch, the start-eye fallback and the head line) | `c4Line` | C4: the opaque record |
-| `match/src/room.ts` `useAction` (the SWITCH and crane press, two calls) | `actionLine` | the action record's face (item 3) |
-| `viewer/src/equipment.ts` `c4AimPick` (from `grenade.ts` `c4Pick`, with the head) | `c4Line` | the page asks the room's line (item 6) |
-| `viewer/test/c4Line.test.ts`, `accessBarriers.test.ts`, `c4GlassPick.test.ts` | `c4Line` | C4's line under test |
-| `viewer/test/cranes.test.ts` (the crane press), `enowapiStandDisc.test.ts` (Enowapi's lever) | `actionLine` | the room's switch press under test |
-| `tools/test/refusalMirrors.test.ts` ('throw: c4 *', 'throw: c4 surface') | names `equipment.ts:c4Line` | C4's refusals: unchanged |
-
-No caller in `central/`, `shared/` or `tools/` code. Comments that name `c4Line` for the switch (`room.ts` above
-`useAction` and after the switch's call) are outside the claim's lines and left for the next touch of `useAction`.
+2. This part isn't published.
 
 **The reach everywhere** (the hip gate, `body+0x208 < 396` from `skel_root`, for every plant) is LATER 1139, gated on
 research 394's owed watch.
@@ -254,7 +171,7 @@ present with it on a plantable surface seen through a pane, a fence or a net wit
 | name | value | what it stands in for | what would settle it |
 |---|---|---|---|
 | `C4_HIP_POINT_READING` (`viewer/src/equipment.ts`; `net/shotCone.ts` `hipPoint`, `grenade.ts` `c4Pick`, `match/src/room.ts` `placeCharge`) | the hip C4's gate measures from: straight over the feet at the move's root, else the stance's (11.484 / 5.504 / 2.168) (section 8.3) | the original's `skel_root` as `FUN_00215c10` reads it (stand and prone matched on r0004 to four decimals; crouch one of two idles; the moving heights, the posed x/z, the peek, the tilt left out) | a read of which crouch idle plays (5.5039 or 4.7070) and of the root through the plant's own clip |
-| `C4_THROUGH_REACH_READING` (retired 2026-11-18, LATER 1139: section 8) | was sqrt 396 = 19.9 u, the feet to the struck point along the ground, strict, for a plant reached through a face the aim looks through (section 5, item 4) | the original's `body+0x208 < 396`: the squared 3-D distance from `skel_root` to the aimed point (`FUN_005be9a0` D:L475400-475405; research 202 s2.1, STRONG; its writer caught running, research 394) | research 394's owed watch with C4 held at a target 19.8 / 20.0 u; then the hip gate (LATER 1139) |
+| `C4_THROUGH_REACH_READING` (retired 2026-11-18, LATER 1139: section 8) | was sqrt 396 = 19.9 u, the feet to the struck point along the ground, strict, for a plant reached through a face the aim looks through | the original's `body+0x208 < 396`: the squared 3-D distance from `skel_root` to the aimed point (`FUN_005be9a0` D:L475400-475405; research 202 s2.1, STRONG; its writer caught running, research 394) | research 394's owed watch with C4 held at a target 19.8 / 20.0 u; then the hip gate (LATER 1139) |
 
 ## 8. One hip gate (LATER 1139)
 
@@ -273,10 +190,9 @@ from the hip (`skel_root`) to the aim's point, strict, with no reach along the g
 The port now has ONE gate, the same on the page and in the room: `c4InReach(hip, point)`, `|point - hip|^2 <
 C4_HIP_REACH_SQ` (396), in `viewer/src/equipment.ts`, read by `c4TargetOf` on the page and by `placeCharge` in the
 room. It retires `C4_REACH_READING` (32 u, the action's default reach, from the feet along the ground) and
-`C4_THROUGH_REACH_READING` (sqrt 396 from the feet along the ground, for a through-face plant only, section 5 item 4),
+`C4_THROUGH_REACH_READING` (sqrt 396 from the feet along the ground, for a through-face plant only),
 and with them the `through` plumbing that existed only to choose between the two (`AimPick.through`,
-`SurfaceLine.through`, `throughBefore`). What C4-GLASS needs for the looked-through / walled decision stays: `c4Line`
-passes over what the material rule looks through, and the page asks the room's head line (cure B, section 5 item 6).
+`SurfaceLine.through`, `throughBefore`). 
 
 ### 8.2 The capture (proven)
 
@@ -330,18 +246,16 @@ rootY(posture), 0), named as a reading with its source. Its departures, all unde
 crouch idle (4.7070: a crouched plant there is judged from 0.80 too high), the moving heights (no rule for a moving hip
 is modelled), the posed x/z, the peek, the tilt, the ramp's 0.61, and a posed root outside `aimRoot`'s cases. No rule
 for which crouch idle plays is invented here.
+**2026-12-19 (STAND-AIM-ROOT; the main controller's ruling on its second reader's finding, for the owner in the plan's
+Log).** The camera's frame of a standing body now stands on the posed root (research 80 s7, `STAND_AIM_ROOT_READING`);
+the hip does NOT move with it. The ruling above stands for a standing body: `Room.startBody` and `WalkMode.startBody`
+keep the stance's root (`START_BODY_STAND_ROOT_READING` 'stance'), so the run's 10.3047 and the walk's 11.0176 stay left
+out. This is a controller's choice between readings, not a new reading of the original.
 
-### 8.4 Where the room judges: the plant's start
+### 8.4 When the gate is judged: the plant's start
 
-The page judges the gate when the plant is pressed (`c4Now` at `plantC4`), as the original reads `+0x208` at the plant's
-start (`FUN_005be9a0`). The plant clip `seal_put_onwall` carries the root 1.8 u along the body's z (`motion.rdr`,
-`viewer/src/mover.ts` `HOLD_CLIPS`; the room's mover carries it away from the face, `roomC4HipReach.test.ts`), so a
-room that judged at the throw's arrival could split from the page near 19.9.
-The room keeps a `hip` on the placing's start (`placeStart.hip = hipPoint(startBody)`, `noteThrowHold`) and
-`placeCharge` makes one hip check: from `start.hip` when the start is this plant's (the 99 s fallback, or the plant's
-own window: within the clip plus `C4_START_EYE_TICKS_PLACEHOLDER` and `FIRE_ARRIVAL_JITTER_TICKS`, the feet within
-`C4_START_EYE_FEET_PLACEHOLDER`), else from `hipPoint(startBody)` now. The check sits where the first old check sat:
-after the target, before the head line (so a far point is 'c4 reach', a walled one in reach 'c4 walled').
+The gate is judged when the plant is pressed, as the original reads `+0x208` at the plant's start (`FUN_005be9a0`).
+The plant clip `seal_put_onwall` carries the root 1.8 u along the body's z (`motion.rdr`).
 
 ### 8.5 One case table, both sides
 
@@ -351,14 +265,11 @@ height 19 taken / 21 refused; 19.8 taken / 20.0 refused; through a GLASS pane 19
 19 along refused (20.08); prone, 12 up, 17 taken / 18 refused; a ledge 10 over the hip 17 / 18; a point at floor level,
 standing, 16 / 17; section 4's five places (MP6 `access1` behind `beer3` / `beer4`, MP73 `kill_radio`, MP83 `access1` /
 `access2`) refused through or plain, and its four taken rows (gaps 0.0, 1.4, 12.3, 16.5) taken -- on synthetic geometry
-at each gap (the gap along the ground at hip height; not the maps' own stand points); in the room only, a plant started
-at 19.5 u that the clip's travel would carry past 19.9 is still taken.
+at each gap (the gap along the ground at hip height; not the maps' own stand points).
 
 ### 8.6 What changes for a player (the risks)
 
-- **Every plant from 19.9 to 32 u is now refused.** Section 5's census found 4,545 plants taken on the trunk from stand
-  points 20-31 u along the ground (14,706 tried on 11 maps): every one is now refused, on the page (no prompt) and in
-  the room ('c4 reach'), as on the original.
+- **Every plant from 19.9 to 32 u is now refused.** The original refuses it too.
 - **A crouched or prone plant on a chest-high target refuses sooner**: the hip is lower (5.504, 2.168), so the height
   to a target at 12-20 u up counts. Crouched at 19 u along with the point 12 over the feet is 20.08 u from the hip.
 - **Height now counts**: a ledge or a high barrier face, or a floor-level item on a table or the ground, is farther from
@@ -383,23 +294,10 @@ the struck point was blocked:
   (1443.310, 6.020, 1670.624), behind a **different** object's solid wall: crate07's west wall, WOOD_THICK, 0 to 10.5.
   The head line is blocked for every eye height from 6 to 30 over the feet. The control, above the rim, planted too.
 
-**So a line of sight from the head does not bound a plant.** In the room, a C4 plant is bounded by three checks:
-- the target: the destructible at the struck node takes the charge (`c4TargetAt`);
-- the reach: the hip gate (`c4InReach`, section 8);
-- `missed`: the point is the named node's first hit from an eye (LATER 121).
-
-On the page, the aim pick (`c4AimPick`, the first hit from the camera) decides what is offered. `plantPickFrom` is the
-bomb's re-pick and plays no part in C4. (Corrected at seat-door's review of cf4905a9c9; that commit's message says
-"the reach and the aim pick", which is wrong in the same way.)
+**So a line of sight from the head does not bound a plant.**
 
 **The change (simulation track; reading, pending review).**
-- `c4Line` passes the faces of other nodes and never answers `walled`. The named face's material is read from that
-  face itself, so the `INVISIBLE_DI` name refusal ('c4 surface') still reads it.
-- `missed` stays: the point must be the named node's first hit from an eye (LATER 121, the aim's first-hit rule). The
-  captures do not touch it: in both, the camera's ray reached the struck face.
-- `actionLine` (the SWITCH press) keeps its walls.
-- `startRefused` (the claymore's and the PMN's hand, and a round's start) is unchanged.
-- The room's refusal reads `c4 ${why}` as before; only `walled` no longer occurs.
+- This part isn't published.
 - The tests that encoded the invented rule are re-pointed, each named in the commit.
 - The captured cases are `central/test/c4ThroughWall.devdisc.test.ts`, on MP6's own faces.
 

@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Say, SayWithdrawn } from '../../match/src/noticeHold';
 import type { BriefingRoomTransport } from '../src/briefingRoomHost';
+import { LOBBY_LINK_COVER_ID, showLobbyLinkCover } from '../src/lobbyLinkCover';
 import { GamePad } from '../src/setupPad';
 import { gamepadCross, operatorToast, SAY_TOAST_LINES_ADAPTATION, saysFor, withSays, type OperatorToast } from '../src/operatorToast';
 
@@ -24,6 +28,25 @@ function fakePad() {
 const panel = (): HTMLElement | null => document.querySelector('[data-operator-say]');
 const key = (code: string): KeyboardEvent => { const e = new KeyboardEvent('keydown', { key: code, code, bubbles: true, cancelable: true }); document.body.dispatchEvent(e); return e; };
 
+/** A frame runs only callbacks already requested. Between consecutive visible frames the page can paint. */
+function paintClock() {
+  const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const frames = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation(fn => { frames.set(++id, fn); return id; });
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(n => { frames.delete(n); });
+  const frame = () => {
+    const callbacks = [...frames.values()];
+    frames.clear();
+    for (const fn of callbacks) fn(0);
+  };
+  const visible = (show: boolean) => {
+    state.mockReturnValue(show ? 'visible' : 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  return { frame, visible, frames, paint: () => { frame(); frame(); } };
+}
+
 let toast: OperatorToast | null = null;
 beforeEach(() => { sessionStorage.clear(); document.body.innerHTML = ''; });
 afterEach(() => { toast?.dispose(); toast = null; vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -43,6 +66,202 @@ describe('OA-3: saysFor -- the says a page shows', () => {
 });
 
 describe('OA-3: the toast', () => {
+  it('requires a visible paint for each login panel and consumes premature input without dismissing', async () => {
+    const clock = paintClock();
+    const pad = fakePad();
+    toast = operatorToast(document, pad, sessionStorage);
+    const shown = vi.fn();
+    void toast.showLogin([say(-3), say(-5)]).then(shown);
+    pad.cross();
+    expect(key('Escape').defaultPrevented).toBe(true);
+    panel()?.querySelector('button')?.click();
+    expect(toast.open()?.id).toBe(-3);
+    clock.frame();
+    pad.cross();
+    expect(toast.open()?.id).toBe(-3);
+    clock.frame();
+    key('Escape');
+    expect(toast.open()?.id).toBe(-5);
+    await Promise.resolve();
+    expect(shown).not.toHaveBeenCalled();
+    clock.frame();
+    await Promise.resolve();
+    expect(shown).not.toHaveBeenCalled();
+    clock.frame();
+    await Promise.resolve();
+    expect(shown).toHaveBeenCalledExactlyOnceWith(true);
+    const repeat = new KeyboardEvent('keydown', { key: 'Escape', repeat: true, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(repeat);
+    expect(repeat.defaultPrevented).toBe(true);
+    expect(toast.open()?.id).toBe(-5);
+    pad.cross();
+    expect(toast.open()).toBeNull();
+    expect(clock.frames.size).toBe(0);
+  });
+
+  it('ignores held Escape after the next panel has painted', () => {
+    const clock = paintClock();
+    toast = operatorToast(document, fakePad(), null);
+    void toast.showLogin([say(-3), say(-5)]);
+    clock.paint();
+    key('Escape');
+    clock.paint();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', repeat: true, bubbles: true }));
+    expect(toast.open()?.id).toBe(-5);
+  });
+
+  it('waits for a fresh visible frame after backgrounding even between two callbacks', async () => {
+    const clock = paintClock();
+    toast = operatorToast(document, fakePad(), null);
+    const shown = vi.fn();
+    void toast.showLogin([say(-3)]).then(shown);
+    clock.frame();
+    clock.visible(false);
+    clock.paint();
+    await Promise.resolve();
+    expect(shown).not.toHaveBeenCalled();
+    clock.visible(true);
+    clock.frame();
+    await Promise.resolve();
+    expect(shown).not.toHaveBeenCalled();
+    clock.frame();
+    await Promise.resolve();
+    expect(shown).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it.each(['tab closed', 'reset hidden', 'session gone on return', 'reset before paint'])(
+    'does not confirm a private panel before first visible paint (%s)', async reason => {
+      const clock = paintClock();
+      const pad = fakePad();
+      toast = operatorToast(document, pad, null);
+      if (reason !== 'reset before paint') clock.visible(false);
+      const delivery = toast.showLogin([say(-3)]);
+      if (reason === 'session gone on return') clock.visible(true);
+      clock.frame();
+      if (reason === 'tab closed') toast.dispose();
+      else toast.clearAccount();
+      clock.visible(true);
+      clock.paint();
+      expect(await delivery).toBe(false);
+      expect(panel()).toBeNull();
+      expect(clock.frames.size).toBe(0);
+      expect(pad.subs.size).toBe(0);
+    });
+
+  it('never transfers the previous profile’s half-painted panel to a replacement login', async () => {
+    const clock = paintClock();
+    toast = operatorToast(document, fakePad(), null);
+    const earlier = toast.showLogin([say(-3)]);
+    clock.frame();
+    const shown = vi.fn();
+    void toast.showLogin([say(-5)]).then(shown);
+    expect(await earlier).toBe(false);
+    clock.frame();
+    await Promise.resolve();
+    expect(shown).not.toHaveBeenCalled();
+    clock.frame();
+    await Promise.resolve();
+    expect(shown).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it('refuses delivery without a display and drops a panel detached before paint', async () => {
+    const headless = operatorToast(document.implementation.createHTMLDocument(), fakePad(), null);
+    expect(await headless.showLogin([say(-3)])).toBe(false);
+    headless.dispose();
+    const clock = paintClock();
+    toast = operatorToast(document, fakePad(), null);
+    const delivery = toast.showLogin([say(-3)]);
+    clock.frame();
+    panel()!.remove();
+    clock.frame();
+    expect(await delivery).toBe(false);
+    expect(toast.open()).toBeNull();
+  });
+
+  it('confirms a queued login batch only when the last message has painted', async () => {
+    const clock = paintClock();
+    const pad = fakePad();
+    toast = operatorToast(document, pad, sessionStorage);
+    toast.show(say(1));
+    const shown = vi.fn();
+    const delivery = toast.showLogin([say(-3), say(-5)]).then(shown);
+    await Promise.resolve();
+    expect(shown).not.toHaveBeenCalled();
+    pad.cross();
+    expect(panel()?.textContent).toContain('say -3');
+    clock.paint();
+    await Promise.resolve();
+    expect(shown).not.toHaveBeenCalled();
+    pad.cross();
+    clock.paint();
+    await delivery;
+    expect(panel()?.textContent).toContain('say -5');
+    expect(shown).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it.each([true, false])('keeps each private login notice above the cover and its fade (Skip Menus %s)', async online => {
+    vi.useFakeTimers();
+    const clock = paintClock();
+    const sheet = document.createElement('style');
+    sheet.textContent = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/lobbyLinkCover.css'), 'utf8');
+    document.body.append(sheet);
+    const cover = showLobbyLinkCover(document, online);
+    const layer = document.getElementById(LOBBY_LINK_COVER_ID)!;
+    const pad = fakePad();
+    toast = operatorToast(document, pad, sessionStorage);
+    const delivery = toast.showLogin([say(-3), say(-5)]);
+    toast.show(say(1));
+    const aboveCover = (id: number) => {
+      expect(layer.isConnected).toBe(true);
+      expect(panel()?.dataset.operatorSay).toBe(String(id));
+      expect(Number(getComputedStyle(panel()!).zIndex)).toBeGreaterThan(Number(getComputedStyle(layer).zIndex));
+    };
+    aboveCover(-3);
+    clock.paint();
+    cover.hide();
+    pad.cross();
+    clock.paint();
+    expect(await delivery).toBe(true);
+    aboveCover(-5);
+    toast.clearAccount();
+    expect(panel()?.dataset.operatorSay).toBe('1');
+    expect(panel()?.style.zIndex).toBe('20000');
+    vi.runAllTimers();
+  });
+
+  it('discards private notices on sign-out without swallowing public ones or acknowledging an unseen message', async () => {
+    const pad = fakePad();
+    toast = operatorToast(document, pad, sessionStorage);
+    const clock = paintClock();
+    const delivery = toast.showLogin([say(-3), say(-5)]);
+    toast.show(say(-6)); // live moderation
+    toast.show(say(1));
+    toast.clearAccount();
+    expect(await delivery).toBe(false);
+    expect(panel()?.textContent).toContain('say 1');
+    pad.cross();
+    expect(panel()).toBeNull();
+    // A lost acknowledgement leaves the server free to deliver again on a later login.
+    const first = toast.showLogin([say(-5)]);
+    clock.paint();
+    expect(await first).toBe(true);
+    pad.cross();
+    const retry = toast.showLogin([say(-5)]);
+    clock.paint();
+    expect(await retry).toBe(true);
+    expect(panel()?.textContent).toContain('say -5');
+  });
+
+  it('disposal cancels queued login delivery and refuses a late batch', async () => {
+    toast = operatorToast(document, fakePad(), sessionStorage);
+    toast.show(say(1));
+    const delivery = toast.showLogin([say(-5)]);
+    toast.dispose();
+    expect(await delivery).toBe(false);
+    expect(await toast.showLogin([say(-7)])).toBe(false);
+    expect(panel()).toBeNull();
+  });
+
   it('OA-3: the toast shows above the loading screen (z 20000) in the server-update alert\'s style', () => {
     const loading = document.createElement('div');
     loading.style.cssText = 'position:fixed;z-index:19000';

@@ -44,13 +44,19 @@ export function walkingExchange(d: {
       c.send({ type: 'loadout', picks: list });
     },
   };
+  /** The room's two rules on a kit, in `../netPage`'s order. */
+  const rules = (event: { eqLimit?: number; bans?: unknown }): void => { loadouts.setEquipmentLimit(event.eqLimit ?? 0); loadouts.setRoomBans(event.bans); };
   const exchange = mountExchange({ net: () => d.client() ? net : null, map: () => d.map, side, loadouts, walking: d.walking, device: () => 'pad', ...(d.win ? { win: d.win } : {}) });
   return {
     exchange, loadouts, net,
     /** The room's events, heard before the runtime's own parts. */
     event(event: ServerEvent): void {
       const c = d.client();
-      if (event.type === 'welcome') { inFlight.length = 0; loadouts.seated(event.role === 'player' ? event.team : null, event.char ?? null); }
+      // ROOM-BANS: the room's equipment preset (EQlimit; absent, none) and then its bans into the shared loadout, before
+      // seating, as `../netPage` hands them (its `equipmentLimit`, `roomBans`): the shared exchange closes their valves
+      // (`../matchExchange` `context`), so the fork refuses what the room refuses (the preset: LATER 2834)
+      if (event.type === 'welcome') { inFlight.length = 0; rules(event); loadouts.seated(event.role === 'player' ? event.team : null, event.char ?? null); }
+      else if (event.type === 'gameLobby') rules(event);                       // each staging push, as `../netPage`'s
       else if (event.type === 'demoted') { inFlight.length = 0; loadouts.unseated(); }   // review F3: the room drops them (`../netPage`'s)
       else if (event.type === 'kitHeld') {
         if (c?.role === 'player' && inFlight.length === 0 && (event.team === 'seal' || event.team === 'terrorist')) loadouts.held(event.team, event.char, event.picks, event.kit);

@@ -52,8 +52,8 @@ export const TOUCH_STALL_WAIT_FRAMES_ADAPTATION = 3;
 /**
  * Research 373 §1 (reading, pending review): the full press's pressure -- `FUN_00594cf0` D:L453336-453341
  * (`0.3 <= pressure` decides at once) and D:L453351 / D:L453380 (the peak `DAT_0066b410` under 0.3 the light press,
- * else the full). Read where a pad gives its stance button's pressure (`./controllerInput` `StancePress`, SEPARATE
- * only); the digital pad keeps the timed hold.
+ * else the full). Read where a pad gives its stance button's pressure (`./controllerInput` `StancePress`), in both stance
+ * modes (LATER 3598); the digital pad keeps the timed hold.
  */
 export const STANCE_FULL_PRESS_READING = 0.3;
 /**
@@ -210,6 +210,8 @@ export type StanceAct = 'none' | 'blocked' | 'stance' | 'dive' | 'drop' | 'prone
  */
 export interface StanceLanes {
   triangle: boolean; crouch?: boolean; prone?: boolean;
+  /** LATER 3598: a pressure pad's full press on this frame (`Input.stancePress`): the original's, never the pop's. */
+  full?: boolean;
   /** LATER 1059 (`STANCE_TOUCH_EVENT_TIME_ADAPTATION`): the stance button's press length by its events, once its lift is in (`Input.stanceLength`). */
   triangleLength?: number;
   /** LATER 1059: the stance button is the touch layer's, its press timed by its event (`Input.stanceTimed`): a stall defers the hold once. */
@@ -306,6 +308,10 @@ export class StanceButton {
     const go = this.update(lanes.triangle, dt, t.stanceIntent(), allows, rules, lanes.triangleLength, lanes.triangleTimed === true);
     if (go !== null && ask(go)) act = 'stance';
     // After the stance button's own, in both modes (the batch review's F5).
+    if (lanes.full === true) {
+      const go = pressInWater('hold', t.stanceIntent(), allows, stanceOnHold(t.stanceIntent()));
+      if (go !== null && t.setStance(go)) act = 'stance';
+    }
     const full = proneEdge ? pressInWater('hold', t.stanceIntent(), allows, stanceOnHold(t.stanceIntent())) : null;
     if (full !== null && ask(full)) act = 'stance';
     if (mode === 'separate') {

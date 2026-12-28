@@ -289,7 +289,7 @@ function sharedDeps(povNet?: () => PovNet | null): NetPageDeps {
   } as unknown as MatchNetParts;
   const rest = {
     remoteGrenade: () => {}, ownProjectiles: () => true, staleThrow: () => {}, tagOwnProjectile: () => {}, detonateProjectile: () => {},
-    whiteOut: () => {}, sceneRound: () => {}, reloadSound: () => {}, deathVoice: () => {}, hurtVoice: () => {}, ring: () => {},
+    whiteOut: () => {}, sceneRound: () => {}, sceneProjectile: () => {}, sceneProjectiles: () => {}, reloadSound: () => {}, afterShotSound: () => {}, deathVoice: () => {}, hurtVoice: () => {}, ring: () => {},
     roundAudio: {} as never, objective: () => null, escorteeVoice: () => {}, taunt: () => {}, communication: () => {},
     voiceFloor: () => {}, voiceFrame: () => {}, drops: { place: () => {}, remove: () => {}, replaceAll: () => {} }, kitChanged: () => {},
     hostageState: () => {}, armory: true, armoryOpen: () => false, joined: () => {}, newRound: () => {}, abandoned: () => {}, client: null,

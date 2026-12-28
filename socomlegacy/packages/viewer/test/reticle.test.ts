@@ -1345,10 +1345,11 @@ describe('NU-3b G4 (research 320 section 8.1): the bar under the meter, handed (
 /**
  * NU-3b C5 (research 321 sections 4.1 and 7.1 C5, D5, D6, D8): `FUN_00215c10`'s other colour states in its order -- a
  * blocked muzzle past the unhalved size (D:L69983-69992: the grey, the name and the bar hidden, the target skipped), nothing
- * left to fire (D:L70064-70072: the black, `EMPTY_RETICLE_COLOUR_READING`, the target skipped), the arming grey
- * (D:L70229-70259), and a climb or a ladder's start on top last (D:L70260-70266: the grey over everything).
+ * left to fire (D:L70064-70072: the dark grey (24, 24, 24), `EMPTY_RETICLE_COLOUR_READING`, LATER 2040; the target
+ * skipped), the arming grey (D:L70229-70259), and a climb or a ladder's start on top last (D:L70260-70266: the grey over
+ * everything).
  */
-describe('NU-3b C5: the blocked-muzzle grey, the empty black and the climbing grey, in FUN_00215c10\'s order', () => {
+describe('NU-3b C5: the blocked-muzzle grey, the empty dark grey and the climbing grey, in FUN_00215c10\'s order', () => {
   const base = { blocked: null, size: 26, empty: false, c4: false, scoped: false, online: true, aimed: null, arming: null, climbing: false, target: null, teammateNames: false };
   const mate: ReticleTarget = { side: 'teammate', ground: 200, name: 'BRAVO', tag: 'NSW', health: 0.5 };
 
@@ -1365,10 +1366,19 @@ describe('NU-3b C5: the blocked-muzzle grey, the empty black and the climbing gr
     expect(reticleTint('blocked')).toEqual(reticleTint('range'));
   });
 
-  it('nothing left to fire: the black (EMPTY_RETICLE_COLOUR_READING), the target skipped; the arming grey still over it', () => {
-    expect(EMPTY_RETICLE_COLOUR_READING).toEqual([0, 0, 0]);
-    expect(reticleGameColour('empty')).toEqual([0, 0, 0]);
-    expect(reticleTint('empty')).toEqual([0, 0, 0]);
+  // LATER 2040 (the main controller's R636): the original's empty arms are DARK GREY (24, 24, 24), not black -- a GS dump of
+  // r0004 running (record BATCH-D-r0004, RETICLE-EMPTY-r0004: the arms' RGBAQ (24, 24, 24, 100) empty, (200, 200, 24, 100)
+  // with ammo) and the static initialiser that writes 24.0 to the three words (r0004 FUN_0042ac90 D4:L362355-362357).
+  it('nothing left to fire: the dark grey 24, 24, 24 (EMPTY_RETICLE_COLOUR_READING), the target skipped; the arming grey still over it', () => {
+    expect(EMPTY_RETICLE_COLOUR_READING).toEqual([24, 24, 24]);
+    expect(reticleGameColour('empty')).toEqual([24, 24, 24]);
+    // the page's tint by the one scale every colour takes (the rest's (200, 200, 24) is the measured ARM_TINT): the red and
+    // the green at 24 / 200 of the rest's, the blue the rest's own (24 over 24)
+    const rest = reticleTint('rest'), empty = reticleTint('empty');
+    expect(empty[0]).toBeCloseTo(rest[0] * 24 / 200, 9);
+    expect(empty[1]).toBeCloseTo(rest[1] * 24 / 200, 9);
+    expect(empty[2]).toBeCloseTo(rest[2], 9);
+    expect(empty[0]).toBeGreaterThan(0);                              // never the black it was
     expect(reticleTargetState({ ...base, empty: true, target: mate })).toEqual({ colour: 'empty', name: null, bar: null });
     expect(reticleTargetState({ ...base, empty: true, aimed: 50, arming: 100 }).colour).toBe('range');
     expect(reticleTargetState({ ...base, empty: true, blocked: [40, 0] }).colour).toBe('blocked');   // the blocked test first
@@ -1389,7 +1399,7 @@ describe('NU-3b C5: the blocked-muzzle grey, the empty black and the climbing gr
     for (const c of [TRAVERSAL_CLIP.hang, TRAVERSAL_CLIP.hangUp, TRAVERSAL_CLIP.ladder, TRAVERSAL_CLIP.slide, TRAVERSAL_CLIP.dive, null]) expect(reticleClimbing(c), String(c)).toBe(false);
   });
 
-  it('drawn: the arms take the grey and the black (FUN_003590e0 on the four arms)', () => {
+  it('drawn: the arms take the grey and the empty dark grey (FUN_003590e0 on the four arms)', () => {
     const r = new Reticle();
     r.setBitmaps({ fixed: rgbaOf(64, 64), floating: rgbaOf(32, 32), accuracy: null });
     for (const c of ['blocked', 'climbing', 'empty'] as const) {

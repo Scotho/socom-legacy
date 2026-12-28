@@ -87,7 +87,7 @@ The connection is explicitly requested by a person in controller mapping, limite
 installation or Bluetooth pairing, and (*changed 2026-11-23, PAD-DS3 part 1; see "The start sequence" below*) with
 no output or feature report beyond that start sequence. A virtual standard pad preserves this report's own
 buttons and axes rather than associating raw pressure with an unrelated browser pad. A stale report is replaced by neutral input after
-250 ms while retaining the connected device identity (browser adaptation), and input cancellation plus a real button-rest requirement prevent a timeout from releasing or rearming a stance press. Disconnect removes listeners and closes the device. Reconnect is explicit per page.
+250 ms while retaining the connected device identity (browser adaptation; *changed 2026-12-22, B251:* that neutral pad is left out of the pages' pad list while the connection has given no readable frame at all, and after a stall of `PRESSURE_SILENT_MS_ADAPTATION` (3 s) when the browser lists exactly one 054c:0268 pad; the normal pad is then read, without pressure, and the page comes back to the pressure pad by itself at its first readable frame, after a stall only with every button up. Unit tests only: whether a browser's normal entry keeps sending while WebHID has the device open is not measured), and input cancellation plus a real button-rest requirement prevent a timeout from releasing or rearming a stance press. Disconnect removes listeners and closes the device. Reconnect is explicit per page.
 
 **The start sequence (PAD-DS3 part 1, 2026-11-23; product track, a browser adaptation, OT.R28).** The owner granted a
 change to the listen-only contract above, relayed by the main controller, 2026-11-23, his typing kept: "Our client can
@@ -172,7 +172,7 @@ captured digital positions. Its Guide bit is not verified and is not synthesized
 positions remain SDL format transcriptions, not individual physical acceptance claims.
 
 Each connection is identified from an unambiguous Triangle or R1 pressure/digital pair. Sony's original digital order
-remains supported separately. Until either pair establishes an order, the virtual controller stays neutral; the
+remains supported separately. Until either pair establishes an order, the virtual controller stays neutral (and, since B251, the pages read the normal pad instead: section 2); the
 connection prompt asks for Triangle once. An ambiguous or unsupported layout is never silently treated as Sony.
 The identified order persists through digital-only reports and is forgotten on disconnect. Synthetic regression
 inputs reproduce the captured values; no original game's stance semantics changed.
@@ -291,11 +291,7 @@ feeds 1 exactly as before. The source is the key job's non-author re-read at r00
     `buttonDown` = `pressed || value >= 0.5` (`controllerInput.ts`); a browser that leaves `pressed` false under some
     threshold gives no wind-up to a light R1 at all, where the original arms on the digital bit. The WebHID DS3 uses
     the pad's digital bit and is not affected.
-- **The room and the wire**: the throw event carries the launch's `from` and `velocity` (`net/protocol.ts`), not the
-  power; the room bounds a claimed launch to the family of the original's launches over power 0..1 and the aim's clamp
-  within `THROW_SLACK_READING` of the stance's fastest (`throwLaunchAllowed`, `throwLaunches`) and asks the release's
-  clearance over that family (`THROW_CLEARANCE_PAIRS_ADAPTATION`). A partial power is inside that family already, so
-  neither changes and the cheat surface is the same.
+- This part isn't published.
 - **Evidence apart.** Unit tests on synthetic sources and synthetic pads (`test/throwPressure.test.ts`), the digital
   sequence pinned from the code before the change. Source inspection: the law's and the mapping's re-read at r0004 by
   the fresh review (`keyjob-r1-throw-review.md`, sections (b) and (d); PASS WITH FINDINGS, its F1-F5 folded here and in
@@ -309,8 +305,8 @@ feeds 1 exactly as before. The source is the key job's non-author re-read at r00
   launch, LATER 1302's two-frame start modelled (the pitch fits 43 chase steps of a 45-frame hold, not 45). The speed:
   L4's |v| 238.17 and, since LATER 1428 re-read the posed release hand at the game frame (2026-11-24), L1's 90.549
   fall inside the span of the reading's release points (L1: table 91.230, the reading's posed hand 90.541; *was* 91.916
-  on the render grid; L4 equals the posed hand within the capture's precision). The page's own launch still samples the
-  hand on the render frame (`Play.partPoint`) until LATER 1428's page half: held as an `it.todo`.
+  on the render grid; L4 equals the posed hand within the capture's precision). The page's own launch reads the
+  hand at that game frame too since LATER 1428's page half (2026-12-24, research 85 §4.5); *was* the render frame's.
 
 ## 8. Windows: the stock driver and DsHidMini SXS (DS3-SXS, 2026-11-29)
 
@@ -367,3 +363,46 @@ session measures it); the other eleven pressures' offsets under SXS; Bluetooth (
 device by DsHidMini's docs; not tried); SDF (not tried; LATER 1429 keeps it as the alternative); the native path off
 Windows (Linux, macOS, ChromeOS) with a plain USB pad, untested on hardware since section 2's macOS interface probe;
 a rendered run of this branch's build with the pad (LATER 1117).
+
+## 8. Both stance modes play the original's press on a pressure pad (LATER 3598, 2026-12-24)
+
+The owner, 2026-12-24: "By default it must play exactly like the original in both stance modes, combined and separate,
+unless the player has changed their binds. Correct what the code reading found in combined: a firm press goes prone at once,
+and a light press from prone goes to crouch instead of standing up." It supersedes section 6's "COMBINED is B193's,
+pressure or not".
+
+- **The rule** (simulation track; reading, pending review; section 1's lines). `ControllerInput.poll` steps `StancePress`
+  on the button the stance is on: COMBINED's stance button (Triangle, or what the player bound in its place), SEPARATE's
+  Prone, or Triangle there with Prone unbound. The decided press travels as `Input.stancePress` and acts on that frame;
+  before, SEPARATE's light press went through the Crouch bind's release and acted a page frame late. Under it the match
+  runs the original's stance machine whichever mode is set (`GamePad.stanceMode`): no pop, no pop window (OT.R67, OT.R76
+  stay for a pad without pressure, and for C and touch where no pressure pad is read).
+- **Which pad** (a browser adaptation): one the detector has seen give a value between off and full (`pressureDetect.ts`),
+  or whose profile says so and whose button has shown one. A pad that sends only off and full keeps the timed tap and hold
+  in both modes, also where a pressure pad's SEPARATE had left Crouch and Prone on one button (before: a prone and no
+  crouch). A press keeps the rule it began with, the frame it is let go on included; a WebHID DualShock 3's first press goes by
+  pressure when its first report is between off and full. A pad whose button order that very press settles
+  (`pressurePad.ts`) comes in with the button already down, so that one press is none. A button without a pressure of its own (SELECT, START, the stick
+  clicks: `PRESSURE_BUTTONS`) keeps the timed hold.
+- **Whether the button is down** is asked as of every button, on every pad (`buttonDown`: the pad's `pressed`, or half
+  pressure and more); the pressure says only light or full. What of it is the original's: a press is ARMED by the pad's
+  digital bit alone (`+7`, `CPad::UpdateButton` `FUN_002d9ff0` D:L179137-179171, fed at D:L179835-179837; r0004
+  `FUN_002f7020` D4:L199660, D4:L200350-200352; asked at D4:L494269-494271; atlas lead L331), its pressure stored apart; armed,
+  it follows the pressure and asks the bit no more (D4:L494273-494283), so a pressure with no bit would be a light press
+  there. Reading, three readers. What is ours (a browser adaptation, no original): no pressure is taken while the button is
+  up. So what the byte still reads then is no press and hides none: a pressure still falling (LATER 662), or a worn button's
+  1 or 2 of 255; nothing is remembered of how a button rests. The WebHID DualShock 3 gives its own digital bit. A pressure
+  controller the browser lists needs a press above the browser's own threshold (Chromium: over 30 of 255; Firefox: over
+  0.1 -- their sources, read 2026-12-24), in both stance modes; an adaptation, no original. v0.4.45 took a lighter touch for
+  a press in SEPARATE only. A pad resting at 0 plays act for act as before this rule but for that touch
+  (`test/pressureRestTrace.test.ts`). Not cured, as in v0.4.45: a pad whose `pressed` itself stays on at rest (the PS2
+  adapter's order, `pressed` = any pressure).
+- **Online and offline.** r0004's stance press (`FUN_0059a6e0`, D4:L494265-494365) asks no network flag; the request's gate
+  (`FUN_00558080`) asks `DAT_0045d481` only where the water refuses a crouch or a prone. Reading, pending review.
+- **The original's times** (capture comparison, unscored: r0004 on PCSX2 alone, offline, three trials, read to about one
+  30 Hz frame; agent-mail `evidence/lanes-2026-12-22/match/stance-speed/original-pc3`), from the pad's byte to rest: stand to
+  prone 951-984 ms, prone to stand 968, crouch to prone 834-868, prone to crouch 884-918, stand to crouch 684-717, crouch to
+  stand 667 (a light press's include its own 50 ms). A press cuts into the running move, and one after 67 ms of rest is
+  taken. Held by `test/stanceSpeedPressure.test.ts` within two game frames.
+- **Without pressure** the hold stays 0.4 s (`STANCE_HOLD_S_PLACEHOLDER`); 0.3 s waits for the owner's trial.
+- Not run: a physical pad, the original online.

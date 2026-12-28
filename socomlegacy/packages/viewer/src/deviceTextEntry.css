@@ -1,0 +1,28 @@
+/* LATER 3236 (a browser adaptation, ./deviceTextEntry.ts): the button over the game's keyboard on a phone or tablet, and the
+   line its own keyboard types on. In the game menus' colours (./createGameCustomPanel.ts's); above the menus' canvas (1000)
+   and touch pad (1001), below the in-game settings (18900). */
+#device-text { position: fixed; z-index: 1100; box-sizing: border-box; margin: 0; color: #dfe3dc; font: 600 16px/1.2 var(--s2u-font-label); }
+#device-text [hidden], #device-text[hidden] { display: none; }
+/* The game's keyboard is up: the button alone, its foot on the keyboard's top edge (the script's, in CSS px). */
+#device-text[data-mode="game"] { left: var(--device-text-x, 8px); top: max(44px, var(--device-text-y, 50%)); transform: translateY(-100%); }
+/* The device's keyboard is up: the line at the top of what is visible, which that keyboard never covers. */
+#device-text[data-mode="device"] {
+  top: calc(var(--device-text-top, 0px) + max(8px, env(safe-area-inset-top, 0px)));
+  left: max(8px, env(safe-area-inset-left, 0px)); right: max(8px, env(safe-area-inset-right, 0px)); max-width: 40rem; margin-inline: auto;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; padding: 8px; background: #06171c; border: 1px solid #1d4a57;
+}
+#device-text label { flex: 1 0 100%; color: #d2a544; overflow-wrap: anywhere; }
+/* 16 px: under it iOS Safari zooms the page at the focus. */
+#device-text input {
+  flex: 1 1 9rem; min-width: 0; box-sizing: border-box; min-height: 44px; margin: 0; padding: 6px 10px; font: 500 16px/1.3 var(--s2u-font-mono);
+  color: #dfe3dc; background: #0a2630; border: 1px solid #d2a544; border-radius: 0;
+}
+/* A room's or clan's password: hidden without being a password field, which a browser would fill or save. Hidden unless the
+   script has said in clear (`dress`), so a field it has not reached yet is hidden too. */
+#device-text input:not([data-hidden="false"]) { -webkit-text-security: disc; }
+#device-text button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; min-width: 44px; min-height: 44px; margin: 0; padding: 6px 12px;
+  font: inherit; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; color: #f1d58a; background: #123a47; border: 1px solid #1d4a57; border-radius: 0; touch-action: manipulation; cursor: pointer;
+}
+#device-text svg { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#device-text :is(input, button):focus-visible { outline: 2px solid #f1d58a; outline-offset: 1px; }

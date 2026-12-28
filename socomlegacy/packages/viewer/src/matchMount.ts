@@ -1,4 +1,6 @@
+import { CROSSROADS_XMAS_REVISION } from '@s2u/archive/mapNames';
 import { PerfPhases } from './perfPhases';
+import { borrowHudSizes } from './hudDrawLists';
 import { roomModeName } from './hudLayout';   // DGR A2 (OT.R137): the room's type names the caption
 import { playForgeAmbients } from './forge/forgeObjects';
 import { friendOrClanBySeat } from './streamerMode';
@@ -10,11 +12,11 @@ import { freezeSceneMatrix } from './sceneMatrix';
 import { probeFloor, probeGround, selectFloor, type Side } from '@s2u/scene';
 import { BINOCULAR_CLIPS } from './binocularPose';
 import { frameCanvas } from './brightness';
-import { setMapInPlay } from './mapBrightness';
+import { mapBrightnessKey, setMapInPlay } from './mapBrightness';
 import { GameAudio, leanXboxAudio, type AudioStats } from './audio';
 import { PLAY_CLIPS } from './animator';
 import { buildBody, type BodyView } from './bodyView';
-import { FlyCamera } from './camera';
+import { FlyCamera, gameCameraNear } from './camera';
 import { ELF_DEFAULT_FOGCOL, fogForExtent, type FogSettings } from './fog';
 import { gameSeatOf, voiceReportSocket } from './connectHost';
 import type { GameLobbyHandOff } from './gameLobbyHost';
@@ -35,6 +37,8 @@ import { HostagePage } from './hostagePage';
 import type { ViewerHook } from './hook';
 import { Hud, ownHudName, spectatorHudView, validClientCount, type HudView } from './hud';
 import { bindHudPointer } from './hudPointer';
+import { mountHudEditor } from './hudEditor';
+import { bindHudHistory } from './hudHistoryInput';
 import { keepClearWatch } from './hudMessagePanel';
 import { sessionGameDetails } from './scoreboard';
 import { handRoundScreenBitmaps, type ArmoryBitmaps } from './roundScreens';
@@ -43,6 +47,7 @@ import { teamTagInput, teamTags } from './hudTags';
 import { readNameTags } from './nameTags';
 import { readRangeReadout } from './rangeReadout';
 import { readJoinLeaveLine } from './joinLeaveLine';
+import { readRoundScore } from './roundScore';
 import { NO_REGION, RegionCull, regionUnder } from './regionCull';
 import { DEFAULT_LIGHTING, type Lighting } from './lighting';
 import type { LoadedMap } from './loadMap';
@@ -50,8 +55,8 @@ import { firearmSlotPresent, itemIcon, PlayerLoadout } from './loadout';
 import { dropModels, heldOfItem, WorldDrops } from './drops';
 import { dropCopy } from './sights';
 import { pickupKitOf } from './net/pickupRules';
-import { finalCloseDialog, LOBBY_MATCH_EVENTS_ADAPTATION, missionMapPath, type MatchHandle } from './lobbyMatch';
-import { rankOf } from './mapOrder';
+import { finalCloseDialog, LOBBY_MATCH_EVENTS_ADAPTATION, loadKeeps, missionMapPath, type MatchHandle } from './lobbyMatch';
+import { mapRankOf } from './mapIdentity';   // XMAS-MAPNAME: by the archive a map is built on, never its title
 import { variantGameName } from './variants/gameName';   // DAY-PICK: a told variant's name on the game line (display only)
 import type { NetClient } from './net/client';
 import { orderCellOf, pickSurfaces } from './net/hostageOrder';
@@ -84,6 +89,7 @@ import { documentFullscreen, toggleFullscreen } from './mobileFullscreen';
 import { pressUnlessArmory, unlessArmory } from './armoryGlue';
 import { playerLanes, type LaneParts } from './matchLanes';
 import { mountSound, silentOut, type MatchAudio } from './matchSound';
+import { soundLendRequest } from './snowFootsteps';
 import { mountEffects } from './matchEffects';
 import { mountThrowables } from './matchThrow';
 import { MatchAbort } from './matchAbort';
@@ -148,9 +154,10 @@ import { loadPhaseReached } from './loadMarks';
 import { wantsTouchControls } from './touch';
 import { resolveRules } from './rules';
 import { ScoreboardKeys } from './scoreboardKeys';
+import { StartMenuKeys } from './startMenuKeys';
 import { damagePanelFrame } from './damagePanel';
 import { GamePad } from './setupPad';
-import { controllerAutoStepUp, controllerStanceMode } from './startupSettings';
+import { controllerAutoStepUp } from './startupSettings';
 import { StanceButton } from './stanceButton';
 import { FrameTime } from './frameTime';
 import { bodyForTeam, OwnBody } from './teamBody';
@@ -697,6 +704,10 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     land: (speed, at) => { sound.ladderLand(speed, at); },
   });
   const hud = new Hud();
+  let hudEditor: ReturnType<typeof mountHudEditor> | undefined;
+  const startKeys = new StartMenuKeys(() => !gone && attached && !!net?.gate().inMatch && !o.blocked?.() && !o.settings?.isOpen()
+    && !armory.isOpen() && !exchange.isOpen() && !throws.inventory.isOpen() && !taunts.isOpen() && !gamePad.input.typing(),
+    () => !!net?.voteTakesEscape(), doc);
   const scoreboardKeys = new ScoreboardKeys(() => walk.mode() === 'walk' && !armory.isOpen());   // PAR-2: `./main`'s gate
   // The others' footfalls (`./matchSound`), and since PAR-8 their footprints (`./matchEffects`, research 257 s1).
   const remote = new RemotePlayers(scene, (id, step, feet, yaw) => { matchEffects.footfall(id, step, feet, yaw); });
@@ -719,7 +730,9 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
       if (!clip) return;
       const at = performance.now();
       // The door-open body hold (research 92 section 2): `clip` holds the body while the window is on top (`./walk` `pushedTop`).
-      walk.setFlinchPose(() => flinchPose(clip, (performance.now() - at) / 1000, remote.playClips()), pushedWindowOf(walk.nextCommand(), clip, remote.playClips()), { reloadGate: false, pushed: true, clip });
+      const start = walk.nextCommand();
+      walk.setFlinchPose(() => flinchPose(clip, (performance.now() - at) / 1000, remote.playClips()), pushedWindowOf(start, clip, remote.playClips()), { reloadGate: false, pushed: true, clip });
+      walk.cameraFlinchHeard?.(clip, true);   // CAMERA-ROOT: the push on the camera's root too
     },
   });
   // MAP-07: `./main`'s gates (`./gatePage`). The lever is the switch's action; the slide is the room's, drawn here.
@@ -756,6 +769,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     order: (id, cmd) => net?.hostageOrder(id, cmd) ?? false,
   });
   const play = new Play();
+  play.followTicks(walk);                              // BODY-SHADE: before the walk's first step
   const loadouts = new PlayerLoadout();
   const lighting: Lighting = matchLighting(o.brighten);
   const fog: FogSettings = { enabled: true, ...fogForExtent(1200), color: [...ELF_DEFAULT_FOGCOL], altitude: null };
@@ -765,7 +779,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
    * PAR-4 (research 234 s5, s6; `./main`'s PF-34 line): the room's dropped weapons and bundles on the page -- the world
    * drops' part, its models the held weapons' (`WorldView.held`) off the map's kit table.
    */
-  const drops = new WorldDrops(dropModels(scene, () => loadouts.tables(), (m) => dropCopy(view?.held(m) ?? null), () => pickupKitOf(loadouts.loadout(), loadouts.tables(), (s) => firearm.heldRounds()[s]?.rounds ?? 0, throws.grenade.stats().leftByItem, throws.grenade.stats().equipmentSlots), (item) => { const h = heldOfItem(item); if (h) play.dropHeld(h); }));   // NU-5 L1: the kit for the launcher's offer; OBF-15: the own death's drop off the own body; LATER 2271: the copy off the own shadow (`dropCopy`)
+  const drops = new WorldDrops(dropModels(scene, () => loadouts.tables(), (m, item, own) => dropCopy(view?.held(m) ?? null, item, own ? loadouts.loadout() : null), () => pickupKitOf(loadouts.loadout(), loadouts.tables(), (s) => firearm.heldRounds()[s]?.rounds ?? 0, throws.grenade.stats().leftByItem, throws.grenade.stats().equipmentSlots), (item) => { const h = heldOfItem(item); if (h) play.dropHeld(h); }));   // NU-5 L1: the kit for the launcher's offer; OBF-15: the own death's drop off the own body; LATER 2271: the copy off the own shadow (`dropCopy`)
   /** MATCH-GAPS: the page's world (`./matchWorld`, /testroom's `pageWorld`): C4's targets, the scene programs, the room's followed. */
   let world: PageWorld | null = null;
   let clips: PlayClips | null = null;
@@ -813,6 +827,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     dispose: (v) => { play.setWeapon(null, []); play.setSidearm(null, []); scene.remove(v.group); v.dispose(); },
     attach: (v, b) => { if (v) scene.add(v.group); play.setBody(v, b); warmShadow(); },   // PAR-6: a new body's shadow programs
     hang: () => firearm.hangKit(true),             // `./main`'s `ownBody.hang`: `hangKit(true)`
+    gone: (v) => firearm.clipBodyGone(v.group),    // C93: the replaced body's rooted effects stop with it (BODY_GONE_EFFECTS_PLACEHOLDER)
   });
   // GUARD-ANIM-SET (LATER 1024): the own body's anim set follows its side as the body does -- a Terrorist's walk, jog, crouch
   // idle and dive on the Guard set, and the walker's dive with it (`TraversalPage.setAnimSet`).
@@ -846,6 +861,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     warning: (r) => { sound.grenadeWarning(r); },     // research 304: a teammate's spoken warning
     remoteKit: (owner) => remote.playerKit(owner),     // M203-FIRE-SOUND: another's launch report from its kit (research 94 §C4.5)
     grenadeBodies: () => remote.grenadeBodies(),       // FIX A (LATER 1619): the bodies a hand grenade bounces off
+    arcCamera: () => (picture === 'ps2' ? null : fly.camera), pictureRows: () => (freshDraw?.canvas ?? canvas).height,   // the held throw's arc one of 448 rows thick (`./throwArcRow`)
   });
   // `./main`'s open: no stance block runs while the R2 inventory is open (`InventoryMenu.onOpened`, `WalkMode.holdForMenu`).
   throws.inventory.onOpened(() => { stanceButton.reset(); walk.holdForMenu(true); });
@@ -855,17 +871,19 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
   const firearm: MatchFirearm = mountFirearm({
     scene, fly, walk, play, remote, hud, loadouts, view: () => view, map: () => map, body: () => ownBody.view(), net: () => net,
     blocked: () => (o.blocked?.() ?? false) || armory.isOpen() || exchange.isOpen() || taunts.isOpen(), refreshFog: (lens) => { if (cameraFog.lens(mp62LensFog(lens, map?.archive ?? '', walk.feet(), regionCull.floor, undefined, !!map?.camera))) refreshFog(); }, sound: sound.firearm,   // LATER 1669: the lens write to the one store, skipped on mp62 under the test (`./matchCore` `mp62LensFog`)
+    fogTint: (lens) => { if (cameraFog.setTint(lens)) refreshFog(); },   // an adaptation: the rooms' fog-off grey under the goggles
     fogRoundEnd: () => { if (cameraFog.roundEnd()) refreshFog(); },   // R4P-234 / MP62-LENS-FOG W9: the base, ungated (D4:L159790-159797)
     hands: throws.hands(actionHands(() => acts)),   // PAR-55: the action part's, asked at each call (made after the firearm)
     mountedMuzzle: (id) => acts.turrets.muzzleOf(id),   // ACT-2: `./main`'s MAP-10b -- marks a body mounted (its rounds draw no muzzle flash, R4P-239)
     vibration: () => attached && startMenu.values().vibration,   // CTL-2: VIBRATION (DAT_00650698) as the START menu and the card leave it
-    menuOpen: () => attached && startMenu.isOpen(),   // CTL-2 (the review's F2): FUN_00204a40 stops the motors and the pulse; IP3: no menu before attach
+    menuOpen: () => attached && (startMenu.isOpen() || (tacMap?.isOpen() ?? false)),   // CTL-2 (the review's F2): FUN_00204a40 stops the motors and the pulse; HS-074: the tactical map's open too (FUN_0020a780); IP3: no menu before attach
   });
   // PAR-8 (research 257 s1): `./main`'s shared effects -- the footprints on sand and snow beside the steps, own and others'.
   const matchEffects = mountEffects({ effects: firearm.effects, walk, sound });
   play.onEvent(matchEffects.playEvent);
   traversal.setEffects(firearm.effects);             // PAR-10 (research 257 s3, 250 s9): `./main`'s -- the water's splash and ripples
   firearm.effects.setCameraIndoors(() => !!map && mp62FogZero(map.archive, walk.feet(), regionCull.floor, undefined, !!map.camera), (indoors) => { if (cameraFog.indoors(mp62IndoorsFog(map?.archive ?? '', indoors, !!map?.camera))) refreshFog(); });   // LATER 1669: r0004's CAMERA_INDOORS on mp62 (0x00294b10) and its colour write (`./matchCore` `mp62IndoorsFog`)
+  firearm.effects.setCameraFog((c) => { if ('restore' in c ? cameraFog.restoreParams(!!map && mp62FogZero(map.archive, walk.feet(), regionCull.floor, undefined, !!map.camera)) : cameraFog.command(c.rgb)) refreshFog(); });   // r0004 parity A11: a lens animation's fog colour (research 456 s5)
   remote.setEffects(firearm.effects);                // research 86 s5.4: the others' wakes and splashes on the same effects (`./main`'s)
   // FLASH-GLOW-BODIES (product track, a renderer warm-up): each of the others' bodies compiled at its spawn, the canvas's and
   // the flash glow's render contexts both (`RemotePlayers.setPrepare`), never at a full lobby's first flashbang.
@@ -902,6 +920,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
       kit: () => { const l = loadouts.loadout(), w = walk.hand(); return { kept: throws.grenade.equipped() ? 'item' : w === 1 ? 'secondary' : 'primary', hasPrimary: firearmSlotPresent(l, 0), hasSecondary: firearmSlotPresent(l, 1) }; },
       round: (record, from, dir, frame, count) => firearm.turretRound(record, from, dir, frame, count),
     },
+    launcherUp: () => throws.rocket.up(),   // C62: the hand
     hostages,                                        // HX-4a: the hostages' orders (research 239 s7)
   });
   walk.setMountPose(() => acts.turrets.ownPose());   // ACT-2: `./main`'s MAP-10b -- the turret anim set's clips on the bodies
@@ -1098,7 +1117,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     effectsWarmedFor = m;
     // LATER 987 review F1: a mount torn down meanwhile (a dropped lobby prepare: `gone`) marks nothing -- its phase would
     // reopen the closed load's diagnostic lane (`./matchDiagPage` `followLoad`).
-    const settled = (): void => { sceneWarmedFor = m; if (map === m && !gone) markLoad('warm-settled'); };   // IP3 (`./loadMarks`): the current map's   // BLACK-GAP (`./loadingHold`): the scene's compile jobs settled; a stale one too
+    const settled = (): void => { sceneWarmedFor = m; if (map === m && !gone) markLoad('warm-settled'); if (map === m && !gone) view?.startLodPool?.(); };   // IP3 (`./loadMarks`): the current map's   // BLACK-GAP (`./loadingHold`): the scene's compile jobs settled; a stale one too
     void warmMapEffects(firearm.effects, () => { fly.camera.updateMatrixWorld(); return r.warm!(scene, fly.camera); }).then(settled, settled);
   };
   /** The map the throwables were warmed for (research 90 #23, `/testroom`'s `warmWalk`): once a map, the renderer and the map in. */
@@ -1259,6 +1278,9 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
   // hold is handed to its `frame`. Let go at the teardown.
   const onPageShown = (): void => { if (doc.visibilityState !== 'hidden') adaptiveRatio.pageShown(); };
   doc.addEventListener('visibilitychange', onPageShown);
+  // HS-074 (a browser adaptation): a hidden page runs no frame, so the scope's heartbeat is stopped here; the next frame starts it.
+  const onPageHidden = (): void => { if (doc.hidden) sound.audio.setHeartbeat(null); };
+  doc.addEventListener('visibilitychange', onPageHidden);
   // VS-4 (VS.R2, a browser adaptation with no original; `./frameCap`): the frame cap's gate -- draws skipped between the
   // cap's intervals, the simulation, the net's frame and the timed rules stepped every animation frame as before -- and
   // the performance overlay's mode, both the v2 keeper's, heard while the match runs. The ratio's frame-time target
@@ -1285,7 +1307,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
   /** The HUD's game line and GAME DETAILS (the session's variables: the hand-off's), `place`'s -- at attach for a prepare. */
   const gameLines = (m: LoadedMap): void => {
     // DGR A2 (OT.R137): the welcome's game type names the caption (`roomModeName`): SUPPRESSION in the owner's respawn room.
-    hud.setGame(variantGameName(m.name, m.archive, o.handOff?.welcome?.variant), o.gameMode ?? roomModeName(rankOf(m.name)?.mode ?? '', o.handOff?.welcome?.gameType));
+    hud.setGame(variantGameName(m.name, m.archive, o.handOff?.welcome?.variant), o.gameMode ?? roomModeName(mapRankOf(m)?.mode ?? '', o.handOff?.welcome?.gameType));
     hud.setGameDetails(o.gameVars ? () => sessionGameDetails(o.gameVars!) : null);
   };
   /**
@@ -1295,7 +1317,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
   /** SOUND_JIT_WARM_ADAPTATION: the first world frame drawn -- the load is over, no load lane is started after it. */
   let loadOver = false;
   const soundLines = (a: MatchAssets): void => {
-    sound.setData(a.sound?.data ?? null);              // `./main`'s worker answers: the map's banks, the round's cues, then the loops
+    sound.setData(a.sound?.data ?? null, a.map.snowFootsteps);   // `./main`'s worker answers: the map's banks, the round's cues, then the loops
     taunts.setData(a.sound?.data ?? null);             // TAUNTS: the vocals, the defaults, the captions (`./matchTaunts`)
     menuCaptions = a.sound?.data?.taunts?.captions ?? null;   // MATCH-01: the START menu's HudCLOC strings
     hud.setLocCaptions(menuCaptions);                  // LkPaioX5 (b): the action caption's HudCLOC strings (the bomb's)
@@ -1348,7 +1370,8 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
   const place = (a: MatchAssets): void => {
     const m = a.map;
     map = m;
-    if (attached) setMapInPlay(m.archive);              // LATER 1666 (a browser adaptation): this map's own brightness over BRIGHTNESS -- a prepare's place (`./lobbyPrepare`) waits for the attach (the review's F1)
+    play.setShadeMap(m.ai);                        // BODY-SHADE: the own body's shade from this map's AI maps
+    if (attached) setMapInPlay(mapBrightnessKey(m.archive, o.handOff?.welcome?.variant));   // LATER 1666 (a browser adaptation): this map's own brightness over BRIGHTNESS -- a prepare's place (`./lobbyPrepare`) waits for the attach (the review's F1)
     placed = a;
     clips = a.clips;
     lighting.rig = m.lightRig;
@@ -1385,7 +1408,9 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     // that fires a round. Here and not at the clipper's making: the group is empty until the loop above has run.
     worldMarks.clipper.prepare();
     const extent = built.box.min.distanceTo(built.box.max);
-    fly.setClipPlanes(m.camera?.nearPlane ?? 4, Math.max(2000, extent * 1.6));
+    // The near the game's own camera clips at (`gameCameraNear`, 0.05 x the map's `m_near_plane`, research 90 §10.4; a map
+    // with no record takes the 4 every disc map carries); the replay's and the spectator's views ride this camera.
+    fly.setClipPlanes(gameCameraNear(m.camera?.nearPlane ?? 4), Math.max(2000, extent * 1.6));
     if (!m.camera) { Object.assign(fog, fogForExtent(extent)); fog.altitude = null; }
     refreshFog();
     fly.setScale(m.metersPerUnit);
@@ -1506,7 +1531,8 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     if (!attached) return;                             // IP3: no input before attach (the camera held since the mount)
     if (o.settings?.isOpen() && net?.client.state !== 'open') o.settings.interrupt();
     const nav = win.navigator;
-    const held = o.blocked?.() ?? false;
+    hudEditor?.frame();
+    const held = (o.blocked?.() ?? false) || !!hudEditor?.active();
     // LATER 426: the five gating flags each frame; the rest only when the agent's driver reads them (an `observe` step, a
     // status read), at most once a frame -- never on a frame with no agent work (the solo room's `3bf6baa88`, the same audit).
     const gateFlags = normalInput && {
@@ -1532,6 +1558,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     fly.setInputSuspended(held || (taunts.isOpen() && !taunts.walking()) || exchange.isOpen() || armory.isOpen() || startMenu.isOpen());   // and while a menu holds the pad (`./main`'s `menu`; the START menu's: +0x5e1 bit 7, D:L61999-62000)
     if (held) { throws.inventory.close(); firearm.held(); touch.release(); }   // `./main`'s `padFrame` under the hold: the menu closed, `fire.release()`, `releaseTouch()`
     if (held && acts.wiring.lifecycle.down()) acts.cancel('loading');   // ACT-3: `./main`'s (main.ts:1181) -- a Cross held into the hold let go once
+    if (held) startKeys.clear();
     if (held) voice.pad(false);                        // SVC-20b-page (the review's F4): no talk under the hold
     if (!nav) return;
     pads.poll(nav);                                    // ACT-3: `./main`'s `pads.poll` (main.ts:1184) -- a pad gone cancels the hold
@@ -1544,7 +1571,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     const pad = normalInput ? mergeInput(padInput(polled), agent) : padInput(polled);
     if (gamePad.crouch) pad.crouch = true;
     if (gamePad.prone) pad.prone = true;              // PP-5 (OT.R67): the pad profile's Prone bind
-    walk.setStanceMode(controllerStanceMode());       // OT.R67: the browser's stance mode (the prone-pop by default)
+    walk.setStanceMode(gamePad.stanceMode);       // OT.R67: the browser's stance mode (the prone-pop by default)
     walk.setAutomaticStepUp(controllerAutoStepUp());  // AUTO-STEP-UP-SETTING: the owner's setting (on, the original's, by default)
     playOptions.apply(fly, pad);                       // OPTIONS (research 302 §4; `./matchOptions`): the stored pitch, bob and fire-rate swap
     // h59U9CLb (a browser adaptation, off by default; nothing stored, `pad` as it was): the profile's extra binds ORed in
@@ -1574,6 +1601,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     const edges = exchange.edges(down);               // `./main`'s: the buttons pressed this frame; the menu's context kept current
     exchange.stick(polled);                           // EXCHANGE-STICK (the owner's ruling 2026-11-12, an adaptation): open, the left stick a d-pad press
     // TAUNTS (`./matchTaunts`, research 301 §7): open, the Chat menu holds the pad -- the game's lanes take nothing.
+    if (startKeys.take()) down.add('Start');   // BXR-2: this menu alone receives the keyboard press
     const start = startMenu.pad(down, padIn, dt);   // MATCH-01: the START menu first; up, the pad is its own
     matchAbort.frame(dt);
     const chat = taunts.pad(start.held, start.input);   // PAR-5: the touch lanes merged with the pad's (`./main`'s `input`)
@@ -1609,7 +1637,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     // inventory, the Chat menu) cancels the action button's hold before the lanes, so the Cross it takes over is no release.
     const over: CancelCause | null = armory.isOpen() ? 'armory' : menu || throws.inventory.isOpen() ? 'menu' : null;
     if (over && !menuOver) { acts.cancel(over); stanceButton.reset(); }   // as the R2 inventory's `onOpened`: no tap or hold carried over
-    if (pad.stance && !game.stance) gamePad.cancelStancePress();   // OT.R107: a Triangle a menu took is no late pressure Prone
+    if (pad.stance && !game.stance && gamePad.cancelStancePress()) delete game.stancePress;   // OT.R107: a Triangle a menu took is no pressure press, now or late
     menuOver = over;
     fly.setInputSuspended(menu && !chat.walk);         // this frame's menu, as `./main` suspends on its `menu` (WM-STICK: not the guard's walk)
     walk.holdForMenu(menu || throws.inventory.isOpen());
@@ -1657,7 +1685,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     firearm.gunFrame(dt, walking);                     // the view tick, the bloom, the zoom and its FOV, the lens
     throws.poseFrame(dt);                              // the throw clip's `throw_whoosh` (`./matchThrow`)
     firearm.kitFrame(dt, walking);                     // the kit's swap and mounts
-    play.frame(dt, walk, fly.camera, frameTime.real(), net ? corpseShownS(net.roomRules(), 'own', net.waitingRoom()) : Infinity, net?.ghost() === true);   // PAR-34: the rifle's lowering countdown in real time; PAR-91: `./main`'s -- the own corpse by the room's rules (the welcome's); NU-11b H2: a ghost's own body unseen
+    play.frame(dt, walk, fly.camera, frameTime.real(), net ? corpseShownS(net.roomRules(), 'own', net.waitingRoom(), net.ownDeathAlpha()) : Infinity, net?.ghost() === true);   // PAR-34: the rifle's lowering countdown in real time; PAR-91: `./main`'s -- the own corpse by the room's rules (the welcome's); NU-11b H2: a ghost's own body unseen
     firearm.beforeNet();                               // the dead's held trigger let go before the net's frame, as `./main`'s frame
     remote.setListener(net ? walk.feet() : null);      // PF-25 (research 219 §4): the others' footfalls, the nearest three
     net?.frame(dt, fly.camera, firearm.fire.triggerHeld() || acts.triggerHeld(), frameTime.real());   // ACT-1: `./main`'s -- the turret's trigger too (PAR-34: a rescued hostage's fade in real time; NU-4: a corpse has none -- was: the bodies' fades)
@@ -1667,6 +1695,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     doors.frame(dt);                                   // ACT-1: `./main`'s DOORS -- the room's swings
     gates.frame(dt);                                   // MAP-07: `./main`'s gates -- the room's slide
     cranes.frame(dt);                                  // Chain Reaction: `./main`'s hooks
+    fly.setMount(acts.turrets.mountRates());   // a held gun turns at its own rates (`./look` `MountRates`)
     acts.turrets.frame();                              // ACT-1: `./main`'s MAP-10b -- the held turret's look clamped, every occupied gun turned
     fly.camera.updateMatrixWorld();
     world?.world.setCamera(fly.camera.position.toArray(), fly.camera.matrixWorld.elements);   // LATER 951 / 1183: ./main's -- the camera and its turn
@@ -1701,6 +1730,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
       }, !!renderer && drawFrame);                                // TAG-GRACE: only a drawn frame moves the tags' verdicts
     }
     remote.applyZoneGate(net && gateGrid ? (id) => regionCull.drawn(id) : null);
+    view?.setRegionMask(net && gateGrid ? regionCull.mask : null);   // SCENE-REGION-GATE (research 436 s10): ./main's -- the held sky by the same mask; none framed, nothing gated
     // XBOX-WARM (`./firstFrameHold`; product track): after the attach and before the first world frame, behind the loading
     // screen, the world is drawn only once the compiles already asked for of `prepare` (a late joiner's bodies) are in.
     // Never before the attach, and stage 1's `readyDraws` below counts as before (`worldReady`): the prepared report, and so
@@ -1847,6 +1877,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     autoProbe?.dispose();                              // VS-7 review F1: the probe's page-hidden listener let go
     offRenderScale();                                  // RENDER-SCALE-LINE: the report's line back to no match
     doc.removeEventListener('visibilitychange', onPageShown);   // RENDER-SCALE-RETURN: the page-shown listener let go
+    doc.removeEventListener('visibilitychange', onPageHidden);   // HS-074: and the page-hidden one
     canvas.classList.remove(PICTURE_PS2_CLASS, SHAPE_43_CLASS, MATCH_CANVAS_CLASS);   // the canvas's own classes only: the body's are never touched
     if (import.meta.env.DEV && attached) {             // IP3: the hook is the attached match's
       delete (win as unknown as Record<string, unknown>)[MATCH_WINDOW_HOOK];
@@ -1862,6 +1893,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     for (const [type, fn] of padsOn) win.removeEventListener(type, fn);   // ACT-3: the pad watch's two
     unwatchViewport();                                 // PAR-12: the resize, the visual viewport's and the rotation
     walk.unbindKey();
+    startKeys.unbind();
     scoreboardKeys.unbindKey();
     kbmOff();                                          // OT.R114: the test room's keys on a `kbm` page, let go
     forgeLighting?.dispose();
@@ -1872,6 +1904,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     if (o.extraWorld) scene.remove(o.extraWorld);     // LATER 456: off the scene with the match; the caller disposes it
     world = null;                                      // MATCH-GAPS: the page's world let go (C4 none from here)
     hostages.reset();                                  // ACT-5: `./main`'s at `connectNet` -- nothing offered from the room left
+    hudEditor?.dispose();
     hud.dispose();
     throws.dispose();                                  // MATCH-THROW: off the scene, its listeners, the flash's wash, the menu
     if (attached) taunts.dispose();                    // TAUNTS: the menu closed, its held buttons and the heard list gone
@@ -1926,6 +1959,18 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     if (first.hidden) canvas.style.visibility = '';    // shown, as the mount's own canvas is
     // Each in the order the mount always made it (the window's listeners among them): the input from here, not before.
     const normalInput = o.client.url === 'loopback:' ? o.normalInput : undefined;
+    // Browser adaptation. Install before the game's capture listeners, only after entering a match.
+    if (o.client.url !== 'replay:') {
+      const editor = hudEditor = mountHudEditor(canvas, {
+        shortcutTakes: e => scoreboardKeys.takes(e) || startKeys.takes(e),
+        available: () => attached && !gone && !o.blocked?.() && !menuHolds() && !o.settings?.isOpen()
+          && (net?.client ?? o.client).state === 'open' ? hud.editableFrame() : null,   // LATER 2923: the page's client, a reconnect's new one
+        preview: prefs => hud.customize(prefs),
+        suspend: () => fly.setInputSuspended(true), resume: () => fly.resumeHudPointer(),
+      });
+      gamePad.input.editorActive = editor.active;
+      gamePad.input.editorPad = editor.pad;
+    }
     if (o.normalInput && !normalInput) o.normalInput.end('Only a private loopback match accepts this input port');
     walk.bindKey(win as unknown as EventTarget);
     // NU-9 (c) T4 (research 329 §1.8): TEAMMATE NAMES read once at the mount, as the HUD's set-up reads it (D:L77558-77559); absent, the golden's 1
@@ -1938,12 +1983,17 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     // (the lobby's), kept by the HUD across the map's own set.
     // PAR-2: and the seat ARMORY's data, `./main`'s `armoryData` (a seat waiting for it opens it then; no read, none).
     o.armory?.then((d) => { if (!gone) { handRoundScreenBitmaps(hud, d); armoryPart.setData(d && 'layout' in d ? d : null); } }, () => { if (!gone) armoryPart.setData(null); /* no read: the screens' shapes */ });
+    startKeys.bind(win as unknown as EventTarget);
     scoreboardKeys.bindKey(win as unknown as EventTarget, o.kbm !== undefined ? kbmNow : null);   // RB-8: Tab, a `kbm` page's while offline
-    hear = o.client.on((ev) => { if (pending.length < LOBBY_MATCH_EVENTS_ADAPTATION) pending.push(ev); });
+    // N4 (finding 3 of the second read of 1500ee8b05): a presentation alone (`KEPT_PRESENTATION_EVENTS`), which no door takes
+    // when kept, never spends the bound a later plant or turret release needs (as `./lobbyMatch`'s load keep); the third
+    // read of b179262263 (1): nor a system notice, which the load drops by type -- the loader's own rule (`loadKeeps`).
+    hear = o.client.on((ev) => { if (loadKeeps(ev) && pending.length < LOBBY_MATCH_EVENTS_ADAPTATION) pending.push(ev); });
     // TAUNTS (research 301): the Chat menu's taunts -- `/testroom`'s (`./matchTaunts`), the five the session's (`taunts`).
     const taunts = mountTaunts({
       net: () => net, hud, audio: sound.audio, custom: () => o.taunts?.() ?? [], release: () => { throws.grenade.cancelMenuHold(); firearm.held(); },
       otherMenu: () => (o.blocked?.() ?? false) || armory.isOpen() || exchange.isOpen() || throws.inventory.isOpen(), entries: chat.entries,
+      nodeAction: () => acts.actions.nodeAction(), takeNodeActionAsk: () => acts.actions.takeNodeActionAsk(),   // lane SJ R3: the radio menu
       talk: o.handOff.talk,   // ONL-16b (W20.R9): the lobby's talk input, one instance across the launch
       runAndTalk: () => startMenu.runAndTalk(),   // MATCH-01: RUN AND TALK as the START menu leaves it
       aborting: () => matchAbort.aborting(),
@@ -1963,7 +2013,11 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
       sound: (name) => { sound.audio.play(name, null); },
       allowed: () => !!net?.gate().inMatch && !(o.blocked?.() ?? false) && !armory.isOpen() && !exchange.isOpen() && !throws.inventory.isOpen(),
       voiceMask: (on) => { taunts.headset.setVoiceMask(on); },
-      opened: () => { taunts.reset(); },
+      // START-PIN (reading, pending review): a wind-up held into START is let go with no throw. The original throws nothing under
+      // its menu either: number 3 (`FUN_0059d240`, r4 D4:L495294-495304) takes the input test's off branch (`FUN_0059c140`
+      // D4:L494708-494709, 494812-494858), and the wind-up runs only off it (D4:L494094, 494421-494487). DIFFERENT still (research
+      // 101 A45; LATER 3341, with the Chat menu's 3310): the original keeps the power and, R1 let go meanwhile, throws at the close; here it goes to 0, no throw.
+      opened: () => { taunts.reset(); throws.grenade.cancelMenuHold(); },
       abort: () => { matchAbort.abort(); },
       hud,
       settings: o.settings,
@@ -1988,13 +2042,13 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     // `./main`'s overlay: WEAPON EXCHANGE, the R2 inventory and TAUNTS on the HUD's layer (no tactical map here).
     // The tactical map, under the rest (`./main`'s order), for a `kbm` page only.
     if (o.kbm !== undefined) tacMap = new TacMap(() => walk.mode() === 'walk' && !armory.isOpen() && !(o.blocked?.() ?? false));
-    hud.setOverlay((frame, sizes) => {
+    hud.setOverlay(borrowHudSizes((frame, sizes) => {
       const feet = walk.feet();
       const tac = tacMap?.layout(frame, map?.tac ?? null, feet ? [feet[0], feet[2]] : [0, 0], fly.pose().yaw, sizes) ?? null;
       const ws = exchange.overlay(frame, sizes), inv = throws.inventory.draw(frame, sizes), chat = taunts.draw(frame, sizes), menu = startMenu.draw(frame, sizes);   // MATCH-01: the START menu last, over them
       if (!ws.quads.length && !inv.quads.length && !chat.quads.length && !menu.quads.length) return tac;
       return { quads: [...(tac?.quads ?? []), ...ws.quads, ...inv.quads, ...chat.quads, ...menu.quads], tris: [...(tac?.tris ?? []), ...ws.tris] };
-    });
+    }));
     firearm.fire.bindKey(gated as unknown as EventTarget, o.kbm !== undefined ? kbmNow : null);   // R; RB-8: a `kbm` page's while offline
     if (import.meta.env.DEV || o.kbm !== undefined) {                 // OT.R38: the mouse a development build's only; RB-8: or a `kbm` page's
       if (import.meta.env.DEV) mouseSite('s2u-mouse-zoom');
@@ -2020,6 +2074,9 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     // WM-DATA (a browser adaptation, `./hudPointer`): the pointer over the canvas to the HUD, the scoreboard's hovered
     // ping; moves, leaves and cancels only -- no input the game reads; gone with the match (the taps' signal).
     bindHudPointer(canvas, hud, touchTaps.signal);
+    if (hudEditor) bindHudHistory(canvas, hud, gamePad.input, {
+      external: () => externalWhispers(o.externalWhispers?.()), connected: () => (net?.client ?? o.client).state === 'open',   // LATER 2923: as the editor's
+    }, touchTaps.signal);
     const offTip = mountTip({ local: tipStoreOf(pageSettings), session: tipStoreOf(tabSettings), pads: () => pads.count(), show: (text, dismiss) => { touch.showTip(text, dismiss); } });   // the page's settings path (R99.3), as `./main`'s
     /** OPTIONS (research 302 §4; `UIStoreOptions`, 04 O11): the session's stored options, each frame -- the part both pages mount. */
     const playOptions = matchOptions(o.options);
@@ -2045,14 +2102,15 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     });
     // The browser spec's hook (`MATCH_WINDOW_HOOK`), a development build's only.
     const heard: Record<string, number> = {};
-    offHeard = o.client.on((ev) => {
+    const count = (ev: ServerEvent): void => {
       heard[ev.type] = (heard[ev.type] ?? 0) + 1;
       // LATER 1327 (b): the phases' causes, heard as the page hears them (a shot, a detonation, a round's start).
       const at = globalThis.performance?.now() ?? 0;
       if (ev.type === 'shot') perfPhases.shot(at);
       else if (ev.type === 'detonate') perfPhases.detonate(at);
       else if (ev.type === 'roundStart') perfPhases.roundStart(at);
-    });
+    };
+    offHeard = o.client.on(count);
     if (import.meta.env.DEV) {
       (win as unknown as { __crane?: () => ReturnType<typeof craneScene> }).__crane = () => craneScene(view?.group ?? null, cranes.hookState());
       (win as unknown as Record<string, unknown>)[MATCH_WINDOW_HOOK] = {
@@ -2163,7 +2221,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     adopt({ normalInput, taunts, startMenu, voice, touch, keepClear, touchTaps, offTip, playOptions, lanes, typed });
     attached = true;                                   // the hand-off's parts in: the frame and `padFrame` reach them from here
     applyTierAndFilter(videoV2.get());                 // VS-5 review F3: the page's one map at this mount's tier (another's teardown resets it)
-    if (map) setMapInPlay(map.archive);                // LATER 1666 (the review's F1): a map placed at the prepare comes into play with the attach
+    if (map) setMapInPlay(mapBrightnessKey(map.archive, o.handOff?.welcome?.variant));   // LATER 1666 (the review's F1): a map placed at the prepare comes into play with the attach
     beaconMatchBegan();                                // CLIENT_ERROR_BEACON_ADAPTATION: a report's matchElapsedMs counts from here
     setInputPhase('match'); matchDiag.begin(globalThis.performance?.now() ?? 0, diagSource);   // XBOX-DIAG: from the same instant
     offRounds = firearm.fire.subscribe((e) => { if (e.type === 'round') matchDiag.round(); });   // I-4 (an instrument, read-only): a round the fire lane fired
@@ -2185,7 +2243,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
       hear?.(); hear = null;
       const welcome = o.events.find((e): e is Extract<ServerEvent, { type: 'welcome' }> => e.type === 'welcome') ?? null;
       // DGR A2 (OT.R137), the review's F4: a line drawn with no hand-off welcome is drawn again from the room's own.
-      if (map && !o.gameMode && welcome && welcome.gameType !== o.handOff?.welcome?.gameType) hud.setGame(variantGameName(map.name, map.archive, welcome.variant), roomModeName(rankOf(map.name)?.mode ?? '', welcome.gameType));
+      if (map && !o.gameMode && welcome && welcome.gameType !== o.handOff?.welcome?.gameType) hud.setGame(variantGameName(map.name, map.archive, welcome.variant), roomModeName(mapRankOf(map)?.mode ?? '', welcome.gameType));
       const adopted = [...o.events, ...pending];         // the room's events so far: the lobby's, then those heard since the mount
       const rules: Rules = welcome?.rules ?? resolveRules('', null).rules;
       // The deps both pages share (`./matchNet`), on the front end's switch, the throwables' (`./matchThrow`, MATCH-THROW),
@@ -2220,6 +2278,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
         ownCorpseExpired: () => play.ownCorpseExpired(), // RSP-6: `./main`'s same rendered-body expiry, no separate timer
         loadingHeld: () => o.blocked?.() ?? false,       // ESCORT-TIMER-BAR fold 2: `./main`'s -- the hold alone of `menuOpen`, no timer-bar pause
         joinLeaveLines: readJoinLeaveLine() === 'on',    // PRS-888 (a browser adaptation): this browser's Join/leave lines, read at the mount
+        roundScore: readRoundScore() === 'on',   // HUD-ROUND-SCORE (OT.R237 (3), a browser adaptation): this browser's Round score, read at the mount
         respawnInputBlocked: () => throws.inventory.isOpen(), // RSP-8: same existing R2 owner, scoped to the new press gate
         ...throws.netDeps(),
         ...sound.netDeps(),
@@ -2240,7 +2299,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
           id: o.handOff.mediusWorldId, ...gameSeatOf(o.handOff), holds: (h) => { o.holds(h); },   // SA-6b: the pinned URL and ticket, or a placed game's door and token
           ...(o.handOff.reseat ? { reseat: o.handOff.reseat } : {}),   // SA-6c (GAME_RETOKEN_ADAPTATION): the lobby's one provider, every retry re-tokened
           ended: (dialog) => { endedDialog ??= dialog; },
-          adopt: { client: o.client, events: adopted },
+          adopt: { client: o.client, events: adopted, deferred: true },   // Codex C85b (ii): replayed below, after the follow
         },
       });
       pending.length = 0;
@@ -2250,10 +2309,12 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
       // LATER 359a F3: the fast retries put off at random, up to RESUME_RETRY_JITTER_MS_ADAPTATION (a room's pages spread).
       net = new NetPage({ ...deps, world: () => world?.world ?? null, retryJitterMs: () => Math.random() * RESUME_RETRY_JITTER_MS_ADAPTATION }, o.handOff.pinned.url, stemOf(path), welcome?.name ?? '', undefined, false, rules);
       acts.follow(net.client);                           // ACT-1: `./main`'s wave 4 -- the bomb, the turrets and the switches follow this room
+      net.onClient((c) => { offHeard(); offHeard = c.on(count); });   // LATER 2923: the count and the phases' causes hear a reconnect's client
       // The adoption's own line (research 250 s2): `/testroom`'s client is new, its welcome still to come; this one was
       // welcomed in the lobby, so the part is told what the NetPage was told -- the welcome's `objective` (the bomb on the
       // ground, or carried) and occupied turrets, and every event since -- or a joiner draws no bomb until it next changes.
-      for (const ev of adopted) acts.roomEvents.emit(ev);
+      // Codex C85b (ii): each kept event right after the page's own handling of it, in the room's order, after the reset.
+      net.replayAdopted((ev) => acts.roomEvents.emit(ev));
     };
     joinNow = join;
     if (worldIn) join();
@@ -2459,10 +2520,13 @@ export function matchLoader(source: SourceRequest, makeWorker: () => MatchWorker
     }
   });
   /** `./main`'s `askSound`: the map's sound data and its loops, of the same source, its path and archive (MATCH-SOUND). */
-  const askSound = (path: string, archive: string): Promise<MatchAssets['sound']> => {
+  // XMAS-FIRE-AUDIO: `borrowed`, the map reply's borrowed sounds (Frostroads' ambients from other maps), lent and sounded as
+  // the Forge's Play lends them (`./forge/match` `lent.sounds`, `lent.emitters`); a stock map's reply carries none.
+  const askSound = ({ path, archive, snowFootsteps }: LoadedMap, borrowed?: Extract<ViewerResponse, { kind: 'map' }>['borrowedSounds']): Promise<MatchAssets['sound']> => {
     const id = ++ids;
     // LW-MUSIC-PCM16: the lightweight match keeps its round music as PCM16 too (`./soundData` `storedStreamOf`).
-    return ask({ kind: 'sound', id, source, path, archive, ...(leanXboxAudio() ? { compactStreams: true } : {}) }).then((r) => {
+    return ask({ kind: 'sound', id, source, path, archive, ...(leanXboxAudio() ? { compactStreams: true } : {}),
+      ...soundLendRequest(snowFootsteps, borrowed) }).then((r) => {   // SNOW-STEPS-LEND: one lend list
       const data = sounds.get(id);
       sounds.delete(id);
       return data && r?.kind === 'soundLoops' ? { data, loops: r.loops } : null;
@@ -2489,7 +2553,9 @@ export function matchLoader(source: SourceRequest, makeWorker: () => MatchWorker
     const path = missionMapPath(mission);
     noteXboxMemory('match-load', { map: path?.match(/([^/]+)\.ZDB$/i)?.[1] });
     const assets: Promise<MatchAssets | null> = path === null ? Promise.resolve(null) : (async () => {
-      const mapRequest = ask({ kind: 'load', id: ++ids, source, path });
+      const revision = variant === 'xmas' ? CROSSROADS_XMAS_REVISION : undefined;
+      if (variant === 'xmas' && !revision) throw new Error('Frostroads data unavailable');
+      const mapRequest = ask({ kind: 'load', id: ++ids, source, path, ...(revision ? { crossroadsXmasRevision: revision } : {}) });
       // On Xbox no animation/effect/audio decode is queued until its predecessor settles. A failed map starts none.
       // Other devices retain their concurrent loading path.
       let m: ViewerResponse | null, p: ViewerResponse | null;
@@ -2502,15 +2568,17 @@ export function matchLoader(source: SourceRequest, makeWorker: () => MatchWorker
       }
       if (stale() || m?.kind !== 'map') return null;
       // DAY-8: the told variant's profile read beside the effects and the sound, applied before the assets are made.
-      const told = variant === undefined ? null : matchVariant(m.map, variant);
-      const effectRequest = ask({ kind: 'effects', id: ++ids, source, path: m.map.path, archive: m.map.archive });
+      if (m.crossroadsXmasRevision !== revision) throw new Error('Frostroads worker revision mismatch');
+      const told = variant === undefined || variant === 'xmas' ? null : matchVariant(m.map, variant);
+      const effectRequest = ask({ kind: 'effects', id: ++ids, source, path: m.map.path, archive: m.map.archive,
+        ...(m.borrowedEffects?.length ? { borrow: m.borrowedEffects } : {}) });
       let e: ViewerResponse | null, sound: MatchAssets['sound'];
       if (serialWorkerRequests) {
         e = await effectRequest;
         if (stale()) return null;
-        sound = await askSound(m.map.path, m.map.archive);
+        sound = await askSound(m.map, m.borrowedSounds);
       } else {
-        [e, sound] = await Promise.all([effectRequest, askSound(m.map.path, m.map.archive)]);
+        [e, sound] = await Promise.all([effectRequest, askSound(m.map, m.borrowedSounds)]);
       }
       if (stale()) return null;
       const map = told ? await told : m.map;

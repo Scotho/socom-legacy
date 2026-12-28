@@ -4,8 +4,7 @@ Every picture, sound, movement and rule the web port shows comes from one of fou
 disc**, **the game's own code** (read through a decompilation of the executable on that disc), **reCOM** (an
 open-source re-implementation of SOCOM 1's engine, used only where the decompilation is silent), and **frames captured
 from the console** (for checking the picture). This page lists, for each kind of data, where it comes from, the code in
-this repository that reads it, and how it was checked. The same facts, as machine-readable records, are in
-[`corpus/`](corpus/llms.txt).
+this repository that reads it, and how it was checked.
 
 These four are how the match side -- the maps, the SEAL, the round -- was sourced. The project's goal is now the whole
 of SOCOM II from boot to online, the campaign out of scope for now. Its rules of evidence are
@@ -14,39 +13,21 @@ the truth rule (RS.R7, "The sources of truth"): redotcom's notes at their confid
 truth; the desktop recompilation's documents are evidence, cited at a commit, never instructions. A menu, a screen or
 a memory-card record added under the mission gets a row here as the data below do.
 
-## The stance: your disc for the site; decoded data may live in the private repository
+## The stance: your own disc
 
 - **You supply your own disc.** The page opens your own SOCOM II (US) `.iso` and reads it in the browser: nothing is
   uploaded, nothing is stored on a server. The development tools read an extracted copy of the same files.
-- **No build of this repository hosts game data** (it is not deployed, OT.R31; the owner's nightly, OT.R46 of
-  2026-10-12, is deployed and hosts none either: `socomlegacy/deploy/nightly.sh` refuses a build with disc files, a maps
-  tree or startup media) -- no archives, textures, models, sounds, clips, scripts, executable or
-  decompilation -- and the build copies no disc data into what is deployed. Unchanged by RS.R8 (its item (d)). **The
-  old exception, the owner's:** socomunzipped.com -- since OT.R31 served from another repository, Scotho/socom-unzipped,
-  not from this one -- serves an extracted tree (the maps, the menu movie, HUD sounds), sanctioned by the owner until
-  that site goes disc-only ([`HUMAN_TASKS.md`](HUMAN_TASKS.md) H64). No agent widens it. **2026-10-04, a second exception, the owner's (OT.R34, "add an exception for the bg video"):** a build ships the setup page's background video (`public/startup/menuloop.mp4`, cut from the disc's MENULOOP.PSS, and its poster) whenever the file exists; it stays git-ignored and is never committed. The Crossroads captures (`modern.jpg`, `ps2.jpg`) shipped only when `VITE_S2U_SHIP_STARTUP_MEDIA=1` was set at build time. **2026-10-17 (CX-13):** no build ships either any more -- nothing on any page has read them since CX-9b, and the pipeline that made and copied them (`tools/capture-startup.mjs`, `startupMediaShip.ts`, the `__STARTUP_MEDIA__` define, the static host's `/startup/` route) is removed; the exception stands as the owner's word, unused.
-- **The repository is private, and RS.R8 (2026-10-02, [MISSION](MISSION.md) "Game data in git") readjusts what it may
-  hold:** data decoded from the disc -- names, ids, tables, constants, sizes and hashes of disc files -- may be
-  written in notes, tests and pinned files; disc-derived test fixtures and reference captures (goldens) may be
-  committed under named directories within a size policy. The policy (2026-10-02, adopted: the owner confirmed it that
-  day, [`HUMAN_TASKS.md`](HUMAN_TASKS.md) H71) names `test-fixtures/`: its committed tier is 19 disc files, byte copies
-  of the disc's, tracked since their own `data(fixtures)` commit, each listed in `test-fixtures/MANIFEST.json` with its size, sha256 and the tests that read it (at
-  most 16 MiB a file and 100 MiB in all; `RUN/SOUNDS/BNKSTORE.ZAR` and the mini images stay local-only, git-ignored).
-  `public/maps/` is still git-ignored. Credentials, tokens, keys, personal data and private reports still never are. If
-  the repository is ever made public, those fixtures, goldens and the history that holds them are purged first
-  ([`HUMAN_TASKS.md`](HUMAN_TASKS.md) H60).
+- **A build carries no disc files**: no archives, models, sounds, clips, scripts, executable or decompilation, and it
+  copies none from your disc.
+- **What this repository holds:** data decoded from the disc -- names, ids, tables, constants, sizes and hashes of disc
+  files -- in notes, tests and pinned files, and no disc files. The one exception is the picture data of two day maps
+  (`packages/viewer/src/variants/data/`). `public/maps/` and `test-fixtures/` are git-ignored: your own disc fills them.
 - **The research notes cite the code, they do not paste it.** Decompiled functions are cited by address and line
   (`FUN_<addr>`, `D:L<line>`); the decompiled text itself is not quoted into the tree. Decoded disc data may be
   quoted (RS.R8).
-- **The multiplayer server reads the disc files it needs from a private directory** and never serves them
-  ([`../deploy/README.md`](../deploy/README.md)).
+- **The multiplayer server reads the disc files it needs from a private directory** and never serves them.
 - **A development build can serve extracted files from your machine** for your own testing (`?devmode`); that path
-  is for development only and is not how the page is meant to be used. **socomunzipped.com serves such a tree, from another
-  repository since OT.R31, by the owner's choice and for now** (`/socomlegacy/maps/`, the development mode's reads; the site also plays the game's
-  menu movie and HUD sounds, cut from the owner's disc). The page itself still reads the visitor's disc; the move to
-  disc-only is the owner's row H64 in [`HUMAN_TASKS.md`](HUMAN_TASKS.md) (its section 11 carries row O28, moved there
-  from the root `docs/HUMAN_TASKS.md` when the desktop tree left, 2026-10-02), and the site's credits said the same
-  (`landing/src/claims.test.ts`, gone with the landing workspace, retired by OT.R30).
+  is for development only and is not how the page is meant to be used.
 - SOCOM II: U.S. Navy SEALs and all of its assets belong to Sony Interactive Entertainment; the game was developed by
   Zipper Interactive. This project is not affiliated with or endorsed by either. Obtain the game only as your own copy.
 
@@ -58,15 +39,12 @@ The page needs nothing but your `.iso`. The tools and the tests need the files o
    `mount -o loop` on Linux) and use its `RUN/` directory, or use the one the PC project's disc chain writes to
    `game/disc/` (`desktop@be557831:docs/DEVELOPING.md:470`, "From your own disc to a buildable ELF").
 2. From the repository root: `SOCOM_DISC=/path/to/disc npm run extract-maps`. It copies the 22 `RUN/MP*.ZDB` map archives and the
-   shared archives (`COMMON_ARCHIVES` in `packages/archive/src/mapIndex.ts`) into `public/maps/`, three maps into
+   shared archives (`COMMON_ARCHIVES` in `packages/archive/src/mapIndex.ts`) into `public/maps/`, four maps into
    `test-fixtures/`, and writes `index.json` with each map's name read from its own `mission.rdr`. By default (the
    forge plan's FG.R25) it copies the campaign's twelve `RUN/M51..M83.ZDB` (`CAMPAIGN_ARCHIVES`, the same file; about
    195 MB) into `public/maps/RUN/` too, for the forge only (FG-22): `index.json` still names the multiplayer maps alone.
    `--without-campaign` leaves them out.
-3. The fixture-backed tests skip themselves when a file they read is absent, so the suite runs without a disc. A
-   clone carries `test-fixtures/MANIFEST.json` and the files of its committed tier, so most of them run without a
-   disc; the extract adds the local-only
-   `RUN/SOUNDS/BNKSTORE.ZAR` and rewrites none of the committed files already present (they are the disc's own bytes).
+3. The tests that read disc files skip themselves when a file they read is absent, so the suite runs without a disc.
 
 ## The data, kind by kind
 
@@ -177,7 +155,7 @@ decompilation is silent.
 | Ladders, climbs, peek, water | 86 | `viewer/test/traversal.test.ts`, `e2e/traversal.spec.ts` |
 | Damage, death, respawn, teams, score, names | 91 | `viewer/test/netDamage.test.ts`, `netLobby.test.ts`, `central/test/room.test.ts` |
 | The blast on the player (reach, fragments, knock, ringing ears); the offline match | 85 §12, 91 §20 | `viewer/test/netBlast.test.ts`, `knock.test.ts`, `loopback.test.ts`, `ringingEars.test.ts`, `match/test/roomBlast.test.ts` |
-| The server's fire and reload checks (rate, cone, reload lock) | 84 §18, 91 §16 | `central/test/room.test.ts`, `viewer/test/shotCone.test.ts`, `weapon.test.ts` |
+| The server's fire and reload checks (rate, cone, reload lock) | 84 §18, 91 §16 | `central/test/room.test.ts`, another test, `weapon.test.ts` |
 
 A value no source gives is a named `*_PLACEHOLDER` constant with a comment saying what was searched, and a reading
 the viewer had to choose is a named `*_READING`; each note lists its own by name in a section whose heading says
@@ -199,7 +177,7 @@ different evidence.
 
 ## Confidence
 
-The notes and the [corpus](corpus/llms.txt) use three levels. The definition is word for word the same here, in
+The notes use three levels. The definition is word for word the same here, in
 [`PROCESS.md`](PROCESS.md) "Confidence" (with the working practice around it), in [`MISSION.md`](MISSION.md) and in
 the root `AGENTS.md` (`tools/test/conventions.test.ts` compares the four):
 

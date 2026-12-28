@@ -86,7 +86,7 @@ describe('LUI-2: one Settings rail', () => {
       'texture-pack', 'texture-pack-mods',
       'video-restore',
     ]);
-    expect(ids(options, 'hud')).toEqual(['DISPLAY_MP_TEAM_NAMES', 'name-tags', 'clan-tags', 'crosshair-colour', 'range-readout', 'join-leave-line', 'show-fps']);
+    expect(ids(options, 'hud')).toEqual(['DISPLAY_MP_TEAM_NAMES', 'name-tags', 'clan-tags', 'crosshair-colour', 'range-readout', 'join-leave-line', 'round-score', 'show-fps', 'hud-font-smoothing', 'hud-scale-enabled', 'hud-scale', 'hud-reset-positions']);
     expect(ids(options, 'audio')).toEqual(['MUSIC_VOLUME', 'SOUND_VOLUME', 'DIALOG_VOLUME', 'STEREO_CONTROLLER', 'ambience-volume', 'sounds', 'soundVolume']);
     expect(ids(options, 'voice')).toEqual(['mic-on', 'mic-device', 'HEADSET_CONTROLLER', 'EnableExternalWhispers', 'profanity-filter', 'streamer-mode']);
     expect(ids(options, 'launcher')).toEqual(['theme-panel', 'drift', 'clock', 'uiscale', 'scan', 'skip-menu']);

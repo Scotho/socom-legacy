@@ -18,6 +18,7 @@ import { ACTION_TYPE_CODES, mapActionCaption } from './mapActions';
 import type { LoadedMap } from './loadMap';
 import type { BoxMagazine } from './matchFirearm';
 import type { PageHands } from './matchThrow';
+import { PICKUP_SPEED_READING } from './net/pickupRules';
 import { Button, TICK_HZ, type Command } from './net/protocol';
 import type { NetPage } from './netPage';
 import type { Play, PlayClips } from './play';
@@ -45,7 +46,7 @@ import type { WorldState } from './worldState';
 export interface MatchActionsDeps {
   walk: Pick<WalkMode, 'mode' | 'isDead' | 'isLocked' | 'feet' | 'fireAim' | 'lookAim' | 'setCamera' | 'setLocked' | 'setActionFilter' | 'setNetTap'
     | 'syncVictoryMotion' | 'stopVictoryMotionAfter' | 'victoryMotionActive'>
-    & Partial<Pick<WalkMode, 'binoculars' | 'setTurretHold' | 'setTurretAim' | 'pickupClaimed' | 'mountTake' | 'mountUntake' | 'mountRekey' | 'mountRefused' | 'launcherSetOn' | 'holdingClip' | 'turretSet' | 'traversal' | 'actionGateShut' | 'triggerHeld' | 'airAfter' | 'posture'>>;
+    & Partial<Pick<WalkMode, 'binoculars' | 'setTurretHold' | 'setTurretAim' | 'pickupClaimed' | 'mountTake' | 'mountUntake' | 'mountRekey' | 'mountRefused' | 'launcherSetOn' | 'holdingClip' | 'turretSet' | 'traversal' | 'actionGateShut' | 'triggerHeld' | 'airAfter' | 'posture' | 'bodySpeed'>>;
   fly: Pick<FlyCamera, 'pose'>;
   /**
    * The doors (`./doorPage`): their target under the reticle, their action; G1, the target's node and valve for its
@@ -87,6 +88,8 @@ export interface MatchActionsDeps {
    */
   firearm: {
     held(): void; rearm?(): void; fire: Pick<Fire, 'subscribe'> & Partial<Pick<Fire, 'state' | 'mountTake' | 'mountUntake' | 'reloadLocked'>>;
+    /** The hub review of 6bb85cf4fe, F2: the bodies' blood stopped at a replay's seek (`MatchFirearm.stopBodyEffects`); absent, nothing. */
+    stopBodyEffects?(): void;
     /** LATER 1678: the firearm in the hand and one laid there at once (`MatchFirearm.item` / `place`); absent, the hand kept. */
     item?(): 'rifle' | 'pistol'; place?(to: 'rifle' | 'pistol'): void;
   };
@@ -118,6 +121,12 @@ export interface MatchActionsDeps {
   bombView: BombPageView & { roundAudio?: { reset?(): void } | null };
   /** The window whose blur cancels the hold; absent, none. */
   win?: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>;
+  /**
+   * C62 (R0004-GATES; research 389 s10): the launcher in the hand -- `RocketLauncher.up()`, the original's hand word
+   * `+0xf79` at 4 (set on the raise, `FUN_005ac8f0` D4:L503162; rewritten on the lower, `FUN_005ac730` D4:L503129) -- for the
+   * charge offer (`CHARGE_OFFER_LAUNCHER_READING`); absent, none. Both mounts lend it (`./main`, `./matchMount`).
+   */
+  launcherUp?(): boolean;
   /**
    * PF-34 (research 234 s5, s6): the world drops' weapon in reach and ahead of the walk (`WorldDrops.promptAt`), its id or
    * null; absent (a page that does not mount the world drops, `./matchCore` `worldDrops`), never the pickup context.
@@ -262,6 +271,7 @@ export function mountActions(d: MatchActionsDeps): MatchActions {
     const seeks = client as { onSeek?(listener: () => void): () => void } | null;
     if (typeof seeks?.onSeek === 'function') offSeek = seeks.onSeek(() => {
       d.grenade.clearAir?.(); d.grenade.clearScorches?.(); d.grenade.clearSmokes?.();
+      d.firearm.stopBodyEffects?.();   // research 91 s23.2 (the hub review of 6bb85cf4fe, F2): no squirt from the old playhead
       d.bombView.roundAudio?.reset?.();   // LATER 160: before the welcome marks the target's hold
     });
   };
@@ -289,6 +299,8 @@ export function mountActions(d: MatchActionsDeps): MatchActions {
     feet: () => (castRead.feet = walk.feet()),
     aim: () => (castRead.aim = walk.lookAim()),     // the use prompt's ray (research 84 §19); its far point is the drawn reticle's, `aim()` (LATER 305's redo)
     net: openClient,
+    // Lane SJ R2/R9: this seat's team word for the action gate (`./mapActions` `ACTION_TEAM_GATE_READING`); a spectator none.
+    team: () => { const net = d.net(); return net?.client.role === 'player' ? net.client.team : null; },
     offline: d.craneToggle,
     ...(d.gatePress ? { gatePress: d.gatePress } : {}),
     ...(d.gateLever ? { gateLever: d.gateLever } : {}),
@@ -423,7 +435,7 @@ export function mountActions(d: MatchActionsDeps): MatchActions {
   // release's reversed clip), so no `Jump fall` begins here where the room's mover refuses it (r0004 0x583400).
   walk.turretSet = () => onTurretSet(turrets.mounted() !== null, turrets.releaseTravelling());   // review 2 F2: every walk, a stub's too
   turrets.attach(roomEvents);
-  walk.setTurretHold?.((w) => { turrets.holdTick(w); });   // PAR-44 (research 215 s7.5): the hold's place on the own mover, each tick
+  walk.setTurretHold?.((w, eased) => { turrets.holdTick(w, eased); });   // PAR-44 (research 215 s7.5): the hold's place on the own mover, each tick
   walk.setTurretAim?.((yaw, pitch) => turrets.clampLook(yaw, pitch));   // T81-3 (research 215 s7.8): the walk's look held to the held turret before its gate, as room.ts onTurret
   /**
    * XR-06 (`./actionContext`, research 214 s4): the action button's one context, picked in the game's order
@@ -431,10 +443,17 @@ export function mountActions(d: MatchActionsDeps): MatchActions {
    * apart. M7 (research 94 §C5.1): a door before C4, as the picker's order has it. The bomb is made below: lent through
    * a closure, read at the press.
    */
+  /**
+   * The speed half of the offer's gate (reading, pending review): the offer's builder asks r0004 `FUN_005adef0` first
+   * (D4:L493405), which refuses a body whose 3D speed squared is over 32 x 32 (D4:L503832-503835, `PICKUP_SPEED_READING`)
+   * -- no weapon looked for, neither candidate, and the 3 s hold, run down only where one is found (D4:L493409-493416),
+   * stands. The room refuses the claim by the same number (`worldDrops.ts`). A walk that tells no speed (a test's): 0.
+   */
+  const runningPast = (): boolean => (walk.bodySpeed?.() ?? 0) > PICKUP_SPEED_READING;
   /** PF-34: the weapon drop the prompt would offer, the 3 s hold aside. */
-  const dropAhead = (): number | null => d.drops?.ahead() ?? null;
+  const dropAhead = (): number | null => (runningPast() ? null : d.drops?.ahead() ?? null);
   /** LkPaioX5 (c): the second candidate's drop (action 5), the 3 s hold aside. */
-  const dropSecond = (): number | null => d.drops?.second?.() ?? null;
+  const dropSecond = (): number | null => (runningPast() ? null : d.drops?.second?.() ?? null);
   /**
    * LkPaioX5 (c): a TAKE's weapon name -- the drop's record's `DisplayName` (`FUN_00220870` D:L74513-74520: the drop's
    * `+8` record's `+8`, `FUN_003d2830`, the parser's `DisplayName`: research 212 §4.1), UNKNOWN for a record the arsenal
@@ -451,6 +470,7 @@ export function mountActions(d: MatchActionsDeps): MatchActions {
     drops: { prompt: () => (wiring.lifecycle.pickupHeld() ? null : dropAhead()), second: () => (wiring.lifecycle.pickupHeld() ? null : dropSecond()) },   // PF-34: the weapon prompt, its 3 s hold; LkPaioX5 (c): the second's too
     ...(d.hostages ? { hostages: d.hostages } : {}),   // HX-4a: FOLLOW! / HOLD POSITION on the hostage under the crosshair
     victory: () => victory.offered(),                 // research 303: the room's offer, the body free
+    launcherUp: () => d.launcherUp?.() ?? false,        // C62: the launcher in the hand, not its animation set (CHARGE_OFFER_LAUNCHER_READING)
   });
   /**
    * Research 303: the picker's list as the original keeps it (`FUN_0021d9d0` D:L73332-73404) -- its head the action,
@@ -520,6 +540,7 @@ export function mountActions(d: MatchActionsDeps): MatchActions {
     actions: () => d.map()?.meta?.actions ?? [],
     look: () => lastCommand && { forward: lastCommand.forward, right: lastCommand.right, pitch: lastCommand.pitch },
     serverTick: () => d.net()?.client.serverTick() ?? 0,
+    timeLeft: () => d.net()?.roundTimeLeft?.() ?? null,   // PLANT-CLOCK: no plant offered at 0:00 (`plantClockOpen`)
     teamOf: (id) => d.remote.teamOf(id),
     bodyAt: (id) => d.remote.feet(id),
     open: () => d.net()?.client.state === 'open',     // PB-1 review F2: a room lost, the own satchel off
@@ -603,6 +624,8 @@ export function mountActions(d: MatchActionsDeps): MatchActions {
    * only a let-go zeroes (`FUN_005c0ae0` D:L476380-476382, D:L476399-476400). 0 with none.
    */
   let handedPulls = 0;
+  /** The command a mounted round sent now names: the claim's (`sendTurretRound`) and the room gate's mirror's (`turretFrame`). */
+  const turretSeq = (c: { lastSeq(): number }): number => turrets.claimSeq() ?? c.lastSeq();
   /**
    * MAP-10b: one mounted round claimed of the room (`fire` -> `turretRound`): the command it rides and, TURRET-CONE (research
    * 215 s8.2), the page's own round -- `TurretPage.round()` first, its muzzle and its line rolled on the turret's cone
@@ -624,7 +647,7 @@ export function mountActions(d: MatchActionsDeps): MatchActions {
     // NCW-17 (an instrument): the displayed tick beside the claim's view clock, both at one clock read (the review's F1:
     // two reads in a browser put a bracketed `shownTick` a hair off `viewTick`, and the room drops one above it).
     const now = performance.now(), viewTick = c.viewTick(now), shownTick = c.shownTick?.(now) ?? null;
-    c.send({ type: 'fire', seq: turrets.claimSeq() ?? c.lastSeq(), from: r ? r.from : eye, dir: r ? r.dir : dir, weapon: 0, viewTick, eye, aim: dir, ...(shownTick !== null ? { shownTick } : {}) });
+    c.send({ type: 'fire', seq: turretSeq(c), from: r ? r.from : eye, dir: r ? r.dir : dir, weapon: 0, viewTick, eye, aim: dir, ...(shownTick !== null ? { shownTick } : {}) });
     if (record && r) d.turret?.round?.(record, r.from, r.dir, r.frame, r.count);
     return true;
   };
@@ -671,7 +694,7 @@ export function mountActions(d: MatchActionsDeps): MatchActions {
       if (act && !was) wiring.press();
       else if (!act && was) wiring.release();
       wiring.hold(dt);                                   // while down (the pad's or the keyboard's): a site walked into holds
-      wiring.lifecycle.elapse(dt, d.drops?.candidates?.() ?? (dropAhead() !== null));  // PF-34: the weapon prompt's 3 s hold runs down while one is in reach (PAR-34: once per candidate class)
+      wiring.lifecycle.elapse(dt, runningPast() ? 0 : d.drops?.candidates?.() ?? (dropAhead() !== null));  // PF-34: the weapon prompt's 3 s hold runs down while one is in reach (PAR-34: once per candidate class)
       // Research 303: Cross held, a d-pad side's press turns the list (`FUN_00595320`: Left the head to the tail, Right the
       // tail to the head); the side used so is no peek until let go. A new head is the held action (`reselect`).
       const head = pick();
@@ -715,6 +738,9 @@ export function mountActions(d: MatchActionsDeps): MatchActions {
           if (MAP_ACTION_PROMPTS.has(p)) {
             const caption = c === 'door' ? latched.door : c === 'switch' ? latched.switch : null;
             if (caption !== null) e.caption = caption;
+            // Lane SJ R9 (`ACTION_TEAM_GATE_READING`): a switch the team mask refuses is greyed and UNAVAILABLE
+            // (`FUN_0021f210` D:L73955-73959, `FUN_00220350` D:L74401-74403).
+            if (c === 'switch' && !actions.shownAllowed()) e.allowed = false;
           }
           // LkPaioX5 (b): a hostage's order is captioned with its own record's text (FOLLOW!, HOLD POSITION: `./hostagePage`).
           if (c === 'escortee') { const t = (d.hostages?.offer() as { text?: string } | null | undefined)?.text; if (t !== undefined) e.caption = t; }
@@ -768,7 +794,10 @@ export function mountActions(d: MatchActionsDeps): MatchActions {
       // LATER 180 (research 215 s8.3): a PKM or LMG TURRET (class 205, a bullet class; the MGL's 230 none, `FUN_003d1e20`)
       // under a body whose raise reads below 1 -- once lowered, its zero times keep it at 0 (`ZERO_RAISE_TIMES`).
       const item = turretItem(), lowered = item !== null && itemClass(item) === 'turret' && (d.play.weaponStats?.().raise.weight ?? 1) < 1;
-      if (turretTrigger.frame(dt, turretHeld && turretPulled < perPull && !turrets.reloading(), mounted ? turretInterval(turretRecord()) : null, lowered, turrets.mountFireRefused())) {   // TURRET-AMMO: the trigger not read in ReloadDelay (FUN_005c0fd0 D:L476549-476567); LATER 191: the mount clip's NoFire, after the latch
+      // ROOM_GATE_MIRROR_ADAPTATION (`TurretTrigger.frame`'s `gate`): online, no round the room's rate gate refuses at its command.
+      const record = mounted ? turretRecord() : null, c = openClient();
+      const gate = record && c && c.role === 'player' ? { record, seq: turretSeq(c) } : null;
+      if (turretTrigger.frame(dt, turretHeld && turretPulled < perPull && !turrets.reloading(), turretInterval(record), lowered, turrets.mountFireRefused(), gate)) {   // TURRET-AMMO: the trigger not read in ReloadDelay (FUN_005c0fd0 D:L476549-476567); LATER 191: the mount clip's NoFire, after the latch
         if (sendTurretRound()) turretPulled++;
       }
     },

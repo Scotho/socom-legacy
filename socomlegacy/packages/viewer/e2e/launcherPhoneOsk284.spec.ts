@@ -154,28 +154,30 @@ test.describe('LATER 284 (iii) the launcher keyboard on a touch phone at 390x844
   });
 });
 
-test.describe('LATER 284 (iii) a touch tablet keeps the launcher keyboard at 1024x1366', () => {
+test.describe('LATER 2966 the sign-in on a touch tablet types on its own keyboard at 1024x1366', () => {
   test.use({ viewport: { width: 1024, height: 1366 }, hasTouch: true, isMobile: true });
 
-  test('a tap on a coarse-pointer tablet: the keyboard is still shown (the phone layouts only hide it)', async ({ page }, testInfo) => {
+  test('a tap on a coarse-pointer tablet: the field has the focus and the launcher keyboard is hidden, as on a phone', async ({ page }, testInfo) => {
     await signIn(page);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'the emulated tablet is a coarse pointer').toBe(true);
     await passwordBox(page).tap();
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.input)).toBe('pointer');
-    const afterTap = await oskShown(page);
+    await expect.poll(() => fieldFocused(page)).toBe(true);
+    // Hidden, was shown: the owner, 2026-12-22, "tablet should use their own keyboards, for sure" (LATER 2966). Polled: the tap's hold.
+    await expect.poll(() => oskShown(page), { message: 'a tablet: the launcher keyboard hidden after a tap', timeout: 3_000 }).toBe(false);
     await page.screenshot({ path: testInfo.outputPath('osk-tablet-after-tap.png') });
-    await testInfo.attach('osk-tablet', { contentType: 'application/json', body: JSON.stringify({ afterTap }) });
-    expect(afterTap, 'a tablet: the launcher keyboard shown after a tap').toBe(true);
   });
 });
 
-test.describe('LATER 284 (iii) a fine pointer keeps the launcher keyboard', () => {
+test.describe('LATER 2966 the sign-in with a mouse types on the real keyboard', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test('a desktop pointer: the keyboard is shown after a click, as before', async ({ page }) => {
+  test('a desktop pointer: after a click the field has the focus and the launcher keyboard is hidden', async ({ page }) => {
     await signIn(page);
     await passwordBox(page).click();
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.input)).toBe('pointer');
-    expect(await oskShown(page)).toBe(true);
+    await expect.poll(() => fieldFocused(page)).toBe(true);
+    // Hidden, was shown: the accepted sheet draws those keys for a pad only (`../src/console/signIn.css`, LATER 2966).
+    await expect.poll(() => oskShown(page), { timeout: 3_000 }).toBe(false);
   });
 });

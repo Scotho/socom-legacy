@@ -68,7 +68,15 @@ const rowIds = (): string[] => [...document.querySelectorAll<HTMLElement>('#stag
 const focusedId = (): string | undefined => document.querySelector<HTMLElement>('#stage .cx-browse__row.is-focused')?.dataset['fk']?.replace('replay-', '');
 const endRow = (): HTMLElement | null => document.querySelector<HTMLElement>('#stage [data-more]');
 
-describe("the console's replays list pages past the cap (RV-4 on the release path)", () => {
+/**
+ * LATER 1213: a stated timeout, not vitest's 5000 ms. Each test walks the list to its last row with 99 down presses, and
+ * each press draws the 100 rows again; the walk is what the tests exercise, so it is kept. Measured: ~4.2 s a test on the
+ * hub (the row's three runs), 12-14 s on a loaded dev host (2026-12-15, 9 of 10 over 5000 ms), the two tests without the
+ * walk under 1 s. 30 s holds the slow host with room; a test that hangs still fails.
+ */
+const WALK_TIMEOUT_MS = 30_000;
+
+describe("the console's replays list pages past the cap (RV-4 on the release path)", { timeout: WALK_TIMEOUT_MS }, () => {
   it('101 entries over two pages: the down press on the last row asks `more` with the cursor; all 101 reached, the 100th not twice', async () => {
     const src = paged();
     const ctl = boot(src);

@@ -76,13 +76,13 @@ function fakeWindow(url: string, state: unknown = null) {
   return { win, entries, calls, index: () => index, listeners };
 }
 
-function setup(path: string, o: { startDialog?: string; dialogs?: string[]; alive?: () => boolean; state?: unknown } = {}) {
+function setup(path: string, o: { startDialog?: string; dialogs?: string[]; directOnline?: () => boolean; alive?: () => boolean; state?: unknown } = {}) {
   const dialogs = o.dialogs ?? DIALOGS;
   const host = new UiCommandHost();
   const m = new FrontEndMachine({ dialog: (n) => (dialogs.includes(n) ? design() : null), host, startDialog: o.startDialog });
   m.boot();
   const w = fakeWindow(`${path}${SEARCH}${HASH}`, o.state ?? null);
-  const router = connectMenuRoutes(m, { win: w.win, base: BASE, alive: o.alive });
+  const router = connectMenuRoutes(m, { win: w.win, base: BASE, alive: o.alive, directOnline: o.directOnline });
   const run = (frames = 12): void => { for (let i = 0; i < frames; i++) m.frame(1 / 60); };
   const switchTo = (target: string): void => { host.dispatch(cmd(target)); run(); };
   const at = (): string => w.win.location.pathname;
@@ -91,6 +91,22 @@ function setup(path: string, o: { startDialog?: string; dialogs?: string[]; aliv
   const paramsKept = (): void => { expect(w.win.location.search).toBe(SEARCH); expect(w.win.location.hash).toBe(HASH); };
   return { m, host, w, router, run, switchTo, at, stack, paramsKept };
 }
+
+it('keeps hidden Skip menu dialogs out of the Back history and replaces LOGIN once revealed', () => {
+  let covered = true;
+  const t = setup(BASE + 'main/online', { dialogs: [...DIALOGS, 'dlgNetPlayerName.rdr', 'dlgNetConnect.rdr'], directOnline: () => covered });
+  t.run();
+  expect(t.m.shell()?.currentName).toBe('dlgNetPlayerName.rdr');
+  t.switchTo('dlgNetConnect.rdr');
+  expect(t.w.entries).toHaveLength(1);
+  expect(t.at()).toBe(BASE + 'main/online');
+  covered = false;
+  t.run();
+  expect(t.w.entries).toHaveLength(1);
+  expect(t.at()).not.toBe(BASE + 'main/online');
+  t.switchTo('dlgOptions_Menu.rdr');
+  expect(t.w.entries).toHaveLength(2);
+});
 
 describe('routeSegmentsOfPath / routeUrl (the base path)', () => {
   it('reads the segments under the base, and writes them back under it with the query and fragment as they were', () => {

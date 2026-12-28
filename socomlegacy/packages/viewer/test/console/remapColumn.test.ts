@@ -272,6 +272,22 @@ describe('LATER 2020: no typing-key warning; the four new page rows', () => {
     expect(aside()).not.toMatch(/type in chat instead|offline only/);
     expect(aside()).toMatch(/browser adaptation/i);
   });
+  it('BXR-2: Open start menu defaults to Escape, can be changed and can capture Escape again', () => {
+    const { ctl } = openMapping({ withPad: false });
+    const row = rowAt('Open start menu');
+    ctl.S.rm.row = row; ctl.S.rm.col = 0; page!.render();
+    expect(slots(row)).toEqual(['Escape', 'None']);
+    expect(aside()).toContain(FEATURE_ABOUT.startMenu);
+    ctl.press('cross');
+    key('keydown', 'KeyP', 'p');
+    key('keyup', 'KeyP', 'p');
+    expect(slots(row)).toEqual(['Key P', 'None']);
+    ctl.press('cross');
+    key('keydown', 'Escape');
+    key('keyup', 'Escape');
+    expect(slots(row)).toEqual(['Escape', 'None']);
+    expect(ctl.S.screen).toBe('remap');
+  });
   it('Show scoreboard, Open text chat, Open team chat, Damage report: their defaults in the primary slot, their words on the aside', () => {
     const { ctl } = openMapping({ withPad: false });
     expect(slots(rowAt('Show scoreboard'))).toEqual(['Tab', 'None']);

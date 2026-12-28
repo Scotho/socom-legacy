@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { setUiVarDisplayText } from '../../src/text/displayText';
-import { DIALOG_EVENTS } from '../../src/dialog';
+import { DIALOG_EVENTS, type DialogDesign } from '../../src/dialog';
+import { buildDialogScreen } from '../../src/compositor/index';
+import { MenuQueue } from '../../src/screens/menuQueue';
+import { MenuShell } from '../../src/screens/menuShell';
 import { UiCommandHost, UI_COMMAND_TABLE, uiCommandRowByName } from '../../src/uiCommands';
 import { UiVarManager, type UiVarValue } from '../../src/uiVars';
 import type { ZAnimUiCommand } from '../../src/zanimRuntime';
@@ -9,7 +12,7 @@ import { UniverseList } from '../../src/screens/universeCommands';
 import { PARKED_ROWS, WORLD_OF_SOCOM_ENTRY_COMMANDS, WorldOfSocomCommands, parkedRowGate } from '../../src/screens/worldOfSocomCommands';
 import {
   CLAN_DESCRIPTION_VAR, CLAN_LADDER_POST_PLACEHOLDER, CLAN_LEADER_MINE_ADAPTATION, CLAN_NAME_FILTER_PLACEHOLDER, CLAN_NAME_VAR, CREATE_CLAN, CREATE_CLAN_COMMAND_ROWS,
-  CREATE_CLAN_TICKET_ADAPTATION, CreateClanCommands, LobbyClan, MANAGE_ROSTER_LEADER, UNAFFILIATED, clanStatsRecord, playerNameAndTag,
+  CREATE_CLAN_INPUT_PAUSE_S_READING, CREATE_CLAN_TICKET_ADAPTATION, CreateClanCommands, LobbyClan, MANAGE_ROSTER_LEADER, UNAFFILIATED, clanStatsRecord, playerNameAndTag,
   type CreateClanReply, type CreateClanService,
 } from '../../src/screens/createClanCommands';
 import { ManageRosterCommands, type ManageRosterService } from '../../src/screens/manageRosterCommands';
@@ -88,6 +91,48 @@ describe('the row (PLAT-08\'s table: 50 CreateClan, ONL-26\'s)', () => {
     expect(CLAN_LADDER_POST_PLACEHOLDER).toMatch(/not sent/);
     expect(CLAN_LEADER_MINE_ADAPTATION).toMatch(/no account id/);
     expect(CREATE_CLAN_TICKET_ADAPTATION).toMatch(/ticket/);
+  });
+});
+
+describe('r0004: CreateClan pauses menu input first (FUN_0027ba70 D4:L131573 -> FUN_001f3bb0 D4:L59335-59344)', () => {
+  /** A menu shell over one empty dialog, counting the frames whose input was read. */
+  const shell = (): { g: MenuShell; inputs: () => number } => {
+    let n = 0;
+    const d: DialogDesign = { libraries: [], usesMemcard: false, font: null, fontLib: true, background: null, bindings: [], controls: [], objects: [], scripts: [], models: [], dropped: [] };
+    const g = new MenuShell(new MenuQueue(), {
+      open: () => d, build: (x) => ({ screen: buildDialogScreen(x), scripts: null }),
+      states: { loadScreen: () => undefined, popToMenu: () => undefined, menuScreen: () => undefined, shutdown: () => undefined },
+      reboot: () => undefined, input: () => { n++; },
+    });
+    g.start('d');
+    return { g, inputs: () => n };
+  };
+  const create = (o: { lobbyUp?: boolean; lobbyState?: number; service?: boolean } = {}) => {
+    const s = server();
+    const log: string[] = [], m = shell();
+    const c = new CreateClanCommands({
+      uiVars: new UiVarManager(), clan: new LobbyClan(), accountName: () => 'socomc',
+      ...(o.service === false ? {} : { service: { ...s.service, filter: (q: { text: string }) => { log.push('filter'); return Promise.resolve({ result: 0, text: q.text }); } } }),
+      ...(o.lobbyUp !== undefined ? { lobbyUp: () => o.lobbyUp! } : {}), ...(o.lobbyState !== undefined ? { lobbyState: () => o.lobbyState! } : {}),
+      suspendMenuInput: (t) => { log.push(`pause ${t}`); m.g.suspendInput(t); },
+    });
+    return { log, m, answer: c.CreateClan(cmd('CreateClan', 'Tide'), {} as never, undefined) };
+  };
+
+  it('0.5 s (0x3f000000), before anything is asked, and with no condition: the lobby down, in another state, no service', () => {
+    expect(CREATE_CLAN_INPUT_PAUSE_S_READING).toBe(0.5);
+    expect([create().log, create().answer]).toEqual([['pause 0.5', 'filter'], true]);
+    for (const o of [{ lobbyUp: false }, { lobbyState: 3 }, { service: false }]) expect(create(o).log, JSON.stringify(o)).toEqual(['pause 0.5']);
+  });
+
+  it('the pad is not read until 0.5 s are past', () => {
+    const { m: { g, inputs } } = create();
+    g.tick(0.49);
+    g.tick(0.005);
+    g.tick(0.01);
+    expect(inputs()).toBe(0);
+    g.tick(1 / 60);
+    expect(inputs()).toBe(1);
   });
 });
 

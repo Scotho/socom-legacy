@@ -1,11 +1,12 @@
+import { audioContextConstructor, audioGate } from './audioGate';
 import {
   fireVariant, fixSoundName, footstepSound, globalRegister2, landingClass, landingSounds, landSpeeds, makeVolume, panDegrees, parseBankFile,
-  bankGroupOf, bankModifier, groupMasterOf, groupModifier, MUSIC_GROUP, MUSIC_VOLUME_DEFAULT, passingSound, TUNER_DEFAULTS, type StreamTuners, PAN_RESET, rangeGain, renderLoop, renderSound, reverbImpulse, roundStreamGains, SampleBudget, SampleCache, soundSampleOffsets, SOUND_DEFAULT_RANGE,
+  bankGroupOf, bankModifier, groupMasterOf, groupModifier, MUSIC_GROUP, MUSIC_VOLUME_DEFAULT, passingSound, TUNER_DEFAULTS, type StreamTuners, PAN_RESET, rangeGain, cutRelease, loopNextTone, renderLoop, renderLoopCycle, renderSound, reverbImpulse, roundStreamGains, SampleBudget, SampleCache, soundSampleOffsets, SOUND_DEFAULT_RANGE,
   SLOT_FADE_TICKS, soundFor, soundRelease, STREAM_TICK_HZ, streamFadeCurve, streamGroupMaster, streamGroupModifier, streamVoiceGains, voiceLevel, type AmbienceLayer, type ReleaseCurve, type StreamVoiceGains, type LandingClass, type Material, type RenderedSound, type ReverbImpulse, type SoundBank, type SoundParams,
   floatStream, isPcm16Stream, VoiceScratch, type StoredStream, type StanceCode, type WeaponSounds, type MixOutput, type MixOutputAllocator,
 } from '@s2u/sound';
 import type { OffThreadRenderer, OffThreadStats } from './offThreadRender';
-import { LADDER_SLIDE_SOUND, loopKey, type SoundData } from './soundData';
+import { HEARTBEAT_SOUNDS, heartbeatBand, isHeartbeat, LADDER_SLIDE_SOUND, loopKey, type SoundData } from './soundData';
 import { busiestTones, instanceCheck, soundPriority, streamAsks, tonePriority, VOICE_STOP_RAMP_ADAPTATION, VoiceBudget, type VoiceAsk, type VoiceHolder } from './voiceBudget';
 import { TacticalSoundGroup } from './tacticalSounds';
 import { deathVoiceSlot } from './net/deaths';
@@ -18,6 +19,7 @@ import { ambienceGainOf, flooredAmbienceGain, readAmbienceVolume } from './ambie
 import { CompletedAudioBuffers } from './completedAudioBuffers';
 import { pageLightweightMatch } from './lightweightMatchOptIn';
 import { ShotBufferPool } from './shotBufferPool';
+import { RESULT_LINE_GAIN_OWNER, RESULT_MUSIC_DUCK_GAIN_OWNER, RESULT_MUSIC_DUCK_RELEASE_S_OWNER, scaledStreamGains } from './resultLineMix';
 
 /**
  * Whether this page takes the lean audio: exactly when its front end mounts the lightweight match -- LW-DEFAULT (LATER
@@ -83,17 +85,20 @@ export const REVERB_OFF_SECONDS = 1;
 export function streamGroupOf(stream: { file: string; group?: number }): number {
   return stream.group ?? (/\.VPK$/i.test(stream.file) ? MUSIC_GROUP : 2);
 }
-/**
- * SOUND_TUNER_SOURCE_PLACEHOLDER: where a `GameAudio`'s four option masters come from (research 233 §1). The game's are
- * the OPTIONS dialog's uiVars (`SOUND_VOLUME`, `MUSIC_VOLUME`, `DIALOG_VOLUME`, `HEADSET_CONTROLLER`), set into 989snd by
- * their tuners as they change; the page's front end holds them in its session's `UiVarManager` (`setTunerVars`). The
- * front end's own `GameAudio` reads its session's (`frontEnd.ts`, sprint 29 wave 4), and so does its match's
- * (`frontEndMatchSound`). `/testroom`, with no front end before it, reads the page card's `CUIVarManager` module as the
- * session restores it (`./matchOptions` `pageCardTunerVars`, PAR-36 (b); at boot and at each map load); a page with no
- * card, or a card without the module (`?map=` on a fresh browser), stays on `InitSystemTuners`' defaults
- * (`TUNER_DEFAULTS`) -- the case this placeholder still names (research 233 §1.3).
+/*
+ * Where a `GameAudio`'s four option masters come from (research 233 §1.3): the OPTIONS screen's values on the full pages
+ * (the menu match, `/testroom`, the Forge's match) and the production lightweight match (`./xboxPrototype/matchLoader`,
+ * handed the front end's configured audio) -- the owner's ruling H114 (2026-12-13, R2503: "read all from options"), which
+ * retired research 233's placeholder for it. Not the standalone renderer's round (`./xboxPrototype/main`): its
+ * `GameAudio` binds no Options store, so saved non-default masters are not heard there (a LATER row owed).
+ * The game's are the OPTIONS dialog's uiVars (`SOUND_VOLUME`, `MUSIC_VOLUME`, `DIALOG_VOLUME`, `HEADSET_CONTROLLER`), set
+ * into 989snd by their tuners as they change; the in-round START menu (`CZPauseTest`, research 266 §8) has no audio row.
+ * The front end's own `GameAudio` and its match's (`frontEndMatchSound`) read the session's `UiVarManager`, the same one
+ * the Options over the match edit (`./nativeOptionsContext` `connectNativeOptions`). `/testroom` and the Forge's match
+ * read those Options' state once open, else the page card's `CUIVarManager` module as the session restores it
+ * (`./matchOptions` `pageCardTunerVars`, PAR-36 (b); `./playerSettings` `applyAudio`). A page with no card plays the
+ * OPTIONS screen's own starting values, `InitSystemTuners`' (`TUNER_DEFAULTS`, ui `SYSTEM_TUNERS`).
  */
-export const SOUND_TUNER_SOURCE_PLACEHOLDER = 'defaults';
 /** The uiVar of each tuner (`SYSTEM_TUNERS`, `InitSystemTuners` FUN_0038a7a0's strings at 0x3fa918-0x3fa9a0). */
 export const TUNER_VARS = { sound: 'SOUND_VOLUME', music: 'MUSIC_VOLUME', dialog: 'DIALOG_VOLUME', headset: 'HEADSET_CONTROLLER' } as const;
 /** What of the front end's uiVars the tuners are read from: `UiVarManager.find`, its value `{ type, value }`. */
@@ -190,6 +195,8 @@ export interface AudioStats {
   register2: number | null;
   /** Browser diagnostic (PAR-89): whether the ladder slide's loop is held now (`setLadderSlide`). */
   ladderSlide: boolean;
+  /** Browser diagnostic (HS-074): the scope's heartbeat held now (`setHeartbeat`), by name; null, none. */
+  heartbeat: string | null;
   missing: string[];
 }
 
@@ -206,6 +213,8 @@ export interface LoopHandle {
    * from 1 to 0) over `seconds` -- the tone's ADSR release (`soundRelease`), as StopSound leaves a stopped sound.
    */
   release?(curve: Float32Array, seconds: number): void;
+  /** Seconds the loop has run, on the output's own clock (optional: the caller's clock stands in). */
+  elapsed?(): number;
   stop(): void;
 }
 
@@ -240,6 +249,8 @@ export interface AudioOut {
    * plays on, so the one unlock below runs it too (optional; null without WebAudio, or once disposed).
    */
   context?(): AudioContext | null;
+  /** REPLAY-CLIPS adaptation: a separately owned tap, leaving the speaker route untouched. */
+  capture?(): Promise<{ stream: MediaStream; dispose(): void }>;
   setGain(gain: number): void;
   /** SOUND MODE (`SOUND_MODE_ADAPTATION`, optional): `STEREO_CONTROLLER` as stored (`WebAudioOut.setSoundMode`). */
   setSoundMode?(mode: number): void;
@@ -275,6 +286,12 @@ export interface AudioOut {
   refreshStreams?(): void;
   /** Stops the slot's sound, at once (a new round, a map change, a close). */
   stopMusic?(): void;
+  /**
+   * H48 (`./resultLineMix`; the owner's recorded preference): the slot held at `gain` for `seconds` from now, then brought
+   * back to 1 over `release` seconds, ON THE OUTPUT'S OWN CLOCK (the review of 2026-12-14, fix 3: a frame that stalls across
+   * the line's end must not hold it); a stop of the slot ends it. Optional: an output without it ducks nothing.
+   */
+  duckMusic?(seconds: number, gain: number, release: number): void;
   /** Browser lifecycle cleanup: old level's bank/voice sources, excluding the music slot. */
   stopTransient?(): void;
 }
@@ -330,6 +347,18 @@ const RESUME_BACKOFF_MS = [1_000, 16_000] as const;
 const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 /**
+ * H48 (`./resultLineMix` `resultMusicDuck`'s shape, on the audio clock): `p` held at the duck's gain to its end, then a
+ * linear ramp to 1 over its release -- from `t`, or for what is left of it when `t` is already past the end.
+ */
+function scheduleDuck(p: AudioParam, t: number, d: { end: number; gain: number; release: number }): void {
+  p.cancelScheduledValues(t);
+  if (t < d.end) { p.setValueAtTime(d.gain, t); p.setValueAtTime(d.gain, d.end); }
+  else if (t < d.end + d.release) p.setValueAtTime(d.gain + (1 - d.gain) * ((t - d.end) / d.release), t);
+  else { p.setValueAtTime(1, t); return; }
+  p.linearRampToValueAtTime(1, d.end + d.release);
+}
+
+/**
  * LOOP_SAMPLES_RELEASE_ADAPTATION (PR #631; a browser adaptation, product track, scoped to the Xbox preset,
  * `readGraphicsBackend() === 'xbox'`): once a loop's AudioBuffer is whole (`WebAudioOut.warm`), the Float32 arrays that
  * fed it are replaced on the sound itself by `NO_SAMPLES` -- so every holder of the sound (`GameAudio.loops`, the match
@@ -352,13 +381,24 @@ function sameLoopChannel(a: Float32Array, b: Float32Array): boolean {
 }
 
 /**
- * SHOT_BUFFER_POOL_ADAPTATION: the most idle one-shot storage kept (bytes), and the silence written after a pooled sound
- * (frames). At 24 MiB a fight whose storage in play swung between 18 and 59 MiB let go on the way down what it made
+ * SHOT_BUFFER_POOL_ADAPTATION: the most idle one-shot storage kept (bytes). At 24 MiB a fight whose storage in play swung
+ * between 18 and 59 MiB let go on the way down what it made
  * again on the way up (149 buffers let go in 1,034 plays, about 140 MiB for the collector); at 48, with the finer classes,
  * 55 in 1,380 (Chrome on a PC, MP2, 16 seats, 2026-11-20).
  */
-const SHOT_POOL_BYTES = 48 * 1024 * 1024;
+export const SHOT_POOL_BYTES = 48 * 1024 * 1024;
+/**
+ * What stands after a pooled sound: its last slope carried on for one frame, then silence. At a device rate that is not the
+ * sound's own, Chrome reads between two frames and past a buffer's last one carries the slope on (`RenderFromBuffer`); so
+ * the sound's last output sample is the one it has from a buffer of its own.
+ */
 const SHOT_POOL_GUARD = new Float32Array(16);
+/**
+ * How much before its last frame's end a pooled sound's duration stops, in frames: Chrome rounds the length up to a whole
+ * output sample (builds before 150, to the nearest frame), so the last frame is still heard and never the one after it.
+ * One difference is left: at 44,100 Chrome's running sum may give a fresh buffer whose length divides by 160 one sample more.
+ */
+const SHOT_POOL_END_FRAMES = 1e-3;
 
 export class WebAudioOut implements AudioOut {
   private readonly completedBuffers: CompletedAudioBuffers;
@@ -381,6 +421,10 @@ export class WebAudioOut implements AudioOut {
   private master: GainNode | null = null;
   private readonly groupGains = new Map<number, number>();
   private readonly groupBuses = new Map<number, { dry: GainNode; send: GainNode }>();
+  /** H48 (`duckMusic`): the slot's duck node of each group, between the slot's streams and the group's bus. */
+  private readonly slotDucks = new Map<number, GainNode>();
+  /** H48: the duck asked last, on the context's clock (null: none, or ended by a stop of the slot). */
+  private duck: { end: number; gain: number; release: number } | null = null;
   private reverbIn: GainNode | null = null;
   private convolver: ConvolverNode | null = null;
   private wet: GainNode | null = null;
@@ -429,6 +473,24 @@ export class WebAudioOut implements AudioOut {
   onRunning(run: () => void): void { this.running.push(run); }
   /** VOICE-LATE: the context, prepared if need be (`pageAudioOutput`); null without WebAudio or once disposed. */
   context(): AudioContext | null { this.prepare(); return this.ctx; }
+  /** REPLAY-CLIPS: game mix only; no microphone or new speaker connection. */
+  async capture(): Promise<{ stream: MediaStream; dispose(): void }> {
+    this.prepare();
+    const ctx = this.ctx, master = this.master;
+    if (!ctx || !master) throw new Error('Game audio is unavailable for video export.');
+    await ctx.resume();
+    if (ctx.state !== 'running') throw new Error('Enable game audio before exporting a video.');
+    const tap = ctx.createMediaStreamDestination();
+    master.connect(tap);
+    let released = false;
+    return { stream: tap.stream, dispose: () => {
+      if (released) return;
+      released = true;
+      try { master.disconnect(tap); } catch { /* output already disposed */ }
+      tap.stream.getTracks().forEach(track => track.stop());
+    } };
+  }
+
 
   /**
    * MATCH-SOUND (web research 222 §7): `shared`, an output on another's `AudioContext` -- the front end's match on the
@@ -448,7 +510,7 @@ export class WebAudioOut implements AudioOut {
     this.shareShotSend = options.shareShotSend ?? lean;
     // Off in normal builds until whole-process memory and rendered output validate the experiment.
     this.completedBuffers = new CompletedAudioBuffers(options.completedBufferBytes ?? 0);
-    // SHOT_BUFFER_POOL_ADAPTATION: with the lightweight match (or asked for by its bytes), the one-shots' storage is reused.
+    // SHOT_BUFFER_POOL_ADAPTATION: with the lightweight match, or asked for by its bytes (the Xbox class's match, `./frontEnd` `frontEndMatchSound`), the one-shots' storage is reused.
     const pool = options.shotPoolBytes ?? (lean ? SHOT_POOL_BYTES : 0);
     this.shotPool = pool > 0 ? new ShotBufferPool<AudioBuffer>(pool) : null;
     const r = options.releaseLoopSamples ?? readGraphicsBackend() === 'xbox';
@@ -544,18 +606,32 @@ export class WebAudioOut implements AudioOut {
     } else if (!running) this.ran = false;
   }
 
+  /** AUDIO-CONSTRUCT-GATE (`./audioGate`): the gate's subscription while this output waits for the device; null otherwise. */
+  private gateOff: (() => void) | null = null;
+  /** AUDIO-CONSTRUCT-GATE: told once when the device answers -- `prepare` run again then, by the gate, with no gesture. */
+  private waitForGate(): void {
+    if (this.gateOff || this.disposed) return;
+    this.gateOff = audioGate.onGrant(() => { this.gateOff = null; this.prepare(); });
+  }
+
   prepare(): void {
     if (!this.ctx && !this.disposed) {
       let ctx: AudioContext;
       if (this.shared) {
+        // AUDIO-CONSTRUCT-GATE: the owner's context may be waiting on the device (its own prepare subscribed first, so it
+        // is made first); this output prepares itself on the same answer -- a match begun while waiting is not left silent.
         this.shared.prepare();
-        if (!this.shared.ctx) return;
+        if (!this.shared.ctx) { this.waitForGate(); return; }
         ctx = this.shared.ctx;
       } else {
-        const Ctor = globalThis.AudioContext ?? (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!Ctor) return;
-        ctx = new Ctor();
+        if (!audioContextConstructor()) return;
+        // AUDIO-CONSTRUCT-GATE: the context only once the device has answered (desktop Chromium); elsewhere at once, as before.
+        this.waitForGate();
+        const made = audioGate.newContext();
+        if (!made) return;
+        ctx = made;
       }
+      this.gateOff?.(); this.gateOff = null;
       this.ctx = ctx;
       this.layChannels();                                         // SOUND MODE, if set before the context was made
       this.master = ctx.createGain();
@@ -583,6 +659,7 @@ export class WebAudioOut implements AudioOut {
    */
   dispose(): void {
     this.disposed = true;
+    this.gateOff?.(); this.gateOff = null;               // AUDIO-CONSTRUCT-GATE: a disposed output makes nothing on the answer
     this.stopMusic();
     this.stopTransient();
     for (const stop of this.voices.values()) stop();
@@ -590,6 +667,8 @@ export class WebAudioOut implements AudioOut {
     this.liveStreams.clear();
     for (const bus of this.groupBuses.values()) { bus.dry.disconnect(); bus.send.disconnect(); }
     this.groupBuses.clear(); this.groupGains.clear();
+    for (const node of this.slotDucks.values()) node.disconnect();
+    this.slotDucks.clear(); this.duck = null;
     const ctx = this.ctx;
     if (!ctx) return;
     if (this.changed && typeof ctx.removeEventListener === 'function') ctx.removeEventListener('statechange', this.changed);
@@ -613,6 +692,29 @@ export class WebAudioOut implements AudioOut {
     const bus = this.groupBuses.get(group), ctx = this.ctx;
     // Browser adaptation: a short de-click ramp between the original master-curve samples.
     if (bus && ctx) for (const node of [bus.dry, bus.send]) node.gain.setTargetAtTime(gain, ctx.currentTime, 0.005);
+  }
+
+  /**
+   * H48: the slot's duck node for `group` (made once, into the group's bus), and on its making the duck still asked laid
+   * on it for what is left of it -- a cue started under the line.
+   */
+  private slotDuck(group: number): GainNode {
+    let node = this.slotDucks.get(group);
+    if (!node) {
+      node = this.ctx!.createGain();
+      node.gain.value = 1;
+      node.connect(this.groupBus(group).dry);
+      this.slotDucks.set(group, node);
+      if (this.duck) scheduleDuck(node.gain, this.ctx!.currentTime, this.duck);
+    }
+    return node;
+  }
+
+  duckMusic(seconds: number, gain: number, release: number): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    this.duck = { end: ctx.currentTime + Math.max(0, seconds), gain, release };
+    for (const node of this.slotDucks.values()) scheduleDuck(node.gain, ctx.currentTime, this.duck);
   }
 
   private groupBus(group: number): { dry: GainNode; send: GainNode } {
@@ -807,10 +909,11 @@ export class WebAudioOut implements AudioOut {
     if (send === 4 && (sound.sendLeft!.length !== frames || sound.sendRight!.length !== frames)) return null;
     const buffer = pool.take(send, frames, sound.sampleRate, size => ctx.createBuffer(send, size, sound.sampleRate));
     const channels = [sound.left, sound.right, sound.sendLeft, sound.sendRight];
-    // A few frames of silence after the sound: the play's length is given in seconds, and may round a frame past it.
     const guard = Math.min(SHOT_POOL_GUARD.length, buffer.length - frames);
     for (let c = 0; c < send; c++) {
-      buffer.copyToChannel(channels[c] as Float32Array<ArrayBuffer>, c);
+      const from = channels[c]!, last = from[frames - 1]!;
+      buffer.copyToChannel(from as Float32Array<ArrayBuffer>, c);
+      SHOT_POOL_GUARD[0] = frames > 1 ? 2 * last - from[frames - 2]! : last;
       if (guard > 0) buffer.copyToChannel(guard === SHOT_POOL_GUARD.length ? SHOT_POOL_GUARD : SHOT_POOL_GUARD.subarray(0, guard), c, frames);
     }
     return buffer;
@@ -838,7 +941,7 @@ export class WebAudioOut implements AudioOut {
     // 1218's budget steals many in a firefight), whose end comes after its ramp. One cut at once (`stopTransient`) reports
     // no end and gives none back.
     const cut = frames !== undefined
-      ? this.startVoice(node, release, undefined, () => { this.shotPool?.put(buffer); }, (frames + 0.5) / buffer.sampleRate)
+      ? this.startVoice(node, release, undefined, () => { this.shotPool?.put(buffer); }, (frames - SHOT_POOL_END_FRAMES) / buffer.sampleRate)
       : this.startVoice(node, release, undefined, recycle ? () => { if (!stopped) this.completedBuffers.put(buffer); } : undefined);
     // LATER 1218 (VOICE_STOP_RAMP_ADAPTATION, a browser adaptation): a stopped or stolen one-shot ramps to 0 over a few
     // milliseconds rather than cutting (the original zeroes the voice at once, FUN_00017604 D:L13994-13995); its end
@@ -861,7 +964,7 @@ export class WebAudioOut implements AudioOut {
    * A stream's source through its own gain (the slot's fade, 1 until a handover) and then each data channel into the
    * master's pair at `gains` (its group's level, `roundStreamGains`), started at `when` (context time).
    */
-  private stream(sound: StoredStream, when: number, gains: StreamVoiceGains, group: number, liveGains?: () => StreamVoiceGains): { node: AudioBufferSourceNode; gain: GainNode; start: number } | null {
+  private stream(sound: StoredStream, when: number, gains: StreamVoiceGains, group: number, liveGains?: () => StreamVoiceGains, slot = false): { node: AudioBufferSourceNode; gain: GainNode; start: number } | null {
     if (!this.ctx || sound.left.length === 0) return null;
     let buffer: AudioBuffer | null;
     if (isPcm16Stream(sound)) {
@@ -873,7 +976,7 @@ export class WebAudioOut implements AudioOut {
       }
     } else buffer = this.buffer({ ...sound, sendLeft: null, sendRight: null });
     if (!buffer) return null;
-    const destination = this.groupBus(group).dry;
+    const destination = slot ? this.slotDuck(group) : this.groupBus(group).dry;   // H48: the slot through its duck
     const ctx = this.ctx!, node = ctx.createBufferSource(), gain = ctx.createGain();
     node.buffer = buffer;
     gain.gain.value = 1;
@@ -928,7 +1031,7 @@ export class WebAudioOut implements AudioOut {
       this.slot = null;
       this.liveStreams.delete(old.node);
       this.kill(old);
-      this.slot = this.stream(sound, old.start, gains, group, liveGains);
+      this.slot = this.stream(sound, old.start, gains, group, liveGains, true);
       return;
     }
     if (old && handover > 0) {
@@ -943,12 +1046,22 @@ export class WebAudioOut implements AudioOut {
       if (this.fading) { this.liveStreams.delete(this.fading.node); this.kill(this.fading); }
       this.fading = old;
       this.slot = null;
-    } else this.stopMusic();
-    this.slot = this.stream(sound, now + (old ? handover : 0), gains, group, liveGains);
+    } else this.clearSlot();                                         // H48: not `stopMusic`, which ends the duck too
+    this.slot = this.stream(sound, now + (old ? handover : 0), gains, group, liveGains, true);
   }
 
-  /** The slot at once, and the sound still fading out of it (a map change during a handover). */
+  /** The slot at once, and the sound still fading out of it (a map change during a handover); H48: the duck ended. */
   stopMusic(): void {
+    if (this.duck && this.ctx) {
+      const now = this.ctx.currentTime;
+      for (const node of this.slotDucks.values()) { node.gain.cancelScheduledValues(now); node.gain.setValueAtTime(1, now); }
+    }
+    this.duck = null;
+    this.clearSlot();
+  }
+
+  /** The slot's sound and the one fading out of it, stopped at once (a new cue taking a free slot, `stopMusic`). */
+  private clearSlot(): void {
     const s = this.slot, f = this.fading;
     this.slot = null;
     this.fading = null;
@@ -1039,8 +1152,9 @@ export class WebAudioOut implements AudioOut {
     node.loop = true;
     const gains = Array.from({ length: entry.channels }, () => { const g = ctx.createGain(); g.gain.value = 0; return g; });
     const release = this.route(node, entry.channels, gains, group, entry.sharedSend);
-    const stop = this.startVoice(node, release);
+    const startedAt = ctx.currentTime, stop = this.startVoice(node, release);
     return {
+      elapsed: () => ctx.currentTime - startedAt,
       // FF-AUDIO-HOLD (a browser adaptation): a scheduling refusal costs this loop's automation for this call, never
       // the frame that asked for it (`scheduled`).
       setGains: (left, right, seconds = 0.05) => {
@@ -1202,6 +1316,8 @@ export class GameAudio {
   private listener: number[] | null = null;
   private volume_ = 1;
   private muted_ = false;
+  /** Browser replay pause, independent of the user's mute and volume preferences. */
+  private playbackPaused_ = false;
   private speeds: [number, number, number] | null = null;
   private played = 0;
   private readonly byName: Record<string, number> = {};
@@ -1361,6 +1477,50 @@ export class GameAudio {
     slide.handle.setGains(g * g * master * l, g * g * master * r);
   }
 
+  /** The scope's one heartbeat, while held (`setHeartbeat`). */
+  private heartLoop: { handle: LoopHandle; name: string; level: number; since: number } | null = null;
+  /** The band last asked for that this map's banks do not hold (MP54 and MP74 have no `_AM` bank): not looked for again. */
+  private heartAbsent: string | null = null;
+
+  /**
+   * The scope's heartbeat (HS-074, research 81 s18; reading, pending review): `FUN_005437d0` (D:L410215-410255) holds one
+   * shared instance `DAT_0044ce10` of the band the exertion picks (`heartbeatBand`) -- the same band left running, a changed
+   * one stopped and released and the other started at once. Played unplaced (the bank's vtable +0xc, D:L410236), so centred
+   * at its group's master as a bed is, whatever the listener. `exertion` null: stopped (`FUN_00550ef0` D:L418396-418402,
+   * D:L418426-418431, D:L418445-418450): the sounding beat is keyed off and heard through its tone's release, and no
+   * further one begins, since the driver's StopSound retires the sound's handler with its voices (`FUN_0000dc14` IRX
+   * D:L8655-8666) -- so the loop, a render that would beat on, is silent by its next beat. A map whose banks lack the band's
+   * sound plays none. The pages' firearm calls this each frame (`./matchFirearm` `gunFrame`).
+   */
+  setHeartbeat(exertion: number | null): void {
+    const name = exertion === null ? null : HEARTBEAT_SOUNDS[heartbeatBand(exertion)], held = this.heartLoop;
+    if (held && held.name !== name) {
+      this.heartLoop = null;
+      if (held.handle.release) {
+        const found = this.find(held.name), sound = found?.loaded.bank.sounds[found.index];
+        const next = sound ? loopNextTone(sound, held.handle.elapsed?.() ?? this.now() - held.since) : null;
+        const { curve, seconds } = cutRelease(this.releaseOf(held.name), next ?? Infinity);
+        held.handle.release(curve, seconds);
+        this.slideTails.push({ handle: held.handle, ends: this.now() + seconds });   // freed as the slide's tails are
+      } else held.handle.stop();
+    }
+    if (name === null || this.heartLoop || name === this.heartAbsent) return;
+    if (!this.find(name)) { this.heartAbsent = name; return; }   // the null pointer's silence (D:L410235, D:L410245-410248)
+    const handle = this.startLoop(name, this.slideRenders);
+    if (!handle) return;                         // locked, or the worker's render not in yet
+    const level = this.loopLevel(name);
+    handle.setGains(level, level, 0);
+    this.heartLoop = { handle, name, level, since: this.now() };
+  }
+
+  /** The heartbeat at its group's master now, as `updateBedLevels`. */
+  private updateHeartbeat(): void {
+    const heart = this.heartLoop;
+    if (!heart) return;
+    const level = this.loopLevel(heart.name);
+    if (level !== heart.level) { heart.level = level; heart.handle.setGains(level, level); }
+  }
+
   /** LATER 2025 (2): the scene programs' held voices (`sceneSlot`), by the world's slot key. */
   private readonly sceneSlots = new Map<string, SceneSlot>();
   /** The held slots' renders made here (a page made `inline`), kept for the map: a new map's `setData` drops them. */
@@ -1462,6 +1622,8 @@ export class GameAudio {
     this.transientEpoch++;
     this.slideLoop?.handle.stop();
     this.slideLoop = null;
+    this.heartLoop?.handle.stop();
+    this.heartLoop = null;
     if (!keepSlotVoices) {              // ROUND_SCREENS_STOP_ALL_READING: the stop-all stops every held slot's voice
       for (const slot of this.sceneSlots.values()) { slot.handle?.stop(); slot.handle = null; }
     }
@@ -1512,6 +1674,7 @@ export class GameAudio {
     if (!keep) this.dropSceneSlots();
     this.stopTransient();                         // R645: the kept slots stay, without a voice
     this.slideRenders.clear();
+    this.heartAbsent = null;
     this.sceneSlotRenders.clear();
     this.stopAmbience();
     this.data = data;
@@ -1613,6 +1776,14 @@ export class GameAudio {
    * `WebAudioOut` private, so its player settings (`./playerSettings`) reach the output here. An output with none: nothing.
    */
   setSoundMode(mode: number): void { this.out.setSoundMode?.(mode); }
+  /** The page's Web Audio output, for a stream played beside this audio on its context (`./menuMusic` `overlayVoiceLines`); null for any other. */
+  webOutput(): WebAudioOut | null { return this.out instanceof WebAudioOut ? this.out : null; }
+  /** REPLAY-CLIPS: exposes only the output's owned recording tap. */
+  capture(): Promise<{ stream: MediaStream; dispose(): void }> {
+    if (!this.out.capture) return Promise.reject(new Error('Game audio is unavailable for video export.'));
+    return this.out.capture();
+  }
+
 
   /** The front end's uiVars as the tuners' source (`tunersOfVars`, read at each play); null or none: the defaults. */
   setTunerVars(vars: () => TunerVars | null | undefined): void {
@@ -1680,6 +1851,7 @@ export class GameAudio {
     this.updateEmitters();
     this.updateBedLevels();
     this.updateSlide();
+    this.updateHeartbeat();
     for (const slot of this.sceneSlots.values()) this.updateSceneSlot(slot);   // LATER 2025 (2): the held slots follow
     this.updateOneShots();
     this.playOwedCallbacks();                       // LATER 1209: a callback's sound behind its WAIT
@@ -1821,6 +1993,12 @@ export class GameAudio {
     this.muted_ = muted;
     this.out.setGain(this.gain());
   }
+  /** Replay adaptation: silence this game's output without suspending a context shared with menus or voice. */
+  setPlaybackPaused(paused: boolean): void {
+    if (this.playbackPaused_ === paused) return;
+    this.playbackPaused_ = paused;
+    this.out.setGain(this.gain());
+  }
   volume(): number { return this.volume_; }
 
   private blastMasters: Map<number, { saved: number; ducked: number }> | null = null;
@@ -1847,7 +2025,7 @@ export class GameAudio {
     this.blastMasters = null;
   }
   muted(): boolean { return this.muted_; }
-  private gain(): number { return this.muted_ ? 0 : this.volume_ * LISTENING_GAIN_PLACEHOLDER; }
+  private gain(): number { return this.muted_ || this.playbackPaused_ ? 0 : this.volume_ * LISTENING_GAIN_PLACEHOLDER; }
 
   /** A polygon's material byte as the game reads it (`FUN_002dc1d0`): 0 is the map's `DefaultMaterial`. */
   materialOf(byte: number): Material | undefined {
@@ -1919,8 +2097,9 @@ export class GameAudio {
     let r = cache.get(key) ?? this.loops.get(key);
     if (!r) {
       if (!this.inline) return null;            // the page plays only the worker's loops
-      r = renderLoop(found.loaded.bank, found.index, found.loaded.samples, LOOP_SECONDS_PLACEHOLDER, LOOP_FADE_SECONDS_PLACEHOLDER,
-        { random: this.random, state: this.grainState, vol: Math.round(0x400 * volume) });
+      const { bank, samples } = found.loaded, options = { random: this.random, state: this.grainState, vol: Math.round(0x400 * volume) };
+      r = (isHeartbeat(name) ? renderLoopCycle(bank, found.index, samples, options) : null)
+        ?? renderLoop(bank, found.index, samples, LOOP_SECONDS_PLACEHOLDER, LOOP_FADE_SECONDS_PLACEHOLDER, options);
       cache.set(key, r);
     }
     this.byName[name] = (this.byName[name] ?? 0) + 1;
@@ -1936,6 +2115,7 @@ export class GameAudio {
     const wrapped: LoopHandle = {
       setGains: (left, right, seconds) => h.setGains(left, right, seconds),
       release: h.release ? (curve, seconds) => h.release!(curve, seconds) : undefined,
+      elapsed: h.elapsed ? () => h.elapsed!() : undefined,
       stop: () => { this.unholdLoop(wrapped); this.loopHolds.delete(wrapped); h.stop(); },
     };
     this.loopHolds.set(wrapped, entry);
@@ -2467,10 +2647,10 @@ export class GameAudio {
    * level (`roundStreamGains`: a line 0.24995 a side, research 186 §3.1). `StreamPlay` says whether it sounded or why not: a name the map's streams lack,
    * locked, muted.
    */
-  playStream(name: string, position: Vec3 | null = null): StreamPlay {
+  playStream(name: string, position: Vec3 | null = null, scale = 1): StreamPlay {
     // A tactical group (`FUN_00348710` unplaced, `FUN_00348450` placed: research 302 §7): its weighted member plays.
     const tactical = this.tacticalGroups.get(name);
-    if (tactical) { const member = tactical.pick(this.random()); return member ? this.playStream(member, position) : 'unknown'; }
+    if (tactical) { const member = tactical.pick(this.random()); return member ? this.playStream(member, position, scale) : 'unknown'; }
     this.events.voice++;
     const sound = this.streamFor(name);
     if (typeof sound === 'string') return sound;
@@ -2483,8 +2663,8 @@ export class GameAudio {
     // ISO 342b20 ->342fe8 ->342240 passes the placed stream's volume and pan (research 301 s4), under its group's
     // master at the tuners now (`groupModifier`, as `roundStreamGains`); unplaced, the round stream's own gains.
     const group = this.streamGroups.get(name)!;
-    const liveGains = () => position ? streamVoiceGains(vol, pan, group.channels, groupModifier(group.group, this.getTuners()))
-      : roundStreamGains(group.group, group.channels, this.getTuners());
+    const liveGains = () => scaledStreamGains(position ? streamVoiceGains(vol, pan, group.channels, groupModifier(group.group, this.getTuners()))
+      : roundStreamGains(group.group, group.channels, this.getTuners()), scale);   // `scale`: 1 but for H48's result line
     const gains = liveGains();
     // LATER 1220 (b): a channel a voice at 0x7f in its group until it ends (`streamAsks`; unstealable by a one-shot),
     // asked first: refused them (a range full of voices at 0x7e and above) the stream fails (IRX D:L9733-9740; the
@@ -2492,7 +2672,8 @@ export class GameAudio {
     const t = this.now();
     const got = this.voices.takeVoices(streamAsks(group.group, group.channels, t + sound.left.length / sound.sampleRate), t, { stop: () => {} });
     if (!got.some((i) => i >= 0)) { this.dropped.voices++; return 'no-voice'; }
-    if (this.out.playStream) this.out.playStream(sound, gains, group.group, liveGains); else this.out.play(floatStream(sound), group.group);
+    if (this.out.playStream) this.out.playStream(sound, gains, group.group, liveGains);
+    else this.out.play(floatStream(sound), group.group, scale === 1 ? undefined : scale);   // H48: the result line's scale kept
     this.lastVoice = name;
     this.heard(name, 'voice', sound);
     const recent = this.recent[this.recent.length - 1]; if (recent) { recent.vol = vol; recent.pan = pan; }
@@ -2528,7 +2709,20 @@ export class GameAudio {
     return 'played';
   }
 
-  /** Stops the slot at once: a new round, a map change, a close. */
+  /**
+   * H48 (`./resultLineMix`; the owner's word, a recorded preference, not the original's): the round's result line -- a
+   * stream on a voice of its own, as `playStream` -- at `RESULT_LINE_GAIN_OWNER` of its group's level, and the music slot
+   * ducked (`resultMusicDuck`) for its length. The original plays it at its group's level with no duck (the constants'
+   * `*_ORIGINAL`). `StreamPlay` as `playStream`; nothing is ducked unless the line sounded.
+   */
+  playResultLine(name: string): StreamPlay {
+    const got = this.playStream(name, null, RESULT_LINE_GAIN_OWNER);
+    // The duck on the output's own clock (`AudioOut.duckMusic`; the review of 2026-12-14, fix 3), never on a frame's.
+    if (got === 'played') this.out.duckMusic?.(this.recent[this.recent.length - 1]?.seconds ?? 0, RESULT_MUSIC_DUCK_GAIN_OWNER, RESULT_MUSIC_DUCK_RELEASE_S_OWNER);
+    return got;
+  }
+
+  /** Stops the slot at once: a new round, a map change, a close (H48: the result line's duck with it). */
   stopMusic(): void {
     this.slot = null;
     this.out.stopMusic?.();
@@ -2573,6 +2767,7 @@ export class GameAudio {
       streams: { available: [...this.streams.keys()], music: this.slot?.name ?? null, voice: this.lastVoice },
       register2: this.register2,
       ladderSlide: this.slideLoop !== null,
+      heartbeat: this.heartLoop?.name ?? null,
       missing: [...this.missing],
     };
   }

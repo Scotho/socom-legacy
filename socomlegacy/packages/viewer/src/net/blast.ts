@@ -85,6 +85,16 @@ export interface Knock { velocity: V3; fall: KnockFall }
 export const KNOCK_LADDER_STATE_READING = 'released' as const;
 
 /**
+ * KNOCK_LADDER_HEIGHT_READING (HS-077, research 86 s2.11 "The knock"; reading, pending review): the height a LIVING climber's
+ * knock starts at. 'body': the original's own body, as its death's (r0004 `FUN_005a7d20` D4:L500765), which keeps the
+ * drawn hips where they were -- the port's feet lifted by `Traversal.rungsUp` (`releaseMove`; a knock the page replays,
+ * `../walk` `WalkMode.replayKnock`). Not settled: by the code a body whose fall bit is down goes on from its floor record
+ * (`FUN_00583ad0` D4:L481570-481574); the one captured round on the rungs (BX120-3, dead) shows neither height. Owed: a
+ * capture of a living climber knocked on the rungs, `+0x20` and the record each frame. The room and the page alike.
+ */
+export const KNOCK_LADDER_HEIGHT_READING = 'body' as const;
+
+/**
  * READING (named; PF-19, research 218 s3): a pending swap is completed at once by the knock (`FUN_005a5da0`
  * D:L461653-461756 runs the switch's completion before the reaction): the swap's clip comes off the mover
  * (`Walker.completeSwap`) -- the page's kit ends its swap at the target, its hand-off forced, the clip's remaining phase
@@ -102,7 +112,7 @@ export const KNOCK_SWAP_COMPLETE_READING = 'completed' as const;
  * forward` / `Land backwards`, held. The order differs: the original kills first (`FUN_00547aa0` D:L459606 / D:L459611)
  * and knocks after (`FUN_0057e770` D:L459613), on a body already dead (state 8); the port knocks, then kills (as for a
  * standing lethal blast) -- no visible difference in the tests, owed with H111's capture. Was 'kill-releases' (PF-19 to
- * 2026-11-14): no knock in a move, `Room.kill` released it into a plain fall -- in replay 61e1f23ebba5c58d (Vigilance,
+ * 2026-11-14): no knock in a move, `Room.kill` released it into a plain fall -- in a replay (Vigilance,
  * 2026-11-14) a SEAL killed by a frag mid `seal_climbcrate` landed soft (`land`) and his corpse stood 59.5 s. Owed: the
  * same recomp trace as KNOCK_LADDER_STATE_READING, and a capture of a lethal blast on a climber (H111).
  */
@@ -118,14 +128,17 @@ export function lethalKnockLaid(died: boolean, inMove: boolean, reading: 'knock'
 }
 
 /**
- * READING (named; PF-19, research 218 s3): a reload asked while the knock's `Prone cover` plays is refused ('refused';
- * the room drops it `'proneCover'` before any magazine moves, the page's `WalkMode.knockCovered` mirrors it). The round
- * is refused by the clip's own `NoFire ()` (PF-17, `./fireCapability`); the reload's gates as read do not name it --
- * `FUN_005c2a90` asks `FUN_005a7ab0` and `FUN_005b4340(actor, 3)` on motion bit 0x4 (D:L469494-469504), and `Prone
- * cover` is pushed with bit 0x2 (D:L441018-441020) -- so the refusal is the port's reading of a `NoInterrupt ()` clip
- * on top of the stack, which the reload's clip would have to cut. Owed: a capture of a reload pressed under a blast prone.
+ * READING (named; HS-064 part 2, research 218 s3.2; r0004, reading, pending review): a reload asked while the knock's
+ * `Prone cover` plays is taken online ('taken'), by the button and by the empty magazine alike, and the cover comes off
+ * under it. The reload's gates (`FUN_005c9f60` D4:L519399-519415; `FUN_005ba680` code 3) ask the top's motion bit 0x4
+ * (D4:L510885), and the cover is pushed with bit 0x2 (`FUN_00583ad0` D4:L481605-481607). The one gate that knows this
+ * knock is the mark `+0x1060` 0x10 (D4:L510832), which the knock writes only outside a network game (D4:L481621-481623):
+ * offline a reload is refused as before (`../fireCore` `beginReload`). Taken, a still body's stack is popped to its base
+ * before the reload's clip is pushed (`FUN_005ae000` D4:L503998-504001): `Walker.reloadPopsCover`, laid by the page and the
+ * room after the command that follows the reload's own. The round is refused by the clip's own `NoFire ()` (PF-17,
+ * `./fireCapability`). *Was* 'refused' (PF-19), the port's reading of a `NoInterrupt ()` clip on top of the stack.
  */
-export const KNOCK_COVER_RELOAD_READING = 'refused' as const;
+export const KNOCK_COVER_RELOAD_READING = 'taken' as const;
 
 /**
  * READING (named; P2, the online-parity sweep's TB-1; research 85 s9.5 and s12, the ledger's row in research 101 s4):
@@ -429,9 +442,10 @@ export function blastFlashLevel(victim: Pick<BlastVictim, 'feet' | 'yaw'>, point
 
 /**
  * What `releaseMove` and `applyKnock` ask of the traversal moves (`../mover` `TraversalHooks`; `popSettle`, the knock's
- * pop running a climb's end handler, `../traversal` `Traversal.popSettle`, `CLIMB_KNOCK_SETTLE_READING`).
+ * pop running a climb's end handler, `../traversal` `Traversal.popSettle`, `CLIMB_KNOCK_SETTLE_READING`; `leaveRungs`, a
+ * climber's body put at the original's height before the move is dropped, `Traversal.leaveRungs`, HS-077).
  */
-export interface KnockMoves { busy(): boolean; reset(walker?: Walker): void; popSettle?(walker: Walker): void; state?(): { kind: string } }
+export interface KnockMoves { busy(): boolean; reset(walker?: Walker): void; popSettle?(walker: Walker): void; leaveRungs?(walker: Walker): void; state?(): { kind: string } }
 
 /**
  * LATER 1644 KNOCK-TOP-MOUNT-R4 (reading, pending review; the replace branch also MEASURED, capture
@@ -489,7 +503,9 @@ export function topMountKnock(knock: Knock, moves: KnockMoves | null, yawDeg: nu
  */
 export function releaseMove(walker: Walker, moves: KnockMoves | null, fall = true): boolean {
   if (!moves?.busy()) return false;
-  if (fall) { moves.reset(); walker.setAirborne(true); } else moves.reset(walker);
+  // HS-077: a fall off the rungs starts at the original's body (KNOCK_LADDER_HEIGHT_READING, the knock's); `reset(walker)`
+  // does the same itself.
+  if (fall) { moves.leaveRungs?.(walker); moves.reset(); walker.setAirborne(true); } else moves.reset(walker);
   return true;
 }
 

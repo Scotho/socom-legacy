@@ -14,7 +14,7 @@ import {
  * `./createClanHost`), each with the session's ticket as the bearer, `credentials: 'omit'`, `cache: 'no-store'`,
  * `<base>` the page's own origin (`accountServiceBase`, `ACCOUNT_SERVICE_OWN_ORIGIN_ADAPTATION`, `./connectHost`). The
  * transport is ours (OT.R27); the requests' words and the replies' fields are the original's. 2xx the reply's fields,
- * checked; 401 the session lost (the lobby client's `sessionLost`); anything else a request never answered; no ticket, no
+ * checked; 401 the session lost (the lobby client's `sessionLost`); anything else a request that failed; no ticket, no
  * request.
  */
 

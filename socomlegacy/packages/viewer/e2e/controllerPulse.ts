@@ -7,8 +7,8 @@ import { UI_TICK_SECONDS } from '@s2u/ui';
 export const EDITOR_PULSE_MS = UI_TICK_SECONDS * 1000;
 export interface ControllerPulse { sample(now: number): boolean }
 
-/** Standalone and serializable: true means release in a microtask AFTER this
- * pressed poll is consumed. The first poll, not the driver request, anchors time.
+/** Standalone and serializable: true means release in a task (`setTimeout` 0) after
+ * this pressed poll, so every reader in the same frame sees it (never a microtask). The first poll, not the driver request, anchors time.
  */
 export function createControllerPulse(holdMs: number): ControllerPulse {
   let firstPoll: number | null = null;

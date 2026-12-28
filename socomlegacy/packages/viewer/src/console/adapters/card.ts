@@ -1,6 +1,6 @@
 import type { CardSlots } from '@s2u/card';
 import { pageCard } from '../../pageStore';
-import { cardProfileEdits } from '../../modern/profile/cardEdits';
+import { cardProfileEdits, profileNamesAt } from '../../modern/profile/cardEdits';
 import type { Adapters } from '../state';
 
 /**
@@ -22,6 +22,7 @@ interface Reading { readable: boolean; slot: number | null; names: string[] }
 
 export function liveCard(deps: CardDeps = {}): LiveCard {
   let held: Reading | null = null;
+  const bySlot = new Map<number, string[]>();
   const read = (): Reading => {
     if (held) return held;
     const card = cardProfileEdits(deps.slots ?? pageCard);
@@ -35,6 +36,11 @@ export function liveCard(deps: CardDeps = {}): LiveCard {
     personas: () => read().names.length,
     persona: () => read().names[0] ?? '',
     names: () => read().names,
-    reload(): void { held = null; },
+    namesAt(slot) {
+      if (slot === read().slot) return read().names;
+      if (!bySlot.has(slot)) bySlot.set(slot, profileNamesAt(deps.slots ?? pageCard, slot));
+      return bySlot.get(slot)!;
+    },
+    reload(): void { held = null; bySlot.clear(); },
   };
 }

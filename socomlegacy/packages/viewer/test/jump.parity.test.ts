@@ -190,7 +190,9 @@ describe('movement.landing: the landing clips and the lock (FUN_005af590, FUN_00
     // A synthetic airborne start (the traversal seam's let-go) at g FRAME + d: after the first game frame's gravity
     // the vertical speed is exactly d, the feet move d x FRAME from the floor. The jump's own lattice (79.9 - k g dt) never lands in
     // (-1, 0], so only a start like this tells the gate's 0 apart from a looser one.
-    // FLE-1 (`FALL_FLAG_PLACED_READING`): a let-go is not flagged -- it lands at K, the strict landing's gate as read.
+    // FLE-1 / LATER 2652 (`FALL_FLAG_PLACED_READING` 'flagged'): a let-go's fall is flagged, but the flag is raised after its
+    // first air frame's floor test (the airborne branch's push follows `FUN_0059b440`, D:L466809, D:L466969), so a body
+    // at the floor on that frame lands on it -- the strict landing's gate as read.
     for (const [d, lands] of [[0, true], [-0.5, true], [0.5, false]] as const) {
       const w = flat();
       w.setAirborne(true, G * FRAME + d);

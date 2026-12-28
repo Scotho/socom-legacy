@@ -16,7 +16,7 @@ import type { BodyState } from './protocol';
 import { ACTION_FAMILY } from '../mover';
 import { AXIS_DEAD, CIV_ANIM_SET, HOSTAGE_TOP_SPEED_READING, oneShotSeconds, type AnimSet } from '../locomotion';
 import { FLINCH_CLIPS } from './deaths';
-import { stepFlinch } from '../remotePoseRules';
+import { pushFlinch, remoteBodyAction, stepFlinch, type OneShotSlot } from '../remotePoseRules';
 import type { PlayClips } from '../play';
 
 /**
@@ -197,7 +197,7 @@ export const HIT_POSE_RANDOM_READING = 0;
  * draws the stack (`FUN_00577ea0` D:L437415-437470) and the round meets each bone's box in that pose (`FUN_0058b960`
  * D:L447557-447593, r0004 0x590f60 unchanged), so the original hit-tests a thrower in the posed throw clip. The
  * finding: a prone thrower (`seal_prone_throwgrenade`) was judged lying flat while every page aimed at the raised throw
- * (match 5321-6-1795582723449; LATER 1579). The thrower's own aim root follows the throw's posed root in the room as on
+ * (LATER 1579). The thrower's own aim root follows the throw's posed root in the room as on
  * the page (`room.ts` `aimRootOf` reads `rootY`; `hitPoseThrowLayer.test.ts`). 'fire'
  * (FIRE-LAYER FL-1, 2026-11-14; FL.R1, FL.R3; LATER 1025; research 217 s3.6a): the room feeds the **Fire set** as the
  * page lays it on a remote copy, by the page's own code -- a `WeaponRaise` fed each tick the body's `raised`
@@ -212,11 +212,12 @@ export const HIT_POSE_RANDOM_READING = 0;
  * (`remotePlayers.ts` `remoteKitOf`), so a pistol's reload plays its own clip over the rifle's set beneath; the bolt's
  * and the pump's after-shot clip (no take is sent, LATER 810); the binoculars, `../binocularPose` (no `network_log` path found for them, research 201); the flinch
  * (fed since LATER 1883, above); the victory dance; the
- * launcher set's own rows (`setLauncherSet`); `aimWeight` (the animator's `AIM_WEIGHT_PLACEHOLDER`, where the page passes
- * its raise's weight). Each moves the arms and the spine more than the head; a reload can move the head too.
- * The poser equals the page's copy only at `aimWeight`'s placeholder 1 (a steadily raised body): the page passes the
- * raise's weight (`play.ts` `frame`), so through the raise and the lower a pitched body's spine twist is whole here and
- * scaled on the page, and a lowered body's head look runs on the page at weight 0 and not here. Every body eases on
+ * launcher set's own rows (`setLauncherSet`). Each moves the arms and the spine more than the head; a reload can move the head too.
+ * HIT-POSE-AIM-WEIGHT (a player's report, 2026-12-13; reading, pending review): the raise's weight is fed as the
+ * animator's `aimWeight` (`step`), as the page passes it (`play.ts` `frame`), so a pitched body's spine twist is scaled
+ * and a lowered body's head look runs here as on the page. Was: unfed, the animator's `AIM_WEIGHT_PLACEHOLDER` 1, equal
+ * to the page's copy only for a steadily raised body -- a lowered body pitched 60 deg up (every load-ramp bot) held its
+ * head 2.52 u off the page's (`../../test/hitPoseAimWeight.test.ts`), not only through the raise and the lower. Every body eases on
  * `RAISE_TIMES`, as a remote copy does (only the own body calls `setRaiseTimes`, `ZERO_RAISE_TIMES` under a mount or with
  * an item up; how the original's copy times its raise there is unread). Settles with each fed from what the room
  * already holds, one at a time, each against its capture. Was 'none' (HIT-POSE to FL-1): no layer at all; 'fire' (FL-1
@@ -285,11 +286,17 @@ export function wireScratch(): BodyState {
  * `quantiseBody`, written into `wire`: the yaw to 1/65536 turn, the stick to 1/127, the speeds, the clip seconds, the
  * feet to `FEET_STEP` -- the numbers `encodeSnapshot` / `decodeSnapshot` give, without the frame; the perf fold,
  * research 217 s3.6a) and turns it (`./body` `snapshotOf`), with the root's tilt the room's walker wrote
- * (`Walker.rootTilt`; the page runs its own from its floor, `../remotePlayers` `remoteTilt`, on the same rule).
+ * (`Walker.rootTilt`; the page runs its own from its floor, `../remotePlayers` `remoteTilt`, on the same rule), and the
+ * action as another page draws it (`../remotePoseRules` `remoteBodyAction`: a weapon exchange's clip is its taker's alone,
+ * `FUN_0059f0c0` D:L458209-458211; research 324 §1.4), so on level ground a round is judged on the body the shooter sees.
+ * On a slope the tilt is the taker's own walker's, which the exchange holds off while its clip is on top; a sidearm's
+ * holder is drawn with the pistol's clips and posed here with the rifle's.
  */
 export function hitPoseSnapshot(body: BodyState, rootTilt: MoverSnapshot['rootTilt'], wire: BodyState = wireScratch()): HitPoseSnapshot {
-  const snap: HitPoseSnapshot = snapshotOf(quantiseBody(body, wire));
+  const play = snapshotOf(quantiseBody(body, wire));
+  const snap: HitPoseSnapshot = play;
   snap.rootTilt = rootTilt ?? null;
+  snap.action = remoteBodyAction(play.action);
   return snap;
 }
 
@@ -391,7 +398,7 @@ export class HitPoser {
    * LATER 1883 HIT-POSE-FLINCH (`HIT_POSE_LAYERS_READING` 'fire-throw-reload-flinch'): the copy's flinch slot, the fields
    * `remotePlayers.ts` keeps per body (`flinch`, `under`, `coverLand`) as `../remotePoseRules` `stepFlinch` reads them.
    */
-  private readonly flinch: { flinch: { clip: string; t: number; pushed?: true } | null; under: { clip: string; t: number } | null; coverLand: number | null } = { flinch: null, under: null, coverLand: null };
+  private readonly flinch: OneShotSlot = { flinch: null, under: null, coverLand: null };
   /** LATER 1883: the poser's clips and `motion.rdr`'s rows as the page's `PlayClips` (`RemotePlayers.setClips`), for `stepFlinch`. */
   private readonly playClips: PlayClips;
   private readonly wire = wireScratch();
@@ -503,7 +510,14 @@ export class HitPoser {
     this.weapon.step(dt, hitPoseReloadCut(snap as HitPoseSnapshot & PlaySnapshot), snap.airborne);
     const t = snap.traversal;
     const lean = LEAN_HIT_POSE_READING === 'held' && t && !t.blend ? this.keys.get(t.clip) : undefined;
-    this.animator.step(dt, lean && t ? { ...snap, traversal: { ...t, frame: leanHeldKey(lean) } } : snap);
+    // HIT-POSE-AIM-WEIGHT (a player's report, 2026-12-13; reading, pending review): the aim's twist at the raise's weight,
+    // as the page's copy passes it (`play.ts` `frame`: 1.0 under the launcher's set, else the eased raise) -- the original
+    // scales the twist by the raise and lets the head look run at 0 (`FUN_0057a330` D:L439152-439193). Was: absent, so the
+    // animator twisted every body to its pitch at `AIM_WEIGHT_PLACEHOLDER` 1, and a lowered body pitched 60 deg up held
+    // its head 2.52 u off the page's copy's (`hitPoseAimWeight.test.ts`): the page aimed at the head drawn, the room
+    // judged a head elsewhere, and the round passed over it.
+    const aimWeight = this.launcher !== null ? 1 : w;
+    this.animator.step(dt, lean && t ? { ...snap, traversal: { ...t, frame: leanHeldKey(lean) }, aimWeight } : { ...snap, aimWeight });
   }
 
   /**
@@ -527,8 +541,7 @@ export class HitPoser {
    * `remember`), so its next keep is at the phase a bullet's hit in the same tick gives (`HIT_POSE_FLINCH_DELAY_READING`).
    */
   startFlinch(clip: string, at = 0): void {
-    this.flinch.flinch = { clip, t: at };
-    this.flinch.under = null;
+    pushFlinch(this.flinch, clip, at);
   }
 
   /**

@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-  MAP_TABLE, MAP_TYPE_WORDS, MAP_VARIANTS, isMapStem, mapDisplayName, mapLabel, mapRow, mapVariant, mapVariantLabel, titleCase, variantName, variantTitle,
+  CROSSROADS_XMAS, CROSSROADS_XMAS_OPEN, CROSSROADS_XMAS_REVISION, MAP_TABLE, MAP_TYPE_WORDS, MAP_VARIANTS, isMapStem, mapDisplayName, mapLabel, mapRow, mapVariant, mapVariantLabel, titleCase, variantName, variantTitle,
 } from '../src/mapNames';
 
 /**
@@ -93,9 +93,10 @@ describe('the map table (MN-1)', () => {
 describe('the map variants (DAY-1, DAY.R2)', () => {
   // DAY-RN1 (the owner, 2026-11-24 ~17:52Z: "prepare the day version the same way we did abandoned"): Rat's Nest (Day),
   // MP8, a fourth pair -- accepted by the owner from its stills (MISSION OT.R158, 2026-11-25: "rats nest day: accepted").
-  it('holds the four pairs, each built on its MAP_TABLE row', () => {
+  it('holds the registered pairs, each built on its MAP_TABLE row', () => {
     expect(MAP_VARIANTS.map((v) => [v.stem, v.level, v.variant, v.word])).toEqual([
       ['MP5', 5, 'day', 'DAY'], ['MP64', 64, 'day', 'DAY'], ['MP6', 6, 'night', 'NIGHT'], ['MP8', 8, 'day', 'DAY'],
+      ['MP72', 72, 'xmas', 'FROSTROADS'],
     ]);
     for (const v of MAP_VARIANTS) {
       expect(mapRow(v.stem), v.stem).toBeDefined();
@@ -106,8 +107,13 @@ describe('the map variants (DAY-1, DAY.R2)', () => {
   // DAY-R1 (DAY.R7): the owner accepted Abandoned (Day) for v0.4.32 (2026-11-24 ~05:20Z, the plan's Log), and Rat's
   // Nest (Day) (MISSION OT.R158, 2026-11-25, verbatim: "rats nest day: accepted, using 5. Sky MP2, foc current[17,18,23]
   // option"); Shadow Falls (Day) and Desert Glory (Night) stay out until he accepts their stills. The accepted set is pinned whole.
-  it('offers only the accepted variants: MP5 day (DAY-R1) and MP8 day (OT.R158)', () => {
-    expect(MAP_VARIANTS.filter((v) => v.accepted).map((v) => [v.stem, v.variant])).toEqual([['MP5', 'day'], ['MP8', 'day']]);
+  it('offers the accepted day variants and only opens Christmas with a pinned revision', () => {
+    const expected = [['MP5', 'day'], ['MP8', 'day']];
+    if (CROSSROADS_XMAS_OPEN) {
+      expect(CROSSROADS_XMAS_REVISION).toMatch(/^[0-9a-f]{64}$/);
+      expected.push(['MP72', 'xmas']);
+    }
+    expect(MAP_VARIANTS.filter((v) => v.accepted).map((v) => [v.stem, v.variant])).toEqual(expected);
   });
 
   it("names each variant in the disc's caps and in the launcher's case", () => {
@@ -116,8 +122,8 @@ describe('the map variants (DAY-1, DAY.R2)', () => {
     expect([variantName(6, 'night'), variantTitle(6, 'night')]).toEqual(['DESERT GLORY (NIGHT)', 'Desert Glory (Night)']);
     expect([variantName(8, 'day'), variantTitle(8, 'day')]).toEqual(["RAT'S NEST (DAY)", "Rat's Nest (Day)"]);
     for (const v of MAP_VARIANTS) {
-      expect(variantName(v.level, v.variant)).toBe(`${mapRow(v.level)!.name} (${v.word})`);
-      expect(variantTitle(v.level, v.variant)).toBe(`${mapRow(v.level)!.title} (${titleCase(v.word)})`);
+      expect(variantName(v.level, v.variant)).toBe(v.variant === 'xmas' ? CROSSROADS_XMAS.title.toUpperCase() : `${mapRow(v.level)!.name} (${v.word})`);
+      expect(variantTitle(v.level, v.variant)).toBe(v.variant === 'xmas' ? CROSSROADS_XMAS.title : `${mapRow(v.level)!.title} (${titleCase(v.word)})`);
     }
   });
 
@@ -153,5 +159,18 @@ describe('REPLAY-MAP-VARIANT: mapVariantLabel names a Day match as Day and a Nig
       expect(mapVariantLabel(stem, 'night')).not.toMatch(/Day/);
       expect(mapVariantLabel(stem, 'day')).toMatch(/\(Day\)$/);
     }
+  });
+});
+
+describe('seasonal map identity and ranking policy', () => {
+  it('keeps the credited replay name independent from the regular map', () => {
+    expect(mapVariantLabel('MP72', 'xmas')).toBe('Frostroads');
+    expect(mapVariantLabel('MP72')).toBe('Crossroads');
+    expect(mapVariantLabel('MP2', 'xmas')).toBe('Frostfire');
+  });
+  // The owner, 2026-12-20 (pull request 1140): "Dont changed ranked for any live maps" -- no map rule of ranking here.
+  it('carries no ranking rule: a map\'s ranking is the ordinary rules\' alone (population, CPUs, privacy)', async () => {
+    const names = await import('../src/mapNames');
+    expect(Object.keys(names).filter((k) => /rank/i.test(k))).toEqual([]);
   });
 });

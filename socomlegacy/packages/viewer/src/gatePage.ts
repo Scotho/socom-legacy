@@ -49,6 +49,14 @@ export class GatePage {
   }
 
   /**
+   * The page's round boundary (research 174 s5, "The round's reset"): the levers' handles back at rest and their
+   * presentation runs stopped (`GateSet.restHandles`). The leaf follows the room's pose as before (`frame`).
+   */
+  roundReset(): void {
+    this.set?.restHandles();
+  }
+
+  /**
    * For the hook (`__viewer.gates()`, a test instrument with no original): each gate's node and path and the
    * parent-space offset the page draws now. Empty on a map without gates.
    */

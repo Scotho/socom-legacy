@@ -23,7 +23,8 @@ export const ROUND_CHAT_EYE_FRAME_BITMAP = 'action_tune_spectators.tif';
  * ROUND_CHAT_NAME_COLOURS_ADAPTATION (V21.R15a; PROVISIONAL until the owner has seen them in a picture -- H452's "still
  * yours to see"), on the HUD's 0-128 scale (128 = full, as `./matchMessages` `MESSAGE_COLOURS`):
  * - `terrorist`: the original's own message red, `MESSAGE_COLOURS[5]` (128, 64, 64) -- readable over the game already;
- * - `spectator`: the scoreboard's spectators' name colour, `./scoreboard` `SPECTATOR_RGB_READING` (115, 115, 115);
+ * - `spectator`: a grey of the port's own (115, 115, 115), the scoreboard's detail lines' -- its spectators' names were
+ *   drawn in it too until they were read white (C-4, `./scoreboard` `SPECTATOR_RGB_READING`); the chat keeps the grey;
  * - `seal`: no readable SEAL blue exists in the original (the scoreboard's bar (32, 32, 64) and the message window's
  *   (64, 64, 96) are too dark for a name over the game), so a lighter blue on the same hue's side, proposed.
  */

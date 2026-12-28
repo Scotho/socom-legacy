@@ -78,6 +78,9 @@ function applyPs2Profile(p: VideoPicture): void {
   try { keep = JSON.parse(prior) as Partial<VideoSettingsV2>; } catch { return; }   // an unreadable keep: the rows stay as they are
   // The review's F2: a pick saved since the press is not written over by a renderer kept before it.
   if (readPreference(GRAPHICS_BACKEND_KEY) === 'xbox') delete keep.graphics;
+  // XBOX-PICK-WRONG: rows kept under Automatic were its class's, not the player's; laid over a class changed since (the Xbox
+  // pick dropped) they made a Custom held at 30 fps. Automatic reads the device again.
+  if (keep.preset === 'auto') { delete keep.frameCap; delete keep.shadows; delete keep.antialias; }
   video.set(keep);
 }
 /** The front end's match canvas's class (it has no id): SCREEN POSITION's offset and the PS2 picture's box find it by this. */

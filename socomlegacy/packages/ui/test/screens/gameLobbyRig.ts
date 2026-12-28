@@ -44,10 +44,14 @@ export interface GameLobbyRigOptions extends BriefingRigOptions {
   typed?: string | null | (() => string | null);
   /** A refusal the socket answers its open with instead of a welcome (`seatEnded(4000, refuse)`, as the room's `refused` then its close). */
   refuse?: string;
+  /** Whether the game socket can be opened at all (`GameSocketPort.open`'s answer); by default it can. */
+  opens?: () => boolean;
   /** The welcome's seat id the socket answers its open with (null: no answer). */
   welcome?: number | null;
   /** The first `gameLobby` after the welcome. */
   lobbyView?: (id: number) => GameLobbyView;
+  /** The welcome alone: the room's first `gameLobby` still to come (a server busy loading the map); the test sends it itself. */
+  viewLate?: () => boolean;
   /** CREATE GAME's `/lobby/create-game` answer (ONL-13's rows mounted as the session mounts them); by default world id 9. */
   createGame?: (req: CreateGameRequest) => Promise<CreateGameReply>;
   /** The host's `/lobby/world-report` answer; by default accepted. */
@@ -90,9 +94,10 @@ export async function gameLobbyRig(o: GameLobbyRigOptions = {}) {
   const socket: GameSocketPort = {
     open: (id, pass) => {
       socketLog.push(pass ? `open ${id} ${pass.door} ${pass.token}` : `open ${id}`);   // SA-6b: a placed game's door and token, logged with the open
+      if (o.opens && !o.opens()) return false;
       if (o.refuse !== undefined) { const why = o.refuse; void Promise.resolve().then(() => { commands.seatEnded(4000, why); }); return true; }
       const w = o.welcome === undefined ? 2 : o.welcome;
-      if (w !== null) void Promise.resolve().then(() => { commands.welcomed(w); commands.gameLobby(o.lobbyView?.(w) ?? { seats: [seat(1, 'host', 'seal', { host: true }), seat(w, 'socomc', 'terrorist')], countdown: null, launched: false }); });
+      if (w !== null) void Promise.resolve().then(() => { commands.welcomed(w); if (o.viewLate?.()) return; commands.gameLobby(o.lobbyView?.(w) ?? { seats: [seat(1, 'host', 'seal', { host: true }), seat(w, 'socomc', 'terrorist')], countdown: null, launched: false }); });
       return true;
     },
     send: (type) => { sent.push(type); },
@@ -125,6 +130,7 @@ export async function gameLobbyRig(o: GameLobbyRigOptions = {}) {
           worldReport: (q) => { reports.push(q); return o.worldReport?.(q) ?? Promise.resolve({ status: 0 }); },
         },
         roomWorldId: () => m.briefing.roomWorldId(),
+        dialog: () => m.ctx.machine().shell()?.currentName ?? null,   // as the page's `frontEnd.ts` names it
         socket, inputString: (cmd) => m.ctx.machine().shell()?.inputString(cmd.anim) ?? null, event: m.event, chat: m.chat,
         switchMenu: (d) => { switches.push(d); m.ctx.machine().queue.switchMenu(d); }, matchStart: (s) => { starts.push(s); },
         ...(o.voice ? { voice: o.voice } : {}),

@@ -24,6 +24,16 @@ describe('fit: the root font-size', () => {
     expect(rootFontPx(1920, 1080, 1)).toBe(18.4);
     expect(rootFontPx(1920, 1080, 2)).toBe(20.8);
   });
+  it('exposes Interface size separately for controls with their own viewport scaling', () => {
+    const size = () => document.documentElement.style.getPropertyValue('--cx-ui-scale');
+    const compact = { innerWidth: 1280, innerHeight: 720 };
+    fit(document, compact, 2);
+    expect(size()).toBe('1.3');
+    fit(document, { innerWidth: 3840, innerHeight: 2160 }, 1);
+    expect(size()).toBe('1.15');
+    fit(document, compact, 0);
+    expect(size()).toBe('1');
+  });
   it('fit sets the document\'s root font-size from the window', () => {
     const win = { innerWidth: 1920, innerHeight: 1080 } as Window;
     fit(document, win, 2);

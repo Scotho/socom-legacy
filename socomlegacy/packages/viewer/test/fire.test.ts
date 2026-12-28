@@ -292,16 +292,16 @@ describe('the rate, the magazine and the reload (W2.5)', () => {
     // A full magazine reloads too: no gate on the chain reads fullness (FUN_00594cf0 453459-453463 -> FUN_005c32b0 ->
     // FUN_005c2a90); its walk from m_currentmag + 1 (477462-477483) takes the third, the full second keeps its 30.
     expect(fire.reload()).toBe(true);
-    fire.update(pastKit(RELOAD_DELAY) + RELOAD_SECONDS_PLACEHOLDER);
+    fire.update(pastKit(RELOAD_DELAY)); fire.update(RELOAD_SECONDS_PLACEHOLDER);   // LATER 1599: begun on its frame, then its length
     expect(fire.state().magazine).toEqual({ rounds: 30, capacity: 30, spare: 1, reloading: false });
     fire.shoot(); fire.update(0.2);
     expect(fire.reload()).toBe(true);
-    fire.update(pastKit(RELOAD_DELAY) + RELOAD_SECONDS_PLACEHOLDER);
+    fire.update(pastKit(RELOAD_DELAY)); fire.update(RELOAD_SECONDS_PLACEHOLDER);   // LATER 1599: begun on its frame, then its length
     // round the ring past the empty first: the second (30) in; the part-used third (29) keeps its rounds in the ring
     expect(fire.state().magazine).toEqual({ rounds: 30, capacity: 30, spare: 1, reloading: false });
     for (let i = 0; i < 30; i++) { fire.shoot(); fire.update(0.2); }
     expect(fire.reload()).toBe(true);                        // LATER 179: the empty second reloads by R
-    fire.update(pastKit(RELOAD_DELAY) + RELOAD_SECONDS_PLACEHOLDER);
+    fire.update(pastKit(RELOAD_DELAY)); fire.update(RELOAD_SECONDS_PLACEHOLDER);   // LATER 1599: begun on its frame, then its length
     expect(fire.state().magazine).toEqual({ rounds: 29, capacity: 30, spare: 0, reloading: false });
     for (let i = 0; i < 29; i++) { fire.shoot(); fire.update(0.2); }
     expect(fire.state().magazine).toEqual({ rounds: 0, capacity: 30, spare: 0, reloading: false });
@@ -476,7 +476,7 @@ describe('the reload gates and the fresh kit of a spawn (research 84 §18, resea
     const { fire } = gated();
     expect(fire.state().magazine).toEqual({ rounds: 30, capacity: 30, spare: 2, reloading: false });
     expect(fire.reload()).toBe(true);
-    fire.update(pastKit(RELOAD_DELAY) + RELOAD_SECONDS_PLACEHOLDER);
+    fire.update(pastKit(RELOAD_DELAY)); fire.update(RELOAD_SECONDS_PLACEHOLDER);   // LATER 1599: begun on its frame, then its length
     expect(fire.state().magazine).toEqual({ rounds: 30, capacity: 30, spare: 2, reloading: false });   // the second in
     const single = gated({ ...DEFAULT_RIFLE, mags: 1 }).fire;
     expect(single.state().magazine.spare).toBe(0);
@@ -785,6 +785,52 @@ describe('the reload gates and the fresh kit of a spawn (research 84 §18, resea
     // (slot 0 for the copies logged before the reload), so the replay is f3 on 29 -> 28, not on the kit's lagging 30.
     expect(fire.state().magazine.rounds).toBe(30);
     expect(fire.magazineTotal()).toBe(28 + 30 + 30);
+  });
+
+  // HS-205 (OT.R59, a labelled adaptation): a resume's rings, whole with the magazine in the weapon (`layRings`).
+  const ten = (...n: number[]): number[] => [...n, ...new Array<number>(10 - n.length).fill(0)];
+  const SIDEARM: WeaponRecord = { ...DEFAULT_RIFLE, name: 'MK23', id: 7, magazine: 20, mags: 3 };
+  it("HS-205: layRings lays both rings whole, and nothing logged before it replays over them", () => {
+    const { fire, shots, reloads } = rifleFire();
+    shoot(fire, 3);
+    reloadNow(fire);
+    fire.layRings([DEFAULT_RIFLE, SIDEARM], [ten(25, 30, 28), ten(4, 11)], [2, 1], 0);
+    expect(fire.state().magazine).toMatchObject({ rounds: 28, spare: 2, reloading: true });   // the clip under way plays on: the room's lock runs too
+    expect(fire.magazineOf(SIDEARM)).toEqual({ rounds: 11, capacity: 20, spare: 1 });
+    expect(fire.undoReload()).toBe(false);
+    expect(fire.restoreReload(reloads[0]!)).toBe(false);
+    expect(fire.refundRound(shots[0]!)).toBe(false);
+    fire.update(10);
+    expect(fire.state().magazine).toMatchObject({ rounds: 28, spare: 2, reloading: false });
+    expect(fire.magazineTotal()).toBe(83);
+    shoot(fire, 1);                                          // and what is logged after it is given back on it
+    expect(fire.refundRound(shots.at(-1)!)).toBe(true);
+    expect(fire.magazineTotal()).toBe(83);
+  });
+
+  it('HS-205: a reload pressed and not yet begun does not swap the magazine laid', () => {
+    const { fire, reloads } = rifleFire();
+    shoot(fire, 3);
+    expect(fire.reload()).toBe(true);                        // its delay running
+    fire.layRings([DEFAULT_RIFLE, SIDEARM], [ten(25, 30, 28), ten(20)], [0, 0], 0);
+    fire.update(10);
+    expect(reloads).toEqual([]);
+    expect(fire.state().magazine).toMatchObject({ rounds: 25, spare: 2, reloading: false });
+    expect(fire.reload()).toBe(true);                        // a new press is taken
+  });
+
+  it("HS-205: another kit's rings: the named hand's weapon is taken up, the old weapon's ring forgotten", () => {
+    const { fire } = rifleFire();
+    const other: WeaponRecord = { ...DEFAULT_RIFLE, name: 'AK-47', id: 58 };
+    shoot(fire, 3);
+    fire.layRings([other, SIDEARM], [ten(9, 30), ten(4, 11)], [0, 1], 0);
+    expect(fire.weaponRecord()).toBe(other);
+    expect(fire.state().magazine).toMatchObject({ rounds: 9, spare: 1 });
+    expect(fire.magazineOf(DEFAULT_RIFLE)).toEqual({ rounds: 30, capacity: 30, spare: 2 });   // never drawn in this kit
+    fire.layRings([other, SIDEARM], [ten(9, 30), ten(4, 11)], [1, 0], 1);
+    expect(fire.weaponRecord()).toBe(SIDEARM);
+    expect(fire.state().magazine).toMatchObject({ rounds: 4, spare: 1 });
+    expect(fire.magazineOf(other)).toEqual({ rounds: 30, capacity: 30, spare: 1 });
   });
 
   it("a stowed pistol's 20 transferred rounds survive a stale on a round it fired in the hand before the kit", () => {
@@ -2903,7 +2949,7 @@ describe('LATER 530 (R2): the clip under way at a refused take kept and handed b
   });
 });
 
-// TRIGGER-SWAP (Craig's report, 2026-11-09: a grenade put away with R1 held, the primary would not fire until R1 was let go
+// TRIGGER-SWAP (Scotho's report, 2026-11-09: a grenade put away with R1 held, the primary would not fire until R1 was let go
 // and pressed again). The kit's pull count `kit+0x818` is the kit's, not the weapon's: the slot change (`FUN_005c4b10`
 // D:L478779-478936) leaves it, and only a frame whose trigger reads 0 or 3 zeroes it (`FUN_005c0ae0` D:L476380-476382,
 // D:L476399-476400). A trigger held into the firearm from another item comes with the count that item raised in the hold

@@ -82,14 +82,7 @@ page refuses B's case, with no message, as r0004 does. Already r0004's outcome b
 run exists. `packages/viewer/test/r0004MinePlacingGates.test.ts` holds it: a re-press inside the 1.3 s neither
 restarts the timer nor lays a second placing, one PMN is set down at 1.3 s and one is spent.
 
-**The room.** The room is told the placing's end (the `throw` event, `Room.placeCharge`), not its start, and runs no
-test for B. An honest page never sends a PMN that B refuses, so the page and the room agree on every path the port's
-own page has. A room-side refusal (the PMN's placing start, seen by the room's walker as a `place` hold in
-`noteThrowHold`, refused while a previous placing's 1.3 s runs on the command clock) would guard only against a
-modified client, which the original's own consoles did not guard against either, and its timing against the page's
-clamped frame clock (the page's placing runs on `update`'s `dt`; the room counts commands, with
-`FIRE_ARRIVAL_JITTER_TICKS` of arrival slack) is unproven: a wrong bound would drop an honest PMN. **Not ported**
-(`PMN_PLACING_TIMER_ROOM_R0004_READING`, note only, §6).
+This part isn't published.
 
 Out of scope, recorded (pre-existing, not r0004's change): the page refuses any re-press during the placing clip's
 tail after the charge is down (a claymore re-press during its own placing re-arms the timer since LATER 1789, research
@@ -104,12 +97,7 @@ Below is why it was held back, and how each point was met. The prelude is one pr
 `placeActionRefused` (§1's cases: dead or state 8, the falls, the landings, `seal_180`, the ladder by its kinds and
 `LADDER_RELOAD_CLIPS`, the dive). (1) Here it is asked before the push alone, as r0004 asks it. r0001's `FUN_005c0ae0` common gate
 beneath it stays a separate gap: its NoFire half is `walk.fireAllowed()`'s, not asked by the placing. (2) The two
-`FUN_00577e40` sites are the traversal kinds `turn180` and `dive`. (3) No banking is needed: the gate is asked at the
-push, the command whose hold code lays `Place claymore`, and the room's `MoverSim` lays that hold from the same command
-on the same mover. So the page (`GrenadeThrower.startPlacing`, silent: the original's) and the room (`MoverSim`
-skipping the hold) ask one predicate at one command. The bomb's plant (the same clip, pass 'before') is not asked.
-A charge the room hears with no placing hold since a refusal is refused 'action gate' and told to the placer: the
-room's adaptation over the silent skip, which an honest page never reaches. r0004's action 10 (the mount) is ported
+`FUN_00577e40` sites are the traversal kinds `turn180` and `dive`. (3) The gate is asked at the push. The bomb's plant (the same clip, pass 'before') is not asked. r0004's action 10 (the mount) is ported
 with it (`MOUNT_DURING_PLACEMENT_READING` 'refused'). Tests: `viewer/test/placeActionGate.test.ts`,
 `match/test/roomEquipment.test.ts`, `match/test/roomMountLauncher.test.ts`. Kinds: unit tests and source inspection.
 No capture: (c) below stays owed.
@@ -131,11 +119,7 @@ The reading of A and C is unambiguous (§1). The port's path for it is not clear
    "the top is that action" is the same set of ticks as "that traversal kind runs" is not shown. State 5 or the top's
    kind 5 is the ladder (research 201 §1); which of the port's traversal kinds and clips are kind 5 is not read off
    `motion.rdr`.
-3. **The room would have to judge it at the placing's start.** The room hears the placing's end; the gate is asked at
-   its start (the press). C4's offer gate shows the cost: `bankPlaceGate` banks the common gate's verdict at the
-   start's command because the plant is decided past the cone's 64 commands (`Room.placeStart.gate`, LATER 220 head 3
-   and its review F1). A claymore or PMN gate would need the same banking, its own review, and agreement between the
-   page's walker and the room's at that command; a disagreement drops an honest charge online.
+3. This part isn't published.
 
 **What closes it:** (a) the placing start asking r0001's `FUN_005c0ae0` -> `FUN_005a7de0(actor, 1, 1)` on the page and
 in the room, as a task of its own; (b) `FUN_00577e40`'s sites against the traversal kinds and the kind-5 motions read
@@ -188,9 +172,7 @@ the reading's, not measured: `hangDropFall`'s is a capture owed (the re-check's 
 - LATER 1483 (2026-11-28; red first): viewer `test/placeActionGate.test.ts` (the gate on the page: silent, no push,
   timer, count or message; each refusing state), match `test/roomEquipment.test.ts` ('throw: action gate') and
   `test/roomMountLauncher.test.ts` ('mount: placing'), viewer `test/matchActions.test.ts` (the page's offer withheld
-  while `Place claymore` plays: the fresh review's F2). Named, not tested: the seam from `WalkMode.placeRefused` to the
-  predicate rests on the typecheck (F3); the room reads the placing hold when it resolves the ask, not as of the ask's
-  command (F1), and a refusal counted with no charge after it stays unconsumed (F4) -- both rare, named.
+  while `Place claymore` plays: the fresh review's F2). 
 - LATER 1742 (2026-11-29): viewer `test/placeCanFireClimb.test.ts` (section 3.1): the predicate's cases red first
   (fadea7fdf6); the room's `MoverSim` case written after the fix, a guard: red with the fix's 'climb' line removed (a mutation
   run, 2026-11-29), green with it.
@@ -206,4 +188,4 @@ the reading's, not measured: `hangDropFall`'s is a capture owed (the re-check's 
 | `CANFIRE_C4_F79_R0004_READING` (*note only*) | §3.1 | -- | reading | CanFire's `+0xf79 == 4` term (r4 0x5ade28) bears on the C4 only, not the claymore or the PMN (the review's F2): moot for this gate; named |
 | `CANFIRE_ANIMSET_MATCH_R0004_READING` (*note only*) | §3.1 | -- | reading | the six are matched through the animation-set-equivalent test r4 0x57d220 (the review's F3): a clip the set maps to one of them is refused in r0004; the port matches the six clip names only |
 | `CANFIRE_HANG_STATE_CAPTURE_READING` (*note only*) | §3.1 | -- | reading | the hang moves' state 4 is research 313 s1.4's reading (D:L442288-442293), not measured per move; `hangDropFall`'s state owed by a capture (a G-batch cell; LATER 1742's fold re-check F-b) |
-| `PMN_PLACING_TIMER_ROOM_R0004_READING` (*note only*) | §2 | -- | reading | already r0004's outcome on the page (viewer `grenade.ts` `pull` / `startPlacing` refuse while `placing`, the kit's `+0x87c`; pinned by `r0004MinePlacingGates.test.ts`); not ported in the room: r4 0x5c5848-0x5c585c refuses a PMN fire while `+0x87c` > 0, and the room, told the placing's end only, runs no such test -- an honest page never sends one; owed: a room-side bound for a PMN placing's start against the previous one's 1.3 s on the command clock, proven against the page's clamped frame clock, before it may refuse anything |
+| `PMN_PLACING_TIMER_ROOM_R0004_READING` (*note only*) | §2 | -- | reading | already r0004's outcome on the page (viewer `grenade.ts` `pull` / `startPlacing` refuse while `placing`, the kit's `+0x87c`; pinned by `r0004MinePlacingGates.test.ts`) |

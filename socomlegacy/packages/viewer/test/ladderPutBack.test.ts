@@ -64,8 +64,9 @@ describe('L253: a floor probe miss on the ladder zeroes the slope slide\'s speed
     expect(t.state().kind).toBe('ladder');
     expect(w.slideSpeed).toBe(0);
     // the same miss put the body back on the floor record's point (B-50's putBack; the record kept from the deck the
-    // mount pressed on, as ladderFoot.test.ts pins): the feet stand exactly on it
+    // mount pressed on, as ladderFoot.test.ts pins): the original's body stands on it, the port's feet the climb's root
+    // 15.58 less 11.487 under (HS-077, research 86 s2.11; *was* the feet on it)
     const record = (t as unknown as { ladderFloor: [number, number, number] }).ladderFloor;
-    expect([w.state.x, w.state.y, w.state.z]).toEqual(record);
+    expect([w.state.x, w.state.y, w.state.z]).toEqual([record[0], record[1] - (Math.fround(15.58) - 11.48699951171875), record[2]]);
   });
 });

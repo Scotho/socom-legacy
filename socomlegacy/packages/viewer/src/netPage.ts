@@ -1,3 +1,4 @@
+import type { RoomBans } from './roomBans';
 import { seatKeptForUnload } from './seatKeep';
 import type { PerspectiveCamera } from 'three';
 import { DEFAULT_ARMORY_TYPE, GameFrameAccumulator, tracerKindFor, tracerRound, UNITS_PER_METRE, type AiMaps, type GameType, type Pick, type Side, type WeaponRecord } from '@s2u/scene';
@@ -12,18 +13,20 @@ import {
   GAME_HELLO_WAIT_MS_ADAPTATION, GAME_RETOKEN_REASONS, GAME_RETOKEN_WAIT_MS_ADAPTATION, gameSeatOf, gameSeatOpen, isGameSeat, isRoomSeatOf, isSeatOf, matchSocketUrl,
   ROOM_REPASS_REASONS, roomRefusalLine, socketHost, type GameSeat, type GameSeatProvider, type Reseat, type RoomPass, type RoomSeat, type RoomSeatProvider,
 } from './connectHost';
-import type { DamageShotWire, DropWire, GhostPlace, HostageStateWire, HostageWire, LoadoutRefusal, MatchStats, PageKind, Rules, ScoreRow, ServerEvent, Team } from './net/protocol';
+import type { DamageShotWire, DropWire, GhostPlace, HostageStateWire, HostageWire, JoinWire, LoadoutRefusal, MatchStats, PageKind, Rules, SceneProjectileWire, ScenePresentationWire, ScoreRow, ServerEvent, Team } from './net/protocol';
 import { netEndingOf, setNetEnding, type NetEnding } from './net/netEnding';
 import { RAISED_SINCE_PROTOCOL, SEAT_HOLD_MS_ADAPTATION, SERVER_CLOSING_REFUSAL, SERVER_CLOSING_RETRY_MS } from './net/protocol';
 import { countdownLine, eliminationLines, MAX_ROUNDS, ownerRespawnRoom } from './net/rules';
-import { deathPose, flinchPose, type RemotePlayers } from './remotePlayers';
+import { deathPose, flinchPose, type BodyTicks, type RemotePlayers } from './remotePlayers';
 import { isDead, overall } from './net/damage';
 import { flinchCutWindow, reloadInFlinch } from './net/flinchReload';
 import type { NetRefillRule } from './net/netRefill';
-import { RESPAWN_FADE_S, RESPAWN_PROMPT_S } from './net/deaths';
-import { JOIN_STATE_VERSION, TICK_HZ } from './net/protocol';
+import { corpseShownS, deathFadeS, RESPAWN_PROMPT_S } from './net/deaths';
+import { oneShotSeconds } from './locomotion';
+import { epochNewer, JOIN_STATE_VERSION, SNAPSHOT_HZ, TICK_HZ } from './net/protocol';
 import { escorteeWord, seatWord } from './reticle';
 import { pelletsOf } from './firearms';
+import { RemoteAfterShots } from './remoteAfterShot';
 import type { PlayClips } from './play';
 import type { ScoreRowInfo } from './scoreboard';
 import { botDisplayName, plainBotText } from './botPresentation';
@@ -34,7 +37,9 @@ import type { OnlineStatus } from './online';
 import { MESSAGE_SCALE, timerBarFill, type CompassMark, type HudSpectatorView, type RoundInfo } from './hud';
 import { killFeedLine, killFeedSubject } from './killFeed';
 import { extractionPoints, hostageMarks } from './hostageMarks';
+import { PerimeterWatch } from './perimeterWatch';
 import type { RoundAudioHost } from './roundAudioHost';
+import { enterKeptReplay, heardTickOf, KEPT_PRESENTATION_EVENTS, keptLaunchStart, leaveKeptReplay, markKeptEvent, markKeptPassed, replayingKept } from './net/keptEvents';
 import type { ObjectiveLine, RoundCues } from './roundCues';
 import type { MatchGate } from './weaponExchange';
 import { keyboardSite } from './keyboardTesting';
@@ -47,7 +52,9 @@ import { cameraEye, DEATH_TO_TEAMMATE_ADAPTATION, deathToTeammateDueS, Spectator
 import { DEATH_KILLER_FOLLOW_S_ADAPTATION, DEATH_LOOK_DOWN_ADAPTATION } from './deathCamera';
 import { PovLead, povLeadAt, type PovRound } from './povLens';
 import { applyJoinState, type JoinSinks, type ProjectilePhase } from './joinState';
+import { boundedPresentation } from './sceneProjectile';
 import { JoinLeaveLines } from './joinLeaveLine';
+import { manyRounds } from './roundScore';
 import { spectatorVoteLine, teamVoteLine, voteRowsOpen } from './spectatorVote';
 import { SEAT_CLAIM_BUTTONS_ADAPTATION, SEAT_CLAIM_TAKEN_LINE_ADAPTATION, SeatClaimHold, seatClaimHeld, seatClaimLine, seatClaimOffer, seatClaimPulse, type SeatClaimDevice, type SeatClaimOffer } from './seatClaim';
 
@@ -87,6 +94,11 @@ export interface NetPageDeps {
    * the original posts none.
    */
   joinLeaveLines?: boolean;
+  /**
+   * HUD-ROUND-SCORE (`./roundScore`, a browser adaptation, OT.R237 (3)): this browser's Round score setting, read at the
+   * mount (`./matchMount`, `./main`). Absent or false, the rounds won are drawn on the scoreboard only, as the original.
+   */
+  roundScore?: boolean;
   /**
    * LATER 359a F3 (`RESUME_RETRY_JITTER_MS_ADAPTATION`): a fast retry's random delay, ms, 0 to the bound -- the production
    * page's `Math.random() * RESUME_RETRY_JITTER_MS_ADAPTATION` (`./matchMount`); absent, none.
@@ -132,6 +144,8 @@ export interface NetPageDeps {
     /** OT.R59 (RECONNECT-GHOST (B)): a line held on the message window (`Hud.setNotice`), null to let it go; absent, none. */
     setNotice?(text: string | null): void;
     setScoreRows(rows: ScoreRowInfo[] | null, spectators: string[], wins?: { seal: number; terrorist: number }): void;
+    /** HUD-ROUND-SCORE (a browser adaptation): the rounds won on the in-round HUD too (`tellRoundScore`). */
+    setRoundScore?(on: boolean): void;
     setRoundScreen(screen: RoundScreen | null): void;
     /** RSP-6: release the dead/spectator help at a page close; absent on non-rendering stand-ins. */
     setSpectator?(view: HudSpectatorView | null): void;
@@ -180,6 +194,13 @@ export interface NetPageDeps {
   correctProjectile?(u: Extract<ServerEvent, { type: 'projectile' }>): void;
   /** Research 386 §3.2 (LATER 63): a scene program's `FIRE_WEAPON` round the room set off at `at`, for its effects and sound. */
   sceneRound?(kind: string, at: [number, number, number]): void;
+  /**
+   * Protocol 24 (lane MAPS; `SCENE_FLIGHT_WIRE_ADAPTATION`): a flying scene round's phase, for the page's copy of it
+   * (`GrenadeCore.sceneProjectile`); and a join's or a seek's whole set, brought to the welcome's room `tick`
+   * (`GrenadeCore.hydrateSceneProjectiles`).
+   */
+  sceneProjectile?(p: SceneProjectileWire): void;
+  sceneProjectiles?(all: readonly SceneProjectileWire[], tick: number): void;
   /** The spectator's camera: the pose to stand the fly camera at (follow), or null to leave it free. */
   spectate(pose: { x: number; y: number; z: number; yaw: number; pitch: number } | null): void;
   /** WALL-CAM: actor follow uses the live map's shared player rig/pass (research 382 §2). */
@@ -293,6 +314,8 @@ export interface NetPageDeps {
    * REMOTE_RELOAD_SOUND_READING). Absent: the others' reloads are not heard.
    */
   reloadSound?(weapon: WeaponRecord, at: [number, number, number]): void;
+  /** Another player's pump (`./remoteAfterShot`): the record's after-shot sound, if it names one, at `at` (`GameAudio.onReloadAfterShot`). */
+  afterShotSound?(weapon: WeaponRecord, at: [number, number, number]): void;
   /** PF-18 (research 218 §2.1): the page's reload undone (`Fire.undoReload`) -- the room dropped it inside its own flinch. */
   undoReload?(): void;
   /** LOW-2 (research 223 s6): the room refused a reload of the page's stale -- by its journal id (`Fire.restoreReload`). */
@@ -348,6 +371,8 @@ export interface NetPageDeps {
   picks?(team: Team): readonly Pick[];
   /** The server's CREATE GAME restriction, before any seat's picks are replayed (research 362 §3). */
   equipmentLimit?(limit: number): void;
+  /** ROOM-BANS: the room's bans, handed on where the limit is (`PlayerLoadout.setRoomBans`). */
+  roomBans?(bans: RoomBans): void;
   /**
    * Protocol 7: the room's answer to a `loadout` request -- the kit held for the next round, and the refusal if any.
    * Protocol 9: `char`, the character type held with it.
@@ -402,7 +427,9 @@ export interface NetPageDeps {
   roundAudio?: { [K in 'roundStart' | 'eliminated' | 'timeExpired' | 'roundOver' | 'reset' | 'frame']: RoundAudioHost[K] }   // (`Pick` is the scene's here)
     // HX-5 (research 239 s6): the hostage one-shots' cues and the decided branches -- the same host's, optional on a fake.
     // LATER 155: and a welcome's decided hold, marked (`markDecided`: nothing played). LATER 131: ESCORT's in-round lines.
-    & { hostage?: RoundAudioHost['hostage']; decided?: RoundAudioHost['decided']; markDecided?: RoundAudioHost['markDecided']; escort?: RoundAudioHost['escort'] };
+    & { hostage?: RoundAudioHost['hostage']; decided?: RoundAudioHost['decided']; markDecided?: RoundAudioHost['markDecided']; escort?: RoundAudioHost['escort'];
+        perimeter?: RoundAudioHost['perimeter']; perimeterWelcome?: RoundAudioHost['perimeterWelcome']; setPerimeterClock?: RoundAudioHost['setPerimeterClock'];
+        perimeterHold?: RoundAudioHost['perimeterHold'] };   // LATER 2303: a breach's watcher
   /**
    * PF-12 (research 192 s3.1): the map's objective lines by `player_team`, read off its `objectives` script with the
    * round's cues (`./roundCues` `RoundCues.objective`; a locale id's text filled from the map's `MPnnLOC` by the loader).
@@ -426,12 +453,12 @@ export interface NetPageDeps {
    */
   session?: { token(): string; renew(): string };
   /**
-   * HARD-SEAT (research 169 measure 1, research 159 §1): a game's socket -- a room-service game the account holds a seat
+   * HARD-SEAT (an unpublished note, research 159 §1): a game's socket -- a room-service game the account holds a seat
    * in: the hello's `game` and the login's `ticket`; the socket opens `pinned` -- `pinnedMatchSocket`'s, the page's own
    * origin (measure 7), whatever URL NetPage is handed; any other refused at the construction (the review's (4)). `holds` is
    * connect's `lobby.socketHolds`: true at the accepted hello (the welcome), false at every close (research 157 §6).
    * `ended` is told once, with the dialog to show, when the seat ends for good: a close in `GAME_FINAL_CLOSES` (the
-   * account's other tab took the seat, the game ended, the seat freed, the room failed) or a kick -- never retried.
+   * account's other tab took the seat, the game ended, the seat freed, the room failed), a final refusal or a kick -- never retried.
    * A network drop retries as any (the server gives the account its seat back under its own room token).
    * Or (SA-6b, `GAME_DOOR_ADAPTATION`) a placed game's door (`pinnedGameDoor`) and its game `token` in place of the
    * ticket; the login bearer never goes to a door.
@@ -450,7 +477,12 @@ export interface NetPageDeps {
      * session already held by it (`holds` is told only its release), and the lobby's events so far (the welcome first)
      * replayed. A drop after it opens a new socket as any.
      */
-    adopt?: { client: NetClient; events: readonly ServerEvent[] };
+    /**
+     * Codex C85b's finding (the coordinator's cut (ii)): `deferred`, the kept events NOT replayed at the constructor's
+     * end but by `NetPage.replayAdopted`, which the adopter calls once the page is assigned and the room's other followers
+     * follow it (`./matchMount` `join`) -- each kept event handled by the page, then handed to them, in the room's order.
+     */
+    adopt?: { client: NetClient; events: readonly ServerEvent[]; deferred?: true };
   };
   /**
    * SA-7h S5 (`./connectHost` `ROOM_DOOR_ADAPTATION`): a host-run standing room's seat -- the first pass's (`roomJoin`),
@@ -581,7 +613,8 @@ export const KILL_AUTOCOMM_READING = 'none: no character lists comm 0x27 or 0x28
  * How the reload reaches a remote actor's kit is not traced: the pad's request (`FUN_00594cf0` L453459-453463) reads
  * the local pad, the automatic one (`FUN_005c5340` L479316-479341) runs in the fire path, and the reload's motion is not
  * sent as the flinch's is (`FUN_005a82e0` starts it with `FUN_00588bc0` and no `FUN_00588ab0`). The room tells the other pages at the moment it takes the magazine (`reloadSound`)
- * and they play the sound at the body; the bolt's and pump's after-shot sound (`FUN_005c3000`) is not sent.
+ * and they play the sound at the body. The bolt's and pump's after-shot is the copy's own (`./remoteAfterShot`). What r0004
+ * sends a peer for a hand's reload is its motion alone (research 91 section 22.6): the sound kept here is the open question.
  */
 export const REMOTE_RELOAD_SOUND_READING = 'room event at the take' as const;
 
@@ -589,14 +622,14 @@ export const REMOTE_RELOAD_SOUND_READING = 'room event at the take' as const;
  * REMOTE_RELOAD_MOTION_READING (REMOTE-RELOAD, 2026-11-09; research 91 section 22.2, research 179's
  * REMOTE_RELOAD_SOUND_READING row): the others see a player's reload. `FUN_005c2a90` starts the reload's motion
  * (`FUN_005a82e0`, D:L477479) and plays the `ReloadSound` (D:L477484) in one step, so where the sound is heard the clip
- * is drawn; and the owner watched the original show another player's reload (Craig, 2026-11-09 ~20:55Z, a playtest
+ * is drawn; and the owner watched the original show another player's reload (Scotho, 2026-11-09 ~20:55Z, a playtest
  * observation of the original running, not a capture: "the original does show reloads"), which settles research 179's
  * open "a manual reload may have no sender" in favour of one. What the original's wire carries for it is still unread
  * (the copy's record replay `FUN_002be150` calls no reload starter; the two-console capture, research 206 item 18 --
  * B's audio and B's view of A's body through the reload -- settles it). The room's `reloadSound` at the take carries the posture, moving, family and seconds its lock was set
  * from, and the page starts that body's clip (`RemotePlayers.reload`, `Play.remoteReload`). A reload under way at a
  * join or a replay seek is not caught up (the event is transient, `replay/fold.ts`); a turret's reload, a reload cut at
- * a worded take and the bolt's or pump's after-shot clip (LATER 810) send no take; a knock does not end the copy's
+ * a worded take send no take, and the bolt's or pump's after-shot clip needs none (`./remoteAfterShot`); a knock does not end the copy's
  * clip (LATER 811). RELOAD-HITPOSE F1 (ONE-CLOCK; a BROWSER ADAPTATION -- the page's interpolation delay has no original): the event comes
  * about one interpolation delay before the page draws the body at the take, and the room's poser is judged at the
  * shooter's drawn tick (`room.ts` `drawnPastOf`), so the clip starts on the DRAWN clock -- the event stamped with the
@@ -621,7 +654,7 @@ export const OWN_BLOOD_READING = 'the room\'s shot, a round trip after' as const
 /**
  * `?mp` turns the match on; `?server=wss://host/ws` names the server (the page's own host at `/ws` by default). With
  * `bearer` -- a socket whose hello carries the login's ticket -- the URL is the page's own origin's whatever `server=`
- * says (`matchSocketUrl`, research 169 measure 7), `server=` only under `?devmode` on a development build; without it
+ * says (`matchSocketUrl`, an unpublished note), `server=` only under `?devmode` on a development build; without it
  * (the maps' rooms, `/testroom`, development) `server=` is honoured as before.
  */
 export function netSettings(
@@ -922,6 +955,56 @@ function shotDocument(): { readonly hidden: Document['hidden']; addEventListener
   return (globalThis as { document?: Document }).document;
 }
 
+/**
+ * JOINER_KEPT_PRESENTATION_READING: the page's PRESENTATION SINKS, each silent while a door replays kept events
+ * (`replayingKept`): the message window's lines (`hud.postMessage`: the kill feed, a result's lines, TIME EXPIRED) and the
+ * voices, sounds and effects the page plays through its deps. The page's handlers fold every kept event into state as
+ * they are; what they would present through a sink is not presented. ONE RULE AT THE SINKS rather than a split of each
+ * handler: a new cue a handler adds through one of these sinks is silent for a kept event by construction, and only a
+ * new sink must be added here (a split would need every handler's new cue placed in its right half). The round audio's
+ * own queue keeps the rule in `RoundAudio.schedule`; the followers (the bomb's view, the switches) in theirs.
+ */
+/**
+ * F3 (a) (the review of 150cf52954): a kept welcome's join envelope as the room's clock stands `since` ticks later -- each
+ * corpse that much older (`applyJoinState` then applies the corpse rule at that age). Its projectiles are handed on as
+ * they were, with `since` as their kept age, for the core to step (`GrenadeCore.hydrateLive`); its result is dated by the
+ * caller's tick.
+ */
+export function agedJoin(join: JoinWire, since: number): JoinWire {
+  const presentation = join.scenePresentation && boundedPresentation(join.scenePresentation);
+  return { ...join, corpses: join.corpses.map((c) => ({ ...c, age: c.age + since })),
+    // Protocol 24 (SCENE_PRESENTATION_JOURNAL_ADAPTATION): the aircraft trees `since` ticks older too.
+    ...(presentation ? { scenePresentation: { ...presentation, actions: presentation.actions.map((a) => ({ ...a, age: a.age + since / TICK_HZ })) } } : {}) };
+}
+
+const KEPT_SILENT_DEPS = ['deathVoice', 'hurtVoice', 'escorteeVoice', 'ownHurt', 'roundEndZoom', 'ring', 'whiteOut', 'reloadSound', 'afterShotSound', 'taunt', 'communication', 'roundChat', 'gameChat', 'roundEffects', 'roundImpact'] as const;
+function keptSilent(deps: NetPageDeps): NetPageDeps {
+  const out: Record<string, unknown> = { ...deps };
+  for (const k of KEPT_SILENT_DEPS) {
+    const f = (deps as unknown as Record<string, unknown>)[k];
+    if (typeof f === 'function') out[k] = (...a: unknown[]): unknown => (replayingKept() ? undefined : (f as (...x: unknown[]) => unknown).apply(deps, a));
+  }
+  const hud = deps.hud as object;
+  out.hud = new Proxy(hud, {
+    get(t, k) {
+      const v = Reflect.get(t, k, t) as unknown;
+      if (typeof v !== 'function') return v;
+      const f = v as (...x: unknown[]) => unknown;
+      return k === 'postMessage' ? (...a: unknown[]): unknown => (replayingKept() ? undefined : f.apply(t, a)) : f.bind(t);
+    },
+  });
+  return out as unknown as NetPageDeps;
+}
+/**
+ * OWN_DEATH_HIDDEN_ADAPTATION (a browser adaptation; the delta review of fe2b66d431, D-F1; research 91 s23.2-23.3): the
+ * page's own death crosses its clip's callbacks from phase 0 on its first posed step however late that step comes -- as
+ * the original's first advancing tick of a pushed one-shot does (`FUN_0057a330` D:L438871-439009; its dt unclamped,
+ * D:L304762-304764) -- EXCEPT when the page drew nothing (`NetPage.displayIdle`: the tab hidden, or the frame held)
+ * between the kill and that first step: then its first key crosses nothing behind it, as a joiner's corpse, so a kill
+ * heard in a hidden tab plays no blood and no callback sound at the return. The original has no hidden page.
+ */
+export const OWN_DEATH_HIDDEN_ADAPTATION = 'nothing behind the first key' as const;
+
 export class NetPage {
   client: NetClient;
   private readonly names = new Map<number, string>();
@@ -940,9 +1023,20 @@ export class NetPage {
   /** R4P-253: the game frames the shot queue has drained (`drainShots`), the age a pull's rays are joined within. */
   private shotTick = 0;
   /** R4P-253 (the review's F2): on a hide, the shots still waiting shown at once (`flushShots`). */
-  private readonly onShotVisibility = (): void => { if (this.displayIdle()) this.flushShots(); };
+  private readonly onShotVisibility = (): void => {
+    if (!this.displayIdle()) return;
+    this.flushShots();
+    if (this.ownDeath) this.ownDeath.hidden = true;               // OWN_DEATH_HIDDEN_ADAPTATION: hidden since its kill
+  };
+  /**
+   * The page's own last death heard (research 91 s23.2): its token (`TraversalPose.start`, its first step crossed once)
+   * and whether the page has drawn nothing since its kill (OWN_DEATH_HIDDEN_ADAPTATION). Null before the first.
+   */
+  private ownDeath: { start: object; hidden: boolean } | null = null;
   /** R4P-253: the game frames the shot queue drains on (`GAME_FRAME_DT`; CRemoteCtrl::PreTick's once a tick). */
   private readonly shotTicks = new GameFrameAccumulator();
+  /** LATER 810 (`./remoteAfterShot`): the others' bolt and pump timers, run by `drainShots`' game frame. */
+  private readonly afterShots = new RemoteAfterShots();
   /** HX-4a: each hostage's last unit told (`welcome.hostages`, `hostageState`), for the YES on a move into or out of 17; forgotten at a round's start. */
   private readonly escorteeUnits = new Map<number, number>();
   /** The round's end, in the page's clock's ms (`now`), or null between rounds. */
@@ -989,6 +1083,8 @@ export class NetPage {
     }
     return Math.max(0, ((this.endsAt ?? now) - now) / 1000);
   }
+  /** PLANT-CLOCK (`./net/objective` `plantClockOpen`): the drawn round clock's seconds left, unrounded; null with none running. */
+  roundTimeLeft(): number | null { return this.endsAt === null ? null : this.roundTimerAt(this.now()); }
   /**
    * HX-1 (research 237 s4): EXTRACTION's hostages as the room tells them -- the welcome's list (`hostages`), then each
    * `hostageState` and a hostage's `kill`. Their bodies are the snapshot's (the shared `remote`), by these ids.
@@ -1000,6 +1096,16 @@ export class NetPage {
   private zonesOf: { ai: AiMaps | null | undefined; points: [number, number, number][] } = { ai: null, points: [] };
   /** HX-5: the message window's post, as the round's audio hands a script line to it (`RoundAudio`'s `post`). */
   private readonly post = (text: string, scale: number): void => { this.deps.hud.postMessage(text, scale); };
+  /**
+   * LATER 2303 (`./perimeterWatch`, `./perimeterCues`, research 174 s10.11): the map's PERIMETER BREACHED watchers, off
+   * the valves of the world the client's accepted snapshots lay on the page, polled once a frame. LITE-BREACH (research
+   * 174 s10.14): moved unchanged into the helper both pages mount; this page feeds it at the sites that named it.
+   */
+  private readonly perimeter = new PerimeterWatch({
+    client: () => this.client, world: () => this.deps.world?.() ?? null, roundAudio: () => this.deps.roundAudio,
+    post: (text, scale) => this.post(text, scale), localTeam: () => this.localTeam(), adopting: () => this.adopting,
+    missionSilent: () => ownerRespawnRoom(this.map, this.rules, this.roomVariant),
+  });
   /** JOIN-LEAVE-LINE (a browser adaptation, `./joinLeaveLine`): a human player's join and leave, a line each on the message window. */
   private readonly joinLeave = new JoinLeaveLines((text) => { if (this.deps.joinLeaveLines === true) this.deps.hud.postMessage(text); });   // PRS-888: off, none
   /**
@@ -1106,6 +1212,16 @@ export class NetPage {
    */
   readonly spectator: SpectatorView;
   /**
+   * LEAVER-FREECAM (a browser adaptation, the port's own netcode: the others are drawn `INTERP_DELAY_MS` behind the
+   * room): the seats whose `left` has come while the snapshots still drawn carry their bodies. `left` lets a seat go at
+   * once (`RemotePlayers.forget`: its side, its type, its body), so a body drawn after it was built afresh with no side
+   * -- a SEAL, for the 100 ms until the drawn snapshots passed the leave (the playtest, 2026-12-08). `seated` leaves
+   * such a body out of what the renderer and the spectator's camera are handed. An id is let go when the drawn list
+   * no longer carries it, at a `joined` of it (the room's team switch and re-seat are a `left` then a `joined` of one
+   * id, so a seated player is never hidden) and at a welcome.
+   */
+  private readonly leftDrawn = new Set<number>();
+  /**
    * PV-10a (finding 6, the exit side): `spectator.povShown` at the last frame's end -- the view drawn there. With it and
    * `povShown` now false the view was switched off since (the pad's hold, the strip's `setPov`, a reset); a page that
    * never draws the view pays one false test a frame, no call. Not `spectator.pov`: off, that getter reads the bodies.
@@ -1118,13 +1234,20 @@ export class NetPage {
   private readonly povLead = new PovLead();
   /** The room's rules and the game's round count (the welcome's; the page's choice until then). */
   private rules: Rules;
+  private roomVariant: string | undefined;
   private rounds = MAX_ROUNDS;
+  /** HUD-ROUND-SCORE: whether `rounds` is the room's own count; false from a replay's welcome with no `roundStart` behind it. */
+  private roundsTold = false;
   /**
    * The vote to remove (W3.R13; research 91 section 17): the game's radio menu TEAMMATES > a player > "VOTE
    * RETAIN:REMOVE", toggled. Shared by matchChat's normal pad/touch menu and the developer K list.
    * RADIO_MENU_PLACEHOLDER: K's message-window list remains a developer adaptation.
    */
   private voteMenu = false;
+  /** Browser adaptation. Give K's developer list its Escape unless an existing menu holds its keys. */
+  voteTakesEscape(): boolean {
+    return this.voteMenu && this.client.role === 'player' && !(DEAD_CYCLE_WHILE_MENU_READING === 'blocked' && this.deps.menuOpen?.());
+  }
   private readonly myVotes = new Set<number>();
   votingToRemove(id: number): boolean { return this.myVotes.has(id); }
   /** Research 263 section 5.2: FUN_0022f3c0 D:L81363-81370 (toggle); its row's enable FUN_0022f440 D:L81384-81396 (a
@@ -1293,7 +1416,8 @@ export class NetPage {
    * does (`NetPageDeps.noSeatClaim`).
    */
   constructor(private readonly deps: NetPageDeps, private readonly url: string, private readonly map: string, private name: string, private readonly simulate?: Simulate, private watch = false, rules: Rules = 'respawn') {
-    // HARD-SEAT (the review's (4)): a socket that carries the ticket opens the pinned URL only (research 169 measure 7);
+    this.deps = keptSilent(deps);                                    // JOINER_KEPT_PRESENTATION_READING: the sinks, silent for a kept event
+    // HARD-SEAT (the review's (4)): a socket that carries the ticket opens the pinned URL only (an unpublished note);
     // SA-6b (GAME_DOOR_ADAPTATION): a placed game's opens its pinned door with its token, never the ticket.
     if (deps.game && !isGameSeat(deps.game)) throw new TypeError('a game socket needs its pinned URL (pinnedMatchSocket) or its pinned door (pinnedGameDoor)');
     // SA-7h S5: a standing room's socket opens only a door `pinnedRoomDoor` made, for the provider's room, with a token.
@@ -1303,7 +1427,7 @@ export class NetPage {
     deps.walk.setRoundHold?.(this.roundHold);
     shotDocument()?.addEventListener?.('visibilitychange', this.onShotVisibility);   // R4P-253 (F2): a hide flushes the shot queue
     this.spectator = new SpectatorView({
-      bodies: () => this.client.bodies(), spectate: (pose) => this.deps.spectate(pose), views: () => this.deps.scenicViews?.() ?? [],
+      bodies: () => this.seated(this.client.bodies()), spectate: (pose) => this.deps.spectate(pose), views: () => this.deps.scenicViews?.() ?? [],
       follow: deps.spectateFollow ? (body, dt, ease) => this.deps.spectateFollow!(body, dt, ease) : undefined,
       resetFollow: () => this.deps.spectateFollowReset?.(),
       // PV-6b (`./spectatorView` POV_VIEW_ADAPTATION): the rig's draw and its warm call (PV-5b's deps), each only when its
@@ -1339,13 +1463,10 @@ export class NetPage {
       this.helloHost = socketHost(deps.game!.pinned.url);
     } else this.client = this.open();
     this.unsubscribe = this.client.on((ev) => this.event(ev));
+    this.perimeter.bind();                                           // Codex C85b (5): the watchers' tick capture, at the bind
     // LATER 498: a client without the signal (a hand-off's or a test's) holds no spawn: nothing to wait for.
     this.unsubscribeHeld = this.client.onSpawnHeld?.(() => { if (this.heldSpawn) this.ownSpawn(this.heldSpawn); }) ?? (() => undefined);
     this.listenVoice();                                              // SVC-20b-page: the room's voice frames, on the same unsubscribe
-    if (adopt) {                                                 // ONL-18: the lobby's events, the welcome first
-      this.adopting = true;
-      try { for (const ev of adopt.events) this.event(ev); } finally { this.adopting = false; }
-    }
     if (import.meta.env.DEV) {                                       // OT.R29: the keys a development build's only
       keyboardSite('s2u-kb-net-page');
       globalThis.addEventListener?.('keydown', this.onKey);
@@ -1359,7 +1480,109 @@ export class NetPage {
     // OT.R59 (RECONNECT-GHOST step 2): `bye` first on a page going away -- a capture listener on the window, which runs
     // before the front end's own pagehide (its logout, NU-16b's PAGEHIDE_LOGOUT_ADAPTATION) closes anything.
     if (!deps.solo) globalThis.addEventListener?.('pagehide', this.onPageHideBye, true);
+    // ONL-18: the lobby's events, the welcome first -- kept, and replayed here, the constructor's last act, unless the
+    // adopter defers it to `replayAdopted` (Codex C85b's finding, the coordinator's cut (ii)): one replay, two doors.
+    if (adopt) {
+      this.adoptKept = adopt.events;
+      if (!adopt.deferred) this.replayKept();
+    }
   }
+
+  /**
+   * A body's death (the room's `kill`): its clip from the start -- or, kept from before this page joined
+   * (JOINER_KEPT_PRESENTATION_READING), the corpse as a welcome's join state lays it (`RemotePlayers.hydrateCorpse`, by
+   * `applyJoinState`'s own rule): at its true age by the receipt stamp (`keptAged`; unstamped, laid at the adoption: a
+   * corpse is state, never dropped), its clip shown only inside the rules' corpse time (`corpseShownS`).
+   */
+  private bodyDied(ev: object, id: number, clip: string | null): void {
+    if (replayingKept()) {
+      const ageS = (this.keptAged(ev, 0) ?? 0) / TICK_HZ;
+      this.deps.remote.hydrateCorpse?.(id, ageS < corpseShownS(this.rules, 'other') ? clip : null, ageS);
+      return;
+    }
+    this.deps.remote.died(id, clip, ...this.heardMark(id));   // RELOAD-HITPOSE F1: its reload stop on the drawn clock
+  }
+
+  /**
+   * The coordinator's word on R2749's limit of the fold: a kept event that starts a timed thing (a throw, a dance) is aged
+   * to the adoption -- its own age at the event (`ageTicks`) plus the room's ticks from its receipt (`heardTickOf`, the
+   * connection's stamp) to the adoption (`keptAt`, the newest snapshot tick when the replay began: one clock, never the
+   * page's wall clock). Null -- DROPPED, as before the adoption (R2737) -- when either tick is unknown. A live event: as it is.
+   */
+  private keptAt: number | null = null;
+  /** ROUND1-INTRO: the kept event in hand is this seat's own launch start, so many ticks old (`./net/keptEvents` `keptLaunchStart`); else null. */
+  private keptStart: number | null = null;
+  private keptAged(ev: object, ageTicks: number): number | null {
+    if (!replayingKept()) return ageTicks;
+    const heard = heardTickOf(ev), at = this.keptAt;
+    if (heard === null || at === null) return null;
+    return ageTicks + Math.max(0, at - heard);
+  }
+
+  /** Whether a dance `clip` is over at `elapsed` s by its one-shot length (`Play.startVictory`'s, the room's `victoryPlaying`'s); unknown: not over. */
+  private danceOver(clip: string, elapsed: number): boolean {
+    const clips = this.deps.clips(), c = clips?.clips.find((x) => x.name === clip), m = clips?.table?.find(([n]) => n === clip)?.[1];
+    return !!c && !!m?.playback && elapsed >= oneShotSeconds(m.playback, c.frameCount);
+  }
+
+  /** The lobby's kept events not yet replayed (`replayKept`), null once replayed or with none. */
+  private adoptKept: readonly ServerEvent[] | null = null;
+  /**
+   * The adoption's replay (ONL-18; Codex C85b's finding, the coordinator's cut (ii)), ONE function at two doors: the
+   * constructor's end, and `replayAdopted` for an adopter that defers it. The kept events in the room's order, each handled
+   * by this page and then handed to `each` (the room's other followers). Once: a second call is nothing. All of it inside
+   * the kept replay (`./net/keptEvents` `enterKeptReplay`, R2749: the adoption is the welcome): each kept event folds into
+   * state and presents nothing (`JOINER_KEPT_PRESENTATION_READING`). A follower's throw does not stop the page's own
+   * handling of the rest, nor the other kept events' delivery: the first is thrown again after the last kept event, the
+   * replay left and the valve view's baseline taken (the world as adopted: C85b, the joiner's) -- the baseline in the
+   * `finally`, so the page's OWN throw mid-replay still leaves no barrier of the load to announce (the review's L3).
+   */
+  private replayKept(each?: (ev: ServerEvent) => void): void {
+    const kept = this.adoptKept;
+    if (!kept) return;
+    this.adoptKept = null;
+    this.perimeter.adoptStart();                               // Codex C85b: the adoption is the join
+    this.adopting = true;
+    this.keptAt = this.client.heardTick?.() ?? null;            // the adoption's tick: the newest snapshot's, the stamps' clock
+    // JOINER_KEPT_PRESENTATION_READING (R2749, the adoption is the welcome): every kept event folds into state and presents
+    // nothing -- `replayingKept()` holds for the page's handling and the followers' alike (`./net/keptEvents`).
+    enterKeptReplay();
+    let thrown: { error: unknown } | null = null;
+    // The second reader's (2) on C85c (`./net/keptEvents` `markKeptPassed`): the round the world as adopted is laid in (the
+    // client's, which may have taken a later round's snapshot during the load), and the round each kept event is of (the
+    // latest kept welcome's or round start's): an event of a round the client had left folds nothing into the world.
+    const adoptedRound = this.client.roundEpoch?.() ?? null;
+    let keptRound: number | null = null;
+    const ownStart = keptLaunchStart();
+    try {
+      for (const [i, ev] of kept.entries()) {
+        markKeptEvent(ev);
+        const epoch = (ev as { epoch?: unknown }).epoch;
+        if ((ev.type === 'welcome' || ev.type === 'roundStart') && typeof epoch === 'number') keptRound = epoch & 0xffff;
+        if (adoptedRound !== null && keptRound !== null && epochNewer(adoptedRound, keptRound)) markKeptPassed(ev);
+        this.keptStart = ownStart(ev, this.client.id, this.keptAt);
+        // A reconnect during the load (the lobby's client welcomed again): the round audio reset first, as NetPage's own
+        // reconnect resets it before its welcome (`retry`) -- what the first connection heard decides nothing of the second.
+        if (ev.type === 'welcome' && i > 0) this.deps.roundAudio?.reset?.();
+        this.event(ev);
+        if (each) try { each(ev); } catch (error) { thrown ??= { error }; }
+      }
+    } finally {
+      leaveKeptReplay();
+      this.keptStart = null;
+      this.adopting = false;
+      this.perimeter.adoptEnd();                                      // C85b: the world as adopted, silent -- even past a throw (L3)
+    }
+    if (thrown) throw thrown.error;
+  }
+
+  /**
+   * The deferred adoption's replay (`adopt.deferred`; `./matchMount` `join`, after `net` is assigned and its followers
+   * follow the client -- `RoomEvents.follow`'s reset before the kept events, as before): each kept event handled by this
+   * page, then `each(ev)`. Once; nothing on a page that replayed already (a live event or a frame before it replays the
+   * kept events first, for the page alone: an adopter's bug, not dropped).
+   */
+  replayAdopted(each: (ev: ServerEvent) => void): void { this.replayKept(each); }
 
   /**
    * The page going (a closed tab or window, a reload, a navigation away): the socket's close frame is sent at once
@@ -1389,7 +1612,7 @@ export class NetPage {
     this.welcomed = false;
     this.sentTypes = null;
     // LOW-3 (research 223 s6): the load reported on the last socket goes again if the room still holds round 1 for it.
-    const loaded = (this.client as NetClient | undefined)?.loadReported() === true;
+    const loaded = (this.client as NetClient | undefined)?.loadReported() ?? null;
     const game = this.deps.game;
     const seat = game ? gameSeatOpen(this.gameSeat ??= gameSeatOf(game), game.id) : null;   // SA-6b: the pinned URL and the ticket, or the door and the token; SA-6c: the last re-token's
     const room = this.deps.room ? (this.roomSeat ??= this.deps.room.seat) : null;           // SA-7h S5: the first pass's door and token, then each re-pass's
@@ -1405,7 +1628,7 @@ export class NetPage {
       ...(this.deps.types ? { types: () => { const t = this.deps.types!(); this.sentTypes = { ...t }; return t; } } : {}),
       ...(this.deps.armory && !this.watch ? { armory: true, ...(this.deps.armoryOpen ? { armoryOpen: () => this.deps.armoryOpen!() } : {}) } : {}),
       ...(seat ? { game: seat.game } : {}), ...(room ? { room: { token: room.token } } : {}),
-      ...(this.deps.world ? { world: () => this.deps.world!() } : {}), ...(loaded ? { loaded: true } : {}),
+      ...(this.deps.world ? { world: () => this.deps.world!() } : {}), ...(loaded !== null ? { loaded } : {}),
       ...(this.deps.pageKind ? { pageKind: this.deps.pageKind } : {}),   // LATER 2031 (an instrument)
     };
     return this.deps.client ? this.deps.client(opts, this.deps.walk) : new NetClient(opts, this.deps.walk);   // PT-18: the replay's factory
@@ -1526,6 +1749,12 @@ export class NetPage {
       if (this.deps.game && code !== null && GAME_FINAL_CLOSES.has(code)) {
         this.endGame(code === 4007 ? GAME_ENDED_DIALOG_READING : GAME_SOCKET_CLOSED_DIALOG_READING, code === 4007 ? 'game ended' : 'disconnected', netEndingOf(code));
       }
+    }
+    // HS-143: past SERVER_CLOSING_RETRY_MS from the first 'server closing' with no welcome since, a game's seat ends as the
+    // refusal past it does (`case 'refused'`) -- also when only failed sockets or 'backoff' answers followed it.
+    if (!this.reconnect.stopped && this.deps.game && this.closingSince !== null && now - this.closingSince > SERVER_CLOSING_RETRY_MS) {
+      this.endGame(GAME_SOCKET_CLOSED_DIALOG_READING, 'disconnected', 'server-update');
+      return;
     }
     // NET-RES-2d (NET-RES.R9): a game seat's retries run through the room's hold and one step more, then the seat ends
     // (#365, its text NET-RES-3's 'lost': LATER 359b) -- never while the server says it is closing (NET-DRAIN's own bound).
@@ -1781,7 +2010,9 @@ export class NetPage {
   }
 
   close(): void {
+    this.scenePresentationOwed = null;
     this.reconnect.stopped = true;
+    this.perimeter.unhook();                        // the second reader's LATER on C85c: no world hook outlives the page
     this.firearmWire.clearPending();                // LATER 347: no held round outlives the page
     this.clientListeners.clear();                  // AD-12's review F1: no lobby match follows a page that is gone
     this.deps.hud.setRoundScreen(null);
@@ -1828,6 +2059,7 @@ export class NetPage {
    */
   release(): NetClient | null {
     this.reconnect.stopped = true;
+    this.perimeter.unhook();                       // the second reader's LATER on C85c: no world hook outlives the page
     this.clientListeners.clear();                  // AD-12's review F1: no lobby match follows a page that is gone
     this.deps.hud.setRoundScreen(null);
     this.deps.walk.setRoundHold?.(null, this.roundHold);   // LATER 580: no round hold outlives the page's match
@@ -1989,14 +2221,20 @@ export class NetPage {
 
   /**
    * B138 (BTL.R8, run 1): the room's own gate on its clock (`room.ts` `respawnReady`: a load death strictly past
-   * `RESPAWN_PRESS_S`, an ordinary one past max(5, `RESPAWN_FADE_S`)), read on the room's ticks as this page has heard
+   * `RESPAWN_PRESS_S`, an ordinary one past 5 s and its fade, `deathFadeS`: LATER 1843), read on the room's ticks as this page has heard
    * them (`NetClient.roomSecondsDead`, never ahead of the room). The original's prompt and press are one controller on
    * one clock (`FUN_00592560` D:L451699-451724); the room's loop drops a stall's ticks, so the page's own 5 s alone could
    * show the prompt to a press the room then ignores. With no snapshot heard (a page fed no frames) the page's clock alone.
    */
   private roomTakesPress(atLoad: boolean): boolean {
     const s = this.client.roomSecondsDead?.() ?? null;
-    return s === null || (atLoad ? s > RESPAWN_PROMPT_S : s >= Math.max(RESPAWN_PROMPT_S, RESPAWN_FADE_S));
+    // LATER 1843: an ordinary death's fade from the alpha the body had (`NetClient.deathAlpha`, never under the room's).
+    return s === null || (atLoad ? s > RESPAWN_PROMPT_S : s > RESPAWN_PROMPT_S && s >= deathFadeS(this.ownDeathAlpha()));
+  }
+
+  /** LATER 1843: the own body's alpha at its last death (1 whole; under 1 killed inside its spawn's fade-in). */
+  ownDeathAlpha(): number {
+    return this.client.deathAlpha?.() ?? 1;
   }
 
   /**
@@ -2057,7 +2295,7 @@ export class NetPage {
   private lastHurtN: number | null = null;
 
   /**
-   * ROOM-HAND (LATER 652; ROOM_HAND_TRUST_ADAPTATION, `packages/match/src/room.ts`; reading, pending review): the
+   * ROOM-HAND (LATER 652; ROOM_HAND_ADAPTATION, `packages/match/src/room.ts`; reading, pending review): the
    * selected non-firearm, non-launcher item in the hand (`./matchThrow` `handItemId`), or null for the firearm, told to
    * the room on the last command sent (the room takes it from `seq + 1`) -- a player's only, and only when it changes
    * from the last told on THIS client: a new client (a reconnect, a resume, a hand-off) starts from null, as the room's
@@ -2163,7 +2401,7 @@ export class NetPage {
    * stood it), and each kind-1 zone's centre of `ai` (the loaded map's `AIMAPS.MPS`); none before a welcome's hostages.
    * The HUD takes them by `Hud.setHostageMarks` once a frame (the wave-4 line, research 239 s7.2).
    */
-  hostageMarks(ai: AiMaps | null | undefined, extra: readonly (readonly number[])[] = []): CompassMark[] {
+  hostageMarks(ai: AiMaps | null | undefined, extra: readonly (readonly number[])[] = [], watched: Team | null = null): CompassMark[] {
     if (!this.hostageMap.size) return [];
     if (ai !== this.zonesOf.ai) this.zonesOf = { ai, points: extractionPoints(ai) };
     // ESCORT-VIP-MARKS (`HOSTAGE_MARK_READING`): an escortee's mark is made only for a local player whose team word shares
@@ -2172,7 +2410,7 @@ export class NetPage {
     // VIPs (0x40020000) the SEALs' alone, so a Terrorist's compass shows no VIP. The test is the LOCAL player's word: a
     // page with no seat (role 'spectator', a replay: `localTeam()` null) has no local player, and that view is the port's
     // own, so no team test applies there and every escortee keeps its mark; a seated player, dead or alive, is tested.
-    const team = this.localTeam();
+    const team = this.localTeam() ?? watched;             // POV_HUD_ADAPTATION: a replay's player's view, the watched side's
     const marked = team === null || (seatWord(team) & escorteeWord(this.gameType())) !== 0;
     const list = !marked ? [] : [...this.hostageMap.values()].flatMap((h) => {
       const at = this.deps.remote.feet(h.id) ?? ('at' in h ? h.at : null);
@@ -2251,7 +2489,17 @@ export class NetPage {
     // Preserve the old clock-read boundary: no wall-clock read under the engine
     // delay or an empty list (the replay clock and page clock remain distinct).
     if (elapsed < 0 || !sc.list.length) return null;
-    return roundScreenAt(sc, elapsed, this.rows, this.client.id, (performance.now() - this.joinedAt) / 1000);
+    return roundScreenAt(sc, elapsed, this.rows, this.client.id, (performance.now() - this.joinedAt) / 1000, this.roundScoreOn());
+  }
+
+  /** HUD-ROUND-SCORE (`./roundScore`, OT.R237 (3)): the setting on, and not an offline match (the room in the page, the Forge's Play too). */
+  private roundScoreOn(): boolean {
+    return this.deps.roundScore === true && !this.deps.solo && this.client.url !== 'loopback:';
+  }
+
+  /** The in-round score drawn or not: told at each welcome and `roundStart`, the two that name the rules and the count. */
+  private tellRoundScore(): void {
+    this.deps.hud.setRoundScore?.(this.roundScoreOn() && this.roundsTold && manyRounds(this.rules, this.rounds));
   }
 
   /**
@@ -2345,8 +2593,21 @@ export class NetPage {
     this.chopperOwed = null;
   }
 
+  /**
+   * LEAVER-FREECAM (`leftDrawn`): `bodies` without the seats that left while the drawn snapshots still carry them -- the
+   * list itself when there is none (every frame but the few after a leave). `release` (the frame's own list, the oldest
+   * drawn): an id the list no longer carries is let go, so a later seat of that id is drawn.
+   */
+  private seated<T extends { id: number }>(bodies: T[], release = false): T[] {
+    if (!this.leftDrawn.size) return bodies;
+    if (release) for (const id of this.leftDrawn) if (!bodies.some((b) => b.id === id)) this.leftDrawn.delete(id);
+    return this.leftDrawn.size ? bodies.filter((b) => !this.leftDrawn.has(b.id)) : bodies;
+  }
+
   frame(dt: number, camera: PerspectiveCamera, trigger: boolean, real = dt): void {
+    if (this.adoptKept) this.replayKept();                    // C85b (ii): never half-adopted -- the kept events first
     this.retry();
+    if (this.scenePresentationOwed) this.layScenePresentation(real);              // protocol 24: waits for the world
     if (this.chopperOwed) { this.chopperOwed.elapsed += real; this.flyChopper(); }   // item 4: waits for the world
     const elapsed = this.screensElapsed();
     this.deps.hud.setRoundScreen(this.roundScreen(elapsed));
@@ -2360,12 +2621,18 @@ export class NetPage {
     this.deps.remote.setBound?.(this.spectator.boundId());   // LATER 1051: the footfall cap's listener off the own body (FUN_00551ec0 D:L418506-418507)
     // RELOAD-HITPOSE F1: the drawn tick, which releases the others' events heard under a mark (`RemotePlayers.frame`)
     const lead = this.povLeadFrame(dt * scale);               // LATER 1709: 0 outside the player's view, or before a lead
-    const drawn = lead > 0 ? this.povBodies(lead) : this.client.bodies();
+    const drawn = this.seated(lead > 0 ? this.povBodies(lead) : this.client.bodies(), true);   // LEAVER-FREECAM: no body of a seat that left
     const shown = this.client.shownTick?.();                  // read once, after the bodies, as before (the clock's reads)
+    // BODY-SHADE: the tick the others' bodies stand at for their shade -- the one above, or a replay's own (its `shownTick`
+    // is inert, and stays so for the events) -- and the source's places at earlier ones.
+    const replay = typeof (this.client as { viewRounds?: unknown }).viewRounds === 'function';   // `povLeadFrame`'s switch
+    this.bodiesAt = { tick: typeof shown === 'number' ? shown : replay ? this.client.viewTick() : null, lead };
+    this.deps.remote.setBodyTicks?.(this.bodyTicks);
     this.deps.remote.frame(dt * scale, drawn, camera, real * scale, this.povDrawnTick(lead, shown), this.povSubjectTick(lead, shown));
     // R4P-253: another player's waiting shots, one a game frame each (FUN_005e6400 D:L497481), the bodies posed first.
     for (let t = this.shotTicks.advance(dt * scale); t > 0; t--) this.drainShots();
     this.joinLeave.frame(real);                    // JOIN-LEAVE-LINE: a leave's line, once no `joined` of its seat came
+    this.perimeter.frame();                        // LATER 2303: a breach's watcher, off the world's valves
     this.deps.roundAudio?.frame();                 // INT.R7: the round's cues that are due
     this.dueDeathTeammate();                       // DEATH-TO-TEAMMATE (OT.R183): the own death's move, once due
     this.dueDeathDown();                           // DEATHCAM-LOOK-DOWN: the own death camera straight down, once due
@@ -2493,7 +2760,7 @@ export class NetPage {
   }
 
   /** PF-28 (research 231 s4.3): where the welcome's join envelope goes on this page (`./joinState` `applyJoinState`). */
-  private joinSinks(self: number): JoinSinks {
+  private joinSinks(self: number, since = 0): JoinSinks {
     // The page's own projectiles, named by a rejoin's envelope, are skipped while it still flies its own (`ownProjectiles`).
     const ownHeld = this.deps.ownProjectiles?.() === true;
     return {
@@ -2509,20 +2776,50 @@ export class NetPage {
       projectile: (kind, from, velocity, owner, pid, phase) => {
         if (owner === self && ownHeld) return;
         // LATER 931: a reloaded page (none of its own held) lays the seat's own as its own (`GrenadeCore.hydrateLive`).
-        this.deps.remoteGrenade(kind, from, velocity, owner, pid, owner === self ? { ...phase, own: true } : phase);
+        const laid = owner === self ? { ...phase, own: true } : phase;
+        // F3 (a): a kept welcome's projectile, `since` ticks older at the adoption: the core steps it on as a kept throw.
+        if (since > 0) this.deps.remoteGrenade(kind, from, velocity, owner, pid, laid, since);
+        else this.deps.remoteGrenade(kind, from, velocity, owner, pid, laid);
       },
       corpse: (id, clip, ageS) => this.deps.remote.hydrateCorpse(id, clip, ageS),
       ghost: (id) => this.deps.remote.markGhost(id),
       drops: (all) => this.deps.drops?.replaceAll(all),       // PF-34: the room's set replaces the page's (a rejoin)
+      sceneProjectiles: (all, tick) => this.deps.sceneProjectiles?.(all, tick),   // protocol 24: the rounds in the air
+      // Protocol 24 (SCENE_PRESENTATION_JOURNAL_ADAPTATION): the aircraft trees, laid once the world stands.
+      scenePresentation: (state, tick) => { this.scenePresentationOwed = { state, tick, elapsed: 0, epoch: this.client.roundEpoch?.() ?? null }; this.layScenePresentation(0); },
     };
+  }
+
+  /**
+   * Protocol 24 (lane MAPS; `SCENE_PRESENTATION_JOURNAL_ADAPTATION`): the room's journal a welcome, a seek or an early
+   * `action` handed, kept until the page's world stands, then laid (`WorldState.hydratePresentation`) with its trees
+   * aged by the room's ticks since (the wall's time where no room tick is known).
+   */
+  private scenePresentationOwed: { state: ScenePresentationWire; tick: number; elapsed: number; epoch: number | null } | null = null;
+
+  /** The room tick of the `action` being told: a replay's record names it (its page clock stands at the record); live, the room's now. */
+  private toldTick(): number {
+    if (this.replayClock()) return (this.now() * TICK_HZ) / 1000;
+    return (this.client as { serverTick?(): number }).serverTick?.() ?? 0;
+  }
+
+  private layScenePresentation(real: number): void {
+    const owed = this.scenePresentationOwed;
+    if (!owed) return;
+    owed.elapsed += real;
+    const world = this.deps.world?.();
+    if (!world) return;
+    const roomTick = (this.client as { serverTick?(): number }).serverTick?.() ?? 0;   // on the client's own clock: `now()` is a replay's time
+    const elapsed = roomTick > 0 ? Math.max(0, roomTick - owed.tick) / TICK_HZ : owed.elapsed;
+    world.hydratePresentation({ ...owed.state, actions: boundedPresentation(owed.state).actions.map((a) => ({ ...a, age: a.age + elapsed })) });
+    this.scenePresentationOwed = null;
   }
 
   /** The game's round start on the HUD, for this round of this room. */
   private roundBanner(round: number): void {
     const team = this.localTeam(), code = team === 'seal' ? 0 : team === 'terrorist' ? 8 : 16;
-    // DGR A2 (OT.R137, DESERT_GLORY_RESPAWN_ADAPTATION): `start`'s lines are EXTRACTION's hostage objective -- none posted
-    // in the owner's respawn room (no hostage there); no line is invented in their place.
-    const lines: readonly ObjectiveLine[] = ownerRespawnRoom(this.map, this.rules) ? [] : this.deps.objective?.()?.[code] ?? [];
+    // The base script can still advertise an absent bomb or hostages in the owner's respawn modes.
+    const lines: readonly ObjectiveLine[] = ownerRespawnRoom(this.map, this.rules, this.roomVariant) ? [] : this.deps.objective?.()?.[code] ?? [];
     // A line whose text did not read (a locale id without its table) is left out, never shown as its id; its wait kept.
     const objective: { text: string; scale: number; waitBefore: number }[] = [];
     let carried = 0;
@@ -2702,7 +2999,7 @@ export class NetPage {
    * LATER 1709 (a browser adaptation): the lead bound to the view's subject (`SpectatorView.boundId`), eased by a frame;
    * the lead the frame draws at -- 0 unless the view was drawn (`povShown`, as of the last frame's end, `povShownLast`).
    * LATER 1709 FOLD (DESIGN-1709-lead-seek): a replay (its client has `viewRounds`) reads the lead as a pure function of
-   * the recording, the subject and the playhead (`povLeadAt` at `serverTick`), so forward play and every seek draw the
+   * the recording, the subject and the playhead (`povLeadAt` at `viewTick`), so forward play and every seek draw the
    * same lead at the same tick, and a newly watched subject shows his last recorded round's lead at once (research 402
    * s2). The live client (none) keeps the stateful `PovLead`: the rounds heard since the bind or the welcome.
    */
@@ -2714,7 +3011,8 @@ export class NetPage {
       if (id === null) lead = 0;
       else {
         const { tickHz, rounds } = recorded.viewRounds(id);
-        lead = tickHz > 0 ? povLeadAt(rounds, this.client.serverTick(), tickHz) : 0;
+        // Replay cuts can show Out on the transport while the last included picture is held.
+        lead = tickHz > 0 ? povLeadAt(rounds, this.client.viewTick(), tickHz) : 0;
       }
     } else {
       this.povLead.bind(id);
@@ -2736,6 +3034,16 @@ export class NetPage {
     late[i] = own;
     return late;
   }
+
+  /** BODY-SHADE (`./remotePlayers` `setBodyTicks`): the frame's tick and the player's view's lead, which the subject has not. */
+  private bodiesAt: { tick: number | null; lead: number } = { tick: null, lead: 0 };
+  private readonly bodyTicks: BodyTicks = {
+    tickOf: (id) => {
+      const { tick, lead } = this.bodiesAt;
+      return tick === null || (lead > 0 && id === this.spectator.boundId()) ? tick : tick - lead;
+    },
+    placeAt: (id, tick) => this.client.placeAt?.(id, tick) ?? null,
+  };
 
   /**
    * LATER 1709: the drawn tick handed with the bodies (`RemotePlayers.frame`'s), late by the same lead; null stays null.
@@ -2795,8 +3103,27 @@ export class NetPage {
   private drainShots(): void {
     this.shotTick++;
     for (const [id, waiting] of this.remoteShots) {
-      for (const pull of waiting.splice(0, REMOTE_SHOT_DRAIN_PER_TICK_READING)) this.showPull(pull);
+      for (const pull of waiting.splice(0, REMOTE_SHOT_DRAIN_PER_TICK_READING)) {
+        this.showPull(pull);
+        const w = this.shotRecord(pull.rays[0]!);
+        if (w.id === pull.weapon) this.afterShots.shot(id, w);   // no stand-in's: an item the page has no record of has none
+      }
       if (waiting.length === 0) this.remoteShots.delete(id);
+    }
+    // After the shots: a copy fires in its controller's PreTick and its kit's frame comes later in the same actor update
+    // (`FUN_005c7ce0`, D4:L456596-456598), so an 870's 0.01 s ends on the shot's own frame.
+    this.remoteAfterShots();
+  }
+
+  /**
+   * LATER 810 (`./remoteAfterShot` REMOTE_AFTER_SHOT_READING): each copy whose bolt or pump timer ran out plays the clip and
+   * the sound, at the body as drawn. A body dead or not drawn does neither.
+   */
+  private remoteAfterShots(): void {
+    for (const e of this.afterShots.frame()) {
+      if (this.deps.remote.afterShot?.(e.id, e.family, e.weapon.reloadTime ?? 0, e.since) !== true) continue;
+      const at = this.deps.remote.feet(e.id);
+      if (at) this.deps.afterShotSound?.(e.weapon, at);
     }
   }
 
@@ -2804,6 +3131,7 @@ export class NetPage {
   private flushShots(): void {
     for (const waiting of this.remoteShots.values()) for (const pull of waiting) this.showPull(pull);
     this.remoteShots.clear();
+    this.afterShots.clear();                                   // nothing is drawn: a timer left standing would end late
   }
 
   /**
@@ -2890,10 +3218,18 @@ export class NetPage {
 
   private event(ev: ServerEvent): void {
     const { remote, hud } = this.deps;
+    if (this.adoptKept && !this.adopting) this.replayKept();                  // C85b (ii): never half-adopted -- the kept events first
+    // JOINER_KEPT_PRESENTATION_READING: a kept event whose handling is a presentation alone holds no state to fold: not taken.
+    if (replayingKept() && KEPT_PRESENTATION_EVENTS.has(ev.type)) return;
+    this.perimeter.heard();                                                   // Codex C85b: a live event ends the adoption's replay; (5) the bind
     switch (ev.type) {
-      case 'gameLobby': this.deps.equipmentLimit?.(this.client.eqLimit); break;
+      case 'gameLobby': this.deps.equipmentLimit?.(this.client.eqLimit); this.deps.roomBans?.(this.client.bans); break;
       case 'welcome':
+        // Protocol 24: a strike owed to a map still loading is its round's; a welcome of another round drops it.
+        if (this.scenePresentationOwed && this.scenePresentationOwed.epoch !== (ev.epoch ?? null)) this.scenePresentationOwed = null;
+        this.perimeter.welcome(ev);                             // LATER 2303: the welcome's world the baseline, the watchers open (C85b (6), F1)
         this.welcomeHeard = this.client.heardTick?.() ?? null;   // ROUND-CLOCK-TICK (F2): older snapshots anchor no clock
+        this.leftDrawn.clear();                                // LEAVER-FREECAM: the welcome's roster is the room's own
         this.roomRepass = false; this.roomRepassed = false;   // SA-7h S5: a seat held, the re-pass may answer a later refusal again
         this.gameRetoken = false; this.gameRetokened = false; // SA-41: and the re-token a later held hello's refusal
         // A new seat has no standing votes; a resumed one keeps only still-present teammates' flags.
@@ -2925,6 +3261,7 @@ export class NetPage {
         this.hold(true);                                 // HARD-SEAT: the accepted hello holds the session
         this.server = ev.server ?? null;
         this.deps.equipmentLimit?.(this.client.eqLimit);
+        this.deps.roomBans?.(this.client.bans);          // ROOM-BANS: before the seat's resend, as the limit
         this.reconnect.attempts = 0;
         this.reached = true;                             // SA-57: at a welcome only
         this.droppedAt = null;                           // NET-RES-2d: back
@@ -2943,15 +3280,20 @@ export class NetPage {
         if (ev.team) this.teams.set(ev.id, ev.team);
         if (ev.role === 'player' && ev.team) this.deps.teamChanged?.(ev.team);
         this.rules = ev.rules ?? this.rules;
+        this.roomVariant = ev.variant;
         remote.setRules?.(this.rules);                  // NU-4: the corpse rule's (research 317 s5 B1; test stand-ins carry none)
         this.tellRefill();                              // NET-REFILL: the room's rules to the page's `Fire`
         this.rounds = ev.rounds ?? MAX_ROUNDS;
+        // HUD-ROUND-SCORE: a replay's welcome says `MAX_ROUNDS` until a recorded `roundStart` names the count; its
+        // `startTick` is there only once one has (`./replay/fold` `foldedJoin`).
+        this.roundsTold = !this.replayClock() || ev.startTick !== undefined;
+        this.tellRoundScore();
         // AD-9's reset is the level's init (FUN_001ec480 D:L50946) and the turnover's; a replay seek's welcome is the
         // fold's carrier (W37.R4), no entry: the watcher's camera is kept (as RE-3 keeps the countdown, PAR-94d the banner).
         if (!this.replayClock()) this.unbench();
         // R4P-253: the port's own lifecycle, not read from the original (whether the copy's count `+0x224` survives a
         // round, a respawn or a rejoin is unread): a join's or a replay seek's state shows no shot sent before it.
-        this.remoteShots.clear(); this.openPulls.clear();
+        this.remoteShots.clear(); this.openPulls.clear(); this.afterShots.clear();
         this.povLead.reset();                           // LATER 1709 (R190): nor any round's lead -- the live client's (a replay reads `povLeadAt`, no welcome moves it)
         this.dead = null;
         this.ghostSince = null;
@@ -2990,10 +3332,16 @@ export class NetPage {
         // round's start holds no stale screens (`screenUp`, which silences the walk). A replay's seek keeps its own.
         if (!this.replayClock()) this.screens = null;
         this.damageAtWin = false;                       // WM-DATA-WIN: a (re)join's window is its own (`damageWindow`)
-        if (ev.join) applyJoinState(ev.join, this.now(), ev.tick, this.joinSinks(ev.id), this.rules);
+        // F3 (a) (the review of 150cf52954): a KEPT welcome (one the lobby's connection heard before the adoption) is laid at
+        // the adoption's ages, not at its own -- its result clock, each corpse and dead hostage `since` ticks older, and each
+        // projectile a kept throw from its phase there (the core steps it on silently: a smoke past its removal gone, a frag
+        // past its fuse burst unseen); a direct welcome's `since` is 0.
+        const since = replayingKept() && this.keptAt !== null ? Math.max(0, this.keptAt - ev.tick) : 0;
+        if (ev.join) applyJoinState(since > 0 ? agedJoin(ev.join, since) : ev.join, this.now(), ev.tick + since, this.joinSinks(ev.id, since), this.rules);
         // LATER 155: a welcome into a decided hold names what decided it -- the round's audio marked decided by it, silently
         // (`RoundAudio.markDecided`), so a plant or a defuse in the hold takes the hold's own rule. An older room's: unmarked.
         if (ev.phase === 'decided' && ev.decided) this.deps.roundAudio?.markDecided?.(ev.decided, this.localTeam());
+        if (ev.phase === 'decided' && ev.decided?.reason === 'bomb') this.perimeter.hold(ev);   // LATER 2303 (C85 (4))
         // HX-1: EXTRACTION's hostages for the joiner -- each body drawn as its escortee (HX-2's `setEscortee`, which also
         // keeps it out of the footfall cap), at its opacity (fading when rescued, 0x11), and a dead one laid as the join
         // envelope lays a corpse (`hydrateCorpse`, CORPSE_HYDRATE_READING: its clip at its age). NU-4 B4 (research 317
@@ -3016,22 +3364,28 @@ export class NetPage {
           remote.setEscortee(h.id, h.character);
           remote.setOpacity(h.id, h.opacity, h.ai === 0x11);
           if (!h.alive && typeof h.age === 'number') {
-            const ageS = h.age / TICK_HZ;
+            const ageS = (h.age + since) / TICK_HZ;            // F3 (a): a kept welcome's, at the adoption
             remote.hydrateCorpse(h.id, h.deathClip ?? null, ageS);
           }
         }
         this.retellHand();                              // ROOM-HAND (the review's F1): a new seat's hand starts at null
         break;
       case 'joined':
-        // JOIN-LEAVE-LINE: before the maps below take the seat -- `seated` is what the page held until now.
-        this.joinLeave.joined({ id: ev.id, name: ev.name, bot: ev.bot === true, self: ev.id === this.client.id, seated: this.teams.has(ev.id) && this.names.get(ev.id) === ev.name, ...(typeof ev.from === 'number' ? { from: ev.from } : {}) }, this.matchOn);
+        // JOIN-LEAVE-LINE: before the maps below take the seat -- `seated` is what the page held until now. L1 (R2749): a join
+        // kept from the load owes no line, now or at the seat's later load -- the welcome lists the seat and owes none.
+        this.joinLeave.joined({ id: ev.id, name: ev.name, bot: ev.bot === true, self: ev.id === this.client.id, seated: this.teams.has(ev.id) && this.names.get(ev.id) === ev.name, ...(typeof ev.from === 'number' ? { from: ev.from } : {}), ...(ev.awaitingLoad === true ? { awaitingLoad: true } : {}) }, this.matchOn && !replayingKept());
+        this.leftDrawn.delete(ev.id);                                // LEAVER-FREECAM: seated again (a team switch's `left` then `joined`), drawn
         this.seatBot(ev.id, ev.bot); this.names.set(ev.id, ev.name); this.teams.set(ev.id, ev.team); remote.setTeam(ev.id, ev.team); remote.setCharacter?.(ev.id, ev.character ?? null); break;
       case 'botCharacter': remote.setCharacter?.(ev.id, ev.character); break;
-      case 'renamed': this.names.set(ev.id, ev.name); if (ev.id === this.client.id) this.name = ev.name; break;
+      case 'renamed': this.joinLeave.renamed(ev.id, ev.name); this.names.set(ev.id, ev.name); if (ev.id === this.client.id) this.name = ev.name; break;   // JOIN-LINE-IN-GAME: a seat waiting for its load, its line's name
       case 'left':
         // JOIN-LEAVE-LINE: before the maps below let the seat go -- the name is kept (a departed thrower's kill line reads it).
-        this.joinLeave.left({ id: ev.id, name: this.names.get(ev.id) ?? '', bot: this.bots.has(ev.id), self: ev.id === this.client.id, seated: this.teams.has(ev.id) });
-        this.remoteShots.delete(ev.id); this.openPulls.delete(ev.id); remote.forget(ev.id); this.teams.delete(ev.id); this.bots.delete(ev.id); this.myVotes.delete(ev.id); break;
+        // L1 (R2749): a leave kept from the load holds no line to post after the adoption (`seated` false: none held).
+        this.joinLeave.left({ id: ev.id, name: this.names.get(ev.id) ?? '', bot: this.bots.has(ev.id), self: ev.id === this.client.id, seated: this.teams.has(ev.id) && !replayingKept() });
+        if (!this.replayClock()) this.spectator.left(ev.id, this.sideOf(ev.id));   // LEAVER_TO_TEAMMATE_OWNER: live only, before his side goes
+        this.remoteShots.delete(ev.id); this.openPulls.delete(ev.id); this.afterShots.drop(ev.id); remote.forget(ev.id); this.teams.delete(ev.id); this.bots.delete(ev.id); this.myVotes.delete(ev.id);
+        this.leftDrawn.add(ev.id);                                   // LEAVER-FREECAM: its body in the snapshots still drawn is drawn no more
+        break;
       case 'deadAtLoad':
         if (ev.id === this.client.id && this.client.role === 'player' && this.rules === 'respawn') {
           // The load publishes a dead actor with alpha zero, not an ordinary visible death (research 322 §5.3).
@@ -3057,7 +3411,7 @@ export class NetPage {
           // plays its clip. The escortee's death voice (`.FEMALE_DEATH`) is HX-2's; the script's two lines HX-5's.
           const h = this.hostageMap.get(ev.victim);
           this.hostageMap.set(ev.victim, { ...(h ?? { id: ev.victim, ai: 0, leader: null, rescuer: null, opacity: 1, unit: 17 }), alive: false });
-          remote.died(ev.victim, ev.clip, ...this.heardMark(ev.victim));   // RELOAD-HITPOSE F1: its reload stop on the drawn clock
+          this.bodyDied(ev, ev.victim, ev.clip);   // RELOAD-HITPOSE F1: its reload stop on the drawn clock
           // HX-5 (research 239 s6): the script's SealKillN / HostKillN by the killer's side -- the stream, the line, WAIT 2,
           // the second line (`HOSTAGE_CUES_READING`, `PENALTY_LINE_READING`); none for a world kill (no valve moves).
           const side = ev.killer === null ? undefined : ev.killer === this.client.id ? this.localTeam() : this.sideOf(ev.killer);
@@ -3104,13 +3458,19 @@ export class NetPage {
           }
         }
         if (ev.victim === this.client.id) {
-          const at = performance.now(), clip = ev.clip;
+          // L3 (R2749; the review of 150cf52954): a kept death of the page's own seat (a resumed seat's, during the load) is
+          // dated at its age by its receipt stamp -- its pose, the death camera's follow and the dues below from its moment.
+          const ageMs = replayingKept() ? ((this.keptAged(ev, 0) ?? 0) / TICK_HZ) * 1000 : 0;
+          const at = performance.now() - ageMs, clip = ev.clip;
           this.dead = { at, help: true };
           // Classic: benched; the dead's lines are WEAPON EXCHANGE's prompt (S1, `promptLines`), drawn by the overlay.
           if (this.rules === 'classic') this.spectator.bench();
           hud.setHealth(0);
           this.deps.died?.();                                       // FUN_00547af0: the zoom to 0, the camera at 1.0
-          this.deps.walk.setDeathPose(clip ? () => deathPose(clip, (performance.now() - at) / 1000, this.deps.clips()) : null);
+          // Research 91 s23.2 (C93; the delta review of fe2b66d431): this death seen begun -- its first step crosses from
+          // phase 0, once (its token) -- unless the page draws nothing before that step (OWN_DEATH_HIDDEN_ADAPTATION).
+          const death = this.ownDeath = { start: {}, hidden: this.displayIdle() };
+          this.deps.walk.setDeathPose(clip ? () => deathPose(clip, (performance.now() - at) / 1000, this.deps.clips(), death.hidden ? false : death.start) : null);
           // The death camera (`./deathCamera`): toward the killer (mode 3) for DEATH_KILLER_FOLLOW_S_ADAPTATION (0 by
           // DEATH-TO-TEAMMATE, RULED: OT.R183: never), else mode 6 about the body, as for a death by no other hand -- a
           // suicide, a fall (`FUN_002980d0` 141361-141375). The single-player match too (`deps.solo`):
@@ -3119,7 +3479,7 @@ export class NetPage {
           this.deps.walk.setDeathKiller(killer !== null && killer !== this.client.id ? () => {
             const b = this.client.bodies().find((x) => x.id === killer);
             return b ? [b.feet[0], b.feet[1], b.feet[2]] : null;
-          } : null, this.deps.deathFollowS ?? DEATH_KILLER_FOLLOW_S_ADAPTATION);
+          } : null, Math.max(0, (this.deps.deathFollowS ?? DEATH_KILLER_FOLLOW_S_ADAPTATION) - ageMs / 1000));   // L3: what is left of it
           // DEATH_TO_TEAMMATE_ADAPTATION (`./spectatorView`; RULED: OT.R183): to a living teammate, as one Right press
           // would, once the death clip has played out (R316), at most the longest death clip + 0.5 s (R317) -- made in
           // `frame` on the first update at or after the end, never before it (`dueDeathTeammate`); classic only (benched
@@ -3130,7 +3490,7 @@ export class NetPage {
           const lookDown = this.rules === 'classic' && (this.deps.deathLookDown ?? DEATH_LOOK_DOWN_ADAPTATION);
           if (lookDown) this.deps.walk.lockDeathCamera?.();   // after `setDeathKiller`'s new camera
           this.deathDown = lookDown ? { at, clip } : null;
-        } else remote.died(ev.victim, ev.clip, ...this.heardMark(ev.victim));   // RELOAD-HITPOSE F1: its reload stop on the drawn clock
+        } else this.bodyDied(ev, ev.victim, ev.clip);   // RELOAD-HITPOSE F1: its reload stop on the drawn clock
         break;
       case 'spawn':
         this.seatBot(ev.id, ev.bot);
@@ -3165,6 +3525,7 @@ export class NetPage {
         hud.setHealth(this.ownHealth = overall({ hp: ev.health, armour: ev.armour }));
         this.deps.kitChanged?.(ev.loadout, null, ev.rounds, undefined, {
           pouch: ev.pouch, held: ev.held, weapon: ev.weapon,
+          ...(ev.magazine !== undefined ? { magazine: ev.magazine } : {}),   // HS-205: the magazine in each weapon
           ...(ev.equipmentSlots !== undefined ? { equipmentSlots: ev.equipmentSlots } : {}),
           ...(ev.detonator ? { detonator: true as const } : {}),   // LATER 1129: the room's kept Detonator
         });
@@ -3190,7 +3551,12 @@ export class NetPage {
       // Research 303: another seat's VICTORY DANCE on its body (the room's variant, `elapsed` in for a joiner), or its stop;
       // the page's own is the action part's (`./matchActions`, `./victory` `VictoryPage`).
       case 'victory':
-        if (ev.id !== this.client.id) remote.victory(ev.id, ev.serial, ev.clip, ev.elapsed);
+        if (ev.id !== this.client.id) {
+          // A kept dance aged to the adoption (`keptAged`): one unstamped is dropped, and one over by then is not started --
+          // the room's `hello` tells a joiner only the dances still playing (`victoryPlaying`, by the same one-shot length).
+          const aged = ev.clip ? this.keptAged(ev, ev.elapsed * TICK_HZ) : 0;
+          if (aged !== null && !(ev.clip && replayingKept() && this.danceOver(ev.clip, aged / TICK_HZ))) remote.victory(ev.id, ev.serial, ev.clip, aged / TICK_HZ);
+        }
         break;
       case 'flinch':
         if (ev.id !== this.client.id) remote.flinch(ev.id, ev.clip, ...this.heardMark(ev.id));   // RELOAD-HITPOSE F1, LATER 1883: on the drawn clock, of its life
@@ -3202,8 +3568,15 @@ export class NetPage {
             at: (seconds: number) => { at = performance.now() - seconds * 1000; },
           });
           // PAR-60: the room's window as the page's own stick cut it (the walk's commands already run; `room.ts` `flinchCut`).
-          const cut = this.deps.walk.setFlinchPose(pose, flinchCutWindow(ev, clip, this.deps.clips())) ?? null;
-          if (reloadInFlinch(this.firearmWire.reloadSeq, cut === null ? ev : { from: ev.from, until: cut })) this.deps.undoReload?.();   // PF-18: the room dropped it 'flinch'
+          // C112 fold #1: with its clip, which CanPitch's top reads (`WalkMode.oneShotTopClip`; research 391 s14.9).
+          const cut = this.deps.walk.setFlinchPose(pose, flinchCutWindow(ev, clip, this.deps.clips()),
+            { clip, replayed: (after) => this.client.replayed(after) }) ?? null;   // JUMP-POP: the commands re-run off the popped jump
+          this.deps.walk.cameraFlinchHeard?.(clip);   // CAMERA-ROOT: the camera's root takes it too, from its start as the drawn body
+          const reload = this.firearmWire.reloadSeq;
+          if (reload !== null && reloadInFlinch(reload, cut === null ? ev : { from: ev.from, until: cut })) {   // PF-18: the room dropped it 'flinch'
+            this.deps.undoReload?.();
+            this.deps.walk.reloadRefused?.(reload, (after) => this.client.replayed(after));   // HS-064 part 2: and kept its `Prone cover`
+          }
         }
         break;
       // DOORS (research 92 section 2): a one-shot a map program pushed on a body -- the door's `ai::ANIMATE` `Open door`
@@ -3216,6 +3589,7 @@ export class NetPage {
           const at = performance.now(), clip = ev.clip, cut = flinchCutWindow(ev, clip, this.deps.clips());
           this.deps.walk.setFlinchPose(() => flinchPose(clip, (performance.now() - at) / 1000, this.deps.clips()),
             cut, { reloadGate: false, pushed: true, clip });
+          this.deps.walk.cameraFlinchHeard?.(clip, true);   // CAMERA-ROOT: the door's push on the camera's root too
           // The door-open body hold (research 92 section 2, "The body under the door clip"; PTW.R3 with `room.ts`
           // `watchMoves`): the room's mover held the body from the window's start, a round trip ago -- the commands
           // this page ran since run again under it (`WalkMode.pushHeard`), their predictions the run's (`replayed`).
@@ -3225,9 +3599,8 @@ export class NetPage {
       case 'blast':
         if (ev.ring) this.deps.ring?.(ev.ring.seconds, ev.ring.volume);   // the knock: `NetClient`
         if (ev.flash) this.deps.whiteOut?.(ev.flash);                      // P2: the room's level (FLASH_FRIENDLY_FIRE_READING)
-        // PF-19 (research 218 §3): the room laid `Prone cover` after command `after` and drops a reload named past it
-        // 'proneCover'; the page's, sent before this event arrived, is undone as a flinch's is (PF-18).
-        if (ev.knock?.fall === 'proneCover' && this.firearmWire.reloadSeq !== null && this.firearmWire.reloadSeq > ev.after) this.deps.undoReload?.();
+        // HS-064 part 2: a reload of the page's named past `after` stands -- the room takes it inside `Prone cover` too
+        // (KNOCK_COVER_RELOAD_READING). Was: undone here, as a flinch's is (PF-19).
         break;
       // LOW-2 (research 223 s6): the room refused the page's own reload, round or throw stale. The last reload, named, is
       // put back as the room has it (`staleReload`, however long ago it ended); a round back to its weapon and a throw's
@@ -3235,6 +3608,7 @@ export class NetPage {
       case 'stale': {
         if (ev.request === 'throw') { this.throwWire.stale(ev.seq); break; }
         this.firearmWire.stale(ev.request, ev.seq);
+        if (ev.request === 'reload') this.deps.walk.reloadRefused?.(ev.seq, (after) => this.client.replayed(after));   // HS-064 part 2
         break;
       }
       // LATER 876 (the owner's B2/S6, 2026-11-22; an adaptation): the room refused the page's own round for another reason
@@ -3280,7 +3654,13 @@ export class NetPage {
       case 'grenade': {
         // LATER 643 (research 85 §6.1): the room's age for the throw, ticks from its release as the room flew it -- the
         // copy starts there (`GrenadeThrower.launchRemote`); a malformed one is none, and none keeps the call as before.
-        const age = typeof ev.age === 'number' && Number.isFinite(ev.age) && ev.age > 0 ? ev.age : undefined;
+        const own = typeof ev.age === 'number' && Number.isFinite(ev.age) && ev.age > 0 ? ev.age : undefined;
+        // Codex C85b (c): a kept throw aged to the adoption and stepped there silently (`GrenadeCore.startAged`), dropped
+        // unstamped; a kept Detonator's fire triggers nothing (its charges' own kept `detonate` events remove them).
+        if (replayingKept() && ev.kind === 'Detonator') break;
+        const kept = replayingKept() ? this.keptAged(ev, own ?? 0) : own ?? null;
+        if (replayingKept() && kept === null) break;
+        const age = kept !== null && kept > 0 ? kept : undefined;
         if (age !== undefined) this.deps.remoteGrenade(ev.kind, ev.from, ev.velocity, ev.id, ev.pid, undefined, age);
         else this.deps.remoteGrenade(ev.kind, ev.from, ev.velocity, ev.id, ev.pid);
         break;
@@ -3299,16 +3679,28 @@ export class NetPage {
       }
         break;
       case 'placed': this.deps.tagOwnProjectile?.(ev.kind, ev.from, ev.pid); break;
-      case 'detonate': this.deps.detonateProjectile?.(ev.pid); break;
+      case 'detonate':   // JOINER_KEPT_PRESENTATION_READING: a charge that went off before the join is gone, no blast
+        if (replayingKept()) this.deps.removeProjectile?.(ev.pid); else this.deps.detonateProjectile?.(ev.pid);
+        break;
       case 'chargeGone': this.deps.removeProjectile?.(ev.pid); break;            // R4P-224: removed, no blast
       case 'projectile': this.deps.correctProjectile?.(ev); break;            // LATER 1965: the copy follows the room's owner update
       case 'sceneRound': this.deps.sceneRound?.(ev.kind, ev.at); break;          // research 386 §3.2: an outhouse's C4
+      case 'sceneProjectile': this.deps.sceneProjectile?.(ev.projectile); break; // protocol 24: a flying scene round's phase
+      case 'action':
+        // Protocol 24: `ActionPage` lays a live aircraft action; one that arrives before the page has a world is owed.
+        // A kept one (the lobby's, before this page joined) is the welcome's: a joiner is laid none (JOIN_SILENT_READING), as
+        // `ActionPage` reads it.
+        if (ev.presentation && !replayingKept() && !this.deps.world?.()) {
+          this.scenePresentationOwed = { state: ev.presentation, tick: this.toldTick(), elapsed: 0, epoch: this.client.roundEpoch?.() ?? null };
+        }
+        break;
       case 'timeExpired':
         hud.postMessage('TIME EXPIRED', 0.9); this.endsAt = this.now();
         this.deps.roundAudio?.timeExpired();           // `mission_timer2`'s cue: the SEALs' win music, no line (research 124 §5)
         break;
       case 'countdown': this.matchOn = false; this.countdown(ev.seconds); break;   // the owner's launch countdown (2026-10-01)
       case 'roundStart':
+        this.scenePresentationOwed = null;                    // protocol 24: the journal is the round's
         this.chopperOwed = null; this.chopperFlown = null;   // item 4: a call is the round's
         this.timerBar = null;                                 // ESCORT-TIMER-BAR: the bar is the round's (`Hud.startRound` hides it)
         this.chopperRound = ev.round;                         // R77 F1: the round the chopper's run is handed
@@ -3317,6 +3709,7 @@ export class NetPage {
         // as the room's `startRound` does) -- in `NetClient.newEpoch`, the one place, which does nothing when a snapshot
         // of this round already crossed the boundary; from now a state of an older round is not applied.
         if (typeof ev.epoch === 'number') this.client.newEpoch(ev.epoch);
+        this.perimeter.roundStart();                   // LATER 2303 (Codex C85): every action valve at 0 again
         this.deps.newRound?.();                         // the last round's decals go (CMPExitState L76084)
         this.roundDamage = null; this.lifeDamage = null;   // WM-DATA: the last round's damage reports go with it
         this.damageAtWin = false;                       // WM-DATA-WIN: and the win's damage window
@@ -3327,6 +3720,7 @@ export class NetPage {
         this.matchOn = true;                            // JOIN-LEAVE-LINE: a round has started
         this.endsAt = this.now() + ev.seconds * 1000; this.screens = null;
         this.rounds = ev.rounds ?? this.rounds;
+        this.roundsTold = true; this.tellRoundScore();  // HUD-ROUND-SCORE
         // LATER 85: a seat the start passed by (its console still loading: no body) stays a ghost of the round; the rest
         // are spawned by it. A room that names none: every seat cleared, as before.
         if (ev.ghosts?.includes(this.client.id)) this.seatGhost();
@@ -3338,7 +3732,8 @@ export class NetPage {
         this.roundBanner(ev.round);
         // INT.R7: the team intro, `start`'s (`start2`'s in a respawn room) WAIT then the local side's cue; a spectator's
         // is `player_team` 16's (research 124 §5).
-        this.deps.roundAudio?.roundStart(this.localTeam(), this.rules === 'respawn');
+        // ROUND1-INTRO: a launch's own start, kept, with its age, so its cue is heard at the round's own moment.
+        this.deps.roundAudio?.roundStart(this.localTeam(), this.rules === 'respawn', this.roomVariant, this.keptStart === null ? null : this.keptStart / TICK_HZ);
         this.hostageSaid.lead.clear(); this.hostageSaid.rescued.clear();   // HX-5: the one-shots are armed again
         break;
       case 'roundTime':
@@ -3409,6 +3804,7 @@ export class NetPage {
       // DisconnectFromGameServer, POPUP 528, ReturnToWorldOfSOCOM; FUN_002bc530 D:L161109-161146) through the lobby's
       // return; on /testroom UIMnLOC 528's text (ABANDON_LINE_READING). No "ABANDONED" line, in neither.
       case 'abandoned':
+        this.scenePresentationOwed = null;
         if (this.deps.abandoned) this.deps.abandoned(); else this.deps.newRound?.();
         this.deps.roundAudio?.reset(true);              // the level is left: nothing pending, the slot stopped (R645: the held slots go)
         this.endsAt = null; this.screens = null; this.launchAt = null; this.roomWaits = true;
@@ -3424,7 +3820,10 @@ export class NetPage {
         this.deps.roundAudio?.roundOver();              // closes the round; `abort` and `success2` play nothing
         this.endsAt = null;
         if (ev.matchOver) this.matchOn = false;         // JOIN-LEAVE-LINE: the match's last round has ended
-        this.screens = { start: this.now(), list: ev.screens, winner: ev.winner, wins: ev.wins, stats: ev.stats };
+        // L1 (R2749): a round over kept from the load opens its screens as a welcome's standing result does -- dated by the
+        // room's clock (its receipt stamp), at the page's own start at the earliest (`joinSinks` `screens`, LATER 74).
+        if (replayingKept()) this.joinSinks(this.client.id).screens(this.now() - ((this.keptAged(ev, 0) ?? 0) / TICK_HZ) * 1000, ev.screens, ev.winner, ev.wins, ev.stats);
+        else this.screens = { start: this.now(), list: ev.screens, winner: ev.winner, wins: ev.wins, stats: ev.stats };
         break;
       // WM-DATA (`DAMAGE_REPORT_ADAPTATION`): kept for the panel; `life` is read optionally (the respawn room's report at
       // the player's death, from agent/wm-data-life -- this base's protocol may not carry the field yet).
@@ -3437,7 +3836,9 @@ export class NetPage {
         break;
       }
       case 'score':
+        this.perimeter.score(ev);                                                 // Codex C85b (6): a defuse hold's tick
         for (const row of ev.rows) this.seatBot(row.id, row.bot);
+        this.joinLeave.score(ev.rows, this.matchOn);               // JOIN-LINE-IN-GAME: a late seat's join line at its load
         this.rows = ev.rows;
         hud.setScoreRows(ev.rows.map((r) => ({ ...r, self: r.id === this.client.id })), ev.spectators, ev.wins);
         // LATER 152 (`DEFUSE_CLOCK_HELD_READING`): a held clock stops at its figure (a defuse); else it counts from `timeLeft`.
@@ -3504,8 +3905,8 @@ export class NetPage {
         }
         break;
       // NET-DRAIN: 'server closing' is a retry-later (the line shown, the backoff kept); any other refusal is final.
-      // Past SERVER_CLOSING_RETRY_MS from the first it is final too: a game's seat ends on the net error's dialog (365 ->
-      // dlgNetError).
+      // Past SERVER_CLOSING_RETRY_MS from the first it is final too. HS-143: a final one ends a game's seat, once -- on the
+      // net error's dialog (365 -> dlgNetError), as the lobby's refused seat; `no such game` on #528, as the re-token's -977.
       case 'refused': {
         const at = performance.now();
         if (ev.reason === SERVER_CLOSING_REFUSAL.reason) this.closingSince ??= at;
@@ -3517,7 +3918,8 @@ export class NetPage {
         if (this.deps.game?.reseat && GAME_RETOKEN_REASONS.has(ev.reason) && !this.gameRetokened) { this.gameRetokened = true; this.gameRetoken = true; break; }
         if (!this.closing) {
           this.reconnect.stopped = true;
-          if (this.deps.game && ev.reason === SERVER_CLOSING_REFUSAL.reason) this.endGame(GAME_SOCKET_CLOSED_DIALOG_READING, 'disconnected', 'server-update');
+          const gone = ev.reason === 'no such game';
+          if (this.deps.game) this.endGame(gone ? GAME_ENDED_DIALOG_READING : GAME_SOCKET_CLOSED_DIALOG_READING, gone ? 'game ended' : 'disconnected', netEndingOf(null, ev.reason));
         }
         break;
       }
@@ -3542,6 +3944,7 @@ export class NetPage {
         if (this.deps.game) this.endGame(ev.reason === 'vote' ? GAME_KICKED_DIALOG_READING : GAME_SOCKET_CLOSED_DIALOG_READING, ev.reason === 'vote' ? 'kicked by a vote' : 'kicked for inactivity', ev.reason === 'vote' ? null : 'idle');
         this.reconnect.stopped = true; this.refusal = ev.reason === 'vote' ? 'kicked by a vote' : 'kicked for inactivity';
         hud.postMessage(ev.reason === 'vote' ? 'YOU HAVE BEEN KICKED FROM THIS GAME' : 'Kicked for inactivity.'); break;
+      case 'bomb': this.perimeter.adoptBomb(ev); break;                         // Codex C85b: a kept bomb result's own tick
       default: break;
     }
   }

@@ -31,7 +31,7 @@
  * MP2 gives the same, its model matrix the identity; `test/footPlantDisc.test.ts`). The phase is the walker's own
  * clock of the play (`FootPlant`), run as `../animator` runs it.
  */
-import { sampleClipInto, SEAL_TUNING, type MotionClip, type PartPose } from '@s2u/scene';
+import { GAME_FRAME_DT, sampleClipInto, SEAL_TUNING, type MotionClip, type PartPose } from '@s2u/scene';
 import { blendWeight } from './locomotion';
 import { RaiseFeed, WeaponRaise } from './weaponRaise';
 
@@ -113,7 +113,9 @@ export const FOOT_PLANT_LATCH_FRAME_READING = 'previous-facing' as const;
  * at 0 (PushBlend with no current top, D4:L142903-142907; `FUN_0028dfa0` D4:L142265-142275), so a placing restarts it;
  * whether a respawn empties the original's stack first is open -- at `seal_stand`'s rate whether raised or lowered
  * (`TURN_STEP_CLIPS_READING`). The phase a walk or run carries into the idle is not tracked (a turn begun within one
- * idle cycle of stopping may start from another phase).
+ * idle cycle of stopping may start from another phase). Not modelled either: a play a non-looping pop uncovers takes
+ * flag bit 3 (D4:L142876-142877) and skips its next advance once (`FUN_0028d880`, D4:L142008, D4:L142024) -- the base
+ * uncovered by a landing's unlooped Jump land would hold one advance when the turn ends (research 391 s16.11).
  */
 export const STEP_START_PHASE_READING = 'idle-clock' as const;
 
@@ -142,6 +144,21 @@ export function stepSpeedStanding(turn: number): number {
  * the same on the page's walker and the room's, and kept on the walker across the page's replays. Its RETURNED weight
  * (`Envelope.linear`, `FUN_00288020` r0004) exactly 0 passes. The slot's own times are not fed: the rifle's
  * (`RAISE_TIMES`) for every hand, a named simplification for the pistol's.
+ *
+ * ITS FRAME (LATER 1578, research 391 section 11.13; a declared deviation of the 60 Hz tick, MISSION R8): the original
+ * runs the raise once a game frame, in the body's own frame function (`FUN_00551ec0`: `FUN_005dfc80` at D:L418611,
+ * under the bit the controller's tick answered, D:L418526-418531, skipped while the top's word is 8, D:L418606-418608,
+ * and BEFORE the stick is copied for the driver, D:L418613-418615) -- one clock for the raise, the move and the cached
+ * weapon points, the weight stepped before the frame's move. "Once a game frame" is the source's; the TICK is the
+ * port's choice: the envelope steps on the tick that ENDS the frame, so a frame's first tick reads the weight from
+ * before that frame's step, and a press's frame moves one 60 Hz tick later under its raise than the original's (the
+ * same on the page and in the room; stepping on the frame's first tick instead would move every mover, not made
+ * here). WHICH tick ends that frame is the walker's to say
+ * (`FootPlantTick.frames`: `./mover` `throttleFrameEnds` of the tick's number, the frame the cache is taken on), not a
+ * count of the plant's own from its reset: two movers that number a command alike step it on the same command,
+ * whatever ticks each ran before. (Was: its own count from the placing -- a page that adopted the room's body, or any
+ * command one side ran and the other did not, left the page's and the room's weights a tick apart, and the crouch
+ * gate's cached reach with them.)
  */
 export const TURN_SLIDE_RIFLE_UP_READING = 'the returned raise weight 0, fed by the command raise state' as const;
 
@@ -158,9 +175,62 @@ export const TURN_SLIDE_BODIES_READING = "a player's own walker; no bot, no remo
  * steep slide (`../steepSlide`, which replaces the move on its ticks), a wall's response -- so a turning body on a slope's
  * face is drawn back toward the anchor when the slide lets go. The original's interplay of its slope slide `FUN_0054edf0`
  * (run after the plant) with the latches is not read; the atlas read covers open flat ground. Settles it: a capture of a
- * rifle-down turn at a slope's foot (`+0xf8c`/`+0xf9c` and `+0xf44` per frame).
+ * rifle-down turn at a slope's foot (`+0xf8c`/`+0xf9c` and `+0xf44` per frame). SLIDE3-PC1 (2026-12-16) is one, below g/4:
+ * r0004's plant latches through the slide per swap (t2's right foot at f19, mid-slide), as the port's (LATER 2725;
+ * research 391 s16.11). Over g/4 `Slide` is on top and the plant does not run (D4:L455524-455531): which anchor it plants
+ * after the pop is unread, so the port's anchors latched or kept under `Slide` carry no height (`FOOT_PLANT_HEIGHT_READING`).
  */
 export const FOOT_PLANT_SLIDE_READING = 'the anchor kept through a slide' as const;
+
+/**
+ * The anchor's HEIGHT (LATER 2725, SLIDE-TURN-PLANT; research 391 s16.10; reading, pending review): r0004's plant writes
+ * the WHOLE vector, its y with x and z -- the anchor less the turned foot point less the feet (D4:L455545-455547,
+ * D4:L455556-455558) -- and the anchor is the foot point's world position at the latch (D4:L455542-455554). The port keeps
+ * the anchor's height as the feet's at the latch, so the vector's y (`FootPlant.rise`) is the feet's drop since then: the
+ * foot point's own height cancels while it is the same at the latch and at the write, as SLIDE3-PC1 shows (t2: the foot
+ * point 0.15 under the feet at the f19 latch -- the anchor 33.66, the feet latched from 33.81 -- and 0.16 under at the
+ * f28 write -- the vector +7.72, the anchor less the feet +7.56; a capture of the original, one machine, unscored). The
+ * posed sole's live height is not read. Its readers: the slide's floor search (`Walker.slideOrMove`,
+ * `SLIDE_SEARCH_READING.rise`) and, on a slide's exit tick only, the walk's ground move on the plant's step (`Walker.move`'s
+ * `lift`: the walls and the floor's pick from the lifted feet). An anchor latched or kept while `Slide` is on top has
+ * none (`FootPlantTick.slide`).
+ */
+export const FOOT_PLANT_HEIGHT_READING = 'the feet at the latch' as const;
+
+/**
+ * The Step after a slide exit's landing (LATER 2725; research 391 s16.11). A READING, read at the source and supported by
+ * captures of the original (SLIDE4-PC1, which logs every stack play's `+0x1c`, and SLIDE3-PC1; one machine, unscored),
+ * WITH TWO UNMODELLED BRANCHES NAMED (below):
+ * - the landing's push pops the Step to the base, and the play list's pop (`FUN_0028ed90`, D4:L142793-142886) hands the
+ *   popped play's phase to the new top when both carry the loop flag 0x40 (D4:L142875, D4:L142880): the base takes the
+ *   Step's phase;
+ * - the base, covered by Jump land, does not advance -- this RESTS ON THE RECORD, which shows it in t3 (0.8605 from the
+ *   write to the first landing, 0.6975 and 0.8080 held after each). The source fits it without settling it: the body's
+ *   per-frame step reads the next phase of the one play `FUN_0058c710` resolves from the top action (D4:L456986-456997,
+ *   D4:L485771), through `FUN_0028d880` with its store flag clear; the stores are `FUN_0057f580`'s (D4:L479406-479436),
+ *   on a play that function resolves earlier and which is NOT read to its end;
+ * - the turn's StandTurning (`0x0058b680`, D4:L485313-485365), finding no Step, takes the count of the top at entry --
+ *   the base (the record's inference: the count 41 is the base's 0.6975, Jump land's own 0.0502 would count 3) --
+ *   trunc(its phase x 60) (`FUN_0028d5b0`, D4:L141903-141912), pops to the base and pushes a NEW 0x10; PushBlend starts
+ *   it at the old top's (the base's) phase when both loop (D4:L142905-142910, D4:L142975-142978); 0.5 when the count
+ *   lies in 17..47 (D4:L485347-485353; `+0x14cc` 0x20, else 2); TurnSetup clears both latch bits (D4:L512893-512902).
+ * SLIDE4 t3: land 1 the base 0.6975 (41: the new Step 0.5308 on its first frame), land 2 0.8080 (48: 0.8388, the copy);
+ * SLIDE3's six re-pushes the same (the first in each trial snapped, the later copied; the swaps after them at the
+ * record's frames, within 1.5 frames). The port: the phase held while the landing covers the Step (`landed`, `covered`),
+ * then the push branch's snap or the held phase.
+ * NOT MODELLED: (a) StandTurning RETURNS right after the push when `+0x105d` bit 2 is clear (D4:L485344-485346),
+ * skipping the snap, TurnSetup and its `+0x105e` bit 4 set; both records show bit 2 set on every frame and the port
+ * ASSUMES it (settles it: a record with bit 2 clear); (b) the pop's NON-LOOP branch sets the new top's flag bit 3
+ * (D4:L142876-142877), which makes that play skip its next advance once (`FUN_0028d880`, D4:L142008, D4:L142024): under
+ * cover in the cycle it changes no push; it would hold the base's first advance after the turn ends
+ * (`STEP_START_PHASE_READING`; settles it: a record of the base's first advance after the turn).
+ * ON AN EDGE (named, as the slide's marginal arrivals are): the port's second landing holds 0.8077, count 48 -- 0.0077
+ * over the snap window's edge (count 47 ends at 0.8000), inside half of one 60 Hz tick's advance (0.0154): the port's
+ * tick timing could flip that copy into a snap where the original's per-frame step does not.
+ * *Was* a named placeholder (the popped Step's phase carried on under the landing: retired by SLIDE4-PC1), and before
+ * it a reading with no new push (removed).
+ */
+export const STEP_PUSH_AFTER_LANDING_READING = 'the base holds the popped Step\'s phase; the push snaps or copies it' as const;
 
 /**
  * The cross-fade into the Step (the main controller's ruling 2026-11-24 after IQ-178 (B); atlas-waves' non-author second
@@ -276,7 +346,24 @@ export interface FootPlantTick {
   prevYaw: number;
   x: number;
   z: number;
+  /** The feet's height this tick, before the move (`FOOT_PLANT_HEIGHT_READING`); 0 when not given (a plant fed by hand). */
+  y?: number;
+  /**
+   * `Slide` on top (`Walker.slidePushed_`): r0004's plant does not run under it (D4:L455524-455531), so an anchor latched
+   * or kept while it is on top has no height of the original's (`FOOT_PLANT_HEIGHT_READING`): its rise is none until a
+   * fresh latch (which anchor r0004 plants after the pop is unread: `FOOT_PLANT_SLIDE_READING`).
+   */
+  slide?: boolean;
+  /** An action on top this tick (the walker's tick-end plant tick): a landing covering the Step holds its phase. */
+  covered?: boolean;
   dt: number;
+  /**
+   * The game frames this tick ends as the walker numbers them (`./mover` `Walker.plantTick`: 1 on the tick that ends
+   * its game frame, else 0): the raise envelope runs that many (`TURN_SLIDE_RIFLE_UP_READING`, "its frame"). Absent
+   * -- a caller with no numbering of its own (this module's tests) -- the envelope counts them itself from `dt`, from
+   * its reset.
+   */
+  frames?: number;
 }
 
 /**
@@ -291,14 +378,30 @@ export class FootPlant {
   phase = 0;
   private fade = 0;
   private wasStill = false;
-  private anchors: { left: [number, number] | null; right: [number, number] | null } = { left: null, right: null };
+  /** The latched anchors: world x and z, and the height (`FOOT_PLANT_HEIGHT_READING`). */
+  private anchors: { left: [number, number, number] | null; right: [number, number, number] | null } = { left: null, right: null };
+  /** The y of the vector the last tick wrote (the anchor's height less the feet's), or null when the plant did not write. */
+  rise: number | null = null;
+  /** `STEP_PUSH_AFTER_LANDING_READING`: a slide exit's landing replaced the Step; a new one is pushed after it. */
+  private resume = false;
   private readonly raise = new WeaponRaise();
   private readonly feed = new RaiseFeed();
 
   reset(): void {
     this.stepping = false; this.phase = 0; this.fade = 0; this.wasStill = false;
-    this.anchors = { left: null, right: null };
+    this.anchors = { left: null, right: null }; this.rise = null; this.resume = false;
     this.raise.reset(); this.feed.reset();
+  }
+
+  /**
+   * A slide exit's landing replaced the Step (`STEP_PUSH_AFTER_LANDING_READING`): its phase held (the base's) under the
+   * landing, a NEW Step pushed on the first still tick after (the snap or the copy, the cleared latches: the push branch).
+   * Nothing when no Step is playing.
+   */
+  landed(): void {
+    if (!this.stepping) return;
+    this.resume = true;
+    this.anchors = { left: null, right: null };
   }
 
   /** The raise envelope's returned weight now (`Envelope.linear`). */
@@ -307,7 +410,15 @@ export class FootPlant {
   }
 
   tick(i: FootPlantTick): [number, number] | null {
-    this.raise.frame(i.dt, this.feed.input({ hold: null }, false, { trigger: false, aiming: false, raised: i.raised }, null));
+    this.rise = null;
+    if (i.slide) for (const a of [this.anchors.left, this.anchors.right]) if (a) a[2] = NaN;   // no height under `Slide`
+    // The envelope's clock is fed whole game frames when the walker counts them (`FootPlantTick.frames`): it then runs
+    // exactly that many (`../weaponRaise` `WeaponRaise.frame`, `GameFrameAccumulator`), whatever `dt` summed to before.
+    this.raise.frame(i.frames === undefined ? i.dt : i.frames * GAME_FRAME_DT,
+      this.feed.input({ hold: null }, false, { trigger: false, aiming: false, raised: i.raised }, null), i.dt);
+    if (!i.standingStill && this.resume && i.covered) return null; // the base holds the popped Step's phase, frozen
+    if (this.resume && i.standingStill) { this.stepping = false; this.wasStill = true; }   // StandTurning's NEW push below
+    this.resume = false;
     if (!i.standingStill) { this.stepping = false; this.wasStill = false; this.phase = 0; return null; }
     if (!this.wasStill) { this.wasStill = true; this.phase = 0; }      // STEP_START_PHASE_READING: the idle from 0
     // LATER 1881: the turn word within the 0.025f gate, inclusive, keeps the idle (r0001 `FUN_00586570` D:L444863 ->
@@ -318,12 +429,12 @@ export class FootPlant {
       this.phase = wrap(this.phase + TURN_STEP_CLIPS_READING.standRate * i.dt);   // one play: the Fire idle an overlay
       return null;
     }
-    if (!this.stepping) {                                           // StandTurning's push of a new Step
+    if (!this.stepping) {                                           // StandTurning's push of a new Step (D4:L485327-485345)
       this.stepping = true;
-      const at = Math.trunc(this.phase * 60);
-      if (at >= 17 && at <= 47) this.phase = 0.5;
+      const at = Math.trunc(this.phase * 60);                       // the then-top's count (`FUN_0028d5b0`, D4:L141903-141912)
+      if (at >= 17 && at <= 47) this.phase = 0.5;                    // D4:L485347-485353; else PushBlend's copy (the phase kept)
       this.fade = 0;
-      this.anchors = { left: null, right: null };                   // TurnSetup: both bits cleared
+      this.anchors = { left: null, right: null };                   // TurnSetup: both bits cleared (D4:L512893-512902)
     }
     // The body tick before the mover (D4:L457158-457159): the play advances, then the cross-fade.
     this.phase = wrap(this.phase + stepSpeedStanding(i.turn) * TURN_STEP_CLIPS_READING.stepRate * i.dt);
@@ -333,8 +444,10 @@ export class FootPlant {
     const w = blendWeight(this.fade / TURN_STEP_CLIPS_READING.stepBlend);
     const p = legPoint(foot, this.phase, w);
     if (!p) return null;                                          // no clips: TURN_SLIDE_MECHANISM_READING
-    if (!this.anchors[foot]) { this.anchors[foot] = footToWorld(i.x, i.z, i.prevYaw, p); this.anchors[other] = null; }
+    const y = i.y ?? 0;
+    if (!this.anchors[foot]) { this.anchors[foot] = [...footToWorld(i.x, i.z, i.prevYaw, p), i.slide ? NaN : y]; this.anchors[other] = null; }
     const anchor = this.anchors[foot]!, at = footToWorld(i.x, i.z, i.yaw, p);
+    this.rise = Number.isNaN(anchor[2]) ? null : anchor[2] - y;    // FOOT_PLANT_HEIGHT_READING: the vector's y
     return [anchor[0] - at[0], anchor[1] - at[1]];
   }
 }

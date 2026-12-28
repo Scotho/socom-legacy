@@ -1,9 +1,10 @@
 import { GAME_FRAME_DT, sampleClip, sampleClipInto, type MotionClip, type PartPose } from '@s2u/scene';
 import { blendWeight, OVERLAY_BLEND, type LayerContext, type NodeLayer, type PoseLayer } from './animator';
+import { TICK } from './mover';
 import { BLEND_TIME_DEFAULT, entryOf } from './locomotion';
 import type { MotionTable } from './motionTable';
-import { ALL_RELOAD_CLIPS, PISTOL_RELOAD_CLIPS, RELOAD_CLIPS, reloadClip, reloadLength, reloadSeconds, type ReloadItem, type ReloadStance } from './reloadClip';
-import { carriedLockSeconds, carriesOn, reloadCutPhase, reloadCuttable, reloadEnded, type ReloadCutNote } from './reloadLock';
+import { ALL_RELOAD_CLIPS, isReloadingClip, PISTOL_RELOAD_CLIPS, RELOAD_CLIPS, reloadClip, reloadLength, reloadSeconds, type ReloadItem, type ReloadStance } from './reloadClip';
+import { carriedLockSeconds, carriesOn, poppedLockNote, reloadCutPhase, reloadCuttable, reloadEnded, type ReloadCutNote } from './reloadLock';
 import { fallCovers } from './stillReloadLife';
 
 /**
@@ -193,7 +194,7 @@ export class WeaponPose {
    * frame's time off before it weighs, D:L436624-436629).
    */
   private pendingRun = false;
-  /** PF-18: the last cut of a still clip, until `Fire` takes it (`takeReloadCut`). */
+  /** PF-18: the last cut of a still clip (RELOAD-LOCK-POP: or its uncut pop, `poppedLockNote`), until `Fire` takes it (`takeReloadCut`). */
   private cutNote: ReloadCutNote | null = null;
   private readonly now: Pick<WeaponPoseStats, 'fire' | 'fireWeight'> = { fire: null, fireWeight: 0 };
 
@@ -238,7 +239,9 @@ export class WeaponPose {
     if (!r.overlay && r.fadeOut === null) {
       if (r.covered) {
         if (airborne) return;                                    // PAR-79: covered, its clock stands
-        r.covered = false; r.back = 0; r.t += dt;                // handed back: the landing's frame advances it, asks nothing
+        // Handed back: the landing's frame advances it, asks nothing -- by the landing's own command, not by the part of a
+        // longer frame the body was still in the air for (LATER 1599's review, F3: the lock then ended before the room's).
+        r.covered = false; r.back = 0; r.t += Math.min(dt, TICK);
         return;
       }
       if (airborne && fallCovers(r.family)) { r.covered = true; return; }
@@ -254,6 +257,11 @@ export class WeaponPose {
       // faded out from the pop over the live play (`fadeOut` = the play beneath's `BlendTime`), the twist back at once.
       if (!r.overlay) {
         this.reload = null; this.pendingFade = this.underBlend; this.pendingRun = false;
+        // RELOAD-LOCK-POP (research 218 section 2.2; PTW.R3 with the room's `cutAt`): the uncut pop takes the reload type
+        // off the stack and `FUN_005a7ab0` (D:L462510-462565) holds the fire no more; the room's lock ends
+        // `RELOAD_POP_ROUND_COMMANDS` past the pop's command (the port's 60 Hz pop against the original's frame grid, a
+        // reading backed by the capture summary AUTORELOAD-ORIG-PC2). `Fire` ends its own a margin tick past the room's.
+        this.cutNote = poppedLockNote();
         return;
       }
       r.fadeOut = OVERLAY_BLEND;
@@ -389,6 +397,16 @@ export class WeaponPose {
     const n = this.cutNote;
     this.cutNote = null;
     return n;
+  }
+
+  /**
+   * Another body's after-shot refused its clip (`FUN_005ba680` D4:L510795, `FUN_005ad790`): a reload clip IsReloading counts
+   * has been running `seconds` or less, so it began after the shot. A longer one belongs to a reload before it: the copy's
+   * reload clip runs on the drawn clock, a little behind its shots.
+   */
+  reloadBegunWithin(seconds: number): boolean {
+    const r = this.reload;
+    return r !== null && r.fadeOut === null && isReloadingClip(r.clip.name) && r.t <= seconds;
   }
 
   /** Whether a reload clip is playing (its cross-fade out included). */

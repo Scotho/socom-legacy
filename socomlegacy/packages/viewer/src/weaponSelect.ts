@@ -1,4 +1,4 @@
-import { EMPTY_ITEM, FULL_SLOT, menuValves, slotKind, slotLocked } from '@s2u/scene';
+import { EMPTY_ITEM, FULL_SLOT, GAME_FRAME_DT, menuValves, slotKind, slotLocked } from '@s2u/scene';
 import type { HudElement, HudQuad, HudTri } from './hud';
 import { FONT_TEXT_01, layoutText, textWidth } from './hudFont';
 export { DPAD_GLYPH } from './hudFont';
@@ -97,7 +97,11 @@ export const ARROW_TEXTURE = 'hud_arrow_off2.tif';
 /** The fades: `DAT_004147b0` / `DAT_004147b8` +/- dt x 400 (`DAT_003dce78` / `DAT_003dce98`), clamped to 100 (`DAT_003dce80` / `DAT_003dcea0`). */
 export const FADE_RATE = 400;
 export const FADE_MAX = 100;
-/** The slot bar's pulse `DAT_003dce70` and the card highlight's `DAT_003dce90`: dt x 4, a 0..1..0 triangle (L89401, L89468). */
+/**
+ * The slot bar's pulse and the card highlight's: dt x 4 a frame, 0..1..0 (`PULSE_LAW_READING`). r0004: the rates at
+ * 0x00407ff0 (the bar, `r0004:0x00240910`) and 0x00408010 (the highlight, `r0004:0x0023d860`), 4.0 both (the atlas's
+ * r0004 label check new-003); r0001: `DAT_003dce70` and `DAT_003dce90`, 4.0 (L89401, L89468) -- the same rate.
+ */
 export const SLOT_PULSE_RATE = 4;
 export const CARD_PULSE_RATE = 4;
 /** The arrows' pulse `DAT_003dcea8`: dt x 2 (`FUN_0023d2b0` L87910-87918). */
@@ -250,8 +254,50 @@ const DRAW_RANK = new Map<WeaponSelectPart, number>(DRAW_ORDER.flatMap((group, i
 // ---------------------------------------------------------------------------------------------------------------------
 // The clock.
 
-/** A 0..1..0 triangle at `rate` (dt x rate each frame, reversing at 0 and 1): 1 / rate up, 1 / rate down. */
+/**
+ * PULSE_LAW_READING: the slot bar's and the card highlight's pulse, as r0004's two PulseHighlight functions step it
+ * (`r0004:0x0023d860` D4:L94450-94458, the card highlight; `r0004:0x00240910` D4:L95811-95826, the slot bar; lead
+ * read 2026-12-19): once a frame the phase moves by its direction x dt x the rate; past 1 it is set to 1 and the
+ * direction turns, below 0 it is set to 0 and the direction turns. The overshoot is dropped, so a peak and a foot each
+ * hold for one frame at the bound and the period is a whole number of frames (16 at the game's frame and 4/s: 0.534 s,
+ * not 0.5). r0001's HudTick `FUN_00240600` does the same inline (D:L89401-89416, D:L89468-89483). The port had a
+ * continuous 0.5 s triangle that carried the overshoot (a reflection), neither build's law: replaced. Reading, pending
+ * review; a capture of r0004's open weapon menu (the bar's colour frame by frame) would prove it. [reading]
+ */
+export const PULSE_LAW_READING = 'clamp-and-reverse' as const;
+
+/** A pulse's phase (0..1) and its direction (+1 rising, -1 falling). */
+export interface PulsePhase { v: number; dir: 1 | -1 }
+
+/** One frame of `PULSE_LAW_READING` (in single precision, rounded to nearest; the EE rounds toward zero, at most the last bit of a colour's phase): `p` moved by dt at `rate`. */
+export function stepPulse(p: PulsePhase, dt: number, rate: number): void {
+  p.v = Math.fround(p.v + Math.fround(Math.fround(p.dir * dt) * rate));
+  if (1 < p.v) { p.v = 1; p.dir = p.dir === 1 ? -1 : 1; }
+  if (p.v < 0) { p.v = 0; p.dir = p.dir === 1 ? -1 : 1; }
+}
+
+/** A guard against a frame due exactly at `t` being missed by the division's rounding. */
+const FRAME_EPSILON = 1e-9;
+
+/**
+ * The bar's and the highlight's pulse `t` seconds after it was 0 and rising (`PULSE_LAW_READING`): stepped once a game
+ * frame (`GAME_FRAME_DT`, the port's frame, PF-01) from (0, rising). The law is periodic in whole frames (a period
+ * starts again at 0 rising), so the frames are taken modulo one period.
+ */
 export function pulse(t: number, rate: number): number {
+  const frames = Math.floor(Math.max(0, t) / GAME_FRAME_DT + FRAME_EPSILON);
+  const p: PulsePhase = { v: 0, dir: 1 };
+  const trace: number[] = [0];
+  for (let i = 0; i < 4096; i++) {
+    stepPulse(p, GAME_FRAME_DT, rate);
+    if (p.v === 0 && p.dir === 1) break;
+    trace.push(p.v);
+  }
+  return trace[frames % trace.length]!;
+}
+
+/** The arrows' 0..1..0 triangle at `rate` (`FUN_0023d2b0`, D:L87909-87923): 1 / rate up, 1 / rate down. */
+export function arrowPulse(t: number, rate: number): number {
   const x = (Math.max(0, t) * rate) % 2;
   return x <= 1 ? x : 2 - x;
 }
@@ -541,7 +587,7 @@ export function weaponSelectLayout(state: MenuState, ctx: MenuContext, t: number
     text('pickerHeader', categoryName(view.category, slotKind(view.slot)), P.header.x, P.header.y, P.header.scale, TITLE_RGB, 'centre');
 
     // The arrows: S3 pulsing (`FUN_0023d2b0`), else grey (`FUN_0023d460`).
-    const arrowRgb = picking ? mix(ARROW_LOW, ARROW_HIGH, pulse(clocks.arrows, ARROW_PULSE_RATE)) : ARROW_IDLE;
+    const arrowRgb = picking ? mix(ARROW_LOW, ARROW_HIGH, arrowPulse(clocks.arrows, ARROW_PULSE_RATE)) : ARROW_IDLE;
     const O = ARROW_ORIENT;
     P.categoryArrows.forEach((a, i) => sprite('categoryArrow', ARROW_TEXTURE, { ...a, w: null, h: null }, arrowRgb, { ...(i ? O.right : O.left), index: i }));
     P.itemArrows.forEach((a, i) => sprite('itemArrow', ARROW_TEXTURE, a, arrowRgb, { ...(i ? O.down : O.up), index: i }));

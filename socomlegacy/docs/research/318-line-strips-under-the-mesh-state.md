@@ -382,6 +382,17 @@ The rows below are B0's, kept as they were read.
 | M63's `g3304/sublight_off` (1, no strips) | unread (*PAR-92: alone*); a possible twin the rule cannot see | the same-instance rule cannot see a twin in a sibling instance or in the world model. Of the off-lamps that are prototypes of their own (`light_off`, `light_generator01_off`, `light_pole_off`, `sublight_off`, `fluoresent_light_off`, `light_room01_off`), every one has its nearest drawn placement of any kind more than 0.5 away (2.88 and up), but this one: the world chunk `gwc2/in_gshk` is 0.038 away. The string `sublight_on` occurs in `M63.ZDB` (17 times, `sublight_off` 8: a byte search, not a reader), so an on-lamp may be drawn in the world's own chunks there (*added at the review, F3*) | the campaign's `MZANIM.ZAR` read (§3.2's first row); the `sublight_on` nodes placed through the readers, and the world chunk's visuals at that place compared |
 | MP2's `light02b/nolight` (6, no strips) | alone | the whole `light02b` lamp: its instance draws nothing else, so the page draws none of the six lamps; by R318.3's reading the original draws them | the same evidence as `LAMP_OFF_DRAWN_READING`: one look at Frostfire |
 
+**The radios' `radio_parts` re-read (2026-12-24; reading, pending review; the owner's picture of MP73's table).** The row
+above called the four multiplayer `radio_parts` debris; they are the airstrike radio's housing. Read off the disc: the
+node carries the visuals itself (MP61, MP62 and MP73 one, MP82 two) and has no node under it; `m_active` is set on it and
+above it; no program of the map's `MZANIM.ZAR` names it. What the radio's programs switch is its lit part, `radio_on`,
+its two calls and the whole `radio_control` (MP73 `radio_dead`, `radio_disappear`), so a dead radio keeps its body and a
+blown wall takes the whole of it. Hidden, the body never showed: on MP73 and MP82 only `radio_on` stood on the table, on
+MP61 and MP62, which have none, nothing. The page now draws a `radio_parts` that is itself the placement
+(`loadMap.ts` `RADIO_HOUSING`); over the 34 maps the opening changes by those four placements alone. The campaign's
+`radio_parts` (M62, M73, M82) are groups of `partN` pieces a program throws, and open as before. Owed: a picture of one
+of these radios on the original.
+
 Crossroads' 7 `light_off` are *alone* and settled by PTW.R8 (§2); the 14 *zAnim* rows (`vis_whats_left` under a
 `whats_left` zAnim names) are hidden at the opening by zAnim already, and `setNodeActive` on the `whats_left` reaches
 them (`world.ts:1238`).

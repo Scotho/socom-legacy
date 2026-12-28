@@ -11,8 +11,7 @@ import { resolveConfig } from 'vite';
  * 4 KiB inline limit) as base64 data: URIs, one chunk each (`assets/<name>-*.js`), and their base64 tripped the
  * artifact leak check's opaque-secret rule (v0.4.32.2's five allow rows). The build now emits every file under
  * `src/variants/data/` as a named asset file, so the page fetches the same bytes from a URL; every other asset keeps
- * Vite's default (undefined from the function: its 4 KiB limit). The data is the owner's named exception (H490/H491,
- * OT.R155; OT.R158 for MP8 day), and which files a build emits is still `src/variants/profiles.ts`'s globs.
+ * Vite's default (undefined from the function: its 4 KiB limit). Which files a build emits is still `src/variants/profiles.ts`'s globs.
  */
 const here = fileURLToPath(new URL('../..', import.meta.url));
 const dataDir = join(here, 'src', 'variants', 'data');

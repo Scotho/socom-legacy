@@ -7,6 +7,7 @@
 import { pageIndexedDb, pageSettings } from '../pageStore';
 import { EMPTY_MOD_CHOICES, formatModChoices, type ModChoices } from './choices';
 import { loadMods, type ModSession, type ModSource } from './load';
+import { DLC_BUNDLE_ID, DLC_MAPS_NOTICE } from '../packs/dlcNotice';
 import { canonicalDiscPath, type ModManifest } from './manifest';
 import { parseModManifestBytes, ModManifestError } from './manifest';
 import { installModOverrides, type ModOverrideBytes } from './override';
@@ -124,7 +125,8 @@ export function mountModPanel(doc: Document, worker: ModWorkerPort | null, optio
     const on = session.choices.enabled ? session.rows.filter((row) => row.kind === 'loaded' && row.enabled).length : 0;
     const conflicts = session.conflicts.length ? ` ${session.conflicts.length} conflict${session.conflicts.length === 1 ? '' : 's'}: ${session.conflicts
       .map((conflict) => `${conflict.path}, ${conflict.winnerId} wins over ${conflict.loserIds.join(', ')}`).join('; ')}.` : '';
-    line.textContent = `${MODS_LINE_PREFIX}${on} on${MODS_LINE_WHERE}${conflicts}${storeMessage ? ` ${storeMessage}` : ''}`;
+    const maps = session.choices.enabled && session.rows.some((row) => row.kind === 'loaded' && row.enabled && row.id === DLC_BUNDLE_ID) ? ` ${DLC_MAPS_NOTICE}` : '';
+    line.textContent = `${MODS_LINE_PREFIX}${on} on${MODS_LINE_WHERE}${maps}${conflicts}${storeMessage ? ` ${storeMessage}` : ''}`;
   };
 
   const render = async (): Promise<void> => {

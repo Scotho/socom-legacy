@@ -89,7 +89,7 @@ and there is no talk stance to look at (C5).]
 | R170.2 | **The floor is a table of 12 entries, one per channel**, each an owner (0x100 = free) and an expiry; the game's **host** (the session master, `DAT_0045a0c0`, set when the session's host index is mine, D:L158860-158874) grants type 1 only into a free entry, releases type 2 only if the owner matches, and broadcasts the whole table (message 0x40, 12 shorts) on every change (`FUN_0030e8e0`, `FUN_0030e7f0` D:L210846-210892) | the arbiter is the room on our match server (it is every game's host); one speaker per channel | §2.1 |
 | R170.3 | **The timings**: a client re-asks every **1000 ms** while it holds the button without the floor (D:L211126, D:L211198); it records at most **10 000 ms** (`+0x30`, D:L211177) and then releases; the host expires an entry **15 000 ms** after granting it (`+0x34 = +0x30 + 5000`, `FUN_00310080` D:L211751-211753; the sweep D:L211271-211300); a client cut off (10 s, or the floor lost) waits a further **10 000 ms** before it can ask again (state 4, D:L211257-211265). The round's two talk buttons also stop at **10.0 s** of hold (`DAT_003dcb00`) [added 2026-10-04, C6: a held lobby or L2 talk resumes by itself at 20 s; CIRCLE is dead for 1.3 s after a round talk, 1.0 s after an L2 talk] | the 10 s cap of KNOWN is three caps, all derived; `VOICE_FLOOR_HOLD_READING`, `VOICE_FLOOR_RETRY_READING`, `VOICE_CUTOFF_LOCKOUT_READING` | §2.3 |
 | R170.4 | **A second presser** gets no refusal message: his client keeps asking every second; his HUD shows `action_channel_busy.tif` (the "listen texture") while another holds his channel and for 1 s after; in the lobby he sees the speaker's name in the bar. Whoever asks first after the release gets the floor -- there is no queue | no "busy" message on the wire; the server ignores a request into a held entry | §2.2, §5 |
-| R170.5 | **The channel map**: 0 TEAM, 1 and 2 the radio's other two settings (**1 DEFENSE, 2 OFFENSE** [corrected 2026-10-04, C1; the first reading here was 1 OFFENSE, 2 DEFENSE]), 3 the dead zone, each of those **plus 4 for the Terrorists** [corrected 2026-10-04, C2: SEALs 0-3, Terrorists 4-7, by side not by team word; the dead zone only without respawn, C3]; 9 the game lobby's players; 10 spectators (lobby and round); 11 radio off. Twelve channels, twelve floor entries (`FUN_002c2c20` D:L164422-164461; the HUD's icons `FUN_002393f0`) | `VOICE_CHANNEL_MAP_READING` and `VOICE_SIDE_BIT_READING`; the room computes each member's channel, never the client | §3 |
+| R170.5 | **The channel map**: 0 TEAM, 1 and 2 the radio's other two settings (**1 DEFENSE, 2 OFFENSE** [corrected 2026-10-04, C1; the first reading here was 1 OFFENSE, 2 DEFENSE]), 3 the dead zone, each of those **plus 4 for the Terrorists** [corrected 2026-10-04, C2: SEALs 0-3, Terrorists 4-7, by side not by team word; the dead zone only without respawn, C3]; 9 the game lobby's players; 10 spectators (lobby and round); 11 radio off. Twelve channels, twelve floor entries (`FUN_002c2c20` D:L164422-164461; the HUD's icons `FUN_002393f0`) | `VOICE_CHANNEL_MAP_READING` and `VOICE_SIDE_BIT_READING` | §3 |
 | R170.6 | **Hearing is exact channel equality**: a voice packet is played only if its sender's current channel equals the listener's, and only if the sender's slot is not muted (`FUN_0030f7e0` D:L211395-211449). **No distance enters**: `ProximityDistance` (`S:0x3fcd70`) is a projectile's parameter read with `Explosion_Radius` and `Blowback_End` (`FUN_003cedb0` D:L322714), not voice | in-round voice is not proximity-limited; SVC-20b's "proximity" unknown is retired | §3.3 |
 | R170.7 | **The buttons**: in the game lobby CIRCLE, held -- `do_team_button_down` / `_up` call `VCButton(1T)` / `VCButton(0T)`, which sets and clears the talk flag (ELF 0x27e1c0-0x27e2a0). In the round, with the `Default` preset: **CIRCLE held past 0.3 s** (action 0x0b; a tap is the command menu) talks [corrected 2026-10-04, C5: there is no talk stance; "state 5" is the command menu's own state]; **L2 held** (action 0x0a) talks while moving when RUN AND TALK is ON, which takes the configured SwapWeapon2 and suppresses its swap [C8]; Goldeneye's talk button is SQUARE and it has no RUN AND TALK [C7] (`FUN_002359a0` D:L84278-84281, `FUN_002351a0` D:L83888-83925; the preset's slots read live by the desktop, the slot order of web research 116 §1) | `VOICE_ROUND_TALK_BUTTON_READING`; press-and-hold everywhere, never a toggle | §4 |
 | R170.8 | **Who is talking, in the lobby**: the bottom-left icon (`notalk` `action_no_talk2.tif` / `talk` `action_ok_talk2.tif`) and the bar `TalkerName` (`PLAYERTACOVAR`), filled every pass of the lobby's wait loop by `CheckForcedLaunch` with `#C`-coloured `[clan] name` (`S:0x3ef310`) or the name alone, or a blank when no other player holds the floor | ONL-16b (proposed) draws them | §5.1 |
@@ -126,10 +126,7 @@ and there is no talk stance to look at (C5).]
 
 > **For the room (the review, 2026-10-05):** the original's host records the grant against the network library's
 > sender (`param_3`, D:L210941) but takes a release from the message's own client byte (D:L210913), and request
-> type 3 sets an owner with no check (D:L210934). Our room must take the speaker's identity from the CONNECTION, never
-> from a byte in the message, and must never accept request types 3 or 4 from a client -- otherwise a modified page
-> could release or seize another player's floor. A server-side rule (SVC-20a / SVC-20c), not a change to what the
-> original's players see.
+> type 3 sets an owner with no check (D:L210934).
 
 The table is twelve pairs at `voice+0x70`, `{owner, expiry}`, indexed **by channel** (`FUN_0030e790` D:L210828-210842
 reads entry `voice+0x24`, the current channel). A request is three bytes `{client, channel, type}`, sent to the
@@ -150,7 +147,7 @@ channel (D:L211131-211143) -- it starts recording only then (state 2 -> 3, D:L21
 
 **On our server.** Every game is a match room on our match server (web research 159 R159.7: the room carries the
 match), so the room is the host: it keeps the table, answers type 1 and 2, sweeps the expiry, clears at a round's
-start, and sends the table to the members. A client is never the arbiter (research 169's premise).
+start, and sends the table to the members. 
 
 ### 2.2 What a second presser sees and hears (R170.4)
 
@@ -202,7 +199,7 @@ this path. See §5.4 for the online grant/release cues and the retirement of `VO
 > **Two guards for SVC-20a's pure function (the review, 2026-10-05):** the dead check in `FUN_002c2c20` runs BEFORE the
 > base-9 exemption, so "every lobby player is on 9" assumes no live-flagged actor in the lobby; and the side bit is
 > combined with OR, not added (`FUN_0030fcd0` D:L211588) -- the same as +4 for bases 0-3, but 14 for a spectator whose
-> team word matched, outside the 12-entry table: the function must refuse a channel above 11. `FUN_002c5450` D:L166304
+> team word matched, outside the 12-entry table. `FUN_002c5450` D:L166304
 > also asks base 0 when the local player's record is made (callers D:L158503, 160937, 160982).
 
 ### 3.1 The map (R170.5)
@@ -462,23 +459,19 @@ The owner's words answer "browser voice now" and not the codec. The options:
 **Recommendation**: (b) Opus narrowband, labelled as a browser adaptation, with (c) kept as the proven level only if
 the licence is ever cleared. **Default meanwhile**: (a) -- the transport, the floor and the UI are built and tested on
 the original's own PCM format, so no codec is chosen in the owner's place, and the codec is one swap at the end
-(`VOICE_CODEC_PLACEHOLDER`). The 4096-byte frame cap and the 120 binary frames a second of the socket (research 169
-§2.1) fit (a) at 12.5 frames a second.
+(`VOICE_CODEC_PLACEHOLDER`). 
 
 ### 6.3 Who carries the audio: the match server's room (recommended)
 
 | | relayed by the room (SVC-20b's proposal) | WebRTC peer to peer |
 |---|---|---|
-| floor and channels | enforced where they are decided: the room drops a frame from a client that does not hold the floor of its channel, and sends it only to members on that channel | each client must be trusted to send only to the right peers, or the server signals per pair and still cannot stop a frame |
-| the dead and the living, the sides | the room knows who is dead and on which side (it runs the round) | a modified page sends to anyone it has a connection to |
 | addresses | players see only the server | players learn each other's IP addresses |
 | reach | the socket every player already has | needs STUN and, behind many NATs, a TURN server (a relay anyway) |
 | latency | one more hop; TCP head-of-line on a lost packet | lowest when direct |
 
-**Recommendation**: the room relays, over the match socket (binary frames of 80 ms, the original's cadence), the floor
-and the channel map checked on every frame server-side. Latency: 80 ms of capture plus the network; acceptable for
+**Recommendation**: the room relays, over the match socket (binary frames of 80 ms, the original's cadence). Latency: 80 ms of capture plus the network; acceptable for
 push-to-talk (the original buffered 80 ms too). If jitter on TCP proves a problem, WebRTC **to the server** (a
-media relay the room controls) is the later option, with the same server-side rules; never peer to peer.
+media relay the room controls) is the later option; never peer to peer.
 
 ### 6.4 The browser's part (labelled adaptations)
 
@@ -500,24 +493,7 @@ factor, 8 distinct blocks on the disc, robot and whisper never used -- to his ow
 talker's console encoded; **never in the game lobby**. What the numbers do to the sound is inside the codec's setters
 and is not read; in the browser an approximation is the owner's call, labelled (SVC-22).]
 
-### 6.5 What voice exposes (research 169)
-
-- **A microphone in the page**: the stream is opened only on a talk press and only frames under the player's own held
-  button leave the page; the page must stop the track when the session ends, and never record or store audio. The
-  server keeps no audio (a relay, not a recorder): *default*; any recording or moderation of voice is the owner's.
-- **The relay as a load** (corrected by the review, 2026-10-05: the first figure was ten times too high and put
-  players and spectators on one channel, which §3.1 rules out): PCM is 1280 B per 80 ms, 16 kB/s (128 kbit/s) a
-  stream -- per client 128 kbit/s up while talking and down while listening; one lobby talker to 15 listeners is
-  240 kB/s (about 1.9 Mbit/s) out of the server; since each listener hears at most one stream, a room sends at most
-  members x 16 kB/s -- 256 kB/s (about 2 Mbit/s) for 16 players, 768 kB/s (about 6 Mbit/s) with 32 spectators added.
-  A frame of 1280 B fits the 4096 B frame cap and 12.5 frames a second is far under 120. Workable for a few rooms;
-  about ten times heavier than Opus narrowband (the codec call, H87); research 169's unbounded send backlog (§2.1, §6.7) grows faster with
-  voice. A per-connection voice rate (12.5 frames a second, the floor held) is a server check.
-- **Abuse**: a held floor blocks a channel for at most 15 s at a time (the host's expiry) and then 10 s off; the mute
-  is local. Spam of floor requests is bounded by the socket's rate limit. Offensive speech has no filter in the
-  original; any filter, report or ban for voice is the owner's (SVC-23).
-- **What the channel rule closes and what it cannot**: the dead cannot tell the living through the game's voice (the
-  room enforces it), but a voice call outside the game (research 169's "ghosting", A2) is not ours to stop.
+### 6.5 This part isn't published.
 
 ## 7. Where it lives in the push (point f)
 
@@ -551,7 +527,7 @@ The owner's "lobby" task is SVC-20a + SVC-20b + SVC-22 + ONL-16b; his "match" ta
     name in the bar; a third pressing meanwhile is not heard;
   - **match voice**: SVC-20c and MATCH-05 (new) -- 6 points; the demonstration: in the round a SEAL heard by SEALs
     only, a dead SEAL by the dead SEALs only, the HUD naming the speaker.
-  The seat of the match half is a question: OT.R7 gives Craig's lane the work up to the match's start, and OT.R23
+  The seat of the match half is a question: OT.R7 gives Scotho's lane the work up to the match's start, and OT.R23
   puts match voice in the push -- H87 asks it.
 - **Sprint 20** -- kept, renamed "Voice: the original's codec and the recomp's reference", holding **SVC-21** alone
   (conditional on the codec call) and the proven level of the voice tasks (the two-instance recomp run, once Q5
@@ -573,8 +549,7 @@ The owner's "lobby" task is SVC-20a + SVC-20b + SVC-22 + ONL-16b; his "match" ta
 | VOICE-KEY | the round's keyboard talk key | V held | V held; R in the menus (CIRCLE) |
 | VOICE-DIFFERENCES | the original's rules where they differ from the summary: spectators apart, one floor per channel, no voice in the briefing room or the ARMORY, late joiners silent in the lobby, the 10 s cap and its 10 s wait | keep the original's | the original's |
 | VOICE-LOBBY-UI (added 2026-10-04) | the original's lobby has the bar and the icon but no mark on the player rows (C9); keep a talker UI beyond that? | the original's bar and icon only (OT.R27) | the original's bar and icon, plus a per-row mark marked as ours, until the owner says |
-| VOICE-SEAT | who builds the match half (OT.R7 stops at the start) | with the lobby half, one lane | Craig's lane, as part of the push (OT.R23) |
-| VOICE-MODERATION | recording, filtering, reporting voice | none beyond the original's mute | none |
+| VOICE-SEAT | who builds the match half (OT.R7 stops at the start) | with the lobby half, one lane | Scotho's lane, as part of the push (OT.R23) |
 
 ## 9. What this note corrects
 
@@ -608,7 +583,7 @@ file (sprint 20, from 2026-10-08: V-WIRE's two rows first).
 | `VOICE_OFFENSE_DEFENSE_NUMBER_READING` | **OFFENSE sends 2, DEFENSE 1** (TEAM 0); was the menu's order, 1 OFFENSE, 2 DEFENSE | the command menu rows' payloads (`FUN_002344e0` D:L83791-83792, `FUN_0022f950`) | resolved at source level: W2-R-01 (closed) and R2-AV §1.1 (proven), the registrations re-read 2026-10-04 | *resolved 2026-10-04* (was a reading) |
 | `VOICE_SIDE_BIT_READING` | **Terrorists +4 (4-7), SEALs 0-3**, by side, so the blocks swap with the side swap; was "the side whose team word equals the `DAT_004412d8`-picked constant" | which side is 4-7 (`FUN_002c2c20` D:L164449-164458 = `FUN_002c30b0`'s Terrorist test) | resolved by W2-R-01 and R2-AV §1.2 (strong); the one-side runtime check stays in the two-instance run | *resolved 2026-10-04* (strong, two sources) |
 | `VOICE_DEAD_CHANNEL_READING` | actor `+0xe1` bit 4 clear = dead; event 0x22 = death (sent **only if the game has no respawn or the player is a ghost**), 0x23 = return to `+0xc4` | the dead-zone switch (§3.1; D:L454484-454492, D:L497716-497737 re-read 2026-10-04) | the run above across a death with and without respawn | *resolved 2026-10-04* as a reading (R2-AV §1.4 strong; W2-R silent); the respawn exception is the correction |
-| `VOICE_SPECTATOR_CHANNEL_READING` | 10, never +4 or 14 (the spectator's team word is exactly 0x10000) | a spectator's team word not equal to either side constant | the run above with a spectator | *resolved 2026-10-04* (R2-AV §1.3 strong); the channel-above-11 guard stays as defensive code |
+| `VOICE_SPECTATOR_CHANNEL_READING` | 10, never +4 or 14 (the spectator's team word is exactly 0x10000) | a spectator's team word not equal to either side constant | the run above with a spectator | *resolved 2026-10-04* (R2-AV §1.3 strong) |
 | `VOICE_LATE_JOINER_READING` | game `+0xcc` = the `late_joiner` valve, set when the client joins a game that has started and cleared at the next round: no lobby talk, the dead zone at the start, no talker bar | the meaning of `+0xcc` (D:L55842, D:L125653, ELF 0x27e1dc) | a two-console run joining a started game | in code, `voice/talkInput.ts` (SVC-22a: the lobby's CIRCLE inert); *resolved 2026-10-04* (R2-AV §1.5 proven; the effects re-read) |
 | `VOICE_LOBBY_BUTTON_EDGE_READING` | CIRCLE FALLING = `do_team_button_down` (press), RISING = `_up` (release), DOWN = `do_circle_button_down` each held frame (the icon follows `can_talk`); was "`_down` on press, `_up` on release" | the binding records' kind | the dialog reader's binding states, read by R2-AV | *resolved 2026-10-04* (R2-AV §1.6 proven; not re-read here) |
 | `VOICE_ROUND_TALK_BUTTON_READING` | CIRCLE (TeamCommand, held > 0.3 s) and L2 (SwapWeapon2, with RUN AND TALK) in Default, Reverse and Config4; **Goldeneye: SQUARE, no RUN AND TALK**; RUN AND TALK takes SwapWeapon2 and suppresses its swap; was the `Default` preset only | the preset's slots and the slot order (§4.2, C7, C8) | the disc's `controller.rdr` read by W2-R and R2-AV; a recomp round with each held | in code, `voice/talkInput.ts` (SVC-22a); *resolved 2026-10-04* (R2-AV §1.7 proven; W2-R-02 the same, cross-checked by W2-A; the table not re-read here) |
@@ -631,7 +606,7 @@ file (sprint 20, from 2026-10-08: V-WIRE's two rows first).
 | `VOICE_MODULATION_PLACEHOLDER` | **on by default**; the talker's character pitch offset and spectral factor on his own encoder (8 distinct blocks on the disc; robot and whisper unused); never in the lobby; the browser's approximation is ours, labelled | what VOICE MODULATION does to the sound (`FUN_0030e5a0`, `DAT_003df1a8`; the call sites D:L125570, D:L55851-55854 re-read) | the codec setters' units (`EncSC.c`), or a recorded sample (SVC-22) | in code, `voice/modulation.ts` (SVC-22b, 2026-10-08: a labelled pitch shift and a stand-in font; research 226 §5-§6); R2-AV §1.14 partial, strong |
 | `VOICE_TALK_LOCKOUT_READING` (added 2026-10-04) | CIRCLE does neither talk nor open the command menu for 1.3 s after a round talk (0.3 s + 1.0 s) and 1.0 s after an L2 talk; a tap under 0.3 s opens the menu | the TeamCommand timer `+0xdb4` (`FUN_00236a50` D:L84677-84690, `FUN_00235300`, D:L83910, D:L84432) | a recomp round pressing CIRCLE at 0.5 s and 1.5 s after a talk | in code, `voice/talkInput.ts` (SVC-22a, with the menu's 0.3 s close); reading, reviewed 2026-10-08 off the ELF (0x3dcb08 = 1.0; `FUN_00235300`'s 0x3e99999a = 0.3); R2-AV §1.10 strong; unread: how soon the menu is back in state 4 after a close (state 3 at D:L83951 until D:L82474-82495 sees the panel closed) -- a press in that gap counts its hold from the talk's end, the module assumes state 4 (the review's F9) |
 | `VOICE_MOD_LOBBY_OFF_READING` (added 2026-10-04) | voice in the game lobby is never modulated (`SetMenuState` masks off) | the lobby's call `FUN_0030e5a0(voice, 1)` (D:L125570, re-read) | none needed beyond a run | *resolved 2026-10-04* (R2-AV §1.14 strong); the bypass named in `voice/headset.ts` (SVC-22b) |
-| `VOICE_PACKETS_PER_FRAME_READING` (added 2026-10-08, V-WIRE) | 4 | the codec frames in one 80 ms voice message: the original reads 640 samples and encodes four 20 ms frames of 160 (`FUN_0030f990` D:L211453-211550, the loop at D:L211490-211498; §6.1); ours are four 20 ms Opus packets a frame, the decoders' cap on `n` | a DME capture of a talker | in code, `voiceWire.ts` |
+| `VOICE_PACKETS_PER_FRAME_READING` (added 2026-10-08, V-WIRE) | 4 | the codec frames in one 80 ms voice message: the original reads 640 samples and encodes four 20 ms frames of 160 (`FUN_0030f990` D:L211453-211550, the loop at D:L211490-211498; §6.1); ours are four 20 ms Opus packets a frame | a DME capture of a talker | in code, `voiceWire.ts` |
 | `VOICE_TALK_CAP_READING` (added 2026-10-08, SVC-22a) | 10 s: route A's talk ends 10 s after the TeamCommand press (so 9.7 s after it began) and its flag is cleared; route B's count stops at the same constant and leaves the flag set | `DAT_003dcb00` against the hold counter `+0xdc8` (`FUN_002360d0` case 5 D:L84418-84433; the counter cleared on every released frame D:L84213 and added each tick by `FUN_00236430` D:L84550) and route B's count `DAT_004130a8` (D:L83904-83915) | a recomp round holding CIRCLE 12 s with the talk flag logged | in code, `voice/talkInput.ts` (SVC-22a); reading, reviewed 2026-10-08 off the ELF (0x3dcb00 = 10.0, with 0x3dcaf8 = 0.3 and 0x3dcb08 = 1.0) |
 | `VOICE_PAGE_RECORD_CAP_READING` (added 2026-10-08, SVC-22a) | 10 s | the page's voice object: a set talk flag's recording is cut 10 s after it began (`voice+0x30` = 10 000 ms, D:L158881, D:L211217); the client's own state machine, in seconds -- the server's floor holds the same original value in ms (`VOICE_FLOOR_HOLD_READING`, SVC-20a, W20.R5) | the run of `VOICE_FLOOR_HOLD_READING` | in code, `voice/talkInput.ts` (SVC-22a); a reading |
 | `VOICE_PAGE_CUTOFF_WAIT_READING` (added 2026-10-08, SVC-22a) | 10 s | the page's voice object: the wait after a cut (its state 4, D:L211257-211265), which outlasts a release (D:L211075-211104) and ends on the first tick past it with the flag set, so a held talk resumes at 20 s and a press inside the wait is silent until it ends; the client's own state machine, in seconds -- the server holds the same original value in ms (`VOICE_CUTOFF_LOCKOUT_READING`, SVC-20a, W20.R5) | the run of `VOICE_CUTOFF_LOCKOUT_READING` | in code, `voice/talkInput.ts` (SVC-22a); a reading |

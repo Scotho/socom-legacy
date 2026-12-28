@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { RenderedSound } from '@s2u/sound';
 import { GameAudio, type AudioOut, type StreamPlay } from '../src/audio';
 import { RoundAudioHost } from '../src/roundAudioHost';
+import { enterKeptReplay, leaveKeptReplay } from '../src/net/keptEvents';
 import { readFileSync } from 'node:fs';
 import { ESCORT_EXTRACTED_SCALE_READING, FORGE_ESCORT_LINES_ADAPTATION, RoundAudio, UNLOCK_RETRY_PLACEHOLDER, type RoundAudioOut } from '../src/roundAudio';
 import type { BombStep, RoundCues } from '../src/roundCues';
@@ -342,5 +343,24 @@ describe("FORGE_ESCORT_LINES_ADAPTATION: a Forge escort with no line of its own 
         expect(first(e.extracted[vip]).scale, `${map} ${vip}`).toBe(ESCORT_EXTRACTED_SCALE_READING);
       }
     }
+  });
+});
+
+describe('ROUND1-INTRO: a launch\'s kept start and sound data that comes after it', () => {
+  const heard = (keptAge: number | null, dataAt: number): string[] => {
+    const p = players(), a = new RoundAudio(p);
+    enterKeptReplay();
+    try { a.roundStart('seal', false, 100, undefined, keptAge); } finally { leaveKeptReplay(); }
+    a.setCues(MP2, dataAt);
+    const out: string[] = [];
+    for (let t = dataAt; t <= 110; t += 0.25) { p.calls.length = 0; a.frame(t); out.push(...p.calls.filter((c) => c.startsWith('music')).map((c) => `${t} ${c}`)); }
+    return out;
+  };
+  it('data in time: the intro at 5 s from the round\'s own start, not from the page\'s', () => {
+    expect(heard(0.5, 102)).toEqual(['104.5 music MUS_MP_SEAL_INTRO_4']);
+  });
+  it('data after that moment, or another\'s kept start (no age): nothing', () => {
+    expect(heard(0.5, 105)).toEqual([]);
+    expect(heard(null, 102)).toEqual([]);
   });
 });

@@ -247,6 +247,35 @@ describe('the hand-over', () => {
     page = null;
   });
 
+  // FIRST-LOAD-VEIL (LATER 3151; the owner: "all assets on the screen unpositionined and snap jaringly ... press xbox menu"):
+  // START is the Xbox pad's Menu button. The launcher's rules, its scale and its body used to go before the game page's sheets
+  // were asked for, so its own DEPLOYING panel stood unstyled for as long as they took.
+  it('the launcher keeps its look until the game page sheets are in, then gives it up whole; its first-load veil goes with it', async () => {
+    const waiting: (() => void)[] = [];
+    const r = await rig({ loadSheet: () => new Promise<void>((done) => { waiting.push(done); }) });
+    const veil = document.createElement('div');
+    veil.id = 'first-load-veil';
+    document.body.prepend(veil);
+    const root = document.documentElement;
+    const look = (): unknown => ({ mark: root.hasAttribute('data-console'), font: root.style.fontSize, input: root.getAttribute('data-input'), body: document.body.className });
+    r.ctl.press('options');
+    const before = look();
+    await settle(360);
+    expect(document.querySelector('#overlay .cx-launch')).not.toBeNull();       // the DEPLOYING panel is what stands there
+    expect(waiting).toHaveLength(2);
+    expect(look()).toEqual(before);
+    expect(before).toMatchObject({ mark: true });
+    // The game page's sheets load without applying: their rules never reach the launcher.
+    const added = (): (string | null)[] => ['styles.css', 'startup.css'].map((f) => document.querySelector(`link[href$="${f}"]`)!.getAttribute('media'));
+    expect(added()).toEqual(['not all', 'not all']);
+    for (const done of waiting.splice(0)) done();
+    await settle();
+    expect(added()).toEqual(['all', 'all']);
+    expect(r.at[0]).toMatchObject({ consoleMark: false, rootFont: '', dataInput: null, body: 'panel-collapsed ps2-look' });
+    expect(document.getElementById('first-load-veil')).toBeNull();
+    page = null;
+  });
+
   it('the query passes through as written, devmode included (CX-9a fix round, the B2 ruling: devmode is the game key)', async () => {
     const r = await rig({ search: '?menuflow&devmode&server=lobby.test' });
     r.ctl.press('options');
@@ -382,7 +411,7 @@ describe('the hand-over of a folder (DA-4; DA-3 review F2)', () => {
     publishDiscImage(document, assets);
     publishDisc(document, { state: 'ready', filename: 'SOCOM2' });
     const mount = vi.fn((): FrontEndMount => ({ canvas: document.createElement('canvas'), status: '', session: Promise.resolve(null), stop: () => {} }));
-    const session = { signOut: async () => {}, end: () => {} } as unknown as ModernSession;
+    const session = { state: () => 'signed-out', signOut: async () => {}, end: () => {} } as unknown as ModernSession;
     const launch = liveLaunch(document, { session, mount: mount as never, base: '/', sheets: [], loadSheet: async () => {} });
     const r = await launch.run({ suspend: () => {}, resume: () => {}, takeDown: () => {} });
     expect(r).toEqual({ ok: true });

@@ -6,6 +6,7 @@ import type { MatchCapabilities } from './matchCore';
 import { sideLoadoutOf } from './matchCore';
 import type { MatchFirearm } from './matchFirearm';
 import type { NetClient } from './net/client';
+import { replayingKept } from './net/keptEvents';
 import { BodyFlag, STANCE_CODES, type BodyState, type Team } from './net/protocol';
 import { probeLiftOf, rootY, type Stance } from './mover';
 import { GAME_ASPECT, PlayerCamera } from './playerCamera';
@@ -67,7 +68,7 @@ export interface MatchNetParts {
    * R4P-220: `setSubjectFeet`, the drawn body's feet for the view's own shake (POV_SHAKE_ADAPTATION); absent, none.
    */
   fly: Pick<FlyCamera, 'setPose'> & Partial<Pick<FlyCamera, 'setMagnification' | 'lookOptions' | 'aspect' | 'placeView' | 'setViewNear' | 'setSubjectOffset' | 'setSubjectFeet'>>;
-  loadouts: Pick<PlayerLoadout, 'picks' | 'type' | 'seated' | 'setType' | 'unseated' | 'roomAnswer'> & Partial<Pick<PlayerLoadout, 'setEquipmentLimit' | 'held' | 'tables'>>;
+  loadouts: Pick<PlayerLoadout, 'picks' | 'type' | 'seated' | 'setType' | 'unseated' | 'roomAnswer'> & Partial<Pick<PlayerLoadout, 'setEquipmentLimit' | 'setRoomBans' | 'held' | 'tables'>>;
   firearm: Pick<MatchFirearm, 'records' | 'roundEffects' | 'roundImpact' | 'died' | 'spawnKit'> & Partial<Pick<MatchFirearm, 'hurt' | 'threatThrow' | 'setSubjectView'>> & {
     /** NET-REFILL: `setNetRefill` optional for the stand-ins that build no `Fire`. */
     fire: Pick<MatchFirearm['fire'], 'undoReload' | 'restoreReload' | 'refundRound'> & Partial<Pick<MatchFirearm['fire'], 'setNetRefill' | 'setPressWindow'>>;
@@ -117,10 +118,10 @@ export const PART_DEPS = {
    * The room's projectiles flown on the page; its own told apart on a rejoin (PF-28); PF-36 (research 235 s4): the
    * room's pid for the page's own throw or charge (`placed`), a resting charge set off in the room (`detonate`).
    */
-  throwables: ['remoteGrenade', 'ownProjectiles', 'staleThrow', 'tagOwnProjectile', 'detonateProjectile', 'whiteOut', 'sceneRound'],   // LOW-2 (research 223 s6): a stale throw's item back; P2: the room's white-out
+  throwables: ['remoteGrenade', 'ownProjectiles', 'staleThrow', 'tagOwnProjectile', 'detonateProjectile', 'whiteOut', 'sceneRound', 'sceneProjectile', 'sceneProjectiles'],   // LOW-2 (research 223 s6): a stale throw's item back; P2: the room's white-out
   /** PF-34 (research 234 s5, s6): the room's drops on the page (a welcome's set too), the page's live kit after a pickup (`kit`). */
   worldDrops: ['drops', 'kitChanged'],
-  sound: ['reloadSound', 'deathVoice', 'hurtVoice', 'ring', 'roundAudio', 'objective', 'escorteeVoice'],   // HX-4a: the escortee's YES
+  sound: ['reloadSound', 'afterShotSound', 'deathVoice', 'hurtVoice', 'ring', 'roundAudio', 'objective', 'escorteeVoice'],   // HX-4a: the escortee's YES
   taunts: ['taunt'],                                  // web research 301: the room's taunts heard (`./matchTaunts`)
   chat: ['communication'],                            // web research 302: the room's tactical orders and messages heard (`./matchChat`)
   voice: ['voiceFloor', 'voiceFrame'],                // SVC-20b-page: the page's floor entry and the room's voice frames (`./voice/voiceClient`)
@@ -256,6 +257,7 @@ export function matchNetDeps<C extends MatchCapabilities>(p: MatchNetParts & { c
     recordOf: (id) => { const t = p.map()?.arsenal?.table; return t?.records.get(id) ?? t?.turretRecords?.get(id) ?? null; },
     picks: (team) => loadouts.picks(team),
     equipmentLimit: (limit) => loadouts.setEquipmentLimit?.(limit),
+    roomBans: (bans) => loadouts.setRoomBans?.(bans),            // ROOM-BANS
     // Protocol 9: the page's type per side, for the hello and each request.
     types: () => ({ seal: loadouts.type('seal'), terrorist: loadouts.type('terrorist') }),
     // A seat taken: the room's type held (S2 round 3), the page's choice asked for again; a demotion ends a staging.
@@ -386,7 +388,9 @@ export function matchNetDeps<C extends MatchCapabilities>(p: MatchNetParts & { c
     deps.remoteGrenade = (kind, from, velocity, owner, pid, phase, ageTicks) => {
       // Review F4: the table `threatThrow` resolves the record in -- the map's, else the live kit's (`./matchFirearm`).
       const table = p.map()?.arsenal?.table ?? loadouts.tables?.() ?? null;
-      if (threatThrown(kind, phase, table?.arsenal.byName.get(kind)?.id ?? null)) threatThrow(kind, from, owner);
+      // F2 (R2749, JOINER_KEPT_PRESENTATION_READING): a throw kept from the load is folded, not announced -- no mark lights
+      // for it, as a direct welcome's hydrate lights none; it still flies (the core steps it silently).
+      if (!replayingKept() && threatThrown(kind, phase, table?.arsenal.byName.get(kind)?.id ?? null)) threatThrow(kind, from, owner);
       if (ageTicks !== undefined) thrown(kind, from, velocity, owner, pid, phase, ageTicks);
       else thrown(kind, from, velocity, owner, pid, phase);
     };

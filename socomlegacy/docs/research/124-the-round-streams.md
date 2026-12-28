@@ -185,6 +185,27 @@ nulling the data only on a map load (the review of 8d91abaa, finding 1).
   master's x4 lift less 2 dB while his music was taken back to unity: the line some 10 dB over his music, which may be
   what the playtest heard. The console's relative mix -- 989snd's stream vol and pan, the VPK pairs, the groups' masters,
   the SPU voice's scale -- is PLAT-36's to measure (`PS2X_AUDIO_DUMP`, `tools_py/parity/audio_envelope.py`).
+- **Both preferences applied, by the owner's word (2026-12-14, H48; his answer of 2026-12-13, R2503: "apply Chris's -2 dB
+  round-result announcement and 12 dB music duck AS A RECORDED PREFERENCE").** A departure from the original by the
+  owner's word, labelled (the parity rule's clause 6 is unchanged: this one is his to apply), in viewer
+  `src/resultLineMix.ts`: the line at `RESULT_LINE_GAIN_DB_OWNER` (-2 dB) beside `RESULT_LINE_GAIN_DB_ORIGINAL` (0: VOLUME
+  1.0, above); the slot at `RESULT_MUSIC_DUCK_GAIN_OWNER` (0.25) for the line's length, then linear to 1 over
+  `RESULT_MUSIC_DUCK_RELEASE_S_OWNER` (0.05 s), beside `RESULT_MUSIC_DUCK_GAIN_ORIGINAL` (1: no duck). On the original's
+  side (the review of 2026-12-14, which corrected the first wording): the line is on a voice of its own (flag 0x80) and
+  the music in the one-voice slot (flag 0x800), so the music does sound under the line -- MP2 starts both at once, MP51
+  the music 2 s after -- and no command lowers the slot meanwhile. Chris's values, applied to the port's own levels (each
+  stream at its group's, `roundStreamGains`), not to his tree's mix. Which line (the controller's ruling on that review):
+  the round-result announcement alone -- the winner speech, the map's elimination lines (`^PH_0014` and `^PH_0002` on 19
+  maps, `^PH_0014` alone on MP61, MP62 and MP73), wherever a branch speaks them (after an elimination, and closing BOMB DEFUSED or a detonation on MP1, MP7, MP9,
+  MP12, MP72, MP83, a rescue or the hostage kills on MP6, MP10, MP11, MP71, the hostage kills on MP52, MP53, MP82, an
+  ESCORT elimination) -- through `RoundAudioOut.resultVoice` and `GameAudio.playResultLine`; BOMB DEFUSED (`^PH_0003`),
+  `^PH_0004`, the breach's `^*PT_0021` / `^*PT_0024`, the extraction's `^*PT_0055` / `^*PT_0051`, `^PH_0050`, the intro,
+  the one-shots and every other voice as before; a stop of the slot (a new round, a map) ends the duck. The duck is the
+  output's, on the audio clock (`WebAudioOut.duckMusic`: the slot's duck node held by AudioParam automation; the review
+  of 2026-12-14, fix 3 -- first built on the slot's live gains, which a stalled frame held past the release); an output
+  with no `playStream` keeps the line's -2 dB as its play's after-render gain. Held by viewer
+  `test/resultLineMix.test.ts` (unit tests; not heard in a browser). The round-end dump above would still measure the
+  original's mix.
 
 ## 8. Placeholders and readings
 
@@ -193,6 +214,7 @@ nulling the data only on a map load (the review of 8d91abaa, finding 1).
 | `STREAM_LEVEL_READING` (`viewer/src/audio.ts`) (retired) | a stream's gain into the master | was the decoded PCM at full scale, unlifted (0.25), one level for all; now each stream at its group's level, `roundStreamGains` (`@s2u/sound`): a line (group 2, DIALOG 1.0, mono) 0.24995 a side, the music (group 1, MUSIC 0.74, stereo VPK) 0.27321 a channel -- research 186 §3.1 STREAM_LEVEL (STRONG; the tuners' groups disassembled, Harry62's saved masters). The pan table is 989SND.IRX's table 1 at 0x1c600 (`FUN_00019578`; floored, entry 90 = 11584), so the line is 8190 / 0x7ffe exactly | retired 2026-10-04 (PF-08) |
 | `MUSIC_SLOT_HANDOVER_READING` (`viewer/src/audio.ts`) (retired) | when a slot cue starts after the one it replaces | was: the 2 s fade read, the stop not traced (§7). Settled by research 186 §3.1 (STRONG): the EE's timer stops the faded sound at 2.0 s (`FUN_00346ea0` -> StopSound, D:L244358-244385) and `FUN_003492b0` starts the pending cue; the fade is 989snd's AutoVol over 480 ticks, silent at 381 (1.588 s). Now `MUSIC_SLOT_HANDOVER_SECONDS` (2) with the stepped fade | retired 2026-10-04 (PF-09) |
 | `UNLOCK_RETRY_PLACEHOLDER` (`viewer/src/roundAudio.ts`) | a cue the locked page refused: tried every 0.25 s for 5 s; a cue later than 5 s is not played | a browser adaptation (the autoplay rules); the console has no lock; Chris's values; only the lock is retried (§6) | open |
+| `LAUNCH_KEPT_START_READING` (`viewer/src/net/keptEvents.ts`) | round 1's start in a lobby's launch, kept by the loading screen it ends | the seat was in the round from its start, so its intro is heard at its own moment (§12); a joiner, a reconnect and every spectator stay silent. Settles it: the audio of two seated consoles and of a spectator (from the launch, and entering within the WAIT) at a round's start, on a map other than MP6 | open |
 | `LATE_STREAM_DATA_READING` (`viewer/src/roundAudio.ts`) | a cue whose stream data reached the page after its moment | the console has no such case (the blocks load with the mission, a stream reads from the disc as it plays: §3), so no note establishes it; the conservative choice: not played late, a step still to come plays at its moment (§12). Settles it: the console's own start latency of the intro after the round's start (a PS2X audio dump or a capture, PLAT-36) | open |
 | `ROUND_CUE_CONDITIONS_READING` (`viewer/src/roundCues.ts`) | an `IF`'s conditions all required, the elimination branches' `EXPRESSION` (command 43) true | the operators after the conditions are not decoded; the room decides the elimination (§5) | resolved, retired in web sprint 26 (PF-12): the operators are decoded and the conditions evaluated as `FUN_0025e960` does (`evaluateCondition`; research 179 s9.9, 210 s2); the 22 maps' cues are unchanged |
 | `VPK_LOOP_READING` | a `LOOP` music cue's loop | `LOOP` under `ST` on 9 `SMUS` entries, beside it on 12 (§3); the loop point in a VPK is not read; none of the round's cues loops | *note only*: PLAT-22 |
@@ -275,6 +297,21 @@ comes (the round is decided without it). The lock's retry (`UNLOCK_RETRY_PLACEHO
 due with its data in. The moment is compared with the data's arrival (until the review's finding 3 of 2026-10-02 it was the
 next frame's clock, so data landing within a frame before the moment missed it); the step then plays at the next frame. What would settle a tolerance: the console's own start latency of the intro after the round's
 start (a PS2X audio dump or a capture of a round's start, PLAT-36). Its row: research 101 §4 (PLAT-22).
+
+**`LAUNCH_KEPT_START_READING`** (`packages/viewer/src/net/keptEvents.ts`; ROUND1-INTRO, 2026-12-23) [reading, pending
+review]. In a match made in the lobby, round 1's `roundStart` is what ends the loading screen, and the match is made just after
+it, so that start is always one of the events the lobby's connection kept. Kept events present nothing
+(`JOINER_KEPT_PRESENTATION_READING`), so from 2026-12-15 round 1's intro was never heard, on either page (played on Sujo:
+the data in, the page up 0.1 to 0.3 s after the start, no music; round 2's intro heard). The rule is a joiner's, and a seat of
+the launch is none: it was in the round from its start. That such a console plays the intro is a reading: each map's script
+picks it by the console's own `player_team` (§5), and every console running its own copy of the script is traced for MP6
+alone (research 191 §2.6). So the seat's own start -- round 1's, with the seat's `spawn` kept before it and after its latest welcome, `ghosts` not naming it -- is dated by the room's
+ticks and its intro plays at its own moment; a step already past is let go (`LATE_STREAM_DATA_READING`). Silent as before: a
+later joiner, a seat the start passed by (a member whose load ended after the room stopped waiting for it is one), a
+reconnect, a later round's kept start, and a spectator. Not settled, and kept silent: a spectator who comes in within the
+start's WAIT, and one in the lobby from the launch (his start is kept and he has no spawn; round 2's intro he hears) -- the
+original's is not traced for either. What would settle them: the audio of two seated consoles, and of a spectator there from
+the launch and one entering within the WAIT, at a round's start on a map other than MP6.
 
 **What is not wired, or not settled.**
 - **A page seated mid-round** (a welcome into a round in play, a promotion) gets no intro: no `roundStart` reaches it,

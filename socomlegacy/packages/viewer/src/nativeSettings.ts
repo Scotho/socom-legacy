@@ -11,6 +11,9 @@ import { pageUiTextures, type PageUiTextures } from './frontEndAssets';
 import { NATIVE_OPTIONS_DIALOGS, NativeOptionsHost, nativeOptionsMissing, type NativeOptionsAssets, type NativeOptionsState } from './nativeOptionsHost';
 import type { RasterOptions } from './uiCompositorView';
 import { CpuUiPresenter, type UiPresenter } from './uiPresenter';
+import { pageDeviceClass } from './deviceClass';
+import { FrontEndText } from './frontEndText';
+import { observeHudSmoothing } from './hudPreferences';
 import { frameCanvas } from './brightness';
 import { uiGpuFrontFrameOptions } from './uiGpuFront';
 import { UiGpuCanvasMount, type UiGpuLoader, type UiGpuMountSurface, type UiGpuResolveAt } from './uiGpuSurfaceMount';
@@ -72,6 +75,13 @@ export interface NativeSettingsGpu {
 export const NATIVE_SETTINGS_GPU_ATTRIBUTE = 'nativeSettingsGpu';
 
 /**
+ * MENU-FONT-SMOOTHING (a browser adaptation, `./frontEndText`): the overlay's text canvas's data attribute (its CSS box,
+ * `./styles.css`). The Xbox class has none: a canvas of the window's size beside a running match is memory nobody has
+ * measured there, so its overlay is the frame alone, as before.
+ */
+export const NATIVE_SETTINGS_TEXT_ATTRIBUTE = 'nativeSettingsText';
+
+/**
  * The owner, 2026-11-01 ("Cap overlay at 2x"; a browser adaptation under HD (GoE SouL), not a game value): the in-match
  * Settings overlay draws at the menus' scale capped at 2 -- 1280 x 896 under the pack's 4x, still sampled from the HD
  * images through the menus' lookup -- since its software frame is drawn over a running match. The menus and the
@@ -80,7 +90,7 @@ export const NATIVE_SETTINGS_GPU_ATTRIBUTE = 'nativeSettingsGpu';
 export const HD_OVERLAY_SCALE_LIMIT = 2;
 
 /** A draw list's frozen copy and the HD state it was drawn under (HD-4 review F1). */
-interface ShownFrame { items: unknown; scale: number; hd: unknown; version: number | undefined }
+interface ShownFrame { items: unknown; scale: number; hd: unknown; version: number | undefined; smooth: boolean }
 
 /** Structural equality of two draw lists' values (plain objects, arrays, typed arrays, primitives). */
 export function sameDrawValue(a: unknown, b: unknown): boolean {
@@ -130,6 +140,9 @@ export class NativeSettings {
   private gpuAsked = false;
   /** GM-19a: what drew the frame on show (the GPU surface or the software presenter), for `readFrame`. */
   private drawer: UiPresenter | null = null;
+  /** MENU-FONT-SMOOTHING: the overlay's text, drawn over its frame while Font smoothing is on; null while closed. */
+  private text: FrontEndText | null = null;
+  private textOff: (() => void) | null = null;
   /** WM-6A: Settings last closed into the launcher (ADVANCED), until START asks (`closedIntoLauncher`). */
   private launched = false;
   constructor(private readonly o: NativeSettingsOptions) {}
@@ -248,6 +261,7 @@ export class NativeSettings {
       doc.body.append(canvas); this.canvas = canvas; this.shown = null;
       frameCanvas(canvas);   // Reuse the landed shared picture effect; no independent brightness implementation.
       this.mountGpu(doc, canvas);
+      this.mountText(doc, canvas);
       // #718 (Chris's native slider input) on both canvases (GM-19a merge): the same pointer on whichever is shown, each
       // released at close -- one per open, as the editor (its input) is made per open.
       if (this.editor) {
@@ -293,6 +307,21 @@ export class NativeSettings {
     } else this.gpuMount?.reattach();
   }
 
+  /** MENU-FONT-SMOOTHING: the overlay's text layer, one per open (`close` ends it). */
+  private mountText(doc: Document, canvas: HTMLCanvasElement): void {
+    if (pageDeviceClass() === 'xbox') return;
+    const text = this.text = new FrontEndText({ doc, id: '', twin: canvas, over: () => this.gpuMount?.canvas ?? canvas, place: (el) => { el.dataset[NATIVE_SETTINGS_TEXT_ATTRIBUTE] = 'true'; } });
+    this.textOff = observeHudSmoothing((on) => { text.set(on); });
+  }
+
+  private dropText(): void { this.textOff?.(); this.textOff = null; this.text?.stop(); this.text = null; }
+
+  /** The editor's frame through `presenter`, its text over it while Font smoothing is on. */
+  private present(presenter: UiPresenter, editor: NativeOptionsHost, options: RasterOptions): void {
+    const { textures } = editor.assets;
+    presenter.present(this.text?.lift(editor.last, textures, options) ?? editor.last, textures, options);
+  }
+
   /** The software presenter on the overlay's canvas (GM-09), made once per canvas: the canvas follows the frame's size (HD-4). */
   private software(canvas: HTMLCanvasElement): CpuUiPresenter {
     const ctx = canvas.getContext('2d');
@@ -309,6 +338,7 @@ export class NativeSettings {
     this.releasePointer?.(); this.releasePointer = null;
     this.canvas?.remove(); this.canvas = null;
     this.gpuMount?.detach();
+    this.dropText();
     this.error = error instanceof Error ? error.message : String(error);
     this.phase = 'unavailable';
   }
@@ -352,10 +382,11 @@ export class NativeSettings {
         // answers (`version`: a replacement landed) changed since the frame the canvas shows. At scale 1 every frame is
         // drawn, as before (the bitmaps the list names are not watched, so a skip there is not proven identical).
         const s = this.shown;
-        if (s && s.scale === scale && s.hd === hd.hd && s.version === version && sameDrawValue(s.items, editor.last)) return;
+        const smooth = this.text?.smooths === true;
+        if (s && s.scale === scale && s.hd === hd.hd && s.version === version && s.smooth === smooth && sameDrawValue(s.items, editor.last)) return;
         let items: unknown = null;
         try { items = structuredClone(editor.last as UiDrawItem[]); } catch { items = null; }   // a list it cannot copy is drawn every frame
-        this.shown = items === null ? null : { items, scale, hd: hd.hd, version };
+        this.shown = items === null ? null : { items, scale, hd: hd.hd, version, smooth };
       } else this.shown = null;
       // GM-09: through the presenter (today's software path, byte for byte). HD-4: the canvas follows the frame's size
       // (its CSS box, and so the taps' 640 x 448 mapping, are unchanged), set before the put.
@@ -363,7 +394,7 @@ export class NativeSettings {
       if (this.presenter?.target !== ctx) {
         this.presenter = new CpuUiPresenter(ctx, { fit: (w, h) => { if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } } });
       }
-      this.presenter.present(editor.last, editor.assets.textures, got ? { transparent: true, ...hd, scale } : { transparent: true });
+      this.present(this.presenter, editor, got ? { transparent: true, ...hd, scale } : { transparent: true });
       this.drawer = this.presenter;
     }
   }
@@ -385,11 +416,11 @@ export class NativeSettings {
     const options = uiGpuFrontFrameOptions(hd, gpu && g!.hdOn(hd.scale));
     this.shown = null;
     if (gpu && surface) {
-      surface.present(editor.last, editor.assets.textures, options);
+      this.present(surface, editor, options);
       this.drawer = surface;
     } else {
       const software = this.software(this.canvas!);
-      software.present(editor.last, editor.assets.textures, options);
+      this.present(software, editor, options);
       this.drawer = software;
     }
     g?.drawn(gpu);
@@ -427,6 +458,7 @@ export class NativeSettings {
     try { this.editor?.close(); } finally {
       this.editor = null;
       this.releasePointer?.(); this.releasePointer = null;                                          // #718
+      this.dropText();
       if (this.canvas) {                                                                            // GM-19a: kept, emptied
         this.canvas.remove();
         (this.canvas.getContext('2d') as { clearRect?(x: number, y: number, w: number, h: number): void } | null)?.clearRect?.(0, 0, this.canvas.width, this.canvas.height);

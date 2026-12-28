@@ -12,8 +12,8 @@ import { WorldState } from '../src/worldState';
 
 /**
  * LATER 852 (the owner's playtest of agent/mega 841270596, 2026-11-10: on Desert Glory the first damage to some
- * destructibles hitched the frame; later hits did not). A death's fade (`SCENE_NODE_MOTION_PLACEHOLDER`'s fade of a
- * flown part, or a program's `OBJECT_OPACITY_FROM_TO` -- MP6's `crate_part_fly`) reaches the drawing through
+ * destructibles hitched the frame; later hits did not). A death's fade (a program's `OBJECT_OPACITY_FROM_TO` -- MP6's
+ * `crate_part_fly`; before LATER 1952 batch 5 also `SCENE_NODE_MOTION_PLACEHOLDER`'s fade of a flown part, now flown) reaches the drawing through
  * `WorldView.setNodeOpacity`, which draws a node under opacity 1 with its shared material's fading twin (PB-9b,
  * `drawFaded`). The twin was made, and its program built and linked, in the frame of the first fade of each shared
  * material -- the first crate, bottle, cup, ashtray, tire pile, barrel or truck part of its texture -- while the load's
@@ -124,7 +124,7 @@ const FIXTURES = process.env.S2U_TEST_FIXTURES ? resolve(process.env.S2U_TEST_FI
 const MP6 = fixture('RUN/MP6.ZDB') !== null;
 
 describe(`LATER 852: Desert Glory's destructibles, on its fixture${MP6 ? '' : ' (skipped: test-fixtures absent)'}`, () => {
-  it.skipIf(!MP6)("every death's fade on MP6 draws with a twin the load's warm-up compiled (crates, pallets, bottles, cups, ashtrays, the tire pile, the barrel, the truck)", async () => {
+  it.skipIf(!MP6)("every death's fade on MP6 draws with a twin the load's warm-up compiled (the crates' and pallets' own fades; the flown props fade no more, LATER 1952 batch 5)", async () => {
     const map = await loadMap(new FsAssetSource(FIXTURES), 'RUN/MP6.ZDB');
     const view = buildWorld(map);
     for (const task of [...view.revealWorld, ...view.revealProps]) task();
@@ -150,9 +150,11 @@ describe(`LATER 852: Desert Glory's destructibles, on its fixture${MP6 ? '' : ' 
         }
       }
     }
-    for (const anim of ['hit_cratesmall', 'hit_crate01', 'hit_pal3x_1', 'beer1', 'tincup1', 'ashtray', 'tire_pile_hit', 'barrel_dest', 'truck_stop_gas_hit']) {
-      expect(faded.has(anim), anim).toBe(true);
-    }
+    // The program's own fades (`crate_part_fly`'s OBJECT_OPACITY_FROM_TO): the crates and pallets.
+    for (const anim of ['hit_cratesmall', 'hit_crate01', 'hit_pal3x_1']) expect(faded.has(anim), anim).toBe(true);
+    // LATER 1952 batch 5: a flight no program fades flies on the page (SCENE_NODE_MOTION_PLACEHOLDER 'pageFlightHullStands')
+    // and is put on no twin -- the bottles, cups, ashtrays, the tire pile, the barrel (faded before batch 5); the truck too.
+    for (const anim of ['beer1', 'tincup1', 'ashtray', 'tire_pile_hit', 'barrel_dest', 'truck_stop_gas_hit']) expect(faded.has(anim), anim).toBe(false);
     expect([...cold.keys()].sort()).toEqual([]);
   }, 120_000);
 });

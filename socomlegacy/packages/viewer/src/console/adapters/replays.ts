@@ -1,9 +1,12 @@
+import { featureKeys, holdKeyMatches, storedFeatureBinds } from '../../padExtras';
+import { pageShortcut, replayBoardKeys, startMenuKey } from '../../startMenuKeys';
 import { mapVariantLabel } from '@s2u/archive/mapNames';
 import { accountServiceBase, replayDevDoors } from '../../connectHost';
 import {
   accountReplaySource, durationText, httpReplaySource, nextCursor, ownPlayerOf, replayKey, ReplayListError, type ReplayEntry, type ReplayListFailure,
   type ReplayListSource,
 } from '../../modern/replays/data';
+import { participantNames } from '../../modern/replays/opening';
 import type { ReplayStage, ReplayStageContext } from '../../modern/replays/stage';   // LUI-20: `mountReplayWatch`'s context
 import { mountReplayMenu } from '../../modern/replays/replayMenu';
 import { MU_REPLAY_JUMP_SECONDS_ADAPTATION, TRANSPORT_ACT_EVENT, type TransportAction } from '../../modern/replays/transport';
@@ -88,7 +91,16 @@ export const VIEWER_FULL_STAGE = 'data-full-stage';
 const RELEASE_PREVENTED = new Set([' ', 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
 
 /** CX-15: what the console's D-pad walks in the viewer: its native controls (the page walker's `PAD_WALKED`, as the viewer holds them). */
-const WALKED = 'button, input';
+const WALKED = 'button, input, select, a[data-clip-open][href]';
+
+// Browser adaptation. Arc places existing controls in a grid, independent of their source order.
+// Match arc.css even on a compact screen, where the seek rail gets a line of its own.
+const ARC_LOWER = [
+  '[data-arc-camera]', '[data-arc-speed]', '[data-arc-loop]', '[data-action=jump-back]',
+  '[data-action=toggle]', '[data-action=jump-forward]', '[data-arc-edit]', '[data-extra-cycle]',
+  '[data-clip-toggle]', '[data-share]',
+];
+const ARC_UPPER = ['[data-seek] input[type=range]', '[data-action=round-back]', '[data-arc-round]', '[data-action=round-forward]'];
 
 /**
  * RV2-04 (RV2.R4): the pad's ring on the control the console's D-pad stands on in the viewer -- the cx layer's own
@@ -243,9 +255,11 @@ export function liveReplays(notify: () => void, deps: ReplaysDeps = {}): LiveRep
     // LUI-20: the layer and its handle are `mountReplayWatch`'s (below), which the public replay page opens too
     return mountReplayWatch(doc, {
       id, entry, fullStage: true, keyboard, notify,
+      viewer: { hudBack: 'Replays' }, // The mounted list keeps its page and restores the opening row on close.
       attach: (layer) => { (doc.querySelector('.cx-app') ?? doc.body).append(layer); },
       context: {
         base, ticket: () => session.ticket(), name: session.account()?.name ?? 'Replay',
+        participants: () => session.ticket() ? participantNames(entry, session.account()?.name) : [],
         devDoors: replayDevDoors(win.location.search, dev),              // SA-9b: a production build never
       },
       ...(deps.stage ? { stage: deps.stage } : {}),
@@ -305,8 +319,8 @@ export interface ReplayWatchOptions {
   opened?(h: ReplayWatchHandle): void;
   /** The handle closed. */
   closed?(h: ReplayWatchHandle): void;
-  /** The public page's viewer options: Back's word, a link's start. */
-  viewer?: Pick<ReplayViewerOptions, 'backLabel' | 'start'>;
+  /** Both Watch routes supply the origin of a contextual Back. The public page also has a link start and fallback label. */
+  viewer?: Pick<ReplayViewerOptions, 'backLabel' | 'hudBack' | 'start'>;
 }
 
 /**
@@ -321,6 +335,7 @@ export function mountReplayWatch(doc: Document, opt: ReplayWatchOptions): Replay
   // host.
   const layer = doc.createElement('div');
   layer.setAttribute(VIEWER_LAYER, '');
+  if (opt.keyboard) layer.dataset['viewerKeys'] = '';
   if (opt.fullStage) layer.setAttribute(VIEWER_FULL_STAGE, '');   // LUI-16: the launcher's layer fills its stage (LUI-20: not the public page's)
   layer.dataset['replays'] = '';
   layer.dataset['mode'] = 'viewer';
@@ -333,27 +348,40 @@ export function mountReplayWatch(doc: Document, opt: ReplayWatchOptions): Replay
   let viewer: ReplayViewer | null = null;
   /** The control the console's pad stands on (kept when the document's focus leaves the viewer: a legend's click). */
   let last: HTMLElement | null = null;
-  /** LUI-10: drawn -- no `display: none` on it or a box around it (the Names control's other form): a focus there fails. */
+  /** LUI-10: a control under a hidden or inert box cannot take focus. */
   const drawn = (c: HTMLElement): boolean => {
     const view = doc.defaultView;
-    for (let n: HTMLElement | null = c; view && n && n !== layer; n = n.parentElement) if (view.getComputedStyle(n).display === 'none') return false;
+    for (let n: HTMLElement | null = c; n && n !== layer; n = n.parentElement) {
+      if (n.inert || view?.getComputedStyle(n).display === 'none') return false;
+    }
     return true;
   };
   // LUI-17 (RB.R9): the replay menu open, the walk is its items alone, and a control outside it is no stand
-  const controls = (): HTMLElement[] => [...(menu.isOpen() ? menu.el : layer).querySelectorAll<HTMLElement>(WALKED)]
-    .filter((c) => !c.matches(':disabled') && !c.closest('[hidden]') && drawn(c));
-  const inMenu = (c: HTMLElement): boolean => !menu.isOpen() || menu.el.contains(c);
+  // Native fullscreen shows only its target. The menu and the header live outside that subtree.
+  const fullTarget = (): Element | null => {
+    const target = doc.fullscreenElement;
+    return target && layer.contains(target) && !target.contains(menu.el) ? target : null;
+  };
+  const scope = (): Element => menu.isOpen() ? menu.el : fullTarget() ?? layer;
+  // Remembered focus and the D-pad walk must both respect a hidden picker or a recording's inert controls.
+  const reachable = (c: HTMLElement | null): c is HTMLElement => !!c &&
+    scope().contains(c) && !c.matches(':disabled') && !c.closest('[hidden], [inert]') && drawn(c);
+  const controls = (): HTMLElement[] => [...scope().querySelectorAll<HTMLElement>(WALKED)].filter(reachable);
   const at = (): HTMLElement | null => {
     const a = doc.activeElement as HTMLElement | null;
-    if (a && layer.contains(a) && a.matches(WALKED) && inMenu(a)) return a;
-    return last && layer.contains(last) && !last.matches(':disabled') && inMenu(last) ? last : null;
+    if (a?.matches(WALKED) && reachable(a)) return a;
+    return reachable(last) ? last : null;
   };
-  const isRange = (c: HTMLElement): c is HTMLInputElement => c.tagName === 'INPUT' && (c as HTMLInputElement).type === 'range';
+  const isRange = (c: HTMLElement): c is HTMLInputElement | HTMLButtonElement =>
+    c.matches('input[type="range"], button[data-clip-handle][role="slider"]');
+  const isSelect = (c: HTMLElement): c is HTMLSelectElement => c.tagName === 'SELECT';
   const focus = (c: HTMLElement): void => {
     for (const o of layer.querySelectorAll(`.${PAD_RING}`)) o.classList.remove(PAD_RING);
     c.classList.add(PAD_RING);                               // RV2-04: the cx layer's pad ring (shared/ds, `../replay.css`)
     last = c;
     c.focus({ preventScroll: true });
+    // Both the clip drawer and its montage list can scroll on their own.
+    if (c.closest('[data-clip]')) c.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   };
   const move = (delta: number): void => {
     const all = controls();
@@ -361,8 +389,59 @@ export function mountReplayWatch(doc: Document, opt: ReplayWatchOptions): Replay
     const i = all.indexOf(at() as HTMLElement);
     focus(all[i < 0 ? (delta > 0 ? 0 : all.length - 1) : (i + delta + all.length) % all.length]!);
   };
+  // Many buttons share the rail above. A trip up and back should return to the same button.
+  let below: { top: HTMLElement; bottom: HTMLElement } | null = null;
+  const arcTarget = (cur: HTMLElement, dir: 'up' | 'down' | 'left' | 'right'): HTMLElement | null => {
+    const bar = cur.closest('[data-arc] [data-transport]');
+    if (!bar) return null;
+    const row = (selectors: string[]) => selectors.map(sel => bar.querySelector<HTMLElement>(sel)).filter(reachable);
+    const lower = row(ARC_LOWER), upper = row(ARC_UPPER);
+    const bottom = lower.includes(cur);
+    if (!bottom && !upper.includes(cur)) return null; // Native walk inside pickers, clip tools and trim handles.
+    if (dir === 'left' || dir === 'right') {
+      // The seek input consumes horizontal steps before this walk.
+      const line = bottom ? lower : upper;
+      return line[(line.indexOf(cur) + (dir === 'left' ? -1 : 1) + line.length) % line.length]!;
+    }
+    if (bottom && dir === 'up') {
+      const round = upper.find(c => c.matches('[data-arc-round]'));
+      const top = (cur.matches('[data-clip-toggle], [data-share]') && round) || upper[0];
+      below = top ? { top, bottom: cur } : null;
+      return top ?? null;
+    }
+    if (!bottom && dir === 'down') {
+      if (cur === below?.top && lower.includes(below.bottom)) return below.bottom;
+      return (cur.matches('input') ? lower.find(c => c.matches('[data-action=toggle]')) : lower.at(-1)) ?? lower[0] ?? null;
+    }
+    // Up from Seek visits the range above it, otherwise Players/Events in document order.
+    if (dir === 'up' && cur.matches('input')) {
+      return row(['[data-arc-trim][data-arc-range] [data-arc-move]'])[0] ?? null;
+    }
+    // Down from a tool enters its open panel. Otherwise leave for the corner controls.
+    const all = controls();
+    const tool = cur.matches('[data-clip-toggle]') ? all.find(c => c.closest('[data-clip]'))
+      : cur.matches('[data-arc-edit]') ? all.find(c => c.matches('[data-clip-handle]'))
+      : cur.matches('[data-share]') ? all.find(c => c.closest('[data-share-status]')) : null;
+    return tool ?? all.find(c => c.closest('[data-arc-corner]')) ?? all.find(c => !bar.contains(c)) ?? cur;
+  };
+  /** Browser adaptation. Left and Right change one choice. Up and Down stay available to leave a picker. */
+  const choose = (select: HTMLSelectElement, delta: number): void => {
+    for (let i = select.selectedIndex + delta; i >= 0 && i < select.options.length; i += delta) {
+      const option = select.options[i]!;
+      if (option.closest('[disabled], [hidden], [inert]')) continue;
+      select.selectedIndex = i;
+      select.dispatchEvent(new Event('input', { bubbles: true }));
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      break;
+    }
+  };
   /** The seek bar's step by its pad step (`data-pad-step`: the jump in ticks), as the page walker steps a range. */
-  const step = (input: HTMLInputElement, delta: number): void => {
+  const step = (input: HTMLInputElement | HTMLButtonElement, delta: number): void => {
+    if (!('stepUp' in input)) {
+      // The clip slider owns the one-tick preview and its limits. No physical code to trigger a rebound shortcut.
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: delta < 0 ? 'ArrowLeft' : 'ArrowRight', cancelable: true }));
+      return;
+    }
     const by = Number(input.dataset['padStep']);
     const lo = input.min === '' ? 0 : Number(input.min), hi = input.max === '' ? 100 : Number(input.max);
     if (by > 0) input.value = String(Math.min(hi, Math.max(lo, Number(input.value) + delta * by)));
@@ -374,7 +453,7 @@ export function mountReplayWatch(doc: Document, opt: ReplayWatchOptions): Replay
   /**
    * LUI-17 (RB.R9; `../../modern/replays/viewerKeys` `ReplayWatchPad`): the pad map's side of the handle. The viewer's box
    * (`[data-viewer]`) takes a transport act as an event (`TRANSPORT_ACT_EVENT`); the replay menu sits in this layer over
-   * the viewer, opened by START held. `before`: the control the walk stood on when the menu opened, its focus again
+   * the viewer, opened by START or the bound key. `before`: the control the walk stood on when the menu opened, its focus again
    * when the menu closes.
    */
   const viewerBox = (): HTMLElement | null => layer.querySelector<HTMLElement>('[data-viewer]');
@@ -384,13 +463,19 @@ export function mountReplayWatch(doc: Document, opt: ReplayWatchOptions): Replay
   let before: HTMLElement | null = null;
   const menu = mountReplayMenu(doc, {
     root: viewerBox,
-    act: transportAct,
+    screen: () => viewer?.startMenu() ?? null,
+    leave: () => viewer?.close(),
     focus,
-    closed: () => {
-      const to = before && layer.contains(before) && !before.matches(':disabled') && !before.closest('[hidden]') ? before : null;
+    closed: (restore) => {
+      layer.removeAttribute('data-start-screen');
+      viewer?.menuPause(false, restore);
+      const box = viewerBox();
+      if (box) box.inert = false;
+      const to = reachable(before) ? before : layer.querySelector<HTMLElement>('[data-seek] input[type="range"]');
       before = null;
-      if (to) focus(to);
-      else if (menu.el.contains(doc.activeElement)) viewerBox()?.focus({ preventScroll: true });
+      last = null;
+      if (reachable(to)) focus(to);
+      else box?.focus({ preventScroll: true });
       opt.notify();
     },
   });
@@ -410,17 +495,53 @@ export function mountReplayWatch(doc: Document, opt: ReplayWatchOptions): Replay
   doc.addEventListener('click', onHintClick);
   /** LUI-17 mend: Circle with the world focused -- the focus to the control last walked, else the seek bar, else the box. */
   const backFromWorld = (): void => {
-    const ok = (c: HTMLElement | null): c is HTMLElement => !!c && layer.contains(c) && !c.matches(':disabled') && !c.closest('[hidden]') && drawn(c);
     const seek = layer.querySelector<HTMLElement>('[data-seek] input[type="range"]');
-    const to = ok(last) ? last : ok(seek) ? seek : null;
+    const to = reachable(last) ? last : reachable(seek) ? seek : null;
     if (to) focus(to);
     else viewerBox()?.focus({ preventScroll: true });
     opt.notify();
   };
-  const toggleMenu = (): void => {
-    if (menu.isOpen()) { menu.close(); return; }
+  // BXR-2 browser adaptation. Both routes sample logical SELECT before acting on the other pad buttons.
+  // Entering the hold spends any keys already down. Their repeats cannot restart motion after release.
+  const boardKeys = new Set<string>();
+  let selectDown = false, selectBoard = false;
+  const keysDown = new Map<string, boolean>();   // physical code -> spent until release
+  const boardHeld = (): boolean => boardKeys.size > 0 || selectBoard;
+  // Keep the focused control enabled. Disabling it can blur the layer and release the hold.
+  const guardPointer = (e: Event): void => {
+    if (!boardHeld()) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  for (const type of ['pointerdown', 'mousedown', 'click', 'dblclick']) layer.addEventListener(type, guardPointer, true);
+  const clearBoard = (): void => { boardKeys.clear(); selectBoard = false; };
+  const takeBoard = (): void => {
+    for (const code of keysDown.keys()) keysDown.set(code, true);
+    viewer?.releaseInput();
+  };
+  const recording = (): boolean => viewer?.recording() === true;
+  let leavingFullscreen: object | null = null;
+  const toggleMenu = async (): Promise<void> => {
+    clearBoard();
+    if (menu.isOpen()) { if (!menu.key('Triangle')) menu.close(); return; }
+    if (leavingFullscreen) { leavingFullscreen = null; return; }
+    if (fullTarget()) {
+      // Wait for the browser to expose the menu. Never trap focus in a hidden menu on refusal,
+      // or open one after Back, a second START, the recording's lock or teardown.
+      const request = {};
+      leavingFullscreen = request;
+      try { await doc.exitFullscreen(); } catch { /* a refusal leaves the fullscreen target in place */ }
+      if (leavingFullscreen !== request) return;
+      leavingFullscreen = null;
+      if (fullTarget() || !mapped() || recording()) return;
+    }
+    viewer?.back();   // never stack the menu over the keys list
     before = at();
-    menu.open();
+    if (!menu.open()) { before = null; return; }
+    layer.setAttribute('data-start-screen', '');
+    viewer?.menuPause(true);
+    const box = viewerBox();
+    if (box) box.inert = true;
     opt.notify();
   };
 
@@ -432,25 +553,81 @@ export function mountReplayWatch(doc: Document, opt: ReplayWatchOptions): Replay
   // held; every other key (F5, Tab, a shortcut) keeps the browser's default. The pad is the poll's (`../input`), no key
   // event, so it is untouched.
   const stopAll = (e: Event): void => {
-    // LUI-20 (C, the reviewers' fix-before-landing): Escape is Circle -- the handle's one ladder (`back`: the world back to
-    // the controls, the replay menu, the keys list), then the caller's Back (`onClose`) -- whichever of the viewer's box,
-    // the replay menu (mounted beside the box, where the box's own Escape never heard it) or the world has the focus. Here,
-    // at the layer's capture, it comes before the box's own Escape, which stands down on the press already taken
-    // (`../../modern/replays/view` `onViewerKey`), and `stopTaken` keeps it from the page's own keys: one press, one step.
-    // On the launcher the console's Escape (`../input`, OT.R62, a document capture: Circle while the viewer is open) takes
-    // it first and it never reaches here; on the public replay page this is its only reader. A repeat is taken, no step.
     const k = e as KeyboardEvent;
-    if (opt.keyboard && e.type === 'keydown' && k.key === 'Escape' && !e.defaultPrevented && !k.ctrlKey && !k.metaKey && !k.altKey && !k.isComposing) {
-      e.preventDefault();
-      if (!k.repeat && !handle.back()) (opt.escape ?? opt.onClose)(handle);
-      return;
+    if (e.type === 'keyup') {
+      boardKeys.delete(k.code);
+      const spent = keysDown.get(k.code);
+      keysDown.delete(k.code);
+      if (spent && pageShortcut(k, true)) { e.preventDefault(); e.stopPropagation(); return; }
+    }
+    if (opt.keyboard && e.type === 'keydown') {
+      // Let clip export keep Escape for Stop. Never take typing, a chord outside the binding or an IME press.
+      if (recording()) { clearBoard(); return; }
+      if (!pageShortcut(k, true)) return;
+      if (!k.repeat) keysDown.set(k.code, false);
+      const escape = k.key === 'Escape' && !k.ctrlKey && !k.altKey && !k.metaKey && !k.shiftKey;
+      const binds = mapped() ? storedFeatureBinds() : null;
+      const start = binds && startMenuKey(k, binds);
+      if (escape || start) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (k.repeat) return;
+        if (escape && !menu.isOpen() && viewer?.back()) return;   // close Keys first
+        if (start) { opt.keyed?.(); void toggleMenu(); return; }
+        if (!handle.back()) (opt.escape ?? opt.onClose)(handle);
+        return;
+      }
+      if (menu.isOpen() && !k.ctrlKey && !k.altKey && !k.metaKey) {
+        const backwards = k.key === 'ArrowUp' || k.key === 'ArrowLeft' || k.key === 'Tab' && k.shiftKey;
+        const forwards = k.key === 'ArrowDown' || k.key === 'ArrowRight' || k.key === 'Tab' && !k.shiftKey;
+        if (backwards || forwards || k.key === 'Enter' || k.key === ' ' || k.key === 'Backspace') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (backwards || forwards) {
+            if (!menu.key(k.key === 'ArrowLeft' ? 'Left' : k.key === 'ArrowRight' ? 'Right' : backwards ? 'Up' : 'Down')) move(backwards ? -1 : 1);
+          } else if (!k.repeat) {
+            if (k.key === 'Backspace') menu.back();
+            else at()?.click();
+          }
+          return;
+        }
+      }
+      // Plain Tab has a separate native reverse traversal. Explicit Shift+Tab bindings still win.
+      const trim = (k.target as Element | null)?.closest?.('[data-clip-handle]');
+      if (binds && !menu.isOpen() && replayBoardKeys(binds).some(t => {
+        const plainTab = t.code === 'Tab' && !t.shift && !t.ctrl && !t.alt && !t.meta;
+        return holdKeyMatches(t, k) && !(plainTab && k.shiftKey);
+      })) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!k.repeat) { boardKeys.add(k.code); takeBoard(); opt.keyed?.(); }
+        return;
+      }
+      if (boardHeld() || (k.repeat && keysDown.get(k.code))) {
+        keysDown.set(k.code, true);
+        e.stopPropagation();
+        if (!k.ctrlKey && !k.altKey && !k.metaKey && k.key !== 'Tab') e.preventDefault();
+        return;
+      }
+      // The same focus walk on both Watch pages. Clip handles keep their own Page Up / Down trims.
+      if (binds && !trim && !k.shiftKey && !k.ctrlKey && !k.altKey && !k.metaKey && (k.code === 'PageUp' || k.code === 'PageDown')) {
+        e.preventDefault();
+        e.stopPropagation();
+        opt.keyed?.();
+        move(k.code === 'PageUp' ? -1 : 1);
+        return;
+      }
     }
     if (e.type === 'keydown' && k.key !== 'Escape') opt.keyed?.();   // LUI-20: a key between ends the public page's stand on Back
     if (opt.keyboard) return;
     e.stopPropagation();
     if (!k.ctrlKey && !k.metaKey && !k.altKey && RELEASE_PREVENTED.has(k.key)) e.preventDefault();
   };
-  const stopTaken = (e: Event): void => { if (e.defaultPrevented) e.stopPropagation(); };
+  const stopTaken = (e: Event): void => {
+    // Also stop the launcher's bubbling keymap on an editor or IME event, after the field has heard it.
+    const k = e as KeyboardEvent;
+    if (k.key === 'Escape' || !pageShortcut(k, true)) k.stopPropagation();
+  };
   layer.addEventListener('keydown', stopAll, true);
   layer.addEventListener('keyup', stopAll, true);
   layer.addEventListener('keydown', stopTaken);
@@ -458,16 +635,28 @@ export function mountReplayWatch(doc: Document, opt: ReplayWatchOptions): Replay
   layer.addEventListener('focusin', (e) => {
     hintFromWorld = false;                                   // LUI-17 mend: a hint press's world focus ends in the layer
     const t = e.target as HTMLElement | null;
-    if (t && t.matches(WALKED)) last = t;
+    if (t && t.matches(WALKED)) {
+      // Switching between Players and Events can move focus. Keep the existing
+      // pad ring on the new target.
+      if (last !== t && last?.classList.contains(PAD_RING)) {
+        last.classList.remove(PAD_RING);
+        t.classList.add(PAD_RING);
+      }
+      last = t;
+    }
     opt.notify();
   });
   layer.addEventListener('pointerdown', () => { for (const o of layer.querySelectorAll(`.${PAD_RING}`)) o.classList.remove(PAD_RING); });
   const View = doc.defaultView;
+  View?.addEventListener('blur', clearBoard);
+  doc.addEventListener('visibilitychange', clearBoard);
+  layer.addEventListener('focusout', e => { if (!layer.contains(e.relatedTarget as Node | null)) clearBoard(); });
   const names = View?.MutationObserver ? new View.MutationObserver((ms) => {
     const now = at();
-    if (now && ms.some((m) => m.target === now)) opt.notify();
+    // The transport writes the step every frame. Refresh the hint only when the value changes.
+    if (now && ms.some((m) => m.target === now && m.oldValue !== now.getAttribute(m.attributeName!))) opt.notify();
   }) : null;
-  names?.observe(layer, { subtree: true, attributes: true, attributeFilter: ['aria-label'] });
+  names?.observe(layer, { subtree: true, attributeOldValue: true, attributeFilter: ['aria-label', 'data-pad-step'] });
 
   /*
    * LUI-22 (lane UI; a browser adaptation with no original): the pad enters the world by Cross on a camera button. The
@@ -497,24 +686,41 @@ export function mountReplayWatch(doc: Document, opt: ReplayWatchOptions): Replay
   const handle: ReplayWatchHandle = {
     id: opt.id,
     pad(a: ViewerPadAct): void {
-      // LUI-17: nothing while the world itself holds the focus (LUI-15: it reads the whole pad then) or no recording is open
-      if (!viewer || !padHeld() || !mapped()) return;
-      if (a === 'menu') { toggleMenu(); return; }
-      if (menu.isOpen()) return;                             // the menu open: the shoulders and START's tap wait
+      viewer?.activity?.();
+      if (!mapped() || recording()) return;
+      if (a === 'menu') { void toggleMenu(); return; }
+      if (boardHeld() || !padHeld() || menu.isOpen()) return;
       transportAct(a);
     },
+    boardHeld,
+    sampleSelect(down: boolean): void {
+      if (down) viewer?.activity?.();
+      if (!down) selectBoard = false;
+      else if (!selectDown && mapped() && !recording() && !menu.isOpen()) {
+        selectBoard = true;
+        takeBoard();
+      }
+      selectDown = down;
+    },
     menuOpen: () => menu.isOpen(),
+    settingsOpen: () => menu.settingsOpen(),
     mapped,
     focusOn(el: HTMLElement): void { if (layer.contains(el)) focus(el); },   // LUI-20: the walk's own focus (its ring)
     // LUI-17 mend: the world itself focused (its surface or its frame: LUI-15 hands it the pad)
     worldFocused: () => viewer !== null && (!padHeld() || hintFromWorld),
     press(b: Button): void {
+      viewer?.activity?.();
       // LUI-17 mend (the reviewers' fix-before-landing): the world focused, the D-pad, the left stick and Cross are the
       // world's alone -- the walk does not move and nothing is pressed
-      if (!viewer || !padHeld()) return;
+      if (!viewer || boardHeld() || !padHeld()) return;
+      if (menu.isOpen()) {
+        if (b === 'triangle') { menu.back(); return; }
+        const pad = { up: 'Up', down: 'Down', left: 'Left', right: 'Right', cross: 'Cross', square: 'Square', l1: 'L1', l2: 'L2', r1: 'R1', r2: 'R2' } as const;
+        if (b !== 'options' && b !== 'circle' && menu.key(pad[b])) return;
+      }
       const cur = at();
       if (b === 'cross') {
-        if (cur && cur.tagName === 'BUTTON') {
+        if (cur?.matches('button, input[type="checkbox"], a[data-clip-open][href]')) {
           const enter = entersWorld(cur);                      // LUI-22: read before the click (a refused one says why)
           focus(cur);
           cur.click();
@@ -522,34 +728,57 @@ export function mountReplayWatch(doc: Document, opt: ReplayWatchOptions): Replay
         }
         return;
       }
-      if ((b === 'left' || b === 'right') && cur && isRange(cur)) { step(cur, b === 'left' ? -1 : 1); return; }
-      if (b === 'up' || b === 'left') move(-1);
-      else if (b === 'down' || b === 'right') move(1);
+      if ((b === 'left' || b === 'right') && cur) {
+        const delta = b === 'left' ? -1 : 1;
+        if (isRange(cur)) { step(cur, delta); return; }
+        if (isSelect(cur)) { choose(cur, delta); return; }
+      }
+      if (b === 'up' || b === 'down' || b === 'left' || b === 'right') {
+        const target = cur && arcTarget(cur, b);
+        if (target) focus(target);
+        else move(b === 'up' || b === 'left' ? -1 : 1);
+      }
     },
     focused() {
       const cur = viewer && padHeld() ? at() : null;           // LUI-17 mend: the world focused, no control stood on
       if (!cur) return null;
-      if (isRange(cur)) return { kind: 'seek', label: `${MU_REPLAY_JUMP_SECONDS_ADAPTATION} seconds` };   // the transport's hint
+      if (isSelect(cur)) {
+        const caption = cur.getAttribute('aria-label') ?? cur.labels?.[0]?.querySelector('span')?.textContent;
+        return { kind: 'seek', label: caption || 'Change selection' };
+      }
+      if (isRange(cur)) {
+        const fine = cur.tagName === 'BUTTON' || cur.dataset['padStep'] === '1';
+        return { kind: 'seek', label: fine ? '1 tick' : `${MU_REPLAY_JUMP_SECONDS_ADAPTATION} seconds` };
+      }
       // LUI-22: on a camera button that can be entered, Cross says so -- `Enter` and the strip's own word for it
       if (entersWorld(cur)) return { kind: 'control', label: `Enter ${cur.querySelector('.cx-label')?.textContent?.trim() || cur.getAttribute('aria-label') || ''}` };
       return { kind: 'control', label: cur.getAttribute('aria-label') ?? cur.textContent?.trim() ?? '' };
     },
-    lock(): void { viewer?.lock(); },
+    lock(): void { clearBoard(); leavingFullscreen = null; menu.close(false); viewer?.lock(); },
     // RVK-B (the controller's ruling B): the console's Circle (its Escape too) asks this first -- the viewer's open keys
     // list takes the press and closes; nothing open, false, and the console closes the viewer as before
     // LUI-17: the replay menu first (its Circle closes it, the viewer kept), then the viewer's own inner layer
     // LUI-17 mend (the coordinator's ladder): Circle is always the way out -- the world focused, it hands the focus back
     // to the viewer's controls (the control last walked, else the seek bar) and the world never reads it (`padMasked`)
     back: (): boolean => {
+      viewer?.activity?.();
+      if (leavingFullscreen) { leavingFullscreen = null; return true; }
       if (viewer && (!padHeld() || hintFromWorld)) { hintFromWorld = false; backFromWorld(); return true; }
-      if (menu.isOpen()) { menu.close(); return true; }
-      return viewer?.back() ?? false;
+      if (menu.isOpen()) { menu.back(); return true; }
+      if (!viewer?.back()) return false;
+      const restored = at();
+      if (restored) focus(restored);
+      return true;
     },
     locked: () => viewer?.locked() ?? false,
     close(): void {
       names?.disconnect();
+      leavingFullscreen = null;
+      clearBoard();
+      View?.removeEventListener('blur', clearBoard);
+      doc.removeEventListener('visibilitychange', clearBoard);
       before = null;
-      if (menu.isOpen()) menu.close();                       // LUI-17: no menu past the viewer
+      menu.close(false);                                    // no restart when disposing the viewer
       doc.removeEventListener('pointerdown', onHintDown, true);   // LUI-17 mend
       doc.removeEventListener('click', onHintClick);
       viewer?.dispose();
@@ -564,29 +793,33 @@ export function mountReplayWatch(doc: Document, opt: ReplayWatchOptions): Replay
    * focus is on the world itself: its surface over the frame (`[data-surface]`) or the frame, in this layer.
    */
   const padHeld = (): boolean => {
+    if (menu.isOpen() || recording()) return true;
     const a = doc.activeElement;
     return !(a && layer.contains(a) && (a.matches('[data-surface]') || a.tagName === 'IFRAME'));
   };
   opt.opened?.(handle);                                      // LUI-20: before the mount, so a render it causes finds it
   layer.append(menu.el);                                     // LUI-17: the replay menu, over the viewer in its layer
   opt.attach(layer);                                         // LUI-20: the launcher's frame, or the public page's stage
+  const binds = storedFeatureBinds();
   viewer = mountReplayViewer(body, opt.entry, {
     ...(opt.stage ? { stage: opt.stage } : {}),
     ...(opt.frame ? { frame: opt.frame } : {}),
     context: {
       ...opt.context,                                                  // LUI-20: the caller's base, ticket, name, doors
-      padHeld,                                                         // LUI-15: the world reads no pad the console walks with
+      scoreboard: boardHeld,
+      padHeld: () => boardHeld() || padHeld(),
       // LUI-17 (RB.R9): held, the world still reads the buttons the pad map leaves to it -- none while the menu is open
-      padShared: () => (menu.isOpen() ? null : VIEWER_PAD_WORLD),
+      padShared: () => (boardHeld() || menu.isOpen() || recording() ? null : VIEWER_PAD_WORLD),
       // LUI-17 mend: Circle, the way out, never the world's. LUI-22: the world's first read after the pad's Cross entered it
       // masks that Cross too, so the gate keeps it up until it is let go (`./worldSteer` `replayPadGate`'s kept buttons): the
       // press that entered is never the world's own Cross (FREE's toggle)
       padMasked: () => { if (!entering) return VIEWER_PAD_MASKED; entering = false; return [...VIEWER_PAD_MASKED, PAD_CROSS]; },
     },
     discReading: () => opt.discReading(),
+    watchKeys: opt.keyboard ? { start: featureKeys(binds, 'startMenu'), board: replayBoardKeys(binds) } : undefined,
     keys: opt.keyboard,                                      // the RV-12 review: no key named where none reaches it; RVK-B: true
     onClose: () => { opt.onClose(handle); },
-    ...opt.viewer,                                           // LUI-20: the public page's Back word and link start
+    ...opt.viewer,
   });
   return handle;
 }

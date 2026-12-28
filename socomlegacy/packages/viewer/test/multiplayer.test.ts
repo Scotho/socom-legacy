@@ -9,7 +9,7 @@ import {
   multiplayerEnabled, MULTIPLAYER_PARAMS, NO_SERVER, onlineTarget, playersPoller, SINGLE_PLAYER_KICKER, singlePlayerAddress,
   stripMultiplayerUi,
 } from '../src/multiplayer';
-import { resolveOnline, sharedServer } from '../src/online';
+import { ONLINE_CHOICES, resolveOnline, sharedServer } from '../src/online';
 import { sharedRooms } from '../src/playersOnline';
 import { updateAddress, writeShare } from '../src/shareUrl';
 import { controlGroups, GROUP_GENERAL, MULTIPLAYER_OFF_ROW, padControlGroups } from '../src/controlsList';
@@ -259,10 +259,11 @@ describe('multiplayer on (the default): today\'s behaviour', () => {
   });
 
   it('the address and the memory choose the server as before (resolveOnline)', () => {
+    const SHARED = ONLINE_CHOICES.includes('shared');   // the public edition's switch has Off and Local
     for (const [search, stored] of [['?online=shared', null], ['?mp', null], ['', 'shared'], ['', null], ['?server=wss%3A%2F%2Fx%2Fws', 'off']] as const) {
       expect(onlineTarget(true, search, () => stored, PAGE), search).toEqual(resolveOnline(search, stored, PAGE));
     }
-    expect(onlineTarget(true, '', () => 'shared', PAGE).url).toBe(sharedServer(PAGE));   // TRS-1: the page's own origin
+    expect(onlineTarget(true, '', () => 'shared', PAGE).url).toBe(SHARED ? sharedServer(PAGE) : null);   // TRS-1: the page's own origin
   });
 
   it('the PLAYERS ONLINE poll is made and asks the deployed page\'s own /rooms (TRS-1)', async () => {

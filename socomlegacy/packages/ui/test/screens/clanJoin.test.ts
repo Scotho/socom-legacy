@@ -27,8 +27,8 @@ const listed = (genericField3: number): GameListEntry => ({
   status: 0, mediusWorldId: 7, playerCount: 1, minPlayers: 2, maxPlayers: 16, gameLevel: 2, playerSkillLevel: 0, rulesSet: 0, genericField1: 1, genericField2: 300,
   genericField3: genericField3 | 0, securityLevel: 0, worldStatus: 1, gameHostType: 0, gameName: 'clan$~Alpha', gameStats: '44'.padEnd(512, '0'), endOfList: false,
 });
-const commands = (events: [number, string | null][] = []): GameLobbyCommands =>
-  new GameLobbyCommands({ uiVars: new UiVarManager(), valves: () => new ValveStore(), games: () => [], clanId: () => 12, event: (k, t) => { events.push([k, t]); } });
+const commands = (events: [number, string | null][] = [], dialog: string | null = null): GameLobbyCommands =>
+  new GameLobbyCommands({ uiVars: new UiVarManager(), valves: () => new ValveStore(), games: () => [], clanId: () => 12, dialog: () => dialog, event: (k, t) => { events.push([k, t]); } });
 const switchOk = (c: GameLobbyCommands): boolean => c.IsSwitchTeamsOK(cmd('IsSwitchTeamsOK'), null as never, undefined) as boolean;
 
 describe('the affiliation a GF3 carries (FUN_002e9ab0 D:L188285-188307)', () => {
@@ -91,9 +91,25 @@ describe('the host\'s clan refusals posted as the joiner\'s reader posts them (F
     }
   });
 
+  it('r0004: with SOCOM II ONLINE up the refusal is MP_MEDIUS_JOIN_ROOM_FAILURE with its text; any other dialog keeps MP_EJECT_SPECTATOR (FUN_002baca0 D4:L167962-167982)', () => {
+    for (const [dialog, event] of [['dlgWorldOfSOCOM.rdr', 'MP_MEDIUS_JOIN_ROOM_FAILURE'], ['dlgMPBriefingRoom.rdr', 'MP_EJECT_SPECTATOR'], ['dlgGameLobby.rdr', 'MP_EJECT_SPECTATOR'], ['dlgWorldOfSocom.rdr', 'MP_EJECT_SPECTATOR'], [null, 'MP_EJECT_SPECTATOR']] as const) {
+      const events: [number, string | null][] = [];
+      commands(events, dialog).seatEnded(4000, TOO_MANY_PLAYERS_TEXT);
+      expect(events, String(dialog)).toEqual([[DIALOG_EVENTS[event], TOO_MANY_PLAYERS_TEXT]]);
+    }
+  });
+
+  it('the match server\'s "The game is full." is the original\'s reason 3, "Too many players" (FUN_002be260 D4:L170103-170132; GAME_FULL_REFUSAL_ADAPTATION)', () => {
+    for (const [dialog, event] of [['dlgWorldOfSOCOM.rdr', 'MP_MEDIUS_JOIN_ROOM_FAILURE'], ['dlgMPBriefingRoom.rdr', 'MP_EJECT_SPECTATOR']] as const) {
+      const events: [number, string | null][] = [];
+      commands(events, dialog).seatEnded(4000, 'The game is full.');
+      expect(events, dialog).toEqual([[DIALOG_EVENTS[event], TOO_MANY_PLAYERS_TEXT]]);
+    }
+  });
+
   it('any other refusal posts no MP_EJECT_SPECTATOR', () => {
     const events: [number, string | null][] = [];
-    commands(events).seatEnded(4000, 'The game is full.');
+    commands(events).seatEnded(4000, 'server closing');
     expect(events.filter(([k]) => k === DIALOG_EVENTS['MP_EJECT_SPECTATOR'])).toEqual([]);
   });
 });

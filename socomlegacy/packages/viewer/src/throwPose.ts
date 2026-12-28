@@ -107,6 +107,11 @@ export type ThrowClipSource = () => { clips: ReadonlyMap<string, MotionClip>; ta
 
 export interface ThrowPoseStats { clip: string | null; phase: number; weight: number; elapsed: number }
 
+type Point = readonly [number, number, number];
+
+/** The one-shot's `(n - 1) / n` (`FUN_0028ada0`): its phase runs at `1 / (playback x this)` a second. */
+const rateOf = (m: Motion): number => (m.frames < 2 ? 1 : (m.frames - 1) / m.frames);
+
 export class ThrowPose {
   private motion: Motion | null = null;
   private elapsed = 0;
@@ -133,8 +138,16 @@ export class ThrowPose {
    * (`wait`, counted by `step`), until the room's word on the take (`resume`). Null: none kept.
    */
   private kept: {
-    motion: Motion; elapsed: number; phase: number; fired: Set<string>; cutAt: number | null; top: boolean; held: boolean; wait: number;
+    motion: Motion; elapsed: number; phase: number; fired: Set<string>; cutAt: number | null; top: boolean; held: boolean; wait: number; opens: ThrowPose['opens'];
   } | null = null;
+  /**
+   * LATER 1428's page half: the clip's second at which the hand opens (`openAt`), null for a clip with none asked. The
+   * original reads the hand as the game frame it opens on posed it (`FUN_005c1970` D:L477060-477067); a picture falls on
+   * that frame only by chance, so the body is posed at it on the way (`past`, `Play.setPoseMoment`) and the hands kept.
+   */
+  private opens: { at: number; point: Point; hands: { rhand: Point | null; lhand: Point | null } | null } | null = null;
+  /** The next samples pose the clip at the hand's opening, not at the picture's own time. */
+  private atOpening = false;
   /** The pose layer: `Play.addPoseLayer` lays it over the clips. */
   readonly layer: PoseLayer = { sample: (c) => this.sample(c) };
 
@@ -150,6 +163,7 @@ export class ThrowPose {
     const clip = src?.clips.get(anim.clip);
     if (!src || !clip) { this.stop(); return false; }
     this.motion = motionOf(clip, entryOf(clip.name, src.table));
+    this.opens = null; this.atOpening = false;
     this.owed = 0; this.due = false;
     this.elapsed = 0;
     this.phase = 0;
@@ -162,6 +176,29 @@ export class ThrowPose {
     this.pushFade = this.top ? this.motion.blendTime : null;   // FUN_0028dc90 D:L135218-135220: the top's BlendTime
     return true;
   }
+
+  /** The clip just started opens its hand `at` seconds in: the hands' `point` (their own frame) is kept as posed there. */
+  openAt(at: number, point: Point): void {
+    if (this.motion) this.opens = { at, point, hands: null };
+  }
+
+  /** The seconds this picture runs past the hand's opening, when it is the first to reach it; else null. */
+  past(): number | null {
+    const o = this.opens;
+    return o && !o.hands && this.motion && !this.popped && this.elapsed >= o.at - 1e-9 ? Math.max(0, this.elapsed - o.at) : null;
+  }
+
+  /** Whether the body is posed at the hand's opening (true) or at the picture's own time. */
+  hold(on: boolean): void { this.atOpening = on && this.opens !== null; }
+
+  /** The hands as the body stands posed now, in the actor's frame (`at` reads a part's point). */
+  take(at: (part: 'rhand' | 'lhand', p: Point) => Point | null): void {
+    const o = this.opens;
+    if (o) o.hands = { rhand: at('rhand', o.point), lhand: at('lhand', o.point) };
+  }
+
+  /** The hand as the opening's frame posed it, in the actor's frame; null when the clip never reached it on the body. */
+  openedHand(part: 'rhand' | 'lhand'): Point | null { return this.opens?.hands?.[part] ?? null; }
 
   /**
    * The body's hold came off (`throwPoseEnds`), or the page's death cut it (`./matchThrow`'s `cut`). A throw or a
@@ -224,7 +261,7 @@ export class ThrowPose {
   keep(): void {
     this.kept = this.motion && !this.popped ? {
       motion: this.motion, elapsed: this.elapsed, phase: this.phase, fired: new Set(this.fired), cutAt: this.cutAt,
-      top: this.top, held: this.held, wait: 0,
+      top: this.top, held: this.held, wait: 0, opens: this.opens,
     } : null;
   }
 
@@ -250,7 +287,7 @@ export class ThrowPose {
     this.kept = null;
     if (!k || this.playing()) return null;
     this.motion = k.motion; this.elapsed = k.elapsed; this.phase = k.phase; this.fired = k.fired; this.cutAt = k.cutAt;
-    this.top = k.top; this.held = k.held;
+    this.top = k.top; this.held = k.held; this.opens = k.opens;
     this.popped = false;
     this.weight = this.top ? 1 : 0;
     this.pushFade = this.top ? k.motion.blendTime : null;
@@ -269,6 +306,7 @@ export class ThrowPose {
   /** Stops at once (a new map, leaving the walk): no pop's cross-fade. */
   stop(): void {
     this.owed = 0; this.due = false;
+    this.opens = null; this.atOpening = false;
     this.motion = null;
     this.weight = 0;
     this.top = false;
@@ -293,7 +331,7 @@ export class ThrowPose {
     // A throw no hold carries (the mover refused it: no mover's end to follow) pops the frame after its last key was drawn.
     if (this.top && !this.held && this.phase >= m.end) { this.pop(); return []; }
     this.elapsed += dt;
-    const a = m.frames < 2 ? 1 : (m.frames - 1) / m.frames;
+    const a = rateOf(m);
     // playback ((n - 1) / n)^2 seconds, or a placing's cut (PAR-19 D08): the phase held there, the fade out from it
     const played = Math.min(m.period * a * m.end, this.cutAt ?? Infinity);
     this.phase = Math.min(m.end, Math.min(this.elapsed, played) / (m.period * a));
@@ -338,7 +376,8 @@ export class ThrowPose {
       }
       const push = this.pushFade;
       this.pushFade = null;
-      const parts = sampleClip(m.clip, (this.phase * m.frames) / m.clip.rate, { loop: false }).parts;
+      const phase = this.atOpening ? Math.min(m.end, this.opens!.at / (m.period * rateOf(m))) : this.phase;
+      const parts = sampleClip(m.clip, (phase * m.frames) / m.clip.rate, { loop: false }).parts;
       // The push landed after last frame's driver (the kit's frame, research 251 section 12.9): this frame's tick ran it.
       return { parts, weight: 1, noPitchtwist: m.noPitchtwist, top: true, ...(push !== null ? { crossFade: push, crossFadeRun: this.lastDt } : {}) };
     }

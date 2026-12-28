@@ -311,10 +311,15 @@ describe('SEP-ROWS: every saved setting kept across the change (the owner: "don\
     expect(rows()[REMAP_PRONE_ROW]!.getAttribute('aria-label')).toBe('Prone: Triangle');
     expect(rows()[remapActionRow() + 4]!.getAttribute('aria-label')).toBe('L1: R1; second: None');   // BIND-COLUMN: two slots
     expect(rows()[remapActionRow() + 5]!.getAttribute('aria-label')).toBe('R1: L1; second: None');
-    for (let k = 0; k < 30; k++) ctl.press('down');
-    for (let k = 0; k < 30; k++) ctl.press('up');
+    const count = rows().length;
+    for (let k = 0; k < count; k++) ctl.press('down');
+    expect(ctl.S.rm.row).toBe(count - 1);
+    for (let k = 0; k < count; k++) ctl.press('up');
+    expect(ctl.S.rm.row).toBe(REMAP_STANCE_ROW);
     ctl.press('left'); ctl.remapFrame(t += 16);                       // COMBINED: the binds kept, hidden (STM.R1a)
+    expect(controllerStanceMode()).toBe('pop');
     ctl.press('right'); ctl.remapFrame(t += 16);                      // SEPARATE again: a bound Prone never cloned over
+    expect(controllerStanceMode()).toBe('separate');
     expect(snapshot()).toEqual(before);
     ctl.press('circle');                                              // back to Options: nothing written on the way out
     expect(snapshot()).toEqual(before);

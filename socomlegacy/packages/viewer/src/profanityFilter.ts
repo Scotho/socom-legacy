@@ -13,7 +13,7 @@ import { PROFANITY_SLURS_OWNER, PROFANITY_WORDS } from './profanityWords';
  * page's own line, never a system line (the controller's c and d, 2026-11-23).
  */
 export const PROFANITY_FILTER_ADAPTATION =
-  'a browser adaptation (R4P.R11; the owner, Craig, 2026-11-23: "Include but add a profanity filter setting in the logical places to disable it", then "Open list, default OFF"; reversed by the owner, 2026-12-02T15:26:04Z: "Large priority for tonight. The ingame slur filter default on.", then (R416) "Slurs only and make this a priority."): other players\' chat text masked word for word, names never; Slurs only by default' as const;
+  'a browser adaptation (R4P.R11; the owner, Scotho, 2026-11-23: "Include but add a profanity filter setting in the logical places to disable it", then "Open list, default OFF"; reversed by the owner, 2026-12-02T15:26:04Z: "Large priority for tonight. The ingame slur filter default on.", then (R416) "Slurs only and make this a priority."): other players\' chat text masked word for word, names never; Slurs only by default' as const;
 
 export const PROFANITY_FILTER_KEY = 's2u.viewer.profanityFilter';
 /** Which list masks: none, the slur list (`PROFANITY_SLURS_OWNER`), or the whole list (`PROFANITY_WORDS`). */
@@ -22,7 +22,7 @@ export type ProfanityFilterValue = 'off' | 'slurs' | 'all';
 export const PROFANITY_FILTER_VALUES: readonly ProfanityFilterValue[] = ['off', 'slurs', 'all'];
 export const PROFANITY_FILTER_WORDS: Readonly<Record<ProfanityFilterValue, string>> = { off: 'Off', slurs: 'Slurs only', all: 'All listed words' };
 /**
- * Unset: Slurs only. The owner, Craig, 2026-12-02T15:26:04Z: "Large priority for tonight. The ingame slur filter default
+ * Unset: Slurs only. The owner, Scotho, 2026-12-02T15:26:04Z: "Large priority for tonight. The ingame slur filter default
  * on."; asked whether that is the whole list or slurs only, R416: "Slurs only and make this a priority." This reverses his
  * words of 2026-11-23, "Open list, default OFF" (the default was Off until 2026-12-02). A browser adaptation. The name
  * keeps its `_ADAPTATION` suffix: the options row, the tests and the record read it by this name.
@@ -39,14 +39,29 @@ const STORED: Readonly<Record<ProfanityFilterValue, string>> = { off: 'off', slu
 export const PROFANITY_LIST_ATTRIBUTION =
   'Word list: List of Dirty, Naughty, Obscene, and Otherwise Bad Words, © 2012–2020 Shutterstock, Inc., CC BY 4.0 (creativecommons.org/licenses/by/4.0), entries removed.';
 
-/** The value this browser keeps (`STORED`, mapped on read only: nothing is written); unset or unknown, the default. */
+/**
+ * What a string the key holds means (`STORED`, mapped on read only: nothing is written); unset or unknown, the default.
+ * C108-2: also read off a storage event's own `newValue`, so another tab's changes are judged one by one.
+ */
+export function profanityFilterOf(stored: string | null | undefined): ProfanityFilterValue {
+  return PROFANITY_FILTER_VALUES.find((k) => STORED[k] === stored) ?? PROFANITY_FILTER_DEFAULT_ADAPTATION;
+}
+
+/** The value this browser keeps (`profanityFilterOf`); unset or unknown, the default. */
 export function readProfanityFilter(settings: Settings = pageSettings): ProfanityFilterValue {
-  const v = settings.get(PROFANITY_FILTER_KEY);
-  return PROFANITY_FILTER_VALUES.find((k) => STORED[k] === v) ?? PROFANITY_FILTER_DEFAULT_ADAPTATION;
+  return profanityFilterOf(settings.get(PROFANITY_FILTER_KEY));
+}
+
+/** A match can forget previously allowed rows when the player tightens the filter in the same tab. */
+const listeners = new Set<() => void>();
+export function onProfanityFilterChange(f: () => void): () => void {
+  listeners.add(f);
+  return () => { listeners.delete(f); };
 }
 
 export function saveProfanityFilter(value: ProfanityFilterValue, settings: Settings = pageSettings): void {
   settings.set(PROFANITY_FILTER_KEY, STORED[value]);
+  if (settings === pageSettings) for (const listener of listeners) listener();
 }
 
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

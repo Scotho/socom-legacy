@@ -4,7 +4,7 @@
  * it, the W / L / W/L figures (LATER 1798 stage 6: as central serves them, a dash only for a row without them), the Clans
  * tab, and whose ranking a board is (LCM.R12). Nothing here is the game's: these are how our site names and writes a board.
  */
-import type { BoardBy, BoardPeriod, BoardRow, BoardTab } from './api';
+import type { BoardBy, BoardPeriod, BoardRow, BoardTab, ClanBy } from './api';
 import { accText, hsText, int, kdText } from '../site/statFormat';
 
 /** LCM.R11: the rows of a page, the owner's choice over the original's 14 (central's `LEADERBOARD_PAGE_SIZE_ADAPTATION`). */
@@ -19,6 +19,15 @@ export const LEADERBOARD_MIN_KILLS_ADAPTATION = 100;
 export const LEADERBOARD_MIN_WL_GAMES_ADAPTATION = 25;
 /** LATER 1798 stage 6: the Clans tab's first row -- the clans' list has no cards, so its pages run 1, 26, 51 ... */
 export const LEADERBOARD_CLANS_FIRST_ROW_ADAPTATION = 1;
+/** LATER 1894: the Clans tab's W/L sort's clan-match minimum until its answer says its own (central's `CLAN_MIN_WL_GAMES_ADAPTATION`). */
+export const LEADERBOARD_CLAN_MIN_WL_GAMES_ADAPTATION = 10;
+/** LATER 1894: the fewest current members on one side that make a match the clan's, for the Clans tab's note (central's
+ * `CLAN_MATCH_MIN_MEMBERS_ADAPTATION`; a label only -- central counts). */
+export const LEADERBOARD_CLAN_MATCH_MIN_MEMBERS_ADAPTATION = 2;
+/** LATER 1894: the Clans tab's sorts in the order Square walks them (the column heads ask any one). */
+export const CLAN_SORTS: readonly ClanBy[] = ['score', 'wins', 'wl'];
+/** LATER 1894: the sort after `by` as Square walks them, round again. */
+export const nextClanSort = (by: ClanBy): ClanBy => CLAN_SORTS[(CLAN_SORTS.indexOf(by) + 1) % CLAN_SORTS.length]!;
 
 /** A board column of the old table: a `BoardRow` field; kept as the column-to-board map's keys. */
 export type Column = 'score' | 'kills' | 'deaths' | 'kd' | 'hsPct' | 'hitPct' | 'objectives' | 'plants' | 'defuses' | 'rescues' | 'assists' | 'timeSec' | 'games' | 'respawnKills' | 'wins' | 'wl';
@@ -64,8 +73,11 @@ export const isRatio = (by: RailBy): boolean => by === 'kd' || by === 'hs' || by
 /**
  * LCM.R12: Score over all time (all weapons) is the game's own Player Ranking, and (LATER 1798 2c) the Clans tab is the
  * game's own CLAN RANKING (central `ladder.ts` `clanBoard`) over all time; every other board and period is ours (LATER 1894: the Clans tab's week and day).
+ * LATER 1894, the Codex review cx-clans item 3: on the Clans tab, by the sort central ANSWERED (`clanSort`; an older
+ * central's answer without `by` is Score) -- Score keeps the game's ranking, W and W/L are ours (BOARD_CLAN_WIN_LOSS_ADAPTATION).
  */
-export const isGameRanking = (by: RailBy, period: BoardPeriod, weapon: string | null): boolean => (by === 'score' || by === 'clans') && period === 'all' && weapon === null;
+export const isGameRanking = (by: RailBy, period: BoardPeriod, weapon: string | null, clanSort: ClanBy = 'score'): boolean =>
+  (by === 'score' || (by === 'clans' && clanSort === 'score')) && period === 'all' && weapon === null;
 
 /** Time played, "2h 03m". */
 export const timeText = (sec: number): string => {
@@ -106,9 +118,9 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 
 /**
  * W, L and W/L as central serves them (LATER 1798 stage 6: `wins`, `losses`, `wl`); a row without them -- an older
- * central -- a dash each. `pct` the share won, for the bar (none with no win or loss).
+ * central -- a dash each. `pct` the share won, for the bar (none with no win or loss). LATER 1894: a clan's row too.
  */
-export function wlOf(r: BoardRow): { w: string; l: string; ratio: string; pct: number | null } {
+export function wlOf(r: { wins?: number; losses?: number; wl?: number }): { w: string; l: string; ratio: string; pct: number | null } {
   if (!isNum(r.wins) || !isNum(r.losses)) return { w: DASH, l: DASH, ratio: DASH, pct: null };
   const games = r.wins + r.losses;
   return { w: int(r.wins), l: int(r.losses), ratio: isNum(r.wl) ? r.wl.toFixed(2) : DASH, pct: games > 0 ? (100 * r.wins) / games : null };

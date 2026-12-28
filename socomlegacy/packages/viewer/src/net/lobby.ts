@@ -129,6 +129,16 @@ export function uniqueName(name: string, taken: ReadonlySet<string>): string {
   }
 }
 
+/**
+ * HS-033 (product track, SEAT_CLAIM_ADAPTATION; no original): what holds the waiting line back, asked of the room each time.
+ * `owed`: the places, by side, kept for players on their way back (a CPU that would yield to one not counted). `ahead`:
+ * how many members of the line ranked before `rank` are still on their way back. `away`: whether `id`'s seat is held with no
+ * page behind it (LATER 3532), or may be given no player's place. `yielding`: the CPUs that would give their places up,
+ * beyond the owed ones.
+ */
+export interface LineHold { owed(): Record<Team, number>; ahead(rank: number): number; away(id: number): boolean; yielding(): number }
+const NOTHING_HELD: LineHold = { owed: () => ({ seal: 0, terrorist: 0 }), ahead: () => 0, away: () => false, yielding: () => 0 };
+
 /** The roster: players by join order, spectators in the FIFO queue. */
 export class Lobby {
   private readonly maxPlayers: number;
@@ -145,9 +155,13 @@ export class Lobby {
   private readonly enlistedIds = new Set<number>();
   /** SEAT_CLAIM: the enlisted spectators a freed seat is held for, by side, until `confirm` (`reserved` changes). */
   private readonly reservedIds = new Map<number, Team>();
+  /** HS-033: the rank a member of the line kept over a map change (`enter`); one queued since has none and stands behind. */
+  private readonly ranks = new Map<number, number>();
+  private readonly line: LineHold;
   private counter = 0;
 
-  constructor(opts: { maxPlayers?: number; maxSpectators?: number; teamSize?: number } = {}) {
+  constructor(opts: { maxPlayers?: number; maxSpectators?: number; teamSize?: number; line?: LineHold } = {}) {
+    this.line = opts.line ?? NOTHING_HELD;
     this.maxPlayers = opts.maxPlayers ?? MAX_PLAYERS;
     this.maxSpectators = opts.maxSpectators ?? MAX_SPECTATORS;
     this.teamSize = opts.teamSize ?? TEAM_SIZE;
@@ -184,14 +198,7 @@ export class Lobby {
     const queueSide = !watch && team === null && slots.seal + slots.terrorist > 0 ? forced : undefined;
     const required = this.queuedSideCounts();
     if (queueSide) required[queueSide]++;
-    // A smaller room can be full while the required team has empty places: an opposite-side CPU may yield its
-    // overall room place then. Only a full team specifically requires a CPU on that same team.
-    const capacity = { seal: this.teamSize - counts.seal + slots.seal, terrorist: this.teamSize - counts.terrorist + slots.terrorist };
-    const sideReservations = Math.min(required.seal, capacity.seal) + Math.min(required.terrorist, capacity.terrorist);
-    const flexible = queued - required.seal - required.terrorist;
-    const reserved = Math.min(slots.seal + slots.terrorist, sideReservations
-      + Math.min(flexible, Math.max(0, capacity.seal - required.seal) + Math.max(0, capacity.terrorist - required.terrorist)));
-    if (team === null && queued + watchers - reserved > this.maxSpectators) return null;
+    if (team === null && this.spectatorsHeld(queued, watchers, required, slots) > this.maxSpectators) return null;
     const clean = sanitizeName(wantedName);
     const name = uniqueName(clean === '' ? guestName(random) : clean, this.namesExcept(-1));
     const member: Member = { id, name, role: team === null ? 'spectator' : 'player', team, joinedAt: this.counter++ };
@@ -201,6 +208,24 @@ export class Lobby {
     return { member: { ...member }, changes: [{ kind: 'joined', id, role: member.role, team }] };
   }
 
+  /** The spectators' places `queued` in line and `watchers` take, the queue's `required` sides given: less the CPUs' places kept for the queue. */
+  private spectatorsHeld(queued: number, watchers: number, required: Record<Team, number>, slots: Record<Team, number>): number {
+    const counts = this.teamCounts();
+    // A smaller room can be full while the required team has empty places: an opposite-side CPU may yield its
+    // overall room place then. Only a full team specifically requires a CPU on that same team.
+    const capacity = { seal: this.teamSize - counts.seal + slots.seal, terrorist: this.teamSize - counts.terrorist + slots.terrorist };
+    const sideReservations = Math.min(required.seal, capacity.seal) + Math.min(required.terrorist, capacity.terrorist);
+    const flexible = queued - required.seal - required.terrorist;
+    const reserved = Math.min(slots.seal + slots.terrorist, sideReservations
+      + Math.min(flexible, Math.max(0, capacity.seal - required.seal) + Math.max(0, capacity.terrorist - required.terrorist)));
+    return queued + watchers - reserved;
+  }
+
+  /** FREE-PLACE: whether one more watcher has a place beside the spectators here (counted as `join` counts them) and `others` still to come. */
+  watcherPlace(cpus: Partial<Record<Team, number>>, others: number): boolean {
+    return this.spectatorsHeld(this.queue.length, this.watchers.size + others + 1, this.queuedSideCounts(), this.replacementCounts(cpus)) <= this.maxSpectators;
+  }
+
   /** Removes a client; a freed player slot promotes the queue's head (FIFO), placed by the team rule. */
   leave(id: number): LobbyChange[] {
     const m = this.byId.get(id);
@@ -208,6 +233,7 @@ export class Lobby {
     this.byId.delete(id);
     this.queuedSides.delete(id);
     this.enlistedIds.delete(id);
+    this.ranks.delete(id);
     const changes: LobbyChange[] = [{ kind: 'left', id }];
     // SEAT_CLAIM: a held seat's holder gone -- the seat is free again, for the queue's next.
     if (this.reservedIds.delete(id)) { this.drain(changes); this.pushQueue(changes, 0); return changes; }
@@ -252,10 +278,50 @@ export class Lobby {
     if (!this.enlistedIds.has(id) || at < 0) return null;
     this.queue.splice(at, 1);
     this.enlistedIds.delete(id);
+    this.ranks.delete(id);
     this.watchers.add(id);
     const changes: LobbyChange[] = [];
     this.pushQueue(changes, at);
     return changes;
+  }
+
+  /**
+   * HS-033: a member of the old map's line back with its rank there (0 the first): in the line again before the first one
+   * ranked after it or not ranked, a watcher as one who claimed. No place is given here (`serve`). The moved places.
+   */
+  enter(id: number, rank: number): LobbyChange[] {
+    const from = this.queue.indexOf(id);
+    if (from >= 0) this.queue.splice(from, 1);
+    else if (this.watchers.delete(id)) this.enlistedIds.add(id);
+    else return [];
+    this.ranks.set(id, rank);
+    const at = this.queue.findIndex((q) => (this.ranks.get(q) ?? Infinity) > rank);
+    this.queue.splice(at < 0 ? this.queue.length : at, 0, id);
+    const changes: LobbyChange[] = [];
+    this.pushQueue(changes, 0);
+    return changes;
+  }
+
+  /** HS-033: the line given the places free and owed to nobody -- asked when what held it back may be gone. */
+  serve(): LobbyChange[] {
+    const changes: LobbyChange[] = [];
+    this.drain(changes);
+    if (changes.length) this.pushQueue(changes, 0);
+    return changes;
+  }
+
+  /**
+   * HS-033: whether a queued member may be given a place at all: its page is there, and for each one ranked ahead who is still
+   * on his way back, and each one before it in the queue, a place is free besides its own. One queued for a side of its own (`queuedSides`: a player back on his kept side behind the CPUs) waits for no one.
+   */
+  mayTake(id: number): boolean {
+    const at = this.queue.indexOf(id);
+    if (at < 0 || this.line.away(id)) return false;
+    const ahead = this.queuedSides.has(id) ? 0 : this.line.ahead(this.ranks.get(id) ?? Infinity);
+    if (ahead === 0) return true;
+    const counts = this.teamCounts(), owed = this.line.owed();
+    const free = Math.min(this.maxPlayers, 2 * this.teamSize) - counts.seal - counts.terrorist - owed.seal - owed.terrorist + this.line.yielding();
+    return free > ahead + this.queue.slice(0, at).filter((q) => !this.line.away(q)).length;
   }
 
   /**
@@ -285,29 +351,65 @@ export class Lobby {
 
   /**
    * SEAT_CLAIM_ADAPTATION: the seats a watcher's claim could take now -- the players' room left, bounded by the two
-   * sides' places, less what the queue already waits for (a queued head ahead of it takes a freed seat first).
+   * sides' places, less what the queue already waits for (a queued head ahead of it takes a freed seat first) and the
+   * places owed (HS-033); none while one of the line is still on his way back.
    */
   openSeats(): number {
-    const counts = this.teamCounts();
-    const total = counts.seal + counts.terrorist;
+    if (this.line.ahead(Infinity) > 0) return 0;
+    const counts = this.teamCounts(), owed = this.line.owed();
+    const total = counts.seal + counts.terrorist + owed.seal + owed.terrorist;
     const room = Math.min(this.maxPlayers - total, 2 * this.teamSize - total);
-    return Math.max(0, room - this.queue.length);
+    return Math.max(0, room - this.queue.filter((id) => !this.line.away(id)).length);
   }
 
-  /** The queue's heads seated while the room and their side allow, in order (a leave's, an enlist's). */
+  /**
+   * FREE-PLACE (HS-033; product track): where somebody new may play while places are owed to players on their way back
+   * (`owed`), `coming` those let in and not seated yet (null: on a side the join chooses). Null: no place is left beyond
+   * the owed ones, or not on `side`, the one a clan game or the host's seat forces. The side is the joiner rule's with the
+   * owed counted, so their own is not filled; absent where CPUs yield, whose own rule places them, or with nothing owed.
+   * With nothing owed and the players full the join queues them (`queued`), which takes a spectator's place: null too while
+   * the only ones left are those of the `spectators` still to come (old watchers, the line's, new watchers let in).
+   * `lineAway`: the members of the waiting line still on their way back. While there are any, a place is kept for each and
+   * for each one queued here behind them, and nobody new is queued: null. Where CPUs yield, a side is given then, so the
+   * CPU's place is not refused for the line's turn (`mayTake`).
+   * `rank`: asked for a member of that line at its rank, back and not seated here: only those queued before it count.
+   */
+  placeFor(owed: Record<Team, number>, cpus: Partial<Record<Team, number>>, coming: readonly (Team | null)[], spectators: number, lineAway: number, side?: Team, rank?: number): { side?: Team; queued?: true } | null {
+    const counts = this.teamCounts(), slots = this.replacementCounts(cpus), yielding = slots.seal + slots.terrorist;
+    const owing = owed.seal + owed.terrorist, before = rank === undefined ? this.queue : this.queue.filter((id) => (this.ranks.get(id) ?? Infinity) < rank);
+    const line = lineAway > 0 ? lineAway + before.length : 0;
+    const held = counts.seal + counts.terrorist - yielding + owing + coming.length + line;
+    const full = held >= Math.min(this.maxPlayers, 2 * this.teamSize);
+    const taken = (s: Team): number => counts[s] - slots[s] + owed[s] + coming.filter((c) => c === null || c === s).length;
+    if (full && (owing > 0 || line > 0)) return null;
+    if (owing === 0 && !(line > 0 && yielding > 0)) {
+      // a forced side that is full is the room's to refuse ("Too many players"): nothing is taken
+      if (!full || (side && taken(side) >= this.teamSize)) return side ? { side } : {};
+      return this.watcherPlace(cpus, 0) && !this.watcherPlace(cpus, spectators) ? null : { queued: true };
+    }
+    if (side) return taken(side) < this.teamSize ? { side } : null;
+    if (yielding > 0 && line === 0) return (['seal', 'terrorist'] as const).every((s) => owed[s] === 0 || taken(s) < this.teamSize) ? {} : null;
+    const to = placeJoiner(taken('seal'), taken('terrorist'), this.teamSize);
+    return to ? { side: to } : null;
+  }
+
+  /** The queue's heads seated while the room and their side allow, in order (a leave's, an enlist's), no owed place taken (HS-033). */
   private drain(changes: LobbyChange[]): void {
     // A forced queue head may have waited while the other side freed places. Drain those places once it can move.
     while (this.queue.length) {
-      const headId = this.queue[0]!;
-      const counts = this.teamCounts();
-      if (counts.seal + counts.terrorist >= this.maxPlayers) break;
+      const counts = this.teamCounts(), owed = this.line.owed();
+      const total = counts.seal + counts.terrorist;
+      if (total >= this.maxPlayers) break;
+      const free = total + owed.seal + owed.terrorist < this.maxPlayers;
+      const headId = this.queue.find((id) => this.mayTake(id) && (free || this.queuedSides.has(id)));
+      if (headId === undefined) break;
       const forced = this.queuedSides.get(headId);
       const required = this.queuedSideCounts();
       const team = forced ? counts[forced] < this.teamSize ? forced : null
-        : placeJoiner(counts.seal + required.seal, counts.terrorist + required.terrorist, this.teamSize);
+        : placeJoiner(counts.seal + required.seal + owed.seal, counts.terrorist + required.terrorist + owed.terrorist, this.teamSize);
       const head = this.byId.get(headId);
       if (team === null || !head) break;
-      this.queue.shift();
+      this.queue.splice(this.queue.indexOf(headId), 1);
       this.queuedSides.delete(headId);
       // SEAT_CLAIM_TAKE_DELAY_MS_ADAPTATION: an enlisted head's seat is held (its side counted, `teamCounts`), not taken,
       // until the room's `confirm` -- the page tells its player first. A playing joiner is seated at once, as before.
@@ -338,6 +440,8 @@ export class Lobby {
     if (at >= 0) this.queue[at] = to;
     const required = this.queuedSides.get(from);
     if (required) { this.queuedSides.delete(from); this.queuedSides.set(to, required); }
+    const rank = this.ranks.get(from);
+    if (rank !== undefined) { this.ranks.delete(from); this.ranks.set(to, rank); }
     if (this.watchers.delete(from)) this.watchers.add(to);
     if (this.enlistedIds.delete(from)) this.enlistedIds.add(to);
     const held = this.reservedIds.get(from);
@@ -474,6 +578,11 @@ export class Lobby {
     return this.watchers.has(id);
   }
 
+  /** Spectators queued for a place (not watchers, not reserved); read by `Room`'s operator line (LATER 1800). */
+  queueLength(): number {
+    return this.queue.length;
+  }
+
   /** A spectator's 1-based place in the queue; 0 when not queued (a player, or a watcher). */
   queuePosition(id: number): number {
     return this.queue.indexOf(id) + 1;
@@ -512,7 +621,8 @@ export class Lobby {
     return s;
   }
 
-  private queuedSideCounts(): Record<Team, number> {
+  /** FBA: queued humans by the side each must take (read by `Room`'s operator line at a "Too many players", LATER 1800). */
+  queuedSideCounts(): Record<Team, number> {
     const counts = { seal: 0, terrorist: 0 };
     for (const side of this.queuedSides.values()) counts[side]++;
     return counts;

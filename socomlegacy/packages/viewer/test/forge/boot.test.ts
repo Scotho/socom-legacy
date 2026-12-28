@@ -88,9 +88,15 @@ describe('LATER 215: a joiner back from the lobby (ownLayoutOnReturn)', () => {
     const page = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../src/forge/page.ts'), 'utf8');
     // R3-B: async -- the autosave read again from the store, the set-aside through it
     const body = /const ownLayoutBack = async \(\): Promise<void> => \{[\s\S]*?\n  \};/.exec(page)?.[0] ?? '';
-    expect(body).toMatch(/await ownLayoutOnReturn\(forgeSaves\.text\('autosave'\), \(l\) => holdsBase\(l\.base\), setAsideAutosaveNow\)/);
+    // read once: the same text says below whether the layout it opens is a half-open one (`markedHalfOpen`)
+    expect(body).toMatch(/const kept = forgeSaves\.text\('autosave'\);\s+const back = await ownLayoutOnReturn\(kept, \(l\) => holdsBase\(l\.base\), setAsideAutosaveNow\)/);
     expect(body).toMatch(/keepEarlier = back\.keepEarlier/);
     expect(body).toMatch(/back\.unheld && back\.keepEarlier\) say\(/);
+    // the autosave comes back on only once the player's own layout stands again: until then the scene holds the host's
+    const own = body.indexOf('await openLayout(back.open)'), on = [...body.matchAll(/autosaveOff = false/g)].map((m) => m.index);
+    expect(own, 'its open is awaited').toBeGreaterThan(0);
+    expect(on).toHaveLength(1);
+    expect(on[0]!, 'the autosave on again after it').toBeGreaterThan(own);
     expect(page).toMatch(/const holdsBase = \(b: LayoutBase\): boolean => b\.kind === 'blank' \|\|/);
     expect(page).toMatch(/const holds = holdsBase;/);
     const endMatch = /const endMatch = \(\): void => \{[\s\S]*?\n  \};/.exec(page)?.[0] ?? '';

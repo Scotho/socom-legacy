@@ -3,6 +3,7 @@ import { fastestFireMode, pickupFireMode } from './accuracy';
 import { rocketRoundOf } from './equipment';
 import { PICKUP_LAUNCHER_ROUNDS_READING } from './net/pickupRules';
 import type { HeldRound } from './firearms';
+import { RING_SLOTS } from './magazines';
 import type { Firearm } from './kit';
 import type { FirearmSlot } from './loadout';
 import type { PickupClipName } from './mover';
@@ -38,6 +39,11 @@ export interface TakeKitDeps {
   fire: {
     takeWeapon(record: WeaponRecord, rounds: readonly number[]): void;
     setRing(record: WeaponRecord, slots: readonly number[], replaced?: string, only?: readonly number[], added?: readonly number[]): void;
+    /** HS-205: a resume's two rings, whole (`Fire.layRings`). */
+    layRings(
+      records: readonly [WeaponRecord, WeaponRecord], rounds: readonly [readonly number[], readonly number[]],
+      loaded: readonly [number, number], hand: FirearmSlot,
+    ): void;
   };
   accuracy: { setWeapon(record: WeaponRecord): void };
   /** The firearm in the hand (`kitItem`). */
@@ -72,14 +78,19 @@ const FIREARM: Readonly<Record<FirearmSlot, Firearm>> = { 0: 'rifle', 1: 'pistol
 export function takeKit(
   d: TakeKitDeps, loadout: readonly number[], slot: FirearmSlot | null,
   rounds: readonly [readonly number[], readonly number[]], filled?: readonly [readonly number[], readonly number[]],
-  added?: readonly [readonly number[], readonly number[]],
+  added?: readonly [readonly number[], readonly number[]], resumed?: Pick<ResumedKit, 'magazine' | 'weapon'>,
 ): void {
   const before = d.loadouts.records();
   const was = [...d.loadouts.loadout()];
   d.loadouts.take(loadout);
   const recs = d.loadouts.records();
   d.records(recs);
-  for (const s of [0, 1] as const) {
+  const loaded = loadedMagazines(rounds, resumed?.magazine);
+  if (loaded) {                                                 // HS-205: a resume's rings, each with its magazine in the weapon
+    const hand: FirearmSlot = resumed?.weapon ?? (d.hand() === 'pistol' ? 1 : 0);
+    d.fire.layRings(recs, rounds, loaded, hand);
+    d.accuracy.setWeapon(recs[hand]);
+  } else for (const s of [0, 1] as const) {
     if (s === slot && FIREARM[s] === d.hand()) { d.fire.takeWeapon(recs[s], rounds[s]); d.accuracy.setWeapon(recs[s]); }
     else if (added?.[s]) d.fire.setRing(recs[s], rounds[s], s === slot ? before[s].name : undefined, filled?.[s], added[s]);
     else d.fire.setRing(recs[s], rounds[s], s === slot ? before[s].name : undefined, filled?.[s]);
@@ -110,9 +121,24 @@ export function takeKit(
   d.renew();
 }
 
+/**
+ * HS-205 (OT.R59, a labelled adaptation): a resume's `magazine` as the page may lay it -- two whole places in a ring of
+ * `RING_SLOTS`, beside two rings of that many slots -- else null, and the rings are set as without it.
+ */
+function loadedMagazines(rounds: readonly [readonly number[], readonly number[]], magazine: unknown): readonly [number, number] | null {
+  const place = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < RING_SLOTS;
+  if (!Array.isArray(magazine) || magazine.length !== 2) return null;
+  const [rifle, sidearm] = magazine as unknown[];
+  if (!place(rifle) || !place(sidearm)) return null;
+  const ring = (r: unknown): boolean => Array.isArray(r) && r.length === RING_SLOTS && r.every((n) => Number.isInteger(n) && (n as number) >= 0);
+  return ring(rounds[0]) && ring(rounds[1]) ? [rifle, sidearm] : null;
+}
+
 /** OT.R59 (RECONNECT-GHOST): a resume's pouch by name and launcher held, as the room holds them (no refill); LATER 1129: its kept Detonator. */
 export interface ResumedKit {
   pouch: Readonly<Record<string, number>>; equipmentSlots?: readonly EquipmentSlotState[]; held: number | null; weapon?: 0 | 1; detonator?: true;
+  /** HS-205: the place in each firearm's ring of the magazine in it, as the wire told it (`loadedMagazines` checks it). */
+  magazine?: readonly [number, number];
 }
 
 /**

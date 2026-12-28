@@ -12,7 +12,7 @@ import { clipsFromPack, motionTableFromArchive, type MotionTable } from '../../v
 import type { PlayClips } from '../../viewer/src/play';
 import { reloadCut } from '../../viewer/src/play';
 import { remoteKitOf } from '../../viewer/src/remotePlayers';
-import { stepFlinch } from '../../viewer/src/remotePoseRules';
+import { pushFlinch, stepFlinch } from '../../viewer/src/remotePoseRules';
 import { ALL_RELOAD_CLIPS } from '../../viewer/src/reloadClip';
 import { faceToward, type SimKits } from '../../viewer/src/sim';
 import { simSkeletonsFromBytes, type SimSkeleton } from '../../viewer/src/simMap';
@@ -22,13 +22,14 @@ import { RaiseFeed, WeaponRaise } from '../../viewer/src/weaponRaise';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { testApplications, testBoxes, testRecords, type V3 } from './helpers/boneRays';
 import { hitPoseRoom, PAGE_CLIPS } from './helpers/hitPoseRoom';
+import { PLANT_STATES, usePlantState } from './helpers/plantStates';
 
 /**
  * LATER 1883 HIT-POSE-FLINCH (reading, pending review; the RED test, no fix): the room's hit pose lays no FLINCH, which
  * the shooter's page draws. The room's poser (`../../viewer/src/net/hitPose.ts` `HitPoser`, stepped by `../src/room.ts`
  * `hitPose`) is given no flinch: `HIT_POSE_CLIPS` holds no flinch row and `HIT_POSE_LAYERS_READING` lists the flinch as
  * not fed. The page draws another body's flinch whole-body from the room's `flinch` event (`remotePlayers.ts`
- * `RemotePlayers.flinch` -> `r.flinch = { clip, t: 0 }`; `RemotePlayers.frame` -> `remotePoseRules.ts` `stepFlinch` ->
+ * `RemotePlayers.flinch` -> `pushFlinch`; `RemotePlayers.frame` -> `remotePoseRules.ts` `stepFlinch` ->
  * `motionPose.ts` `flinchPose`, its key the snapshot's traversal: FLINCH_LAYER_PLACEHOLDER 'whole body, from the event').
  * So through a flinch the room's boxes stand off the drawn body, and a round that meets the drawn body can miss the room's.
  *
@@ -38,7 +39,7 @@ import { hitPoseRoom, PAGE_CLIPS } from './helpers/hitPoseRoom';
  * skeleton: every flinch row of `RUN/READERC.ZAR` `motion.rdr` has BlendOverlay clear (`FUN_0058e160`
  * D4:L486733-486736), so no flinch is an overlay. The round meets the bones in the flinch.
  *
- * The observation: a seat-ak rebuild of replay 83233da91327e239 (match 5458-2 r6, rounds 2-3) put the room's hips ~2.9 u
+ * The observation: a seat-ak rebuild of a replay put the room's hips ~2.9 u
  * and spinehi ~3.8 u off the drawn body through `seal_flinch_larm`, and two rounds that met the flinched drawn body
  * missed the room's. The replay's bytes are not in git; this file builds the case on the fixture disc instead.
  *
@@ -101,8 +102,7 @@ class PageCopy {
   /** `remotePlayers.ts` `RemotePlayers.flinch` on a living, drawn body (no mark: at once). */
   flinch(clip: string): void {
     if (!this.told) return;
-    this.r.flinch = { clip, t: 0 };
-    this.r.under = null;
+    pushFlinch(this.r, clip);                                    // the page's own (HS-111: a second flinch is a push of its own, `FUN_0028dc90` D:L135215-135220)
   }
   step(snap: Wide): void {
     const kit = remoteKitOf(snap);
@@ -154,7 +154,8 @@ const RETAINED_AFTER = 8;
 /** Ticks the end edge is followed past the clip's end. */
 const SETTLE_TICKS = 30;
 
-describe.skipIf(!MP2 || !PACK || !READERC)(`LATER 1883 HIT-POSE-FLINCH: the room's hit pose lays the flinch the page draws${MP2 && PACK && READERC ? '' : ` (${FIXTURES_ABSENT})`}`, () => {
+for (const { plant, suffix } of PLANT_STATES) describe.skipIf(!MP2 || !PACK || !READERC)(`LATER 1883 HIT-POSE-FLINCH: the room's hit pose lays the flinch the page draws${MP2 && PACK && READERC ? '' : ` (${FIXTURES_ABSENT})`}${suffix}`, () => {
+  usePlantState(plant);
   const skeletons = MP2 && PACK && READERC ? simSkeletonsFromBytes(MP2, READERC, PACK) : { seal: [], terrorist: [], escortees: [] };
   const names = [...new Set([...PAGE_CLIPS, ...Object.values(FIRE_VERSIONS), ...THROW_CLIPS, ...ALL_RELOAD_CLIPS, ...FLINCH_CLIPS])];
   const clips = PACK ? clipsFromPack(PACK, names) : [];

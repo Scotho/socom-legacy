@@ -1,0 +1,209 @@
+/* Arc, an adaptation for a replay. Small ink, separate activation areas and full labels on focus. */
+.cx-events {
+  position: absolute;
+  z-index: 3;
+  top: max(env(safe-area-inset-top), var(--arc-inset, 4cqh));
+  left: max(env(safe-area-inset-left), var(--arc-inset, 2.5cqw));
+  --panel-room: calc(70cqh / var(--arc-scale, 1));
+  --identity: 36px;
+  --footer: 32px;
+  --roster-room: max(32px, calc(var(--panel-room) - var(--identity) - var(--footer) - 2px));
+  width: calc(248px * var(--arc-scale, 1));
+  max-width: min(100%, var(--panel-limit, 100%));
+  min-width: 0;
+  color: var(--s2u-lx-ink-hi);
+  font: 400 14px/1.1 var(--s2u-font-label);
+  pointer-events: none;
+}
+.cx-events > div {
+  box-sizing: border-box;
+  min-width: 0;
+  zoom: var(--arc-scale, 1);
+  background: var(--s2u-overlay-panel);
+  border: 1px solid var(--s2u-overlay-edge);
+  border-radius: var(--s2u-radius-lx-row);
+  box-shadow: var(--s2u-overlay-shadow);
+  pointer-events: auto;
+}
+.cx-events [hidden] { display: none; }
+.cx-events button {
+  position: relative;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5.6px;
+  min-width: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.cx-events button:enabled:where(:not([aria-disabled=true])):where(:hover, :focus-visible, .is-focused, [aria-pressed=true],
+    [aria-expanded=true]:not([data-events-action=collapse])) {
+  color: var(--s2u-lx-accent);
+  background: color-mix(in srgb, var(--s2u-lx-accent) 11%, transparent);
+}
+.cx-events button:is(:focus-visible, .is-focused) {
+  z-index: 1;
+  outline: 2px solid var(--s2u-lx-accent-hi);
+  outline-offset: -2px;
+}
+.cx-events button:disabled { opacity: var(--s2u-disabled); cursor: default; }
+.cx-events svg { width: 16px; height: 16px; }
+.cx-events__identity, .cx-events__angles, .cx-events__nav { display: grid; min-height: 34px; color: var(--s2u-overlay-muted); }
+.cx-events__identity { min-height: var(--identity); grid-template-columns: 32px minmax(0, 1fr) 32px 32px; }
+.cx-events__identity strong {
+  line-height: var(--identity);
+  text-align: center;
+  min-width: 0;
+  color: var(--s2u-lx-ink-hi);
+  font-size: 15px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.cx-events :is(.cx-events__panel, .cx-events__feed) :is([data-team=seal], [data-side=seal]) { color: var(--s2u-overlay-seal); }
+.cx-events :is(.cx-events__panel, .cx-events__feed) :is([data-team=terrorist], [data-side=terrorist]) { color: var(--s2u-overlay-ter); }
+.cx-events__angles { grid-template-columns: repeat(2, 32px); min-height: inherit; }
+.cx-events__angles [data-events-action=switch] { font-size: 0; gap: 0; }
+.cx-events__feed {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--roster-room);
+  border-top: 1px solid var(--s2u-overlay-edge);
+  box-sizing: border-box;
+}
+.cx-events__footer, .cx-events__nav { border-top: 1px solid var(--s2u-overlay-edge); }
+.cx-events__nav { grid-template-columns: 54px minmax(0, 1fr) 30px 30px auto; padding-right: 6px; min-height: 30px; font-size: 13px; }
+.cx-events__footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 20px;
+  box-sizing: border-box;
+  min-height: var(--footer);
+  color: var(--s2u-overlay-muted);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.cx-events__footer svg { flex: none; }
+.cx-events__footer button[aria-pressed=true] { color: var(--s2u-lx-accent); }
+.cx-events__footer button[aria-pressed=true]:not(:hover, :focus-visible, .is-focused) { background: transparent; }
+.cx-events__footer [aria-pressed=true]::after {
+  content: '';
+  position: absolute;
+  inset: auto 9px 0;
+  height: 2px;
+  background: currentColor;
+  border-radius: 2px;
+}
+.cx-events__footer button span { font: 500 11.5px/1 var(--s2u-font-mono); margin-left: 3px; }
+.cx-events__roster {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  max-height: var(--roster-room);
+  box-sizing: border-box;
+  border-top: 1px solid var(--s2u-overlay-edge);
+}
+.cx-events__empty { grid-column: 1 / -1; color: var(--s2u-overlay-muted); padding: 9px; }
+.cx-events__column { min-width: 0; padding-bottom: 3px; }
+.cx-events__column + .cx-events__column { border-left: 1px solid var(--s2u-overlay-edge); }
+.cx-events__team {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 25px;
+  margin-bottom: 3px;
+  padding: 0 10px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: .055em;
+}
+.cx-events__count { font: 600 11.5px/1 var(--s2u-font-mono); letter-spacing: 0; }
+.cx-events__roster [data-roster-seat] {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 25px;
+  padding: 0 7px;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+}
+.cx-events__roster [aria-pressed=true] {
+  box-shadow: inset 2px 0 var(--s2u-lx-accent);
+  background: color-mix(in srgb, var(--s2u-lx-accent) 10%, transparent);
+}
+.cx-events__name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cx-events__roster svg { flex: none; width: 14px; height: 14px; }
+.cx-events__roster [data-watching] { color: var(--s2u-lx-accent); }
+.cx-events__state { display: grid; place-items: center; flex: 0 0 14px; }
+.cx-events__state > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.cx-events__roster [data-status=yes] .cx-events__state::before { content: ''; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
+.cx-events__roster :is([data-status=wait], [data-status=absent]) .cx-events__state::before { content: '?'; }
+.cx-events__roster [aria-disabled=true] { cursor: default; }
+.cx-events__roster [aria-disabled=true] :is(.cx-events__name, .cx-events__state) {
+  color: color-mix(in srgb, currentColor 30%, var(--s2u-overlay-muted));
+}
+.cx-events [data-panel-grip] {
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.cx-events [data-panel-grip=resize]:hover { color: var(--s2u-lx-accent); }
+.cx-events [data-panel-grip=move]:active { cursor: grabbing; }
+.cx-events [data-panel-grip=resize] { display: grid; cursor: nwse-resize; place-items: end; color: var(--s2u-overlay-muted); }
+.cx-events [data-panel-grip=resize]::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  margin: 0 5px 5px 0;
+  background: linear-gradient(135deg, transparent 40%, currentColor 40% 49%, transparent 49% 64%, currentColor 64% 74%, transparent 74%);
+}
+.cx-events__nav [data-events-action=filter] { justify-content: flex-start; padding-left: 2px; }
+.cx-events__nav button span { color: var(--s2u-lx-ink); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cx-events__nav button svg { flex: none; }
+.cx-events__nav [data-events-action=browse] span { font: 500 12px/1 var(--s2u-font-mono); }
+.cx-events__nav:has(.cx-events__angles:not([hidden])) [data-events-action=filter] svg { display: none; }
+.cx-events__rows { font-size: 14px; text-align: center; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; }
+.cx-events__rows:not(:has(button)) { padding: 10px; color: var(--s2u-overlay-muted); }
+.cx-events__rows[data-browse] { max-height: min(42cqh, 320px); overflow-y: auto; overscroll-behavior: contain; }
+.cx-events__rows [data-event-id] {
+  display: grid;
+  grid-template-columns: minmax(44px, auto) minmax(0, 1fr) 16px minmax(0, 1fr);
+  width: 100%;
+  min-height: 26px;
+  padding: 0 var(--s2u-space-2);
+  gap: 6px;
+  text-align: left;
+  border-left: 2px solid transparent;
+}
+.cx-events__rows span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cx-events__rows span:first-child { color: var(--s2u-overlay-muted); font: 500 12px/1 var(--s2u-font-mono); }
+.cx-events__rows span:first-child[data-short]::before { content: "0"; }
+.cx-events__rows span:nth-child(3) { color: var(--s2u-overlay-muted); }
+.cx-events__rows [aria-current] { border-left-color: var(--s2u-lx-accent); background: color-mix(in srgb, var(--s2u-lx-accent) 9%, transparent); }
+.cx-events__rows [aria-current] span:is(:first-child, :nth-child(3)) { color: var(--s2u-lx-accent); }
+.cx-events__rows button:is(:focus-visible, .is-focused)::after {
+  position: absolute;
+  inset: 0;
+  content: attr(aria-label);
+  display: flex;
+  align-items: center;
+  padding-inline: var(--s2u-space-2);
+  color: var(--s2u-lx-ink-hi);
+  background: var(--s2u-overlay-popover);
+  overflow: hidden;
+  font-size: 12.8px;
+}
+@media (pointer: coarse) {
+  .cx-events { --identity: var(--s2u-hit-min); --footer: var(--s2u-hit-min); }
+  .cx-events__roster [data-roster-seat], .cx-events__nav, .cx-events__rows [data-event-id] { min-height: var(--s2u-hit-min); }
+}
+@container (height < 460px) {
+  .cx-events__rows[data-browse] { max-height: 30cqh; }
+}

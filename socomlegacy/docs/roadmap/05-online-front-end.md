@@ -295,8 +295,7 @@ under `logs/parity/s4_pcsx2/` (PCSX2 on our Horizon) unless named otherwise.
   `packages/viewer/test/connectHost.test.ts`, `frontEnd.test.ts`. Scored (`tools/test/connectScore.test.ts`, dev host):
   the write-down notice 99.8 against `A_41` and 99.6 against the recomp's `07_after_connect.png` / `07_write_down.png`,
   the save prompt 99.9 against `A_42`, and the connecting screen 99.8 against two recomp frames of it found in the
-  archive (research 113 had recorded none). Not built: the remember token (R7; `savePassword` is always false), the
-  name filter (SVC-23; `NAME_FILTER_PLACEHOLDER`), the profile's file service (`CharacterProfile` stays PLAT-34's);
+  archive (research 113 had recorded none). Not built: the remember token (R7; `savePassword` is always false), the profile's file service (`CharacterProfile` stays PLAT-34's);
   **the match server on this base does not mount `/account/*`** (SVC-07a's; research 157 §6), and SVC-03's login does
   not create an unknown name -- the client's own register question does. The error dialogs' frames are owed to ONL-32.
 - **Gap:** the screens; the errors from SVC-03; on CONNECT, the typed password (if any) goes once to the service over
@@ -314,8 +313,7 @@ under `logs/parity/s4_pcsx2/` (PCSX2 on our Horizon) unless named otherwise.
   one login (SVC-02). *(Answered 2026-10-05, research 157 R157.4, from the client's code: Login first; on -998 the
   set asks, and YES sends the name filter, the registration, then Login again.)*
 - **Owner calls:** the registration rules for questionable names (the original's are unobservable). *(Asked back by
-  the owner 2026-10-04, HUMAN_TASKS H85; meanwhile: the caps and the keyboard's characters only, a taken name with a
-  wrong password refused; OT.R17.)*
+  the owner 2026-10-04, HUMAN_TASKS H85; OT.R17.)*
 - **Merged from:** online front end ONL-09.
 
 ### ONL-08 -- USER AGREEMENT (`dlgUsagePolicy`)
@@ -518,8 +516,8 @@ under `logs/parity/s4_pcsx2/` (PCSX2 on our Horizon) unless named otherwise.
   retired (research 162 §6); `RANDOM_JOIN_SETTINGS_READING` named; AUTOPLAY's row unparked; the block's `MLS.cs:2676-2747`
   is the pin's own numbering (`MLS.cs:2700-2768` the two `...0` handlers the console sends); FILTER_BUDDIES and its kin
   are `SetFilters`' variables, which no script on the disc calls (265 §2.5).
-- **Gap:** ~~the two pages; the filtering in SVC-06~~ built 2026-10-10 (ONL-15, above); left: `RANDOM_JOIN_SETTINGS_READING`
-  and the proven level (ONL-32).
+- **Gap:** ~~the two pages; the filtering in SVC-06~~ built 2026-10-10 (ONL-15, above); the random join's settings
+  valves built 2026-12-21 (LATER 1539, `RANDOM_JOIN_SETTINGS_READING` retired), its ranking and failure post 2026-12-22; left: the proven level (ONL-32).
 - **Acceptance:** recomp captures of both pages compared; the filtered list for a seeded game set matches the recomp's.
 - **Proven by:** ONL-32.
 - **Dependencies:** SVC-06, OPT-02. **Size:** M.
@@ -695,8 +693,7 @@ under `logs/parity/s4_pcsx2/` (PCSX2 on our Horizon) unless named otherwise.
 - **[2026-10-06, ONL-18b]** **The load barrier** (`agent/s18-barrier`; web research 221): a launched game's round 1 is held
   until every seat seated at the launch has sent `loaded` -- the original's host barrier (`FUN_002c4020` D:L165416-165441,
   waited on in `FUN_001f5e70` D:L55693-55707; spectators not waited for) -- at most `LOAD_BARRIER_TIMEOUT_PLACEHOLDER`
-  (90 s, a server adaptation: the original's load has no timer, research 179 §6.23); a leaver no longer counts, a side
-  emptied abandons, a late `loaded` is ignored. The bridge marks the game launched from the hold, so the pages leave the
+  (a server adaptation: the original's load has no timer, research 179 §6.23); a leaver no longer counts, a side emptied abandons. The bridge marks the game launched from the hold, so the pages leave the
   lobby and load under it. The page sends `loaded` once a load, at the release (`LoadingJoin.begin`'s report: both
   `LobbyMatch` and `/testroom`; `NetClient.reportLoaded`, owed until the welcome). `SLOW_LOADER_PLACEHOLDER` retired;
   `ROUND_EPOCH_PLACEHOLDER` re-filed, still named. With it the additive `welcome.phase` (the room's state), which
@@ -770,7 +767,7 @@ under `logs/parity/s4_pcsx2/` (PCSX2 on our Horizon) unless named otherwise.
   round's end on PCSX2, `s4_pcsx2/A_rend049`-`052` (ROUND COMPLETE, a draw), and the match's end on the recomp,
   `s13_v7_paused_peer_20260925_193109/A_hold32.png` (GAME COMPLETE: the totals, MVP, YOUR STATS, the rounds, TIME
   PLAYED). What the ladder takes from the match's end is not this screen's: the room hands the same counters to the
-  services (SVC-12d, proposed in segment 06). The task stands as written.)*
+  services (SVC-12d). The task stands as written.)*
 - **Merged from:** online front end ONL-23.
 
 ### ONL-21 -- Spectating (WATCH GAME)
@@ -792,8 +789,7 @@ under `logs/parity/s4_pcsx2/` (PCSX2 on our Horizon) unless named otherwise.
   spectator camera, its pad, HUD and help lines since PF-31, PT-19b and PAR-48 (research 248, 232 §5, 282), the START
   menu's spectator rows and ABORT (MATCH-02), voice on channel 10, the scoreboard's spectators, VOTE ALL. Built on that
   by sprint 19's second half: **WATCH-JOIN** (merged at 4b1513323) -- a game with a spectator password lists security
-  level 4 beside 1 and WATCH GAME asks it on the #423 keyboard (`SPECTATOR_PASSWORD_SECURITY_BIT_READING`); the
-  services bound a watcher by the MaxPlayers sum only and the room refuses one past `maxSpectators` "Too many
+  level 4 beside 1 and WATCH GAME asks it on the #423 keyboard (`SPECTATOR_PASSWORD_SECURITY_BIT_READING`); the room refuses one past `maxSpectators` "Too many
   spectators" (`WATCH_SLOTS_HOST_REFUSAL_READING`; research 154 §6's departure retired); the rank refusal a player's
   only (P:L4571; `RANK_GATE_ON_SERVER_ADAPTATION`'s scope). **LATE-WATCH** (merged at 2ddd802f1; W19.R12) -- a watch of
   a launched game shows #352, YES only waits and READY loads every late seat into the round in progress: the watcher
@@ -877,7 +873,7 @@ under `logs/parity/s4_pcsx2/` (PCSX2 on our Horizon) unless named otherwise.
 ### ONL-22a -- Leaving a game and coming back (`dlgNetAbort`, `dlgNetAbandoned`)
 - **Slice of:** ONL-22 ([2026-10-02, OT.R6]; the online-path plan, `../plans/2026-10-02-online-path-target.md`): the
   two ways two players leave a game -- one aborts, or the host abandons it -- and where each returns, without the vote
-  kick's dialog (`dlgNetBanned`, SVC-23's moderation, parked) and the timeouts (`dlgNetError`). It follows the match's
+  kick's dialog (`dlgNetBanned`) and the timeouts (`dlgNetError`). It follows the match's
   start, so it is not in "all of the online work up to match start" (OT.R7); the plan keeps it beside ONL-20.
 - **Goal:** the abort and abandon dialogs shown, and each returning where the original returns.
 - **What the original does:** from ONL-22: `dlgNetAbort` (529-531), `dlgNetAbandoned` (528).
@@ -989,10 +985,8 @@ under `logs/parity/s4_pcsx2/` (PCSX2 on our Horizon) unless named otherwise.
   217-222, SET CLAN NAME on the `MPPLAYERNAME` keyboard (#224, 13 characters / 31 bytes), CREATE over SVC-08's
   `CreateClan` and its stats post, #223 for any refused create, #225 with #226 for a filter refusal, the success to the
   leader's roster; SOCOM II ONLINE's CLAN row is the original's `create_modify_clan` (the leader's roster, the member's,
-  else CREATE CLAN), the client's clan from ONL-27's GetMyClans. The text filter not asked
-  (`CLAN_NAME_FILTER_PLACEHOLDER`), the clan ladder post not sent (`CLAN_LADDER_POST_PLACEHOLDER`, SVC-11's).
-- **Gap:** ~~the page; the operation is SVC-08.~~ built (above); left: the proven level (ONL-32), the text filter (H85 /
-  SVC-23) and the clan ladder post (SVC-11).
+  else CREATE CLAN), the client's clan from ONL-27's GetMyClans. The clan ladder post not sent (`CLAN_LADDER_POST_PLACEHOLDER`, SVC-11's).
+- **Gap:** ~~the page; the operation is SVC-08.~~ built (above); left: the proven level (ONL-32) and the clan ladder post (SVC-11).
 - **Acceptance:** PC research 80-online-menus H1 "Clan: create" (title crop) compared on SOCOM Legacy, with the server
   record checked through SVC-08.
 - **Proven by:** ONL-32.
@@ -1044,12 +1038,9 @@ under `logs/parity/s4_pcsx2/` (PCSX2 on our Horizon) unless named otherwise.
   #384 at 16 members and invitees, the revoke #388 / #389) and RESPOND TO INVITES (`dlgRespondToInvites`: accept and
   decline, the leader's and the member's branches since ONL-27) over SVC-09; the INVITATIONS row of SOCOM II ONLINE
   live (N6). ~~The name's lookup named (`INVITE_NAME_LOOKUP_PLACEHOLDER`).~~ *[2026-10-15, NU-14 (merged at
-  67e2761af): the invite asks the services' own AccountGetID at `/lobby/account-id`, a logged-in account of the name
-  (`ACCOUNT_GET_ID_PRESENCE_READING`); `INVITE_NAME_LOOKUP_PLACEHOLDER` retired, research 273 §7, §9.]*
+  67e2761af): the invite asks the services' own AccountGetID; `INVITE_NAME_LOOKUP_PLACEHOLDER` retired, research 273 §7, §9.]*
 - **Gap:** ~~the pages over SVC-09.~~ built (above); left: ~~an AccountGetID on the services
-  (`INVITE_NAME_LOOKUP_PLACEHOLDER`)~~ *[2026-10-15: built by NU-14, 67e2761af -- research 273 §9]*, ~~the server's
-  ticketless branch (research 273 §9)~~ *[2026-10-15, INVITE-TICKETLESS (merged at 095adf3cd): a ticketless request
-  answered 401, `CLAN_INVITATIONS_TICKETLESS_ADAPTATION` removed -- research 273 §9]*, the proven level (ONL-32).
+  (`INVITE_NAME_LOOKUP_PLACEHOLDER`)~~ *[2026-10-15: built by NU-14, 67e2761af -- research 273 §9]*, the proven level (ONL-32).
 - **Acceptance:** two personas, A invites and B accepts, compared (PC research 80-online-menus H1 "Clan: invite").
 - **Proven by:** ONL-32.
 - **Dependencies:** ONL-26, SVC-09. **Size:** M.
@@ -1235,7 +1226,7 @@ ONL-30's Dependencies, and brings the README, the capability matrix, SPRINTS.md 
 *Promoted 2026-10-11 (PROMOTE-18): the condition is met -- H86 answered 2026-10-04 (OT.R33: "the other calls by research
 155's recommendations") -- and the merge controller adopted [sprint 18's plan](../plans/2026-10-11-web-sprint-18-the-carried-and-the-players-pages.md) the
 same day under the owner's delegation (W18.R4). ONL-30a and ONL-34 are `###` tasks, their text kept; ONL-30 names
-ONL-30a (and SVC-11, for CLAN RANKING: W18.R1, its dated line); ONL-34 names SVC-07c (SEAT-TOLD, segment 06) and
+ONL-30a (and SVC-11, for CLAN RANKING: W18.R1, its dated line); ONL-34 names SVC-07c (SEAT-TOLD) and
 ONL-30a beside its own three (W18.R7, its dated line). The README's table, totals and map, SPRINTS.md, the capability
 matrix and the graph test's count (172 -> 179, with segment 06's five) moved with them.*
 

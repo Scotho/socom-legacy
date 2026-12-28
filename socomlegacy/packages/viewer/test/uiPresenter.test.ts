@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { Rgba } from '@s2u/gs';
 import { parseUiLayout, type FontFace, type FontGlyph } from '@s2u/scene';
 import type { DialogDesign, UiDrawItem } from '@s2u/ui';
@@ -18,6 +18,15 @@ import { presentUiFrame, rasterizeUiDrawList, UiQuadRasterCache, type RasterOpti
 import { CpuUiPresenter, type UiPresenter } from '../src/uiPresenter';
 import { FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { UI_RASTER_CASES, caseRasterInputs } from './uiRasterCases';
+import { pacer, turn } from './support/equalInTurns';
+
+/**
+ * Issue #1108: one turn of the event loop before each test, a turn each 100 ms through the GM-03 cases (`pacer`), and
+ * one after each render of the one-presenter test. The file's synchronous tests held vitest's worker 12.2 s in one
+ * stretch on the hub (60 s is the worker's RPC timeout), its longest test 4.7 s. Nothing these tests drive schedules a
+ * timer (the loading panel's fake document has no window). The same cases in the same order, the same expectations.
+ */
+beforeEach(async () => { await turn(); });
 
 const FIXTURES = process.env.S2U_TEST_FIXTURES ? resolve(process.env.S2U_TEST_FIXTURES) : resolve(import.meta.dirname, '../../../test-fixtures');
 /** The Settings overlay's disc part (`readFrontEndDisc`: the dialogs and their scripts; disc-derived, the public tree has none). */
@@ -59,8 +68,10 @@ const today = (items: readonly UiDrawItem[], textures: UiTextures, o: RasterOpti
 };
 
 describe('GM-09: CpuUiPresenter is today\'s software path, byte for byte', () => {
-  it('every GM-03 case at 1, 2 and 4, opaque and transparent: the image put and the undrawn are today\'s', { timeout: 60_000 }, () => {
+  it('every GM-03 case at 1, 2 and 4, opaque and transparent: the image put and the undrawn are today\'s', { timeout: 60_000 }, async () => {
+    const pace = pacer();
     for (const c of UI_RASTER_CASES.filter((k) => k.id !== 15)) for (const scale of [1, 2, 4] as const) for (const mode of ['opaque', 'transparent'] as const) {
+      await pace();
       const a = caseRasterInputs(c, scale, mode), b = caseRasterInputs(c, scale, mode);
       const t = fakeTarget();
       const p = new CpuUiPresenter(t);
@@ -171,15 +182,18 @@ describe('GM-09: FrontEndSession.render goes through the presenter', { timeout: 
     const want = today(s.last, (n) => (n === 'x.tif' ? bitmap : null), { scale: 2, quadCache: new UiQuadRasterCache() });
     expect(t.put.map((i) => [i.width, i.height, sha(i.data)])).toEqual(want.put.map((i) => [i.width, i.height, sha(i.data)]));
   });
-  it('one presenter per target: the same target keeps it, a new target gets its own', () => {
+  it('one presenter per target: the same target keeps it, a new target gets its own', async () => {
     const s = new FrontEndSession({ disc, loader: false });
     s.last = [];
     const a = fakeTarget(), b = fakeTarget();
     s.render(a);
+    await turn();
     const first = s.presenter;
     s.render(a);
+    await turn();
     expect(s.presenter).toBe(first);
     s.render(b);
+    await turn();
     expect(s.presenter).not.toBe(first);
     expect([a.put.length, b.put.length]).toEqual([2, 1]);
   });

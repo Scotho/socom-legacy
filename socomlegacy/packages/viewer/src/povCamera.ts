@@ -236,9 +236,7 @@ export class PovCamera {
     this.peekValue = easePeek(this.peekValue, body.peek, POV_TICK);   // the owner's own ease (`./traversal`)
     this.camera.peek = this.peekValue;
     this.camera.nearAspect = nearAspect;
-    // JUMP_OVERHEAD_CAMERA_ADAPTATION is the player's OWN camera's (research 90 s10.1): a watched camera keeps the
-    // original's frame, so its gate stays shut (LATER 1401; a drawn offset alone never opened it on the walk either).
-    this.camera.jumping = false;
+    // (A watched camera never took JUMP_OVERHEAD_CAMERA_ADAPTATION, LATER 1401; the cap is removed, research 90 §10.3.)
     this.camera.tick(body.feet, body.yaw, body.pitch, body.root, POV_TICK, body.posed);
     const next = { body, peek: this.peekValue };
     this.prev = this.cur ?? next;

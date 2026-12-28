@@ -50,8 +50,9 @@ describe.skipIf(!DISC)(`POSED_RELEASE_HAND_READING: the page's posed release han
     });
     for (let i = 0; i < 180; i++) anim.step(SETTLE_DT, snap(null));
     expect(pose.start(a, true), 'the clip').toBe(true);
-    const rhand = skeleton.indexOf('rhand');
-    const hand = (): V3 => transformPoint(skeleton.world[rhand]!, RELEASE_POINT[0], RELEASE_POINT[1], RELEASE_POINT[2]);
+    // The hand the page throws with (`grenadeCore.ts` `letGo`): the left one for the left lean's toss (`FUN_005c1970`, `+0x2f8`).
+    const bone = skeleton.indexOf(key === 'peekLeftToss' ? 'lhand' : 'rhand');
+    const hand = (): V3 => transformPoint(skeleton.world[bone]!, RELEASE_POINT[0], RELEASE_POINT[1], RELEASE_POINT[2]);
     const k = Math.ceil(releaseSeconds(a) / GAME_FRAME_DT - 1e-9);
     const at: V3[] = [];
     for (let i = 1; i <= k + 1; i++) {

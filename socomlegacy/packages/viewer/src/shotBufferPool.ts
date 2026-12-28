@@ -1,5 +1,5 @@
 /**
- * SHOT_BUFFER_POOL_ADAPTATION (a browser memory adaptation for the Xbox class, opt-in with the lightweight match; no
+ * SHOT_BUFFER_POOL_ADAPTATION (a browser memory adaptation for the Xbox class's matches from the front end, with either engine; no
  * original -- the console's voices read their samples in place and make no storage at a play).
  *
  * A one-shot's playback storage, kept for the next one. Each play made an `AudioBuffer` of its own, and the browser

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { probeGround } from '@s2u/scene';
 import { groundGrid, groundPolygons, packGround } from '../../src/mover';
 import type { LoadedMap } from '../../src/loadMap';
-import { groundWithout, linesWithout, placementOf, placementsOf, propsWithout } from '../../src/forge/hide';
+import type { DoorSpec } from '../../src/doors';
+import { doorsAfter, groundWithout, linesWithout, placementOf, placementOwners, placementsOf, propsWithout } from '../../src/forge/hide';
 import { placementKey } from '../../src/forge/layout';
 
 /**
@@ -128,6 +129,56 @@ describe('FG-36: a hidden placement\'s line strips left out of the match\'s map'
   it('is the map\'s own lines when nothing is hidden or the map has none', () => {
     expect(linesWithout(lined, new Set())).toBe(lined.lines);
     expect(linesWithout({ ...lined, lines: null } as LoadedMap, new Set(['0:0']))).toBeNull();
+  });
+});
+
+/**
+ * A browser adaptation (FG.R2): an instance node carries a copy of its model's root polygons (the exporter writes the
+ * root's `di` onto the node that instances it, and the world keeps both, `@s2u/scene` `worldDi`), so the hull files
+ * one placement's polygons twice -- under the instance node (`a/b`, the world model's) and under the model realised
+ * beneath it (`a/b=b`, `flattenScene`'s `=`), one right after the other. MP72's palm trees, tents and tables are so
+ * filed; hiding one left its instance node's copy standing, an invisible trunk in Play.
+ */
+describe("a hidden placement's twin-filed collision (the instance node's copy) goes with it", () => {
+  const T = 'a/b=b';
+  const twin = {
+    archive: 'MP72',
+    props: [{ modelName: 'b', parts: [{}], matrices: new Float32Array([...at(100, 200), ...at(-300, 0)]), order: 0, alternate: false, facade: 0, lod: null, paths: [T, T] }],
+    ground: packGround(grid, [
+      poly('worldmodel', 'worldmodel', new Float32Array([-1000, 0, 1000, 1000, 0, 1000, 1000, 0, -1000, -1000, 0, -1000])),
+      poly('worldmodel', 'a/b', top(100, 200, 10)), poly('b', T, top(100, 200, 10)),
+      poly('worldmodel', 'a/b', top(-300, 0, 10)), poly('b', T, top(-300, 0, 10)),
+    ], [
+      { modelName: 'worldmodel', path: 'worldmodel', first: 0, count: 1 },
+      { modelName: 'worldmodel', path: 'a/b', first: 1, count: 1 }, { modelName: 'b', path: T, first: 2, count: 1 },
+      { modelName: 'worldmodel', path: 'a/b', first: 3, count: 1 }, { modelName: 'b', path: T, first: 4, count: 1 },
+    ]),
+  } as unknown as LoadedMap;
+  const at100 = (p: { points: Float32Array }) => p.points[0] === 90 && p.points[2] === 190;
+  const atM300 = (p: { points: Float32Array }) => p.points[0] === -310 && p.points[2] === -10;
+
+  it('none of the hidden placement\'s polygons remain under either owner; every one of the other placement\'s does', () => {
+    const hidden = placementsOf(twin, [placementKey('b', 100, 0, 200)]);
+    const g = groundWithout(twin, twin.ground!, hidden);
+    const left = groundPolygons(g);
+    expect(left.filter(at100)).toEqual([]);
+    expect(left.filter(atM300).map((p) => p.path).sort()).toEqual(['a/b', T]);
+    expect(left).toHaveLength(3);
+    expect(placementOwners(twin, twin.ground!, [...hidden][0]!).map((o) => [o.path, o.first])).toEqual([['a/b', 1], [T, 2]]);
+  });
+
+  it('the second placement hidden takes its own twin, not the first\'s', () => {
+    const g = groundWithout(twin, twin.ground!, placementsOf(twin, [placementKey('b', -300, 0, 0)]));
+    const left = groundPolygons(g);
+    expect(left.filter(atM300)).toEqual([]);
+    expect(left.filter(at100).map((p) => p.path).sort()).toEqual(['a/b', T]);
+  });
+
+  it('a door naming the kept placement\'s owners is moved onto them, the hidden one\'s dropped', () => {
+    const g = groundWithout(twin, twin.ground!, placementsOf(twin, [placementKey('b', 100, 0, 200)]));
+    const [door] = doorsAfter(twin.ground!, g, [{ owners: [1, 2, 3, 4] } as unknown as DoorSpec]);
+    expect(door!.owners).toEqual([1, 2]);
+    expect(door!.owners.map((i) => g.owners[i]!.path)).toEqual(['a/b', T]);
   });
 });
 

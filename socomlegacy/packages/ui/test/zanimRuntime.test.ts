@@ -35,7 +35,7 @@ const cat = (...parts: Uint8Array[]): Uint8Array => {
 };
 
 /** The names every synthetic animation shares: a command indexes them. */
-const NAMES = ['NA', 'A', 'B', 'C', 'R', 'N', 'X', 'Y', 'Go', 'Order', 'Block', 'Ready', 'later', 'earlier', 'main', 'L', 'E', 'arg', 'Child', 'Other', 'guard'];
+const NAMES = ['NA', 'A', 'B', 'C', 'R', 'N', 'X', 'Y', 'Go', 'Order', 'Block', 'Ready', 'later', 'earlier', 'main', 'L', 'E', 'arg', 'Child', 'Other', 'guard', 'abort_join', 'do_join'];
 const ix = (name: string): number => { const i = NAMES.indexOf(name); if (i < 0) throw new Error(name); return i; };
 /** The ops of `FUN_00353fd0` (research 104 §1). */
 const OP = { TRUE: 0, NE: 1, EQ: 2, GT: 3, LT: 4, ORNOT: 9, SET: 11, ADD: 12, SUB: 13 } as const;
@@ -72,6 +72,7 @@ const CALL = (name: string, block: boolean, inherit = false): Uint8Array => cmd(
 const STOP_ANIMATION = (name: string): Uint8Array => cmd(0, 46, 8, (v) => v.setUint8(4, ix(name)));
 const PAUSE_SELF = (): Uint8Array => cmd(0, 47, 8);
 const CALL_SEQUENCE = (name: string): Uint8Array => cmd(0, 50, 8, (v) => v.setUint8(4, ix(name)));
+const STOP_SEQUENCE = (name: string): Uint8Array => cmd(0, 51, 8, (v) => v.setUint8(4, ix(name)));
 const NODE_ACTIVE = (node: number, k: number): Uint8Array => cmd(0, 7, 8, (v) => { v.setUint16(4, k, true); v.setUint16(6, node, true); });
 const RANDOM_WEIGHT = (w: number): Uint8Array => cmd(0, 10, 8, (v) => v.setFloat32(4, w, true));
 const UI = (fn: string): Uint8Array => cmd(1, 1, 16, (v) => { v.setUint16(4, 0, true); v.setUint8(6, ix(fn)); v.setUint16(8, ix('arg'), true); });
@@ -644,6 +645,29 @@ describe("an instance's end and its sounds (FUN_0026ff20 -> FUN_0026fd20 D:L1185
     rt.tick(F);
     rt.stop(rt.find('A')!);
     expect(log).toEqual(['stop A', 'sound X']);
+  });
+});
+
+describe("r0004 hides the popup when join_game calls or stops abort_join (FUN_0025dd50 D4:L113755-113781, FUN_0025dc80 D4:L113726-113752; ABORT_JOIN_KILLS_POPUP_READING)", () => {
+  function run(name: string, command: Uint8Array): string[] {
+    const did: string[] = [], valves = new ValveStore();
+    const child = (n: string): SeqSpec => ({ name: n, word: 0x104, commands: [UI('A'), WAIT(5)] });
+    const rt = new ZAnimRuntime({
+      sets: [{ name: 'test.rdr', anims: [anim(name, [{ name: 'main', commands: [command, WAIT(5)] }, child('abort_join'), child('do_join')])] }], valves, nodes: tree(),
+      host: { uiCommand: (c) => { did.push(c.fn ?? ''); return true; }, killPopUp: () => { did.push('killPopUp'); } },
+    });
+    rt.activate();
+    rt.start(name);
+    for (let i = 0; i < 4; i++) rt.tick(1 / 60);
+    return did.filter((d) => d === 'killPopUp');
+  }
+  it('CALL_SEQUENCE and STOP_SEQUENCE, once each', () => {
+    expect(run('join_game', CALL_SEQUENCE('abort_join'))).toEqual(['killPopUp']);
+    expect(run('join_game', STOP_SEQUENCE('abort_join'))).toEqual(['killPopUp']);
+  });
+  it("not the BRIEFING ROOM's aux_join_game, and not another sequence of join_game", () => {
+    expect(run('aux_join_game', CALL_SEQUENCE('abort_join'))).toEqual([]);
+    expect(run('join_game', CALL_SEQUENCE('do_join'))).toEqual([]);
   });
 });
 

@@ -86,6 +86,8 @@ export interface CreateGameRigOptions {
   hasTexture?: (name: string) => boolean;
   /** The server's CREATE GAME offer (`CreateGameCommandsOptions.offered`, map numbers); absent, not handed in (the four). */
   offered?: () => readonly number[] | null;
+  /** CREATE-GAME-CUSTOM: the request's bans (`CreateGameCommandsOptions.bans`); absent, none. */
+  bans?: () => { items: readonly number[]; grenades: number } | null;
 }
 
 export function createGameRig(o: CreateGameRigOptions = {}) {
@@ -142,6 +144,7 @@ export function createGameRig(o: CreateGameRigOptions = {}) {
     respawnRules: o.respawnRules,
     ownerDefaults: () => m.createGameDefaults === 'applied',            // OT.R230's tie, as the page's session mounts it
     ...(o.offered ? { offered: o.offered } : {}),
+    ...(o.bans ? { bans: o.bans } : {}),
     service: {
       createGame: (req) => {
         requests.push(req);

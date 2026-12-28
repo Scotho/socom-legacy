@@ -1226,6 +1226,82 @@ describe.skipIf(!MP2_ZDB)(`PF-28 fix round 3: a joiner's smoke on the real effec
     expect([a.fx.stats().runs, a.fx.stats().emitted, a.fx.stats().particles]).toEqual([b.fx.stats().runs, b.fx.stats().emitted, b.fx.stats().particles]);
   });
 
+  // r0004 parity A20 (research 283 §11; reading, pending review): the round's removal (`FUN_003ea8d0` D4:L345084-345138)
+  // hands its node to `FUN_0026b970`, which stops the smoke started on it with its puffs. A thrower who leaves is the case a
+  // player sees: the room's `chargeGone` while his smoke pours.
+  describe("r0004 parity A20: a smoke's round removed takes the whole cloud with it", () => {
+    const pour = async (door: 'run' | 'play' = 'run') => {
+      const data = { ...(await effectsFromDisc(new FsAssetSource(FIXTURE_ROOT), 'RUN/MP2.ZDB', 'MP2')), ambient: [] };
+      const camera = new PerspectiveCamera();
+      camera.position.set(40, 60, 140);
+      camera.updateMatrixWorld();
+      let r = 0.37;
+      const fx = new Effects(() => ((r = (r * 9.7 + 0.31) % 1)), () => {});
+      fx.setData(data);
+      const { g } = thrower();
+      g.setEffectPlayer((anim, p) => fx[door](anim, { position: p.position, normal: p.normal ?? [0, 1, 0], velocity: p.velocity ?? [0, 0, 0] }));
+      const frames = (seconds: number): void => { for (let i = 0; i < seconds * 30; i++) { g.update(1 / 30); fx.update(1 / 30, camera); } };
+      const cloud = () => { const s = fx.stats(); return [s.runs, s.sources, s.particles]; };
+      return { fx, g, frames, cloud };
+    };
+    /** Another's AN-M8, flown to its burst. */
+    const burst = async () => {
+      const o = await pour();
+      o.g.launchRemote('AN-M8', [0, 30, 0], [0, 0, 0], 2, { pid: 9 });
+      for (let i = 0; i < 300 && !(o.fx.stats().played['smoke_grenade']); i++) o.frames(1 / 30);
+      expect(o.fx.stats().played).toMatchObject({ smoke_grenade: 1 });
+      return o;
+    };
+
+    it.each([[5], [22]])('%i s after the burst: no run, no source, no puff, and nothing pours after', async (seconds) => {
+      const o = await burst();
+      o.frames(seconds);
+      expect(o.fx.stats().particles).toBeGreaterThan(0);
+      o.g.removeRemote(9);
+      expect(o.cloud()).toEqual([0, 0, 0]);
+      const emitted = o.fx.stats().emitted;
+      o.frames(2);
+      expect([o.fx.stats().emitted, ...o.cloud()]).toEqual([emitted, 0, 0, 0]);
+    });
+
+    it("a joiner's stream goes the same way, through a rejoin's second copy too; another round's smoke stays", async () => {
+      const o = await pour();
+      const join = { state: 'detonated' as const, age: 5, fuse: -2, removal: 35, bounces: 1, dud: false };
+      o.g.launchRemote('AN-M8', [40, 50, 40], [0, 0, 0], 2, { pid: 9, ...join });
+      o.g.launchRemote('AN-M8', [80, 50, 40], [0, 0, 0], 3, { pid: 10, ...join });
+      o.frames(3);
+      o.g.launchRemote('AN-M8', [40, 50, 40], [0, 0, 0], 2, { pid: 9, ...join, age: 8, fuse: -5, removal: 32 });
+      o.frames(1);
+      expect(o.fx.stats().played).toMatchObject({ smoke_stream: 2 });
+      const both = o.fx.stats().particles;
+      o.g.removeRemote(9);
+      expect(o.fx.stats().particles).toBeGreaterThan(0);
+      expect(o.fx.stats().particles).toBeLessThan(both);
+      expect(o.fx.stats().runs).toBeGreaterThan(0);
+      o.g.removeRemote(10);
+      expect(o.cloud()).toEqual([0, 0, 0]);
+    });
+
+    it('nobody leaves: the smoke pours and ends as before, second by second past its canister (Timer2, 40 s)', async () => {
+      const a = await pour('run'), b = await pour('play');
+      for (const x of [a, b]) x.g.launchRemote('AN-M8', [0, 30, 0], [0, 0, 0], 2, { pid: 9 });
+      for (let s = 0; s < 45; s++) {
+        for (const x of [a, b]) x.frames(1);
+        expect([a.fx.stats().emitted, ...a.cloud()], `second ${s + 1}`).toEqual([b.fx.stats().emitted, ...b.cloud()]);
+      }
+      expect(a.g.stats().live).toEqual([]);
+    });
+
+    it("after a seek's clear (`clearSmokes`) a removal leaves the puffs that run out", async () => {
+      const o = await burst();
+      o.frames(5);
+      o.g.clearSmokes();
+      const left = o.fx.stats().particles;
+      o.g.removeRemote(9);
+      expect(o.fx.stats().particles).toBe(left);
+    });
+  });
+
   // ROUND_END_EFFECTS_READING (research 283 §9): the round's clear on the real effects player -- the smoke_grenade, the
   // smoke_stream it called and a joiner's stream stopped, and every puff in the air gone (`FUN_002aa910` D:L151211-151219).
   it('ROUND_END_EFFECTS_READING: a smoke pouring at the round\'s end is gone at the next roundStart -- no run, no source, no puff', async () => {

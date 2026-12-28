@@ -236,6 +236,45 @@ describe('mode 6, the entry (FUN_002eab80, then FUN_002ea6b0(10))', () => {
     expect([r.c.state().clan.total, r.c.state().clan.bound, r.rows(CLAN_LADDER_RANKING_VAR).length, r.events.length]).toEqual([30, 30, 11, 0]);   // LATER 54 (was 1)
   });
 
+  it('HS-214 (REQUEST_FAILED_ADAPTATION): a list that failed frees the flag: a player with no clan gets it at his next visit', async () => {
+    const b = board(30, { held: true });
+    const r = rig(b);
+    r.run(M.clanPage);
+    const list = b.pending.find((p) => p.op.op === 'list')!;
+    list.reject();
+    await flush();
+    expect(r.c.state().clan.inFlight).toBe(false);
+    const at = b.pending.length;
+    r.run(M.clanPage);
+    for (const p of b.pending.slice(at)) p.resolve();
+    await flush();
+    expect(firsts(r.rows(CLAN_LADDER_RANKING_VAR))[0]).toBe('1');
+  });
+
+  it('HS-214: a page down that failed is asked again by the next press, and an older list\'s failure frees nothing of a newer one', async () => {
+    const b = board(60, { held: true });
+    const r = rig(b);
+    const lists = (): string[] => lines(b.sent).filter((l) => l.startsWith('list ClanLadderList'));
+    r.run(M.clanPage);
+    for (const p of [...b.pending]) p.resolve();
+    await flush();
+    r.run(M.clanDown);
+    b.pending.at(-1)!.reject();
+    await flush();
+    expect([r.c.state().clan.inFlight, r.c.state().clan.start]).toEqual([false, 1]);
+    r.run(M.clanDown);
+    expect(lists()).toEqual(['list ClanLadderList 1 14', 'list ClanLadderList 15 14', 'list ClanLadderList 15 14']);
+    const older = b.pending.at(-1)!;
+    r.clan.clanId = CID(20);
+    const at = b.pending.length;
+    r.run(M.clanPage);                                                         // the position's Success frees the flag and asks from 20
+    b.pending[at]!.resolve();
+    await flush();
+    older.reject();
+    await flush();
+    expect([lists().at(-1), r.c.state().clan.inFlight, r.c.state().clan.start]).toEqual(['list ClanLadderList 20 14', true, 20]);
+  });
+
   it('a list that never settles keeps the flag set (no page) until a later entry\'s position frees it and asks again', async () => {
     const b = board(30, { held: true });
     const r = rig(b, CID(20));

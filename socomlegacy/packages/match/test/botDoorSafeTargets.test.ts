@@ -79,7 +79,7 @@ describe.skipIf(!MP2)(`BOT-DOOR-PRESS: after a door change a CPU draws no target
     const s = await frostfire();
     let now = 0;
     const room = new Room(s.map, null, { rules: 'respawn', heldLaunch: true, now: () => now, random: () => 0.5 });
-    room.hello(1, { send: () => {}, close: () => {} }, { type: 'hello', version: PROTOCOL_VERSION, name: 'Craig', map: s.map.stem }, '', { host: true, side: 'terrorist' });
+    room.hello(1, { send: () => {}, close: () => {} }, { type: 'hello', version: PROTOCOL_VERSION, name: 'Scotho', map: s.map.stem }, '', { host: true, side: 'terrorist' });
     const tactics = new TeamTactics(s.nav, () => 0.5, { seal: [], terrorist: [] });
     const bots = new MatchBots(room, { random: () => 0.5, teamProfile: { seal: [], terrorist: [] } }, { navigation: s.nav, tactics });
     try {

@@ -48,7 +48,7 @@ const page = () => {
   for (const m of models.values()) expect(onShadow(m).every(Boolean)).toBe(true);
   const view: { held(model: string): Group | null } | null = { held: (m) => models.get(m) ?? null };
   // `main.ts` and `matchMount.ts` hand `dropModels` this one factory (`test/matchMount.test.ts`'s PF-34 pin holds both).
-  const held = (m: string): Object3D | null => dropCopy(view?.held(m) ?? null);
+  const held = (m: string, item?: number): Object3D | null => dropCopy(view?.held(m) ?? null, item);
   return { models, actor, held };
 };
 
@@ -68,7 +68,7 @@ describe('a world drop is off the own shadow\'s layer (LATER 2271; research 82 Â
         expect(onDrawn(o).every(Boolean)).toBe(true);                   // still drawn in the world
       }
       for (const m of models.values()) expect(onShadow(m).every(Boolean)).toBe(true);   // the page's own models keep it
-      expect(src(which)).toMatch(/\(m\) => dropCopy\(view\?\.held\(m\) \?\? null\)/);
+      expect(src(which)).toMatch(/\(m, item, own\) => dropCopy\(view\?\.held\(m\) \?\? null, item, own \? loadouts\.loadout\(\) : null\)/);
     });
   }
 

@@ -1,3 +1,5 @@
+import type { ReplayStartScreen } from '../../replay/startScreen';
+import type { ReplayCaptureFactory } from './clipExport';
 import type { NetClient, NetOptions, NetWalk } from '../../net/client';
 import type { ReplayPageHooks } from '../../replay/mount';
 import type { SpectatorKey, SpectatorMode } from '../../spectatorView';
@@ -31,6 +33,19 @@ import type { HandedDiscRequest } from '../../discSource';
 /** The address's parameter that asks for the world (`testroom?replayview&map=<stem>`). */
 export const REPLAY_WORLD_PARAM = 'replayview';
 
+/**
+ * REPLAY-TIME-OF-DAY (a browser adaptation, the page only): whether the test room's variant switch
+ * (`../../variants/testroomSwitch`, DAY-FIX2 F3: offline only) counts the page as one that will join a real room. The
+ * page's own `online` (its Online choice's server) everywhere -- but never framed as the replay's world (`replayWorld`):
+ * its client is the recording (`../../main` `connectNet`'s replay branch), never a room, and the address's `variant` is
+ * the recording's own (`./worldStage` `worldAddress`), so a Day game's replay is drawn by day whatever the visitor's
+ * Online choice. Asked by the test room at its four variant gates (the loading screen, the profile wait, the online
+ * block, the switch).
+ */
+export function variantSwitchOnline(online: boolean, replayWorld: boolean): boolean {
+  return online && !replayWorld;
+}
+
 /** The frame element's key for the host: `Symbol.for`, so the shell's page and the test room's realm share it. */
 export const REPLAY_WORLD_KEY: unique symbol = Symbol.for('s2u.replay-world') as never;
 
@@ -59,10 +74,12 @@ export interface ReplayWorldSpectator {
 }
 
 /** What the test room hands back once its page is built. */
-export interface ReplayWorldPage { spectator: ReplayWorldSpectator }
+export interface ReplayWorldPage { startMenu?: ReplayStartScreen | null; spectator: ReplayWorldSpectator; capture?: ReplayCaptureFactory }
 
 /** The host the viewer hangs on the frame element. */
 export interface ReplayWorldHost {
+  /** The recorded package, even after its lobby rotation is retired. The page verifies it before attaching. */
+  readonly crossroadsXmasRevision?: string;
   /**
    * The disc the setup page opened (memory only), as its request -- an image, or a folder (DA-4), or (LATER 322) the copy
    * kept in this browser the launcher started from (`{ kind: 'stored' }`) -- or null: the test room's own disc page asks
@@ -105,11 +122,19 @@ export interface ReplayWorldHost {
    */
   extra?(): string;
   /**
+   * REPLAY-STATS (optional, additive; a browser adaptation, `./statsSwitch`): whether the test room draws its spectator
+   * panel -- the watched player's kills, deaths, headshots and score, and the name bar over them -- as the viewer's Stats
+   * switch stands, read by the test room once a frame (`../../main.ts`, the replay world only). Absent: drawn, as before.
+   */
+  stats?(): boolean;
+  /**
    * LUI-15 (RB-21; optional, additive; a browser adaptation): the viewer's page holds the pad now -- the console walks the
    * viewer's controls with the same pad the test room polls -- so the test room reads it at rest (`./worldSteer`
    * `replayPadGate`, `../../main.ts`'s replay world only), asked once a frame. Absent: the frame reads its pad as before.
    */
   padHeld?(): boolean;
+  /** BXR-2: the parent viewer's keyboard hold, alongside the controller SELECT the world already reads. */
+  scoreboard?(): boolean;
   /**
    * LUI-17 (RB.R9; optional, additive; a browser adaptation): while the page holds the pad (`padHeld`), what of it the
    * world still reads -- the standard mapping's button indices and stick axes the page's pad map never reads itself
@@ -203,6 +228,7 @@ export function replayWorldHost(win: { frameElement: Element | null } | undefine
     if (!host || typeof host.disc !== 'function' || typeof host.client !== 'function' || typeof host.attached !== 'function' || typeof host.failed !== 'function') return null;
     if (host.ready !== undefined && typeof host.ready !== 'function') return null;     // RV2-03: optional, but a function when there
     if (host.details !== undefined && typeof host.details !== 'function') return null; // E17: the same
+    if (host.scoreboard !== undefined && typeof host.scoreboard !== 'function') return null;
     if (host.padHeld !== undefined && typeof host.padHeld !== 'function') return null; // LUI-15: the same
     if (host.padShared !== undefined && typeof host.padShared !== 'function') return null; // LUI-17: the same
     if (host.padMasked !== undefined && typeof host.padMasked !== 'function') return null; // LUI-17 mend: the same

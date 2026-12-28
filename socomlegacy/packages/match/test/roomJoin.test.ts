@@ -212,7 +212,7 @@ describe('PF-28: the join envelope, one versioned member of the welcome (ruling 
     expect(p[0]).toMatchObject({ kind: 'AN-M8', state: 'detonated', age: f.g.age * TICK_HZ, removal: f.g.removal * TICK_HZ });
     // The smoke's phase is on the wire: seconds since the detonation (-fuse) and to the removal (Timer2 - Timer1 = 37 s).
     expect(-p[0]!.fuse / TICK_HZ).toBeGreaterThan(1.9);
-    expect(-p[0]!.fuse / TICK_HZ + p[0]!.removal / TICK_HZ).toBeCloseTo(AN_M8.removal - AN_M8.fuse, 1);
+    expect(-p[0]!.fuse / TICK_HZ + p[0]!.removal / TICK_HZ).toBeCloseTo(AN_M8.removal - AN_M8.fuse + 2 * 525 / 15734, 1);   // HS-049: and the two game frames the removal's timer does not count
     // Still there just before its Timer2 (40 s), gone after it.
     s.run(AN_M8.removal - AN_M8.fuse - 2 - 0.5);
     expect(s.envelope().projectiles.map((q) => q.state)).toEqual(['detonated']);

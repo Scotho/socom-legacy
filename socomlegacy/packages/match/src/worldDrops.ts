@@ -6,7 +6,7 @@ import type { AimFrame } from '../../viewer/src/net/shotCone';
 import type { DropWire, KitEquipmentWire, ServerEvent } from '../../viewer/src/net/protocol';
 import { launcherKitRounds, pickupKitOf, PICKUP_REACH_READING, PICKUP_SPEED_READING } from '../../viewer/src/net/pickupRules';
 import { claimWeapon, dropsOf, firearmsCarried, takeEquipment, transferAmmo, type DropSpec } from './pickups';
-import { equipmentSlotsOf, type EquipmentSlots } from '../../viewer/src/equipment';
+import { equipmentKind, equipmentSlotsOf, type EquipmentSlots } from '../../viewer/src/equipment';
 import type { EquipmentSlotState } from '../../viewer/src/equipmentSlots';
 import { heldWeaponModels } from '../../viewer/src/loadout';
 
@@ -129,6 +129,8 @@ export interface WorldDropsOptions {
    * floor there. Absent, the drops lie at the feet.
    */
   floor?(x: number, y: number, z: number): number | null;
+  /** ROOM-BANS: the room's lethal grenade limit, a walk-over's cap (`takeEquipment`); absent, none. */
+  lethalLimit?(): number;
 }
 
 /** Why a claim was refused (the room's tally, `pickup: <why>`). */
@@ -137,16 +139,18 @@ export type PickupRefusal = 'not alive' | 'over' | 'mounted' | 'stale' | 'gone' 
 
 const feetOf = (s: DropSeat): V3 => { const w = s.sim.walker.state; return [w.x, w.y, w.z]; };
 /**
- * R142: the kit's round rings for a loadout an equipment take installed into -- each round the new loadout still holds
- * keeping its rounds (by its id, `KitRounds.ring`'s redirect, as `launcherKitRounds` keeps them), the overwritten slot's
- * gone; never a fill.
+ * R142, C82 item 3: the kit's round rings for a loadout an equipment take installed into -- each slot whose item is
+ * unchanged keeping ITS OWN ring, by slot (was: by item, `KitRounds.ring`'s redirect, which gave two slots of one round
+ * the first's ring, so they lost their own counts); a slot whose item changed starts as `KitRounds` makes it, the
+ * overwritten slot's ring gone; never a fill.
  */
-function roundsKept(old: KitRounds, table: KitTable | null, loadout: Loadout): KitRounds {
-  const next = new KitRounds(table, loadout);
-  for (const h of old.held()) {
-    const was = old.ring(h.id), now = next.ring(h.id);
-    if (was && now) now.restore(was.state());
-  }
+function roundsKeptBySlot(old: KitRounds, table: KitTable | null, loadout: Loadout): KitRounds {
+  const next = new KitRounds(table, loadout), was = old.held();
+  loadout.forEach((id, slot) => {
+    if (was[slot]?.id !== id) return;
+    const from = old.slotRing(slot), to = next.slotRing(slot);
+    if (from && to) to.restore(from.state());
+  });
   return next;
 }
 const dist2 = (a: readonly number[], b: readonly number[]): number => (a[0]! - b[0]!) ** 2 + (a[1]! - b[1]!) ** 2 + (a[2]! - b[2]!) ** 2;
@@ -206,8 +210,7 @@ export class WorldDrops {
 
   /**
    * A `pickup` event: kept for the tick's resolution. LATER 135: one claim a command a seat -- a later one for the same
-   * command replaces it (the page sends at most one a command: a bound, so a modified page cannot claim several drops on
-   * one command); claims for different commands are all kept, each judged in turn. `frame`: the claim's frame as of its
+   * command replaces it (the page sends at most one a command); claims for different commands are all kept, each judged in turn. `frame`: the claim's frame as of its
    * decision (`Room.decide`: its command's, or for a command a dropped backlog never ran the body the drop leaves), on
    * which `judge` reads it; absent, as before (the seat's latest command and the cone at the tick).
    */
@@ -258,7 +261,7 @@ export class WorldDrops {
     // LATER 204 (ASK_AT_COMMAND_ADAPTATION, the port's own: the original judges a pickup at its press, with no command to
     // name): the mount its command ran under (`AimFrame.turret`, as LATER 172's `mountedAt`), not the seat's present one.
     // For a seq the room has no frame of, the claim rides `p.cone.latest()` (`room.ts` `decide`): the newest run command's
-    // mount -- where `mountedAt` falls back to the present `mounted`. After the stale check: a claim both stale and mounted
+    // mount. After the stale check: a claim both stale and mounted
     // reports 'stale' (was 'mounted').
     if ((frame.turret ?? null) !== null) return 'mounted';
     const drop = this.lying.find((d) => d.did === did);
@@ -328,13 +331,31 @@ export class WorldDrops {
       const entries = d.entries ?? [];
       // LATER 1129: the rings before the take (a copy: `takeEquipment` pours into the rings' own arrays), for the `kit`.
       const ringsBefore = seat.equipmentSlots?.state().map((r) => ({ ...r, rounds: [...r.rounds] })) ?? [];
+      // C62 F1 (`RoundRings`): a launcher round goes into its slot's own ring in the seat's `KitRounds`; a new one's ring
+      // starts empty (a fresh ring is full) and takes the pour.
+      const rounds = {
+        at: (slot: number) => seat.rounds.slotRing(slot),
+        install: (loadout: Loadout, slot: number): void => {
+          seat.rounds = roundsKeptBySlot(seat.rounds, table, loadout);     // C82 item 3: by slot
+          seat.rounds.slotRing(slot)?.restore({ slots: [], current: 0 });
+        },
+      };
       const eq = seat.equipmentSlots
-        ? takeEquipment(entries, { loadout: seat.loadout, equipmentSlots: seat.equipmentSlots, roundsAt: (slot) => seat.rounds.held()[slot]?.rounds ?? 0 }, table)
+        ? takeEquipment(entries, { loadout: seat.loadout, equipmentSlots: seat.equipmentSlots, roundsAt: (slot) => seat.rounds.held()[slot]?.rounds ?? 0, rounds }, table,
+          this.opts.lethalLimit?.() ?? Infinity)                 // ROOM-BANS: the room's lowered grenade limit, else none
         : null;
       const took = eq?.granted.some(Boolean) ?? false;
       if (eq && eq.installed.length) {
-        // The kit's round rings after an install over one (`FUN_005bc410` changes the installed slot only).
-        seat.rounds = roundsKept(seat.rounds, table, eq.loadout);
+        // The kit's round rings after an install over one (`FUN_005bc410` changes the installed slot only): by slot (C82 item 3).
+        seat.rounds = roundsKeptBySlot(seat.rounds, table, eq.loadout);
+        // C62 F1: a round installed over a spent throwable or charge slot leaves no ring of that item behind (the claim's
+        // own rebuild, `take`): the other slots' rings kept.
+        if (seat.equipmentSlots && eq.installed.some((s) => equipmentKind(eq.loadout[s]!) === 'round')) {
+          const next = equipmentSlotsOf(eq.loadout, table);
+          next.restoreLegacy({});
+          next.restore(seat.equipmentSlots.state().filter((s) => next.kind(s.slot) === s.kind));
+          seat.equipmentSlots = next;
+        }
         seat.loadout = eq.loadout;
       }
       const carried = firearmsCarried(seat.loadout, table);

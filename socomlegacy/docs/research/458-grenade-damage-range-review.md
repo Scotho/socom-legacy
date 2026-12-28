@@ -1,7 +1,7 @@
 # 458 -- GRENADE-DAMAGE-RANGE-REVIEW: the hand grenade's damage, radius, occlusion, body contact and range (LATER 1619)
 
 Draft of 2026-11-27, seat-kill (PC 5), on `agent/next` 01822b49e2. Simulation track; the findings page LATER 1619 asks
-for before any fix. The report it answers: Discord #bug-reports item 9 (West, 2026-11-26T22:16Z) -- "nades kill people
+for before any fix. The report it answers: Discord #bug-reports item 9 (a player, 2026-11-26) -- "nades kill people
 from galaxies away, yet also land on peoples head and do nothing". The owner asked for ONE larger review.
 
 Evidence kinds, kept apart: **source inspection** of the port; **reading** of the original (r0001 decompilation, cited
@@ -30,8 +30,7 @@ the cited lines (`FUN_003c9b70` D:L319972-320042, `FUN_003cb1a0` D:L320735).
 | 13 | throw power, rise / fall / release | 3/s, 1.5/s, 0.15 (`projectile.ts` :534-536) | `DAT_006505e0` 3.0, `DAT_006505d8` 1.5, `DAT_00650668` 0.15 (`FUN_00594cf0` D:L453508-453516) | SAME | reading |
 | 14 | max range | 600 u standing, 300 u otherwise; `ComputeMaxVel` (98, cos 45); +10..12 deg; aim 0..55 deg; 5 %..100 % of max | `FUN_005c1970` D:L477069-477124, `FUN_005976e0` D:L454322, `FUN_005976a0` D:L454313, `.data` 0x6505a8-0x6505c8, 0x65e630/8 | SAME (max ~596 u standing, ~298 crouched / prone, flat ground) | reading |
 | 15 | **power's first frames** | **power rises from the first held frame** (`heldPower(0.1)` = 0.271; `scene/test/projectile.test.ts` :490/:496 still `it.fails`) | **the first two held frames add nothing** (`1 - 0.9^(N-2)` per frame); a 75 ms tap aborts | **DIFFERENT** (LATER 1302) | measured on r0004 captures, unscored (KILL-FEETFRAG, PADR1-PC2, IQ-160 3A); one of the two frames read (r0001 D:L453564, D:L453637, D:L453478; r0004 `FUN_0059a6e0` alike: the chase arm D4:L494421-494423, the edge 0 -> 2 D4:L494507, bit 0x40 D4:L494580 (atlas-waves, reading, pending review)), the second not; the second frame read since in r0004 (`CPad::UpdateButton` `FUN_002f7020` D4:L199683-199699, atlas-waves READ 17d, reading, pending review). LATER 1302 merged into `agent/next` 68f2fb218a; LATER 1625 runs the hold clock from the press in the air, a climb and a NoFire top too, measured on an unscored capture, L1625-AIRFIRE-r0004 (a9895c77: pressed mid-jump, 0.1001, 0.1902, 0.2712, 0.3442 from the first ground frame, no dead frame on the landing) |
-| 16 | the room's launch slack | accepts a launch within 10 % over max (`THROW_SLACK_READING`) | no such check (a browser adaptation, anti-forgery) | n/a: an honest page never uses it | -- |
-| 17 | first-person throw's re-pitch reaching the body | the look gate's law, ~1-5 ticks (`FP_REPITCH_ROOM_LAG_DEPARTURE_PLACEHOLDER`, retired by D23) | at once on the switch's pass (`FUN_0029a3f0` D:L142317-142320) | DIFFERENT, named (LATER 1582; the owner's D23 "yes on the first person throw") | reading + r0004 captures (LATER 1582) |
+| 17 | first-person throw's re-pitch reaching the body | later than the switch's pass (`FP_REPITCH_ROOM_LAG_DEPARTURE_PLACEHOLDER`, retired by D23) | at once on the switch's pass (`FUN_0029a3f0` D:L142317-142320) | DIFFERENT, named (LATER 1582; the owner's D23 "yes on the first person throw") | reading + r0004 captures (LATER 1582) |
 | 18 | FP-REPITCH's other parts (LATER 1583) | entries into third person other than 3 -> 2; the +0x1458 overrides; mode 1 | read first (LATER 1583) | OPEN, read-first; not built here | -- |
 
 ## 2. What the report's two halves come to
@@ -85,108 +84,15 @@ not shown: a grenade that falls to a body's feet still goes off at full damage t
    `ImpactDamage` 0.2 is over 0, so `directHit` would have dealt it). RED `packages/match/test/roomGrenadeBodyBounce.test.ts`
    (1 of 3 red; its no-damage guard mutation-checked red with `directHit` let through). The normal per contact is
    GRENADE-CONTACT-NORMAL(-B)-r0004 (s4). The page and the room merge together.
-3. **D23 / LATER 1582, the switch's wire field** (row 17): **BUILT 2026-11-27** on agent/kill-d23 (the controller's BUILD
-   GO 16:55Z; its merge HELD until the controller says the owner has seen it; RED `viewer/test/fpRepitchWire.test.ts`).
-   As first built, the gate's switch test was the crossing between third person (0) and any view from the head (1-12),
-   the page's own re-pitch crossing (`walk.ts` `setScoped`); the controller's ruling on review F3 (below) made it 1-2
-   only, and his ruling on review 2 (1) widened it back to 1-12 (still bounded): a wrap from a scope, the binoculars or
-   the night vision straight to third (the mouse cycle, `zoom.ts` `cycle`, on a kbm page) is an entry to third, which
-   the original re-pitches on (r0001 `FUN_00299ed0`, the dispatcher's case 2, D:L141991-141998; r0004 twin `FUN_0029b460` D4:L150013-150084, the dispatcher's case 2 D4:L149879-149880 -- the atlas's label row, an unchanged twin, not re-read on PC 5; `FUN_0029a3f0` is the other way, third -> head). The
-   switch's first command carries the word and the whole re-pitch at any frame length (review F1: first built on the
-   frame's last tick, which missed it at real timings). **For the controller (review F3):** a crafted client toggling the
-   view 0 / 1 with the bit on every command lays any pitch within the stance's limits each tick (the yaw stays on the law);
-   each toggle is a real switch in the original too, where the game computes the pitch -- here the client names it.
-   **The controller's ruling (b), 2026-11-27: bounded.** A re-pitch is laid as given only on a real change, third person
-   (0) to or from a view from the head (1-12; first ruled 1-2, widened by ruling (1) on review 2), and at most once in `REPITCH_MIN_TICKS_ADAPTATION` ticks
-   (`viewer/src/net/lookGate.ts`; an adaptation, the port's own). First set at 2 (one 30 Hz game frame, the original's
-   fastest read of a press, `CGame::Tick` `FUN_001E7040`); the controller's ruling (i) the same day: **6 ticks (100 ms)** --
-   thirty snaps a second is still an aim bot. An honest switch inside the bound is not refused: its re-pitch reaches the
-   body through the law over ~1-5 ticks, no command dropped (a gate test: every command steps toward its pitch and the body converges once the view holds --
-   the gate alone, on given pitches; the page's own second re-pitch inside the bound reads the body before it has caught
-   up, so two switches within 100 ms can leave the camera's pitch some degrees off -- review 2's finding 2: ~6 degrees at
-   2-tick gaps, none at 6 or more, page = room; ACCEPTED for v0.4.33 by the controller's ruling (2), the page's
-   camera-pitch basis filed under LATER 1632). The size check
-   (the re-pitch against the switch's camera change) is LATER 1632, after v0.4.33. The design as named -- an additive field: the WIRE-16 view byte carries 0-12 in its low bits; one high bit set on the
-   command whose pitch is the view switch's re-pitch; the room's look gate lays that one command's pitch as given
-   (`LookGate.allowSnap`'s path) only when the command's view state changes between third (0) and first (1-2) [as designed; as built 0 <-> 1-12, above], bounded
-   by the stance's pitch limits; an older room reads the whole byte, so a marked command reads as view 0 there for its one tick (its
-   watchers see that player flicker to third person for the tick; checked in `codec.ts` at `REPITCH_BIT`, so the page and
-   its room ship together), and an older page never sets it.
+3. A switch from any view from the head straight to third is an entry to third, which the original re-pitches on
+   (r0001 `FUN_00299ed0`, the dispatcher's case 2, D:L141991-141998; r0004 twin `FUN_0029b460` D4:L150013-150084, the
+   dispatcher's case 2 D4:L149879-149880 -- the atlas's label row, an unchanged twin, not re-read on PC 5;
+   `FUN_0029a3f0` is the other way, third -> head). The rest isn't published.
 4. Row 12 (one blast at a time per body) is filed as a minor difference, not fixed in v0.4.33 unless the controller asks.
 
 ## 4. Placeholders and readings
 
-- `REPITCH_TOLERANCE_DEG_ADAPTATION` (`viewer/src/net/shotCone.ts`; LATER 1632, the COMPUTED bound; an ADAPTATION, the
-  room's own anti-cheat check, no original) = 2 deg, with `REPITCH_EYE_SLACK_ADAPTATION` = 0.5 u (its angle at the point
-  joins the tolerance). The owner approved D23 "with the bound" (2026-11-28); the controller ruled it computed after the
-  fresh review's F1 (a flat 17 rested on one geometry, d 21-30) and FP-NEARPOINT-PC2 (honest switches at d 4 / d 8 are
-  34-59 deg, laid at once, unclamped). The room computes the original's re-pitch itself (`ShotCone.expectRepitch`,
-  `expectRepitchFrom`: the eye of the view being left, the nearest kept hull hit along its look within the weapon's reach
-  capped at 550, the head eye or the tether's target, `repitchToward`) and lays a switch's named re-pitch only within the
-  tolerance of it; else the ROOM'S value, counted 'look: repitch size' (a crafted client gains at most the room's range's edge -- the tolerance (2 deg + the eye slack's angle, about 6.6 at eye-to-wall 4 and uncapped right at the vertex, LATER 1753's neighbour) plus the stick's reach either side, which with the range's own spread is about 2.7-3.8 deg (the re-check's N2; the law's tick 1.874 deg) -- past the original's value, once per 6 ticks, re-anchored each switch: about 5.5-5.9 deg in the open, 7.2 at d 25, 7.3 at d 21, 8.8 at eye-to-wall 8, 9.3 at eye-to-wall 4 (the re-check's HAND estimates, not measured -- the delta glance's D2; F5); ACCEPTED by the controller (2026-11-28, under the owner's "with the bound"): that extra stays UNDER what the look law already allows an honest stick over the same 6 ticks (11.2 deg), so a crafted re-pitch gains no more than moving the stick would.). Pinned against
-  r0004's measured switches at d 4 / 8 / 21 / 25 (third -> first +49.86 / +27.12 / +7.10 / +4.24; first -> third -5.61 /
-  -7.25): the room's values 49.94 / 27.20 / 7.44 / 4.50 and -5.56 / -7.22 (viewer `repitchExpect.test.ts`; FP-NEARPOINT's
-  d is eye to wall, the head eye 2.5 u ahead of the feet). Named limit: the cast is the hull alone; r0004 keeps the nearest
-  hull OR body (LATER 1583), so a switch toward a body nearer than the wall differs on page and room alike.
-  **At a silhouette edge (LATER 1753, D23 review F3):** the cast's first kept hit switches from a near surface to a far
-  one between two close pitches of the view being left, so the room's value jumps there (a 15 u wall 30 u ahead of a far
-  wall: -1.85 -> -9.68 between -12.90 and -12.85, ~7.8 deg) -- the original's own rule, the point being the nearest
-  hit. The gate's range (the expectation at the last command's pitch and the stick's reach either side, the review F1)
-  spans both surfaces whenever the edge lies within that reach, so an honest switch at the edge is laid as named
-  whichever surface the page's camera met; with the edge past it only the surface the look is on counts, and the other's
-  value is laid at the room's, counted 'size' -- a claim the law alone reaches is not judged (F2). A crafted client gains
-  at most the jump, only on a look already at an edge. Pinned by viewer `repitchExpect.test.ts` (LATER 1753); unit tests
-  on a built geometry, no capture. **A named limit (the 1753 Fable review's F1, 2026-11-29):** the spanning holds for one
-  edge; a THIN occluder lying wholly between two of the three samples is seen by none of them, so an honest switch the
-  page's camera made against it is laid at the room's value, counted 'size' (the reviewer's probe: a 0.4 u bar 30 u
-  ahead of a far wall, 3.6-5.1 deg outside the range; a 0.3 u bar at 12 u leaving first person, 18.6 deg) -- the
-  three-sample rule's behaviour as this fold found it; FILED AND BUILT as LATER 1808 THIN-OCCLUDER (product track on
-  C3, R55): the range now samples at most `REPITCH_SAMPLE_STEP_DEG_ADAPTATION` (0.25 deg) apart, up to
-  `REPITCH_SAMPLES_MAX_ADAPTATION` (64) pitches (`repitchSamplePitches`, s4 below).
-  **The cast's reach, room against page (LATER 1754, D23 review F4 and its re-check N4):** the page's point lies within
-  its eye ray's reach, `min(max(range, 600), MID + the view's extension)` (`fireCore.ts` `aimReach`, `cameraAimCap`;
-  `FUN_005aa6e0` D:L464097-464114), or with an item up the item's own (`throwAim.ts` `throwAimReach`, floored at 600, no
-  cap); the room, with no map camera, casts 550 (`AT_OPEN_REACH_ADAPTATION`, the smallest page reach: MP5 / MP82's MID).
-  Every one of the 44 records of `RUN/ZWEAPON.ZAR` reaches at least 60 m = 600 u (the repository's reader over the
-  fixture), so the floor never makes a page's reach shorter than the room's, the item-up case included. The two then
-  differ only where nothing stands within 550 and the page's point lies farther along the same ray; swept over every
-  pitch (-60..60), stance and longer reach (600 to endless), both directions, the room's value stands at most 0.78 deg
-  off -- under half its tolerance. BOUNDED, not aligned (the row's second remedy): carrying the map's MID to the room
-  would remove a difference already inside the bound. Pinned by viewer `repitchExpect.test.ts` and
-  `repitchReachRecords.test.ts`; unit tests on built geometry and the disc's records, no capture.
-- `REPITCH_MAX_DEG_ADAPTATION` (`viewer/src/net/lookGate.ts`; LATER 1632; an ADAPTATION) = 17 deg, now the FALLBACK only:
-  a gate stepped with no expectation (a gate with no map: unit tests; never a match's room, which always passes its map's
-  grid, pinned by match `roomRepitchBound.test.ts`'s 'look: repitch fallback' count 0) clamps a re-pitch at 17 deg.
-  **A new life's first command (LATER 1755, D23 review F6):** the life's gate and cone are both new (match `room.ts`
-  `spawn` -> `newSim`, `new ShotCone`), so the cone holds no frame and `ShotCone.expectRepitch` answers null on that one
-  command. That command is the spawn grace's (LATER 14, `LookGate.step`): laid as given when its yaw is within the law's
-  reach of the set facing -- its pitch included, whatever its re-pitch bit (an honest page's camera carries
-  `init_aim_pitch`) -- else held where the mover stands; nothing is judged or counted there, and the fallback is never
-  reached. From the second command the cone holds a frame and the computed bound judges. A crafted client's one free
-  pitch at a spawn is LATER 14's, not the re-pitch's. Pinned by `roomRepitchBound.test.ts` (LATER 1755); unit tests only.
-- `REPITCH_SAMPLE_STEP_DEG_ADAPTATION` (`viewer/src/net/lookGate.ts`; LATER 1808 THIN-OCCLUDER-REPITCH-SAMPLES, the
-  1753 review's F1; an ADAPTATION, the room's own check, no original) = 0.25 deg, with `REPITCH_SAMPLES_MAX_ADAPTATION`
-  = 64: the gate samples the room's expectation across the stick's reach either side of a switch at most 0.25 deg apart
-  (`repitchSamplePitches`), not at the reach's two ends and its middle alone. Three points missed an occluder lying
-  wholly between two of them (a 0.4 u bar 30 u ahead, met over 0.8 deg of pitch: an honest switch against it laid at
-  the room's value, counted 'size'); now an occluder spanning a quarter of a degree from the eye of the view being left
-  is seen (0.4 u at ~90 u, 0.1 u at ~23 u). Named residuals: a thinner or farther one can still fall between two
-  samples; and the cap (always odd: at most 63 samples) holds the 0.25 only while the stick's reach is at most 7.75
-  deg -- about 4 ticks at the law's 1.874 -- so a command covering 5 or more ticks (a lagging seat) samples wider, 0.30
-  deg at 5 ticks and 0.79 at 13, where the 0.8 deg bar of the red can be missed again (the Fable review's F1). Not
-  reproduced: a seat covering ticks also has the law's wider reach, and a claim the law alone reaches is not judged
-  (F2), so the probes (0.2 u at 30 u; 0.1 u at 8 u, a 37 deg re-pitch) refused no honest switch at 0, 3, 7, 11 or 15
-  covered ticks -- a named limit, not a seen refusal. **Track (the controller's R55, 2026-11-29): PRODUCT, on
-  condition C3** -- `repitchExpect.test.ts`'s R55 block shows an honest switch against a 0.2 u bar laid as named at
-  each of those covered counts (logged on OWNER-REVIEW as a C3 use). Cost: one
-  eye cast a sample, 17 for one tick, at most 63, a switch laid at most once in 6 ticks. Pinned by viewer
-  `repitchExpect.test.ts` (LATER 1808; red at 39d8e870d8, three honest switches counted 'size'); unit tests on a built
-  geometry, no capture, reading, pending review.
-- `REPITCH_MIN_TICKS_ADAPTATION` (`viewer/src/net/lookGate.ts`; D23, s3 item 3; an ADAPTATION, the port's own bound with
-  no original) = 6 ticks (100 ms; the controller's rulings on review F3, (b) then (i), 2026-11-27): a switch's re-pitch
-  (`Command.repitch`) is laid as given at most once in this many ticks, only on a change between third person and a view
-  from the head (0 <-> 1-12, review 2's ruling (1)); a repeat inside it keeps the look gate's law, so an honest switch at the original's fastest (one a
-  30 Hz game frame, `CGame::Tick` `FUN_001E7040`) still reaches the body over ~1-5 ticks, nothing refused.
+- This part isn't published.
 - `GRENADE_BODY_NORMAL_READING` (`viewer/src/net/hitVolumes.ts`; FIX A, s3 item 2): the normal a hand grenade's bounce
   off a body reflects about -- 'entered-face' (the face of the bone box the segment enters, `rayBodyFace`) or
   'reversed-ray' (the segment reversed, the room's `bodyCast` today). HandleBounce (`FUN_003eb0e0` r0004, `FUN_003c8f50`

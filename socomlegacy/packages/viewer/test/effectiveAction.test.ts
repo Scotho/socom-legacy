@@ -26,8 +26,8 @@ import { packGround, WalkMode, type PlaySnapshot } from '../src/walk';
  * PAR-19 (ruling PAR.R2; research 251): ONE effective-action life model on the mover -- the body's owner, the overlay,
  * the pending stance and the end reason -- asked by the stance gate (`FUN_00552ec0`), the jump (`FUN_0057e1b0`) and the
  * dive (`FUN_00584b00`). Research 230's probes (`./parity/actionStack`, `explosives`, `movement`) hold the four stance
- * cases and the moving-swap dive; these hold the controls and the request's life: taken when the one-shot ends, kept
- * across an obstacle, forgotten on no headroom, the transitions' own exceptions, the end reasons, and the real `WalkMode`
+ * cases and the moving-swap dive; these hold the controls and the request's life: taken when the one-shot ends, dropped
+ * at an obstacle (r0004's, R0004-MOVER row 4), forgotten on no headroom, the transitions' own exceptions, the end reasons, and the real `WalkMode`
  * coordinator with the room's `MoverSim` on the same commands. Source-contract tests, not a capture of the original.
  */
 
@@ -130,17 +130,19 @@ describe('PAR-19: the effective-action life model (research 251)', () => {
     expect(w.stance).toBe('crouch');
   });
 
-  it('an obstacle keeps the request: prone refused 11 short of a wall is taken once the SEAL turns along it (D:L418935-418940)', () => {
+  // R0004-MOVER row 4 (research 391 section 10; `STANCE_REFUSED_REQUEST_READING`): re-pinned from r0001's keep ("an
+  // obstacle keeps the request ... taken once the SEAL turns along it", D:L418935-418940) to r0004's write-back.
+  it('an obstacle drops the request: prone refused 11 short of a wall is not taken once the SEAL turns along it (r0004 D4:L457673-457677)', () => {
     const w = walker([...PLAIN, wallX(50, -150, 150, 0, 30)], [39, 0]);
     w.state.yaw = facing(39, 0, 100, 0);
-    expect(w.stanceGate('prone')).toBe('kept');
+    expect(w.stanceGate('prone')).toBe('reset');
     w.changeStance('prone');
     for (let i = 0; i < 30; i++) w.tick(STILL);
     expect(w.stance).toBe('stand');
-    expect(w.pendingStance).toBe('prone');                                                // asked again every tick
+    expect(w.pendingStance).toBeNull();                                                   // written back to the stance at the press
     w.state.yaw = facing(39, 0, 39, -100);                                                // along the wall: both segments clear
     w.tick(STILL);
-    expect(w.stance).toBe('prone');
+    expect(w.stance).toBe('stand');
     expect(w.pendingStance).toBeNull();
   });
 

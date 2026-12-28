@@ -264,7 +264,7 @@ describe.skipIf(!ON)('OBF-21 ledge sweep (probe)', () => {
       const grid = groundGrid(map.ground!), polys = groundPolygons(map.ground!);
       if (process.env.OBF21_NAV) {
         const bytes = new Uint8Array(readFileSync(path));
-        const nav = readTacData(bytes, parseZdb(bytes)).data?.points.filter((p) => p.kind === 1) ?? [];
+        const nav = readTacData(bytes, parseZdb(bytes), name).data?.points.filter((p) => p.kind === 1) ?? [];
         console.log(`${name} nav: ${nav.map((p) => `${p.name} (${p.x.toFixed(1)}, ${p.z.toFixed(1)})`).join('; ')}`);
       }
       const classes = edgesOf(grid, polys);

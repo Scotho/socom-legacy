@@ -1,7 +1,7 @@
-import { mapLabel, variantTitle, type MapVariant } from '@s2u/archive/mapNames';
+import { isMapVariant, mapLabel, variantTitle, type MapVariant } from '@s2u/archive/mapNames';
 import { ownerRespawnMap } from '@s2u/archive/respawnMaps';
 import {
-  GAME_LIST_QUERY, MEDIUS_STATUS, ROOM_LIST_QUERY, gameDetails, gameListRow, gameStatsD, roomEligibleRanks, roomOrder,
+  GAME_LIST_QUERY, MEDIUS_STATUS, ROOM_LIST_QUERY, gameDetails, gameListRow, gameStatsD, listedMapVariant, roomEligibleRanks, roomOrder,
   type ChannelListEntry, type GameDetails, type GameListEntry, type MissionRecord,
 } from '@s2u/ui';
 import { BRIEFING_ROOM_SESSION_LOST, fetchBriefingRoomService } from '../../briefingRoomHost';
@@ -188,7 +188,7 @@ function membersEntry(raw: unknown, game: boolean): MembersEntry {
     const room = e['room'];
     if (room !== null && room !== undefined && !isInt(room)) throw new Error('members: not the shape');
     out.room = room ?? null;
-    if (e['variant'] === 'day' || e['variant'] === 'night') out.variant = e['variant'];   // LATER 1799 (b): any other word is dropped
+    if (isMapVariant(e['variant'])) out.variant = e['variant'];   // LATER 1799 (b): any other word is dropped
     // LUI-11: a side other than the two words, or a flag other than true, is none -- dropped, never refused (an older or newer central).
     out.seats = kept.map((s, i): MemberSeat => {
       return { name: names[i]!, side: s['side'] === 'seal' || s['side'] === 'terrorist' ? s['side'] : null, spectator: s['spectator'] === true };
@@ -270,10 +270,12 @@ export function lobbyViewOf(channels: readonly ChannelListEntry[], games: readon
     const priv = locked || m?.private === true;
     const room = m ? (m.room ?? null) : (e.genericField1 > 0 ? e.genericField1 : null);
     const door = room === null ? undefined : doorById.get(room);
+    // Prefer the same snapshot as gameLevel. The separate list of members can lag a rotation.
+    const variant = e.variants ? listedMapVariant(e.gameLevel || gameStatsD(e.gameStats)[8]!, e.variants, e.mapAt) : m?.variant;
     return {
       id: e.mediusWorldId, name: String(c[0]), room, ...(door !== undefined ? { door } : {}),
       inPlayers: Number(c[1]), maxIn: Number(c[2]), spectators: Number(c[3]), maxSpectators: Number(c[4]), ping: Number(c[5]),
-      locked, clan: c[7] === 0, ranks: c.slice(8).map(Number), map: mapOf(e), ...(m?.variant ? { variant: m.variant } : {}), private: priv, names: namesOf(m, priv),
+      locked, clan: c[7] === 0, ranks: c.slice(8).map(Number), map: mapOf(e), ...(variant ? { variant } : {}), private: priv, names: namesOf(m, priv),
       ...(m?.seats ? { seats: m.seats.map((s) => ({ ...s })) } : {}),
       inProgress: e.worldStatus === MU_LOBBY_WORLD_ACTIVE, entry: e,
     };
@@ -287,7 +289,7 @@ export function lobbyViewOf(channels: readonly ChannelListEntry[], games: readon
  * (`missions`, `missionlist.rdr`) also the availability, the map's name and the type word. No second decoding.
  */
 export function lobbyGameDetails(g: LobbyGame, missions: readonly MissionRecord[] | null): GameDetails {
-  return gameDetails(g.entry, missions, (n: number, type: number) => ownerRespawnMap(`MP${n}`, type));   // DGR A2 (OT.R137): respawn Desert Glory SUPPRESSION
+  return gameDetails(g.entry, missions, (n: number, type: number, variant?: string) => ownerRespawnMap(`MP${n}`, type, variant));   // DGR A2 (OT.R137): respawn Desert Glory SUPPRESSION
 }
 
 // ---- the source ----

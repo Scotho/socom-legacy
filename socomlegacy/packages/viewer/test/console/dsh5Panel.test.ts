@@ -13,6 +13,7 @@ import { SHARE_NOT_BUILT, SHARE_ROW_HINT, SHARE_ROW_LABEL, SHARE_SEND_ROW_ABOUT,
 import * as discShareWords from '../../src/discShareWords';
 import { GRAPHICS_BACKEND_KEY, readGraphicsBackend } from '../../src/graphicsBackend';
 import { qrMatrix, qrSvg } from '../../src/qr';
+import { setXboxSetupForTest, XBOX_PICK_ASKED_KEY } from '../../src/xboxSetup';
 import { mountShell } from './shell';
 
 /**
@@ -430,16 +431,64 @@ describe('DSH-5: the stub and the code', () => {
 });
 
 
-describe('Xbox file request graphics preset', () => {
-  it('selecting the receiver action saves Xbox graphics; merely opening Play does not', () => {
+/** The graphics part the browser names, for the next `boot` (this DOM has none of its own). */
+const named = (renderer: string | null): void => { setXboxSetupForTest({ signals: () => ({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', renderer }) }); };
+const RTX = 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 (0x00002786) Direct3D11 vs_5_0 ps_5_0, D3D11)';
+afterEach(() => { setXboxSetupForTest(null); });
+
+describe('Xbox file request: the picture is the device\'s own', () => {
+  it.each([null, 'WebKit WebGL', 'Mozilla'])('a browser that names no graphics part at all (%s) still gets the Xbox picture, and keeps it: a console nothing recognises', (renderer) => {
+    named(renderer);
     const { ctl } = boot(fake());
     toShareRow(ctl);
     expect(localStorage.getItem(GRAPHICS_BACKEND_KEY)).toBeNull();
     ctl.press('cross');
-    expect(readGraphicsBackend()).toBe('xbox');
     expect(localStorage.getItem(GRAPHICS_BACKEND_KEY)).toBe('xbox');
+    page!.dispose();
+    const later = boot(fake());                                                        // it comes back: never asked
+    expect(later.ctl.S.overlay).toBeNull();
+    expect(localStorage.getItem(GRAPHICS_BACKEND_KEY)).toBe('xbox');
+  });
+  it('opening the request, and backing out of it, saves no graphics choice', () => {
+    named(RTX);
+    const { ctl } = boot(fake());
+    toShareRow(ctl);
+    expect(localStorage.getItem(GRAPHICS_BACKEND_KEY)).toBeNull();
+    ctl.press('cross');
+    expect(localStorage.getItem(GRAPHICS_BACKEND_KEY)).toBeNull();
+    expect(readGraphicsBackend()).toBe('auto');
     ctl.press('circle');
-    expect(readGraphicsBackend()).toBe('xbox');
+    expect(localStorage.getItem(GRAPHICS_BACKEND_KEY)).toBeNull();
+  });
+  it('a PC whose graphics part could not be read that once is asked again on its next visit', () => {
+    localStorage.setItem(XBOX_PICK_ASKED_KEY, '1');
+    named(null);
+    const { ctl } = boot(fake());
+    toShareRow(ctl);
+    ctl.press('cross');
+    expect(localStorage.getItem(GRAPHICS_BACKEND_KEY)).toBe('xbox');
+    page!.dispose();
+    named(RTX);
+    expect(boot(fake()).ctl.S).toMatchObject({ overlay: 'confirm', confirmKind: 'xbox-pick' });
+  });
+
+  it('a pick kept on purpose is not asked about again after a second request', () => {
+    localStorage.setItem(GRAPHICS_BACKEND_KEY, 'xbox');
+    localStorage.setItem(XBOX_PICK_ASKED_KEY, '1');
+    named(null);
+    const { ctl } = boot(fake());
+    toShareRow(ctl);
+    ctl.press('cross');
+    expect(localStorage.getItem(XBOX_PICK_ASKED_KEY)).toBe('1');
+  });
+
+  it.each(['webgl2', 'webgpu'])('a graphics choice already saved (%s) is kept as it is', (saved) => {
+    named(RTX);
+    localStorage.setItem(GRAPHICS_BACKEND_KEY, saved);
+    const { ctl } = boot(fake());
+    toShareRow(ctl);
+    ctl.press('cross');
+    expect(localStorage.getItem(GRAPHICS_BACKEND_KEY)).toBe(saved);
   });
   it('the sender keeps its own graphics settings', () => {
     const { ctl } = boot(fake());
@@ -449,15 +498,16 @@ describe('Xbox file request graphics preset', () => {
 });
 
 
-it('selecting Xbox clears a stale renderer address override while retaining the route and history state', () => {
+it('opening the request leaves the address and the history state alone, a renderer override included', () => {
+  named(RTX);
   history.replaceState({ marker: 'keep' }, '', '/?renderer=auto&map=MP2#keep');
   try {
     const { ctl } = boot(fake());
     toShareRow(ctl);
     const before = { path: location.pathname, state: history.state };
     ctl.press('cross');
-    expect(readGraphicsBackend()).toBe('xbox');
-    expect(new URLSearchParams(location.search).has('renderer')).toBe(false);
+    expect(localStorage.getItem(GRAPHICS_BACKEND_KEY)).toBeNull();
+    expect(new URLSearchParams(location.search).get('renderer')).toBe('auto');
     expect(new URLSearchParams(location.search).get('map')).toBe('MP2');
     expect(location.pathname).toBe(before.path);
     expect(location.hash).toBe('#keep');

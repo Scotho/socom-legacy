@@ -26,7 +26,7 @@ export const PRESS_FRAME_CHORD_ADAPTATION = { buttons: [PAD_BUTTON.Select, PAD_B
 /** The label's words for each timing. */
 export const PRESS_FRAME_WORDS: Record<PressFrameTiming, string> = {
   'frame-start': 'Press timing: next game frame (the original)',
-  'at-once': 'Press timing: at once (the port before LATER 1219)',
+  'at-once': 'Press timing: at once (as the port was before)',
 };
 
 /** The timing a query asks for, or null. */

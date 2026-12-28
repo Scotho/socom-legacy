@@ -5,13 +5,14 @@ import {
 } from '@s2u/scene';
 import {
   ambienceLayers, callbackPlays, findReverbPresets, fixSoundName, globalRegister2, parseBankFile, parseSoils, parseSoundScript,
-  renderLoopAtLeastOneVoice, reverbImpulse, SampleCache, SOUND_FALLBACKS, type AmbienceLayers, type ReverbImpulse, type SoundBank,
+  renderLoopAtLeastOneVoice, renderLoopCycle, reverbImpulse, SampleCache, SOUND_FALLBACKS, type AmbienceLayers, type ReverbImpulse, type SoundBank,
   SOCOM_REVERB_MODE, soundHash, soundParams, weaponGlobals, weaponSounds, zanimEmitters, zanimSounds, type Material, type RenderedSound,
   type SoundParams, type SoundSet, type WeaponSounds, type ZAnimPayload,
   decodeVagStreamPcm16, decodeVpkPcm16, floatStream, missionSoundBlocks, parseStreamEntries, streamFile, streamFor, vagStreamGroup, type StreamEntry, type StoredStream, type Pcm16Stream,
 } from '@s2u/sound';
 import { heldSlotLoops } from './heldSlots';
 import { cueNames, needsTexts, roundCuesFromArchive, withObjectiveTexts, type RoundCues } from './roundCues';
+import { perimeterCuesFromArchive } from './perimeterCues';
 import { readTauntData, type TauntData } from './tauntData';
 import {readTacticalSoundGroups,type TacticalGroupDefinition} from './tacticalSounds';
 
@@ -110,6 +111,19 @@ export const SOUND_GLOBAL_BANKS: readonly string[] = ['HUDUI.bnk'];
  * s3). In the `_am.bnk` of 12 of the 22 maps; `sounds.rdr` files it held (not `ONESHOT`), `RANGE (80 100)`.
  */
 export const LADDER_SLIDE_SOUND = '~LADDER_SLIDE';
+/**
+ * The scope's heartbeat, by band (HS-074, research 81 s18): the three names `FUN_00543b40` looks up into `DAT_0044ce00`,
+ * `04` and `08` (D:L410350-410359; ELF 0x65c2c8, 0x65c2d8, 0x65c2f0; r0004 `FUN_005485f0` D4:L450731-450738). In the
+ * `_am.bnk` of 23 multiplayer maps; MP99's lacks the three, and MP54 and MP74 have no such bank. The death camera's `~HEART_FAST` (`FUN_00295660`) is another sound, not one of these.
+ */
+export const HEARTBEAT_SOUNDS = ['~HEART_SLOW', '~HEART_MED', '~HEART_MED_FAST'] as const;
+/** Whether `name` is one of the three: rendered as one turn of its grains (`renderLoopCycle`), so its beat never breaks. */
+export function isHeartbeat(name: string): boolean { return (HEARTBEAT_SOUNDS as readonly string[]).includes(name); }
+/** The band an exertion picks (`FUN_005437d0` D:L410230-410233): under 0.33 the first, under 0.66 the second, else the third; single precision. */
+export function heartbeatBand(exertion: number): 0 | 1 | 2 {
+  const v = Math.fround(exertion);
+  return v < Math.fround(0.33) ? 0 : v < Math.fround(0.66) ? 1 : 2;
+}
 /** Every `ZWEAPON` record's `InternalName`, file order: whose sounds are read (a loadout may hold any record). */
 export function weaponNames(zweapon: RdrNode): string[] {
   const list = rdrGet(zweapon, 'ZWEAPON');
@@ -387,6 +401,19 @@ function silent(archive: string, missing: string[]): SoundData {
 }
 
 /**
+ * The map whose banks and streams map `archive` loads: the one its mission script's `LoadSoundsForMission` names, else
+ * itself. The original stores the name when it reads the script (`FUN_003418d0` D:L241422-241435, called at D:L152526
+ * as a map is chosen), and both sound loaders take it over their argument (`FUN_00344450` D:L242792, `FUN_00344910`
+ * D:L242946) when the world opens after that (D:L152105-152106). Only the three downloadable maps carry the line; no
+ * map on the disc does. Upper-cased as the banks are named here. [reading, pending review; research 367 section 9]
+ */
+export function soundMapOf(mission: RdrNode | null, archive: string): string {
+  const named = mission === null ? undefined : rdrGet(mission, 'LoadSoundsForMission');
+  const name = Array.isArray(named) ? named[0] : named;
+  return typeof name === 'string' && /^mp?\d+$/i.test(name) ? name.toUpperCase() : archive;
+}
+
+/**
  * Reads a map's sound data off `source`. A source without `SOUNDS/BNKSTORE.ZAR` (a tree extracted before research
  * 81) gives data with no banks and the archive named in `missing`.
  */
@@ -411,7 +438,15 @@ function silent(archive: string, missing: string[]): SoundData {
  */
 export async function soundFromDisc(source: AssetSource, mapPath: string, archive: string, cuesFrom?: { path: string; archive: string }, lend: readonly SoundLend[] = [], surfacesIn?: LayoutSurfaces, compactStreams = false, ambienceFrom?: { path: string; archive: string }): Promise<SoundData> {
   const cues = cuesFrom ?? { path: mapPath, archive };
-  const files = [...SOUND_BANK_KINDS.map((k) => `${archive}_${k}.bnk`), ...SOUND_GLOBAL_BANKS];
+  // The mission script comes before the banks, as the original reads it (`soundMapOf`); a failure is named below, once.
+  let readerm: Zar | null = null, mission: RdrNode | null = null, readermWhy: unknown = null;
+  try {
+    readerm = Zar.parse(await readZdbMember(source, mapPath, 'READERM.ZAR'));
+    const key = readerm.root.children.find((k) => k.name.toLowerCase() === 'mission.rdr');
+    if (key) mission = parseRdr(readerm.data(key));
+  } catch (e) { readermWhy = e; }
+  const soundMap = soundMapOf(mission, archive);
+  const files = [...mapBankFiles(soundMap), ...SOUND_GLOBAL_BANKS];
   let found: Map<string, Uint8Array>;
   try {
     found = await readZarMembers(source, SOUND_BANKS_PATH, files);
@@ -420,7 +455,7 @@ export async function soundFromDisc(source: AssetSource, mapPath: string, archiv
   }
   // A member of a whole-archive read is a view of the 67 MB buffer: copied, so only its own bytes cross.
   const banks: SoundData['banks'] = files.filter((f) => found.has(f)).map((file) => ({ file, bytes: found.get(file)!.slice() }));
-  if (!banks.some((b) => !SOUND_GLOBAL_BANKS.includes(b.file))) return silent(archive, [`${SOUND_BANKS_PATH}: no bank of ${archive}`]);
+  if (!banks.some((b) => !SOUND_GLOBAL_BANKS.includes(b.file))) return silent(archive, [`${SOUND_BANKS_PATH}: no bank of ${soundMap}`]);
   const missing: string[] = files.filter((f) => !found.has(f)).map((f) => `${f}: not in ${SOUND_BANKS_PATH}`);
   const one = async (path: string, member: string): Promise<Uint8Array | null> => {
     try {
@@ -447,7 +482,7 @@ export async function soundFromDisc(source: AssetSource, mapPath: string, archiv
       scriptRoot=root;
       sets = parseSoundScript(root);
       streamEntries = parseStreamEntries(root);
-      filed = scriptFiles(root, sets, archive);
+      filed = scriptFiles(root, sets, soundMap);
     } catch (e) { missing.push(`sounds.rdr: ${why(e)}`); }
   }
 
@@ -486,6 +521,9 @@ export async function soundFromDisc(source: AssetSource, mapPath: string, archiv
   let heldLoops: { name: string; volume: number }[] = [];
   let roundCues: RoundCues | null = null;
   const casingSounds = new Set<string>();
+  // The rendered round's finding 2 (research 174 s10.13): the streams the map's own programs play (a SOUND of a `^` name:
+  // the breach radios' `radio_inbound` / `radio_completion` voices, `^PO_0268`..): read with the round's, or never heard.
+  const programStreams = new Set<string>();
   try {
     // PAR-92 B3 (research 319 §3 D5): each archive read on its own, so one the reader refuses costs only its own set --
     // the port's own error handling (the original's loader refuses none, research 319 §1.1); no value changes.
@@ -508,6 +546,12 @@ export async function soundFromDisc(source: AssetSource, mapPath: string, archiv
       catch (e) { cueSet = null; missing.push(`${cues.path} MZANIM.ZAR (the round's cues): ${why(e)}`); }
     }
     if (cueSet) { try { roundCues = roundCuesFromArchive(cueSet, cues.archive); } catch (e) { missing.push(`${cues.path} objectives: ${why(e)}`); } }
+    // LATER 2303 (`./perimeterCues`): the breach maps' PERIMETER BREACHED watchers, off the same `objectives`, laid on the
+    // round cues where the map has any (the derived cues themselves unchanged).
+    if (cueSet && roundCues) {
+      try { const perimeter = perimeterCuesFromArchive(cueSet); if (perimeter.length) roundCues = { ...roundCues, perimeter }; }
+      catch (e) { missing.push(`${cues.path} objectives (perimeter): ${why(e)}`); }
+    }
     const payload: ZAnimPayload = (set, anim, offset, length) => {
       for (const z of zars) {
         const key = z.find(`Anim_Sets/${set}/Animation_List/${anim}/Seq_Data`);
@@ -515,7 +559,13 @@ export async function soundFromDisc(source: AssetSource, mapPath: string, archiv
       }
       return null;
     };
-    const plays = [...callbackPlays(archives, payload)];
+    if (mission) for (const set of mission.sets) for (const a of set.anims) {
+      let program;
+      try { program = decodeEffectProgram(a); } catch { continue; }
+      for (const q of program.sequences) for (const o of q.ops) if (o.op === 'sound' && o.sound.startsWith('^')) programStreams.add(o.sound);
+    }
+    const blocks = missionSoundBlocks(soundMap), script = sets;
+    const plays = [...callbackPlays(archives, payload, (sound) => !!script && soundParams(script, blocks, sound)?.oneShot === false)];   // HS-207: not ONESHOT
     callbacks = plays.map(([name, p]) => [name, p.map((x) => x.sound)]);
     callbackVolumes = plays.map(([name, p]) => [name, p.map((x) => x.volume)]);
     callbackDelays = plays.filter(([, p]) => p.some((x) => (x.delay ?? 0) > 0)).map(([name, p]) => [name, p.map((x) => x.delay ?? 0)]);   // LATER 1209
@@ -570,13 +620,12 @@ export async function soundFromDisc(source: AssetSource, mapPath: string, archiv
   } catch (e) { missing.push(`${SOUND_LIBSD_PATH}: ${why(e)}`); }
   let chartype: RdrNode | null = null;
   try {
-    const readerm = Zar.parse(await readZdbMember(source, mapPath, 'READERM.ZAR'));
+    if (!readerm) throw readermWhy;
     // PF-10: the team characters, for their voices (`characterVoicesOf`).
     const types = readerm.root.children.find((k) => k.name.toLowerCase() === 'chartype.rdr');
     if (types) { try { chartype = parseRdr(readerm.data(types)); } catch (e) { missing.push(`${mapPath} chartype.rdr: ${why(e)}`); } }
-    const key = readerm.root.children.find((k) => k.name.toLowerCase() === 'mission.rdr');
-    if (key) {
-      const mission = parseRdr(readerm.data(key));
+    if (readermWhy) throw readermWhy;
+    if (mission) {
       reverb.indoor = reverbZones(rdrGet(mission, 'IndoorReverb'));
       reverb.outdoor = reverbZones(rdrGet(mission, 'OutdoorReverb'));
       // `elevation (max (100) min (142))`: the band global register 2 maps the camera's height through.
@@ -677,15 +726,18 @@ export async function soundFromDisc(source: AssetSource, mapPath: string, archiv
   // R4P-254: the escortees' YES, a group of this map's streams (`^CO_0284` on MP82: PlayAt's member pick `FUN_00348450`
   // -> PlaySound3D `FUN_00342b20`), read with the taunts' (the NO is never played online: not read).
   const escorteeNames = [...new Set((escorteeVoices ?? []).flatMap((v) => (v.yes?.startsWith('^') ? [v.yes] : [])))];
-  const tacticalGroups=scriptRoot&&streamEntries?readTacticalSoundGroups(scriptRoot,[...roundNames,...tauntNames,...escorteeNames],n=>!!streamFor(streamEntries!,missionSoundBlocks(archive),n)):[];
+  // Finding 2: the map's own programs' streams, from its own blocks -- those the round cues already read (the `objectives`
+  // program's own lines) left to them, so no stream is read twice.
+  const sceneNames = [...programStreams].filter((n) => !roundNames.includes(n));
+  const tacticalGroups=scriptRoot&&streamEntries?readTacticalSoundGroups(scriptRoot,[...roundNames,...tauntNames,...escorteeNames,...sceneNames],n=>!!streamFor(streamEntries!,missionSoundBlocks(soundMap),n)):[];
   const groups=new Map(tacticalGroups.map(g=>[g.name,g]));
   const membersOf = (name: string): string[] => groups.get(name)?.members.map(m => m.name) ?? [name];
-  const streamNames=[...new Set([...tauntNames, ...escorteeNames].flatMap(membersOf))];
-  if (sets) for (const name of streamNames) { const p = soundParams(sets, missionSoundBlocks(archive), name); if (p) params.push([name, p]); }
+  const streamNames=[...new Set([...tauntNames, ...escorteeNames, ...sceneNames].flatMap(membersOf))];
+  if (sets) for (const name of streamNames) { const p = soundParams(sets, missionSoundBlocks(soundMap), name); if (p) params.push([name, p]); }
   // The round's streams out of the cues' own map's blocks (a donor's lines are its blocks', not this map's).
   const streams = !streamEntries ? []
-    : cues.archive === archive ? await readSoundStreams(source, streamEntries, archive, [...roundNames.flatMap(membersOf), ...streamNames], missing, compactStreams)
-    : [...await readSoundStreams(source, streamEntries, cues.archive, roundNames, missing, compactStreams), ...await readSoundStreams(source, streamEntries, archive, streamNames, missing, compactStreams)];
+    : cues.archive === archive ? await readSoundStreams(source, streamEntries, soundMap, [...new Set([...roundNames.flatMap(membersOf), ...streamNames])], missing, compactStreams)
+    : [...await readSoundStreams(source, streamEntries, cues.archive, roundNames, missing, compactStreams), ...await readSoundStreams(source, streamEntries, soundMap, streamNames, missing, compactStreams)];
 
   // A forge switch's streams (`lend`), out of the blocks of the map each was chosen from, with their params.
   const lentStreams: string[] = [];
@@ -994,7 +1046,8 @@ export function loopKey(name: string, volume = 1): string {
 /**
  * The loops the worker renders (`renderAmbienceLoops`): each bed layer's and each emitter's sound at its volume, once
  * each; and the ladder slide's (research 305 s3.5), which `GameAudio.setLadderSlide` plays -- not an ambience loop, but a
- * page made without `inline` plays only the worker's renders. A map whose banks lack it renders nothing for it.
+ * page made without `inline` plays only the worker's renders. A map whose banks lack it renders nothing for it. The scope's
+ * heartbeats (research 81 s18; `GameAudio.setHeartbeat`) likewise.
  */
 export function ambienceLoops(data: SoundData): { key: string; name: string; volume: number }[] {
   const out: { key: string; name: string; volume: number }[] = [];
@@ -1007,6 +1060,7 @@ export function ambienceLoops(data: SoundData): { key: string; name: string; vol
   for (const e of data.emitters) add(e.sound, e.volume ?? 1);
   for (const l of data.heldLoops ?? []) add(l.name, l.volume);   // LATER 2025 (2): the held slots' (the crane review's F1)
   add(LADDER_SLIDE_SOUND, 1);   // FUN_00550ef0's placed play at volume 1.0 (0x3f800000, D:L418417-418418)
+  for (const name of HEARTBEAT_SOUNDS) add(name, 1);   // FUN_005437d0's unplaced play (vtable +0xc, D:L410236, 410250)
   return out;
 }
 
@@ -1028,9 +1082,10 @@ export function renderAmbienceLoops(data: SoundData, seconds: number, fade: numb
   for (const { key, name, volume } of ambienceLoops(data)) {
     const at = banks.findIndex((b) => b.names.has(name) || b.names.has(`${name} `));
     if (at < 0) continue;
-    const bank = banks[at]!;
-    const sound = renderLoopAtLeastOneVoice(bank, bank.names.get(name) ?? bank.names.get(`${name} `)!, caches[at]!, seconds, fade,
-      longSeconds, { state, globals, vol: Math.round(0x400 * volume) });
+    const bank = banks[at]!, index = bank.names.get(name) ?? bank.names.get(`${name} `)!;
+    const options = { state, globals, vol: Math.round(0x400 * volume) };
+    const sound = (isHeartbeat(name) ? renderLoopCycle(bank, index, caches[at]!, options) : null)
+      ?? renderLoopAtLeastOneVoice(bank, index, caches[at]!, seconds, fade, longSeconds, options);
     if (sound.voices > 0) out.push({ name: key, sound });
   }
   return out;

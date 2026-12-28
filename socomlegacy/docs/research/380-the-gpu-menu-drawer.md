@@ -406,7 +406,7 @@ scale 1 every quad takes the programmable path anyway (GM.R6, `exact`); the coun
 | UiParams.rdr | 60 | 0 | 0 .. 0 | 0 | 0 | 0 / 0 / 0 | 0 | 0 | -- | 0 |
 | uisounds.rdr | 60 | 0 | 0 .. 0 | 0 | 0 | 0 / 0 / 0 | 0 | 0 | -- | 0 |
 | dlgMenu + MENULOOP (300 frames) | 300 | 250 | 0 .. 254 | 0 | fade 1 | 286720 / 1146880 / 4587520 | 12 | 0 | 128 | 0 |
-| CREATE GAME (PLAY LIST, four maps) | 121 | 1140 | 0 .. 128 | 0 | fade 1 | 286720 / 1146880 / 4587520 | 0 | 0 | -- | 0 |
+| CREATE GAME (PLAY LIST, four maps) | 121 | 1120 | 0 .. 128 | 0 | fade 1 | 286720 / 1146880 / 4587520 | 0 | 0 | -- | 0 |
 | ARMORY (MP51, seal) | 270 | 703 | 12.800000190734863 .. 128 | 172260 | 0 | 0 / 0 / 0 | 228 | 0 | 128 | 0 |
 | ARMORY (MP51, terrorist) | 270 | 657 | 12.800000190734863 .. 128 | 166793 | 0 | 0 / 0 / 0 | 198 | 0 | 128 | 0 |
 | Settings overlay (in match) | 184 | 568 | 25 .. 128 | 0 | 0 | 0 / 0 / 0 | 0 | 0 | -- | 0 |
@@ -417,7 +417,7 @@ scale 1 every quad takes the programmable path anyway (GM.R6, `exact`); the coun
 *Re-filed 2026-12-06 (dev disc; the main controller's R1053 / R1054; R993, the owner's word: MP81 Chain Reaction offered): CREATE
 GAME's quads 1128 -> 1142, the only cell that moved -- `FIRST_RELEASE_MAPS` gained 81 (the drawn list as `createGameCommands.ts`
 has it at `agent/cand3` 3d85ba752f, fifteen maps); why the frame's quads move by 14 is NOT TRACED (the last re-file's -2 is untraced too; no cause is guessed). The 1142 is MEASURED by
-the gate's data view on a Shadow PC (a cloud PC, Windows 11, its own disc) at `agent/cand3` 3d85ba752f, where `uiGpuTally.disc` computed it against the filed 1128;
+the gate's data view on a Shadow PC (Windows 11, its own disc) at `agent/cand3` 3d85ba752f, where `uiGpuTally.disc` computed it against the filed 1128;
 the writer's run there (`GM04_TALLY_WRITE=1`, 2026-12-06 14:17:46Z to 14:18:40Z) wrote this same row (one hunk, one line) and the plain run after it passed. Every other row unchanged.*
 
 *Re-filed 2026-12-04 (dev disc, `GM04_TALLY_WRITE=1`; LATER 2024 (4), the owner's R518: MP83 Requiem offered): CREATE
@@ -717,7 +717,7 @@ bounds the browser's ..." comment where it is defined.
 *GM-02's baseline is §6.1 (2026-11-02); GM-02b's targets, set from it, are §6.2.* Before GM-02 the plan's figures were Node
 microbench numbers (a dlgMenu-like frame at 4x about 55 ms warm, about 68 ms with MENULOOP; the first draw of a dialog
 about 220 ms; the 3D pass 104 ms for an 800x800 model box at 4x). Why it matters for parity: `UiClock` drops any time
-past `CATCHUP_LIMIT_READING` = 0.05 s (`packages/ui/src/clock/uiClock.ts`; `FUN_003654c0` D:L262270-262273, research
+past `CATCHUP_LIMIT_READING` (0.05 s when these were measured; r0004's 0.1 s since 2026-12-22, research 110 §10) (`packages/ui/src/clock/uiClock.ts`; `FUN_003654c0` D:L262270-262273, research
 110 §3), so a slow frame runs the menus slower than the original while the movie's sound keeps time. Kinds apart: perf
 from a rendered browser run, Node microbench, and never a parity claim. **No figure in §6.1 is a target**; §6.2 has
 the targets GM-02b set from them.
@@ -829,7 +829,9 @@ the summary). A product-track ruling of the controller, for the owner to overtur
 target stands on a measured number**: today's software path on the same host, renderer and walk. They bind **the GPU
 path**; no GPU leg exists yet, so none is met or missed.
 
-- **Why the 1x figure is the basis.** `UiClock` loses `max(0, dt - 0.05 s)` a frame (`uiClock.ts:140`,
+- **Why the 1x figure is the basis.** `UiClock` lost `max(0, dt - 0.05 s)` a frame when these targets were set (`max(0, dt - 0.1 s)` since
+  2026-12-22, research 110 §10: **lost seconds measured before and after that change are not comparable**, and a target
+  below is easier to meet with nothing drawn faster, until a new 1x basis is measured) (`uiClock.ts:140`,
   `CATCHUP_LIMIT_READING`; `FUN_003654c0` D:L262270-262273, research 110 §3). Today's scale 1 keeps pace at idle; the
   GPU path at 2x and 4x is held to it, so HD costs no pace scale 1 does not.
 - **`lostSeconds` per wall minute, GPU path, at 1, 2 and 4:** dlgMenu idle (MENULOOP + roller) ≤ 0.1 s; the dialogs
@@ -937,3 +939,9 @@ a70c8e4c25; the main controller's R1583 / R1591; LATER 2222 (2)): `dlgCreateGame
 (PLAY LIST, four maps) 1142 -> 1140. Both cells are MEASURED; why each draws two quads fewer is NOT TRACED and no cause is
 guessed: this release changed CREATE GAME's defaults (OT.R230) and added MP11 to the offered maps. No other cell moved.
 This line sits at the end of the file so that no section before it moves.*
+
+*2026-12-13, MP61 SUJO offered as the seventeenth map (OT.R58's amendment of that date):* CREATE GAME's PLAY LIST lists
+one row more, and the corpus's four sampled maps change (MP61 the fourth, in MP64's place). Re-measured the same day by
+the writer's own run (`GM04_TALLY_WRITE=1`, `packages/viewer/test/uiGpuTally.disc.test.ts`, on a disc machine with a real
+GPU, at `7ea06d48e6`): ONE cell moved, the CREATE GAME row's "Quads (most in a frame)", 1140 -> 1120; the summary table
+and every other row are as measured on 2026-12-10. The test was red before the writer's run and green after it.

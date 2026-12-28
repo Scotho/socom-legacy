@@ -132,7 +132,7 @@ describe('nothing in the match opens the ARMORY; it opens on a seat only (owner,
     // guard on one line missed an R2 edge split over two). New call sites must be added here deliberately.
     const sites = (text: string, re: RegExp) => text.split('\n').filter((l) => re.test(l)).map((l) => l.trim());
     expect(sites(part, /\barmory\.open\(/)).toEqual([
-      'const opened = armory.open({ type: d.loadouts.type(side), kit: d.loadouts.pending(side) ?? d.loadouts.base(side) });',
+      'const opened = armory.open({ type: d.loadouts.type(side), kit: d.loadouts.pending(side) ?? d.loadouts.base(side), ...(d.loadouts.picks ? { picks: d.loadouts.picks(side) } : {}) });',
     ]);
     expect(sites(part, /\bopen\(\)(?!:)/)).toEqual([      // the interface's `open(): boolean;` aside
       'if (armory.isOpen() || open()) return;',               // openOrDone: a seat's or the offline match's

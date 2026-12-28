@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Box3, BoxGeometry, Group, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3 } from 'three';
+import { Box3, BoxGeometry, Euler, Group, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { FsAssetSource } from '@s2u/archive/node';
-import { buildGrid, type CollisionOwner, type EffectOp, type EffectProgram, type GridParams, type WorldPoly, type ZAnimLight } from '@s2u/scene';
+import { buildGrid, MOTION, type CollisionOwner, type EffectOp, type MotionState, type ObjectMotion, type EffectProgram, type GridParams, type WorldPoly, type ZAnimLight } from '@s2u/scene';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { effectsFromDisc, type EffectData } from '../src/effectData';
 import { soundFor } from '@s2u/sound';
-import { Effects, impactAnimation, markTable, MAX_EFFECT_RUNS_ADAPTATION, muzzleAnimation, rangeTestHolds, RIPPLES, speedClass, valveApply, valveTest } from '../src/effects';
+import { EFFECT_RUN_SPIN_PLACEHOLDER, Effects, impactAnimation, markTable, MAX_EFFECT_RUNS_ADAPTATION, MOTION_BOUNCE_SEQUENCE_PLACEHOLDER, motionQuaternion, muzzleAnimation, nodeEulerOf, rangeTestHolds, RIPPLES, speedClass, valveApply, valveTest } from '../src/effects';
 import { flatCorners, rotatedCorners } from '../src/particles';
 import { EffectLights } from '../src/effectLights';
 
@@ -301,10 +301,18 @@ describe.skipIf(!MP2)(`the M4A1 SD's round on the game's data${MP2 ? '' : ` (${F
     const first = fx.stats().lastShell!;
     expect(first.velocity[2]).toBeLessThan(-10);                        // to the rifle's right
     expect(first.velocity[1]).toBeGreaterThan(5);                       // and up
+    // LATER 1952 M2: block A's 25-35 units a second along the direction normalised in the caller's frame
+    // (`FUN_00269d40` D4:L120856-120891), less the caller's velocity (x 1, flag 0x800) and one tick of -98.
+    const launched = Math.hypot(first.velocity[0] + 1, first.velocity[1] + 98 / 60, first.velocity[2]);
+    expect(launched).toBeGreaterThanOrEqual(25 - 1e-3);
+    expect(launched).toBeLessThanOrEqual(35 + 1e-3);
     let t = 0;
     while (fx.stats().shells > 0 && t < 2) { fx.update(1 / 60, camera); t += 1 / 60; }
     expect(t).toBeLessThanOrEqual(1.2 + 1e-6);                          // gone at rest or at its lifetime
     expect(fx.stats().bounces).toBeGreaterThan(0);
+    // The casing's entries and +0x0a name no sequence, so none went unstarted (MOTION_BOUNCE_SEQUENCE_PLACEHOLDER).
+    expect(MOTION_BOUNCE_SEQUENCE_PLACEHOLDER).toBe('not started');
+    expect(fx.stats().unstartedSequences).toBe(0);
     expect(sounds).toContain('.BUL_CAS_METAL');          // the bank's name for the data's .BUL_CASE_METAL
     // The smoke source is switched off in the data: nothing was emitted.
     expect(fx.stats().emitted).toBe(0);
@@ -689,5 +697,28 @@ describe('FN-6: playProgram({ silent: true }) is silent from its first update, a
     fx.playProgram(caller, 'node_y', new Matrix4());
     tick();
     expect(heard).toEqual(['ONE_OFF', 'CALLED']);
+  });
+});
+
+describe("command 21's rotation on the page (LATER 1952 M9; batch 4's review, finding 3)", () => {
+  const flight = (flags: number) => ({ flags, euler: [0, 0, 0] } as unknown as ObjectMotion);
+  const state = { euler: [0.3, -0.7, 0.2] } as unknown as MotionState;
+
+  it('a plain flight keeps the node\'s rotation: no quaternion is written without roll or tumble (FUN_00332d00 D4:L116819, L116831)', () => {
+    expect(motionQuaternion(flight(MOTION.FIXED_LAUNCH | MOTION.FLOOR_PROBE | MOTION.LINE_PROBE), state)).toBeNull();
+    expect(EFFECT_RUN_SPIN_PLACEHOLDER).toBe('notTurned');
+  });
+
+  it('roll or tumble writes the euler as three\'s YXZ (FUN_00325760 D4:L227825-227857)', () => {
+    for (const f of [MOTION.ROLL, MOTION.TUMBLE]) {
+      const q = motionQuaternion(flight(MOTION.FIXED_LAUNCH | f), state)!;
+      expect(q.angleTo(new Quaternion().setFromEuler(new Euler(0.3, -0.7, 0.2, 'YXZ')))).toBeLessThan(1e-6);   // angleTo's acos near 1
+    }
+  });
+
+  it('0x100\'s seed is the node\'s rotation as YXZ angles, the inverse of the write (FUN_003253c0 D4:L227664)', () => {
+    const q = new Quaternion().setFromEuler(new Euler(0.4, 1.1, -0.5, 'YXZ'));
+    const e = nodeEulerOf(q);
+    expect(e[0]).toBeCloseTo(0.4, 9); expect(e[1]).toBeCloseTo(1.1, 9); expect(e[2]).toBeCloseTo(-0.5, 9);
   });
 });

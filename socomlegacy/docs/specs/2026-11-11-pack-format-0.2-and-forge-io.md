@@ -104,8 +104,7 @@ standard match reads a pack.
 | `sounds`, audio settings | *shape waits on Crispy's own data* (FX.R10): a placed sound and the map's reverb setting | A4 |
 | `archives` | the retail archives a layout borrows assets from, so a joiner's disc and a server's data can be checked before the match | A1 G12, A5 |
 
-Markers (spawns, NPCs, hostages and the rest) keep a yaw only. Central refuses a sheared, mirrored or zero-scale
-piece, which it admits today (A2: an exploit in Forge lobbies only, closed first).
+Markers (spawns, NPCs, hostages and the rest) keep a yaw only. A piece's matrix must be a plain turn and scale.
 
 **Collision for a tilted or scaled piece** (the owner: "collision and all"). The page and the server already carry a
 piece's whole matrix into the hull (A2). Two gaps, both `sim` review: the climb's frame on a piece scaled

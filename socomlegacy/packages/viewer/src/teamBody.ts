@@ -56,6 +56,11 @@ export interface OwnBodyOps<V> {
   attach(view: V | null, body: LoadedBody | null): void;
   /** The kit hung afresh on the new body (`hangKit(true)`). */
   hang(): void;
+  /**
+   * Codex C93 (`./clipEffects` BODY_GONE_EFFECTS_PLACEHOLDER): the old view as it is replaced, before its dispose -- the
+   * effects rooted on its group (a head-shot death's squirt) stopped with it (`MatchFirearm.clipBodyGone`). Optional.
+   */
+  gone?(view: V): void;
 }
 
 /**
@@ -86,7 +91,7 @@ export class OwnBody<V> {
   }
 
   private drop(): void {
-    if (this.view_ !== null) this.ops.dispose(this.view_);
+    if (this.view_ !== null) { this.ops.gone?.(this.view_); this.ops.dispose(this.view_); }
     this.view_ = null;
     this.loaded_ = null;
   }

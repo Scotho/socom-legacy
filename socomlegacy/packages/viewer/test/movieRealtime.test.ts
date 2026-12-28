@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MovieEndMessage, MovieFrame, MovieStreamHandle } from '@s2u/fmv';
 import { UI_TICK_SECONDS } from '@s2u/ui';
-import { OPENER_MOVIES, playMovieInRealTime } from '../src/movieRealtime';
+import { MOVIE_CATCHUP_LIMIT_ADAPTATION, OPENER_MOVIES, playMovieInRealTime } from '../src/movieRealtime';
 
 /**
  * PLAT-19c in the page (web research 120 §11): a movie played as the dialog background plays it -- PLAT-21's player,
@@ -95,7 +95,11 @@ describe('the opener\'s movies, in real time in the page', () => {
     }
     const r = await run;
     expect(shown).toEqual(Array.from({ length: N }, (_, i) => i));
+    // The movie clock's own catch-up limit, MOVIE_CATCHUP_LIMIT_ADAPTATION (0.05 s, a browser stall policy), not the menu's
+    // clamp: r0004's 0.1 s (MENU_STEP_CLAMP_READING) is the menu tick's and the movie player never reads it (research 110 §10).
+    expect(MOVIE_CATCHUP_LIMIT_ADAPTATION).toBe(0.05);
     expect(r.lostSeconds).toBeGreaterThan(0.4);
+    expect(r.lostSeconds).toBeCloseTo(0.45, 9);       // the stall's 0.5 s less the movie's 0.05 s
     expect(r.budget.dropped).toBe(0);
   });
 });

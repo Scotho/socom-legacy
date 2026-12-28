@@ -6,6 +6,7 @@ import { VALVE_TYPE, type ValveStore } from '../valves';
 import type { ZAnimUiCommand } from '../zanimRuntime';
 import { drawnGameName } from './briefingRoomCommands';
 import type { ClanRosterMember, LobbyClan } from './createClanCommands';
+import { LatestRequest, sameSession } from './latestRequest';
 import { atoi } from './menuCommands';
 
 /**
@@ -46,7 +47,7 @@ import { atoi } from './menuCommands';
  *
  * The transport is ours (OT.R27): `LadderService` is the page's `/lobby/ladder-position`, `/lobby/ladder-list` and
  * `/lobby/player-info` with the session's ticket as the bearer (`packages/viewer/src/ladderLobbyHost.ts`). A rejection
- * is a request never answered. Since SVC-15 the services serve each row's account id at +0x20 and my position for the
+ * is a request that failed (`REQUEST_FAILED_ADAPTATION`). Since SVC-15 the services serve each row's account id at +0x20 and my position for the
  * bearer's own account, so the page keys its rows and asks PLAYER INFO by the id, and asks its position in one request,
  * as the original does (ONL-30a's two adaptations retired, research 269 §2.5).
  *
@@ -342,7 +343,7 @@ export interface ClanListQuery { tag: string; ladderStatIndex: number; sortOrder
 /** A row of its reply (Lobby 0xd3): the tag echoed, the clan id +0x18, the name +0x1c, the position +0x3c, the status +0x40, the end +0x44 (`FUN_002ea730`, `FUN_002ebcf0`). */
 export interface ClanListEntry { tag: string; status: number; clanId: number; clanName: string; ladderPosition: number; endOfList: boolean }
 
-/** The page's half: each request sent, its reply back (a rejection is a request never answered). */
+/** The page's half: each request sent, its reply back (a rejection is a request that failed: `REQUEST_FAILED_ADAPTATION`, `./latestRequest`). */
 export interface LadderService {
   /** My position and the total: 0xf1 for the bearer's own account (its +0x18 the session's, `FUN_002eafb0` D:L188987). */
   position(): Promise<LadderPositionReply>;
@@ -520,6 +521,10 @@ export class LadderLobbyCommands {
   private myTotal = 0;
   /** `DAT_0044f878`: a request of the page's rows out. */
   private inFlight = false;
+  /** The page's list and PLAYER INFO's requests: the newest counts (`REQUEST_FAILED_ADAPTATION`; the ticket is the service's to check). */
+  private readonly positionAsk = new LatestRequest();
+  private readonly pageAsk = new LatestRequest();
+  private readonly infoAsk = new LatestRequest();
   /** The clan list (0x44f850): its start 2 and bound 0 at construction (`CLAN_LADDER_BOOT_STATE_READING`, `FUN_00401fa0` D:L328597-328602). */
   private readonly clanRest: ClanRowList = { rows: [], bound: 0, start: 2 };
   /** The clans' podium (0x44f820; D:L328591-328596). */
@@ -529,6 +534,8 @@ export class LadderLobbyCommands {
   private clanTotal = 0;
   /** `DAT_0044f880`: a request of the clan list out. */
   private clanInFlight = false;
+  /** The clan list's newest request: only its own failure frees the flag (`REQUEST_FAILED_ADAPTATION`). */
+  private clanListSeq = 0;
   /** The current entry's chain (`CLAN_LADDER_REPLY_ORDER_READING`): replaced at each entry; an older one is held by its own turns until it drains. */
   private clanChain: ClanChain = { turns: [], released: false };
   /**
@@ -588,14 +595,14 @@ export class LadderLobbyCommands {
       case M.top10: this.askPosition(false); this.askPodium(); break;
       case M.pressUp: answer = this.rest.start >= 2; break;
       case M.pressDown: answer = !(this.rest.largest < this.rest.start + LADDER_PAGE_ROWS); break;
-      case M.up: if (this.rest.start > 1) this.askPage(Math.max(1, this.rest.start - LADDER_PAGE_ROWS)); break;
-      case M.down: this.askPage(this.rest.start + LADDER_PAGE_ROWS); break;
+      case M.up: if (this.rest.start > 1) this.askPage(Math.max(1, this.rest.start - LADDER_PAGE_ROWS), this.rest.start); break;
+      case M.down: this.askPage(this.rest.start + LADDER_PAGE_ROWS, this.rest.start); break;
       case M.clanPage: this.askClanEntry(true); this.askClanPodium(); break;
       case M.clanPodium: this.askClanPodium(); break;
       case M.clanPressUp: answer = this.clanRest.start >= 2; break;
       case M.clanPressDown: answer = !(this.clanRest.bound < this.clanRest.start + LADDER_PAGE_ROWS); break;
-      case M.clanUp: if (this.clanRest.start > 1) this.askClanList(Math.max(1, this.clanRest.start - LADDER_PAGE_ROWS)); break;
-      case M.clanDown: this.askClanList(this.clanRest.start + LADDER_PAGE_ROWS); break;
+      case M.clanUp: if (this.clanRest.start > 1) this.askClanList(Math.max(1, this.clanRest.start - LADDER_PAGE_ROWS), this.clanRest.start); break;
+      case M.clanDown: this.askClanList(this.clanRest.start + LADDER_PAGE_ROWS, this.clanRest.start); break;
       default: this.askPosition(true);
     }
     return this.answer('GetLadderInfo', cmd, answer);
@@ -605,10 +612,12 @@ export class LadderLobbyCommands {
    * My position: `FUN_002eb2c0` (D:L189094-189114; `gated`: only while +0x7d is set and the state is 11), its reply
    * `FUN_002eb340`; or `FUN_002eafb0` (D:L188973-188992), its reply `FUN_002eb010` -- each 0xf1 with the session's
    * account (`DAT_0066a4f0`, D:L188987, D:L189109), the bearer's own on the services (SVC-15).
+   * PLAYER RANKING's request that failed (`REQUEST_FAILED_ADAPTATION`) goes `FUN_002eb340`'s own way for a failure: the page from 1.
    */
   private askPosition(gated: boolean): void {
     if (gated && !this.online()) return;
-    this.o.service?.position().then((r) => { if (gated) this.positionPage(r); else this.positionReply(r); }, () => { /* never answered */ });
+    if (gated) this.positionAsk.send(sameSession(undefined), () => this.o.service?.position(), (r) => { this.positionPage(r); }, () => { this.askPage(1); });
+    else this.o.service?.position().then((r) => { this.positionReply(r); }, () => { /* failed: nothing changes, as FUN_002eb010's failure */ });
   }
 
   /** The answer's shared half (D:L189008-189019, D:L189134-189145): my position and the total held (both totals, `DAT_0044f7c0` and `DAT_0044f800`), LadderRanking added TEMPORARY and set to the position. */
@@ -651,14 +660,17 @@ export class LadderLobbyCommands {
   /**
    * `FUN_002eb510` (D:L189183-189214): only with no request out, a start above 0, and below the total or with no row
    * held (D:L189195-189196): the rows freed (`FUN_002ec140`), the start held, "TheRest" (S:0x3f4728) asked from it,
-   * 14 rows, the request marked out.
+   * 14 rows, the request marked out. A request that failed (`REQUEST_FAILED_ADAPTATION`): the mark off and the rows still
+   * drawn held again; `back`, the start of the page a paging left, held again too, so the next press asks the same page.
    */
-  private askPage(start: number): void {
+  private askPage(start: number, back: number = start): void {
     if (this.inFlight || !((start < this.rest.largest || this.rest.rows.length === 0) && start > 0)) return;
+    const drawn = this.rest.rows;
     this.rest.rows = [];
     this.rest.start = start;
     this.inFlight = true;
-    this.o.service?.list({ ...LADDER_LIST_STAT, startPosition: start, pageSize: LADDER_PAGE_ROWS }).then((rows) => { this.listReply('TheRest', rows); }, () => { /* never answered */ });
+    this.pageAsk.send(sameSession(undefined), () => this.o.service?.list({ ...LADDER_LIST_STAT, startPosition: start, pageSize: LADDER_PAGE_ROWS }),
+      (rows) => { this.listReply('TheRest', rows); }, () => { this.inFlight = false; this.rest.rows = drawn; this.rest.start = back; });
   }
 
   /** `FUN_002eb610` (D:L189217-189240): the podium's rows freed, "TheBest" (S:0x3f4730) asked, 10 from 1. */
@@ -666,7 +678,7 @@ export class LadderLobbyCommands {
     this.best.rows = [];
     this.best.start = 0;
     this.best.largest = 0;
-    this.o.service?.list({ ...LADDER_LIST_STAT, startPosition: 1, pageSize: LADDER_PODIUM_ROWS }).then((rows) => { this.listReply('TheBest', rows); }, () => { /* never answered */ });
+    this.o.service?.list({ ...LADDER_LIST_STAT, startPosition: 1, pageSize: LADDER_PODIUM_ROWS }).then((rows) => { this.listReply('TheBest', rows); }, () => { /* failed: the podium stays empty until the next visit */ });
   }
 
   /**
@@ -721,16 +733,16 @@ export class LadderLobbyCommands {
   /**
    * One clans' request into a chain (`CLAN_LADDER_REPLY_ORDER_READING`), the current entry's unless one is given: its
    * reply applied once every request sent before it in that chain is answered or refused; a refusal frees its turn
-   * without effect; a request that never settles holds its own chain only. No service, or none for this request: nothing
-   * sent, no turn taken.
+   * without effect but `failed`, run at once; a request that never settles holds its own chain only. No service, or none
+   * for this request: nothing sent, no turn taken.
    */
-  private clanSend<T>(ask: (() => Promise<T>) | null, apply: (r: T) => void, chain: ClanChain = this.clanChain): void {
+  private clanSend<T>(ask: (() => Promise<T>) | null, apply: (r: T) => void, chain: ClanChain = this.clanChain, failed: () => void = () => {}): void {
     if (ask === null) return;
     const turn: ClanTurn = { settled: false, apply: null };
     chain.turns.push(turn);
     let sent: Promise<T>;
     try { sent = ask(); } catch (e) { sent = Promise.reject(e instanceof Error ? e : new Error(String(e))); }
-    sent.then((r) => { turn.apply = () => { apply(r); }; }, () => { /* never answered */ })
+    sent.then((r) => { turn.apply = () => { apply(r); }; }, failed)
       .finally(() => { turn.settled = true; this.drainClans(chain); });
   }
 
@@ -808,16 +820,23 @@ export class LadderLobbyCommands {
   /**
    * `FUN_002ea5c0` (D:L188607-188633): only with no list request out, a start above 0, and the start under the bound or
    * no row held (D:L188617): the request marked out, the rows freed, the start held, "ClanLadderList" asked from it, 14
-   * rows (`7 << 1`), its reply `FUN_002ea730`.
+   * rows (`7 << 1`), its reply `FUN_002ea730`. A request that failed (`REQUEST_FAILED_ADAPTATION`), the newest one's: the
+   * mark off, and `back`, the start of the page a paging left, held again. The rows stay freed: held, they would keep the
+   * next visit from asking (D:L188617).
    */
-  private askClanList(start: number): void {
+  private askClanList(start: number, back: number = start): void {
     if (this.clanInFlight || !((start < this.clanRest.bound || this.clanRest.rows.length === 0) && start > 0)) return;
     this.clanInFlight = true;
+    const seq = ++this.clanListSeq;
     this.clanRest.rows = [];
     this.clanRest.start = start;
     const svc = this.o.service;
     const q: ClanListQuery = { tag: CLAN_LADDER_TAGS.list, ...LADDER_LIST_STAT, startPosition: start, pageSize: LADDER_PAGE_ROWS };
-    this.clanSend(svc?.clanList ? () => svc.clanList!(q) : null, (rows) => { this.clanListReply(rows); });
+    this.clanSend(svc?.clanList ? () => svc.clanList!(q) : null, (rows) => { this.clanListReply(rows); }, this.clanChain, () => {
+      if (seq !== this.clanListSeq) return;
+      this.clanInFlight = false;
+      this.clanRest.start = back;
+    });
   }
 
   /**
@@ -897,7 +916,8 @@ export class LadderLobbyCommands {
     this.setText(PLAYER_INFO_VAR2, PLAYER_INFO_SPACE);
     this.setText(PLAYER_INFO_DESCRIPTION_VAR, PLAYER_INFO_SPACE);
     const q: PlayerInfoQuery = { accountId: atoi(text) };
-    this.o.service?.playerInfo(q).then((r) => { this.playerInfoReply(r, origin); }, () => { /* never answered */ });
+    // REQUEST_FAILED_ADAPTATION: the newest player asked for is the one shown; a request that failed says so, as a refusal does
+    this.infoAsk.send(sameSession(undefined), () => this.o.service?.playerInfo(q), (r) => { this.playerInfoReply(r, origin); }, () => { this.playerInfoFailed(); });
   }
 
   /**
@@ -913,12 +933,7 @@ export class LadderLobbyCommands {
    * lists (`playerInfoLists`).
    */
   playerInfoReply(r: PlayerInfoAnswer, origin: number): void {
-    if (r.status !== 0) {
-      this.setText(PLAYER_INFO_VAR1, PLAYER_INFO_FAILED);
-      this.setText(PLAYER_INFO_VAR2, PLAYER_INFO_SPACE);
-      this.setText(PLAYER_INFO_DESCRIPTION_VAR, PLAYER_INFO_SPACE);
-      return;
-    }
+    if (r.status !== 0) { this.playerInfoFailed(); return; }
     const rec = readPlayerRecord(r.stats);
     let online = EMPTY_STATE, position = rec.ladderPosition;
     if (origin === PLAYER_INFO_ORIGIN.ladder) {
@@ -945,6 +960,13 @@ export class LadderLobbyCommands {
     vars.set(vars.add(PLAYER_INFO_VAR1, null, 1), lists.list1);
     vars.set(vars.add(PLAYER_INFO_DESCRIPTION_VAR, null, 1), lists.description);
     vars.set(vars.add(PLAYER_INFO_VAR2, null, 1), lists.list2);
+  }
+
+  /** `FUN_002f0020`'s failure (D:L192140-192143). */
+  private playerInfoFailed(): void {
+    this.setText(PLAYER_INFO_VAR1, PLAYER_INFO_FAILED);
+    this.setText(PLAYER_INFO_VAR2, PLAYER_INFO_SPACE);
+    this.setText(PLAYER_INFO_DESCRIPTION_VAR, PLAYER_INFO_SPACE);
   }
 
   /** The entries by their table name. */

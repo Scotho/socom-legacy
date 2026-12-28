@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseRdr, readZarMembers, readZdbMember, Zar, type RdrNode } from '@s2u/archive';
 import { FsAssetSource } from '@s2u/archive/node';
 import { arsenalOf, decodeUiOp, missionValves, parseAnimSets, parseUiLayout, uiSet, type Loadout, type UiOp, type UiProgram } from '@s2u/scene';
@@ -465,6 +465,57 @@ describe.skipIf(!present)(`the ARMORY's weapon view on Frostfire's own scripts${
     if (item.tip !== null) expect(p.tips).toBe(a.text({ loc: item.tip }));
   });
 
+  // LATER 2992: the view (the model, its name, bars and text) is `ShowAndSpin`'s, spinning the item it was started on for good.
+  it('a ban on the item shown: the view is the item that took its place, at once and in silence; a ban on another leaves it spinning', async () => {
+    const shown = (a: Armory, data: ArmoryData) => {
+      const s = a.state()!, item = data.items.find((i) => i.ui === uiOf(s.kits[0]![s.row - 1]!))!;
+      return { item, want: { models: [item.model], name: a.text(item.caption) } };
+    };
+    for (const downs of [0, 2]) {                                                // the Primary row; the first equipment row, its text typed
+      const { a, t, data, sounds } = await disc();
+      a.open(null);
+      run(a, t, 0.5);
+      a.input('cross'); a.frame(0);
+      for (let i = 0; i < downs; i++) press(a, t, 'down');
+      run(a, t, 5);
+      const row = a.state()!.row, was = a.state()!.kits[0]![row - 1]!, before = shown(a, data);
+      expect(a.preview()).toMatchObject(before.want);
+      const heard = sounds.length, start = vi.spyOn(a.scripts()!, 'start');
+      const other = [57, 62, 31, 33, 126, 153].find((id) => !a.state()!.kits[0]!.includes(id))!;
+      a.setRules({ bans: { items: [other], grenades: 9 } }, () => null);
+      run(a, t, 1);
+      expect([a.preview(), start.mock.calls, sounds.length]).toEqual([expect.objectContaining(before.want), [], heard]);
+      a.setRules({ bans: { items: [was], grenades: 9 } }, () => null);
+      run(a, t, 1 / 60);
+      const now = shown(a, data);
+      expect([a.state()!.row, now.item.ui === before.item.ui]).toEqual([row, false]);
+      expect(a.preview(), `row ${row}`).toMatchObject({ ...now.want, typed: true });
+      run(a, t, 3);
+      expect(a.preview()).toMatchObject(now.want);
+      expect(sounds.slice(heard)).toEqual([]);
+    }
+  });
+
+  it('a preset on the open screen: its caption, and the row it moved the player to with that row\'s item and pane, in silence', async () => {
+    const { a, t, data, sounds } = await disc();
+    a.open(null);
+    run(a, t, 0.5);
+    a.input('cross'); a.frame(0);
+    run(a, t, 3);
+    const r = a.scripts()!, heard = sounds.length, title = (): string => a.text(r.node('OnlyModes').caption);
+    expect([title().trim(), a.state()!.row]).toEqual(['', 1]);
+    a.setRules({ eqLimit: 1 }, () => null);
+    run(a, t, 1);
+    expect([title(), a.state()!.row]).toEqual([a.text({ loc: 19 }), 2]);         // "Pistols Only": no primary row
+    const pistol = data.items.find((i) => i.ui === uiOf(a.state()!.kits[0]![1]!))!;
+    expect(a.preview()).toMatchObject({ models: [pistol.model], name: a.text(pistol.caption) });
+    expect([r.node('Seal1Primarypane').visible, r.node('Seal1Secondarypane').visible]).toEqual([false, true]);
+    a.setRules({}, () => null);
+    run(a, t, 1);
+    expect([title().trim(), a.state()!.row]).toEqual(['', 2]);
+    expect(sounds.slice(heard)).toEqual([]);
+  });
+
   it('the confirm: PopUpDialog\'s .METAL, open on NO, Cross answers NO with SELECTION; YES gives the script\'s .DINK once', async () => {
     const { a, t, sounds } = await disc();
     a.open(null);
@@ -523,5 +574,63 @@ describe.skipIf(!present)(`the preview's place for every MODELS entry of the dis
       expect(y, e.name).toBeGreaterThan(win.y); expect(y, e.name).toBeLessThan(win.y + win.size![1]);
       expect(held.has(e.model), e.model).toBe(true);
     }
+  });
+});
+
+describe('ROOM-BANS: the ARMORY under a room\'s bans (`ArmoryWorld.bans`)', () => {
+  it('closes each banned item\'s valve, empties the types\' kits of it, keeps the grenade limit; the same bans again close nothing', () => {
+    const { a } = make();
+    const bans = { items: [54], grenades: 3 as const };
+    a.setWorld({ arsenal, valves, side: 'seal', map: 'MP2', archive: 'MP2', bans });
+    expect(a.context()!.valves.get('Enable_m4Acarbine')).toBe(0);
+    expect(valves.get('Enable_m4Acarbine')).toBe(1);                    // the map's own valves untouched
+    expect(a.context()!.kits).toEqual([[51, 15, 121, 255, 194], [31, 15, 121, 255, 194]]);   // the M4A1 swapped for the M16
+    expect(a.context()!.bans).toEqual(bans);
+    expect(a.open(null)).toBe(true);
+    a.setWorld({ arsenal, valves, side: 'seal', map: 'MP2', archive: 'MP2', bans: { items: [54], grenades: 3 } });
+    expect(a.isOpen()).toBe(true);                                       // the same bans: no change, the screen stays
+    a.setWorld({ arsenal, valves, side: 'seal', map: 'MP2', archive: 'MP2' });
+    expect(a.isOpen()).toBe(false);
+    expect(a.context()!.kits[0]).toEqual([54, 15, 121, 126, 194]);
+    expect(a.context()!.bans).toBeUndefined();
+  });
+});
+
+describe('LATER 2992: an open screen takes new rules in place (`Armory.setRules`); `setWorld` still closes it', () => {
+  it('the place kept, nothing sounded, run or closed; the context, the scripts\' valves and the kits the new rules\'', () => {
+    let closes = 0;
+    const { a, t, applied, sounds } = make({ closed: () => { closes++; } });
+    a.open(null);
+    press(a, t, 'ArrowRight', 'Enter', 'ArrowDown');            // SEAL 2, its second row
+    const r = a.scripts()!, heard = sounds.length, changes = applied.length;
+    a.setRules({ bans: { items: [31], grenades: 9 } }, () => null);
+    a.frame(0);
+    expect([a.isOpen(), closes, a.scripts() === r, sounds.length]).toEqual([true, 0, true, heard]);
+    expect([a.state()!.screen, a.state()!.committed, a.state()!.row]).toEqual(['row', 1, 2]);
+    expect([a.context()!.bans, r.valve('Enable_mp5')]).toEqual([{ items: [31], grenades: 9 }, 0]);
+    expect(a.state()!.kits[1]![0]).not.toBe(31);                // the HK5, SEAL 2's own, banned
+    expect(applied.slice(changes)).toEqual([{ type: 1, kit: a.state()!.kits[1], picks: [] }]);
+    // A preset and back: a valve only the preset named reads 0 again.
+    a.setRules({ eqLimit: 4 }, () => null);
+    expect([r.valve('Enable_mp5'), r.valve('Enable_smoke'), r.valve('EQlimit')]).toEqual([9, 9, 4]);
+    a.setRules({}, () => null);
+    expect([r.valve('Enable_smoke'), r.valve('EQlimit'), a.context()!.bans]).toEqual([0, 0, undefined]);
+    // The world it stands on is the rules' now: the same again keeps it, another closes it, as ever.
+    a.setWorld({ arsenal, valves, side: 'seal', map: 'MP2', archive: 'MP2' });
+    expect(a.isOpen()).toBe(true);
+    a.setWorld({ arsenal, valves, side: 'seal', map: 'MP2', archive: 'MP2', bans: { items: [31], grenades: 9 } });
+    expect([a.isOpen(), closes]).toEqual([false, 1]);
+  });
+
+  it('closed, or with no world: the rules alone, for the next opening', () => {
+    const bare = new Armory({ clock: () => 0, change: () => {} });
+    bare.setRules({ eqLimit: 1 }, () => null);
+    expect(bare.ready()).toBe(false);
+    const { a, sounds } = make();
+    let asked = 0;
+    a.setRules({ eqLimit: 1 }, () => { asked++; return null; });
+    expect([a.isOpen(), asked, sounds, a.context()!.eqLimit]).toEqual([false, 0, [], 1]);
+    expect(a.open(null)).toBe(true);
+    expect(a.state()!.kits[0]).toEqual([254, 16, 123, 122, 254]);
   });
 });

@@ -27,7 +27,9 @@ afterEach(() => { page?.dispose(); page = null; vi.useRealTimers(); });
 const flush = async (): Promise<void> => { for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(10); };
 
 /** The four rooms the owner named (each map Day and plain) and a Night word on a pair off the table. */
-const CASES: { name: string; level: number; variant: 'day' | 'night' | undefined; label: string }[] = [
+const CASES: { name: string; level: number; variant: 'day' | 'night' | 'xmas' | undefined; label: string }[] = [
+  { name: 'Frostroads', level: 72, variant: 'xmas', label: 'Frostroads' },
+  { name: 'Crossroads', level: 72, variant: undefined, label: 'Crossroads' },
   { name: "Rat's Nest (Day)", level: 8, variant: 'day', label: "Rat's Nest (Day)" },
   { name: "Rat's Nest (plain: the night map)", level: 8, variant: undefined, label: mapDisplayName(8) },
   { name: 'Abandoned (Day)', level: 5, variant: 'day', label: 'Abandoned (Day)' },

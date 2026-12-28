@@ -253,7 +253,7 @@ No new `*_PLACEHOLDER`, `*_READING` or `*_ADAPTATION`.
 
 ## 9. A round's end stops the effects: the smoke into the next round (BUG smoke round)
 
-- Date: 2026-11-09. Craig's report (2026-11-09): "smokes shot at the end of the round will still have their particle
+- Date: 2026-11-09. Scotho's report (2026-11-09): "smokes shot at the end of the round will still have their particle
   effects showing in the next round (before the smoke timer runs out)". Base `802b7e037` on `agent/bug-smoke-round`
   (from `agent/v0417`). Simulation track. Status: **reading** (its review PASS WITH FINDINGS, per the merge 587213d7a). The decompilation was read at the lines
   cited; nothing was measured running (no browser, game, dev server or match server).
@@ -327,3 +327,62 @@ the three files 220 passed, 1 skipped (a pre-existing MP2 sound-bank skip in `ma
 | name | value | where | status |
 |---|---|---|---|
 | `ROUND_END_EFFECTS_READING` | at each `roundStart` and `abandoned`: every effect run stopped but the map's ambient ones, every particle gone, every grenade smoke and placeholder puff gone | `packages/viewer/src/effects.ts` (`clearRound`), `packages/viewer/src/particles.ts` (`expire`), `packages/viewer/src/grenade.ts` (`clearRoundEffects`), `packages/viewer/src/matchThrow.ts` (`roundStart`, `netDeps().roundEndEffects`), `packages/viewer/src/netPage.ts` (`roundEndEffects` beside `sweepDrops`) | reading (the merge 587213d7a's review). The original's round end runs `FUN_002aa910` (`FUN_002a9b30` D:L150599, D:L150626, D:L150668): the `common` and `mission` anim sets' runs stopped (D:L151211-151218, `FUN_0026c2e0` D:L116144-116181) and every live particle aged past its life (D:L151219, `FUN_00326fb0` D:L225075-225084). Departures (§9): the page clears `ENGINE_READ_S` after the `roundOver` (`NetPage` `roundEndEffects`, one latency after the host, as the original's client), with the `roundStart`/`abandoned` clear as the backstop; the map's ambient runs are kept (whether the original's `mission` set holds them and restarts them is unread); the sets' membership against the page's archives is unread. Settled by a capture of a round's end with a smoke pouring and an ambient effect in view, or the read of `FUN_002707c0`/`FUN_0026fbf0` and the sets' loading |
+
+## 11. r0004: a smoke goes with its round
+
+- Date: 2026-12-22, the r0004 lane (parity A20; atlas LEADS L353). Simulation track. Status: **reading (r0004), pending
+  review**: read in the r0001 and r0004 exports and, for one register, in r0004's machine code. Nothing was captured.
+- **The smoke hangs on the round's node.** At the burst r0004 plays the smoke's animation on the round's own node (round
+  `+0x20`) and keeps the animation at `+0x38` (`FUN_003ea4b0` D4:L345012-345018). r0001 keeps no handle.
+- **The round's removal ends it.** `FUN_003ea8d0` (D4:L345084-345138) hands the node to `FUN_0026b970` (D4:L345112). The
+  export shows one argument; the machine code loads the second, `lw a1,0x20(s0)` at r4 0x3ea988, before the call at
+  0x3ea994. The walk stops every animation using that node with the immediate flag and deletes its sources
+  (`FUN_00271480` D4:L125424-125439), so the puffs in the air go too. An animation already ended with no source going is
+  left alone (D4:L125370-125393). The later stop of the kept handle (D4:L345135-345138) finds nothing more to do.
+- r0001's removal (`FUN_003c8750` D:L319281-319335) has no such call on the node. It stops a handle kept at `+0x38`
+  (D:L319331-319334), but r0001's burst keeps none for a smoke.
+- The call is for every round: other classes' effects on their node, the claymore's among them, end the same way. Only the
+  smoke's is built.
+- **When a player sees it.** Not at the canister's own removal: the stream pours about 20 s and `Timer2` is 40 s. A
+  thrower who leaves is the case: the leaver's character going ends the rounds they own, by two ways.
+  `FUN_0061a5c0` -> `FUN_002c3230` -> `FUN_003ee6a0` marks a round in states 3 to 6, a pouring smoke's 5 among them
+  (D4:L347124-347127), and the round's own tick then takes it to state 7 and its removal (D4:L342649-342675).
+  `FUN_002c0bc0` -> `FUN_0059f3b0` -> `FUN_003ef050` removes it there (D4:L496535-496538, D4:L347499-347510).
+
+**What changed (the page).** `Effects.run`'s handle has `cut`: the run and all it called stop, their sources and puffs go.
+`GrenadeCore` keeps a smoke's run with its round and cuts it when the round is removed: by the room's `chargeGone`
+(`removeRemote`), or by its own `Timer2`. A rejoin's second copy takes the run over. The light page does the same, and a
+replay's seek drops a smoke whose `chargeGone` it has passed (`replay/fold.ts`). `clearSmokes` (PAR-45) and the round's end
+(§9) are unchanged.
+
+**A small change already.** A player who joins about 25 s after a burst starts the stream late (`JOIN_SMOKE_LOOK_READING`); its
+last seconds now end with the canister at 40 s.
+
+**The room (2026-12-22, `DEPARTED_SMOKE_REMOVED_READING`).** When a player's body goes for good, the room takes their pouring
+smokes off its list and sends `chargeGone` for each, once, to every page there (`Room.presserGone`: a leave, a seat replaced
+by the player's own watching page, a player moved out for idling or by the lobby). r0004 has one end for a body, whatever
+the cause: `FUN_0059f3b0`, whose one caller is the record's deletion (D4:L171316). The last three are the port's own ways
+out; moving out for idling comes after 3 minutes, so no smoke is still pouring then. A later joiner is not told of a smoke that is gone. A bot's
+wall for such a smoke ends at once: a smoke that ran out keeps its wall for the last puffs' life, but here no puff is left
+(`Room.smokeCut`, `SMOKE_SIGHT_ADAPTATION`). A dropped connection whose seat is held has not left: its smoke pours on, also
+when they come back, and as the seat is held 3 minutes and a smoke pours for less than one, in a match it always pours to its end. A seek from mid-smoke to just after the leave still shows old
+puffs for some seconds.
+**Only the pouring smoke.** The original's sweep takes every round of the leaver. Their mines, C4 and grenades that have not gone
+off, a smoke still in the air among them, stay as they were (`DEPARTED_CHARGES_READING`; LATER 3259): such a smoke bursts
+and pours in full.
+**Two conditions of the original, both met by a leaver.** The sweep runs only if the body's controller answers its `+0x34`
+(D4:L496526-496535), which is `IsRemote` (research 193 s12.6): the others' copy of the leaver, not a player's own body. And the walk
+spares an animation whose byte `+0x34` has bit 1 (D4:L125410), which is up only while that animation's own exit sequence
+runs: set and cleared around the one call (D4:L125217-125219). Reading, pending review.
+Held by match `roomDepartedSmoke.test.ts` and `botSmoke.test.ts`.
+
+**Evidence.** Unit tests on the disc's own effects (`grenade.test.ts` "r0004 parity A20", `xboxWalkingEffects.test.ts`,
+`chargeGoneR4P224.test.ts`): 5 s and 22 s after the burst nothing is left and nothing pours after; another's smoke stays;
+with nobody leaving, 45 s are the same second by second as before. No browser run.
+
+## 12. Readings: the smoke and its round
+
+| name | value | where | status |
+|---|---|---|---|
+| `SMOKE_GONE_WITH_ROUND_READING` | 'the whole cloud' | `packages/viewer/src/grenadeCore.ts` (`endSmoke`) | reading (r0004), pending review: above. Owed: a capture of r0004, a smoke's thrower leaving while it pours |
+| `DEPARTED_SMOKE_REMOVED_READING` | 'removed, cloud and all' | `packages/match/src/room.ts` (`cutSmokesOf`) | reading (r0004), pending review: above. Owed: the same capture |

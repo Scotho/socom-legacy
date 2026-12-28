@@ -5,7 +5,7 @@ import type { PlaySnapshot } from '../src/walk';
 
 /**
  * FLASH-WARM (product track, a renderer warm-up; no game timing touched -- the white-out's wash and glow are uniforms
- * and its timer runs on real time, `./matchThrow`): Cobra89's report (live v0.4.9, "the game just locks up for a couple
+ * and its timer runs on real time, `./matchThrow`): a player's report (live v0.4.9, "the game just locks up for a couple
  * seconds" at a flashbang) and the owner's measurement at bb133165e (`e2e/flashProfile.spec.ts`, WebGL2 native: the
  * first Mark141's longest frame 533 ms with no new program but 4 textures and 4 geometries made, the second's 117 ms
  * with 3 textures and 4.7 MB re-made; WebGPU native: 6 pipelines built on the first flash's frame). So:

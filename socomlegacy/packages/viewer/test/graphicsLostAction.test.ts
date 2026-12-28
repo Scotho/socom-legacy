@@ -32,6 +32,21 @@ describe('LATER 896: the lost notice carries the match’s "Reload and rejoin" a
     expect(buttons(el).map((b) => b.textContent)).toEqual(['Reload and rejoin', 'Leave match']);
   });
 
+  it('on an Xbox page the notice says how its buttons are reached; elsewhere, and with no button, it does not', () => {
+    const line = 'To use these buttons, hold the Menu button and choose Use browsing controls.';
+    const agent = vi.spyOn(navigator, 'userAgent', 'get');
+    try {
+      const actions = [{ label: GRAPHICS_LOST_REJOIN_LABEL, run: () => undefined }];
+      agent.mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64; Xbox; Xbox One) AppleWebKit/537.36 Edg/131.0');
+      expect(showGraphicsLost(document, info).textContent).not.toContain(line);
+      setGraphicsLostAction({ actions });
+      expect(showGraphicsLost(document, info).textContent).toContain(line);
+      expect(document.activeElement).toBe(document.body);                   // no button is focused: Space would reload the page
+      agent.mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36');
+      expect(showGraphicsLost(document, info).textContent).not.toContain(line);
+    } finally { agent.mockRestore(); }
+  });
+
   it('a press runs its own action once and spends both buttons', () => {
     const rejoin = vi.fn(), leave = vi.fn();
     setGraphicsLostAction({ actions: [{ label: GRAPHICS_LOST_REJOIN_LABEL, run: rejoin }, { label: GRAPHICS_LOST_LEAVE_LABEL, run: leave }] });

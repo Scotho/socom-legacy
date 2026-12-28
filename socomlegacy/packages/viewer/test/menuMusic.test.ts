@@ -3,13 +3,14 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AssetSource, RangedAssetSource } from '@s2u/archive';
 import { FsAssetSource } from '@s2u/archive/node';
-import { FADE_ALL_TICKS, MUSIC_VOLUME_DEFAULT, frontEndSoundTable, soundHash, streamGroupMaster, streamVoiceGains, type StreamVoiceGains } from '@s2u/sound';
-import { UiSoundCues, type UiSoundPlay } from '@s2u/ui';
+import { FADE_ALL_TICKS, groupModifier, MUSIC_VOLUME_DEFAULT, TUNER_DEFAULTS, frontEndSoundTable, soundHash, streamGroupMaster, streamVoiceGains, type StreamVoiceGains } from '@s2u/sound';
+import { streamNameSlot, UiSoundCues, type UiSoundPlay } from '@s2u/ui';
 import { buildZar, type KeySpec } from '../../scene/test/syntheticZar';
 import {
-  MENU_MUSIC_GESTURE_ADAPTATION, MENU_MUSIC_LEAD_SECONDS_ADAPTATION, MenuMusic, STREAM_OFF_PLAY_READING, VAGSTORE_PATH,
+  MENU_MUSIC_GESTURE_ADAPTATION, MENU_MUSIC_LEAD_SECONDS_ADAPTATION, MenuMusic, overlayVoiceLines, STREAM_OFF_PLAY_READING, VAGSTORE_PATH,
   type MusicOut, type MusicVoice,
 } from '../src/menuMusic';
+import { GameAudio, WebAudioOut } from '../src/audio';
 import { FrontEndSession, readFrontEndDisc } from '../src/frontEnd';
 import { readUiSoundFiles, makeUiSoundHost, uiSoundOutput, type UiSoundAudio } from '../src/uiSoundHost';
 
@@ -281,6 +282,128 @@ describe('the page\'s UI sound output hands the music to the streamer (uiSoundHo
   });
 });
 
+/** A synthetic VAGp of `blocks` ADPCM blocks (28 samples each) at 22,050 Hz, ended by its last block's flag. */
+function vagp(blocks: number): Uint8Array {
+  const b = new Uint8Array(48 + blocks * 16), v = new DataView(b.buffer);
+  b.set([0x56, 0x41, 0x47, 0x70]);
+  v.setUint32(12, blocks * 16, false); v.setUint32(16, 22050, false);
+  for (let i = 48; i < b.length; i += 16) { b[i] = 0x12; for (let j = 2; j < 16; j++) b[i + j] = (i + j) & 0xff; }
+  b[b.length - 15] = 1;
+  return b;
+}
+
+describe('the voice lines: a stream outside the MUS class (LATER 1452; AUDIO OPTIONS\' sample voices)', () => {
+  const STORE = buildZar([{ name: 'MUUI0003.vpk', data: MEMBER }, { name: 'OPDV0001.VAG', data: vagp(2) }, { name: 'OPDV0002.VAG', data: vagp(3) },
+    { name: 'OPHS0001.VAG', data: vagp(4) }, { name: 'OPHS0002.VAG', data: vagp(5) }] satisfies KeySpec[]);
+  const voiceSource = (): RangedAssetSource => ({
+    list: async () => [VAGSTORE_PATH], read: async (p) => { throw new Error(`read whole: ${p}`); },
+    size: async () => STORE.length, readRange: async (_p, at, n) => STORE.slice(at, at + n),
+  });
+  const SCRIPT = ['SETS', ['SMUS', [[h('MUS_ONLINE_MENU'), 'ST', ['N1', ['MUUI0003'], 'LOOP', [], 'MUS', []]]],
+    'UIVOICE', [[h('SND_VOT_01'), 'ST', ['N1', ['OPDV0001']]], [h('SND_VOT_02'), 'ST', ['N1', ['OPDV0002']]],
+      [h('SND_HST_01'), 'ST', ['N1', ['OPHS0001'], 'HS', []]], [h('SND_HST_02'), 'ST', ['N1', ['OPHS0002'], 'HS', []]]]],
+  'GROUPS', ['UI', [['SND_HS_OPDV', 'DYNAMIC_WEIGHTS', ['0.05'], 'ENTRIES', [['SND_HST_01'], ['SND_HST_02']]],
+    ['SND_VO_OPDV', 'DYNAMIC_WEIGHTS', ['0.05'], 'ENTRIES', [['SND_VOT_01'], ['SND_VOT_02']]]]]];
+  /** The cues over the page's output and its streamer, as `frontEnd.ts` joins them: `{ music }` and no other sink. */
+  const page = (o = out(), tuners?: () => typeof TUNER_DEFAULTS) => {
+    const m = new MenuMusic({ source: voiceSource(), out: () => o, whenRunning: o.onRunning, ...(tuners ? { tuners } : {}) });
+    m.streaming(true);
+    const cues = new UiSoundCues(frontEndSoundTable(SCRIPT, new Map()), { teletype: '', back: '', selection: '' }, [],
+      uiSoundOutput({ play: () => true, stopMusic: () => {} }, { music: m }), { random: () => 0.25 });
+    /** `dlgOptions_Audio`'s SOUND: flags 0x280. */
+    const press = (sound: string): string => cues.sound({ anim: 'Sample', flags: 0x280, sound, nodeIndex: 0, bytes: Uint8Array.of(30, 0, 0, 0, 0x80, 2, ...new Array<number>(26).fill(0)) }).kind;
+    const states = (): [string, string][] => m.stats().streams.map((s) => [s.member, s.state]);
+    return { o, m, cues, press, states };
+  };
+  const pump = (): Promise<void> => new Promise((r) => setTimeout(r, 130));
+
+  it('a pressed sample group reaches the output as its picked member\'s samples: SND_VO_OPDV a stream, SND_HS_OPDV through the headset queue', async () => {
+    const { o, m, press, states } = page();
+    expect([press('SND_VO_OPDV'), press('SND_HS_OPDV')]).toEqual(['played', 'played']);
+    await settle();
+    expect(states()).toEqual([['OPDV0001.VAG', 'playing'], ['OPHS0001.VAG', 'playing']]);
+    expect(o.voices.map((v) => v.pieces.map((p) => [p.left.length, p.rate]))).toEqual([[[56, 22050]], [[112, 22050]]]);
+    for (const v of o.voices) for (const side of [v.pieces[0]!.left, v.pieces[0]!.right]) expect(side.some((x) => x !== 0)).toBe(true);
+    m.stop();
+  });
+
+  it('at its own group\'s master: 2, DIALOG VOLUME, not MUSIC VOLUME; the slider moves the line that sounds', async () => {
+    let dialog = 0.5;
+    const o = out(), matrices: StreamVoiceGains[] = [], make = o.voice;
+    o.voice = () => ({ ...make(), setMix: (g) => matrices.push(g) });
+    const tuners = (): typeof TUNER_DEFAULTS => ({ ...TUNER_DEFAULTS, music: 0, dialog });
+    const { m, press } = page(o, tuners);
+    press('SND_VO_OPDV');
+    await settle();
+    expect(matrices).toEqual([streamVoiceGains(0x400, -1, 1, groupModifier(2, tuners()))]);
+    dialog = 0;
+    m.refreshVolume();
+    expect(matrices.at(-1)).toEqual(streamVoiceGains(0x400, -1, 1, 0));
+    m.stop();
+  });
+
+  it('a second press stops the line still sounding in the command\'s slot (D:L112451-112455); the end of the animation stops it (0x200)', async () => {
+    const { o, m, cues, press } = page();
+    press('SND_VO_OPDV');
+    await settle();
+    press('SND_VO_OPDV');
+    await settle();
+    expect(o.voices.map((v) => v.stopped)).toEqual([true, false]);
+    cues.stopInstance('Sample');
+    expect(o.voices.map((v) => v.stopped)).toEqual([true, true]);
+    expect(streamNameSlot('Sample', 'SND_VO_OPDV')).toBe(m.stats().streams[0]!.slot);
+    m.stop();
+  });
+
+  it('the headset lines one at a time: the next starts when the line on the TV has been heard out, not when it was scheduled', async () => {
+    const { o, m, press, states } = page();
+    press('SND_HS_OPDV'); press('SND_HS_OPDV');
+    await settle(); await pump();
+    expect(states()).toEqual([['OPHS0001.VAG', 'playing']]);
+    o.currentTime = 112 / 22050;
+    await pump(); await settle();
+    expect(states()).toEqual([['OPHS0001.VAG', 'ended'], ['OPHS0002.VAG', 'playing']]);
+    m.stop();
+  });
+
+  it('VagStreaming(OFF) stops the line and refuses the ones waiting; a line is no music call and is not started again after a match', async () => {
+    const { m, press, states } = page();
+    press('SND_HS_OPDV'); press('SND_HS_OPDV');
+    await settle();
+    m.streaming(false);
+    await settle();
+    expect(states()).toEqual([['OPHS0001.VAG', 'stopped']]);
+    m.streaming(true);
+    press('SND_VO_OPDV');
+    await settle();
+    m.hold(true); m.hold(false); m.settleHeld(true);
+    await settle();
+    expect(states().filter(([, s]) => s !== 'stopped')).toEqual([]);
+  });
+
+  it('a match\'s Options hear the lines while the music is held; the match\'s close stops the line and drops the ones waiting (R4P-250)', async () => {
+    const { m, press, states } = page();
+    m.streaming(false);                                             // however the menus left VagStreaming
+    m.hold(true);
+    expect(m.play(streamPlay('MUS_ONLINE_MENU'))).toBe(false);
+    press('SND_HS_OPDV'); press('SND_HS_OPDV');
+    await settle();
+    expect(states()).toEqual([['OPHS0001.VAG', 'playing']]);
+    m.hold(false);
+    await settle();
+    expect(states()).toEqual([['OPHS0001.VAG', 'stopped']]);
+  });
+
+  it('the Options over a match outside the front end have lines of their own on the match\'s output (overlayVoiceLines); none without a Web Audio output', () => {
+    expect(overlayVoiceLines(voiceSource(), {})).toBeNull();
+    expect(overlayVoiceLines(voiceSource(), { webOutput: () => null })).toBeNull();
+    const audio = new GameAudio(new WebAudioOut());
+    const lines = overlayVoiceLines(voiceSource(), audio);
+    expect(lines?.stats().streamingOn).toBe(true);
+    lines?.stop();
+  });
+});
+
 // The dev disc (W6.R8): `SOCOM_DISC`, else `<SOCOM_PC_ROOT>/game/disc`; skipped without one.
 const PC_ROOT = process.env.SOCOM_PC_ROOT ? resolve(process.env.SOCOM_PC_ROOT) : null;
 const DISC = process.env.SOCOM_DISC ? resolve(process.env.SOCOM_DISC) : PC_ROOT ? join(PC_ROOT, 'game', 'disc') : '';
@@ -309,5 +432,38 @@ describe.skipIf(!HAVE_DISC)('the front end\'s music over the disc (SOCOM_DISC)',
       expect(o.voices[0]!.pieces[0]!.left.length).toBe(0xb000 / 2 / 16 * 28);
       music.stop();
     }
+  }, 120_000);
+
+  it('AUDIO OPTIONS\' two sample groups: a member picked, and each of their 24 members decodes out of VAGSTORE and is heard, but SND_VOT_02, whose CS_0468A.VAG the disc has not', async () => {
+    const assets = new FsAssetSource(DISC);
+    const { files } = await readUiSoundFiles(assets);
+    const o = out();
+    const music = new MenuMusic({ source: assets, out: () => o, whenRunning: o.onRunning });
+    const { cues, table } = makeUiSoundHost(files!, { play: () => true, stopMusic: () => {} }, { music, random: () => 0 });
+    music.streaming(true);
+    const args = { volume: 1, pan: -1, pitchMod: 0 };
+    const picked: (string | null)[] = [];
+    for (const g of ['SND_VO_OPDV', 'SND_HS_OPDV']) {
+      const r = cues.play(g, args, 'zanim');
+      picked.push(r.kind === 'played' ? `${r.play.kind} ${r.play.resolution.name}` : r.kind);
+    }
+    expect(picked).toEqual(['stream SND_VOT_01', 'headset SND_HST_01']);
+    for (let i = 0; i < 100 && o.voices.length < 2; i++) await settle(10);     // the two picked: no later member is taken for them
+    expect(o.voices).toHaveLength(2);
+    // Each member as its stream (the headset's by the object the queue hands on), its voice's piece not silent.
+    const lines = ['SND_VOT_', 'SND_HST_'].flatMap((n) => Array.from({ length: 12 }, (_, i) => `${n}${String(i + 1).padStart(2, '0')}`));
+    for (const name of lines) {
+      const object = table.lookup(name);
+      if (object?.kind !== 'sound') throw new Error(name);
+      const before = o.voices.length;
+      expect(music.play({ kind: 'stream', source: 'zanim', resolution: { kind: 'stream', name, object }, vol: 0x400, pan: -1, slot: name }), name).toBe(true);
+      const own = () => music.stats().streams.filter((s) => s.name === name).at(-1);
+      for (let i = 0; i < 100 && own()?.state !== 'failed' && !(o.voices.length > before && o.voices.at(-1)!.pieces.length); i++) await settle(10);
+      // The original's play of a member VAGSTORE has not answers 0 and starts nothing (FUN_00342240 D:L241795-241906): silence, no other pick.
+      if (name === 'SND_VOT_02') { expect([o.voices.length, own()?.state, own()?.error]).toEqual([before, 'failed', expect.stringContaining('CS_0468A')]); continue; }
+      expect(o.voices.length, name).toBe(before + 1);
+      expect(o.voices.at(-1)!.pieces[0]?.left.some((x) => x !== 0), name).toBe(true);
+    }
+    music.stop();
   }, 120_000);
 });

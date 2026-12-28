@@ -14,11 +14,14 @@ export interface ShellFile { path: string; type: string; body: Buffer }
 
 const swEntry = fileURLToPath(new URL('./src/pwa/sw.ts', import.meta.url));
 
-/** Hashed build files the worker precaches. Maps and the shell are not in the list. `base` is `/` or `/socomlegacy/`. */
-export function assetManifestUrls(fileNames: readonly string[], base: string): string[] {
+/**
+ * Hashed build files the worker precaches. Maps and the shell are not in the list. `base` is `/` or `/socomlegacy/`.
+ * `fetchedOnLoad` names the files left out besides (OT.R251: the fan map's, fetched only when the map is loaded).
+ */
+export function assetManifestUrls(fileNames: readonly string[], base: string, fetchedOnLoad: (name: string) => boolean = () => false): string[] {
   const root = !base || base === '/' ? '/' : base.endsWith('/') ? base : `${base}/`;
   return fileNames
-    .filter((name) => name.startsWith('assets/') && !name.endsWith('.map'))
+    .filter((name) => name.startsWith('assets/') && !name.endsWith('.map') && !fetchedOnLoad(name))
     .map((name) => `${root}${name}`);
 }
 

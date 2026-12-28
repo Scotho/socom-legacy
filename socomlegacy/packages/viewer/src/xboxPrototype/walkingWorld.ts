@@ -6,12 +6,19 @@ import type { LoadedMap } from '../loadMap';
 import type { NetClient } from '../net/client';
 import type { WalkMode } from '../walk';
 import { bareMeta, WorldState } from '../worldState';
+import { RegionCull } from '../regionCull';
+import { onLadder, Traversal } from '../traversal';
 import type { WalkingSound } from './sound';
 import { worldFrame } from './worldFrame';
+import type { Camera } from 'three';
 
 export interface WalkingWorldDeps {
   map: Pick<LoadedMap, 'ground' | 'meta' | 'doors' | 'gates'> & { craneValves?: readonly string[] };
-  walk: Pick<WalkMode, 'gridOfGround' | 'grid' | 'feet' | 'fireAim' | 'mode' | 'isDead' | 'isLocked' | 'actionGateShut'>;
+  /**
+   * The walk the world reads. `traversal` is required (head 1's review L1): the ladder's door refusal (`onLadderNow`) asks
+   * it on every door press, and a walk without it would let a door open from the rungs on the Xbox Lite page.
+   */
+  walk: Pick<WalkMode, 'gridOfGround' | 'grid' | 'feet' | 'fireAim' | 'mode' | 'isDead' | 'isLocked' | 'actionGateShut' | 'traversal'>;
   client(): NetClient | null;
   enabled(): boolean;
   /** The shared match's actual respawn-dead controller owns Action before it is ready. */
@@ -34,11 +41,16 @@ export function walkingWorld(d: WalkingWorldDeps) {
   const omitted = { particles: 0, destruction: 0, commonEffects: 0 };
   const grid = d.walk.gridOfGround();
   const world = d.map.ground && grid ? new WorldState(d.map.meta ?? bareMeta(), d.map.ground, grid, {
-    visible: state.visible, opacity: state.opacity, scroll: state.scroll,
+    visible: state.visible, opacity: state.opacity, scroll: state.scroll, translate: state.move,
     sound: (name, _path, volume, at) => { d.sound()?.sceneSound(name, at, volume); },
     particles: () => { omitted.particles++; }, destruction: () => { omitted.destruction++; }, call: () => { omitted.commonEffects++; },
   }) : null;
   if (world) { world.runAutostartPrograms = true; world.applyInitial(); }
+  // SCENE-REGION-GATE (research 436 s10; `../regionCull`): the camera's region mask, framed as matchMount/main frame it
+  // -- for a live body walking in a match -- and journalled when it changes; otherwise none (null: nothing gated,
+  // SCENE_REGION_UNFRAMED_READING). The eye is the adapter's camera, the one the sky's hold already takes.
+  const regions = new RegionCull();
+  let regionMask: number | null | undefined;
   const doors = new DoorPage({ grid: () => d.walk.grid(), feet: () => d.walk.feet(), aim: () => d.walk.fireAim(),
     net: () => { const client = d.client(); return client?.state === 'open' ? client : null; },
     press: () => actionPressure?.() ?? pressure.value(), sound: (name, at, volume) => { d.sound()?.audio.play(name, at, 'play', volume); },
@@ -55,7 +67,13 @@ export function walkingWorld(d: WalkingWorldDeps) {
   const craneValves = new Set(d.map.craneValves?.map(valve => valve.toLowerCase()));
   let followed: NetClient | null = null, disposed = false, padHeld = false, keyHeld = false, cancelled = false, keyIgnored = false;
   const canAct = () => d.enabled() && d.walk.mode() === 'walk' && !d.walk.isDead() && !d.walk.isLocked();
-  const pick = () => canAct() && !d.walk.actionGateShut() && doors.target() !== null ? 'door' as const : null;
+  // R4-LADDER (head 1's review F1; research 389 s4; reading, pending review): no door on a ladder -- r0004's
+  // CanPerformAction refuses a type-0 action object, a DOOR, while r4 0x554630 answers (`FUN_00599b40` D4:L493575-493576),
+  // the port's ladder phases (`../traversal` `onLadder`), as `./walkingObjectives`' pick and the room refuse it.
+  // R4-LADDER head 2's second review FB2: and while a ladder request waits (`FUN_00599b40` D4:L493577; `Traversal.climbAsked`),
+  // as the main page's door source and the room ('door: climb asked') refuse it.
+  const onLadderNow = () => { const t = d.walk.traversal(); return t instanceof Traversal && (onLadder(t.state().kind) || t.climbAsked()); };
+  const pick = () => canAct() && !d.walk.actionGateShut() && doors.target() !== null && !onLadderNow() ? 'door' as const : null;
   const lifecycle = new ActionLifecycle(pick);
   const edge = (was: boolean, down: boolean) => {
     if (cancelled) { if (!down) cancelled = false; return; }
@@ -76,7 +94,11 @@ export function walkingWorld(d: WalkingWorldDeps) {
      * replaces this helper's door-only input rather than driving both routes. */
     world: () => world,
     doors: { target: () => doors.target(), action: () => doors.action() },
-    gates: { press: (action: number, seq: number) => gates.press(action, seq) },
+    gates: { press: (action: number, seq: number) => gates.press(action, seq),
+      /** Codex C107 (4): the room's `action` on a lever presented (`GatePage.present`, LATER 307): its handles' turns; a kept one's at its end. */
+      present: (action: number, read: (valve: string) => number) => gates.present(action, read),
+      /** Codex's re-read of 2e302ddbe8 (1): the round's reset of the handles (`GatePage.roundReset`), at the runtime's round boundary. */
+      roundReset: () => gates.roundReset() },
     /** Experimental capability gate, not a replacement for ActionPage's pick.
      * CranePage's local-X spin and facade movement are not mounted yet. */
     supportsSwitch: (valve: string) => !craneValves.has(valve.toLowerCase()),
@@ -111,10 +133,29 @@ export function walkingWorld(d: WalkingWorldDeps) {
         pressure.step(padHeld, 0); edge(was, padHeld);
       }
     },
-    step(dt: number) { if (disposed) return; follow(); doors.frame(dt); gates.frame(dt); world?.step(dt); },
+    step(dt: number, camera?: Camera) {
+      if (disposed) return;
+      follow(); doors.frame(dt); gates.frame(dt);
+      // Same input and output as matchMount/main (research 436): OBJECT_TRANSLATE_STATE's
+      // camera reference includes pitch. Without these, MP81's sky stays inside the roof.
+      if (camera) {
+        camera.updateMatrixWorld();
+        world?.setCamera(camera.position.toArray(), camera.matrixWorld.elements);
+      }
+      world?.step(dt);
+      const gateGrid = d.walk.grid();
+      let mask: number | null = null;
+      if (d.client() && gateGrid) {
+        regions.frame(gateGrid, { viewed: d.walk.feet(), eye: camera ? camera.position.toArray() : null, spectator: false, bodies: [] });
+        mask = regions.mask >>> 0;
+      }
+      if (mask !== regionMask) { regionMask = mask; state.region(mask); }
+    },
     prompt() { return pick(); },
+    // A lever's handles and its program's sounds are presented (`./walkingObjectives` `gateLever`, Codex C107 (4); the world's
+    // run plays the sounds) and the handles put back at the round's start (`gates.roundReset`): no longer listed here.
     report() { return { doors: doors.stats(), gates: gates.stats(), revision: world?.revision ?? null, operations: state.frame.operations.size,
-      omittedEffects: { ...omitted }, actionContexts: ['door'], unsupported: ['moving cranes and facade attachments', 'gate handle animation/program sounds (shared GatePage limitation)', 'scene particles/common effects'] }; },
+      omittedEffects: { ...omitted }, actionContexts: ['door'], unsupported: ['moving cranes and facade attachments', 'scene particles/common effects'] }; },
     dispose() { if (disposed) return; disposed = true; cancel(); followed?.setWorld(null); followed = null; state.dispose(); },
   };
 }

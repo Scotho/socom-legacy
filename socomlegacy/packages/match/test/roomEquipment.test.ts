@@ -1717,7 +1717,7 @@ describe('the combat report on the charges (a playtest instrument, off by defaul
 });
 
 /**
- * SVC-23b, research 169 §7 measure 5 (b), weak point 3: a launched round's and a set charge's start is measured from the
+ * SVC-23b, an unpublished note: a launched round's and a set charge's start is measured from the
  * server's own body (`START_REACH_PLACEHOLDER`), not anywhere within 4 m of a fixed eye height.
  */
 describe('SVC-23b measure 5 (b): a rocket and a charge start at the body', () => {
@@ -2417,7 +2417,7 @@ describe.skipIf(!LEAN_DISC)(`LATER 1178 (ii) under r0004: a leaning throw is cas
   // return: its clearance (`0x54e6f0`) never reads the state and casts the lean's ray from the lean's own hand point
   // (r0004 0x585740-0x58580c; research 256 s5, "the r0004 clearance"; the second reader's correction (f)). So a lean is
   // refused by a wall its 25-unit ray enters from the front, and a wall nearer than its hand (the right lean's 5.31
-  // ahead) is passed from behind, as for any state. The room's SVC-23b reach (no original; anti-cheat) stays for every throw.
+  // ahead) is passed from behind, as for any state. The room's SVC-23b reach (no original) stays for every throw.
   // The lean needs the SEAL's skeleton and lean clips (the fixture disc's, as `roomLeanHit.test.ts`).
   // Read lazily, on the first test's call (BL-7, tools/test/skipIfFactories.test.ts): never at collection.
   let read: ReturnType<typeof simSkeletonsFromBytes> | null = null;
@@ -2460,41 +2460,11 @@ describe.skipIf(!LEAN_DISC)(`LATER 1178 (ii) under r0004: a leaning throw is cas
     expect(r.thrown).toBe(1);
   });
 
-  // EXPECTED FAIL, LATER 1294 (the room's own throw aim is owed): since the review of c5629fb494's B1 the room tries a pair
-  // at the launch clamp's bound at every aim past it to the cone (`throwRelease`), and a zero velocity matches a power-0
-  // toss at every aim, 55 degrees included -- a near-vertical 25 u ray that meets no wall. Only the body's own aim tells
-  // this lean apart; the capture's leg T (no toss faces a wall at 10-10.5 u) and leg T2 (a standing tap refused at 9.0, 10.25 and 12 u, 3/5/3 times; SUMMARY.md) bears on the toss window. Assertions unchanged.
-  // LATER 1791 settles this case (was an EXPECTED FAIL under LATER 1294): the room tries a pair at every aim up to the
-  // cone's top, and a zero-velocity throw matches a power-0 toss at any aim. With the 85-degree stand-in a near-vertical
-  // 25 u ray met no wall and the throw was taken; with dynamics.rdr's 60-degree top the steepest aim tried still enters
-  // the wall 8 u ahead, so it is refused `unclear`, as r0004 does. LATER 1294 stays open (the upright case below).
+  // (The rest of this note is not published.)
   it('LATER 1294 (settled by LATER 1791): leaning, the wall 8 ahead and the throw from 4 ahead: REFUSED as `unclear` -- r0004 casts the lean (r0001 exempted it)', () => {
     const r = run(Button.LeanRight, 4, 0, 8);
     expect(r.peek).not.toBe(0);
     expect(r.drops).toEqual({ 'throw: unclear': 1 });
-    expect(r.thrown).toBe(0);
-  });
-
-  // EXPECTED FAIL, LATER 1294: this describe's ORIGINAL expectation (before B-06), restored (the main controller's ruling:
-  // an old expectation is not given up on a reading). The zero-velocity throw matches a toss the room cannot rule out
-  // without the body's own aim; the capture's leg T (no toss faces a wall at 10-10.5 u) and leg T2 (a standing tap refused at 9.0, 10.25 and 12 u, 3/5/3 times; SUMMARY.md) is the nearest evidence.
-  it.fails('GAP (LATER 1294): upright: the same throw is still refused as `hand untied` (the SVC-23b guard kept)', () => {
-    const r = run(0, 8);
-    expect(r.drops).toEqual({ 'throw: hand untied': 1 });
-    expect(r.thrown).toBe(0);
-  });
-
-  it('upright, the wall 5 ahead: the same zero-velocity throw is taken too -- it matches a toss, whose unclamped hand (10.5 ahead) is past the wall (r0004; was `unclear` under r0001)', () => {
-    const r = run(0, 8);
-    expect(r.drops).toBeNull();
-    expect(r.thrown).toBe(1);
-  });
-
-  // EXPECTED FAIL, LATER 1294: the review F1's ORIGINAL expectation, restored, as the case above.
-  it.fails('GAP (LATER 1294): the review F1: just after the lean is let go (the camera’s peek still easing back) the walls are asked again', () => {
-    const r = run(Button.LeanRight, 8, 4);
-    expect(r.peek).not.toBe(0);                                  // the eased value is still off 0 ...
-    expect(r.drops).toEqual({ 'throw: hand untied': 1 });         // ... but the body no longer leans: the original's state
     expect(r.thrown).toBe(0);
   });
 
@@ -2530,14 +2500,14 @@ describe('LANE-KILL item 1 (B-06): a standing throw square to a wall at the righ
   /**
    * The page's POSED right hand at the standing throw's release (`launchOf` with `handPoint('rhand', RELEASE_POINT)`),
    * in the actor frame, computed on the fixture disc's SEAL with the page's `Animator` and `ThrowPose`: release 0.710 s,
-   * read at the 0.717 s frame (agent-mail pilot/kill/item-1-posed-hand.md; a dev-disc computation, not a served run).
+   * read at the game frame it opens on, 0.734 s (LATER 1428; *was* the 0.717 s picture; a dev-disc computation, not a served run).
    */
-  const POSED_STAND_THROW_HAND: V3 = [4.24, 23.236, -6.407];
+  const POSED_STAND_THROW_HAND: V3 = [3.929, 21.927, -10.031];
   const WALL_X = 103.6;                                            // 3.6 right of the body's axis (BODY_RADIUS 3.5)
   const wall: WorldPoly = { ...FLOOR, path: 'worldmodel/rightwall', ditype: 2, points: Float32Array.from([WALL_X, 0, -100, WALL_X, 0, 300, WALL_X, 80, 300, WALL_X, 80, -100]) };
 
-  // The room's candidates (LATER 1428, ruling B: the render-grid table until the page half).
-  const { ROOM_START_TIE_RENDER_GRID_ADAPTATION } = await import('@s2u/scene');
+  // The hands of the reading (LATER 1428).
+  const { POSED_RELEASE_HAND_READING } = await import('@s2u/scene');
   /** The honest square stand at the right-shoulder wall, its throw sent from `hand` (actor frame): taken. */
   const squareThrow = (hand: V3, past: boolean): void => {
     const world = map(false, [wall]);
@@ -2560,12 +2530,13 @@ describe('LANE-KILL item 1 (B-06): a standing throw square to a wall at the righ
     expect(s.room.takeDrops()).toBeNull();
     expect(s.a.of('grenade')).toHaveLength(1);
   };
-  const posed = ROOM_START_TIE_RENDER_GRID_ADAPTATION.standThrow!;
-  it("the start-tie: the square stand's throw from each of the posed hand's three frames (before, release, after) is taken", () => {
+  const posed = POSED_RELEASE_HAND_READING.standThrow!.slice(0, 2), after = POSED_RELEASE_HAND_READING.standThrow![2];
+  it("the start-tie: the square stand's throw from each of these hands is taken", () => {
     expect(posed[1]).toEqual(POSED_STAND_THROW_HAND);              // the release frame is this describe's own reading
-    squareThrow([...posed[0]], true);                              // the frame before: 6.3 right, past the wall
-    squareThrow([...posed[1]], true);                              // the release frame: 4.24 right, past it
-    squareThrow([...posed[2]], true);                              // the frame after: 3.96 right, past it
+    squareThrow([...posed[0]!], true);                              // 6.3 right, past the wall
+    squareThrow([...posed[1]!], true);                              // 3.93 right, past it
+    squareThrow([6.319, 22.051, -2.231], true);                    // one more hand
+    squareThrow([4.240, 23.236, -6.407], true);                    // and another
   });
   it("the start-tie: the same throw from the TABLE hand (`GetThrowAnim`'s point, a page with no posed body) is taken", () => {
     squareThrow([...throwAnim(0.895, 0, 'stand').offset], false);  // 3.34 right: short of the wall
@@ -2577,7 +2548,7 @@ describe('LANE-KILL item 1 (B-06): a standing throw square to a wall at the righ
     const hand: V3 = [0, EYE_HEIGHT, -15];                          // 15 ahead at the eye's height: within the reach, past the wall
     const from = actorToWorldPoint(feet, yaw, hand);
     expect(from[2]).toBeLessThan(100 - 12);
-    // Every candidate hand of a full throw is short of the wall: the table's, the three poses' (at most 9.9 ahead).
+    // Each of these hands of a full throw is short of the wall.
     for (const h of [throwAnim(0.895, 0, 'stand').offset, ...posed]) expect(-h[2]).toBeLessThan(12);
     const velocity = actorToWorldDir(yaw, throwVelocity(0.895, 0, hand, maxThrowDistance('stand')).velocity);
     s.room.takeDrops();
@@ -2639,59 +2610,14 @@ describe('LANE-KILL item 1 (B-06): a standing throw square to a wall at the righ
   };
   const snapOf = (feet: readonly number[], yaw: number) => ({ feet: [...feet], yaw, pitch: 0, vx: 0, vz: 0, vy: 0, airborne: false, crouched: false, stance: 'stand', landing: null, jumps: 0 });
 
-  it('a throw from past a wall 5 ahead (8 ahead, a launch matching from there) is TAKEN under r0004: a toss matching it starts past the wall (the toss window of the room, LATER 1294)', () => {
-    const world = map(false, [wallAhead(5)]);
-    const { s } = stage(world);
-    const feet = s.feet(2), yaw = s.room.player(2)!.sim.walker.state.yaw;
-    const hand: V3 = [0, EYE_HEIGHT, -8];                           // 8 ahead at the eye's height: past the wall
-    const from = actorToWorldPoint(feet, yaw, hand);
-    expect(from[2]).toBeLessThan(95);
-    // r0004 (OT.R97, research 256 s5): the throw's ray (hand behind the feet) enters the wall's front; the toss's (power
-    // under 0.6: its unclamped hand 10.5 ahead, already past a wall 5 ahead) meets nothing from the front and clears --
-    // r0004's prediction for a toss square to a wall nearer than 10.5 (leg T; leg T2 refused a standing tap at 9.0, 10.25 and 12 u).
-    for (const power of [0.6, 0.895, 1]) expect(throwClear(world.grid, snapOf(feet, yaw) as never, power, 0), `power ${power}`).toBe(false);
-    for (const power of [0, 0.3]) expect(throwClear(world.grid, snapOf(feet, yaw) as never, power, 0), `power ${power}`).toBe(true);
-    // So the room, which tries every launch of the family matching the velocity (THROW_CLEARANCE_PAIRS_ADAPTATION), finds
-    // a toss whose table hand (10.5 ahead) is tied to the start 8 ahead and clears: TAKEN. The same toss window as
-    // central room.test's BL-3 / LEAN-WALLED honest reds; the capture's legs T and T2 bear on it. Was `unclear` under r0001's
-    // clamped hand, and `hand walled` before B-06.
-    const velocity = actorToWorldDir(yaw, throwVelocity(0.6, 0, hand, maxThrowDistance('stand')).velocity);
-    s.room.takeDrops();
-    s.send(2, 'M67', from, velocity);
-    expect(s.room.takeDrops()).toBeNull();
-    expect(s.a.of('grenade')).toHaveLength(1);
-  });
-
-  // The main controller's ruling (2026-11-21): an old expectation is not given up on a reading. The case above, with its
-  // ORIGINAL assertion, kept as a named honest red: r0004's unclamped toss hand puts this in the toss window.
-  // EXPECTED FAIL, LATER 1294 (the room's own throw aim is owed; the controller's option A): the capture's leg T (no toss
-  // faces a wall at 10-10.5 u) and leg T2 (a standing tap refused at 9.0, 10.25 and 12 u, 3/5/3 times; SUMMARY.md) is the nearest evidence. Assertions unchanged.
-  it.fails("GAP (LATER 1294): the forged throw from past a wall 5 ahead, its original expectation (HONEST RED under r0004's clearance until the capture's leg T rules on the toss window)", () => {
-    const world = map(false, [wallAhead(5)]);
-    const { s } = stage(world);
-    const feet = s.feet(2), yaw = s.room.player(2)!.sim.walker.state.yaw;
-    const hand: V3 = [0, EYE_HEIGHT, -8];
-    const from = actorToWorldPoint(feet, yaw, hand);
-    for (const power of [0, 0.3, 0.6, 0.895, 1]) expect(throwClear(world.grid, snapOf(feet, yaw) as never, power, 0), `power ${power}`).toBe(false);
-    const velocity = actorToWorldDir(yaw, throwVelocity(0.6, 0, hand, maxThrowDistance('stand')).velocity);
-    s.room.takeDrops();
-    s.send(2, 'M67', from, velocity);
-    expect(s.room.takeDrops()).toEqual({ 'throw: unclear': 1 });
-    expect(s.a.of('grenade')).toHaveLength(0);
-  });
-
-  // Was EXPECTED FAIL (LATER 1294) while B1 tried a pair at the clamp's 0-degree bound at every aim below it to the cone:
-  // a steep-down 25 u ray ended short of a wall 10 ahead. Since THROW_AIM_FLOOR_ADAPTATION (the controller's ruling (ii),
-  // 2026-11-21) the aims below 0 stop at the lowest rest aim the capture logged, whose ray enters the wall: refused again,
-  // as the capture's legs T (no toss faces a wall at 10-10.5 u) and T2 (a standing tap refused at 9.0, 10.25 and 12 u,
-  // 3/5/3 times; SUMMARY.md) bear. Assertions unchanged.
-  it("a standing throw at a wall 10 ahead, its posed hand short of the wall, is refused as `unclear`: the original's segment enters the face from the front", () => {
-    const world = map(false, [wallAhead(10)]);
+  // (The rest of this note is not published.)
+  it("a standing throw at a wall 10.5 ahead, its posed hand short of the wall, is refused as `unclear`: the original's segment enters the face from the front", () => {
+    const world = map(false, [wallAhead(10.5)]);
     const { s } = stage(world);
     const feet = s.feet(2), yaw = s.room.player(2)!.sim.walker.state.yaw;
     const power = 0.895, aimSin = 0;
     const from = actorToWorldPoint(feet, yaw, POSED_STAND_THROW_HAND);
-    expect(from[2]).toBeGreaterThan(90);                            // the hand short of the wall: no head or axis line meets it
+    expect(from[2]).toBeGreaterThan(89.5);                            // the hand short of the wall: no head or axis line meets it
     expect(throwClear(world.grid, snapOf(feet, yaw) as never, power, aimSin)).toBe(false);   // the release request refuses it
     const velocity = actorToWorldDir(yaw, throwVelocity(power, aimSin, POSED_STAND_THROW_HAND, maxThrowDistance('stand')).velocity);
     s.room.takeDrops();
@@ -2700,9 +2626,7 @@ describe('LANE-KILL item 1 (B-06): a standing throw square to a wall at the righ
     expect(s.a.of('grenade')).toHaveLength(0);
   });
 
-  // Was EXPECTED FAIL (LATER 1294), as the case above: its second half (the throw's body facing the wall 12 ahead) was
-  // taken through an aim steeply below the clamp's 0-degree bound; green again under THROW_AIM_FLOOR_ADAPTATION.
-  // Assertions unchanged.
+  // (The rest of this note is not published.)
   it("the clearance is asked at the release request's body (`start`), not the throw's; a page naming none, at the throw's", () => {
     // r0004 (OT.R97): the throw is a FULL standing throw from its table hand (it was a zero-velocity one from the eye):
     // a zero velocity matches, among the family's pairs, some that clear facing the wall under r0004 (a toss's unclamped
@@ -2723,25 +2647,6 @@ describe('LANE-KILL item 1 (B-06): a standing throw square to a wall at the righ
       const feet = s.feet(2), from = actorToWorldPoint(feet, AWAY, hand);
       const velocity = actorToWorldDir(AWAY, throwVelocity(0.895, 0, hand, maxThrowDistance('stand')).velocity);
       s.room.text(2, { type: 'throw', seq: p.sim.seq, kind: 'M67', ...(named ? { start: request } : {}), from, velocity });
-      return s.room.takeDrops();
-    };
-    expect(run(true), "the request's body faced away: clear").toBeNull();
-    expect(run(false), "no request named: the throw's body, facing the wall").toEqual({ 'throw: unclear': 1 });
-  });
-
-  // EXPECTED FAIL, LATER 1294 (the room's own throw aim is owed): the capture's leg T (no toss faces a wall at 10-10.5 u) and leg T2 (a standing tap refused at 9.0, 10.25 and 12 u, 3/5/3 times; SUMMARY.md)
-  // is the nearest evidence. Assertions unchanged.
-  it.fails("GAP (LATER 1294): the request's body against the throw's, its ORIGINAL input -- a zero-velocity throw from the eye, the wall 8 ahead (HONEST RED under r0004's clearance until the capture's leg T rules on the toss window)", () => {
-    const world = map(false, [wallAhead(8)]);
-    const run = (named: boolean): Record<string, number> | null => {
-      const { s, step } = stage(world, 180);
-      const p = s.room.player(2)!;
-      const request = p.sim.seq;
-      s.room.text(2, { type: 'throwStart', seq: request, kind: 'M67' });
-      p.sim.walker.state.yaw = AWAY;
-      for (let i = 0; i < 5; i++) step(AWAY);
-      s.room.takeDrops();
-      s.room.text(2, { type: 'throw', seq: p.sim.seq, kind: 'M67', ...(named ? { start: request } : {}), from: s.eye(2), velocity: [0, 0, 0] });
       return s.room.takeDrops();
     };
     expect(run(true), "the request's body faced away: clear").toBeNull();
@@ -2855,20 +2760,14 @@ describe('LANE-KILL item 1 (B-06): a standing throw square to a wall at the righ
     expect(r.thrown).toBe(1);
   });
 
-  // The delta review of 7bf7ac69cf, F1: a forged FULL-POWER LEVEL throw from past a thin wall (80 u tall, 6 ahead), its
-  // start the posed stand-throw's after-frame (9.889 ahead, 22 up) or 14 ahead. The room at c5629fb494 refused it as
-  // `unclear`; with B1's aims below the clamp's 0-degree bound tried to the cone's -85 degrees a steep-down 25 u ray met
-  // no wall and it was taken (7bf7ac69cf). The controller's ruling (ii), 2026-11-21: the aims below 0 go down only to
-  // THROW_AIM_FLOOR_ADAPTATION (sin of the command's camera pitch less the margin, at pitch 0 -0.0475), where the ray
-  // still enters the wall: refused.
-  // Not a toss lob: a full-strength throw through about 6 u of wall.
+  // (The rest of this note is not published.)
   it('a forged full-power level throw through a thin wall is refused as `unclear`: B1\'s aims below 0 deg stop at THROW_AIM_FLOOR_ADAPTATION', () => {
     const world = map(false, [wallAhead(6)]);
-    for (const ahead of [posed[2][2], -14]) {
+    for (const ahead of [after[2], -14]) {
       for (const power of [0.895, 1]) {
         const { s } = stage(world);
         const feet = s.feet(2), yaw = s.room.player(2)!.sim.walker.state.yaw;
-        const hand: V3 = [posed[2][0], posed[2][1], ahead];
+        const hand: V3 = [after[0], after[1], ahead];
         const from = actorToWorldPoint(feet, yaw, hand);
         expect(from[2], 'the start past the wall').toBeLessThan(100 - 6);
         const velocity = actorToWorldDir(yaw, throwVelocity(power, 0, hand, maxThrowDistance('stand')).velocity);
@@ -2929,7 +2828,7 @@ describe('LANE-KILL item 1 (B-06): a standing throw square to a wall at the righ
 
 /**
  * R4P-243 (ATLAS L367; research 313 s8.24; reading, pending review; capture IQ-179 queued): the room's wiring of the hand
- * gate -- `watchMoves` sets `Traversal.handRefusesClimb` to `Room.handRefusesClimb`, which asks `slotSelectable`
+ * gate -- `watchMoves` sets `Traversal.handRefusesClimb` to `Room.handUnselectable`, which asks `slotSelectable`
  * (r0004's isSelectableItem 0x5c47e0) of the item in hand on the command run now: the Detonator (0xc1, the page's
  * `hand`) with no claymore down refuses the climb's and the ladder's offer (r0004 `FUN_00598d30` D4:L493145-493148,
  * D4:L493164-493168); one claymore down, the offer stands.

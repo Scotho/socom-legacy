@@ -14,7 +14,7 @@ the tree; `npx tsx tools/dump-effects.ts MP2 <animation> [--mission] [--decoded]
   `OBJECT_MOTION_FROM_TO` 22, `PARTICLE_SOURCE` 27, `SOUND` 30, `LIGHT` 32, `CALL_ANIMATION` 45, `STOP_SEQUENCE` 51;
   `VALVE` (61) comes from a later module. SOCOM 1's numbers (reCOM's `DATATYPE_*`) are not these.
 - **The M4A1 SD's round** (§4): `muzzle_m4SD` calls `shell_eject` and `shell_smoke_med` -- no flash. The casing flies
-  to the rifle's right and up at 18.6-26.1 units a second, falls at -98, tumbles, bounces on the hull by its
+  to the rifle's right and up at 25-35 units a second (LATER 1952 M2: 18.6-26.1 before 2026-12-02), falls at -98, tumbles, bounces on the hull by its
   material's coefficient with its material's sound (`.BUL_CASE_METAL` on metal …), and **vanishes at rest or at 1.2 s**.
   At most four casings at once take the bouncing flight (the `bullet_ejecting` valve); the rest fly 0.7 s through
   everything. In the aim view (`muzzle_m4SD_zoom`) the casing is `shell_eject_first_person`, **hidden** (it still
@@ -109,8 +109,46 @@ seat-kill's, pilot/kill/keyjob-later1426-wait-read.md -- and research 106's of r
   stored values just below a k/60 -- `cigarette_flame`'s 0.35 s, `vomits`' 0.45 s, the impacts' 2.1 and 3.1 s, the
   bases' destruction -- held as equality, a tick late). Against the port before, the 256 end 168 later, 70 the same,
   18 earlier (information).
-- **The counted wait's frame** (`COUNTED_WAIT_FRAME_READING`, §16): the port's tick, not the original's game frame;
-  the owner's (H494).
+- **The counted wait's frame** (`COUNTED_WAIT_FRAME_READING`, §16): the original's game frame, by the owner's ruling
+  H494 (2026-12-13, R2503: "scripted WAIT timing in the ORIGINAL's game frames"; built 2026-12-14; reading, pending
+  review). Before it the port counted its own tick (1/60 s in the room, the display's frame on the page: 100 frames
+  1.67 s in the room, a two-frame muzzle flash 14 ms on a 144 Hz page). Now the begin's tick is the first (as the
+  original's begin zeroes the count and its tick adds the first) and each game frame (`GAME_FRAME_DT`, 525/15734 s) of
+  the runner's time after it adds one, through `@s2u/scene`'s `GameFrameAccumulator` (a frame due on its boundary
+  counted; at most `GAME_FRAME_MAX_STEPS` a tick, a stall stretched as the console stretches a frame); dt untouched. On
+  the game frame's grid it ends N ticks after its begin, as the original; at 60 Hz 100 frames end on tick 201 (200.2
+  ticks, 3.34 s). The reading left is the begin's alignment (the original's begin falls on its frame grid, the port's
+  within its tick). The sources of the count: the begin zeroes it (`FUN_0025ed50` D:L108436-108438; r0004
+  `FUN_0025f8c0` D4:L114865-114867); the tick adds one and passes on a count strictly greater than the limit at r0004
+  0x25f868-0x25f8b0 (r0001 0x25ecf8-0x25ed44), read from the ELF's bytes (pilot/kill/keyjob-later1426-wait-read.md):
+  neither decompiled export holds a function there (r0001's text runs `FUN_0025e960`, the IF's evaluator, to
+  D:L108428, then `FUN_0025ed50` at D:L108430; r0004's `FUN_0025f4d0` to D4:L114855, then `FUN_0025f8c0` at
+  D4:L114857). Reach (a census of every map file's `CZANIM` / `MZANIM`, 2026-12-14): 1,705 counted WAITs in 228
+  distinct sequences -- 1,088 in the common effects (`CZANIM`, the pages' alone: the room's world skips the effects),
+  617 in the maps' own sets: the muzzle flashes, fire flashes and streaks (1-2 frames), impacts and grenades (2-5), the
+  campaign maps' objective and tutorial markers (1), MP1's `toilet_flypart` and MP9's `bbox_part_fly` /
+  `gcrate_part_fly` (100 and 80), M62's flood bezels, M83's monitors. **The room** (corrected 2026-12-14, the review:
+  the first wording named only the gate and crane runners) runs the shared runner in its doors (`DoorSet`), its world
+  (`WorldState`, `skip_effects` reading 1) and its lever gates (`GateSet`); its cranes read their programs unrun. On
+  the multiplayer maps through the room's loader: no counted WAIT in a door, lever or crane program; the world can
+  reach 18 (MP1's `toilet_flypart1/2`, MP6's `gastank_explode`, MP62's `destroy_aklite`, MP7's `destroy_lamp`,
+  `shoot_firepit` and `stick_hit1-3`, MP73's `blowout_fire1/2`, MP9's `bbox_part_fly` and `gcrate_part_fly`), through a
+  death or a CALL from one, never an action -- by program identity: a CALL takes the first program of its name, a death
+  its own bound program (MP7 holds two definitions of each table program; MP9 nine of `bbox_destroy`). *(Corrected
+  2026-12-14 on the review's findings: the first census kept the last program of a name and took every reached WAIT as
+  started.)* Whether one STARTS in the room: the room's host draws 0.5 for a run that is not an autostart (`WorldState`'s
+  `sceneHost.random`) and an IF's `RANDOM_WEIGHT` holds at a draw at or under its p (`EffectRun.holds`), so MP1's four
+  `toilet_flypart` WAITs (100 and 80 frames, under p 0.25) NEVER start there -- the room's part runs end at tick 121, on
+  their own 1 s wait and 1 s fade -- nor do MP9's two 80-frame ones (p 0.25); MP9's `bbox_part_fly` and
+  `gcrate_part_fly` 100-frame WAITs (p 0.5) do: 3.35 s (tick 201) where they ran 1.67 s. Every one of the 18 is the last
+  command of its sequence and holds only the particle source before it: no node, valve, weapon or call waits on one (the
+  parts' throw, fade and switch-off are their own sequences), so nothing a player can hit or stand on moves by it. What
+  lengthens is the run's life, which the room reads only through the instance limit a CALL meets
+  (`WorldState.instanceFree`, asked by `callAnimation` alone; a death's own run meets none): MP6's `gastank_explode` and
+  MP73's `blowout_fire1/2` (limit 1) refuse a second CALL inside the run for N game frames, the original's, where it was
+  N room ticks (`blowout_fire1`: 9 room ticks, was 4); MP7's `destroy_lamp` invalidates itself before its WAIT, so a
+  second start is refused for the round either way. Held by viewer `test/effectRunnerWait.test.ts` (unit tests) and match
+  `test/countedWaitRoom.devdisc.test.ts` (dev disc: the census and the room host's gate on MP1's and MP9's deaths).
 - **Consequences:** the lever's slide moves from room tick 51 to 50 (0.833 s, inside the capture LEVER-1381-PC3b's
   0.817-0.834 s; research 174 s5); a timed command after a WAIT begins with the leftover (MP62 `on_lablights`).
 - **Out of this row:** the dt <= 0 rule (the timeless bit, header bit 17: a reader change); WAIT flags 2 and 4 (on no
@@ -123,6 +161,11 @@ seat-kill's, pilot/kill/keyjob-later1426-wait-read.md -- and research 106's of r
 - Type 3 is the caller's node: the commands' node byte 0xFA (-6). 0xF9 (-7) is the animation's own instance (its root
   model, copied per play: `create_instance`, `Anim_Params` flags bit 7).
 - Type 5 is a position, 6 a velocity, 7 a direction.
+- Type 2 is the animation's root node (2026-12-13; reading, pending review; research 91 section 23.2): `FUN_00272c30`
+  hands the node to `FUN_00270460` (D:L120442-120465), which puts it in the animation's root slot (D:L118724), and a
+  named node is then found under it first; the world after only where the reference's search mode (bits 19-21) is not
+  1, or the animation has no root reference (D:L118199-118203; PR 1103's review, 2026-12-14). A body's clip callback
+  starts its animation so (`FUN_0028c9e0` D:L134436); a node that goes stops the animations using it (`FUN_00270570`).
 - The round's muzzle animation (`FUN_005c5340`, decomp 479430-479480) gets
   `(3, the weapon's node, 5, firepoint+0x30, 6, the fire direction)`. `firepoint+0x30` is the firepoint's place in the
   weapon: `OBJECT_TRANSLATE_STATE` with flag 2 adds it and carries it through the reference node's matrix
@@ -155,6 +198,8 @@ Begin `FUN_00262690` (decomp 110463), tick `FUN_00261370` (decomp 109820). Offse
 | +0x18 | f32 | times the caller's velocity (type 6, flag 0x800) |
 | +0x1d / +0x1e | s8 / s16 | the material table's count and self-relative offset (12 bytes an entry) |
 | +0x20 / +0x22 | s16 | block A `[azimuth°, zenith°, speed, accel]`, block B their random ranges |
+| +0x24 / +0x30 | f32×3 | the fixed launch's own velocity / acceleration (flag 0x8; below) |
+| +0x54 | f32×3 | the stored launch direction |
 | +0x60 | f32 | the default bounce coefficient |
 | +0x64 | f32 | the ground tolerance, a fraction of the object's height |
 | +0x74 / +0x76 / +0x78 / +0x7a | s16 | the tumble block, the angular velocity block, the scale-rate block, an extra random block |
@@ -164,11 +209,36 @@ Flags: 0x1 lifetime, 0x2 terminal velocity, 0x8 fixed launch, 0x10 random launch
 0x80 swept line probe, 0x100 angular velocity, 0x200 roll, 0x400 tumble, 0x800 add the caller's velocity, 0x1000 /
 0x2000 the direction from the caller's type 7 / 6.
 
+**LATER 1952's launch** (r0004 begin `FUN_00263200`, tick `FUN_00261ee0`, = r0001's above with the addresses masked;
+reading, pending review; `effectMotion.ts` `fixedVelocity` / `fixedAccel` / `extra` / `sequence`, flown by
+`launchMotion` since batch 2; the +0xa sequence not yet started):
+- A fixed launch (0x8) copies +0x24 / +0x30 to v / a (D4:L117346-117347); they are first overwritten with a frame node
+  at +9 (+0x54 rotated into its world frame and normalised, times block A's speed / acceleration, plus the +0x7a block's
+  direction and amounts when there is one: D4:L117092-117153), under 0x1000 (the caller's type-7 vector,
+  D4:L117282-117344) and under 0x2000 / 0x4000 (type 6, 0x4000 composing type 7: D4:L117157-117279). On MP2's
+  `FRAG_sparks` (frame 0) the file's +0x30 is +0x54 times block A's acceleration and +0x24 is 0
+  (`test/golden/effectsFrostfire.json`), so flying the file's bytes changed no number there. The 0x1000 / 0x2000 /
+  0x4000 branches skip the framed one (D4:L117093-117094); the page does not build the caller's type-6 / type-7
+  vectors and flies the file's bytes there (`MOTION_CALLER_DIRECTION_PLACEHOLDER`, research 101 DEBRIS-2A): no
+  command 21 of the census's 648 over 33 maps and none of MP2's pinned effects carries those flags. The census's 27
+  frame-0 fixed launches (MP6's cups, plates, ashtrays and lights, MP7 / MP12's dishes and spinners, M62's
+  `destroy_plane`, MP73's `tower_fall`) are faded by the world today, not flown (`worldState.ts` 'motion'), so the
+  change reaches them with the map debris (LATER 1952 batch 5).
+- The +0x7a block, when its s16 is > 0: four bases `[azimuth°, zenith°, speed, accel]` at +0, their ranges at +0x10,
+  drawn before every other draw (D4:L117076-117089). None of MP2's pinned programs has one.
+- +0xa: a bounce whose material entry names no sequence starts this one (D4:L116747-116750), through `FUN_0026fc70`,
+  the lookup the entry's own sequence (bits 18-25) takes. The decompiler drops that call's second argument here; the
+  byte as the index is read from the gate (D4:L116748) and the explicit two-argument call at D4:L115589.
+
 **The launch.**
 - The direction is `FUN_0025cb00` (decomp 107097): `(−sin az·(1−|e|), e, −cos az·(1−|e|))` with `e = zenith/90`,
-  **not normalised**.
-- The velocity is that direction times the speed, rotated into the frame node's world matrix, plus the caller's
-  velocity times +0x18.
+  **not normalised** -- but with a frame node at +9 (the casing's is its caller, -6) `FUN_00269d40` turns it by that
+  node's world matrix and normalises it (D4:L120856-120891, through `FUN_003264b0`; LATER 1952 M2, reading, pending
+  review), so the casing leaves at block A's 25-35 units a second; only a frame-0 random launch keeps the length.
+- The velocity is that direction times the speed (with the +0x7a block: the direction plus its direction, the speed
+  plus its speed, D4:L117385-117421), plus the caller's velocity times +0x18. Gravity (+0x10 times the main gravity)
+  joins the acceleration only under flag 0x2 (D4:L117426-117429; M1). A fixed launch (0x8) with frame 0 flies the
+  file's own +0x24 / +0x30 (M3; above).
 - A material entry is a u32 code, then the reference speed at +4 and the bounce coefficient at +8. The code: bit 0
   uses the reference speed, bit 1 the bounce coefficient; bits 2-9 the material, bits 10-17 the sound's name index,
   bits 18-25 a sequence's. The first match wins.
@@ -176,14 +246,72 @@ Flags: 0x1 lifetime, 0x2 terminal velocity, 0x8 fixed launch, 0x10 random launch
 **The tick.**
 - The step is explicit Euler: the position moves `v·dt`, then `v += a·dt`. While falling with flag 0x2, `v.y`'s step
   is scaled by the terminal table `1 − (e^(x) − 1)/(e^10 − 1)`, `x = 0.25·clamp(int(40·v.y·k), 0, 40)`.
-- The line probe (flag 0x80, used rising or moving mostly sideways) reflects `v` about the normal and scales it by the
-  coefficient `e`.
-- The floor probe (0x40, falling) reflects `v` and scales it by `1 − (1 − e)|v̂·n|`, then sets `a.y` back to gravity.
-- Each bounce plays the entry's sound (flag 0x20) at volume `min(1, speed/ref)`, full when the reference is 0.
+- **As r0004 ticks it** (`FUN_00261ee0`; LATER 1952 batch 3, reading, pending review): while more than 0.01 s is left
+  (D4:L116475) a pass runs the floor probe when 0x40 is set, the stored `v.y` is below 0 and the line probe is not
+  preferred -- it is preferred with 0x80 when the displacement rises, moves mostly sideways (`d.y² < d.x² + d.z²`) or
+  sideways more than `√0.1` (D4:L116479-116483). Then, with 0x80, the line probe runs whatever was chosen -- after a
+  floor bounce too -- unless the floor probe ended the pass (no floor, a non-colliding material, or not reached) or the
+  command is done (D4:L116615); a lifetime-clipped tick still probes the floor but not the line. A pass where neither
+  ran ends the loop.
+- The floor probe (0x40) reflects `v` and scales it by `1 − (1 − e)|v̂·n|` (`e ≥ 1`: a factor the decompilation loses,
+  D4:L116572-116577; `MOTION_FLOOR_BOUNCE_E_GE_1_PLACEHOLDER`), puts the object at the hit plus the tolerance, then
+  sets `a.y` back to gravity and the velocity step's time to the time left. Found below the floor, it is put on it plus
+  the tolerance and done (D4:L116527-116539).
+- **How far it looks for the floor** (2026-12-22, a review of the Ruins' tower; reading, pending review): the whole column.
+  `FUN_002a43b0` -> `FUN_0033b5e0` -> `FUN_002f18d0` casts from +50000 to -50000 at the object's x and z
+  (D4:L196302-196309) and `FUN_002f1b30` keeps the highest hit at or below its place plus half its height
+  (D4:L196371-196388). None: the lowest hit of the column (`FUN_0033b4b0` D4:L241094-241114, called with a place 100 higher
+  but reading only its x and z; D4:L116493-116514), so an object under every floor is put on the lowest one. That pick
+  passes over an owner whose +0xa1 bit 2 is set; the page's hull has no such mark. Before both, the AI map's cell may
+  answer: `MOTION_FLOOR_AI_MAP_PLACEHOLDER`. Until this date the page looked 1 unit plus one tick's fall below, so a piece
+  whose tolerance is more than that (the Ruins' tower's 4.2 to 4.5) met the floor late, was lifted to its tolerance and
+  bounced on the spot until its lifetime ended.
+- **A fast screen** (2026-12-22; a browser adaptation, `PROBE_TICK_ADAPTATION`). The probes run only while more than 0.01 s of the
+  tick is left (D4:L116475), and a frame of a screen of 100 or more a second is shorter, so a piece there met no floor or wall
+  and fell for its whole lifetime: casings too. A probing motion now saves such frames up and steps once they come to more
+  than 0.01 s; no time is lost. At 99 frames a second or fewer nothing changes. At 144 it moves every second picture, at 240 every
+  third.
+- The line probe (0x80) reflects `v` and scales it by `e`, backs off half the height along the way, and rests when the
+  surface's `n.y > 0.3`, the `v.y` BEFORE the bounce is at most 0 and the new speed is under `0.08·|a|`
+  (D4:L116694-116700); a bounce on such ground that does not rest resets `a.y` and the step time as the floor does
+  (D4:L116711-116715); a wall changes neither.
+- A material with no entry keeps the tick's last entry of its kind (D4:L116550, L116649); `e` is the entry's (bit 1)
+  or the default at +0x60.
+- **One event a tick** (D4:L116743-116781), at the final place, from the last floor bounce's entry else the last line
+  bounce's: the entry's sequence or the default at +0xa starts whether or not 0x20 is set (the page does not start it
+  yet: no casing has one; LATER 1952 batch 5); with 0x20 the entry's sound or the default at +0xb at volume
+  `min(1, speed/ref)` (ref the entry's, bit 0, else +0xc; full at 0 or below), `speed` the speed before the last
+  bounce. Before batch 3 the page played a sound at each bounce, at the hit.
 - The command is done when the lifetime runs out, when a bounce leaves the speed under `0.08·|a|` (7.84 at -98), or
   when the object is found below the floor.
-- Tumble (0x400): the euler angles (from 0: the rotation the sequence copied from the caller is overwritten) gain
-  `dt·rate·(n̂z, 0, −n̂x)`, and the rate gains its acceleration.
+- **The rotation** (LATER 1952 batch 4, reading, pending review): the euler angles at +0x68 start as the command's own
+  bytes -- begin seeds them from the node's rotation only under 0x100 (`FUN_00332c40`, D4:L117431-117435) -- and the
+  tick writes them to the node only under roll or tumble (`FUN_00332d00`, D4:L116819, L116831): a plain flight keeps the
+  node's rotation. The angles are three's YXZ: the write builds its matrix by `FUN_00325760` (D4:L227825-227857) and the
+  seed reads them back by its inverse `FUN_003253c0` (D4:L227664). The block runs after the flight and whether or not anything launched (D4:L116798-116833). Roll
+  (0x200): `euler += rate·(d.z, 0, −d.x)`, `d` the tick's final displacement (0 at rest), no dt, no acceleration
+  (D4:L116813-116820). Tumble (0x400): `euler += dt·rate·(n̂z, 0, −n̂x)` on the stepped velocity, then the rate gains its
+  acceleration. Both read the current rate, which begin sets from the block's first float under either flag
+  (D4:L117436-117439). Before batch 4 the page started the euler at 0, wrote it on every flight and had no roll. The
+  command's own bytes are right for a first run only: the tick turns +0x68 in the block itself, and a run is a pooled
+  instance (reused as it stands, or cloned from a busy one's live bytes: batch 5b's read), so a re-run starts where the
+  last left it (`MOTION_RERUN_EULER_PLACEHOLDER`). An effect run's flight does not turn its 0x100 spin
+  (`EFFECT_RUN_SPIN_PLACEHOLDER`; the world's runs do, `spinBegin`). The frozen Xbox page (`xboxPrototype/walkingEffects.ts`)
+  shares the flight but passes no node euler and writes the rotation on every flight: a divergence of the frozen fork, not
+  of the page.
+- **A placed map node's flight** (LATER 1952 batch 5, R366 (a); reading, pending review): a death's flight on a placed
+  node flies on a page's presentation run (viewer `worldState.ts` `flightBegin`) through the same begin and tick (the tick
+  writes the node's local translation back by `FUN_00332d70`, D4:L116742): from the node's world place (a part-fly reparents it to the world root first, by its own commands 54 / 53:
+  `DEBRIS_WORLD_CHILD_READING`; its starting rotation is its own 3x3 or its reference's,
+  `DEBRIS_SETUP_ROTATION_READING`), probing
+  the page's hull less the node's own polygons (the tick switches the node off around each probe, D4:L116490-116491,
+  L116515, L116626-116630),
+  the height the node's box through its 3x3 each tick (`DEBRIS_BOX_READING`), a bounce's sound under 0x20, the rotation
+  under roll or tumble, a 0x100 spin alone turned in the node's own frame (D4:L116798-116812), the bounce's sequence not
+  started (`MOTION_BOUNCE_SEQUENCE_PLACEHOLDER`), the killing hit's velocity not added under 0x800
+  (`SCENE_HIT_VELOCITY_PLACEHOLDER`), the sequence held until the tick is done. Its collision stays where it stood and the room does
+  not fly it (`SCENE_NODE_MOTION_PLACEHOLDER`, research 386 §8). Before batch 5 the page faded the node over the
+  lifetime instead.
 
 **`shell_eject`** (both flights; `effects.test.ts` pins them):
 
@@ -263,8 +391,9 @@ Flag A 0x1 sets the source active to A 0x2 (`FUN_00329ac0`); A 0x8 places it at 
 - A particle's size, lifetime and starting age are drawn from their ranges. Its velocity is `Node·base + world +
   U(box)`.
 - Each tick: `pos += v·dt`, then `v += a·dt`, then the friction `v = w + (v − w)/P(k·dt)`, where
-  `P(x) = 1 + x/2 + x²/3 + … + x⁶`, halved and squared back (about `e^(−k dt/2)`); `w` is the wind, 0 here. It dies at
-  its lifetime.
+  `P(x) = 1 + x/2 + x²/3 + … + x⁶`, halved and squared back (about `e^(−k dt/2)`); `w` is the world's wind times the
+  source's weight (+0x94 under flag A 0x80000, else 1.0) -- since PARTICLE-WIND, §25; until then the port had `w` = 0.
+  It dies at its lifetime.
 
 **Drawing.**
 - A particle is a GS **sprite**: a screen-aligned square `2·size·scale(t)` across (PRIM 0x0F6, decomp 224013).
@@ -880,7 +1009,7 @@ the defect: `tools/sweepHeading.ts` now picks the nearest first strikable surfac
 | `SCORCH_PARTIAL_ORDER_READING` (`grenade.ts` `scorchClipped`) | the clipper's candidate order | a scorch that only partly fits the permanent pool keeps its first triangles in the viewer's order (oversized list, then the cell walk), not the game's visual walk (`FUN_003b3800` 306401-306417) |
 | `WAIT_EQUALITY_HOLD_READING` (`effectRunner.ts`; LATER 1426, 2026-11-23, §1.1; reading, pending review) | 1e-9 | a timed WAIT's hold: a compensated sum in double held while elapsed + dt <= seconds + it, so a sum within rounding of the seconds counts as the original's equality (r0004 0x25f810-0x25f864). The original's dt is its game frame and never meets a disc wait's seconds; on the room's 1/60 grid it does, and this margin decides it as exact arithmetic would (256 of 256 plain sequences). Settled by a capture of a whole-sixtieth wait's end against a 60 Hz grid |
 | `ZANIM_TIMELESS_STEP_READING` (`effectRunner.ts`; the while-census review's finding 2, 2026-12-04, §8; reading, pending review) | `'every command runs at dt 0'` | the stepper `FUN_00269da0` D:L114884-114891 (r0004 0x26a970) runs a command with no dt left only when its header carries the timeless bit (bit 17, `ZAnimCommand.timeless`) and ends the tick before one without it; the menus' runtime models it, this runner does not (the op carries no bit). MP81's `track_sound` commands all carry it (`sceneSoundMp81.devdisc.test.ts`), so the crane's start / stop cadence stands; `crane_onoff_N`'s valve writes do not. Settled by carrying the bit on the op and a census of what moves |
-| `COUNTED_WAIT_FRAME_READING` (`effectRunner.ts`; LATER 1426, 2026-11-23, §1.1; reading, pending review) | the port's tick | a counted WAIT (flag 0x10) counts the runner's ticks -- 1/60 s in the room, the display's frame on the page -- where the original counts its game frame (525/15734 s). Whether MISSION R8 makes a frame count the game frame is the owner's (H494) |
+| `COUNTED_WAIT_FRAME_READING` (`effectRunner.ts`; LATER 1426, 2026-11-23, §1.1; re-valued by H494, 2026-12-14; reading, pending review) | the original's game frame, counted from the begin tick | a counted WAIT (flag 0x10) counts the original's game frames (525/15734 s) by the owner's ruling H494: the begin's tick the first, each `GAME_FRAME_DT` of the runner's time after it one more (`GameFrameAccumulator`); was the runner's ticks. Left: the begin's alignment within a tick (the original's falls on its frame grid). Settled by a capture of a counted wait's end (MP9's 100-frame part flight) against the room's grid |
 | `ZANIM_UNREAD_OPERAND_PLACEHOLDER` (`effectRunner.ts`; LATER 310, ruling R2 as narrowed by the review's F1, 2026-10-22; narrowed by INV-RAIN F3, 2026-11-07, §21) | `'decidedElseFalse'` | an IF / ELSEIF holding an operand the reader keeps undecoded (`EffectCondition` `other`) and no host answers is folded with every answer of those operands: one result stands (the sourced operands decide it); a result the unread answer turns keeps the pre-fold false. Unread now: set 0 command 70, set 1's command 1, set 2's; set 0's 66 (`CAMERA_INDOORS`) and 72 (`PLAYER_INDOORS`) are answered from the floor since INV-RAIN F3 (§21) by the effect runner's host only (`EffectHost.answersIndoors`, `effects.ts`); on the world's display runs (`worldState.ts`), the doors' and the gates' hosts, which do not answer them, they stay unread (FIX-SOUND, 2026-11-07: asked there, the hosts' false took Frostfire's camera-state scripts' outdoor branch every pass, beside the audio's own layers). Their ticks' own acts are not modelled: settled by reading command 70's registering module and tick, and sets 1 and 2 (§18) |
 | `STREAK_TICK_READING` (`particles.ts`; INV-RAIN F2, 2026-11-07, §21; reading, pending review) | `'oneGameTickBack'` | a streaked particle (type 3) is drawn from its place one game tick ago (`+0x10`) to its place now (`+0x20`): `FUN_00326350` projects both (D:L224670-224699), `FUN_00327cd0` writes the spawn place to `+0x10` (D:L225673); the step that copies the old place to `+0x10` is `FUN_003282b0` (0x3282b0), outside the decompilation, so "one tick" (`GAME_FRAME_DT`) is read from the two ends. The port's tail is one `GAME_FRAME_DT` of its own step back (`tickBack`), never past the spawn. Settled by a memory trace of `+0x10` / `+0x20` over two ticks, or a read of 0x3282b0 in the ELF |
 | `PLAYER_INDOORS_FEET_READING` (`effects.ts`; INV-RAIN F3, 2026-11-07, §21; reading, pending review) | `'feetFloorInside'` | `PLAYER_INDOORS` (set 0 command 72)'s tick (0x2b3880, research 81 §10) answers bit 2 of the player's byte `+0x1060`, 0 with no player; what sets the bit is not traced, and the `m_inside` of the floor the ground probe picks under the player's feet stands in for it. No player (`setPlayer(null)`) answers false; a player whose feet the walk does not give (fly mode, a dead page watching) keeps the last answer, as the bit keeps its value while the player object lives (the review's F4, 2026-11-07). Settled by tracing the writes of `+0x1060` bit 2 |
@@ -892,6 +1021,18 @@ the defect: `tools/sweepHeading.ts` now picks the nearest first strikable surfac
 | `TRACER_RETIRED_ANIM_READING` (`effects.ts`) | runs out | the launch keeps the anim's handle in the slot's `+4` (D:L327210) and then writes 0 there (D:L327224), so the slot's free (`FUN_003d4ed0`, which stops a non-zero `+4`, D:L327136-327137) never stops a tracer's anim: it plays to its end (the `redpuffs`, the 0.3 s wait). Whether a follow source on the freed object still emits is unread; the port keeps the object where the flight left it until the run ends (#425's second review, finding 2) |
 | `TRACER_REMOTE_COUNT_READING` (`netPage.ts`) | the shots this page saw this round | another player's every-fourth round is counted on the shots of that player this page has seen this round; the original counts the shooter's own `+0xb8` (`FUN_003cabe0`), and whether another console sees that number or counts its own is unread |
 | `EFFECT_PARTICLE_DRAIN_READING` (`effects.ts`; R4P-255 EFFECT-CAP, 2026-11-24, §23; reading, pending review) | `'lastParticle'` | an ended instance whose particle sources drain is busy until the last particle they emitted has died (`ParticleGeometry.holds`), the lifetimes the disc's. The original hands a finished instance's sources that are active at the end (+0x38 count, +0x4c array; made only by `PARTICLE_SOURCE`) to `FUN_00329ab0` to drain (D:L118555-118567) and `GetAvailable` (`FUN_00270ef0` D:L119142-119214) counts it busy while one points at a live source; a drained source emits nothing and resets once its live count +0x130 reaches 0 (D:L226850-226862, 227390, 225624, 227145; read by the fresh review, 2026-11-24). Settled by capture Q-255 (the instance's state +3 and slot count +0x38 per frame) |
+| `MOTION_CALLER_DIRECTION_PLACEHOLDER` (`effectMotion.ts`; LATER 1952 batch 2, 2026-12-02, §2; reading, pending review) | `"the file's bytes"` | a fixed launch (0x8) under 0x1000 / 0x2000 / 0x4000: r0004 `FUN_00263200` skips the framed branch (D4:L117093-117094) and builds v / a from the caller's type-7 / type-6 vectors (D4:L117157-117344), which the page's runs do not hold; the page flies the file's +0x24 / +0x30; no census or pinned program carries the flags; owed: a read of that context should one |
+| `MOTION_FLOOR_AI_MAP_PLACEHOLDER` (`effectMotion.ts`; 2026-12-22, §2; reading, pending review) | `'the polygons alone'` | the floor probe's first answer in the original, the AI map's cell height (`FUN_002a43b0` D4:L155378-155427, `useAiMaps` 1 in both builds' data) | whether an online page of the original holds the AI map; then the cell read | open |
+| `SCENE_HIT_VELOCITY_PLACEHOLDER` (viewer `worldState.ts`; 2026-12-22, §2; reading, pending review) | `'none'` | the killing hit's velocity a flight under 0x800 adds (`FUN_00274960` D4:L127650-127697, D4:L117440-117460): the round's, or a blast's push | the velocity told with `sceneDeath` (the wire) | open |
+| `MOTION_FLOOR_BOUNCE_E_GE_1_PLACEHOLDER` (`effectMotion.ts`; LATER 1952 batch 3, 2026-12-02, §2; reading, pending review) | `'the e < 1 factor'` | a floor bounce with a coefficient of 1 or more: r0004 `FUN_00261ee0` scales v by a scalar the decompilation drops (`FUN_00326520(v, v)` D4:L116576, the `e < 1` branch's `1 - (1 - e)|v̂.n|` at D4:L116572-116574); the page applies that factor there too; owed: the instruction words at that address |
+| `PROBE_PASSES_ADAPTATION` (`effectMotion.ts`; LATER 1952 batch 3, 2026-12-02, §2; a browser adaptation) | 64 passes | a bound of the page's on command 21's probe loop, which r0004 `FUN_00261ee0` runs while more than 0.01 s is left (D4:L116475) with no count; a piece wedged in a corner with a high coefficient can take many bouncing passes, and past the bound the page stops the tick's probes early (it was 4 before batch 3) |
+| `PROBE_TICK_ADAPTATION` (`effectMotion.ts`; 2026-12-22, §2; a browser adaptation) | 0.01 s | the shortest step of a probing motion: the original's own bound (D4:L116475), which its ticks always pass and a fast screen's single frame does not; shorter frames are saved up |
+| `DEBRIS_WORLD_CHILD_READING` (viewer `worldState.ts`; LATER 1952 batch 5, its review's F1 and the fresh read pilot/reads/debris-reparent-read-fable.md, 2026-12-02, §2; reading, pending review) | `'flownInTheWorld'` | a part-fly reparents its node to the world root before the flight -- its own `OBJECT_DELETE_CHILD` (54, `FUN_0025fa30` D4:L114913-114917) and `OBJECT_ADD_CHILD` (53, `FUN_0025fab0` D4:L114934-114951) to the reference named as the map (`FUN_00269e00` D4:L120906-120912), after a flag-2 translate put its translation at its world place (D4:L114049-114073, L117745-117763); `destroy_*` through `OBJECT_MAKE_WORLDCHILD` -- so the tick's local translation (D4:L116467-116469, L116742) is its world place; the page flies the world place and writes back through the parent it keeps; the save-parent bit only records the parent (`FUN_0026c1b0` D4:L122285-122293) for the reset (`FUN_0026c000` D4:L122224-122236); commands 53 / 54 run on a page's run since batch 5c (`DEBRIS_SETUP_ROTATION_READING`); MP12's `m17` renamed `mp12` at load (D4:L123538-123557); pending the H421 capture |
+| `DEBRIS_SETUP_ROTATION_READING` (viewer `worldState.ts`; LATER 1952 batch 5c, 2026-12-02, §2; reading, pending review) | `'theSetUpRotation'` | a part-fly's set-up runs on a page's run: 54 starts the node's record, 19 with flags 0 records its reference's world 3x3 (`FUN_002642a0` D4:L117671-117677; the reference framed by `mapMeta.ts`), 53 to the map's root (`mapRootName`) makes it a world child; its flight then takes that 3x3 (else its own local 3x3) as its world rotation -- the euler seed, the height and the drawn rotation (parent^-1 x it, the page keeping the tree); every part-fly on MP12 / MP6 rolls (0x200, euler 0, no 0x100), so the roll overwrites that 3x3 from its first tick (D4:L116813-116820) and only the first tick's height reads it (D4:L116423-116455): the euler is drawn as the world rotation (before 5c, as the own one: MP6's `beer1` parts ~95 degrees off under their turned parent; `worldFlightDisc.test.ts`); `OBJECT_MAKE_WORLDCHILD` (`destroy_*`) records its node a world child with the world 3x3 it had; the height reads the node's LOCAL 3x3 (D4:L116432-116434: the last written, else its own -- the review's F1); not run: 19's flags 1 / 2 / 4, an add to another parent, and a second flight of the same world child in a round seeding from its world 3x3 (it seeds from the drawn one; no disc program seen) |
+| `DEBRIS_BOX_READING` (viewer `worldState.ts`; LATER 1952 batch 5, 2026-12-02, §2; reading, pending review) | `'theNodesOwn'` | the flight's height is the node's own box (+0x40 min, +0x4c max; the disc's `tag_NODE_PARAMS` bbox) through its 3x3, each tick (D4:L116423-116455); where the node's +0x5f bit 6 is set r0004 takes another object's box (`FUN_002630c0` of the handle at +0x64, D4:L116425-116428), not read; a node with no box flies with height 0 |
+| `MOTION_RERUN_EULER_PLACEHOLDER` (`effectMotion.ts`; LATER 1952 batch 4's review and batch 5b's read, 2026-12-02, §2) | `'theFileEachRun'` | each run starts its euler (+0x68) at the file's bytes; the original's runs are POOLED instances of the program (the fresh read pilot/reads/zanim-block-per-run-read-fable.md; reading, pending review): the runner hands begin and tick a pointer into the instance's own buffer (`FUN_0026b2b0` D4:L121717-121732; `FUN_0026a970` D4:L121402; `FUN_0026a960` D4:L121351-121357); a start takes the FIRST IDLE instance as it stands (`FUN_00271e00`, via `FUN_0025e130` D4:L114193-114197), else, under the `Anim_Params` flags' 0x80 and below the cap (flags & 0x7ffff) >> 13 (0: none), CLONES the last busy instance's live bytes (`FUN_0026e850` D4:L123899-123902, `FUN_00195800` memcpy D4:L13511), else starts nothing (D4:L125822-125832; the 0x80 read from the chain's tail instance, the cap from its head; and nothing at once when the head's +0x34 bit 0 is set, D4:L125762); a restart resets only the sequence headers (`FUN_0026b9f0` D4:L121977). So a roll or tumble without 0x100 starts from the instance's last euler -- or a busy one's live euler -- not the file's: `shell_eject` / `shell_eject_60` (0x2a2: clone, no cap) and every map part-fly (0xa2) on MP2 / MP6 / MP12, common `chunk_gray_small_mf`, `flybits_claymore` (0x2a2) and `crate_party` (0xa2), all clonable with no cap; MP6's `tincup1-6` (0x33), `lights_outdoor1-9` (0x23) and MP12's `spinner_hit` (0x32) roll without 0x100 and are NOT clonable, so a start while one runs starts nothing (disc census, 2026-12-02, and its review); the caps the port does not hold: `HE_firestreak` 20, `flyparts` / `flybaseparts` 15, `flytankparts` 10, `bullet_hit_person` 5, `50gallon_fuel_explosion` 2, `breakapane` 2 / 4, `c4` 1. v / a are recopied under 0x8 / 0x10 and gravity added after (D4:L117423-117429): unaffected. Owed: the instance pool built (LATER 1952 batch 5d, the controller's word) and a capture of the carried euler |
+| `EFFECT_RUN_SPIN_PLACEHOLDER` (viewer `effects.ts`; LATER 1952 batch 4's review, 2026-12-02, §2; pre-existing) | `'notTurned'` | an effect run's flight does not turn its 0x100 spin (D4:L116798-116812); under 0x200 / 0x400 the euler write overwrites it each tick, so only a spin alone differs; no pinned motion carries 0x100; owed: the spin in `Effects.motion` as `spinBegin` runs it |
+| `MOTION_BOUNCE_SEQUENCE_PLACEHOLDER` (viewer `effects.ts`; LATER 1952 batch 3's review B1, 2026-12-02, §2; reading, pending review) | `'not started'` | a bounce event's sequence (its material entry's, else +0xa), which r0004 `FUN_00261ee0` starts with or without 0x20 (D4:L116747-116756): the page counts it (`stats().unstartedSequences`) and does not start it, nor does a placed node's flight (`worldState.ts` `flightBegin`, batch 5a's review F4) -- on the disc only common `drop_cigarette` names one (`bounce_sparks`, +0x0a, all 34 maps; batch 5b's census, research 448 s3), inert while no smoking guard plays; its start (the first idle sequence of the name) is LATER 1195's; no pinned casing names one; owed: batch 5 starts it as the program's sequence by name |
 
 ## 17. Round seven: the particles' bitmaps (the owner's Desert Glory report, 2026-10-07)
 
@@ -1161,7 +1302,8 @@ the data or the code**, so nothing is built; the capture that would settle them 
 
   The page integrates it in the original's order. That order was read from the ELF's disassembly at 0x3282b0, a
   function outside the decompilation (the review of 1b23ad325e): age, then position += v dt, then v += accel dt, then
-  the friction (`k dt` halved to at most 0.5, `1/P(x)`, squared back; `frictionFactor`), then the wind.
+  the friction (`k dt` halved to at most 0.5, `1/P(x)`, squared back; `frictionFactor`), then the wind (the friction
+  stage's pull toward it, r0004 `FUN_003458c0` D4:L246993-247021 -- r0004's export holds the step: §25.2).
 
   At the game frame's step (`GAME_FRAME_DT`, 525/15734 s) the friction is 0.57 a step and the terminal rise ~18 u/s. A
   particle starting at the mean 120 u/s is then ~15 u up at f12 and ~36 u at f48: the page's column, there only by
@@ -1205,7 +1347,8 @@ the data or the code**, so nothing is built; the capture that would settle them 
     sheet right, against the original's leftward trail.
 
   Still open: another program, wind, or the thrown grenade's velocity. The capture's second camera, particle trace and
-  the grenade's velocity settle which.
+  the grenade's velocity settle which. *(2026-12-15, §25.2: L1248-PC2's trace answers the wind's part -- `DustRoll`'s
+  weight is 0, so the wind does not move the trail; the sources that drift are the lingering dust and the two clouds.)*
 
 **Sorting [reading].** The original constructs a single particle pointer list and sorts it by each particle's
 distance (`FUN_00326a00`, D:L224884-224922; comparator `FUN_00325080`, D:L223890-223893).
@@ -1238,7 +1381,7 @@ that near-fade branch. This single-point case does not explain broad see-through
 
 ### 20.1 The marks against the alpha pass (OBF-32, 2026-10-31; reading, pending review)
 
-Craig's playtest (2026-10-31, MP2 at night): bullet holes stayed sharp inside a smoke grenade's cloud. #566 had fixed
+Scotho's playtest (2026-10-31, MP2 at night): bullet holes stayed sharp inside a smoke grenade's cloud. #566 had fixed
 only the smoke batch's sorting sphere (above); the marks were outside its scope.
 
 **The original [reading, pending review].** Re-read at the decompilation for OBF-32:
@@ -1611,3 +1754,194 @@ the crane sound's reviewers re-read them.
 
 seat-door re-read all three at the decompilation on 2026-12-05: the two r0004 twins' line ranges are exact (the stop
 tail and the whole end function match r0001's); the third bullet's words were wrong and are corrected above.
+
+## 25. The world's wind on the particles (PARTICLE-WIND, LATER 2517, 2026-12-15; reading, pending review; the step's pull capture-scored)
+
+The owner (2026-12-13, another seat of his): "Look into the hang time of grenade smoke from the m67, I do feel like it
+takes longer to dissipate." The lives were the disc's all along; what the port lacked was the wind. In the original
+each particle's friction stage pulls its velocity toward the world's wind times its source's weight, so the M67's
+lingering dust drifts off downwind and thins as it parts; in the port it stood stacked on the blast point until its
+lives ran out. The scope: `agent-mail/handoffs/SCOPE-particle-wind-2026-12-13.md`. The evidence kinds below are kept
+apart: source inspection (the two decompilations, r0001 cited D:L, r0004 D4:L, and the atlas's matched source by path
+and line); the disc through the repository's readers; and a capture of the original running (L1248-PC2, another seat's).
+
+### 25.1 The source's wind weight (`PARTICLE_SOURCE` +0x94)
+
+- **The field.** With flag A 0x80000 the command's f32 at +0x94 is the source's wind weight (the matched source's
+  `gamez/zanim/zanim_cmd_tick.cpp:402`, set at `:642-643`); with the flag clear the source keeps its default, 1.0 (the
+  source's constructor sets +0x40 to 1.0: `FUN_00328e90` D:L226262; the matched source's `gamez/zparticle/zparticle.h:403`).
+  So a source with a friction and no flag drifts at the full wind: right at the source. `@s2u/scene`
+  `decodeParticleSource` writes `wind`; a source built by hand without it takes the same default.
+- **One simplification, the friction's own.** A later command of the same source with the flag clear decodes 1.0 where
+  the original keeps the value an earlier command set; the port replaces a source's whole configuration only when the
+  command carries a rate (`ParticleGeometry.emit`), as it already does for the friction.
+- **Every map** (`scene/test/windDisc.test.ts`, the dev disc): every `PARTICLE_SOURCE` of every map's `CZANIM.ZAR` and
+  `MZANIM.ZAR` decodes the weight its bytes hold, read apart from the decoder (over 10,000 commands; over 9,000
+  flagged). Frostfire (MP2), the scope's table: `grenade_dust_linger` and `grenade_dust_lingerL` (`dust_explode_long`)
+  1.0; `grenade_dust02` 0.7 and `grenade_dust01` 0.3 (`bsmoke_explode_large`); `firepuff` and `grenade_dust_ground` 0;
+  the smoke grenade's `smoke_stream` `large_smoke1` / `large_smoke2` 0.5 and `small_smoke2` 1.5. Of MP2's 316 commands,
+  74 flagged ones weigh anything; 32 have the flag clear, and 31 of those have no friction, so their weight is never read
+  -- only `med_fire_stay`'s `med_smoke1` (friction 0.3) drifts at the default 1.0.
+- **Where the default is read.** Over the whole disc 37 flag-clear commands have a friction, and every one is a fire's
+  smoke: `med_fire_stay`'s `med_smoke1` on 34 maps, and on MP73 also `med_fire`'s `med_smoke1` and `window_fire`'s
+  `window_smoke1` and `window_smoke2`. No muzzle smoke, blood or spark takes it. (Corrected 2026-12-15 on the review's
+  finding 2: the first count, "32 more take 1.0 -- 106 in all", counted the flag-clear commands whose weight is never read.)
+- **The simplification's reach, pinned.** Over every map, no later rate-bearing flag-clear command follows a flagged
+  weight other than 1 for the same source, and no later flagged command comes without a rate (both 0;
+  `windDisc.test.ts`): the port's taking a later command's weight only with a rate (above) is never met on the disc.
+- **The pinned sources.** `scene/test/golden/effectsFrostfire.json`'s ten particle sources gained their `wind` by a
+  re-record on the main controller's word (2026-12-15): nine weigh 0 (the muzzle smokes, `firepuffStone`, the metal
+  hit's six), `FRAG_sparks`' `spark_streak` 0.1; each agrees with the disc's bytes; none is flag-clear.
+
+### 25.2 The step's pull toward the wind (capture-scored)
+
+- **The code.** r0004's export holds the particle step, `FUN_003458c0` (D4:L246943-247024), which r0001's export does
+  not (its 0x3282b0 is outside it; the step's order was read from r0001's disassembly before, §20). Age; a rotated
+  particle's spin or a streak's tail (D4:L246960-246973); the place by the velocity; the velocity by the acceleration;
+  then, only with a friction (D4:L246993), the factor `1/P(k dt)` (`frictionFactor`) and the pull (D4:L246993-247021):
+  `w` = the world's wind (`DAT_0045f750` + 0xc0) times the source's weight (its +0x40), `v = w + (v − w) f`. The matched
+  source's `gamez/zparticle/zparticle_instance.cpp:80-115` has the same form. The debris step does the same with its
+  drag (r0001 `FUN_003271d0` D:L225244-225247; r0004 D4:L246345-246346). `@s2u/scene` `pullTowardWind`, `stepParticle`.
+- **The capture.** L1248-PC2 (r0004 under PCSX2 2.8.2, MP73, 2026-11-21, one machine; its summary is
+  `agent-mail/evidence/weekend-mega-2026-11-14/l1248-pc2/SUMMARY.md`): a memory trace of every live particle's place and
+  velocity each game frame (`pool-<throw>.csv`), the wind at `*(0x45f750) + 0xc0` each frame (`cam-<throw>.csv`), and each
+  source's instance (`sources-<throw>.json`). One step of `stepParticle` at `GAME_FRAME_DT` from a particle's velocity at
+  frame k, with the wind the trace read on frame k's row, against its velocity at k + 1:
+
+  | throw | weight 1.0 (`dust_explode_long`) | 0.7 (GreyDustCloudUp) | 0.3 (BlackDustCloudUp) | the largest miss |
+  |---|---|---|---|---|
+  | A1 | 288 steps | 25 | 625 | 9.1e-5 |
+  | A2 | 288 | 25 | 615 | 9.7e-5 (one 0.7 step apart: below) |
+  | A3 | 342 | 29 | 695 | 9.6e-5 |
+  | B2 | 306 | 25 | 635 | 9.6e-5 |
+
+  Every miss is within the trace's own print (4 decimals) but one: 3,897 of 3,898 steps. Still air misses the weighted
+  steps by 0.44 to 1.75 (the median step of each source and throw); the wind of row k + 1 by 3e-3 to 1.1e-2 (the same
+  medians) -- so the original's particles step before its wind ticks in a frame, and the page does the same (§25.4). The
+  decompilation does not show that order (the world's update ticks the wind, r0004 D4:L241634, and the particle list's
+  step is reached through a call outside the export): the capture does.
+- **Set apart, by one objective rule** (restated 2026-12-15 on the review's finding 4): a step from a row whose wind
+  column repeats the row before it exactly -- A2's k8, A3's k13 and k21, B2's k20 (none in A1); 152 steps. On each such
+  row every weighted particle misses by one common offset (B2: 3.1e-3 to 3.4e-3, its single 0.7 particle 7.7e-3; A2 2.6e-3
+  to 6.4e-3; A3 4.9e-3 to 1.9e-2), and the wind the steps imply is one vector, 0.07 to 0.16 off the row's (B2 about
+  0.08): the row's wind was read before that frame's tick wrote it. **Said, not explained:** A2's single 0.7 particle's
+  step from k19 misses by 0.091 on a row that does not repeat. The sparks' instance was dumped after its reuse in A2, A3
+  and B2 (the capture's summary; B2's reads friction 0, weight 1.0); every dust, cloud and lingering-dust instance of the
+  four throws read cleanly. *(The first account, "A1 and B2, whose every instance read cleanly", was wrong: its A2 / A3
+  misses were a scratch script's `exp(-k dt)` for the original's `1/P(k dt)`.)* `scene/test/particleWindCapture.test.ts`
+  holds 61 of the four throws' steps (weights 0, 0.3, 0.7, 1.0), a source's first step in each ten frames off the rows set
+  apart, at 2e-4.
+- **Its level.** The step's pull is **proven** in the sense of this project's levels: a trace of the original running,
+  compared value for value within a stated tolerance (1e-4 a component over 3,897 of the 3,898 steps above; 2e-4 in
+  the test),
+  on one machine and one map; it is not harness-scored. The wind's own tick (§25.3) is a reading.
+- **The port's step is double precision**, once a browser frame (`ParticleGeometry.update`); the law per step is the
+  one scored. A streak's tail taken back one game tick (`tickBack`) undoes the pull too.
+
+### 25.3 The world's wind (a reading, pending review)
+
+- **Where it lives.** The world's +0xc0, 0x68 bytes (the matched source's `gamez/znode/znode.h:1519-1574`). Made with
+  the world (its constructor's reset: r0001 `FUN_0031b130` D:L218276-218298, called at D:L221283; r0004 `FUN_00338740`
+  D4:L239364-239388, called at D4:L242384); ticked once a world update with the frame's time (r0001 `FUN_0031b350`
+  D:L218362-218466 from D:L220544; r0004 `FUN_00338960` D4:L239450-239554 from D4:L241634), its goals first (r0001
+  `FUN_0031b1b0` D:L218304-218357; r0004 `FUN_003387c0` D4:L239392-239446). **r0004's three are r0001's line for line**
+  (their addresses aside; compared whole with the names and addresses normalised), so r0001's lines are the target's.
+- **The default.** Azimuth and zenith 0, speed 8; three offsets, each wandered every tick by `dt x rate x (2r − 1)`
+  (`r` one `rand()` draw, three a tick: azimuth, zenith, speed) and held in its range: the azimuth's in ±0.7853982 at
+  0.2617994 a second, the zenith's in the same range at 0.0872665, the speed's 3 in −7.5..9 at 3. The vector is
+  `(−sin az, zenith / 90, −cos az)`, its horizontal part scaled by `1 − |zenith / 90|`, all times the speed; a speed
+  below 0 is turned (its size, the azimuth half a turn on). So by default it blows toward −z within ±45°, at 0.5 to 17
+  units a second (11 at the start), all but level (the zenith's offset is in "degrees" here: at most ±0.0087 of the
+  speed upward). The capture's two games fit it: (−3.2..−7.1, 0, −13.1..−14.8) and (−0.0..−0.9, 0, −8.0..−9.1).
+- **Its arithmetic** is single precision in the matched source's order (byte-exact; the decompilation's printing does
+  not show the products' grouping), `Math.fround` for each step (`WIND_F32_ROUNDING_READING`, §25.6).
+- **`WIND`, set 0 command 75.** `CMission::Init` registers, after the player's three (72-74: `PLAYER_INDOORS` 72 read off
+  the disc), `CWind::RegisterAnimCommands`'s one, then the HUD's eleven (76-86) and `EXECUTE_ACTION` (87, read off the
+  disc) -- the matched source's `gamez/zfts/fts_mission.cpp:2297-2313` and `gamez/znode/node_world.cpp:1368-1371`; its
+  68 bytes are the matched command's 0x44 (`node_world.cpp:1376-1393`). **It is used**: M51's and MP64's `MZANIM`
+  `bugs_flying`, one each, flags 0x1ff: azimuth 50° (0.872665 rad), zenith 0 and speed 5, each over 0.5 s; the azimuth's
+  offset in ±90 at 10 a second, the zenith's in ±10 (MP64) or 0..0 (M51) at 100, the speed's in ±2 at 4 (the offsets'
+  ranges as the script gave them, not made radians). Its tick (r0001 0x31b770, r0004 0x338d80) is outside both
+  decompilations: read from the matched source alone (`node_world.cpp:1478-1534`): a goal with a time over 0.01 s is
+  moved toward at (goal − now) / time, else taken at once; the ranges and rates set at once. So on MP64 and M51, once
+  `bugs_flying` runs, the wind swings to 50° at 5 ± 2 u/s and its direction then wanders freely (a step of up to 0.33
+  rad a frame). `@s2u/scene` `decodeWindCommand`, `applyWindCommand`; `EffectOp` `wind`.
+- **Nothing else writes it.** The decompilations read the world's +0xc0..+0x127 only in the two steps (r0004
+  D4:L246345-246346, D4:L247012; r0001 D:L225244-225245), and no network message carries it: each console's wind was
+  its own (not proof of none: the WIND tick is outside both exports).
+
+### 25.4 On the page
+
+- **One wind a world** (`viewer/src/effects.ts`): `Effects` makes it with itself and again at each new map (`reset`),
+  hands it to the particles before each of their steps (`ParticleGeometry.setWind`), and ticks it on a game-frame clock
+  of its own (`GameFrameAccumulator`, `GAME_FRAME_DT`) after they step -- the trace's order (§25.2). The particles step
+  at the display's rate (LATER 1888, the game-frame particle step, has not landed); the wind's offsets wander once a
+  game frame whatever the display's rate.
+- **A wind a page** (the owner's second question; the parity default, built): each page's own newlib stream
+  (`windStreamForPage`), seeded by one word of the page's `crypto.getRandomValues` -- `WIND_RAND_PLACEHOLDER` -- so two
+  players see different gusts, as two consoles did. **Not** a draw of the page's `Math.random` (the review's finding 6:
+  the first build took one at the making, shifting every later draw of a page that seeds `Math.random` by one, a frame
+  hashed against a base build then differing wherever a particle stood); the page's draws keep the base's count and
+  order -- 24 at the making (three's object ids), none over a held frame (`particleWind.test.ts`). One wind a match is
+  not built; the stream is `Effects`' third argument, so a match-seeded one could be handed in later without a rewrite.
+- **The still-air seam**: `Effects`' third argument null: the wind never ticks and every particle is in still air, as
+  before. Only the unit tests use it: no page path, hook or URL switch reaches it (a spec that wanted it would need a
+  devmode hook, in the hot `main.ts` / `hook.ts`, not added here). A `ParticleGeometry` built alone is in still air (every existing particle test, unmoved). The Xbox prototype's
+  `xboxPrototype/walkingEffects.ts` builds one alone and **is wired** as `Effects` is (LATER 2718, 2026-12-16; pending review): its
+  own wind made with its host (one a map: a map change mounts a new host, as `Effects.reset` makes it afresh), `WIND` applied,
+  `setWind` before the step (only when dt > 0, as the full page (C115-2)) and the tick after it; its own stream by `windStreamForPage`'s rule, `deps.windRand` null its seam. The
+  Forge preview (`forge/previewAssets.ts`) has the wind through its `Effects`, with no change there. The devmode reseed
+  (`Effects.reseed`, LATER 1198) restarts the wind from its making on a stream seeded from the seed: the same drift each
+  run.
+- **The glass fragments** (`scene/src/glassFragments.ts`): `GlassFragments.step` hands the world's wind to each
+  fragment's drag (still air when none is handed); the named placeholder that stood for it (0, 0, 0) is retired. No
+  visible change: no command 29 on the disc has a drag (research 210 s6.1).
+
+### 25.5 What a player sees, and what reads a particle's place
+
+The wind's part of a particle's travel over its life, from rest, at one game frame a step (`stepParticle`), at a steady
+wind of 8.5 to 14 u/s (the capture's two games) and at 17 (the default's strongest); 10 units a metre:
+
+| source | friction, weight, life | at 8.5-14 u/s | at 17 u/s |
+|---|---|---|---|
+| M67 `grenade_dust_linger` | 3, 1.0, 8.5-9.5 s | 67-124 u (7-12 m) | 134-151 u |
+| M67 `grenade_dust_lingerL` | 3, 1.0, 6.5-7.5 s | 50-96 u (5-10 m) | 99-116 u |
+| M67 `grenade_dust02` | 10, 0.7, 6.5-7.5 s | 38-72 u (4-7 m) | 75-87 u |
+| M67 `grenade_dust01` | 10, 0.3, 9.5-10.5 s | 24-43 u (2-4 m) | 48-53 u |
+| M67 `grenade_dust_ground`, `firepuff` | -, 0 | none | none |
+| AN-M8 `smoke_stream` `large_smoke1/2` | 1, 0.5, 5-7 s | 13-36 u (1.3-3.6 m) | 27-43 u |
+| AN-M8 `small_smoke2` | 1, 1.5, 0.8-0.9 s | 2-4 u | 3-4 u |
+| a fire's `FlamesToSmoke` | 1, 1.5, 4.8-7.1 s | 38-109 u (4-11 m) | 76-132 u |
+| a fire's `flames` | 1.5, 0.5, 7.8-11.1 s | 28-69 u (3-7 m) | 55-83 u |
+
+So the M67's lingering clouds move off downwind and apart (the 1.0 and the 0.3 parts by 40-80 u over their lives), and
+the smoke grenade's screen leans a metre or three downwind of its canister -- the owner's first question: the
+original's, by this reading; built. On MP64 and M51 the wind's direction wanders once `bugs_flying` runs (§25.3).
+
+- **The bots' smoke sight cylinder** (LATER 398; not in scope): the room's `matchBots.ts` stands an upright cylinder
+  over the canister (radius about 69 u, from `SMOKE_PLACEHOLDER`) and models no wind. With the wind the drawn AN-M8 puffs
+  part from it downwind: a puff at the end of its life stands 13-36 u (1.3-3.6 m) downwind of where it stood in still air
+  at the capture's winds, up to 43 u at 17 u/s; the cloud's downwind edge passes the cylinder's by that, its upwind side
+  thins inside it. Different on every page (a wind a page).
+- **Nothing else reads a particle's place.** The room (`packages/match`, `packages/central`) steps no particles; the
+  bots' sight is the cylinder above; no hit or sight rule reads a particle.
+- **The e2e specs that picture smoke** read counts and take pictures, never a particle's place: `effects.spec.ts` (the
+  smoke screen, more than 25 particles; the ambient flames, more than 20), `replayEngine.spec.ts` MU2-14f (the laid
+  smoke's runs and particles), `grenade.spec.ts` and `remoteCombat.spec.ts` (particle counts), and the screenshots of
+  `grenade*`, `fire`, `equipment`, `botsLand` and others, which compare no pixels. None changes, and **no spec uses the
+  still-air seam** (none can: no hook reaches it, §25.4). `zz-frame-identity.spec.ts` seeds `Math.random` and holds the
+  page's clock (the dev panel's Pause before the map is built, then `holdFrame`), so the wind never ticks there and its
+  frames stand in still air; the page's `Math.random` draws are the base's (§25.4). A spec that wanted the drift fixed
+  rather than absent has `__viewer.reseedEffects(seed)` (devmode): the wind restarts on a stream seeded from the seed.
+
+### 25.6 Readings and placeholders
+
+| name | value | what it stands for | what settles it |
+|---|---|---|---|
+| `WIND_F32_ROUNDING_READING` (`scene/src/wind.ts`) | `'nearest'`: each single-precision step by `Math.fround`; `sinf` / `cosf` by `Math.sin` / `Math.cos` rounded | the EE's toward-zero rounding of each step, the int-to-float of `rand()` included, and the game's own `sinf` / `cosf` | the steps chopped as `ui/src/text/f32.ts` does, pinned against a trace of the wind at `*(0x45f750) + 0xc0` |
+| `WIND_RAND_PLACEHOLDER` (`scene/src/wind.ts`) | `'pageStream'`: each page's own newlib stream, seeded by one word of its `crypto.getRandomValues`, never its `Math.random` (`viewer/src/effects.ts` `windStreamForPage`) | the state of the game's one shared `rand()` (r0001 `FUN_00197740` D:L14524-14536) when the wind draws: every draw before it moves it | none a capture settles (it shows the wind's walk, not the state); the draws' rule is read |
+| `GLASS_FRAGMENT_WIND_PLACEHOLDER` (was `scene/src/glassFragments.ts`) | (0, 0, 0) | the world's +0xc0..+0xc8 a fragment's drag pulls toward | replaced 2026-12-15 (PARTICLE-WIND): the world's wind, `scene/src/wind.ts`, handed in by `GlassFragments.step` |
+
+Not done, said: no rendered browser run, no capture on Frostfire, no side-by-side of the M67's linger phase; the bots'
+cylinder does not follow the drift (LATER 398); the Xbox prototype's wind (LATER 2718) is unit-tested only, never rendered. Settled by: a capture of an
+M67's linger and an AN-M8 on Frostfire with the wind logged (the scope's "Shadow row").

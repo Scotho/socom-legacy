@@ -1,6 +1,7 @@
 import { Group, Vector3 } from 'three';
 import { GAME_FRAME_DT, segmentHit, type Grid, type KitRound, type KitTable, type Loadout, type V3, type WeaponPoint } from '@s2u/scene';
-import { muzzlePoint } from './heldItem';
+import { launcherFirePoint } from './heldItem';
+import { hangLauncher } from './launcherHang';
 import { EQUIPMENT_SLOTS, equipmentKind, launcherRaiseSeconds, rocketLaunch, rocketRoundOf, slotSelectable, wadingDepth, type LauncherFrom } from './equipment';
 import type { KitRounds } from './firearms';
 import type { MagazineRing } from './magazines';
@@ -15,8 +16,9 @@ import type { PlaySnapshot } from './walk';
  *   launcher up only while the kit holds a round it fires (`FUN_005c45c0`) -- and never on the round's (a round is a fire
  *   mode of its carrier, `FUN_003c5d20`).
  * - **The fire** (`FUN_005c6600` redirects the carrier's slot to its round's; r0004 0x5c76f0, r0001 `FUN_005c09f0`, at
- *   the round's `FireWait` 3 s, x 1.2 in the round's mode at r0004 -- LATER 1365): the rocket leaves the launcher's
- *   `firepoint` (the held model's muzzle; else the eye) straight at the point under the reticle -- no loft,
+ *   the round's `FireWait` 3 s, x 1.2 in the round's mode at r0004 -- LATER 1365): the rocket leaves the raised model's
+ *   `firepoint`, else the model's origin (LATER 2120: the RPG-7's, whose node is spelled `firepont`; `launcherFirePoint`,
+ *   LAUNCHERS-3P-r0004), else -- no model drawn -- the eye, straight at the point under the reticle -- no loft,
  *   `FUN_005bf8a0` lofts only the 40 mm carriers -- at its `Muzzle_Velocity` (`ROCKET_LAUNCH_SPEED_READING`), then
  *   accelerates without a fall (`./grenade`'s flight of it, `stepGrenade`); each shot fires the `Backblast` backwards
  *   from the muzzle (`FUN_003d2d70`, the `backblast` event; the room deals it).
@@ -24,9 +26,13 @@ import type { PlaySnapshot } from './walk';
  *   the next kit slot holding RPG rounds (`FUN_005c3000`), its frames ADDED to the round's wait (LATER 1365,
  *   `./net/fireGate` `rocketWaitFrames`) -- so a LAW HEAT 108 game frames after the last, an RPG 138, while rounds last
  *   (`KitRounds`, one ring a round slot).
- * - **Drawn** (research 94 §C8): the launcher's model on the right hand's held node while it is up (`heldNode`), on the
- *   `launcher` node on `spinehi` while carried (`carryNode`; its pose there is the clips' `launcher` track, not probed:
- *   `HOLSTER_TRACK_READING` -- hung at the node's origin).
+ * - **Drawn** (research 94 §C8; LATER 2397, a reading, pending review): the launcher's model on its own `launcher` node
+ *   under the right hand from the raise through the still lower's clip to its end (`heldNode`, `inHand`; the raise
+ *   re-parents the node to `rhand`, `FUN_005a6d30` D:L462120-462126, and the clip's own `launcher` track poses it there,
+ *   1.534 u from the hand on the original, LAUNCHERS-3P-r0004), on the `launcher` node on `spinehi` at the `launcher`
+ *   gear's offset while carried (`carryNode`; `./launcherHang`). Was: on the `rifle` prop while up, 6.301 u from the hand,
+ *   and carried at the node's origin, "its pose there the clips' `launcher` track, not probed" (`HOLSTER_TRACK_READING`,
+ *   answered: no idle, walk or run clip carries the track, research 270; the gear's offset is the carried place).
  * - **The HUD box** (research 94 §C9): the launcher's `IconTextureName` (`AT4_icon.tif`, `RPG_icon.tif`), the round's
  *   in the fire-mode cell (`firemode_AT4.tif`, `firemode_RPG.tif`, `FUN_00237b40`), the rounds the kit holds.
  */
@@ -38,13 +44,20 @@ export interface RocketSource {
   aim(): { eye: V3; far: V3 } | null;
   /** The launcher's `firepoint` in the world (the held model's muzzle), null without a posed model: the eye then. */
   muzzle?(): V3 | null;
-  /** The right hand's held node (`Play.heldNode`): the launcher rides it while up. */
+  /** The launcher's own node under the right hand (`Play.heldNode`, LATER 2397): the launcher rides it while up. */
   heldNode?(): Group | null;
   /** The `launcher` node on `spinehi` (`Play.launcherNode`): the launcher rides it while carried. */
   carryNode?(): Group | null;
+  /**
+   * LATER 2397: the launcher still in the hand once put away -- through the still lower's clip to its end
+   * (`WalkMode.launcherSetOn`; the lower re-parents nothing, `FUN_005a6b70` D:L462045-462092, and its end puts the node
+   * back on `spinehi`, `FUN_005a60d0` D:L461769-461820) -- the walk's set ends one game frame before the original's
+   * (`./launcherHang` `LAUNCHER_LOWER_END_READING`). Absent: carried at once.
+   */
+  inHand?(): boolean;
   /** A launcher's model by `ModelName` (`WorldView.held`), null when the map has none. */
   model?(name: string): Group | null;
-  /** A launcher model's named points (`LoadedMap.weapons`): its `firepoint`, where the rocket leaves. */
+  /** A launcher model's named points (`LoadedMap.weapons`): its `firepoint` (none: its origin, LATER 2120), where the rocket leaves. */
   points?(name: string): readonly WeaponPoint[];
   /**
    * PF-37 (research 236 s3): how deep the SEAL wades, for the take-up's `LAUNCHER_BODY_READING` (`FUN_005857e0`).
@@ -108,6 +121,8 @@ export class RocketLauncher {
   private rounds: KitRounds | null = null;
   private held_: number | null = null;
   private wait = 0;
+  /** The take-up's own wait, apart from the round's as the room keeps the two (`heldReadyAt`, `rocketWaitUntil`): both must have run. */
+  private raise = 0;
   private launched = 0;
   private backblasts = 0;
   private lastLaunch: RocketStats['lastLaunch'] = null;
@@ -140,7 +155,7 @@ export class RocketLauncher {
     this.table = table;
     this.loadout = loadout;
     this.rounds = rounds;
-    this.wait = 0;
+    this.wait = this.raise = 0;
     this.waitSerial++;
     this.journal = [];                                           // LATER 503: a stale launch cannot refund the new kit
     if (this.held_ !== null) { this.held_ = null; this.emit('equip', false, null); }
@@ -173,8 +188,9 @@ export class RocketLauncher {
     if (!slotSelectable(id, { claymoresDown: 0, roundsFor: (l) => this.roundsFor(l), wadingDepth: () => (this.held_ === id ? 0 : this.wadingDepth()) })) return false;
     if (this.held_ === id) return true;
     this.held_ = id;
-    this.wait = launcherRaiseSeconds(from);         // up before the first rocket (the room holds it to the same)
-    this.waitSerial++;
+    // Up before the first rocket (the room holds it to the same). The last round's own wait runs on beside it: a change of
+    // slot leaves it (`kit+0x81c`, FUN_005c4b10; `./matchThrow` `kitTimerEnd`).
+    this.raise = launcherRaiseSeconds(from);
     this.emit('equip', true, id);
     return true;
   }
@@ -207,7 +223,7 @@ export class RocketLauncher {
   drop(): void {
     if (this.held_ === null) return;
     this.held_ = null;
-    this.wait = 0;
+    this.wait = this.raise = 0;
     this.waitSerial++;
     this.undraw();
   }
@@ -232,7 +248,7 @@ export class RocketLauncher {
    * the page's -- the ring put back as it stood before the launch and any later launch from it replayed, the firearm's
    * `Fire.refundRound` model; once a shot, false for one not in the journal (refunded, aged out, or a kit since). LATER
    * 511 (1): its wait back too (the round's `FireWait`, which the room's `rocketWaitUntil` never took for it) when the
-   * wait is still the one its launch set (`waitSerial` unchanged: no later launch, raise, drop or kit since -- their wait
+   * wait is still the one its launch set (`waitSerial` unchanged: no later launch, drop or kit since -- their wait
    * is their own; the review's F1).
    */
   refund(shot: number): boolean {
@@ -256,7 +272,7 @@ export class RocketLauncher {
   /** The trigger with the launcher up: a rocket, when one is left and the round's `FireWait` has run. */
   pull(): RocketLaunch | null {
     const id = this.held_;
-    if (id === null || this.wait > 0 || !this.source.snapshot()) return null;
+    if (id === null || this.wait > 0 || this.raise > 0 || !this.source.snapshot()) return null;
     const roundId = rocketRoundOf(id);
     const round = roundId === null ? undefined : this.table?.rounds.get(roundId);
     const ring = roundId === null ? null : this.rounds?.ring(roundId) ?? null;
@@ -297,22 +313,28 @@ export class RocketLauncher {
   /** One frame: the rate's wait, and the launcher drawn in the hand or carried. */
   update(dt: number): void {
     this.wait = Math.max(0, this.wait - dt);
+    this.raise = Math.max(0, this.raise - dt);
     this.draw();
   }
 
   stats(): RocketStats {
     return {
       held: this.held_, carried: this.carried(), rounds: this.held_ === null ? this.roundsFor(this.carried() ?? -1) : this.count(),
-      wait: this.wait, launched: this.launched, lastLaunch: this.lastLaunch && { ...this.lastLaunch },
+      wait: Math.max(this.wait, this.raise), launched: this.launched, lastLaunch: this.lastLaunch && { ...this.lastLaunch },
       backblasts: this.backblasts, lastBackblast: this.lastBackblast && { ...this.lastBackblast },
     };
   }
 
-  /** The launcher's model: on the hand's node while up, on `spinehi`'s `launcher` node while carried. */
+  /**
+   * The launcher's model: on the launcher's own node under the hand from the raise through the still lower's clip to its
+   * end (LATER 2397: `heldNode`, the node the clip's `launcher` track poses; `inHand` the lower's life), else on
+   * `spinehi`'s `launcher` node at the gear's offset (`./launcherHang`, the one way both bodies hang it).
+   */
   private draw(): void {
     const id = this.held_ ?? this.carried();
     const name = id === null ? null : this.table?.arsenal.items.get(id)?.model ?? null;
-    const node = id === null ? null : this.held_ !== null ? this.source.heldNode?.() ?? null : this.source.carryNode?.() ?? null;
+    const hand = id !== null && (this.held_ !== null || this.source.inHand?.() === true);
+    const node = id === null ? null : hand ? this.source.heldNode?.() ?? null : this.source.carryNode?.() ?? null;
     if (!name || !node) { this.undraw(); return; }
     if (this.drawn && this.drawn.node === node && this.drawn.object.name === name) return;
     this.undraw();
@@ -320,16 +342,26 @@ export class RocketLauncher {
     if (!template) return;
     const object = template.clone();
     object.name = name;
-    node.add(object);
+    // AT4-DRAW-r0004 difference (2) (R726; reading, pending review): carried, the tube takes the `launcher` gear's offset
+    // on `spinehi` as other players' do -- at the node's origin its end sat inside the body. LATER 2397: in the hand, the
+    // node's identity on its own node (difference (1)); the offset applied once, by the place, not by `held_` (through the
+    // still lower the tube is in the hand with `held_` already null).
+    hangLauncher(object, node, hand ? 'hand' : 'carry');
     this.drawn = { node, object };
   }
 
-  /** The launcher model's `firepoint` in the world, through its node on the hand; null when it is not drawn up. */
+  /**
+   * Where the rocket leaves, in the world: the raised model's `firepoint`, else its origin (LATER 2120: `./heldItem`
+   * `launcherFirePoint` -- the RPG-7's from its model's origin, the AT4's from its `firepoint`, LAUNCHERS-3P-r0004),
+   * carried through the MODEL's own world matrix; null when it is not drawn up, or when no named point of the model is
+   * in hand (no `LoadedMap.weapons` entry): the eye then, as before. Was `muzzlePoint`: the RPG-7's from its `firepont`.
+   */
   private firepoint(): V3 | null {
     const d = this.drawn;
     if (!d || this.held_ === null) return null;
-    const p = muzzlePoint(this.source.points?.(d.object.name) ?? []);
-    if (!p) return null;
+    const points = this.source.points?.(d.object.name) ?? [];
+    if (!points.length) return null;
+    const p = launcherFirePoint(points);
     d.object.updateWorldMatrix(true, false);
     const v = new Vector3(p[0], p[1], p[2]).applyMatrix4(d.object.matrixWorld);
     return [v.x, v.y, v.z];

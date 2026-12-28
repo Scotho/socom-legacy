@@ -265,7 +265,8 @@ live bit, calls OnSignal(4) then OnSignal(0).
 The masks (`AI_STACK_MASKS_READING`; the switch D:L506481-506571): 0x17 `0x190f4bc0` (D:L506552; 9 and 0x11 in; 1, 2,
 0x17 out), 9 `0x1ffffdfe` (D:L506510), 0x11 `0x190c48c6` (D:L506534; bits 1, 2, 6, 7, 11, 14, 18, 19, 24, 27, 28 --
 V5's correction, 199 §12.2: no 9, no 0x17, no 0x11), 2 `0x3ffffffa` (D:L506489). The CanPush slots: CAiSHostage
-(0x601ec0) refuses 0x10 and admits 0x13 only in sub-states 5 and 6; the other three `return 1` (0x555390). The empty
+(0x601ec0) refuses 0x10 and admits 0x13 only in sub-states 5 and 6; the other three `return 1` (0x555390) at r0001; r0004 online refuses
+every push onto 0x11 but 0x12 (`RESCUED_PUSH_ONLINE_R0004_READING`, 199 §13). The empty
 stack's top is the static `DAT_0066b990` (D:L505613), id and CanPush unread: the port's empty stack admits any push.
 Not modelled: the gate's `+0x265` controller flags and `+0x430` bit 2 (set only with state 1 on the stack).
 
@@ -345,7 +346,8 @@ character from HX-1's welcome list and `hostageState`.
 | `HOSTAGE_CRIES_READING` | server `hostageAi.ts` | `'never online'`: PANIC needs no shared team bit, HELPME flag bit 1 (never passed: D:L434913, 437711, 450478); 189 s14.4 (V2 #16), 199 s8 |
 | `HOSTAGE_EVENTS_READING` | server `hostageAi.ts` | `'mask 0'`: `FUN_00572d70` zeroes every AI event mask online (189 s2) |
 | `STANCE_DELAY_READING` | server `hostageAi.ts` | `{ base: 0.25, spread: 0.95 }` = 0.25 + U(0, 0.95) s, U the room's seeded random (`FUN_00563100` D:L427285-427300; the countdown D:L432948-432953) |
-| `AI_STACK_MASKS_READING` | server `hostageAi.ts` (`stateCanPush`) | the four allowed-next masks (D:L506489, 506510, 506534, 506552) and the CanPush slots (0x601ec0; 0x555390), 199 s1, s12.2 |
+| `AI_STACK_MASKS_READING` | server `hostageAi.ts` (`stateCanPush`) | the four allowed-next masks (D:L506489, 506510, 506534, 506552) and the CanPush slots (0x601ec0; 0x555390 -- r0001's; CAiSRescued's is superseded at r0004, the row below), 199 s1, s12.2, s13 |
+| `RESCUED_PUSH_ONLINE_R0004_READING` | server `hostageAi.ts` (`stateCanPush`) | `false`: CAiSRescued's slot +0x1c at r0004, `FUN_0055e8a0` (D4:L461366-461371), no online; supersedes r0001's 0x555390 `return 1` (OT.R97); reading, pending review; 199 s13 |
 | `AI_FRAME_READING` | server `hostageAi.ts` | `'game frame'`: the caller steps at `GAME_FRAME_DT` (the driver's dt, D:L506884; research 208) |
 | Retired: former stationary follow stub | server `hostageFollow.ts` | Superseded by HF-FOLLOW; research 334-335 own the remaining controller, physical actor-contact/delayed-yield and vehicle-binding gaps; live-actor occupancy stamps are built. |
 | `HOSTAGE_FADE_READING` | server `hostageAi.ts` | `{ rate: 0.75 }` /s, clamped [0, 1], hidden at 0 (D:L422191-422212; 199 s2, s12.3). Owed: C2 (the fade time after a rescue) |
@@ -514,8 +516,7 @@ room, SwiftShader; before and after pictures kept out of git). Not measured: the
   The follow's posture copy is taken to use the same writer as `setStance`; `FUN_00562c80` (the prone downgrade's test)
   is not read.
 - Tests: `packages/match/test/hostageStartPose.test.ts` (new); updated `hostageAi`, `hostageCower`, `hostageShotAt`
-  (the escortee stands; the 0x13 exit's re-ask measured on the Seal set); `hitboxTrace` and central
-  `roomHostageOrderEye` force the kneel as a test instrument (their subject is the pick on a kneeling body).
+  (the escortee stands; the 0x13 exit's re-ask measured on the Seal set); `hitboxTrace` forces the kneel as a test instrument (its subject is the pick on a kneeling body).
   `hitboxTraceOutputs`' two hashes RE-PINNED (f9a137f1d3; base fde26bd205 vs the branch printed on Shadow PC 5, a PC run):
   off = on on both rooms; MP6's order now lands at the shallow pitches -15..-27 (a standing, taller hostage); on the flat
   floor rounds 1-2 at feet + 9.5 now kill hostage 1 (3254 trace lines, was 3304) -- inferred: the placeholder body's part

@@ -13,11 +13,13 @@
      "ops": [
       {
        "op": "call",
-       "anim": "shell_eject"
+       "anim": "shell_eject",
+       "inherits": true
       },
       {
        "op": "call",
-       "anim": "shell_smoke_med"
+       "anim": "shell_smoke_med",
+       "inherits": true
       }
      ]
     }
@@ -35,15 +37,18 @@
      "ops": [
       {
        "op": "call",
-       "anim": "shell_eject"
+       "anim": "shell_eject",
+       "inherits": true
       },
       {
        "op": "call",
-       "anim": "flash_fire_hider"
+       "anim": "flash_fire_hider",
+       "inherits": true
       },
       {
        "op": "call",
-       "anim": "shell_smoke_med"
+       "anim": "shell_smoke_med",
+       "inherits": true
       }
      ]
     }
@@ -61,11 +66,13 @@
      "ops": [
       {
        "op": "call",
-       "anim": "zoom_fire_silent"
+       "anim": "zoom_fire_silent",
+       "inherits": true
       },
       {
        "op": "call",
-       "anim": "shell_smoke_med"
+       "anim": "shell_smoke_med",
+       "inherits": true
       }
      ]
     }
@@ -83,11 +90,13 @@
      "ops": [
       {
        "op": "call",
-       "anim": "zoom_flash_fire"
+       "anim": "zoom_flash_fire",
+       "inherits": true
       },
       {
        "op": "call",
-       "anim": "shell_smoke_med"
+       "anim": "shell_smoke_med",
+       "inherits": true
       }
      ]
     }
@@ -158,6 +167,23 @@
         "node": -7,
         "frame": -6,
         "direction": [
+         0,
+         0,
+         0
+        ],
+        "fixedVelocity": [
+         0,
+         0,
+         0
+        ],
+        "fixedAccel": [
+         0,
+         0,
+         0
+        ],
+        "extra": null,
+        "sequence": null,
+        "euler": [
          0,
          0,
          0
@@ -276,6 +302,23 @@
         "node": -7,
         "frame": -6,
         "direction": [
+         0,
+         0,
+         0
+        ],
+        "fixedVelocity": [
+         0,
+         0,
+         0
+        ],
+        "fixedAccel": [
+         0,
+         0,
+         0
+        ],
+        "extra": null,
+        "sequence": null,
+        "euler": [
          0,
          0,
          0
@@ -443,6 +486,7 @@
          0
         ],
         "friction": 0,
+        "wind": 0,
         "size": [
          2,
          3
@@ -664,6 +708,7 @@
          0
         ],
         "friction": 0,
+        "wind": 0,
         "size": [
          0.800000011920929,
          1.399999976158142
@@ -923,6 +968,23 @@
          0.5555555820465088,
          -0.4444444179534912
         ],
+        "fixedVelocity": [
+         0,
+         0,
+         0
+        ],
+        "fixedAccel": [
+         0,
+         -111.11111450195312,
+         88.88888549804688
+        ],
+        "extra": null,
+        "sequence": null,
+        "euler": [
+         0,
+         0,
+         0
+        ],
         "launch": {
          "azimuth": 0,
          "zenith": 50,
@@ -961,6 +1023,23 @@
          -0.4444444179534912,
          0.5555555820465088,
          1.9427282893502706e-8
+        ],
+        "fixedVelocity": [
+         0,
+         0,
+         0
+        ],
+        "fixedAccel": [
+         57.777774810791016,
+         -72.22222900390625,
+         -0.0000025255467335227877
+        ],
+        "extra": null,
+        "sequence": null,
+        "euler": [
+         0,
+         0,
+         0
         ],
         "launch": {
          "azimuth": 90,
@@ -1073,6 +1152,7 @@
          -560
         ],
         "friction": 2,
+        "wind": 0.10000000149011612,
         "size": [
          0.5,
          0.800000011920929
@@ -1178,22 +1258,42 @@
       {
        "op": "call",
        "anim": "dust_explode_long",
-       "place": -7
+       "place": -7,
+       "from": [
+        0,
+        0,
+        0
+       ]
       },
       {
        "op": "call",
        "anim": "light_flash_large",
-       "place": -7
+       "place": -7,
+       "from": [
+        0,
+        0,
+        0
+       ]
       },
       {
        "op": "call",
        "anim": "bsmoke_explode_large",
-       "place": -7
+       "place": -7,
+       "from": [
+        0,
+        0,
+        0
+       ]
       },
       {
        "op": "call",
        "anim": "dust_ground_roll",
-       "place": -7
+       "place": -7,
+       "from": [
+        0,
+        5,
+        0
+       ]
       }
      ]
     },
@@ -1297,6 +1397,7 @@
          0
         ],
         "friction": 60,
+        "wind": 0,
         "size": [
          1.399999976158142,
          1.899999976158142
@@ -1372,7 +1473,8 @@
       },
       {
        "op": "call",
-       "anim": "frag_grenade"
+       "anim": "frag_grenade",
+       "inherits": true
       }
      ]
     }
@@ -1412,27 +1514,52 @@
       {
        "op": "call",
        "anim": "dust_explode_long",
-       "place": -7
+       "place": -7,
+       "from": [
+        0,
+        0,
+        0
+       ]
       },
       {
        "op": "call",
        "anim": "dust_explode_plume",
-       "place": -7
+       "place": -7,
+       "from": [
+        0,
+        0,
+        0
+       ]
       },
       {
        "op": "call",
        "anim": "bsmoke_explode_large",
-       "place": -7
+       "place": -7,
+       "from": [
+        0,
+        0,
+        0
+       ]
       },
       {
        "op": "call",
        "anim": "HE_light_flash_large",
-       "place": -7
+       "place": -7,
+       "from": [
+        0,
+        10,
+        0
+       ]
       },
       {
        "op": "call",
        "anim": "fire_explode_small",
-       "place": -7
+       "place": -7,
+       "from": [
+        0,
+        0,
+        0
+       ]
       }
      ]
     },
@@ -1616,6 +1743,7 @@
          0
         ],
         "friction": 60,
+        "wind": 0,
         "size": [
          0.5,
          0.75
@@ -1762,6 +1890,7 @@
          0
         ],
         "friction": 60,
+        "wind": 0,
         "size": [
          1,
          1.2000000476837158
@@ -1924,6 +2053,7 @@
          0
         ],
         "friction": 5,
+        "wind": 0,
         "size": [
          0.07999999821186066,
          0.10000000149011612
@@ -2069,6 +2199,7 @@
          0
         ],
         "friction": 5,
+        "wind": 0,
         "size": [
          0.07999999821186066,
          0.10000000149011612
@@ -2211,6 +2342,7 @@
          0
         ],
         "friction": 5,
+        "wind": 0,
         "size": [
          0.07999999821186066,
          0.20000000298023224
@@ -2362,6 +2494,7 @@
          0
         ],
         "friction": 10,
+        "wind": 0,
         "size": [
          0.6000000238418579,
          0.699999988079071
@@ -2448,7 +2581,8 @@
      "ops": [
       {
        "op": "call",
-       "anim": "bullet_hit_stone"
+       "anim": "bullet_hit_stone",
+       "inherits": true
       }
      ]
     }

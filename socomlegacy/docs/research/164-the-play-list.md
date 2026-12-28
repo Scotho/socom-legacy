@@ -91,17 +91,14 @@ original lists 24 rows, every one selectable. `PLAY_LIST_FIRST_RELEASE_READING`:
 three maps of `FIRST_RELEASE_MAPS` (the server's own set, `lobby.ts`) as plain [number, name] rows in
 `missionlist.rdr`'s order -- 51 VIGILANCE, 72 CROSSROADS, 2 FROSTFIRE -- and writes no other row. That is the original's
 own way with a row a game cannot take: `FUN_00274940` leaves it out of the list, never disables it -- with respawn on,
-every mission not SUPPRESSION (D:L121528-121530); any mission whose archive is absent (D:L121535). The server refuses
-any other map at the report regardless (`MAP_NOT_OFFERED_STATUS_PLACEHOLDER`, research 159 §3.4), so a modified page
-gains nothing. Four since 2026-10-12 (OT.R45): §7.
+every mission not SUPPRESSION (D:L121528-121530); any mission whose archive is absent (D:L121535).  Four since 2026-10-12 (OT.R45): §7.
 
 **Medley and Random are left out.** `FUN_00274940` writes them whenever respawn is off (D:L121503-121512), before its
 mission filter and outside it, so the original's filter never drops them on the path (respawn stays off, OT.R21). They
 are not maps, and they would play maps the release does not offer: `SetMPMissionSeq` expands Medley over every present
 multiplayer mission in `missionlist.rdr`'s order, 51, 52, 53, 61 ... -- 29 entries, all 22 maps (`FUN_002c8db0`) -- and
 Random writes one map drawn by `FUN_002c8840` (M1's bag) at creation, research 203 §14. The page answers no
-`SetMPMissionSeq` either (`CREATE_GAME_ENTRY_COMMANDS`: parked), so a Medley would reach the report as 254 and be
-refused. `availableMissionRows` lists them only when the offered set holds them (`offered`).
+`SetMPMissionSeq` either (`CREATE_GAME_ENTRY_COMMANDS`: parked). `availableMissionRows` lists them only when the offered set holds them (`offered`).
 
 **Row 0 is not Medley (`PLAY_LIST_NO_MEDLEY_ROW_READING`).** The set's `add_a_mission` (CROSS on AVAILABLE MAPS) tests
 `IF tmp_idx == 0 AND mp_allow_respawn == 0` -- row 0 with respawn off -- and takes it for Medley: `IsMedleyGame` 1, the
@@ -240,9 +237,7 @@ server's and `@s2u/ui`'s), so the rows are 51 VIGILANCE, 72 CROSSROADS, 2 FROSTF
 still the file's, read off the disc's `missionlist.rdr` (`createGameCommands.test.ts`; Night Stalker is its 17th
 multiplayer record, after Desert Glory, MP6), never chosen. Its picture is `CGPic7`, `mp7MissPic.tif` in UICG
 (`createGamePictureDisc.test.ts`, `frontEndAssets.test.ts`). OT.R42's "only the 3 maps" is superseded; the rule of
-§3 -- the rows not offered left out, never greyed -- is unchanged. The default list bounds CREATE GAME and a
-created game only: the match server's own map rooms play every map its source holds (`server.ts` `playedMaps`,
-`GET /maps`).
+§3 -- the rows not offered left out, never greyed -- is unchanged. 
 
 **Six since V13-3 (V13-2 made it five, The Ruins; V13-3 the sixth, Blizzard -- the owner, 2026-11-07: "ruins tonight, blizzard in the next one"; OT.R58 amended, the v0.4.13 plan's V13.R1-R2).** `FIRST_RELEASE_MAPS` is
 MP1, MP2, MP7, MP12, MP51, MP72 -- one list, `@s2u/ui`'s numbers, from which central's `lobby.ts` derives its stems --
@@ -266,5 +261,4 @@ same code (DF.R2), no new code. Their pictures are `CGPic71` and `CGPic6`, `mp71
 UICG (`createGamePictureDisc.test.ts` with `SOCOM_DISC`: both drawn, nothing undrawn). With eight rows the list's window
 no longer holds every row at the opening: the dev-disc picture check draws rows 0-6 with the focus on VIGILANCE and THE
 RUINS only once the focus has walked down and the window scrolled (`ListboxWidget.top`) -- the LISTBOX's own scroll, the
-popup's layout unchanged. `add_a_mission`'s `num_missions < 12` bound on the selection is untouched. The match
-server's own rooms are unchanged: they play every map their source holds.
+popup's layout unchanged. `add_a_mission`'s `num_missions < 12` bound on the selection is untouched. 

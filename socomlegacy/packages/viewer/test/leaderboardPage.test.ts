@@ -55,8 +55,9 @@ const WEAPONS = [{ weapon: 'M4A1', kills: 1204 }, { weapon: 'SR-25', kills: 300 
 const WINS_SINCE = Date.UTC(2026, 10, 3, 9, 0);
 /** LATER 1798 stage 6: the clans' board, invented. */
 const CLANS = [
-  { pos: 1, tag: 'NSW', name: 'Invented Seals', members: 12, score: 1800 }, { pos: 2, tag: null, name: 'Untagged Invented', members: 3, score: 1200 },
-  ...Array.from({ length: 28 }, (_, i) => ({ pos: i + 3, tag: `T${i}`, name: `Clan ${i + 3}`, members: 2, score: 1000 - i })),
+  { pos: 1, tag: 'NSW', name: 'Invented Seals', members: 12, score: 1800, wins: 20, losses: 5, wl: 4, games: 27 },
+  { pos: 2, tag: null, name: 'Untagged Invented', members: 3, score: 1200 },   // LATER 1894: an older central's row, no W/L
+  ...Array.from({ length: 28 }, (_, i) => ({ pos: i + 3, tag: `T${i}`, name: `Clan ${i + 3}`, members: 2, score: 1000 - i, wins: i, losses: 3, wl: Math.round((i * 100) / 3) / 100, games: i + 3 })),
 ];
 /** LATER 1894: a week's clans, invented (the sum of the members' period Score). */
 const WEEK_CLANS = [
@@ -95,8 +96,13 @@ function central(total = 60, opts: { fail?: boolean; find?: Record<string, numbe
       const from = Number(q['from'] ?? 1);
       const count = Number(q['count'] ?? 25);
       // LATER 1894: a week's or a day's clans are central's own fold (WEEK_CLANS here)
-      const all = (q['period'] !== undefined && q['period'] !== 'all' ? WEEK_CLANS : CLANS).slice(0, opts.clans ?? CLANS.length);
-      return { status: 200, body: { total: all.length, from, count, rows: all.slice(from - 1, from - 1 + count) } };
+      const own = (q['period'] !== undefined && q['period'] !== 'all' ? WEEK_CLANS : CLANS).slice(0, opts.clans ?? CLANS.length);
+      // LATER 1894: by=wins|wl re-rank (central's rankClans), positions from 1; wl only clans with 10 matches played as a clan
+      const by = q['by'] ?? 'score';
+      const n = (r: Record<string, unknown>, k: string): number => (typeof r[k] === 'number' ? r[k] as number : 0);
+      const all = by === 'score' ? own : own.filter((r) => by !== 'wl' || n(r, 'games') >= 10)
+        .sort((a, b) => n(b, by) - n(a, by)).map((r, i) => ({ ...r, pos: i + 1 }));
+      return { status: 200, body: { by, total: all.length, from, count, qualifier: by === 'wl' ? 10 : null, winsSince: WINS_SINCE, rows: all.slice(from - 1, from - 1 + count) } };
     }
     if (path === '/api/ladder/find') {
       const pos = opts.find?.[q['name'] ?? ''];
@@ -154,9 +160,9 @@ describe('the URLs and the paging (pure)', () => {
   });
 
   it('the address: board, period, page and (kills only) weapon, read by hand and written short', () => {
-    expect(stateOf('?by=kills&weapon=M4A1%20Mod%20%26%20x&period=week')).toEqual({ by: 'kills', period: 'week', from: 4, weapon: 'M4A1 Mod & x' });
+    expect(stateOf('?by=kills&weapon=M4A1%20Mod%20%26%20x&period=week')).toEqual({ by: 'kills', period: 'week', from: 4, weapon: 'M4A1 Mod & x', sort: 'score' });
     expect(stateOf('?by=kd&weapon=M4A1').weapon).toBeNull();
-    expect(stateOf('?by=nope&period=%3Cx%3E&from=-3')).toEqual({ by: 'score', period: 'all', from: 4, weapon: null });
+    expect(stateOf('?by=nope&period=%3Cx%3E&from=-3')).toEqual({ by: 'score', period: 'all', from: 4, weapon: null, sort: 'score' });
     expect(stateOf('?from=30').from).toBe(4);
     expect(queryOf({ by: 'kills', period: 'week', from: 4, weapon: 'SR-25 & co' })).toBe('?by=kills&period=week&weapon=SR-25%20%26%20co');
     expect(queryOf({ by: 'score', period: 'all', from: 4, weapon: 'M4A1' })).toBe('');
@@ -343,6 +349,8 @@ describe('LCM.R13: the rail of boards and the period switch', () => {
     const rail = root.querySelector('nav.lb-rail')!;
     expect(rail.getAttribute('aria-label')).toBe('Boards');
     const tabs = [...rail.querySelectorAll<HTMLButtonElement>('.lb-rail-tabs button')];
+    expect([...rail.querySelectorAll('button')].every(r => r.classList.contains('s2u-choice'))).toBe(true);
+    expect(readFileSync(resolve(here, '../src/leaderboard/leaderboard.css'), 'utf8')).not.toMatch(/clip-path|skew\(/);
     expect(tabs.map((t) => text(t.querySelector('.lb-rb-t')))).toEqual(['Score', 'Kills', 'K/D', 'HS %', 'Objectives']);
     expect(tabs.map((t) => text(t.querySelector('.lb-rb-n')))).toEqual(['01', '02', '03', '04', '05']);
     expect(text(tabs[0]!.querySelector('.lb-rb-d'))).toBe('Ghostline · 1,667');
@@ -458,7 +466,7 @@ describe('LATER 1798 stage 6: the Wins and W/L boards and the Clans tab', () => 
     expect(text(root.querySelector('.sp-state h3'))).toBe('No one has 25 games yet');
   });
 
-  it('the Clans tab: /api/ladder/clans from No. 1 -- rank, tag, name, members, score; no W/L, no cards', async () => {
+  it('the Clans tab: /api/ladder/clans from No. 1 -- rank, tag, name, members, score, W, L, W/L (LATER 1894); no cards', async () => {
     const c = central(60);
     const root = await mount(c);
     railRow(root, 'clans').click();
@@ -467,13 +475,14 @@ describe('LATER 1798 stage 6: the Wins and W/L boards and the Clans tab', () => 
     expect(window.location.search).toBe('?by=clans');
     expect(text(root.querySelector('.lb-sh-title'))).toBe('Clans');
     const heads = [...root.querySelectorAll('.lb-clans .lb-lh [role="columnheader"]')].map((h) => text(h));
-    expect(heads).toEqual(['#', 'Tag', 'Clan', 'Members', 'Score']);
+    expect(heads).toEqual(['#', 'Tag', 'Clan', 'Members', 'Score', 'W', 'L', 'W/L']);
     const rows = [...root.querySelectorAll('.lb-clans .lb-row')];
     expect(rows).toHaveLength(25);
     expect(['pos', 'tag', 'nm', 'mb', 'mv'].map((k) => text(rows[0]!.querySelector(`[data-c="${k}"]`)))).toEqual(['1', 'NSW', 'Invented Seals', '12', '1,800']);
     expect(text(rows[1]!.querySelector('[data-c="tag"]'))).toBe('–');
     expect(root.querySelector('.lb-podium')).toBeNull();
-    expect(root.querySelector('.lb-clans [data-c="wl"]')).toBeNull();
+    expect(['w', 'l', 'wl'].map((k) => text(rows[0]!.querySelector(`[data-c="${k}"]`)))).toEqual(['20', '5', '4.00']);
+    expect(['w', 'l', 'wl'].map((k) => text(rows[1]!.querySelector(`[data-c="${k}"]`)))).toEqual(['–', '–', '–']);   // an older central
     expect(text(root.querySelector('.lb-sh-n'))).toBe('30 ranked · page 1 of 2');
     expect(text(root.querySelector('.lb-sh-eyebrow'))).toBe('Board 16 / 16 · All time');
     expect(period(root, 'week').disabled).toBe(false);   // LATER 1894: the Clans tab has the periods too
@@ -489,9 +498,97 @@ describe('LATER 1798 stage 6: the Wins and W/L boards and the Clans tab', () => 
     const root = await mountAt('?by=clans', c);
     expect(lastAsk(c.asked, '/api/ladder/clans')).toBe('/api/ladder/clans?from=1&count=25');
     expect(text(root.querySelector('.sp-state h3'))).toBe('No clans ranked yet');
-    expect(stateOf('?by=clans&period=day&from=26')).toEqual({ by: 'clans', period: 'day', from: 26, weapon: null });
+    expect(stateOf('?by=clans&period=day&from=26')).toEqual({ by: 'clans', period: 'day', from: 26, weapon: null, sort: 'score' });
     expect(stateOf('?by=clans&from=4').from).toBe(1);
     expect(queryOf({ by: 'clans', period: 'all', from: 1, weapon: null })).toBe('?by=clans');
+  });
+});
+
+describe('LATER 1894: the clans\' W/L and the Clans tab\'s sorts (Score, W, W/L)', () => {
+  const heads = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('.lb-clans .lb-lh [role="columnheader"]')];
+  const head = (root: HTMLElement, c: string) => heads(root).find((h) => h.dataset['c'] === c)!;
+
+  it('Score is marked descending; W and W/L are buttons that ask by= from No. 1 and write sort= to the address', async () => {
+    const c = central(60);
+    const root = await mountAt('?by=clans', c);
+    expect(head(root, 'mv').getAttribute('aria-sort')).toBe('descending');
+    expect(head(root, 'l').querySelector('button')).toBeNull();   // L sorts nothing, as on the players' list
+    head(root, 'wl').querySelector<HTMLButtonElement>('button')!.click();
+    await vi.waitFor(() => expect(lastAsk(c.asked, '/api/ladder/clans')).toBe('/api/ladder/clans?from=1&count=25&by=wl'));
+    await vi.waitFor(() => expect(head(root, 'wl').getAttribute('aria-sort')).toBe('descending'));
+    expect(window.location.search).toBe('?by=clans&sort=wl');
+    expect(head(root, 'mv').querySelector('button')).not.toBeNull();   // Score asks its order back
+    expect(text(root.querySelector('.lb-sh-n'))).toBe('22 ranked · 10+ matches played as a clan · matches with 2+ members on one side · current members · since 2026-11-03');
+    expect(text(root.querySelector('.lb-clans .lb-row [data-c="nm"]'))).toBe('Clan 30');
+    expect(document.activeElement?.closest('[role="columnheader"]')?.getAttribute('data-c')).toBe('wl');   // the keyboard keeps its place
+    head(root, 'w').querySelector<HTMLButtonElement>('button')!.click();
+    await vi.waitFor(() => expect(lastAsk(c.asked, '/api/ladder/clans')).toBe('/api/ladder/clans?from=1&count=25&by=wins'));
+    await vi.waitFor(() => expect(window.location.search).toBe('?by=clans&sort=wins'));
+    expect(text(root.querySelector('.lb-sh-n'))).toBe('30 ranked · page 1 of 2 · matches with 2+ members on one side · current members · since 2026-11-03');
+  });
+
+  it('Square is Sort on the Clans tab (Score, W, W/L, round again) and Find on every players\' board; the prompt bar says which', async () => {
+    const c = central(60);
+    const root = await mountAt('?by=clans', c);
+    const sq = (): HTMLButtonElement => root.querySelector<HTMLButtonElement>('.lb-prompt button[data-btn="square"]')!;
+    expect(sq().getAttribute('aria-label')).toBe('Sort');
+    expect(text(root.querySelector('.lb-pgp--find .lb-pl'))).toBe('Sort');
+    for (const want of ['by=wins', 'by=wl']) {
+      sq().click();
+      await vi.waitFor(() => expect(lastAsk(c.asked, '/api/ladder/clans')).toBe(`/api/ladder/clans?from=1&count=25&${want}`));
+    }
+    sq().click();
+    await vi.waitFor(() => expect(lastAsk(c.asked, '/api/ladder/clans')).toBe('/api/ladder/clans?from=1&count=25'));
+    await vi.waitFor(() => expect(window.location.search).toBe('?by=clans'));
+    railRow(root, 'score').click();
+    await vi.waitFor(() => expect(sq().getAttribute('aria-label')).toBe('Find'));
+    expect(text(root.querySelector('.lb-pgp--find .lb-pl'))).toBe('Find');
+  });
+
+  it('a period keeps the sort; another board drops it; an empty W/L sort names its minimum', async () => {
+    const c = central(60);
+    const root = await mountAt('?by=clans&sort=wl&period=week', c);
+    expect(lastAsk(c.asked, '/api/ladder/clans')).toBe('/api/ladder/clans?from=1&count=25&period=week&by=wl');
+    expect(text(root.querySelector('.sp-state h3'))).toBe('No clan has played 10 matches as a clan yet');
+    period(root, 'day').click();
+    await vi.waitFor(() => expect(lastAsk(c.asked, '/api/ladder/clans')).toBe('/api/ladder/clans?from=1&count=25&period=day&by=wl'));
+    railRow(root, 'kills').click();
+    await vi.waitFor(() => expect(window.location.search).toBe('?by=kills&period=day'));
+    railRow(root, 'clans').click();
+    await vi.waitFor(() => expect(lastAsk(c.asked, '/api/ladder/clans')).toBe('/api/ladder/clans?from=1&count=25&period=day'));
+  });
+
+  it('review 1: an older central that ignores by= -- the page marks the order it ANSWERED (Score), not the one asked', async () => {
+    const c = central(60);
+    const old: LeaderboardFetch = async (url) => {
+      const r = await c.fetchJson(url.replace(/&by=(wins|wl)/, ''));
+      const body = r.body as Record<string, unknown>;
+      if (url.includes('/api/ladder/clans')) { delete body['by']; delete body['qualifier']; delete body['winsSince']; }
+      return r;
+    };
+    const root = await mountAt('?by=clans&sort=wins', { fetchJson: old });
+    expect(head(root, 'mv').getAttribute('aria-sort')).toBe('descending');
+    expect(head(root, 'w').getAttribute('aria-sort')).toBeNull();
+    expect(text(root.querySelector('.lb-sh-n'))).toBe('30 ranked · page 1 of 2');
+  });
+
+  it('review 2: an empty W/L sort offers Score back from the panel', async () => {
+    const c = central(60);
+    const root = await mountAt('?by=clans&sort=wl&period=week', c);
+    const back = root.querySelector<HTMLButtonElement>('.sp-state button')!;
+    expect(text(back)).toBe('Score');
+    back.click();
+    await vi.waitFor(() => expect(lastAsk(c.asked, '/api/ladder/clans')).toBe('/api/ladder/clans?from=1&count=25&period=week'));
+    await vi.waitFor(() => expect(window.location.search).toBe('?by=clans&period=week'));
+  });
+
+  it('the address: sort= on the Clans tab only, wins or wl, written only when not Score', () => {
+    expect(stateOf('?by=clans&sort=wins').sort).toBe('wins');
+    expect(stateOf('?by=clans&sort=wl&from=26')).toEqual({ by: 'clans', period: 'all', from: 26, weapon: null, sort: 'wl' });
+    for (const q of ['?by=clans&sort=kills', '?by=clans&sort=', '?by=score&sort=wins', '?sort=wl']) expect(stateOf(q).sort, q).toBe('score');
+    expect(queryOf({ by: 'clans', period: 'week', from: 1, weapon: null, sort: 'wl' })).toBe('?by=clans&period=week&sort=wl');
+    expect(queryOf({ by: 'clans', period: 'all', from: 1, weapon: null, sort: 'score' })).toBe('?by=clans');
+    expect(queryOf({ by: 'kills', period: 'all', from: 4, weapon: null, sort: 'wins' })).toBe('?by=kills');
   });
 });
 
@@ -544,6 +641,32 @@ describe('LCM.R12: one small chip says whose ranking it is', () => {
     const root = await mountAt('?by=clans', central(60));
     await vi.waitFor(() => expect(text(root.querySelector('.sp-chip'))).toBe('Game ranking'));
     expect(root.querySelector('.sp-chip')!.classList.contains('is-game')).toBe(true);
+  });
+
+  // LATER 1894, the Codex review cx-clans item 3 (R2061 (2) (c)): the chip read only the tab, period and weapon, so all
+  // time's Clans sorted by W or W/L (ours, BOARD_CLAN_WIN_LOSS_ADAPTATION) still claimed the game's CLAN RANKING. By the
+  // sort central ANSWERED: Score keeps "Game ranking" (all time), W and W/L say "Ours" in every period; an older central
+  // that ignores by= answers Score, and the chip says so.
+  it('LATER 1894 (cx-clans 3): on the Clans tab the chip follows the answered sort -- "Ours" under W and W/L, every period', async () => {
+    const chipOf = async (q: string, c: { fetchJson: LeaderboardFetch }, want: string): Promise<void> => {
+      document.body.replaceChildren();
+      const root = await mountAt(q, c);
+      await vi.waitFor(() => expect(text(root.querySelector('.sp-chip')), q).toBe(want));
+      expect(root.querySelector('.sp-chip')!.classList.contains('is-game'), q).toBe(want === 'Game ranking');
+    };
+    const c = central(60);
+    for (const [q, want] of [
+      ['?by=clans', 'Game ranking'], ['?by=clans&sort=wins', 'Ours'], ['?by=clans&sort=wl', 'Ours'],
+      ['?by=clans&period=week', 'Ours'], ['?by=clans&period=week&sort=wins', 'Ours'], ['?by=clans&period=week&sort=wl', 'Ours'],
+      ['?by=clans&period=day', 'Ours'], ['?by=clans&period=day&sort=wins', 'Ours'], ['?by=clans&period=day&sort=wl', 'Ours'],
+    ] as const) await chipOf(q, c, want);
+    const old: LeaderboardFetch = async (url) => {
+      const r = await c.fetchJson(url.replace(/&by=(wins|wl)/, ''));
+      const body = r.body as Record<string, unknown>;
+      if (url.includes('/api/ladder/clans')) { delete body['by']; delete body['qualifier']; delete body['winsSince']; }
+      return r;
+    };
+    await chipOf('?by=clans&sort=wins', { fetchJson: old }, 'Game ranking');   // answered Score: the game's ranking
   });
 });
 

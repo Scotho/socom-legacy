@@ -50,7 +50,7 @@ export const FOURTH_UNLOCK_READING = 0 as const;
 
 /**
  * CAMPAIGN_UNLOCKS_EARNED_RULING -- OT.R91, an owner-ruled departure from the original (socomlegacy/docs/MISSION.md). The
- * owner, Craig, 2026-10-31, verbatim: "Next: please unlock all characters that are available in the online mode in
+ * owner, Scotho, 2026-10-31, verbatim: "Next: please unlock all characters that are available in the online mode in
  * armory by default." and, asked to confirm: "yes there is no campaign, so we unlock all campaign characters." The
  * original reads each `Set<Name>` PERSIST valve off the player's card, 0 on a fresh one (`FOURTH_UNLOCK_READING`,
  * unchanged), so its MP ARMORY locks the fourth column on maps 51-83; redotcom has no campaign, so with this true every

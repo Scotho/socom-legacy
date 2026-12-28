@@ -1,5 +1,5 @@
 {
-  "commit": "75477eb0e2",
+  "commit": "df9637eb76",
   "sprints": [
     {
       "number": 6,
@@ -1419,6 +1419,36 @@
       "id": "2026-12-09-launcher-submenus",
       "date": "2026-12-09",
       "title": "Launcher submenus (lane UI) -- plan"
+    },
+    {
+      "id": "2026-12-09-replay-clips",
+      "date": "2026-12-09",
+      "title": "Replay kill highlights and video clips -- plan"
+    },
+    {
+      "id": "2026-12-09-xbox-lite-pickups",
+      "date": "2026-12-09",
+      "title": "Xbox lite dropped-weapon pickups -- plan"
+    },
+    {
+      "id": "2026-12-10-chain-reaction-roof",
+      "date": "2026-12-10",
+      "title": "Chain Reaction rooftop visibility"
+    },
+    {
+      "id": "2026-12-13-launcher-sign-in",
+      "date": "2026-12-13",
+      "title": "Launcher sign-in"
+    },
+    {
+      "id": "2026-12-14-hud-qol",
+      "date": "2026-12-14",
+      "title": "In-match HUD customization and chat history"
+    },
+    {
+      "id": "2026-12-14-replay-events",
+      "date": "2026-12-14",
+      "title": "Replay events and controls -- plan"
     }
   ],
   "issues": {
@@ -1507,12 +1537,60 @@
   },
   "news": [
     {
-      "date": "2026-12-08",
+      "date": "2026-12-22",
+      "id": "2026-11-28-r0004-parity-push",
+      "title": "The r0004 parity push (v0.4.34)",
+      "summary": "bring the port's transcriptions up to r0004 where the r0004 triage of changed functions finds a real change, prove the changes with captures where a capture is owed, and land them in v0.4.34.",
+      "state": "closed",
+      "source": "docs/plans/2026-11-28-r0004-parity-push.md, ## Log, 2026-12-22"
+    },
+    {
+      "date": "2026-12-20",
       "id": "2026-11-21-mega-sprint",
       "title": "The mega sprint, 2026-11-21 to v0.4.30",
       "summary": "v0.4.30 -- the owner's three lanes (a tester's list, the walls on the game's frame, the video page), tier 1's rows of PLAN-1-SCOPE, and what the checkpoint (Sunday 12:00Z, may slip to 15:00Z) and the freeze (18:00Z) let in.",
       "state": "landed",
-      "source": "docs/plans/2026-11-21-mega-sprint.md, ## Log, 2026-12-08"
+      "source": "docs/plans/2026-11-21-mega-sprint.md, ## Log, 2026-12-20"
+    },
+    {
+      "date": "2026-12-13",
+      "id": "2026-10-26-dispatch-process",
+      "title": "The dispatch process",
+      "summary": "the way work is briefed, run, reviewed, batched and landed -- the dispatch process -- written down so that a new session on any host can take the dispatch seat over from this plan alone, with room for more seats, tiers and lanes.",
+      "state": "landed",
+      "source": "docs/plans/2026-10-26-dispatch-process.md, ## Log, 2026-12-13"
+    },
+    {
+      "date": "2026-12-13",
+      "id": "2026-11-30-cpu-frame-budget",
+      "title": "CPU frame budget: 60 fps on the Xbox Series X with the base renderer",
+      "summary": "decide, on measurements, whether the base renderer can hold about 60 fps on the Series X in a 16-seat match -- and if it can, the order of the changes that get it there.",
+      "state": "landed",
+      "source": "docs/plans/2026-11-30-cpu-frame-budget.md, ## Log, 2026-12-13"
+    },
+    {
+      "date": "2026-12-13",
+      "id": "2026-12-09-replay-clips",
+      "title": "Replay kill highlights and video clips",
+      "summary": "Find a player's recorded kills by round, jump to them, and download chosen portions as a video or montage.",
+      "state": "landed",
+      "source": "docs/plans/2026-12-09-replay-clips.md, ## Log, 2026-12-13"
+    },
+    {
+      "date": "2026-12-13",
+      "id": "2026-12-09-xbox-lite-pickups",
+      "title": "Xbox lite dropped-weapon pickups",
+      "summary": "Mount the base game's dropped-weapon selection, claim and pickup presentation in Xbox lite.",
+      "state": "landed",
+      "source": "docs/plans/2026-12-09-xbox-lite-pickups.md, ## Log, 2026-12-13"
+    },
+    {
+      "date": "2026-12-12",
+      "id": "2026-11-11-players-view",
+      "title": "The player's view (spectating and replays)",
+      "summary": "a watcher -- a dead player watching a teammate, a spectator following a player, a replay's viewer -- can switch to the watched player's own picture: his third-person camera, his scope, first-person, binocular and night-vision views, moving…",
+      "state": "closed",
+      "source": "docs/plans/2026-11-11-players-view.md, ## Log, 2026-12-12"
     },
     {
       "date": "2026-11-26",
@@ -1537,14 +1615,6 @@
       "summary": "the Forge's next batch, scoped for the main controller and the owner to order: the vanilla Map Settings online (class 1), switches and ambient objects as agent features, the Inspector in one frame with finer angles, a stretch that never re…",
       "state": "closed",
       "source": "docs/plans/2026-11-14-forge-next.md, ## Log, 2026-11-15"
-    },
-    {
-      "date": "2026-11-14",
-      "id": "2026-11-11-players-view",
-      "title": "The player's view (spectating and replays)",
-      "summary": "a watcher -- a dead player watching a teammate, a spectator following a player, a replay's viewer -- can switch to the watched player's own picture: his third-person camera, his scope, first-person, binocular and night-vision views, moving…",
-      "state": "closed",
-      "source": "docs/plans/2026-11-11-players-view.md, ## Log, 2026-11-14"
     },
     {
       "date": "2026-11-14",
@@ -1614,7 +1684,7 @@
       "date": "2026-10-18",
       "id": "2026-10-17-server-split",
       "title": "The server split: one central service, community hosts, a match server per game",
-      "summary": "the one Node process that today serves the page, the maps, every match and every account on one box becomes three tiers -- the page on a CDN with no game data in it; one central service we run (accounts, the lobby, friends, clans, chat, th…",
+      "summary": "",
       "state": "landed",
       "source": "docs/plans/2026-10-17-server-split.md, ## Log, 2026-10-18"
     },
@@ -1670,7 +1740,7 @@
       "date": "2026-10-14",
       "id": "2026-10-08-web-sprint-parity-2",
       "title": "PARITY-2 -- the follow-on half: movement, root motion, the seat ARMORY, touch, the warm-up, the convergence",
-      "summary": "first the handoff's owed gameplay reads -- the Frostfire box glitch's reading re-read at the source and its probe flipped, MP6's scaffold, main's two browser reds diagnosed, the bomb's plant clip settled -- then the rest of research 230's…",
+      "summary": "first the handoff's owed gameplay reads -- the Frostfire box glitch's reading re-read at the source and its probe flipped, Desert Glory's scaffold, main's two browser reds diagnosed, the bomb's plant clip settled -- then the rest of research 230's…",
       "state": "landed",
       "source": "docs/plans/2026-10-08-web-sprint-parity-2.md, ## Log, 2026-10-14"
     },
@@ -1830,7 +1900,7 @@
       "date": "2026-10-06",
       "id": "2026-10-04-three-maps-and-feel",
       "title": "The three maps and the feel",
-      "summary": "Frostfire (MP2, SUPPRESSION), Crossroads (MP72, DEMOLITION) and Vigilance (MP51, SUPPRESSION) play as the original and feel as the original -- then the hostage and the other modes -- in eight sequential sprints, each closing on its own gat…",
+      "summary": "Frostfire (SUPPRESSION), Crossroads (DEMOLITION) and Vigilance (SUPPRESSION) play as the original and feel as the original -- then the hostage and the other modes -- in eight sequential sprints, each closing on its own gat…",
       "state": "landed",
       "source": "docs/plans/2026-10-04-three-maps-and-feel.md, ## Log, 2026-10-06"
     },

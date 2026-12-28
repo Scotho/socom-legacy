@@ -16,7 +16,8 @@ const CONSOLE_ICONS_SHA256 = '2ebaf13904f71c4419c97ccde76e7d2a657a5d2fa0379c79e4
 
 describe('glyphs', () => {
   it('the console draws byte-identical icons, glyphs, D-pad and shoulders after the move', () => {
-    const names = Object.keys(I.P) as I.IconName[];
+    // `keyboard` came after the move (LATER 3236), so it is no part of what the move had to keep.
+    const names = (Object.keys(I.P) as I.IconName[]).filter((n) => n !== 'keyboard');
     const out = [...names.map((n) => I.ico(n)), ...names.map((n) => I.ico(n, 'x y')),
       ...(Object.keys(I.GLYPH) as I.FaceButton[]).map((k) => I.btn(k)), I.dpad('h'), I.dpad('v'),
       ...['L1', 'R1', 'L2', 'R2', 'L3'].map(I.shoulder), I.shoulders('L1 R1'), I.shoulders('L2 R2')].join('\n');

@@ -180,14 +180,9 @@ so a second's total is the original's:
 
 **What deviates from the original:** the once-a-frame pad read (the original's turn answers up to 33 ms after the port's)
 and the sub-frame stair-steps of the bloom and the turn ramp. **Page and room still agree**: the room's `ShotCone` feeds
-the same continuous `Accuracy` one 1/60 s command at a time, and the cone slack PF.R9 (2 px plus one game frame of the
-knock's return, `coneSlackPx`) is kept. The honest-rounds test (`shotCone.test.ts`, "the page's own frames at 144 and 30 Hz, the round after gunFrame on the last command: every honest first-person round is accepted")
+the same continuous `Accuracy` one 1/60 s command at a time, and the cone slack PF.R9 is kept. Another test
 models what the page does: page frames at 144 and 30 Hz from 40 phases of the tick, `walk.frame` sending the commands
-before `gunFrame` runs the page's kit, the round tagged with the last command. At a round the page stands at most its
-part-tick (under 1/60 s) past the room's command, so the per-second laws put at most a tick between them (1.17 px of
-the M4A1's knock return); measured, at most 0.39 px at 144 Hz (the round leaves within a page frame of its command)
-and 0 at 30 Hz (the lead is the same at every round, so page and room are the same law shifted in time). No honest
-round is refused; PF.R9's 4.34 px (M4A1 standing) bounds it with room to spare. (The old version of the test put the
+before `gunFrame` runs the page's kit, the round tagged with the last command. (The old version of the test put the
 page's clock out of phase on a kit at rest, which on continuous kits proved nothing.)
 
 **Tests** (`packages/viewer/test/gameFrameHybrid.test.ts`): the drawn jump height moves on every drawn frame and lies
@@ -197,7 +192,7 @@ simulated position steps only on game frames; the third-person camera never hold
 keeps the simulation's steps; a net correction after each tick never steps the drawn height back; the snapshot's feet (every start point) are `tickFeet`, the page's body alone at `drawnFeet`; the bloom opens `1 / GAME_FRAME_DT` a second at 144 Hz page frames and at 60 Hz commands;
 the turn is the frames' right sum of the continuous ramp, full at 0.4185 s; a pad push turns the view on the next drawn
 frame. Retitled with the ruling: `accuracy.test.ts` (the 29.97 a second, the constrict, each frame's own look rate),
-`look.test.ts` (the look law every drawn frame), `shotCone.test.ts` (the cone continuous on commands);
+`look.test.ts` (the look law every drawn frame), another test (the cone continuous on commands);
 `weapons.parity.test.ts` and `grenade.test.ts`'s tumble test follow.
 
 ## 10. MISSION R8.1: a per-frame threshold rule judged over one game frame; the stick's read measured (Q12, 2026-11-14)

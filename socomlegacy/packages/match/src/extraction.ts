@@ -84,11 +84,13 @@ export const HOSTAGE_PARTS = { head: 8, body: 40, arms: 10, legs: 15, armor: 0 }
  * Friendly fire off never spares a hostage: the contact handler drops a projectile whose live shooter shares a team bit
  * with the victim, except when the victim carries the escortee bit 0x20000 or is the shooter (disassembly
  * 0x5ac720-0x5ac74c, research 199 s2, V5 s12.3 "exact"). A hostage's 0xC0020000 shares a bit with both sides, so this
- * exception is what keeps it shootable: the room's `ffRefuses` returns no refusal for an escortee victim, at once (the
- * spectator test and the backblast branch 0x5ac840-0x5ac8fc test a player's seat and side, which a hostage has not).
- * [reading]
+ * exception is what keeps it shootable: the room's `ffRefuses` returns no refusal for an escortee victim, at once.
+ * One hit is refused after it, whatever the switch: a Backblast (0x9f) whose firer is still in the game and shares a side
+ * bit with the victim (the AI victim's arm, r0004 `FUN_005b2360` D4:L506129-506165; `Room.hostageRefuses`). An Extraction
+ * hostage shares one with both sides; an Escort VIP (0x40020000) with the SEALs alone, so a Terrorist's still hurts it. That
+ * a hostage is an AI body here is research 377 s6's (vt+0x38). (Was, until 2026-12-22: every Backblast hit it.) [reading, pending review]
  */
-export const HOSTAGE_FF_READING = 'always hittable';
+export const HOSTAGE_FF_READING = 'always hittable, but for a Backblast from its own side';
 
 /**
  * Hostages never count for the elimination: `FUN_002b23a0` (D:L155569) counts an online SEAL to `aiteam_00`, a
@@ -1021,7 +1023,7 @@ export class ExtractionAuthority {
     // SHOTS-1208 r125: the scan's 0x1b gate is the whole can-push test (`FUN_005f5cd0(ctrl, 0x1b, 0)`, D:L482954-482955),
     // not 0x1b's presence alone: 0x13 or 0x1c on the stack refuses it too (their masks lack bit 27; `HostageAi.canFlee`).
     const r = scanDangers({ id: h.id, feet: h.at, eye, forward: [-Math.sin(y), 0, -Math.cos(y)], team: h.start.team, inFlight: !h.ai.canFlee }, dangers, m, {
-      actor: (id) => bodies.some((b) => b.id === id && b.alive),   // HOSTAGE_DANGER_NEIGHBOUR_READING
+      actor: (id) => bodies.some((b) => b.id === id),             // HOSTAGE_DANGER_NEIGHBOUR_READING: the dead too
       // LATER 1245 (research 445 s3): the original's visibility walks the AI navigation grid (`navVisibility`,
       // `FUN_00538d10`), not the collision hull: a charge on MP6's breach wall lies in an open cell on the room's side,
       // seen through the wall (PC 1's capture). Off the grid (no cell) the original's visibility keeps its initial 1.0

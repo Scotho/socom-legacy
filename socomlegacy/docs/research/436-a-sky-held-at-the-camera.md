@@ -4,10 +4,11 @@
   fe5e110f94; the weekend mega sprint's effects lane, at the main controller's word (15:30Z), from LATER 951.
 - Track: simulation (what the game draws). Status: **reading, pending review** -- section 1 is transcribed from the r0001
   decompilation (`socom2_game.elf.decomp.c`, cited `FUN_<addr>` and `D:L<line>`, never pasted) by the author; a fresh
-  reviewer who re-reads it at the source is owed (section 7). **Nothing here is measured on the original running.**
+  reviewer who re-reads it at the source is owed (section 7). **Nothing here is measured on the original running**; one look
+  at its frames by eye, MP51 at two places (section 5).
 - Evidence kinds, kept apart: **(D)** source inspection of the decompilation; **(M)** the disc's data through the
   repository's readers (`test/skyFollow.devdisc.test.ts`, which reads `SOCOM_DISC` and skips without it); **(U)** unit
-  tests of the port (`test/skyFollow.test.ts`); **(O)** the original running -- none; **(B)** a rendered browser run --
+  tests of the port (`test/skyFollow.test.ts`); **(O)** the original running -- by eye alone, MP51 (section 5); **(B)** a rendered browser run --
   owed (section 5).
 - New names: `CAMERA_NODE_READING`, `SCENE_TRANSLATE_TICK_ORDER_READING`, `SCENE_TRANSLATE_OFFSET_FRAME_READING` (LATER 1183; was `_PLACEHOLDER`)
   (section 6). Narrowed: `SCENE_NODE_TRANSFORM_PLACEHOLDER` (research 237 s6) -- `OBJECT_TRANSLATE_STATE` at the camera
@@ -336,6 +337,22 @@ spawn S1, ~1,300 u south of the windows, and does not resolve them.
   camera at both, with screenshots; and one prop sky (M72 or MP81).
 - (U) the viewer suite whole and the workspace typecheck, by box through the main controller.
 - (O) "proven" would need a capture of the original's sky from two camera places (Shadow PC 1's rig).
+- (O) by eye, 2026-12-22 (#1290), the first look at the original for MP51: a **reading**, compared by eye and with a ruler,
+  not scored and not "proven". Two places on this one map, the capture mp51-two-spots (r0004, PCSX2, 2026-11-19): T1a, feet
+  (742.52, 82.26, 337.26), and T2a, (817.27, 34.91, 680.20), both at yaw -91.8. The original has a dark band under the
+  clouds and above the roofs. The port has it with the dome at the camera; before `071d7c8061` it had only a thin one. At T2a the bright line
+  under the clouds stands about 11 px over the left roof's ridge (of 480) in the original and about 11 in the port now;
+  before, about 25 under it. THE CAMERAS DIFFER: the port's was set level, the original's looks down behind the player, so the
+  port's whole picture, houses and sky alike, lies about 73 px (of 480) lower; the sky is compared with the roofs of its own
+  picture. Still owed: a scored one.
+- (U) `turretSky.spec.ts`'s MP51 picture is the port's own, taken again with the dome at the camera (#1290); it holds the port
+  still and is no evidence about the original. It frames sky alone, on purpose: a turret drawn wrong covers it. All on
+  SwiftShader, Windows, the picture and the ten starts at `ec493b7a71`: ten starts on PC 3 and one on PC 4 0.000 % each; a turret drawn
+  wrong on purpose (`db00a207e5`) 59.3 %; the dome at its old place (`2b5b20bddb`, else the same code) 10.9 to 13.5 %, seven of
+  seven starts red (one on Shadow PC 3, six on PC 4).
+  THE LIMIT of 3 % has little room above it all the same: the stored picture before this one (2026-10-07, the dome at its old place)
+  differs from this one by 4.8 %, and ten starts of 2026-12-22 against it read 1.2 to 3.8 % (LATER 1885), seven of them under
+  the limit: which code and which moment of the clouds' drift is compared moves the figure. A real card was not run.
 
 ## 6. Placeholders and readings
 
@@ -349,6 +366,9 @@ spawn S1, ~1,300 u south of the windows, and does not resolve them.
 | MP72's and MP53's sky drawn nowhere | -- | *settled* 2026-11-28 (section 4, LIBRARY-MODEL-JOIN): library instances the draw did not join; drawn now from the hull's join. `LIBRARY_REGISTRY_READING` (research 215) holds the libraries' order for the draw too. | Owed: a frame of MP72's sky (rendered run). MP53's: **(B) done 2026-11-29** (SEAT-MAPS item 2b, MP53-SKY-FOLLOW, ATLAS, installed Chrome on WebGPU, origin/agent/next 67632b3eae (the served commit is recorded only in the sprint's pilot state files, not in the record; LATER 1901); `D:/s2u-records/MP53-SKY-FOLLOW/MP53-SKY-FOLLOW.zip`, sha256 e3af25207f7350fe86513445354e6d3b771496d8f053729c0ff967613d22bbe4): drawn, and held at the camera -- 150 u either side at one height, the top-40 % mean absolute RGB difference 1.21 / 1.02 against 5.72 for a turn of 30 in the rig's yaw units (run.cjs:52 adds 30 to 3.614), no slide over a 41-frame flight; raised 60 u, the sky sat 14 px lower (its own Y kept, flag 0x10). Not checked: the sun (none in view at that yaw). A rendered run of the port, not the original. |
 | `ROTOR_BLUR_DRAW_PLACEHOLDER` (*note only*) | -- | *note only* (LATER 1238 ROTOR-BLADES-BLUR, 2026-11-29; research 237 s8): what the original draws of M62's AH-6 rotor -- at the start its `mainrotor` (2 visuals) and the two-sided `mr_blur` under it (1 visual, `vparams` 0x9c0f2), and the tail's pair, all on at opacity 1 (`FUN_00316e30` D:L215844), not turning -- and so why the port's draw of the same nodes "doesn't look right" while the Pave Hawk's looks right. Read 2026-11-29 (research 237 s8, the review's R2 and R3; reading, pending review): the flag 0x800000 is structural (on `ah6`, `turret`, `gun`, the `afbvol*` nodes, the Pave Hawk's root and `rot`, the drug plane's props); 0x400 is on the `pavehawk` root and its spinning pair and on the drug plane's `lpblur` / `rpblur` and ABSENT from the AH-6's blurs -- the one flag that differs between a scripted, translucent blur and the AH-6's (its meaning unread); no rotor visual's `vparams` has bit 0 (none in the alpha pass by flag: 0x9c0f2 / 0x9c0fa, the drug plane's blurs 0x9c000). The blur textures: the AH-6's `mr_blur` / `tr_blur` bind `alphagrad8x8.tif` (`ALPH`; 8 x 8 PSMT8, every texel one CT32 entry, white at full alpha) on vertices at unity alpha, so the port draws them opaque (blend none, depth written); the Pave Hawk's spinning pair (`ah6chrome.tif`) and the drug plane's blurs (`islander_skin.tif`) are opaque textures on vertex-alpha ramps (0 to 0.586 / 0.938, 0 to 0.703), which the port blends -- so no texture's alpha is mis-drawn, and the AH-6's blur alone carries no translucency the port reads. Unread: whether the original draws it so, or takes its alpha from what the port does not read (bit 0x400, the rest of `vparams`, a run-time write to the texture), and command 21's spin on a library node (`SCENE_NODE_MOTION_PLACEHOLDER`; LATER 1805). Nothing in code stands for it: the AH-6 is not drawn (`LIBRARY_JOIN_HELD_OUT_PLACEHOLDER`). | *note only* (no constant): a capture of M62's AH-6 at the start and after its take-off, beside a port render of it with the hold-out lifted; then, on D4, the twins of the visual draw's alpha gate and of command 21's tick on a node (and command 25's, r0004 0x002604d0 / 0x002603f0, masked unchanged by the atlas). |
 | `SCENE_NODE_TRANSFORM_PLACEHOLDER` | `'drawsNothing'` | Narrowed (research 237 s6 holds its row): command 18 at the camera leaves it; M61's blinds, M52's objective items, M61's `player`-referenced sky, rotations and flights stay. | As research 237 s6 says, for what stays. |
+| `SCENE_REGION_GATE_SCOPE_READING` | `'the nodes a program holds at the camera'` | Section 10 (LATER 2538; reading, pending review): the original's scene walk makes its region test on EVERY node it reaches; the port makes it on the nodes a program holds at the camera alone (`MapMeta.motion.regionGated`), each through its chain from the world's root. On the disc that is one node of one map -- MP81's `skyplane`, under `sky_follow` of zone 2; the other 6,541 enabled nodes of a zone other than 0 (17 maps, section 10's table) are still drawn from every floor. | The widening: how a merged world draw (several nodes, possibly of several zones) takes the test; each map's picture against captures of the original from floors of different region words; the draw counts it saves. |
+| `SCENE_REGION_UNFRAMED_READING` | `'every node drawn'` | Section 10: on a frame whose page framed no camera mask the scene gate refuses nothing, as under the every-bit word the original gives a spectator's eye. The pages frame the mask only for a live body walking in a match (`net && walk.grid()`), the offline loopback match included. Xbox Lite's adapter frames it the same way (`xboxPrototype/walkingWorld`; its eye is the adapter's camera). Ungated so: the fly camera (no original), a spectator, the Forge and the replay viewer (no `RegionCull`); and, different from the original, a dead page watching a teammate (the original's shown body is the watched one) and the `&nomatch` free walk (a body, but framing it would turn MP62's fog-zero, LATER 1669, live offline: the main controller's ruling, 2026-12-14). | The watched body's floor framed for a dead watcher; the free walk's and a replay's framing decided together with MP62's fog-zero. |
+| The frustum test's plane mask (*note only*) | -- | *note only* (section 10): the node bit that enables the zone test (bit 31) also picks the camera's `+0x564`, the sides the frustum test culls by -- all six for a node with the bit (0x3f3f), all but the clip judgment's +z side for a node without (0x3f2f; `FUN_0033b110` D:L237270-237275, `FUN_00290c30` D:L137149-137179, `FUN_00294ac0` D:L139210-139250). The port culls by three's own six planes on the page's far; nothing in code stands for the mask. On the disc 74 nodes on seven maps lack the bit (M72 14, M73 2, MP6 14, MP52 4, MP53 2, MP61 13, MP72 25). | *note only* (no constant): which plane the +z side is (the matrix at the camera's `+0x330` read), and a capture of one of those nodes past the original's far plane -- drawn or not. |
 
 ## 7. Reviews
 
@@ -476,3 +496,326 @@ LATER 1190's wide-view widening (a browser adaptation, product track) to all twe
 by the main controller's taste call of 2026-11-18 (anything spawned about the view fills a wide screen at the original's
 drops per unit of ground), logged for the owner.
 
+## 9. Xbox Lite's missing camera and translation forwarding (CHAIN-ROOF, 2026-12-10)
+
+What this section is: a browser reproduction of a fault in the port's Xbox Lite adapter and its repair, not a measurement of the original; it adds no value at any level (PROCESS, "Confidence").
+
+The Xbox `walkingWorld` adapter ran the same `WorldState` but neither supplied its camera nor forwarded
+`WorldHooks.translate` into the render journal. Its `OBJECT_TRANSLATE_STATE` therefore left camera-held skies at
+their authored positions. On MP81 that sky covered roof surfaces when looking up from terrorist spawn. Both the
+raw Xbox renderer and its Three comparison showed the missing roof; the regular test room, which already wires
+both ends, showed the roof. This is a browser reproduction, not a new measurement of the original.
+
+The repair uses the existing rule above: pass the current camera position and updated world matrix before the
+world's step, and forward `translate` to `worldFrame.move`. The original's offsets, flags, timing and node selection
+are unchanged. No map-specific condition or new draw distance is introduced. The adapter uses the same path for
+all camera-held scene nodes, including skies whose offset is zero. The numeric placement update also retires the
+raw renderer's stale static bound through its existing `moved` flag.
+
+The first independent review found that the raw adapter also dropped world chunks' `movePath` and gave standalone
+facades no mutable placement. Those are part of the same repair: moving chunks own separate model matrices and
+keep movement separate from visibility; standalone transforms are rebuilt from their authored base for each
+journal move. Facade facing reads the translated position before turning, so a sky's sun moves with it and keeps
+facing from its new origin. `xboxSkyDraws.test.ts` exercises the actual `prototypeDraws` output; `e2e/xboxSky.spec.ts`
+checks GPU pixels as each shape moves out of view and returns. The existing facade GPU comparison also checks its
+turns and pole recovery, with a fresh canvas for each renderer because disposal deliberately loses that context.
+
+Evidence: `test/xboxSkyFollow.test.ts` first failed on absent move operations, then passed for synthetic zero/MP81
+offsets and the disc's actual `worldmodel/sky_follow=sky_follow/skyplane`. Its checks cover camera movement and
+pitch, the GPU instance matrix and disposal. The existing `skyFollow` tests retain the source readings and the
+original's three captured MP81 transforms (section 8). No new original capture was taken. The rendered comparison
+used desktop Chromium/ANGLE D3D11, the actual MP81 assets, feet (1445, 0.331691, 2370), yaw 10.2 degrees and pitches
+0, 12, 25 and 45 degrees; the corrected Xbox view restored the roof, including the zoomed view. Physical Xbox
+confirmation and a full release gate remain separate from this focused check.
+
+## 10. MP81's sky inside the drydock hall: the scene walk's region gate (LATER 2538, 2026-12-14)
+
+Branch `agent/roof-gate`, base `agent/next` 752917403e; lane ROOF, the main controller's R2518 and R2527. Simulation
+track, guarded (what the page draws). Status: **reading, pending review** -- the code citations are the author's own
+read of the r0001 decompilation (`FUN_<addr>`, `D:L<line>`, never pasted) and nobody has re-read them; the disc's data
+is read through the repository's readers and held by a dev-disc test. Evidence kinds, kept apart: **(D)** source
+inspection of the decompilation; **(M)** the disc through the repository's readers
+(`test/sceneRegionGate.devdisc.test.ts`); **(U)** unit tests (`test/sceneRegionGate.test.ts`, `test/xboxRegionGate.test.ts`); **(O)** the original
+running: GS dumps at two places (below), none from the place of the fault; **(B)** rendered runs of the port on a real
+GPU, of the base only (below); the head's is owed.
+
+**What is measured and what is read, said plainly.** MEASURED against the original: the hook-3 bay (no sky drawn) and
+the roof spawn (sky drawn), the two places of the first GS dumps -- there the reading and the original agree. A
+third place, the sub recess deck inside the pit's footprint (no sky drawn; below), agrees too: PROVEN on the capture
+MP81-PIT-SKY-r0004 (below). NOT measured, and NOT measurable: the pit's own floor (y -76.5) and hook 1 cannot be
+reached on foot in the original (the capture MP81-PIT-FLOOR-r0004, the main controller's R2709: walled on every side,
+the one gap nine units wide, the body stopping six from each wall), so there is no view from that floor to compare.
+That the original draws no sky there stays a READING (the rule below, and the pit floor's region word off the disc).
+Whether the PORT can reach that floor where the original cannot is LATER 2651.
+
+**What the owner saw** (2026-12-13, live in a match on Chain Reaction): inside the hangar, looking up, the roof's centre
+span and the skylights' tips were cloudy sky, worse as he moved and looked up.
+
+**Where the fault is, and is not (M, B).** The held sky (section 3: `skyplane`, at eye - 220 x the camera's up, proven
+in section 8) is a dome whose underside is flat at 440 over its node out to a radius of about 1,000 and falls to between
+200 and 235 at its rim, 2,600 to 2,800 out: at level its flat stands 220 over the eye, and 220 x (1 - cos pitch) higher
+as the view pitches up. The
+drydock hall (x 1066..1494, z 960..2411) has a roof sheet at y 194.6..244.6 (`m52_c_roof.tif`) with a raised skylight
+monitor to 269.6, and two floors: the ledges and the hook-3 bay at y 0, and the dock's pit at y -76.5.
+- *From the pit* (an eye about 18 over it) the dome's underside is at y 162 looking level and 213 at 40 degrees up:
+  UNDER the roof. The port drew the sky there, depth-tested and depth-written, and the nearer sky hid the roof, the
+  trusses, the pipes and the monitor behind it. A ray probe over the built world (the page's own view: fov 49, the
+  map's aspect, the page's far; the sky placed by the page's own frame; each ray resolved as the renderer resolves it)
+  counts, of 2,304 rays, the sky on top of depth-writing world geometry on 15% of them at 10 degrees up, 27% at 20, 44%
+  at 30, 39% at 40, 24% at 50 and none at 60, looking up the hall (+z) from (1280, -58.5, 1418); from a modelled
+  third-person eye (28 behind a pivot 21.5 over the feet) 51% at 40. A rendered run of the base on a real GPU (machine a cloud PC, 2026-12-14T01:03Z, WebGL2 and
+  WebGPU headed, 960x540, the sky's material switched off for the comparison) measured the same: 24% to 52% of the
+  frame at 20 to 40 degrees up at the two pit points, the fly camera and the walk camera alike, and 14% to 31% at 30
+  degrees up looking the other way.
+- *From the floors at y 0* the dome's underside is at 238 and over: at or above the roof sheet. The probe finds at most
+  11 rays of 2,304 at any of the poses tried in the hook-3 bay ((1226, 18, 1077) and the third-person eye there; none
+  on the roof sheet), and the same GPU found no sky over the roof at that eye. The place the earlier reading named
+  ("under hook 3") is not where the fault is.
+- It is a fact of the geometry, not of timing: the page places the sky from this frame's camera (`setCamera`, then the
+  world's `step`, whose loop runs the translate once a step: `main.ts`, `matchMount.ts`). Placed instead from the frame
+  before, while pitching at 180 degrees a second or running, the hook-3 bay's counts stay as they are and the pit's
+  move by a tenth or so at 40 degrees and over: a lag does not make the fault, the place does.
+- From the roof (eye over 200) and the catwalks nothing is hidden: the dome is far above everything there.
+
+**What the original does (O).** GS dumps of the original running (capture MP81-SKY-DRAW-r0004, 2026-12-13, PCSX2,
+r0004; the dumps stay on the rig, their record is `MP81-SKY-DRAW-r0004.zip`, sha256 0dfbcbad...; taken here as the
+rig's seat reported them, 2026-12-13T06:25Z and 06:29Z, not re-read by this note's author): (i) from the hook-3 bay
+(feet (1223.08, 0, 1080.38), three pitches: about level, 15 and 29 degrees up) it kicks NO sky draw in any frame (1,470
+draws a frame at the level pitch), while the sky's node stands at eye - 220 x the camera's up as always; (ii) from the roof spawn it draws the sky FIRST, right after the depth clear;
+(iii) WITH depth write and the same depth test as the roof (ZMSK 0, GEQUAL). It also draws `curtain` first and
+`fan_backdrop` from the bay.
+
+*A second capture, from inside the hall's pit area (O; PROVEN at the recess deck).* Capture MP81-PIT-SKY-r0004
+(2026-12-14, r0004, GS dumps; its record is private, on ATLAS), compared draw for draw: FIVE poses -- the recess deck at
+30 degrees up, 15 degrees up and level; the hook-3 bay (control); the roof spawn (control) -- and the tolerance a count
+of sky primitives (the sky fans' primitive on the clouds palette), 0 in the original against 0 in the port at the
+three deck views. Re-filed 2026-12-14 on the main controller's R2711 (it was PRELIMINARY, read from the rig's early
+line of 02:24Z before the record landed). The body was WALKED from the
+roof spawn down, no teleport and no memory write, to the sub recess deck at the west gangway's foot, feet (1204.6,
+-20.0, 1298.9), facing +z -- inside the pit's footprint but NOT on the pit's floor (about 152 u from the pose asked,
+(1280, -76.5, 1418), and 56.5 higher). The sky's signature (its fans' primitive on the clouds palette): none at 30
+degrees up (1,175 draws a frame), none at 15, none level; none from the hook-3 bay (the control); 14 kicks at draws
+74-100 from the roof spawn (the control: the method sees the sky when it is drawn). So the original draws no sky from
+that deck. The port's floor there, through the readers: the deck at y -20.0, region word 0x2a (zones 1, 3, 5), under
+the body and under a third-person eye at each of the three pitches -- a mask of 0x2b, no bit 2: the port gates the sky
+at that pose too, so the dump speaks for the gate where the port applies it. Every dump, the hall's included, also
+holds one draw of another primitive on the clouds palette: `worldmodel/fan_backdrop`, the map's one other user of
+`clouds.tif` (2 triangles at x 1573.8, y 97.6..207.6, z 1572.9..1812.9, behind the fan), of zone 1, which every floor
+word of the hall and the roof holds -- drawn from everywhere in both games; the port never hides it. The roof is
+whole over the view at 30 degrees up. NOT captured, and not capturable on foot: the pit's own floor (y -76.5) and hook
+1 (MP81-PIT-FLOOR-r0004, R2709: unreachable in the original; no view to compare); the gate's behaviour there stays a
+READING, resting on the floor's region word read off the disc.
+
+**Why the original skips it: the region gate (D).** The scene walk draws a node whose flag word (`node+0x5c`) has bit 31
+(`+0x5f` bit 7) only while `FUN_00290b80` (D:L137103-137118) finds `1 << zone` in the camera's mask `+0x2a8`, the zone
+index bits 13-17 of the same word; the switch `DAT_003de208` at 0 passes every node. Two sites make that test: the grid
+walk's, on each node atom (`FUN_0033b110` D:L237264-237269, called from the world's draw `FUN_00339de0` at D:L236868
+and D:L236932), and the node walk's (`FUN_003389c0` D:L236069-236073), which then walks the node's children itself
+(D:L236209-236221): a node the gate refuses takes its subtree with it. The mask is the region word of the floor polygon
+under the shown body (`FUN_005b5d40` D:L470276-470281 hands `FUN_002dc1b0`'s word, D:L180288-180300, to
+`FUN_00290bd0`, D:L137123-137131), or-ed with 1 and with the eye's floor's word (`FUN_00295b00` D:L140037-140050,
+`FUN_00290c00` D:L137136-137142). Both words are written on a HIT only -- no floor under the body or the eye, a floor
+that is a body's own polygon (the eye's, D:L140040), or a floor whose word is 0 writes nothing -- so the mask keeps the
+last floor's word until another floor rewrites it; the camera is made with the mask at 1 (`FUN_00293a80`
+D:L138755-138757). Research 329 s1.2 read the same gate for the bodies (LATER 415, its review's findings folded), and the
+port's `RegionCull` already keeps that mask each frame, written on a hit only as the original's; research 456 names
+the switch (`m_do_region_test`, written by camera script command 67).
+
+*A third site, not the same test (the fresh review's F2).* A node whose `+0x5f` has bit 0 (bit 24 of the word) is walked
+by `FUN_00338480` instead (the grid walk and the children loop branch on it, D:L237277-237282, D:L236213-236218), and
+there the zone test is made WITHOUT asking bit 31, whenever the node's first visual is a mesh (`FUN_00317f70`
+D:L216484-216498: the visual's type byte 1) -- and not at all when it is not (D:L235893-235899). So `sceneNodeDrawn` is
+the rule of the two plain sites, not of every node: "a node without bit 31 is drawn untested" holds for a node without
+bit 24. No node on a held chain has bit 24 (MP81's: 0x80000051, 0x80804051, 0x80800051, 0x82040051), so nothing built
+here meets the third site; a widening must take it.
+
+*The pre-pass before the grid walk, which makes no zone test (the fresh review's F4): READ, and the sky is not on it.*
+`FUN_00339de0` first draws a list of its own -- the world's `+0x56c` count and `+0x570` entries, each entry's node at
+`+0x180` through `FUN_00337cd0` (D:L235618ff: the active bit and `+0x5e` bit 7, D:L235635) or `FUN_00337a00`
+(D:L235552ff), neither of which calls the zone test (D:L236816-236846) -- right after the depth clear, which is where
+the roof's dump shows the sky. What puts a node on
+that list: `FUN_0031fac0` (D:L221000-221016) appends an entry for a node, and its one caller is the actor set-up
+`FUN_00599f00` (D:L455857-455865): with a switch on (`DAT_003df138`), for an actor whose controller (`+0xc0`) answers
+its vtable call at `+0x2c` (what that asks is unread: the local player's, by the look of it) and only while the list is
+EMPTY, it sets the node's `+0xa1` bit 5 and appends it. The
+world's add-child appends a type-2 node that already carries that bit (`FUN_0031f240` D:L220675-220687), its
+remove-child takes one off (`FUN_0031f120` D:L220629-220633), and a node copy carries the bit over (`FUN_00312aa0`
+D:L213424-213425). No other write of `+0xa1` bit 5 is in the decompilation (searched by its mask: those two). So the
+list is one actor's body at most -- an off-screen pass of it, the "off-screen pass" the dumps name before the sky's
+draws; what it is for (a shadow, most likely) is unread -- and a node of the map's graph cannot be on it: `sky_follow`
+and `skyplane` are NOT. The original running agrees: no sky kick at all from the hook-3 bay nor from the recess deck
+(below), where this pass would have drawn it ungated. The sky's place "first" in the roof's dump is then the grid walk's own first nodes, most likely -- a node
+whose box covers every cell is met in the camera's own cell -- not this pre-pass; not read further.
+
+**The same bit also picks the frustum test's planes (D; not transcribed, a note only).** Beside the zone test,
+`FUN_0033b110` writes the camera's `+0x564` for each node atom: 0x3f3f for a node with bit 31, 0x3f2f for a node
+without (D:L237270-237275). `+0x564` is the mask the frustum test `FUN_00290c30` (D:L137149-137179) lays over a box's
+clip outcode before it decides: `FUN_00294ac0` (D:L139210-139250) carries the box's eight corners through the matrix at
+the camera's `+0x330` and takes the VU's clip judgment of each -- its six low bits the sides EVERY corner is outside,
+the six from bit 8 the sides ANY corner is outside; a box is culled when a masked low bit is left (D:L137162, :137176)
+and tested further when only a masked high bit is (D:L137164-137172). So 0x3f3f culls by all six sides, and 0x3f2f
+leaves one out of the cull: bit 4, the judgment's +z side by the VU's clipping-flag order as its manual gives it (+x,
+-x, +y, -y, +z, -z from bit 0; taken from the manual, not re-derived here);
+which plane that is under this matrix -- the far one, most likely -- is unread. The camera is made with 0x3f3f
+(D:L138785); the world's draw writes 0x3f2f around its second list of roots and puts 0x3f3f back (D:L236958,
+D:L236975), and `FUN_0033b230` writes 0x3f2f for a node with `+0x5c` bit 3 (D:L237302-237307). So a node WITHOUT bit 31
+-- 74 nodes on seven maps, below -- is, in the original, neither zone-tested nor culled by that one side. The port
+culls by three's own frustum test, six planes, on the page's far (larger than the map's own); the plane mask is not
+ported and nothing in code stands for it (section 6's row).
+
+**The disc (M).** MP81's sky hangs under four nodes: the world's root (flag word 0x80000051, zone 0), the instance node
+`worldmodel/sky_follow` (0x80804051: **zone 2**, the test enabled), its realised model's root (0x80800051, zone 0) and
+`skyplane` (0x82040051, zone 0). `curtain` and `fan_backdrop` are of zone 1. The hull's 4,204 polygons by region word
+(all polygons / those the ground probe takes, `ditype` bit 0), bit 2 being the sky's zone:
+
+| word | zones | polygons | ground | where | bit 2 |
+| --- | --- | --- | --- | --- | --- |
+| 0 | -- | 1546 | 268 | all over the map, y -26.5..276 | writes nothing: the last word stays |
+| 0x3a | 1, 3, 4, 5 | 1036 | 264 | the pit and the ledges, z 1032..2080 | no |
+| 0x2a | 1, 3, 5 | 1000 | 303 | the pit and the ledges further up the hall, z 1170..2240 | no |
+| 0x20a | 1, 3, 9 | 159 | 60 | the terrorist spawn end, z 2240..2421 | no |
+| 0x1a | 1, 3, 4 | 125 | 36 | the hook-3 bay's floor, y 0..120, z 960..1120 | no |
+| 0x22a | 1, 3, 5, 9 | 8 | 2 | y 146.5..150, z 1859..2259 | no |
+| 0x16 | 1, 2, 4 | 235 | 87 | the two stair towers at the hall's north corners (`region4a`, `region4b`: x about 1016..1053 and 1507..1544, z 1002..1120), y 0..249 | YES |
+| 0x3e | 1, 2, 3, 4, 5 | 2 | 2 | the two ladder landings in the hook-3 bay, y 120 | YES |
+| 0x1e | 1, 2, 3, 4 | 93 | 43 | the roof, y 246.1..267.2 | YES |
+
+So the reading gives, at the two places captured, exactly what the dumps show -- no sky from the hook-3 bay's floor
+(0x1a lacks bit 2), sky from the roof (0x1e holds it), `curtain` and `fan_backdrop` from both -- and it gives NO sky
+from the pit, the ledges and the terrorist spawn end, where the port's fault is. It does NOT give "no sky anywhere
+inside the hall" (the fresh review's F1; an earlier wording here said so): from the stair towers (0x16) and the two
+ladder landings (0x3e) the mask holds bit 2 and the sky is drawn, in the original by the reading and in the port; and
+from a floor of word 0 the mask is whatever the last floor left. By the reading the owner's fault is a parity fault of
+the port: the original does not draw that sky where the port's hides the roof.
+
+**The build.** `sceneNodeDrawn(flags, mask, gate)` and `sceneChainDrawn(chain, mask)` (`regionCull.ts`): the rule in
+its general form, the chain every node from the world's root down. `MapMeta.motion.regionGated` (`mapMeta.ts`): each
+held node (`translated`) whose chain holds an enabled node of a zone other than 0, with the chain's flag words.
+`WorldView.setRegionMask(mask)` (`world.ts`): every placement under such a node -- a mesh of its own, a world chunk,
+an instance of a shared draw -- is not drawn while the mask refuses its chain; a switch of its own beside the world's
+state and the cut. `main.ts` and `matchMount.ts` hand it `RegionCull.mask` on a frame they framed the gate, else null.
+No map is named: the data picks MP81's sky, and nothing else on the disc (below).
+
+*Xbox Lite* (its own change, on the first): the Lite page held no `RegionCull`, and its own renderer
+(`xboxPrototype/raw`) never builds the Three world -- it draws `prototypeDraws`' list through `worldPlacement`s fed by
+the adapter's journal. The same gate along that path: `walkingWorld` keeps a `RegionCull`, frames it as the pages do
+(a client and a walking body; the shown body's feet, the eye the adapter's camera) and journals the mask when it
+changes (`worldFrame`'s `region` operation; null when it framed none); `prototypeDraws` gives each draw under a gated
+held node that node's chain (`WorldPlacementSpec.gates`); `worldPlacement` hides a placement the mask refuses -- an
+instance at the zero matrix, a standalone draw invisible -- beside the world's own switch, keeping its moves; and the
+Three comparison path (`xboxPrototype/reference`) hands the journal's mask to `setRegionMask`. `raw.ts` is unchanged:
+it already uploads what a placement's `apply` changes and skips an invisible draw. The eye differs from the pages' in
+name only where the render camera is not the game's camera eye (`walk.lookAim().eye` on the pages); not measured.
+
+**What changes, by the data (M).** Over the 34 maps the programs hold 32 placements at the camera (26 commands, section
+3); only MP81's `skyplane` has an enabled node of a zone other than 0 on its chain, and no node under any held node has
+one. M72's sky, the other one held off the eye by a vector, is `sky_m72` 0x80800451 over `m72_skydome` 0xa0040451: zone
+0 throughout, never refused -- unchanged, and held by a test. On MP81 a body in the pit, on a ledge, on the hook-3
+bay's floor or at the terrorist spawn end, its eye over the same floors, has a mask without bit 2 and the sky's nine
+draws are not issued; on the roof (0x1f), in a stair tower (0x16) and on a ladder landing (0x3e) they are, and every
+draw is as before. With no mask framed everything is as before everywhere.
+
+**Scope and modes** (`SCENE_REGION_GATE_SCOPE_READING`, `SCENE_REGION_UNFRAMED_READING`, section 6). The original gates
+every enabled node; the port gates the held skies only, for now. Enabled nodes of a zone other than 0 in each map's own
+graph (the widening's size; the other 17 maps have none):
+
+| map | nodes | enabled, zone not 0 | by zone (nodes) |
+| --- | --- | --- | --- |
+| M51 | 622 | 365 | 1: 48, 2: 10, 3: 8, 4: 3, 10: 296 |
+| M53 | 1188 | 553 | 1: 30, 2: 41, 3: 44, 4: 20, 5: 62, 6: 28, 7: 59, 8: 17, 9: 153, 10: 35, 11: 5, 12: 9, 23: 10, 24: 8, 28: 5, 29: 27 |
+| M61 | 1303 | 344 | 1: 58, 2: 56, 3: 40, 4: 35, 5: 47, 6: 74, 8: 34 |
+| M63 | 1630 | 734 | 5: 255, 8: 13, 12: 309, 24: 86, 28: 71 |
+| M71 | 810 | 491 | 1: 186, 2: 71, 3: 6, 4: 59, 5: 169 |
+| M72 | 598 | 315 | 1: 9, 2: 4, 3: 8, 4: 20, 5: 32, 6: 20, 7: 29, 8: 78, 9: 14, 10: 5, 11: 96 |
+| M73 | 752 | 403 | 1: 235, 2: 30, 3: 32, 4: 106 |
+| M81 | 1389 | 661 | 1: 545, 3: 16, 5: 100 |
+| M82 | 1516 | 508 | 1: 188, 2: 4, 9: 22, 10: 8, 11: 174, 12: 33, 13: 25, 14: 54 |
+| M83 | 1592 | 710 | 2: 31, 5: 239, 6: 68, 10: 100, 12: 272 |
+| MP2 | 956 | 100 | 1: 40, 5: 60 |
+| MP11 | 374 | 104 | 1: 78, 2: 8, 3: 2, 4: 13, 5: 2, 6: 1 |
+| MP52 | 694 | 520 | 1: 277, 2: 35, 3: 39, 4: 15, 5: 24, 6: 12, 7: 49, 8: 5, 9: 30, 10: 34 |
+| MP61 | 582 | 235 | 1: 43, 2: 20, 3: 34, 4: 27, 5: 53, 6: 51, 7: 7 |
+| MP62 | 563 | 89 | 1: 19, 2: 5, 3: 20, 4: 12, 5: 11, 6: 13, 7: 4, 8: 5 |
+| MP81 | 670 | 405 | 1: 281, 2: 20, 3: 27, 4: 27, 5: 49, 9: 1 |
+| MP82 | 679 | 5 | 1: 5 |
+
+Seven maps also hold nodes with the enable bit clear (M72 14, M73 2, MP6 14, MP52 4, MP53 2, MP61 13, MP72 25): drawn
+untested, as the rule gives. The modes: a live body walking in a match frames the mask (the test room's offline
+loopback match included, `?mode=play` without `nomatch` and `fly`); everything else frames none and gates nothing.
+
+**Unread, and what would settle each.**
+- *The pit in the original* (the one place that matters): by the reading it draws no sky there; no capture shows it.
+  Ordered by the main controller (2026-12-14): the original at feet (1280, -76.5, 1418) looking +z about 30 degrees up
+  -- is the roof whole, and does a GS dump hold a `skyplane` kick -- with the hook-3 bay and the roof spawn as controls.
+  A sky kick in the pit would overturn the reading there.
+- *The disc's flag word against the word in memory (the fresh review's F3).* The rule is read on `node+0x5c`; the port
+  takes bits 31 and 13-17 of the disc's `tag_NODE_PARAMS` word (`SceneNode.flags`) for the same bits there. The two
+  are not one word bit for bit: `skyplane`'s 0x82040051 lacks bit 23 (`+0x5e` bit 7), which both walk sites and the
+  pre-pass draw ask of a node they draw (D:L236069, D:L237264, D:L235635), yet the original draws the sky from the
+  roof -- so the loader writes at least that bit. That bits 31 and 13-17 come over unchanged is NOT read: it rests on
+  the two captured places (and on the collision layer test, which reads `m_region_shift` at bits 13-17 of the same
+  disc word: research 23 s1.1). Settles it: the loader's write of `+0x5c` read, or the pit's capture.
+- *Which nodes are the grid's atoms.* The walk reaches `skyplane` through `sky_follow` whether that node is the atom or
+  a child of one; that the atom is not a node BELOW it rests on the dumps (the only zone on the chain is `sky_follow`'s,
+  and the bay shows no sky). Settles it: the read of where nodes are linked into the grid's cells.
+- *The switch on MP81.* `REGION_GATE_READING` (research 329 s6) holds it at 1 from one Frostfire snapshot; a camera
+  script's command 67 can write it (research 456). The bay's dumps show the gate acting on MP81 in a round. Settles it:
+  a read of MP81's camera scripts, or the byte traced through a round.
+- *Floors whose word is 0* (1,546 of the hull's 4,204 polygons, 268 of them ground) write nothing, so the mask stays
+  the last floor's: read (`FUN_00290bd0`, `FUN_00290c00`), not measured. A body that comes down from the roof keeps
+  bit 2 until its first floor of another word; where the port's probes and the original's part on such a spot (a
+  floor's pick, a body's polygon under the eye: `REGION_EYE_BODY_READING`) the two masks part for that stretch.
+- *A round's start.* The port writes the camera's constructor words at each round's start (`REGION_ROUND_RESET_READING`,
+  research 329 s6: unsourced; the original most likely keeps the last round's), so since this change the reset decides
+  a draw: the sky's. A scratch census of MP81's 459 spawn and respawn slots (not landed): every one stands on a floor of
+  a word other than 0 -- the 177 on the roof on 0x1e -- so the body's word is framed on the round's first frame and the
+  sky is there from the roof at once; under 24 slots in the hall a third-person eye finds no floor, and under 8 a floor
+  of word 0, where the eye's word is the last one written: the last round's in the original, none after the port's
+  reset. A body that respawns in the hall after dying on the roof may so keep the roof's eye word, and the sky, a
+  while longer in the original than in the port. Settles it with `REGION_ROUND_RESET_READING`: the round start's
+  writers read, or the masks captured across one.
+- *The eye's word* (`+0x2a4`, `FUN_00295b00`) is research 329's reading, not re-read here; nor are `+0x5e` bit 7 and the
+  frustum test beside the gate (D:L236164), which the port does not transcribe.
+- *The original's order where it does draw the sky* -- first, right after the depth clear -- is not the port's, which
+  draws it where its walk reaches it; both write its depth. From the roof nothing stands behind the dome (the probe: no
+  ray), so the picture is the same; not changed here.
+
+**Not built: the owner's departure.** His ruling OT.R243 ("the hangar bug we will fix even if the original showed it
+that way") is not exercised: by the reading the original does not show it that way. An earlier branch drew the held sky
+behind the world on his word (`agent/mp81-roof-sky`, then `agent/roof-reach`: first of all draws, no depth write); it
+never reached the sky, both readers failed it, and it is not landed. If the pit's capture shows the original drawing
+the sky there, that is the fallback: first of the walk and writing no depth on MP81 alone, matching the original's order
+and departing from its depth write.
+
+**Tests.** (U) `test/sceneRegionGate.test.ts`: the rule against the transcription (the enable bit, the zone's five
+bits, zone 31 in an unsigned mask, the switch at 0, a chain, no mask framed), the mask as `RegionCull` keeps it, and the
+view on a synthetic map (a world chunk, a lone placement, two instances of a shared draw, the world's state and the cut
+keeping their own). (M) `test/sceneRegionGate.devdisc.test.ts`: MP81's nodes' flag words and floors' region words; the
+chain the loader hands over; a body in the pit (mask 0x3b: the nine draws not issued, nothing else hidden) and on the
+roof (0x1f: the ungated picture); the fault at the two pit eyes resolved as the renderer resolves it, in three's order
+and the engine order (ungated 257 of 576 rays at the first eye, 0 with the body's mask); M72 unchanged under every mask;
+and all 34 maps: MP81's sky the only held node the gate can refuse. Red at 98731375ef (21 failed, the 2 data cases
+passing), green at 6c0bb00c5b. (U, M) `test/xboxRegionGate.test.ts`, Xbox Lite: the journal's operation; a placement
+refused and drawn again, its moves and the world's switch kept, no gate state on a draw under no gated node; the draws'
+chains; the adapter's framing over a synthetic hull and over MP81's own (0x3b in the pit, 0x1f on the roof); and the raw
+renderer's frame from the pit, resolved as `raw.ts` issues it (the list's order, LEQUAL, the depth mask): the sky on
+top of the hall roof with no mask, no sky drawn with a body's. Red at e446152eb7 (10 failed, the 2 controls passing),
+green at 11dec54423. (M) `test/sceneRegionGatePage.devdisc.test.ts`, the page's own route, added after the first head
+(it would have been red at the base for the missing method; it was not a red first): a real `WalkMode`, `NetClient`
+and offline room on MP81, one `RegionCull` kept across the frames, each frame in `main.ts`'s order -- the body on the
+roof (0x1f, the sky drawn), then put in the pit, under hook 1 and in the bay by the dev teleport's own route (0x3b,
+0x3b, 0x1b: not drawn; the roof's word is not carried), back on the roof (drawn); a start in the hall on a fresh mask;
+and no match at all (nothing gated, the sky drawn in the pit).
+
+**Owed.** (O) the pit's capture, above. (B) the head on a real GPU in the mode that frames the mask: the test room's
+offline match WITH `&noarmory` (`?map=MP81&mode=play&devmode&noarmory&view=ps2`, no `nomatch`, no `fly`, the walk
+camera) -- without it the pre-round ARMORY holds the offline room back (`main.ts`, W5.R1), no mask is framed and the
+picture is the base's, which voided a first run. A probe of that mode at 6c0bb00c5b (machine a cloud PC, 2026-12-14, as
+its seat reported it) read the roof at mask 0x1f with the sky's 9 draws, and the pit, hook 1 and the bay at 0x3b, 0x3b
+and 0x1b with none, the mask following a dev teleport and a walk by keys; the arms of record (the fix against a fresh
+base, both backends, then the 34 maps) were running when this was written. Wanted of them: no sky draw in the pit, on
+the ledges, on the bay's floor and at the terrorist spawn end; the sky DRAWN from a stair tower, e.g. feet
+(1038.5, 0, 1065.2) or (1028.1, 65, 1074.9), mask 0x17; the roof, the fly camera and the `nomatch` arms as the base;
+every other map as the base; and Xbox Lite's page (raw and reference) in a match from the pit: not
+rendered by this change, nor run on a console. A dead watcher, the replay viewer and the widening are LATER rows (the
+report's).

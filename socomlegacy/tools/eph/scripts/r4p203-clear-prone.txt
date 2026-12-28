@@ -1,0 +1,10 @@
+# EPH script (tools/eph/script.ts grammar: <t_ms> <input> <pressure>). R4P-203, case r4p203-clear-prone: the CONTROL for r4p203-wall-prone on the same state.
+# Starts from r0004 save-state slot 18 (M51 guardwall g19733's south face, the feet ~14.8 u from its plane, yaw 102.6).
+# Run: probe.ts --build r0004 --state 18 --raise --raise-records 1 --trials 3 --shots (no turn).
+# Tests: the stick back (ldown 1) 1 s, away from the face (to ~40 u from it), then the same full Triangle (prone) as the wall case.
+# Look: whether the stance is granted clear of the face (posture, the stance request); if it is, the wall case's refusal is the face's.
+# The probe reads posture +0x174, the stance request +0x374, action, top play, feet, floor normal per frame; --raise logs the rifle word +0xf74 (raiseWord) and the yaw.
+1000 ldown 1
+2000 ldown 0
+3500 triangle 1
+3800 triangle 0

@@ -6,7 +6,7 @@ import {
 } from '../src/index';
 
 /**
- * VIGI-CEILING (MISSION OT.R140, an INTENTIONAL DIVERGENCE, the owner's: Craig, relayed by the main controller
+ * VIGI-CEILING (MISSION OT.R140, an INTENTIONAL DIVERGENCE, the owner's: Scotho, relayed by the main controller
  * seat-controller-q 2026-11-23, "Soften the ceiling bounce"). On Vigilance (MP51) the original's flashbang thrown hard in a
  * low stone tunnel hits the vault's ceiling, keeps ~37% of its speed (`HandleBounce`: reflected, x ELASTICITY_COEFF, x0.75
  * on the first bounce) and bursts short (IQ-084, the r0004 capture; the port matches it, #213). The divergence: on one of
@@ -124,7 +124,7 @@ describe('VIGI-CEILING (OT.R140): a grenade off an MP51 tunnel ceiling keeps mos
 
   it('LIVE launched smoke rounds (0xb2 the M203, 0xb6 the OICW) off a listed ceiling keep the original bounce: OT.R140 is thrown grenades only', () => {
     // The v0.4.31 release-head review's F1: both are bounce-typed (`bouncesByType`), so a live one reaches the bounce, not
-    // HandleImpact; Craig's ruling covers THROWN grenades (categories 0x79 / 0x97) only. 0xac and 0xad, the other two
+    // HandleImpact; Scotho's ruling covers THROWN grenades (categories 0x79 / 0x97) only. 0xac and 0xad, the other two
     // bounce-typed smoke rounds, fall outside the guard the same way (glance N1); the review named these two.
     for (const id of [0xb2, 0xb6]) {
       const live: ThrowableRecord = { ...M67, name: `launched ${id}`, id, impact: false, armingDistance: 100 };

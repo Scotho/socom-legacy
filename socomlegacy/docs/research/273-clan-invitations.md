@@ -138,7 +138,7 @@ whole, the AddPlayerToClan a request our services do not answer (the page's serv
 | a member of the roster / the leader's own name | MP_PLAYER_ALREADY_MEMBER / MP_PLAYER_IS_LEADER, nothing sent | #392 / #393 -- ~~never today: no roster held (`CLAN_ROSTER_UNHELD_READING`)~~ *[2026-10-13, ONL-27: raised -- the roster held, `CLAN_ROSTER_UNHELD_READING` retired, research 272 §4, §9]* |
 | the clan full: SVC-09's -956 (members and undecided invitations at `CLAN_CAP_PLACEHOLDER`) | MP_CLAN_FULL | `ClanFullError`: #384 with #226, INVITE disabled, REVOKE active |
 | SVC-09's other refusals (-966 a standing invitation or no such account, -990 not the leader, -971 no clan) | MP_PLAYER_NOT_FOUND | #390 |
-| -985 MediusRequestDenied | nothing | nothing |
+| -985 MediusRequestDenied | nothing | nothing; past `CLAN_INVITE_RATE_ADAPTATION` (research 262 §6, OT.R335) the page's own line, one for each of its two counts (`CLAN_INVITE_LIMIT_WORDS`) |
 | no seat left by the client's own rule | `ClanFullError` before any request | #384 |
 
 *[2026-10-15, NU-14.]* **The branch the owner hit** (his two-window playtest; the server's log, outside the tree: one
@@ -193,6 +193,12 @@ Neither row has a decompiled block (research 107 §5's folded rows); both read o
   original's client, whose roster holds the leader; the server's -956 then answers the sixteenth with the same #384.
   *[2026-10-13, ONL-27: the roster held in `LobbyClan.roster`, so the client counts the roster and the invitations sent,
   as the original's (research 272 §4, §9).]*
+  *[2026-12-22, r0004 parity A09 (LATER 1880 (1), atlas L209; reading, pending review): r0004's `FUN_0027b8f0`
+  (D4:L131493-131508) first looks whether the running animation is `invite_player` (r4 0x41a188, case ignored). If so it
+  finds PLAYER_INVITE_NAME (`FUN_003a5c10`; none is made) and sets it to the empty string (`FUN_003a65b0`), then answers the
+  same test. The name's keyboard, opened next, takes a text equal to that variable as a cancel (`FUN_003ac3b0` D4:L307295
+  on), so on r0001 the last name typed again only closes the keyboard; on r0004 it is handled: #390 again for an unknown
+  name, #391 for one still on the sent list (a declined one is), a new invitation for one revoked. Built.]*
 
 ## 3. RESPOND TO INVITES as read, and its rows
 
@@ -279,7 +285,7 @@ session's ticket is now the account's own (§5): an invitation waiting lights th
 `{ start, pageSize }`, `/clan/invite` `{ playerAccountId, message }`, `/clan/revoke` `{ playerAccountId }`, `/clan/respond`
 `{ clanInvitationId, response, message }`, `/lobby/find-player` `{ name }` *[2026-10-15, NU-14: `/lobby/account-id` `{ accountName }`, AccountGetID]* and `/lobby/chat` `{ messageType, targetId,
 message }` (204), each with the session's ticket as the bearer, `credentials: 'omit'`, `cache: 'no-store'`; 401 the
-session lost (the lobby client's `sessionLost`), any other refusal or shape a request never answered; no ticket, no
+session lost (the lobby client's `sessionLost`), any other refusal or shape a request that failed (until 2026-12-22, HS-214: one never answered); no ticket, no
 request. `<base>` is the page's own origin (`accountServiceBase`, `ACCOUNT_SERVICE_OWN_ORIGIN_ADAPTATION`): the bearer
 never goes to a `server=` host. `connectClanInvitations(host, { uiVars, clan, invitations, service, ticket, sessionLost,
 event, inputString, lobby })`, with a transport, registers SOCOM II ONLINE's `CheckMyInvites` and `HasClanInvitations`
@@ -320,6 +326,11 @@ ticket.
    *[2026-10-13, ONL-27: gone -- GetMyClans transcribed, both branches taken (research 272 §3).]*
 4. **The chains' ticket** (`CLAN_INVITE_TICKET_ADAPTATION`, a browser adaptation): an invite, a revoke or a response
    goes on only under the ticket it began with; an invite so cut ends in the state 3, as its own failures end it.
+   *2026-12-22 (HS-214, `REQUEST_FAILED_ADAPTATION`, research 311 §3.7):* so does an invite whose lookup or invitation
+   request failed, with nothing said; before, the state stayed 1 or 2 and every later invite was dropped until a reload.
+   A live mark (§10) whose request failed is asked again, three times in all (`CLAN_INVITE_LIVE_TRIES`, viewer
+   `clanInvitationsHost.ts`), then left for SOCOM II ONLINE's own ask. The
+   received list takes only its newest ask's replies, and none under a ticket no longer held.
 5. **The sent list's replies** (`INVITED_PLAYERS_LATEST_REPLY_ADAPTATION`, a browser adaptation): a reply is taken only
    for the latest request, under the ticket still held.
 

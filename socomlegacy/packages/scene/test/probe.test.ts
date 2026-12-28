@@ -148,7 +148,8 @@ describe('the probe\'s polygon set (research 24 section 1.1)', () => {
 function slab(minX: number, minZ: number, maxX: number, maxZ: number, y: number, over: Partial<WorldPoly> = {}): WorldPoly {
   return {
     modelName: 'worldmodel', path: 'worldmodel/slab', region: 0, ditype: 3, material: 25, ptcount: 4, cameratype: 0,
-    points: Float32Array.from([minX, y, minZ, maxX, y, minZ, maxX, y, maxZ, minX, y, maxZ]), ...over,
+    // Wound to face UP (its own normal's y +1): a node's polygon is met from above only so (MP61-SLIDE-FALL, research 281 s8).
+    points: Float32Array.from([minX, y, minZ, minX, y, maxZ, maxX, y, maxZ, maxX, y, minZ]), ...over,
   };
 }
 
@@ -235,6 +236,12 @@ describe('probeGround and selectFloor, synthetic (research 23 section 1.1, resea
     expect(probeGround(gridOf(polys, [1], [layer5]), 50, 50, 0x23)).toHaveLength(1);     // Frostfire's records' mask
     expect(probeGround(gridOf(polys, [1], [layer5]), 50, 50, ALL_LAYERS)).toHaveLength(1);
     expect(probeGround(gridOf(polys, [1]), 50, 50, 0x01)).toHaveLength(1);              // no flags known: let through
+    // MP61-SLIDE-FALL (research 281 s8): the same slab wound face-DOWN is a back face from above under a live node --
+    // no hit, on any mask; under an owner made without a node it is met as before (GRAPHLESS_OWNER_SIDES_ADAPTATION).
+    const down = [slab(0, 0, 100, 100, 0, { points: Float32Array.from([0, 0, 0, 100, 0, 0, 100, 0, 100, 0, 0, 100]) })];
+    expect(probeGround(gridOf(down, [1], [live]), 50, 50)).toHaveLength(0);
+    expect(probeGround(gridOf(down, [1], [layer5]), 50, 50, ALL_LAYERS)).toHaveLength(0);
+    expect(probeGround(gridOf(down, [1]), 50, 50)).toHaveLength(1);
   });
 
   it('asks only the cell that holds (x, z), and reads the height off the polygon\'s plane', () => {

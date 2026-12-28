@@ -98,6 +98,16 @@ const PLAYER_SETTINGS_CENSUS: readonly Row[] = [
   // the net page's deps (the main game and the Forge's Play through `matchMount.ts`, the test room through `main.ts`)
   { id: 'join-leave-line', label: 'Join/leave lines', main: { reads: [MM, "joinLeaveLines: readJoinLeaveLine() === 'on',"] },
     testRoom: { reads: [TR, "joinLeaveLines: readJoinLeaveLine() === 'on',"] }, forgePlay: viaMount("joinLeaveLines: readJoinLeaveLine() === 'on',") },
+  // The shared renderer subscribes even when there is no editor.
+  { id: 'hud-font-smoothing', label: 'Font smoothing', main: { reads: ['hud.ts', 'observeHudSmoothing('] },
+    testRoom: { reads: ['hud.ts', 'observeHudSmoothing('] }, forgePlay: { reads: ['hud.ts', 'observeHudSmoothing('] } },
+  // The editor subscribes to HUD preferences at mount and previews live updates from settings.
+  ...(['hud-scale-enabled', 'hud-scale'] as const).map((id): Row => ({
+    id, label: 'HUD scale', main: viaMount('mountHudEditor('), testRoom: { reads: [TR, 'mountHudEditor('] }, forgePlay: viaMount('mountHudEditor('),
+  })),
+  // HUD-ROUND-SCORE (OT.R237 (3), a browser adaptation): this browser's key `s2u.viewer.roundScore`, read as Join/leave lines is
+  { id: 'round-score', label: 'Round score', main: { reads: [MM, "roundScore: readRoundScore() === 'on',"] },
+    testRoom: { reads: [TR, "roundScore: readRoundScore() === 'on',"] }, forgePlay: viaMount("roundScore: readRoundScore() === 'on',") },
   // CROSSHAIR-COLOUR (a browser adaptation, proposed for the owner's ruling): this browser's key `s2u.viewer.crosshairColour`,
   // read by the firearm mount itself where it makes the reticle and followed live -- one read for every surface that
   // mounts a firearm (the main game and the Forge's Play through `matchMount.ts`, the test room through `main.ts`)
@@ -128,8 +138,8 @@ const PLAYER_SETTINGS_CENSUS: readonly Row[] = [
     testRoom: { todo: 'LATER-1899', why: "the test room's renderer takes its own Experimental panel's settings (`mountExperimentalGraphics` in main.ts), not the launcher's key" },
     forgePlay: viaMount('renderer?.setExperimental?.(matchExperimentalOf(readSaturation()));') },
   // Controller (this browser's rows, then the card's CONTROLLER OPTIONS)
-  { id: 'stance-mode', label: 'Stance mode', main: { reads: [MM, 'walk.setStanceMode(controllerStanceMode());'] },
-    testRoom: { reads: [TR, 'walk.setStanceMode(controllerStanceMode());'] }, forgePlay: viaMount('walk.setStanceMode(controllerStanceMode());') },
+  { id: 'stance-mode', label: 'Stance mode', main: { reads: [MM, 'walk.setStanceMode(gamePad.stanceMode);'] },
+    testRoom: { reads: [TR, 'walk.setStanceMode(gamePad.stanceMode);'] }, forgePlay: viaMount('walk.setStanceMode(gamePad.stanceMode);') },
   // AUTO-STEP-UP-SETTING (the owner's setting, 2026-12-05; a browser row): read each frame beside the Stance mode
   { id: 'auto-step-up', label: 'Automatic step-up', main: { reads: [MM, 'walk.setAutomaticStepUp(controllerAutoStepUp());'] },
     testRoom: { reads: [TR, 'walk.setAutomaticStepUp(controllerAutoStepUp());'] }, forgePlay: viaMount('walk.setAutomaticStepUp(controllerAutoStepUp());') },
@@ -208,6 +218,7 @@ const NOT_LAUNCHER_ROWS = new Set(['taunts', 'messages', 'mouse-sensitivity', 'm
 const NOT_PLAYER_CATEGORIES = new Set(['launcher', 'system']);
 const NOT_SETTINGS = new Set([
   'perf-line',         // Copy performance line: an action, nothing stored
+  'hud-reset-positions', // An action on the HUD layout, no setting of its own
   'video-restore',     // Restore defaults (the VS page): an action, nothing stored
   'device-memory',     // This device's memory (the VS page): a read-only diagnostic
   'device-detected',   // This device's detected class (the VS page): a read-only diagnostic

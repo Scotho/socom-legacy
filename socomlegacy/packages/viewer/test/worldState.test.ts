@@ -287,7 +287,10 @@ describe('XR-04: the program effects the world hands on and the ones it ignores'
   it("CALL_ANIMATION's caller node (flag 4, +9) is the callee's NODE_CALLER; without it the caller's own is passed on (research 386 §3.3)", () => {
     // `FUN_0025d5c0` D:L107605-107613: a type-3 context entry of the node at +9; `FUN_0026f4e0` answers -6 from it
     // (D:L118164-118168; research 149 R149.2). Blizzard's `outhouse1` -> `toilet_flypart1` on part1..15 is the shape.
-    const callee: EffectProgram = { name: 'fly', root: 0, flags: 0, nodes: ['NA'], sequences: [{ name: 'NA', activation: 1, ops: [
+    // The callee carries the copy bit 0x80, as the disc's part flights do (`ant_part_fly1` 0xa2, research 386; MP61's
+    // `coop_part_fly` and `access_part_fly` 0xa2, research 174 section 10.3): its second call, the first still running,
+    // starts a copy (`FUN_00270ef0`, the case below).
+    const callee: EffectProgram = { name: 'fly', root: 0, flags: 0xa2, nodes: ['NA'], sequences: [{ name: 'NA', activation: 1, ops: [
       { op: 'wait', seconds: 1, range: 0, frames: null }, { op: 'active', node: -6, on: false },
     ] }] };
     const m = metaWith([{ op: 'call', anim: 'fly', caller: 2 }, { op: 'call', anim: 'fly' }]);
@@ -300,6 +303,66 @@ describe('XR-04: the program effects the world hands on and the ones it ignores'
     world.step(0.6);
     // The first call's caller is `healthy` (node 2), the second's the action's own node (the caller passed on).
     expect([world.isActive(HEALTHY), world.isActive('worldmodel/floor')]).toEqual([false, false]);
+  });
+
+  it("SJ-CARRY round 3: a CALL_ANIMATION of an animation still running starts nothing unless its flags carry the copy bit 0x80 (FUN_00270ef0): a row picked twice strikes once", () => {
+    // `FUN_0025d5c0` starts its callee through `CZAnim::GetAvailable` (`FUN_00270ef0` D:L119142-119216, from D:L107764;
+    // research 89 "The rule", research 106): an instance not running, else a copy where `Anim_Params` carry the copy bit
+    // 0x80 and the chain is under `(flags & 0x7ffff) >> 13` (0 none), else nothing starts. MP61's Whiskey: the row's
+    // `airstrike_anim_1` calls `f18_airstrike_1` (0x22, no copy bit) and ends at once; a second pick, taken (the row's own
+    // run has ended, `FUN_002b46f0`), runs `airstrike_anim_1` again, and its call starts nothing while the strike runs.
+    const strike = (flags: number): EffectProgram => ({ name: 'strike', root: 0, flags, nodes: ['NA'], sequences: [{ name: 'NA', activation: 1, ops: [
+      { op: 'valve', valve: 'strikes', operation: 0x0c, operand: 1 }, { op: 'wait', seconds: 5, range: 0, frames: null },
+    ] }] });
+    const picks = (flags: number, gap: number): number => {
+      const m = metaWith([{ op: 'call', anim: 'strike' }]);
+      m.scene!.programs.push({ program: strike(flags), search: [0] });
+      const { world } = hooked(m);
+      world.skipEffects = true;
+      expect(world.executeAction('v_site')).toBe(true);
+      world.step(gap);
+      expect(world.actionRefusal(0)).toBeNull();                       // the row's own run has ended: taken again
+      expect(world.executeAction('v_site')).toBe(true);
+      world.step(0.1);
+      return world.valve('strikes');
+    };
+    expect(picks(0x22, 0.2)).toBe(1);                                  // MP61's `f18_airstrike_1`: no copy bit, one strike
+    expect(picks(0x20a2, 0.2)).toBe(1);                                // the copy bit and a limit of 1 (`c4`'s 0x20a2): one
+    expect(picks(0xa2, 0.2)).toBe(2);                                  // the copy bit, no limit (the part flights' 0xa2): a copy
+    expect(picks(0x22, 5.5)).toBe(2);                                  // the first run ended: its instance is free again
+  });
+
+  it("SJ-CARRY round 4: a rootless program called with a place fires its round at ROOT from the place, and nothing else changes (SUJO-STRIKE-r0004)", () => {
+    // The capture SUJO-STRIKE-r0004 (the original running, r0004; proven for the captured rounds): MP61's `knockdown_everything`
+    // -- root 0, no references, `FIRE_WEAPON exploding_fuel` at ROOT with no flag 2 and no offset -- called from
+    // `destroy_strike_N` with a place is born at the place's position (Whiskey's one round at astrike1, 375.00 52.00
+    // 1413.79). How the original's code gets there is not read (research 174 section 10.8). The shape here: the site's
+    // call with flag 8 names `healthy` (node 2), whose world matrix puts it at (10, 20, 30).
+    const NODE_ROOT_INDEX = -7;                                         // `@s2u/scene` NODE_ROOT, the command's 0xf9
+    const blast = (fire: Partial<Extract<EffectOp, { op: 'fireWeapon' }>> = {}): EffectProgram => ({
+      name: 'blast', root: 0, flags: 0x10a2, nodes: [], sequences: [{ name: 'NA', activation: 1, ops: [
+        { op: 'fireWeapon', weapon: 'exploding_fuel', ammo: 'explosive_stuff', node: NODE_ROOT_INDEX, f1: 0.001, f2: 0.01, ...fire },
+      ] }],
+    });
+    const fired = (callee: EffectProgram, call: EffectOp): unknown[][] => {
+      const m: MapMeta = { ...metaWith([call]), worlds: new Map([[HEALTHY, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1]]]) };
+      m.scene!.programs.push({ program: callee, search: [] });
+      const { world } = hooked(m);
+      const out: unknown[][] = [];
+      world.on({ fire: (op, path, _by, context) => out.push([op.weapon, path, context ? [...context] : null]) });
+      world.skipEffects = true;
+      expect(world.executeAction('v_site')).toBe(true);
+      world.step(0.1);
+      return out;
+    };
+    const placed: EffectOp = { op: 'call', anim: 'blast', place: 2 };
+    // The captured shape: one round, no node, at the place (the room adds the place to the command's zero offset).
+    expect(fired(blast(), placed)).toEqual([['exploding_fuel', null, [10, 20, 30]]]);
+    // Nothing else changes: no place, no round (as before); flag 2 adds the place as CALL_PLACE_POSITION_READING has it
+    // (as before); an offset with no flag 2 is not the captured shape: no round (as before).
+    expect(fired(blast(), { op: 'call', anim: 'blast' })).toEqual([]);
+    expect(fired(blast({ atContext: true }), placed)).toEqual([['exploding_fuel', null, [10, 20, 30]]]);
+    expect(fired(blast({ offset: [1, 2, 3] }), placed)).toEqual([]);
   });
 });
 

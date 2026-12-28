@@ -1,23 +1,25 @@
-import type { GameType, HullCast, ThrowableRecord } from '@s2u/scene';
+import type { GameType, HullCast, KitTable, ThrowableRecord } from '@s2u/scene';
 import { seekIndex, type ReplayPlayer, type ReplayRecord } from '../../../match/src/replay/format';
-import { applySceneDeath, applySnapshotWorld, JOIN_SILENT_READING, revisionNewer, type NetClient, type NetState, type NetWalk } from '../net/client';
+import { applySceneDeath, applySnapshotWorld, JOIN_SILENT_READING, placeBetween, revisionNewer, type NetClient, type NetState, type NetWalk } from '../net/client';
 import { SeatToldBoard } from '../net/seatTold';
 import { SeatClanBoard } from '../net/seatClans';
 import type { VoiceDown } from '../net/voiceWire';
 import type { PageShot } from '../net/shotLedger';
 import {
-  BodyFlag, epochNewer, INTERP_DELAY_MS, TICK_HZ, VIEW_SINCE_PROTOCOL,
+  BodyFlag, epochNewer, INTERP_DELAY_MS, partHealthOf, partHealthWire, TICK_HZ, VIEW_SINCE_PROTOCOL,
   type BodyState, type ClientEvent, type CombatReport, type CraneWire, type DoorWire, type EnvWire, type HostageWire, type Role, type ServerEvent, type Team,
 } from '../net/protocol';
 import { COMMAND_CLOCK_HISTORY_TICKS_ADAPTATION, COMMAND_CLOCK_STALL_TICKS_ADAPTATION, CommandClock } from '../net/commandClock';
 import { MAX_ROUNDS } from '../net/rules';
 import type { WorldState } from '../worldState';
 import { shortTurn, wrapYaw } from '../yaw';
-import { firstAfter, ReplayClock } from './clock';
+import { firstAfter, firstAtOrAfter, ReplayClock } from './clock';
 import { bakedThrowable, foldedFigure, foldedHostages, foldedJoin, foldTo, statefulRecord, type ThrowableLookup } from './fold';
 import type { LoadedSegment } from './load';
 import { loadKindOf, type ReplayLoadKind } from './refusalKind';
+import { SeatHudLedger, type SeatHud } from './seatHud';
 import { equipmentLimit } from '../equipmentLimit';
+import { bansWire, hasBans, NO_BANS, roomBans, type RoomBans } from '../roomBans';
 
 export type { LoadedSegment } from './load';
 
@@ -125,10 +127,27 @@ interface Snap { tick: number; index: number; bodies: BodyState[]; doors?: DoorW
  * - `from`: the replay's tick before the seek (a step back's: before the step).
  * - `to`: the tick the clock landed on (`ReplayClock.seek`'s value: the target clamped to the recording), known before
  *   anything of the target is told.
- * - `folded`: the target was reached by the snapshot at or before it and the fold of the records up to it (`seekTo`,
- *   research 244 §7, 249 §1-§5), not by playing on -- so what lay between was not played: true at every seek today.
+ * - `folded`: playback resumed from a folded snapshot (`seekTo`, research 244 §7, 249 §1-§5).
+ *   A direct seek folds through the target. A wrap folds before In, then plays In through the landing.
+ *   Restoring a linked stop keeps the records at Out pending for Resume.
  */
-export interface ReplaySeek { from: number; to: number; folded: boolean }
+export interface ReplaySeek { from: number; to: number; folded: boolean; wrap?: true }
+
+/** BXR-4 browser adaptation. Half-open recording ticks. One frame may cross several repeats. */
+export interface ReplayLoop {
+  readonly start: number;
+  readonly end: number;
+  /** A direct clip link plays this interval once, without enabling the repeat control. */
+  readonly once?: true;
+  onWrap?(passes: number): void;
+}
+
+// Browser adaptation. A suspended tab or a one-tick selection can owe many expensive world
+// folds. Bound each update and deliver any outstanding passes on subsequent playing frames.
+const MAX_WRAPS_PER_UPDATE_ADAPTATION = 8;
+
+const loopTick = (loop: ReplayLoop, tick: number): number =>
+  loop.once ? Math.min(tick, loop.end) : loop.start + Math.max(0, tick - loop.start) % (loop.end - loop.start);
 
 const tickOf = (r: ReplayRecord): number => (r.kind === 'header' ? -Infinity : r.tick);
 
@@ -211,6 +230,12 @@ export class ReplayClient implements NetClientSurface {
   seatName: string | null = null;
   /** Recorded server metadata only; legacy recordings remain unrestricted (REPLAY_ADAPTATION). */
   eqLimit = 0;
+  /**
+   * ROOM-BANS (`NetClient.bans`; REPLAY_ADAPTATION): as `eqLimit`, the recorded welcome / staging metadata only, else none.
+   * The server's recorder keeps the room's broadcast stream, not the per-recipient welcome or staging push that carry
+   * them (`match/src/replay/recorder.ts`), so a replay of a banned room answers no bans (research 463 §6).
+   */
+  bans: RoomBans = NO_BANS;
   /** HUD-ALIVE B (`../hud` `INFO_SESSION_MASTER_READING`): a replay watcher is never the session master -- the count's "%d". */
   sessionMaster = false;
   state: NetState = 'connecting';
@@ -229,6 +254,22 @@ export class ReplayClient implements NetClientSurface {
   seatClaim(_on: boolean): void { /* no room: nothing claimed */ }
   rtt = 0;
   readonly corrections = { small: 0, snapped: 0, largest: 0, facing: 0, largestFacing: 0 };
+  /** `NetClient.blockedCorrections` (CORRECTION-BLOCKED-CONVERGES): a replay predicts no mover, so none is laid whole. */
+  readonly blockedCorrections: number = 0;
+  /** lane-stance PART 3: NetClient's posture adoptions (`postureCorrections`): a replay predicts no body, so none. */
+  readonly postureCorrections = { adopted: 0, capped: 0 };
+  /**
+   * lane-stance (`NetClient.roundIsOver`, the posture adoption's round-over skip): whether the round is over at the playhead,
+   * from the fold of the records behind it (`./fold` `result`: a `roundOver` sets it, the next `roundStart` or an
+   * `abandoned` clears it). No replay page calls it -- a watcher drives no walk, and a recording never holds an
+   * `ownPosture` (the room sends it to its own seat alone; `./fold` 'transient') -- so it folds on each call.
+   */
+  roundIsOver(): boolean {
+    if (this.state !== 'open' || !this.segment) return false;
+    return foldTo(this.records.slice(0, this.cursor), Infinity, this.segment.header.tickHz, this.throwable).state.result !== null;
+  }
+  /** `NetClient.reseats` (CORRECTION-UNDER-FLOOR): a replay predicts no mover, so none is ever stood. */
+  readonly reseats: number = 0;
   /** Settles once the segment is open or refused. */
   readonly ready: Promise<void>;
   /**
@@ -265,6 +306,8 @@ export class ReplayClient implements NetClientSurface {
   private clock: ReplayClock | null = null;
   /** The next record `advance` reads. */
   private cursor = 0;
+  /** C98-2: the tick every record has been told or folded through, the cursor's place: a rebuild's owed repeats resume here. */
+  private toldThrough: number | null = null;
   private rosterNow: ReplayPlayer[] = [];
   private endRecord = false;
   private endSeen = false;
@@ -324,6 +367,7 @@ export class ReplayClient implements NetClientSurface {
     this.segment = seg;
     this.truncated = seg.truncated;
     this.records = seg.records;
+    this.seatLedger = null;                                  // SEAT_HUD_ADAPTATION: read again on the first asking
     this.snaps = [];
     seg.records.forEach((r, index) => {
       if (r.kind === 'snap') this.snaps.push({ tick: r.tick, index, bodies: r.bodies, ...(r.doors ? { doors: r.doors } : {}), ...(r.cranes ? { cranes: r.cranes } : {}), ...(r.env ? { env: r.env } : {}) });
@@ -354,6 +398,7 @@ export class ReplayClient implements NetClientSurface {
     if (!Number.isFinite(start)) { start = 0; end = 0; }
     this.clock = new ReplayClock({ tickHz: seg.header.tickHz, start, end, snaps: this.snapTicks, now: this.now });
     this.rosterNow = this.rosterAt(start);
+    this.partHealth = this.healthAt(start);                  // REPLAY-HEALTH: the bars as they stand at the start
     this.dancing = new Map();
     // RE-2: the roster at the segment's open, drawn as the bodies are before the first snapshot (`bodies`: the first's).
     this.openAt = Math.max(start, this.snapTicks[0] ?? start);
@@ -363,6 +408,7 @@ export class ReplayClient implements NetClientSurface {
     this.id = REPLAY_WATCHER_ID;
     this.state = 'open';
     this.eqLimit = this.equipmentLimitAt(start);
+    this.bans = this.bansAt(start);                          // ROOM-BANS: as the equipment metadata
     const env = this.envAt(start);
     if (env) this.layEnv(env, true);
     this.telling = start;
@@ -383,8 +429,10 @@ export class ReplayClient implements NetClientSurface {
       queue: 0, name: this.opts.name, players: this.welcomePlayers(this.rosterNow, kits, chars, characters, bots), rules: seg.header.rules,
       round: 1, rounds: MAX_ROUNDS, ghost: false,
       ...(this.eqLimit !== 0 ? { eqLimit: this.eqLimit } : {}),
+      ...(hasBans(this.bans) ? { bans: bansWire(this.bans) } : {}),   // ROOM-BANS: the recorded bans, as the live welcome names them
       env: env ?? { revision: 0, epoch: 0, states: [] }, epoch: env?.epoch ?? 0,
       ...(this.gameType() !== null ? { gameType: this.gameType()! } : {}),
+      ...(seg.header.variant ? { variant: seg.header.variant } : {}),
     };
   }
 
@@ -397,13 +445,137 @@ export class ReplayClient implements NetClientSurface {
 
   // ---- the clock ----
 
+  private loop: ReplayLoop | null = null;
+  private pendingWraps = 0;
+  get replayLoop(): ReplayLoop | null { return this.loop?.once ? null : this.loop; }
+  /** Unlike the repeat control, export must see a linked stop even when already paused at Out. */
+  get playbackRange(): ReplayLoop | null { return this.loop; }
+
+  private validRange({ start, end }: ReplayLoop): boolean {
+    return !!this.clock && Number.isSafeInteger(start) && Number.isSafeInteger(end) &&
+      this.clock.start <= start && start < end && end <= this.clock.end;
+  }
+
+  /** A bounded start shows the first picture and roster before the first event is heard.
+   * Keep the cursor at In until playback starts, even across setup frames and a rebuild. */
+  beginPlayback(range: ReplayLoop): void {
+    if (!this.clock || this.state !== 'open' || !this.validRange(range)) return;
+    this.loop = { ...range };
+    this.seekTo(range.start, this.clock.tick(), { foldThrough: range.start - 1, opening: true });
+  }
+
+  get startPending(): boolean {
+    const next = this.records[this.cursor];
+    return !!this.loop && !!next && tickOf(next) === this.loop.start;
+  }
+
+  /** Preserve an interrupted loop across a world rebuild. A paused watch must not
+   * deliver any delayed repeats until the watcher presses Play again. */
+  savePlayback() {
+    const now = this.now(), tick = this.serverTick(now), rate = this.rate(), loop = this.loop;
+    const playing = !(loop?.once && tick >= loop.end) && this.playing();
+    const startPending = this.startPending;
+    // C98-2: a rebuild between frames comes before the advance that would count the passes elapsed since the last one.
+    // They are owed as the frame would owe them: from the cursor's place, the playhead landing on the wrapped tick.
+    const elapsed = loop && !loop.once && this.clock?.playing ? this.clock.elapsedTick(now) : null;
+    const due = loop && elapsed !== null && elapsed >= loop.end ? Math.floor((elapsed - loop.start) / (loop.end - loop.start)) : 0;
+    const pendingWraps = this.pendingWraps + due;
+    const from = due > 0 && this.toldThrough !== null ? this.toldThrough : tick;
+    return {
+      playing, held: this.held(),
+      restore(next: ReplayClient): void {
+        next.speed(rate);
+        next.restorePlayback(from, loop, startPending);
+        if (from !== tick && next.replayLoop) next.clock?.seek(tick);   // the cursor at `from`, the playhead where it stood
+        if (!playing) next.pause();
+        if (next.replayLoop) next.pendingWraps = pendingWraps;
+      },
+    };
+  }
+
+  /** BXR-4: restore an interrupted watch. At a linked stop the clock is at Out but the next
+   * record is the first at Out. Seeking normally would swallow it, and arming a new range
+   * from here would rewind to In. Keep Out pending for the watcher's explicit Resume. */
+  restorePlayback(tick: number, range: ReplayLoop | null, startPending = false): void {
+    if (!this.clock || this.state !== 'open') return;
+    if (startPending && range && tick === range.start) {
+      this.beginPlayback(range);
+      return;
+    }
+    if (range?.once && tick === range.end && this.validRange(range)) {
+      this.clock.pause();
+      this.loop = { ...range };
+      this.seekTo(tick, this.clock.tick(), { foldThrough: tick - 1 });
+      return;
+    }
+    this.seek(tick);
+    this.setReplayLoop(range);
+  }
+
+  /** Start inside the selection without changing pause or speed. An external jump can leave it. */
+  setReplayLoop(loop: ReplayLoop | null): void {
+    if (this.loop) this.wrapAt();                          // turned off between frames: continue from the visible tick
+    this.loop = null;
+    this.pendingWraps = 0;
+    if (!loop || !this.clock || this.state !== 'open') return;
+    const { start, end } = loop;
+    if (!this.validRange(loop)) return;
+    const tick = this.clock.tick();
+    if (tick < start || tick >= end) this.beginPlayback(loop);
+    else {
+      this.loop = { ...loop };
+      // A POV already watching here may have primed its look-ahead past the new cut.
+      if (this.ccWin?.next && this.snapTicks[this.ccWin.next - 1]! >= end) this.ccDrop();
+    }
+  }
+
+  private leaveLoopOutside(tick: number): void {
+    if (this.loop && (tick < this.loop.start || tick >= this.loop.end)) this.loop = null;
+  }
+
+  /** Resolve a repeat before telling the page any event at Out, or clamping an elapsed tick on pause/rate change.
+   * Rebase at the very same wall reading, so a fold's cost doesn't accumulate as drift. */
+  private wrapAt(now: number = this.now()): number {
+    const loop = this.loop;
+    if (loop && this.clock?.playing && this.state === 'open') {
+      const tick = this.clock.elapsedTick(now);
+      if (tick >= loop.end || this.pendingWraps) {
+        this.playTo(loop.end - 1);                         // the tail of this pass, never Out itself
+        if (loop.once) {
+          this.clock.pause(now);
+          this.clock.seek(loop.end, now);
+          return now;
+        }
+        // Each complete repeat must tell the same [In, Out) events in file order. Carry
+        // only whole passes between frames, keeping the fractional playhead on wall time.
+        const due = this.pendingWraps + Math.floor(Math.max(0, tick - loop.start) / (loop.end - loop.start));
+        const passes = Math.min(due, MAX_WRAPS_PER_UPDATE_ADAPTATION);
+        this.pendingWraps = due - passes;
+        for (let i = 1; i <= passes; i++) {
+          const last = i === passes;
+          const landing = this.seekTo(last ? loopTick(loop, tick) : loop.start, loop.end,
+            { foldThrough: loop.start - 1, wrapAt: now });
+          this.playTo(last ? landing : loop.end - 1);
+        }
+        loop.onWrap?.(passes);
+      }
+    }
+    return now;
+  }
+
   /** Plays the records the clock has passed since the last call (the mode's frame calls it). */
   advance(now: number = this.now()): void {
     if (this.state !== 'open' || !this.clock || this.holding) return;   // RV2-02: nothing played under the hold
-    this.playTo(this.clock.tick(now));
+    this.wrapAt(now);
+    const tick = this.clock.tick(now);
+    // A paused setup frame must not consume In. A later pause still plays through the elapsed portion.
+    if (!this.clock.playing && tick === this.loop?.start && this.startPending) return;
+    // At a linked stop the clock reads Out, but its events belong to a later explicit Resume.
+    if (!this.loop?.once || tick < this.loop.end) this.playTo(tick);
   }
 
   private playTo(t: number): void {
+    if (this.toldThrough === null || t > this.toldThrough) this.toldThrough = t;
     while (this.cursor < this.records.length) {
       const r = this.records[this.cursor]!;
       if (r.kind !== 'header' && r.tick > t) break;
@@ -429,11 +601,22 @@ export class ReplayClient implements NetClientSurface {
     }
   }
 
-  play(): void { if (!this.holding) this.clock?.play(); }
-  pause(): void { this.clock?.pause(); this.advance(); }
+  private resumeLinkedClip(): void {
+    if (this.loop?.once && this.clock && !this.clock.playing) this.leaveLoopOutside(this.clock.tick());
+  }
+  play(): void {
+    if (this.holding) return;
+    this.resumeLinkedClip();
+    this.clock?.play();
+  }
+  pause(): void { this.clock?.pause(this.wrapAt()); this.advance(); }
   toggle(): boolean {
     if (this.holding) return false;                        // RV2-02: the clock stays paused under the hold
-    const on = this.clock?.toggle() ?? false; this.advance(); return on;
+    this.resumeLinkedClip();
+    const playing = this.clock?.playing;
+    const now = this.wrapAt();
+    if (playing && !this.clock?.playing) return false;       // a pause arriving just as the linked stop lands
+    const on = this.clock?.toggle(now) ?? false; this.advance(); return on;
   }
   /** RV2-02: the recording is held (`autoplay: false`, not yet released): paused, its tick moved only by a seek or a step. */
   held(): boolean { return this.holding; }
@@ -448,9 +631,9 @@ export class ReplayClient implements NetClientSurface {
     this.holding = false;
     if (play && this.state === 'open') this.clock?.play();
   }
-  speed(rate: number): number { return this.clock ? this.clock.speed(rate) : rate; }
-  faster(): number { return this.clock?.faster() ?? 1; }
-  slower(): number { return this.clock?.slower() ?? 1; }
+  speed(rate: number): number { return this.clock ? this.clock.speed(rate, this.wrapAt()) : rate; }
+  faster(): number { return this.clock?.faster(this.wrapAt()) ?? 1; }
+  slower(): number { return this.clock?.slower(this.wrapAt()) ?? 1; }
   playing(): boolean { return this.clock?.playing ?? false; }
   rate(): number { return this.clock?.rate ?? 1; }
   /**
@@ -489,8 +672,11 @@ export class ReplayClient implements NetClientSurface {
   /** One snapshot on (play: what lies between is heard) or back (a seek); paused there. Returns the tick. */
   step(dir: 1 | -1): number {
     if (this.state !== 'open' || !this.clock) return 0;
-    const from = this.clock.tick();
-    const to = this.clock.step(dir);
+    const now = this.wrapAt();
+    const from = this.clock.tick(now);
+    this.pendingWraps = 0;
+    const to = this.clock.step(dir, now);
+    this.leaveLoopOutside(to);
     if (to >= from) this.playTo(to); else this.seekTo(to, from);
     return to;
   }
@@ -498,6 +684,7 @@ export class ReplayClient implements NetClientSurface {
   /** Seek to `tick` (spec 4.1): the roster in force at it, the world of the snapshot at or before it, the events skipped. */
   seek(tick: number): number {
     if (this.state !== 'open' || !this.clock) return 0;
+    this.leaveLoopOutside(tick);
     return this.seekTo(tick);
   }
   /** Home: the round's first tick (RE-6, `homeTick`), else the segment's start. An explicit `seek` goes anywhere. */
@@ -517,17 +704,25 @@ export class ReplayClient implements NetClientSurface {
   }
 
   /** The seek to `tick` from `from` (the tick before it: a step back has moved the clock already). */
-  private seekTo(tick: number, from: number = this.clock!.tick()): number {
+  private seekTo(tick: number, from: number = this.clock!.tick(), range?: { foldThrough: number; wrapAt?: number; opening?: true }): number {
     const clock = this.clock!;
-    const target = clock.seek(tick);                       // RV-2: the landing, known before anything of the target
+    if (range?.wrapAt === undefined) this.pendingWraps = 0; // a new position supersedes delayed repeats
+    const landing = clock.seek(tick, range?.wrapAt);        // the displayed tick, including any fractional overshoot
     this.ccDrop();                                         // PV-4b: the command clock is primed again at the target
-    const seek: ReplaySeek = { from, to: target, folded: true };
+    const seek: ReplaySeek = { from, to: landing, folded: true };
+    if (range?.wrapAt !== undefined) seek.wrap = true;
     for (const l of [...this.seekListeners]) l(seek);      // RE-4: the air at the old playhead, before the target is told
+    // For a wrap at the recording's first tick, restore the opening roster and world
+    // as in open(), while leaving the first tick's own records to be played.
+    const through = range?.foldThrough ?? landing;
+    const target = Math.max(clock.start, through);
     const i = seekIndex(this.records, target);
     const s = i >= 0 ? (this.records[i] as { tick: number }).tick : clock.start;
     // The roster is state, not a transient (the review's F1): the last `players` at or before the TARGET -- the room
     // writes one at any tick, the snapshots fall on every other -- so a leave or a join between the two is not lost.
-    this.rosterTo(this.rosterAt(target));
+    // A linked camera must see the actual occupant at In, including a roster change on that tick.
+    this.rosterTo(this.rosterAt(range?.opening ? landing : target));
+    this.partHealth = this.healthAt(target);                 // REPLAY-HEALTH: state, as the roster -- every bar at the target
     // The world as it stood at the snapshot, laid silently (a joiner's: JOIN_SILENT_READING): reset, then its state.
     const env = this.envAt(s);
     this.epoch = null;
@@ -535,11 +730,13 @@ export class ReplayClient implements NetClientSurface {
     this.worldNow()?.reset();
     if (env) this.layEnv(env, true);
     this.eqLimit = this.equipmentLimitAt(target);
-    // Every record at or before the target is behind the playhead now: none of it is played. The stateful events
+    this.bans = this.bansAt(target);                         // ROOM-BANS
+    // Every record through the fold boundary is behind the playhead now. The stateful events
     // among them are folded (W37.R4, `./fold`): one pass, which also finds where play goes on from.
     const was = this.cursor;
-    const { state, end: k } = foldTo(this.records, target, this.segment!.header.tickHz, this.throwable);
+    const { state, end: k } = foldTo(this.records, through, this.segment!.header.tickHz, this.throwable);
     this.cursor = k;
+    this.toldThrough = through;
     this.endSeen = this.endRecord && this.records.slice(1, k).some((r) => r.kind === 'end');
     // Told only once a stateful event lies behind the old playhead or the new one: the page holds some state to set.
     if (this.firstStateful < Math.max(was, k)) {
@@ -563,7 +760,7 @@ export class ReplayClient implements NetClientSurface {
       this.emit(told ?? { type: 'seatTold', seats: [] });
       this.telling = null;
     }
-    return target;
+    return landing;
   }
 
   // ---- the roster ----
@@ -588,6 +785,23 @@ export class ReplayClient implements NetClientSurface {
     return out;
   }
 
+  /**
+   * REPLAY-HEALTH (`../../../match/src/replay/recorder` `RoomRecorder.health`): each id's part health in force at `tick`
+   * -- its last recorded `health` at or before it, an id's `left` forgetting it as the live client's does. A recording from
+   * before the room wrote them holds none: every bar stays empty, as it always was.
+   */
+  private healthAt(tick: number): Map<number, number[]> {
+    const out = new Map<number, number[]>();
+    for (const r of this.records) {
+      if (r.kind === 'header') continue;
+      if (r.tick > tick) break;
+      if (r.kind !== 'event') continue;
+      if (r.event.type === 'health') { const parts = partHealthWire(r.event.parts); if (parts) out.set(r.event.id, parts); }
+      else if (r.event.type === 'left') out.delete(r.event.id);
+    }
+    return out;
+  }
+
   /** Optional recorded welcome/lobby metadata at the playhead, restored independently of transient event playback. */
   private equipmentLimitAt(tick: number): number {
     let limit = 0;
@@ -597,6 +811,17 @@ export class ReplayClient implements NetClientSurface {
       if (r.kind === 'event' && (r.event.type === 'welcome' || r.event.type === 'gameLobby')) limit = equipmentLimit(r.event.eqLimit);
     }
     return limit;
+  }
+
+  /** ROOM-BANS: the recorded welcome / staging bans at the playhead (`roomBans`; none for a recording without them). */
+  private bansAt(tick: number): RoomBans {
+    let bans = NO_BANS;
+    for (const r of this.records) {
+      if (r.kind === 'header') continue;
+      if (r.tick > tick) break;
+      if (r.kind === 'event' && (r.event.type === 'welcome' || r.event.type === 'gameLobby')) bans = roomBans(r.event.bans);
+    }
+    return bans;
   }
 
   /** The roster becomes `next`: what differs told to the page as the room's own lobby events would. */
@@ -669,7 +894,10 @@ export class ReplayClient implements NetClientSurface {
 
   // ---- the bodies ----
 
-  serverTick(now: number = this.now()): number { return this.clock?.tick(now) ?? 0; }
+  serverTick(now: number = this.now()): number {
+    if (!this.clock) return 0;
+    return this.loop ? loopTick(this.loop, this.clock.elapsedTick(now)) : this.clock.tick(now);
+  }
   /**
    * LATER 1709 FOLD (a browser adaptation, research 402 s2; DESIGN-1709-lead-seek; additive): `id`'s recorded rounds that
    * name the tick the room judged them at (`shot.viewTick`, finite), in file order, and the recording's tick rate -- what
@@ -681,8 +909,32 @@ export class ReplayClient implements NetClientSurface {
     if (!rounds) { rounds = []; this.viewRoundsOf.set(id, rounds); }
     return { tickHz: this.segment?.header.tickHz ?? 0, rounds };
   }
-  /** The tick the bodies are drawn at: the replay's own, no interpolation delay (every snapshot is in hand). */
-  viewTick(now: number = this.now()): number { return this.serverTick(now); }
+  /** Browser adaptation. The transport can display Out while the picture holds the last included tick. */
+  private pictureTick(tick: number): number {
+    return this.loop ? Math.min(tick, this.loop.end - 1) : tick;
+  }
+  viewTick(now: number = this.now()): number { return this.pictureTick(this.serverTick(now)); }
+
+  /**
+   * SEAT_HUD_ADAPTATION (`./seatHud`; a browser adaptation, LATER 3235): seat `id`'s own HUD values at the picture's tick, a
+   * pure function of the recording, the seat, that tick and the kit table, so a seek and straight play give the same. The
+   * recording is read for it on the first asking. Null with no living body. A live `NetClient` has none: the live/replay switch.
+   */
+  seatHud(id: number, table: KitTable | null, now: number = this.now()): SeatHud | null {
+    if (this.state !== 'open') return null;
+    this.seatLedger ??= new SeatHudLedger(this.records);
+    return this.seatLedger.at(id, this.viewTick(now), table, this.bodies(now).find((b) => b.id === id) ?? null);
+  }
+  private seatLedger: SeatHudLedger | null = null;
+
+  /** Even before Out, interpolation takes the newer sample's body list and flags. Never blend
+   * toward a replacement at the cut. Hold the last included snapshot, or show none if absent. */
+  private pictureIndex(tick: number, side: 'next' | 'previous'): number {
+    if (!this.snaps.length) return -1;
+    const after = firstAfter(this.snapTicks, tick);
+    const index = side === 'next' ? Math.min(this.snaps.length - 1, after) : Math.max(0, after - 1);
+    return this.loop && this.snapTicks[index]! >= this.loop.end ? firstAtOrAfter(this.snapTicks, this.loop.end) - 1 : index;
+  }
   /** NCW-17's displayed tick (`NetClient.shownTick`), inert: a replay fires no round. */
   shownTick(): number | null { return null; }
 
@@ -699,10 +951,10 @@ export class ReplayClient implements NetClientSurface {
   /** `bodies(now)`'s list on the replay's tick: today's, for every body. */
   private recordedBodies(now: number, lead = 0): BodyState[] {
     // NU-12 B2: no `spawns` here (not built) -- a replay's copy is rebuilt only at a dead-to-alive change (REMOTE_RESPAWN_REBUILD_READING, research 328 §6).
-    const n = this.snaps.length;
-    if (!n || this.state !== 'open') return [];
-    const t = this.serverTick(now) - lead;
-    const b = Math.min(n - 1, firstAfter(this.snapTicks, t));
+    if (this.state !== 'open') return [];
+    const t = this.viewTick(now) - lead;
+    const b = this.pictureIndex(t, 'next');
+    if (b < 0) return [];
     const newer = this.snaps[b]!, older = b > 0 ? this.snaps[b - 1]! : null;
     if (!older || newer.tick <= t) return newer.bodies;
     const f = Math.max(0, Math.min(1, (t - older.tick) / (newer.tick - older.tick)));
@@ -717,6 +969,19 @@ export class ReplayClient implements NetClientSurface {
         yaw: wrapYaw(o.yaw + turn * f), pitch: o.pitch + (x.pitch - o.pitch) * f,
       };
     });
+  }
+
+  /** BODY-SHADE (`NetClient.placeAt`): where body `id` stood at the recording's `tick`, by `recordedBodies`' own law. */
+  placeAt(id: number, tick: number): [number, number, number] | null {
+    if (this.state !== 'open') return null;
+    const b = this.pictureIndex(tick, 'next');
+    if (b < 0) return null;
+    const newer = this.snaps[b]!, older = b > 0 ? this.snaps[b - 1]! : null;
+    const x = newer.bodies.find((q) => q.id === id);
+    if (!x) return null;
+    const o = older?.bodies.find((q) => q.id === id);
+    if (!older || !o || newer.tick <= tick) return [x.feet[0], x.feet[1], x.feet[2]];
+    return placeBetween(o.feet, x.feet, Math.max(0, (tick - older.tick) / (newer.tick - older.tick)));
   }
 
   // ---- PV-4b: the watched body's command clock (product track, a browser adaptation; LATER 735, research 402 s4) ----
@@ -746,7 +1011,7 @@ export class ReplayClient implements NetClientSurface {
    */
   bodyAtCommand(k: number): BodyState | null {
     if (!this.ccOn()) return null;
-    const w = this.ccWindow(this.serverTick());
+    const w = this.ccWindow(this.viewTick());
     return w.resetAt === null ? w.clock.at(k) : null;
   }
 
@@ -788,9 +1053,12 @@ export class ReplayClient implements NetClientSurface {
    */
   private ccRead(now: number): number | null {
     if (!this.ccOn()) return null;
-    const t = this.serverTick(now);
+    const t = this.viewTick(now);
     const w = this.ccWindow(t);
-    const k = w.clock.cmd((t * 1000) / TICK_HZ + INTERP_DELAY_MS);
+    // A cut can end between snapshots. Reading past the last one would put the POV
+    // clock into starvation and leave it behind the other bodies after Resume.
+    const at = this.loop && w.next ? Math.min(t, this.snapTicks[w.next - 1]!) : t;
+    const k = w.clock.cmd((at * 1000) / TICK_HZ + INTERP_DELAY_MS);
     return w.resetAt === null ? k : null;
   }
 
@@ -814,7 +1082,7 @@ export class ReplayClient implements NetClientSurface {
    * the newer whole across a change, research 402 s4) applies as it does live, a spawn with no death included.
    */
   private ccWindow(t: number): CommandWindow {
-    const end = t + REPLAY_COMMAND_CLOCK_AHEAD_TICKS_ADAPTATION;
+    const end = this.pictureTick(t + REPLAY_COMMAND_CLOCK_AHEAD_TICKS_ADAPTATION);
     let w = this.ccWin;
     const primed = w === null;
     if (!w) {
@@ -859,9 +1127,7 @@ export class ReplayClient implements NetClientSurface {
 
   /** The doors as the snapshot at or before the replay's tick has them. */
   doors(): DoorWire[] | undefined {
-    if (!this.snaps.length) return undefined;
-    const k = firstAfter(this.snapTicks, this.serverTick()) - 1;
-    return this.snaps[Math.max(0, k)]!.doors;
+    return this.snaps[this.pictureIndex(this.viewTick(), 'previous')]?.doors;
   }
 
   /** P7 (`NetClient.acked`): a watcher presses no door, so has nothing for the room to ack. */
@@ -875,6 +1141,19 @@ export class ReplayClient implements NetClientSurface {
   }
 
   /**
+   * Codex C85 (1), (4) (the delta review's F1; research 174 s10.11): the room tick the page's PERIMETER BREACHED watchers
+   * date a change or a decision by -- the first recorded snapshot at or after `at`, by default the record being told (a
+   * snapshot's environment: its own tick; an event: the snapshot after it, the room sending a tick's events before its
+   * snapshot, `Room.stepRoom`) -- as the live page dates both off its newest snapshot (`PerimeterWatch.tick`, `../perimeterWatch`). Null with
+   * no record told and no `at`, or past the last snapshot. `heardTick` stays null for its other readers (P8).
+   */
+  perimeterTick(at: number | null = this.telling): number | null {
+    if (at === null) return null;
+    const k = firstAtOrAfter(this.snapTicks, at);
+    return k < this.snapTicks.length ? this.snapTicks[k]! : null;
+  }
+
+  /**
    * LATER 1883 fold 2 (`NetClient.spawnCount`, a BROWSER ADAPTATION): a replay names no event's life. Its `heardTick`
    * names no mark, so `NetPage.heardMark` releases its events at once without asking the count, and its copies carry
    * no `spawns` (NU-12 B2, above) -- 0 for every seat, as a live client answers for a seat whose spawn it never heard.
@@ -885,9 +1164,7 @@ export class ReplayClient implements NetClientSurface {
 
   /** Chain Reaction's hooks as the snapshot at or before the replay's tick has them. A recording that predates them has none. */
   cranes(): CraneWire[] | undefined {
-    if (!this.snaps.length) return undefined;
-    const k = firstAfter(this.snapTicks, this.serverTick()) - 1;
-    return this.snaps[Math.max(0, k)]!.cranes;
+    return this.snaps[this.pictureIndex(this.viewTick(), 'previous')]?.cranes;
   }
 
   /** The recording's snapshot rate over its whole span. */
@@ -906,11 +1183,14 @@ export class ReplayClient implements NetClientSurface {
   }
 
   private emit(ev: ServerEvent): void {
-    if (ev.type === 'welcome' || ev.type === 'gameLobby') this.eqLimit = equipmentLimit(ev.eqLimit);
+    if (ev.type === 'welcome' || ev.type === 'gameLobby') { this.eqLimit = equipmentLimit(ev.eqLimit); this.bans = roomBans(ev.bans); }   // ROOM-BANS
     // V13-3c (`SCENE_DEATH_ON_WIRE_READING`): a told death of the round played, laid on the page's world as the live
     // client lays it (a transient: a seek past it does not replay it -- the target's state still tells those it turns off).
     if (ev.type === 'sceneDeath' && this.epoch === (ev.epoch & 0xffff)) { const w = this.worldNow(); if (w) applySceneDeath(ev, w, false); }
     if (ev.type === 'doorUse' && (ev.pick === 0 || ev.pick === 1)) { this.doorPicks.push({ door: ev.door, pick: ev.pick }); if (this.doorPicks.length > 64) this.doorPicks.shift(); }   // LATER 362
+    // REPLAY-HEALTH: a recorded `health` kept for `healthOf`, as the live client keeps the room's; a `left` forgets it
+    if (ev.type === 'health') { const parts = partHealthWire(ev.parts); if (parts) this.partHealth.set(ev.id, parts); }
+    else if (ev.type === 'left') this.partHealth.delete(ev.id);
     for (const l of [...this.listeners]) l(ev);
   }
 
@@ -947,6 +1227,7 @@ export class ReplayClient implements NetClientSurface {
   close(): void {
     if (this.state === 'closed') return;
     this.clock?.pause();
+    this.loop = null;
     this.state = 'closed';
     this.closeCode = 1000;
     this.told.close();
@@ -966,17 +1247,29 @@ export class ReplayClient implements NetClientSurface {
   reportLoaded(): void { /* no room to tell */ }
   /** LATER 64 (`NetClient.reportLateLoad`): a replay is no seat -- no room to tell. */
   reportLateLoad(): void { /* no room to tell */ }
-  loadReported(): boolean { return false; }
+  loadReported(): string | null { return null; }
   /** VRJ-1: this replay spectator owns no actor and has no live page's load-death arrival. */
   deadAtLoadAt(): number | null { return null; }
   /** B138: a replay takes no respawn press; the page's own clock alone. */
   roomSecondsDead(): number | null { return null; }
+  /** LATER 1843: a replay plays no respawn press; its own body counts as whole. */
+  deathAlpha(): number { return 1; }
   lastSeq(): number { return 0; }
   combatReport(): { events: CombatReport[]; dropped: number } { return { events: [], dropped: 0 }; }
   /** SHOT-LEDGER, an adaptation (a playtest instrument; it never changes the game): a replay records no page shots. */
   notePageShot(_shot: PageShot): void { /* a watcher sends no rounds */ }
-  /** NU-3c (`NetClient.healthOf`): a recording holds no `health` event (research 321 section 4.2.1), so a replay's bar stays empty. */
-  healthOf(_id: number): number | null { return null; }
+  /**
+   * NU-3c (`NetClient.healthOf`): an id's health as the live client reads it -- `partHealthOf` over its part bytes, `max`
+   * an escortee's maxima -- or null when none is held. REPLAY-HEALTH: the recording's `health` events (the spectator's
+   * stream, recorded since the room hands it to its recorder), kept as played and restored at a seek (`healthAt`); a
+   * recording from before holds none, and its bars stay empty.
+   */
+  healthOf(id: number, max?: readonly number[]): number | null {
+    const parts = this.partHealth.get(id);
+    return parts ? partHealthOf(parts, max) : null;
+  }
+  /** REPLAY-HEALTH: each id's part bytes at the playhead (`healthOf`). */
+  private partHealth = new Map<number, number[]>();
 }
 
 /**

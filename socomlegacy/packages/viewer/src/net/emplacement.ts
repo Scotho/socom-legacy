@@ -3,6 +3,7 @@ import { oneShotSeconds } from '../locomotion';
 import { probeLiftOf } from '../mover';
 import type { MotionTable } from '../motionTable';
 import type { Mount } from '../heldItem';
+import type { MountRates } from '../look';
 import { shortTurn, wrapYaw } from '../yaw';
 import { TICK_HZ } from './protocol';
 
@@ -256,6 +257,11 @@ export function takeVetoed(t: Mountable, feet: readonly number[], yaw: number, h
 }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+
+/** A placement's own turning rates (`../look` `MountRates`); 1 for one its record leaves out (the constructor's, D4:L327357-327358). */
+export function mountRatesOf(t: Pick<TurretPlacement, 'def'>): MountRates {
+  return { yaw: t.def?.rates?.yaw ?? 1, pitch: t.def?.rates?.pitch ?? 1 };
+}
 
 /**
  * The aim held to the placement's own limits (degrees in, degrees out): the yaw's turn from the gun's facing clamped to
@@ -745,7 +751,7 @@ export const TURRET_RELEASE_WAIT_TICKS = Math.round(TURRET_RELEASE_WAIT_READING 
  * checked. The original's host checks only that it is the master and the turret is unowned (`FUN_0061e6d0`
  * D:L529427-529428). The asker's console offered the mount past its own gate (`FUN_00593500`) and its ask's refusals
  * before it asked (`FUN_00546210` D:L412075-412084). The room is both, so it keeps the asker's gate and the ask's refusals
- * at K and judges a forged ask as an honest page's would be; an older page's (unworded) ask keeps its path from before A1,
+ * at K; an older page's (unworded) ask keeps its path from before A1,
  * without the ask's two refusals.
  */
 export const MOUNT_GRANT_CHECKS_ADAPTATION = "the asker's offer gate and reach, judged by the room at the ask's command" as const;
@@ -756,17 +762,11 @@ export const MOUNT_GRANT_CHECKS_ADAPTATION = "the asker's offer gate and reach, 
  * 2026-11-30; was, on the merge controller's word of 2026-10-21, the room taking the body on its own count at the bound).
  * The original has no reservation that outlives its grant's one callback: the taker's console takes or releases the
  * ownership inside it (`FUN_002c9a10` D4:L176800-176819 -> `FUN_0054ae60` D4:L452298-452372; reading, pending review),
- * and an ownership with no take ends only in a release. The bound is the port's, for the word lost on the wire (forged,
- * or its socket gone): this is the ask's window (`../turretPage` TURRET_MOUNT_ASK_WINDOW_READING, pinned equal by a test),
- * inside which no honest page re-asks. A page that took on its own M and whose word never came is un-taken by the release
+ * and an ownership with no take ends only in a release. The bound is the port's, for the word lost on the wire: this is the ask's window (`../turretPage` TURRET_MOUNT_ASK_WINDOW_READING, pinned equal by a test),
+ * inside which an honest page re-asks only after its own refusal or release (r0004's 1 s, `TURRET_MOUNT_REASK_READING`). A page that took on its own M and whose word never came is un-taken by the release
  * tell (LATER 525). It applies only to an ask that carried `word`, and binds it until a take -- an accepted word whose
  * command never runs (the page silent, its socket open) is released at the bound all the same (LATER 1886's fold B2,
- * Fable O1 / Codex 2; the drop log's 'mountTake: no take', apart from 'no word'). KNOWN LIMIT (Fable N2, left): a page
- * that asks and sends no word denies the turret to every other seat for the bound, repeatably while its body stays inside
- * the grant's test (gaining no mount, no ammo and no dismount). The room keeps no ask throttle of its own: one that
- * matched this page's window (TURRET_MOUNT_ASK_WINDOW_READING, from each ask; the original's asker-side `now + 2000`,
- * `FUN_002c96e0`) would not shorten that denial, the bound being as long as the window; one long enough to shorten it
- * would refuse an honest page re-asking after a lost word, which its own window lets ask.
+ * Fable O1 / Codex 2; the drop log's 'mountTake: no take', apart from 'no word'). 
  */
 export const MOUNT_WORD_BOUND_ADAPTATION = 2;
 export const MOUNT_WORD_BOUND_TICKS = Math.round(MOUNT_WORD_BOUND_ADAPTATION * TICK_HZ);
@@ -940,7 +940,7 @@ export const TURRET_RELEASE_STICK_PLACEHOLDER = 'held through the end command (t
  * rifle's reload is gated on neither side (its test under the turret set unread); the bomb plant's hold -- the room still
  * counts Action held from the command (`bomb.command`), which an honest page, its walk locked, never sends; the aim and the
  * binoculars are kept by both. The refusals are judged by the command an ask names, against the clip's span in the page's
- * numbering (the dismount's seq + 1 through + 16), a round at the command it is decided on (the re-review's F-A). A stretch the room drops (a backlog, the intake's cut) lays its commands inside the span, through the end's command (+ 17), with the same strip (LATER 140). Named, not settled (LATER 140's review, F3): the room's travel steps only on the commands `run` runs, so after a stretch dropped mid-clip it runs on past the span -- a cut of dseq + 3 .. + 22 leaves it two steps in, and `run` holds the stick and strips the presses of dseq + 23 .. + 37, which the page ran free from dseq + 18 (a jump on dseq + 25 is laid on the page and refused in the room until the reconcile); and a dismount pending across a stretch takes the mounted branch (none of its presses laid), the release and its travel starting that many commands late, at the first command the room runs above it. Immediate asks (a door, a switch's action, a pickup, a placed charge, a bomb action) are judged on arrival by the seq the client names, so a modified page naming a seq past the span -- or none, on a door, an action or a bomb action -- passes mid-clip; honest pages, and the fire (judged at its command), are exact; queuing them to their command is LATER 116, the online lane's. Owed: capture B 13 (a dismount with each press during the clip:
+ * numbering (the dismount's seq + 1 through + 16), a round at the command it is decided on (the re-review's F-A). A stretch the room drops (a backlog, the intake's cut) lays its commands inside the span, through the end's command (+ 17), with the same strip (LATER 140). Named, not settled (LATER 140's review, F3): the room's travel steps only on the commands `run` runs, so after a stretch dropped mid-clip it runs on past the span -- a cut of dseq + 3 .. + 22 leaves it two steps in, and `run` holds the stick and strips the presses of dseq + 23 .. + 37, which the page ran free from dseq + 18 (a jump on dseq + 25 is laid on the page and refused in the room until the reconcile); and a dismount pending across a stretch takes the mounted branch (none of its presses laid), the release and its travel starting that many commands late, at the first command the room runs above it. Owed: capture B 13 (a dismount with each press during the clip:
  * a crouch asked mid-clip, a swap, a door in reach, a remount).
  */
 export const TURRET_RELEASE_ACTIONS_PLACEHOLDER = 'strict: refused through the reversed clip (the stance taken after it in the original)' as const;

@@ -52,11 +52,22 @@ export interface RealTimeMovieRun {
   wallMs: number;
 }
 
+/**
+ * MOVIE_CATCHUP_LIMIT_ADAPTATION: a browser adaptation, no original -- the most wall time one display frame turns into
+ * movie ticks here (`UiClock`'s `catchUpLimit`), the rest lost to `lostSeconds`: 0.05 s, at most two pictures in one
+ * browser frame after a stall. The console has no catch-up: its movie player presents one picture a tick whatever the
+ * tick's dt (research 110 §5, `MOVIE_PACE_READING`; the background player `FUN_00366940` runs from `CMenuState_Tick`,
+ * research 110 §1, not on the menu tick's clamped step). So this is not the menu's clamp (`MENU_STEP_CLAMP_READING`,
+ * r0004's 0.1 s, which `CATCHUP_LIMIT_READING` follows): r0004's move of that clamp (research 110 §10) leaves the
+ * movie's stall policy at the 0.05 s it had before it.
+ */
+export const MOVIE_CATCHUP_LIMIT_ADAPTATION = 0.05;
+
 /** Plays `o.path` to its end in real time and answers its budget. */
 export function playMovieInRealTime(o: RealTimeMovieOptions): Promise<RealTimeMovieRun> {
   return new Promise((resolve) => {
     const source = new MovieWorkerSource({ open: (n, opts) => o.open(n, opts), now: o.now, ...(o.exists ? { exists: o.exists } : {}) });
-    const clock = new UiClock();
+    const clock = new UiClock({ catchUpLimit: MOVIE_CATCHUP_LIMIT_ADAPTATION });   // the movie's own stall policy, not the menu's clamp
     let done = false;
     const t0 = o.now();
     const player = new BackgroundMoviePlayer<MovieFrame>({

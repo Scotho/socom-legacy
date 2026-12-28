@@ -82,20 +82,22 @@ describe.skipIf(!present)(`the loadout editor on the fixture tree's maps${presen
 /**
  * MU2-4: the editor's missions on the disc's own mission table (`RUN/READERC.ZAR :: missionlist.rdr`, read by the
  * opened image's `readMissionList`, `../../createGameHost` `missionsFromReaderc`): CREATE GAME's rows, in the table's
- * order and by its names -- the release's sixteen as `createGameCommands.test.ts` (packages/ui) reads them off the disc,
+ * order and by its names -- the release's eighteen as `createGameCommands.test.ts` (packages/ui) reads them off the disc,
  * VIGILANCE, SHADOW FALLS, FISH HOOK, CROSSROADS, BLIZZARD, FROSTFIRE, ABANDONED, DESERT GLORY, NIGHT STALKER, THE RUINS
  * RAT'S NEST joining after NIGHT STALKER (V13-2, V13-3, DF-14, B5, RN-1), THE MIXER and FOXHUNT after VIGILANCE (R41),
  * REQUIEM after CROSSROADS (OT.R193), CHAIN REACTION between CROSSROADS and REQUIEM (R993), DEATH TRAP between RAT'S NEST
- * and THE RUINS (DT) -- and a served offer's maps in the same order, Medley and Random out.
+ * and THE RUINS (DT), SUJO between FOXHUNT and SHADOW FALLS (SJ), SANDSTORM between CROSSROADS and CHAIN REACTION (SS) -- and
+ * a served offer's maps in the same order, Medley
+ * and Random out.
  */
 const TABLE_PRESENT = existsSync(resolve(FIXTURES, 'RUN/READERC.ZAR'));
 describe.skipIf(!TABLE_PRESENT)(`the loadout editor's missions on the fixture tree's missionlist.rdr${TABLE_PRESENT ? '' : ` (${FIXTURES_ABSENT})`}`, () => {
-  it('the release\'s sixteen in CREATE GAME\'s order and names; a served offer in the table\'s order', async () => {
+  it('the release\'s eighteen in CREATE GAME\'s order and names; a served offer in the table\'s order', async () => {
     const table = await readMissionList(new FsAssetSource(FIXTURES));
     expect(table.filter((m) => m.multiplayer)).toHaveLength(22);
     expect(missionRowsOf(table, null).map((r) => [r.mission, r.name])).toEqual([
-      ['MP51', 'Vigilance'], ['MP52', 'The Mixer'], ['MP53', 'Foxhunt'], ['MP64', 'Shadow Falls'], ['MP71', 'Fish Hook'],
-      ['MP72', 'Crossroads'], ['MP81', 'Chain Reaction'], ['MP83', 'Requiem'], ['MP1', 'Blizzard'], ['MP2', 'Frostfire'], ['MP5', 'Abandoned'],
+      ['MP51', 'Vigilance'], ['MP52', 'The Mixer'], ['MP53', 'Foxhunt'], ['MP61', 'Sujo'], ['MP64', 'Shadow Falls'], ['MP71', 'Fish Hook'],
+      ['MP72', 'Crossroads'], ['MP73', 'Sandstorm'], ['MP81', 'Chain Reaction'], ['MP83', 'Requiem'], ['MP1', 'Blizzard'], ['MP2', 'Frostfire'], ['MP5', 'Abandoned'],
       ['MP6', 'Desert Glory'],
       ['MP7', 'Night Stalker'], ['MP8', "Rat's Nest"], ['MP11', 'Death Trap'], ['MP12', 'The Ruins'],
     ]);

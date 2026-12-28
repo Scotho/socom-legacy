@@ -77,10 +77,12 @@ export const MENU_TICK_RATE_READING = 30 as const;
  * is SEAL, not one box on; on the chosen box, nothing; on a disabled strip, lost; on a parked strip (OT.R8) the step
  * alone, nothing chosen, as its pad is refused. The pad's CROSS on a strip still steps
  * one box forward (FUN_00370f60, the original's), and a tap on the strip's own body is step and CROSS as for any control.
- * **A list's row** (`LISTBOX_ROW_TAP_ADAPTATION`, a browser adaptation): a tap on a drawn row of a list that is not
- * NOSELECT steps to the list as above, focuses that row, then CROSS -- the row tapped is the row confirmed; inside the
- * list on no row (its empty space) the step alone, no CROSS (the controller's product ruling: empty space confirms
- * nothing); on a NOSELECT or a parked list the tap is as for any control. A pointer press on a row confirms at its release.
+ * **A list's row** (`LISTBOX_ROW_TAP_ADAPTATION`, a browser adaptation): a tap on a drawn row of a list steps to
+ * the list as above, focuses that row, then CROSS -- the row tapped is the row confirmed; inside the list on no row (its
+ * empty space) the step alone, no CROSS (the controller's product ruling: empty space confirms nothing); on a parked
+ * list, or a NOSELECT one that takes no CROSS (a ladder, a page of stats: no row to choose), the tap is as for any
+ * control. A pointer press on a row confirms at its release. A list on the foreplane (CONNECT TO SOCOM II's persona list,
+ * drawn over the form) takes the tap before the strips and the sliders it covers (LATER 2396).
  * **A disabled list's row** (the same adaptation; LATER 2217): a list a script keeps disabled until its entry button's
  * CROSS enables it -- the briefing room's GAMELIST under JOIN GAME and WATCH GAME (`dlgMPBriefingRoom.rdr`:
  * OnBriefingRoomstart's DisableButton(GAMELIST); OnJoinBtnPress's ActivateButton(GAMELIST), EnableButton(GAMELIST)) --
@@ -292,10 +294,13 @@ export class MenuInput {
     if (parts && shell) {
       const onBox = stripBoxAt(parts.dialog.design.controls, shell.screen, x, y);
       const onSlider = sliderAt(parts.dialog.design.controls, shell.screen, x, y);
+      const on = controlAt(parts.dialog.design.controls, shell.screen, x, y), under = onSlider ?? onBox;
+      // A list on the foreplane is drawn over the backplane's strips and sliders: the persona list over SAVE PASSWORD's boxes.
+      if (on !== null && under && parts.widgets.get(on) instanceof ListboxWidget && onForeplane(shell.screen, on) && !onForeplane(shell.screen, under.name)) name = on;
       // Preset checkbox bodies overlap the first controller slider; the visible slider takes its track.
-      if (onSlider) ({ name, position } = onSlider);
+      else if (onSlider) ({ name, position } = onSlider);
       else if (onBox) ({ name, box } = onBox);
-      else name = controlAt(parts.dialog.design.controls, shell.screen, x, y);
+      else name = on;
     }
     const spec = name !== null && parts ? parts.widgets.specOf(name) : undefined;
     if (spec !== undefined && !parts!.widgets.enabled(spec)) {
@@ -306,7 +311,7 @@ export class MenuInput {
     }
     if (name === null && this.ring()?.focused?.enabled()) return null;                   // B-21: off every control, lost
     // LISTBOX_ROW_TAP_ADAPTATION: on a list's drawn row, that row; inside the list on no row, the step alone and no CROSS
-    // (the controller's product ruling: empty space confirms nothing); a NOSELECT or a parked list, the tap as it was.
+    // (the controller's product ruling: empty space confirms nothing); a parked list, or a NOSELECT one that takes no CROSS, the tap as it was.
     const hit = name !== null && box === undefined && position === undefined && parts && shell ? listRowAt(parts, shell.screen, name, x, y) : null;
     const parked = hit !== null && shell !== null && name !== null && !!this.host?.controlParked({ dialog: shell.currentName, control: name });
     if (hit && hit.row !== null) this.tapPending = { name, row: hit.row };
@@ -394,12 +399,13 @@ export class MenuInput {
    * `LISTBOX_ROW_TAP_ADAPTATION`, a disabled list (`MENU_TOUCH_READING`, "a disabled list's row"): the tap a point on a
    * drawn row of the disabled list `name` makes -- its entry (`listEntry`) stepped to and CROSS, the row held for the
    * list -- or null: the point on no drawn row (the list's empty space, a list with no rows), the list parked (OT.R8) or
-   * NOSELECT (`listRowAt`), or no control on the ring whose CROSS enables it.
+   * NOSELECT (FRIENDS' list: MESSAGE, VIEW INFO and REMOVE FRIEND each enable it for their own act, so a click on a name
+   * would choose one of them for the player), or no control on the ring whose CROSS enables it.
    */
   private disabledListTap(parts: DialogParts, shell: MenuShell, name: string, x: number, y: number): MenuTap | null {
     if (this.host?.controlParked({ dialog: shell.currentName, control: name })) return null;
     const hit = listRowAt(parts, shell.screen, name, x, y);
-    if (hit === null || hit.row === null) return null;
+    if (hit === null || hit.row === null || hit.list.noSelect) return null;
     const entry = this.listEntry(parts, shell, name);
     return entry === null ? null : { name: entry, follow: { list: name, widget: hit.list, row: hit.row, item: hit.list.items[hit.row]!, top: hit.top } };
   }
@@ -497,18 +503,25 @@ function crossEnables(parts: DialogParts, name: string, list: string): boolean {
 /**
  * `LISTBOX_ROW_TAP_ADAPTATION`: the drawn row of the list `name` under a frame point (`ListboxWidget.rowAt`, the list at
  * its node's place as `controlAt` takes it), with its box's top -- `row` null for a point on no row (the list's empty
- * space); null for a control that is not a list or a NOSELECT list (no highlight drawn, so no row to aim at: the tap as
- * it was).
+ * space); null for a control that is not a list, or a NOSELECT list that takes no CROSS (a ladder: no row to choose, the
+ * tap as it was). NOSELECT alone is no reason: it hides the highlight and nothing else (research 116 §8, D:L270014), and
+ * the persona list is one (LATER 2396).
  */
 function listRowAt(parts: DialogParts, screen: UiScreen, name: string, x: number, y: number): { list: ListboxWidget; row: number | null; top: number | null } | null {
   const list = parts.widgets.get(name);
-  if (!(list instanceof ListboxWidget) || list.noSelect) return null;
+  if (!(list instanceof ListboxWidget) || (list.noSelect && !list.takesCross(parts.widgetHost))) return null;
   const node = findNode(screen.root, name);
   if (!node) return null;
   const p = placeOf(node);
   if (!p.shown) return null;
   const row = list.rowAt(x, y, p.x, p.y);
   return { list, row, top: row === null ? null : list.rowTop(row, p.y) };
+}
+
+/** Whether the node `name` hangs from the foreplane (MENUFADER's children), drawn after everything on the backplane. */
+function onForeplane(screen: UiScreen, name: string): boolean {
+  for (let n = findNode(screen.root, name); n; n = n.parent) if (n === screen.foreplane) return true;
+  return false;
 }
 
 /**

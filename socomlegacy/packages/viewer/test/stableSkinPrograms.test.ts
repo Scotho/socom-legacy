@@ -8,6 +8,7 @@ import { vertexColor } from 'three/tsl';
 import { nightLit } from '../src/nightVision';
 import { setStableSkinProgramsForTest, STABLE_SKIN_BUFFER_NAME, stableSkinProgramsInstalled } from '../src/stableSkinPrograms';
 import { buildBody } from '../src/bodyView';
+import { setBodyMerge } from '../src/bodyMerge';
 import type { LoadedBody } from '../src/body';
 import type { LoadedMap } from '../src/loadMap';
 import { DEFAULT_LIGHTING } from '../src/lighting';
@@ -49,11 +50,11 @@ const renderer = new WebGPURenderer({
 });
 (renderer.backend as unknown as { capabilities: unknown }).capabilities = { getUniformBufferLimit: () => 16384 };
 
-interface Built { vertex: string; fragment: string; groups: { name: string; members: string[] }[]; buffers: string[] }
+interface Built { vertex: string; fragment: string; groups: { name: string; members: string[] }[]; buffers: string[]; textures: number }
 function build(mesh: Mesh): Built {
   const b = new GLSLNodeBuilder(mesh, renderer as never) as unknown as {
     material: Material; camera: PerspectiveCamera; scene: Scene; build(): void; vertexShader: string; fragmentShader: string;
-    getBindings(): { bindings: { isNodeUniformsGroup?: boolean; isUniformBuffer?: boolean; name: string; uniforms?: { name: string }[] }[] }[];
+    getBindings(): { bindings: { isNodeUniformsGroup?: boolean; isUniformBuffer?: boolean; isSampledTexture?: boolean; name: string; uniforms?: { name: string }[] }[] }[];
   };
   b.material = mesh.material as Material;
   b.camera = new PerspectiveCamera();
@@ -64,6 +65,7 @@ function build(mesh: Mesh): Built {
     vertex: b.vertexShader, fragment: b.fragmentShader,
     groups: all.filter((x) => x.isNodeUniformsGroup).map((x) => ({ name: x.name, members: (x.uniforms ?? []).map((u) => u.name) })),
     buffers: all.filter((x) => !x.isNodeUniformsGroup && /Buffer/.test(x.name)).map((x) => x.name),
+    textures: all.filter((x) => (x as { isSampledTexture?: boolean }).isSampledTexture).length,   // P-1b (J48/J49): the merged select's maps bound
   };
 }
 
@@ -149,6 +151,8 @@ describe('LATER 1168 review F1: a shared bind group reused from three’s cache 
   });
 
   it('a body of two textured sub-meshes: each sub-mesh’s text and bound data agree', () => {
+    setBodyMerge(false);   // P-1b (J48): the pieces as separate draws -- each its own material; the merged twin follows
+    try {
     const two = body('seal_A_des', 'mp6_seal1') as unknown as { subMeshes: Record<string, unknown>[] };
     two.subMeshes = [{ ...two.subMeshes[0]!, textureName: 'skin' }, { ...two.subMeshes[0]!, textureName: 'vest' }];
     const rgba = { data: new Uint8ClampedArray(16).fill(128), width: 2, height: 2 };
@@ -159,7 +163,36 @@ describe('LATER 1168 review F1: a shared bind group reused from three’s cache 
     expect(meshes.length).toBe(2);
     for (const mesh of meshes) for (const g of declaredVsBound(build(mesh))) expect(g.declared, g.name).toEqual(g.bound);
     v.dispose();
+    } finally { setBodyMerge(true); }
   });
+  it('P-1b (J48, J49): the same body MERGED -- one draw selecting each piece’s texture by its slot, over 2 and 3 distinct maps: the merged material’s own bind group binds every map, and its text and bound data agree', () => {
+    for (const names of [['skin', 'vest'], ['skin', 'vest', 'pack']]) {
+      const made = Array.from({ length: 4 }, () => {
+        const b = body('seal_A_des', 'mp6_seal1') as unknown as { subMeshes: Record<string, unknown>[] };
+        b.subMeshes = names.map((textureName) => ({ ...b.subMeshes[0]!, textureName }));
+        // each map its own image (one shared image would be one texture, and no select between maps)
+        const map = { textures: Object.fromEntries(names.map((n, i) => [n, { data: new Uint8ClampedArray(16).fill(60 + 60 * i), width: 2, height: 2 }])), textureFlags: {} } as unknown as LoadedMap;
+        return buildBody(b as unknown as LoadedBody, map, DEFAULT_LIGHTING);
+      });
+      const meshes: SkinnedMesh[] = [];
+      made[0]!.group.traverse((o) => { if (o instanceof SkinnedMesh) meshes.push(o); });
+      expect(meshes.length, `${names.length} textured pieces merge to one draw`).toBe(1);
+      expect(meshes[0]!.geometry.getAttribute('texSlot'), 'the merged draw names each vertex its texture').toBeTruthy();
+      expect((meshes[0]!.material as Material).name, 'the merged material itself').toMatch(/^body merged /);
+      const x = build(meshes[0]!);
+      expect(x.textures, 'the merged material binds each of its maps').toBe(names.length);
+      const groups = declaredVsBound(x);
+      expect(groups.map((g) => g.name), 'the shared render group and the merged material’s own object group').toEqual(expect.arrayContaining(['render', 'object']));
+      for (const g of groups) expect(g.declared, g.name).toEqual(g.bound);
+      // LATER 1168 holds for merged bodies: four of one model write ONE text, the bone buffer by its stable name
+      const built = made.map((m) => build(skinnedOf(m.group)));
+      expect(new Set(built.map((b) => b.vertex)).size).toBe(1);
+      expect(new Set(built.map((b) => b.fragment)).size).toBe(1);
+      expect(x.buffers).toContain(`NodeBuffer_${STABLE_SKIN_BUFFER_NAME}`);
+      for (const m of made) m.dispose();
+    }
+  });
+
 });
 
 describe('LATER 1168: the three.js lines the override relies on (fails on an upgrade that changes them)', () => {

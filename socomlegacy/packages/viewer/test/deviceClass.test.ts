@@ -29,8 +29,8 @@ describe('VS-7: the device class (VS.R1: the Xbox only when certain)', () => {
     expect(detectDeviceClass(signals({ userAgent: SERIES_X_AGENT, renderer: D3D11 }))).toBe('xbox');
   });
 
-  it('the Xbox token with a renderer string that is not Direct3D11 is not xbox: the same agent with a Metal renderer is standard', () => {
-    expect(detectDeviceClass(signals({ userAgent: SERIES_X_AGENT, renderer: METAL }))).toBe('standard');
+  it('the Xbox token with a renderer string that is not Direct3D11 is not xbox: the same agent with a Metal renderer is a Mac', () => {
+    expect(detectDeviceClass(signals({ userAgent: SERIES_X_AGENT, renderer: METAL }))).toBe('high');
   });
 
   it('XBOX-TOKEN-NOSTRING (VS.R1 under the main controller\'s call, 2026-11-11): the Xbox token with NO renderer string is xbox -- no string contradicts nothing', () => {
@@ -57,6 +57,12 @@ describe('VS-7: the device class (VS.R1: the Xbox only when certain)', () => {
     expect(detectDeviceClass(signals({ renderer: 'ANGLE (Microsoft, SraKmd Direct3D11, D3D11)' }))).toBe('standard');
   });
 
+  it('XBOX-SRAKMD: the driver named with no chip after it, but with its device number, is xbox on its own too', () => {
+    // The second spelling seen in the perf reports (2026-12-23); the number here is made up.
+    expect(detectDeviceClass(signals({ renderer: 'ANGLE (Microsoft, SraKmd (0x0000D002) Direct3D11 vs_4_1 ps_4_1, D3D11)' }))).toBe('xbox');
+    expect(detectDeviceClass(signals({ renderer: 'ANGLE (Microsoft, NotSraKmd (0x0000D002) Direct3D11 vs_4_1 ps_4_1, D3D11)' }))).toBe('standard');
+  });
+
   it('the saved Xbox pick alone is xbox, whatever the agent and the renderer', () => {
     expect(detectDeviceClass(signals({ xboxPick: true }))).toBe('xbox');
     expect(detectDeviceClass(signals({ xboxPick: true, software: true, touch: true, deviceMemory: 2 }))).toBe('xbox');
@@ -79,6 +85,18 @@ describe('VS-7: the device class (VS.R1: the Xbox only when certain)', () => {
     expect(detectDeviceClass(signals({ renderer: RTX }))).toBe('standard');                  // memory unknown
     expect(detectDeviceClass(signals({ renderer: IGPU, deviceMemory: 8 }))).toBe('standard');
     expect(detectDeviceClass(signals({}))).toBe('standard');
+  });
+
+  it('MAC-SHARP: a Mac whose Apple chip is named starts high (Chrome, Edge and Firefox); touch, low memory, software and a masked name do not', () => {
+    const of = (renderer: string, s: Partial<DeviceSignals> = {}) => detectDeviceClass(signals({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', renderer, ...s }));
+    for (const chip of ['M1', 'M1 Pro', 'M2', 'M3 Max', 'M4', 'M10 Ultra']) expect(of(`ANGLE (Apple, ANGLE Metal Renderer: Apple ${chip}, Unspecified Version)`, { deviceMemory: 8 }), chip).toBe('high');
+    expect(of('Apple M1, or similar')).toBe('high');                                      // Firefox: no device memory told; every such Mac has 8 GB or more
+    expect(of(METAL, { touch: true, deviceMemory: 8 })).toBe('touch');                    // a tablet's chip is not meant
+    expect(of(METAL, { deviceMemory: 2 })).toBe('lowMemory');
+    expect(of(METAL, { software: true, deviceMemory: 8 })).toBe('software');
+    expect(of(METAL, { xboxPick: true, deviceMemory: 8 })).toBe('xbox');
+    // Safari names every Mac 'Apple GPU', an Intel one too; a phone's part and a virtual machine's are not a Mac's chip.
+    for (const other of ['Apple GPU', 'Apple A17 Pro GPU', 'ANGLE (Apple, ANGLE Metal Renderer: Apple Paravirtual device, Unspecified Version)', 'ANGLE (Intel Inc., ANGLE Metal Renderer: Intel(R) Iris(TM) Plus Graphics, Unspecified Version)']) expect(of(other, { deviceMemory: 8 }), other).toBe('standard');
   });
 
   it('review F3: the Xbox class takes the Xbox measures beside the pick -- the worker let go after the load, the match released at the return', () => {

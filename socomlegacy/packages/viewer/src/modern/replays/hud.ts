@@ -1,6 +1,7 @@
 import type { ReplayPlayer, ReplayRecord } from '../../../../match/src/replay/format';
 import type { ServerEvent, Team } from '../../net/protocol';
 import { icon, type IconName } from '../icons';
+import { watchedRosterTick } from './opening';
 import type { SpectatorControls } from './stage';
 import { clockText, type TransportClient } from './transport';
 import { SEEK_TOAST_MS, seekToastText } from './transportStrings';
@@ -277,7 +278,10 @@ export function mountReplayHud(host: HTMLElement, client: TransportClient, o: Re
     const held = client.held?.() ?? false;
     const records = client.segment?.records ?? [];
     const hz = client.segment?.header.tickHz ?? 1;
-    const tick = client.serverTick();
+    // C98-1: what the recording says is read at the tick the world shows -- Out - 1 at a linked stop, whose records wait
+    // for Resume (`./opening` `watchedRosterTick`); the transport's own end is the clock's
+    const at = client.serverTick();
+    const tick = watchedRosterTick(client, at);
     const span = client.span();
 
     // the kill feed: rows rebuilt when its kills or the persona change, their fade each frame
@@ -300,7 +304,7 @@ export function mountReplayHud(host: HTMLElement, client: TransportClient, o: Re
     entries.forEach((k, i) => { const s = String(+k.opacity.toFixed(3)); if (feedRows[i]!.style.opacity !== s) feedRows[i]!.style.opacity = s; });
 
     // the live score and the round clock, hidden outside a round
-    const atEnd = tick >= span.end;
+    const atEnd = at >= span.end;
     const live = liveScore(records, tick);
     score.hidden = held || live === null;
     if (live) {
@@ -338,7 +342,7 @@ export function mountReplayHud(host: HTMLElement, client: TransportClient, o: Re
   function note(landed: number): void {
     if (disposed) return;
     const hz = client.segment?.header.tickHz ?? 1;
-    toast.textContent = seekToastText(clockText(landed - client.span().start, hz));
+    toast.textContent = seekToastText(clockText(landed - client.span().start, hz).padStart(host.closest('[data-arc]') ? 5 : 0, '0'));
     toast.hidden = false;
     if (toastTimer !== null) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { toastTimer = null; toast.hidden = true; }, SEEK_TOAST_MS);

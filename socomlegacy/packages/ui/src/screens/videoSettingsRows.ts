@@ -5,7 +5,7 @@ import type { ZAnimUiCommand } from '../zanimRuntime';
 import { VIDEO_PICTURE_DIALOG } from './videoPicture';
 
 /**
- * **VIDEO OPTIONS' browser rows -- a browser adaptation, no original** (CPS-4b, ruling CPS.R7 (c); the owner, Craig,
+ * **VIDEO OPTIONS' browser rows -- a browser adaptation, no original** (CPS-4b, ruling CPS.R7 (c); the owner, Scotho,
  * 2026-11-02: "some of the original unused ones can be hidden and the ui can be adjusted as needed"). Product track: it
  * changes nothing the game does.
  *

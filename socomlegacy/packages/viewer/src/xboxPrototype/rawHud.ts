@@ -1,8 +1,11 @@
 import type { Rgba } from '@s2u/gs';
 import { NOT_ICONS } from '../hudAssets';
 import { FONT_TEXT_01 } from '../hudFont';
+import { crispAtlas } from '../hudText';
+import { CRISP_FRAGMENT } from './hudTextGlsl';
 import { GS_SAMPLE_OFFSET, PS2_H, WHITE, type HudQuad, type HudTri } from '../hudLayout';
 import { HudState } from '../hudState';
+import { observeHudSmoothing } from '../hudPreferences';
 import { ROUND_SCREEN_BITMAPS } from '../roundScreens';
 import { PayloadBudget } from './budget';
 import type { ReticleQuad } from './reticleFrame';
@@ -18,7 +21,7 @@ const FRAGMENT = `#version 300 es
 precision highp float;
 uniform sampler2D bitmap;
 in vec2 uv; in vec4 tint; out vec4 pixel;
-void main(){pixel=clamp(texture(bitmap,uv)*tint,0.,1.);}`;
+${CRISP_FRAGMENT}`;
 const QUAD_CORNERS = [0, 1, 2, 0, 2, 3] as const;
 
 /** Same HUD state/layout, GS sample offset, bitmap order and colour modulation as
@@ -36,13 +39,22 @@ export class RawHud extends HudState {
   private buffer: WebGLBuffer | null = null;
   private frameUniform: WebGLUniformLocation | null = null;
   private bitmapUniform: WebGLUniformLocation | null = null;
+  private crispUniform: WebGLUniformLocation | null = null;
+  private lastGlyph = -1;
+  private smooth = true;
   private vertices = new Float32Array(0);
   private dimensions: Record<string, { width: number; height: number }> = {};
   /** LW-ALLOC: a frame's quads by layer (0, 1) and bitmap, and a layer's triangles -- kept between frames, emptied at each. */
   private readonly layerQuads: [Map<string, HudQuad[]>, Map<string, HudQuad[]>] = [new Map(), new Map()];
   private readonly layerTris: HudTri[] = [];
 
-  constructor(private readonly gl: WebGL2RenderingContext, private readonly budget: PayloadBudget) { super(); }
+  private readonly unwatchFont: () => void;
+  constructor(private readonly gl: WebGL2RenderingContext, private readonly budget: PayloadBudget) {
+    super();
+    // The comparison and the match share font sampling. Only the match follows saved positions.
+    this.unwatchFont = observeHudSmoothing(enabled => { this.smooth = enabled; });
+  }
+  override dispose(): void { this.unwatchFont(); super.dispose(); }
   protected hasDrawables(): boolean { return this.bitmaps.size > 0; }
   sizes() { return this.dimensions; }
   protected clear(): void {
@@ -51,6 +63,7 @@ export class RawHud extends HudState {
     for (const byBitmap of this.layerQuads) byBitmap.clear(); this.layerTris.length = 0;
     this.program = null; this.vao = null; this.buffer = null;
     this.frameUniform = null; this.bitmapUniform = null;
+    this.crispUniform = null; this.lastGlyph = -1;
     Object.assign(this.stats, { programs: 0, buffers: 0, textures: 0, gpuPayloadBytes: 0, drawCalls: 0, vertices: 0 });
   }
   protected build(): void {
@@ -68,6 +81,7 @@ export class RawHud extends HudState {
       gl.attachShader(program, compile(gl.VERTEX_SHADER, VERTEX)); gl.attachShader(program, compile(gl.FRAGMENT_SHADER, FRAGMENT));
       gl.linkProgram(program); if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? 'HUD link failed');
       this.frameUniform = gl.getUniformLocation(program, 'frame'); this.bitmapUniform = gl.getUniformLocation(program, 'bitmap');
+      this.crispUniform = gl.getUniformLocation(program, 'crispGlyph');
       const vao = gl.createVertexArray(), buffer = gl.createBuffer();
       if (vao) this.releases.push(() => gl.deleteVertexArray(vao));
       if (buffer) this.releases.push(() => gl.deleteBuffer(buffer));
@@ -121,6 +135,11 @@ export class RawHud extends HudState {
     if (!floats) return;
     const texture = this.bitmaps.get(name); if (!texture) return;
     const gl = this.gl;
+    const glyph = this.smooth ? crispAtlas(name) : 0;
+    if (glyph !== this.lastGlyph) {
+      gl.uniform1i(this.crispUniform, glyph);
+      this.lastGlyph = glyph;
+    }
     gl.bindTexture(gl.TEXTURE_2D, texture.texture); gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.vertices.subarray(0, floats));
     gl.drawArrays(gl.TRIANGLES, 0, floats / 8); this.stats.drawCalls++; this.stats.vertices += floats / 8;
   }

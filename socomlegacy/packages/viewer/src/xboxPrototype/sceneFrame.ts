@@ -73,7 +73,7 @@ export interface SceneRenderer {
  * internal layout/state base class.
  */
 export type PrototypeHud = Pick<HudState,
-  'setVisible' | 'setWeaponIcon' | 'setFireMode' | 'setPlayerName' | 'setHealth' | 'setScoreRows' | 'setTimer' | 'setScoreboard' |
+  'setVisible' | 'setWeaponIcon' | 'setFireMode' | 'setPlayerName' | 'setHealth' | 'setScoreRows' | 'setRoundScore' | 'setTimer' | 'setScoreboard' |
   'setSpectator' | 'setRoundScreen' | 'startRound' | 'postMessage' | 'setAction' | 'setZoom' | 'feed' | 'state' |
   'setExtraMarks' | 'setHostageMarks' | 'setDefuseTimer' | 'setHoldBar' | 'setBombCarrier' | 'setNearbyAction' | 'setClimbPrompt' |
   'setOverlay' | 'setStartMenu' | 'setSpectatorHud' | 'setVoice' | 'setTalkMarks' | 'setCommandMenu' | 'setTextLine' | 'addBitmaps'>;

@@ -678,9 +678,7 @@ Browser adaptations of the specs' own, no original, changing nothing of the game
   services' HTTP, seated in the game through the room service and the match socket's hello `{ game, ticket }` over `ws`
   (as `packages/central/test/hostHandover.test.ts`'s sockets are, here against the spec's own server); it answers the
   launch with `loaded`, talks as the page's client does on the wire (`voiceTalk`, then `encodeVoiceUp` frames), counts
-  every `voiceFloor` entry and every voice frame down (`decodeVoiceDown`) by speaker, and in the round sends a command
-  at once and then every 15 s turning its pitch 2 degrees, so the room's idle kick (W3.R13) does not empty the
-  Terrorists' side.
+  every `voiceFloor` entry and every voice frame down (`decodeVoiceDown`) by speaker.
 - **The lobby's voice read**: `GameLobbyVoice.state()` (`gameLobbyHost.ts`, one public read added by this task, its
   unit test in `test/gameLobbyVoice.test.ts`): the lobby's voice client's own `VoiceState`, the same shape the match
   hook's `voice()` gives in a round.

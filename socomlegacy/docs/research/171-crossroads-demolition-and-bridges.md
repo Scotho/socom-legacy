@@ -145,7 +145,7 @@ The probe prints bindings, initialization references and route measurements. The
 | Actual plant commit | `FUN_005c0020` -> `FUN_005be9a0`, D:L475479-475488 sets inventory +0x87c to 2.25 seconds and separate cooldown +0x81c to 3 seconds. `FUN_005c1970`, D:L476883-476886 decrements the placement timer; D:L477003-477010 probes ground and calls `FUN_005bc730` to request state 3. Approximately 7.25 seconds total is a static inference, not measured parity. Do not add the separate three-second cooldown. |
 | Defuse completion | `FUN_005920c0`, D:L451507-451522 calls `FUN_0059da80` directly once the hold counter is below zero; it requests state 4 without that placement stage. |
 | Defuse team and reach | D:L452436-452454 uses opposing `bomb_owner`; D:L452589-452598 compares horizontal 15 and vertical 20, verified ELF floats `DAT_00650688` / `DAT_00650690`. |
-| Manual drop and pickup cooldown | `FUN_0059dd30` at D:L452153; four-second cooldown. Automatic pickup also sets the cooldown at D:L452610. |
+| Manual drop and pickup cooldown | four seconds on the player's own controller (`+0x238`), started by his manual drop (D:L452153-452154, beside the call of `FUN_0059dd30`, which writes none) and by his own pickup poll (`FUN_00593da0` D:L452609-452610). It holds back nobody else's pickup (B344; research 214 §6). |
 | Death drop | `FUN_00547af0`, D:L413112 -> `FUN_0059dd30`, D:L457560. |
 | Grounded dropped model | `FUN_0059ddb0` removes item `0x9a`, projects the dropped model to ground and hides the satchel. |
 | Carrier disconnect | `FUN_002bef60`, D:L162527 preserves position; D:L161037 later calls `FUN_002c1bf0` to recreate the bomb. |
@@ -229,3 +229,73 @@ The action-release edge is an additional hazard: `traversalPage.ts:119-144` acti
 | Original late-join/reset presentation | Join before, during and after each transition; capture next-round restoration. | XR-07, XR-08 |
 
 No new gameplay constants or parity claims are introduced by this research. Source-backed readings are sufficient to design the work; unresolved behavior must remain explicitly tracked instead of acquiring silent defaults. The companion plan defines implementation tasks and acceptance gates.
+
+## 11. Crossroads' undersides: the owner's departure (CROSSROADS-ARCH-UNDERSIDE, MISSION OT.R236 (1))
+
+Filed 2026-12-11 with pull request #1027's landing on `agent/next`. **Not parity**: the owner's departure from the
+original (MISSION OT.R236 (1), 2026-12-10, his choice verbatim: "Solid for everything"; his word on the Forge's copies,
+verbatim: "sure on the arch", R1690). What the original does is kept here, at its level, so the departure stays
+visible. Two readers and his word at the landing are still owed (OT.R236).
+
+**The report.** A player, 2026-12-04: grenades going off under Crossroads' arch walkways kill the players standing on
+them, and rounds go up through them; 2026-12-05, with screenshots, the same under the SEAL flat's covered passage.
+
+**What the original does there -- a reading, no capture.** The hull's colliders clear their `+0x80` bit 1
+(`FUN_00316e30` D:L215827-215828), so a query starts each in side mode 0x20 (`FUN_002d2890` D:L174831-174837) and meets a
+face only entered from its front (research 281 s4.3). The disc's faces (MP72_GEO.ZED through `worldCollision`; the
+dev-disc test `viewer/test/crossroadsArchUnderside.disc.test.ts`): each arch's intact owner
+(`worldmodel/seal_demo_1/arch=arch/healthy`, `worldmodel/terrorist_demo_1/arch=arch/healthy`; s3, s4) holds six faces
+facing up -- the walkway's floor at 89.5 (two) and the parapets' tops at 97.38 (four) -- over the street at 42.5, and
+nothing facing down under the walkway: the arch's ceiling is drawn, not collided. The SEAL flat (`worldmodel/b1_wc04`)
+stands over a covered passage whose ceiling is one face facing up at 87.78 (x 1329.3-1359.9, z 1704.7-1877.3), the
+flat's floor (`.../di_extfloor_b1_wc04`) at 89.72 over it, nothing facing down between them and the street. So, by the
+reading, every one-sided query from below passes up through all three. What would settle it as proven: an r0004 capture
+of a grenade thrown straight up under either walkway (through, or a bounce), and of a blast under it with a body standing
+on it (killed, or not).
+
+**The departure.** Each of those owners' upward faces gets a twin facing down -- the same points, the winding reversed
+-- appended to the same owner (`scene/src/archUnderside.ts` `archUndersidePatch`; `CROSSROADS_ARCH_UNDERSIDE_OWNER`,
+`CROSSROADS_ARCH_WALKWAYS_OWNER`, `CROSSROADS_SEAL_FLAT_CEILING_OWNER`): six for each arch, one for the flat's ceiling,
+13 in all on MP72's 9866; no other face on MP72 and no other map. The twins ride in the arch's healthy owner, so a blown
+bridge takes them away and the round's reset brings them back. The flat's face is chosen by a box around it and the
+upward faces by a normal's y over 0.99: the departure's selections, not values of the game's.
+
+**What crosses, and how each now meets them.**
+
+| What | Its query | As read (the original) | With the departure | Held by |
+|---|---|---|---|---|
+| a round (a player's, a bot's: the room's `fireAt`, the page's `fireCore`) | `roundPath`: `segmentHits` one-sided | through from below | stopped as from above | `crossroadsArchUnderside.disc.test.ts`, `scene/test/archUnderside.test.ts` |
+| a blast (line 1 and the head line) | `blastSeen`: `segmentHits` 'blast' | through from below | stopped as from above | the same two |
+| a placed C4 charge | no occlusion test at all: its `IgnoreExplosionDI` skips `blastSeen` (`match/src/room.ts`, `viewer/src/grenadeCore.ts`), as through every wall | hurts through, inside its reach | unchanged: hurts through these surfaces as through every other (the departure does not reach it) | none here: a charge-level case is owed (later) |
+| a thrown grenade | `stepGrenade` through `gridCast` (the room's `hullCast`, the page's `grenadeCore`): recorded one-sided on a hull node | passes up through | bounces | the same two |
+| a launched round, a rocket | the same flight (`stepGrenade`, its impact branch) | passes up through | goes off at the underside | `scene/test/archUnderside.test.ts` (synthetic) |
+| the third-person camera | `cameraPass`: `segmentHits` one-sided, `isCameraClassSurface` | passes from below | meets it as from above | `crossroadsArchUnderside.disc.test.ts` |
+| a jump, the headroom of a stand | `cameraClassClear` (`jumpClear`, `headroom`) | passes from below | meets it as from above; a jump in the street under an arch unchanged (its cast ends about 38 u up, the walkway 47 u up) | `crossroadsArchUnderside.disc.test.ts` |
+| a bot's sight | `MatchBots` `segmentHit`: two-sided | met it already | unchanged | `crossroadsArchUnderside.disc.test.ts`, `scene/test/archUnderside.test.ts` |
+| the reticle's name and the eye's aim pick | `shotCone` `segmentHit`, `aimQueryAdmits('eye')`: two-sided | met it already | unchanged | `crossroadsArchUnderside.disc.test.ts` |
+| a teammate's name tag over the head | none: the group visible, the zone drawn, the head in the frustum (`MP_TEAM_TAG_CULL_READING`, research 329 s1.2) | no hull test | unchanged | none needed |
+| walking on and under | the walk's own casts | -- | the same endpoints, four headings, 90 ticks | `crossroadsArchUnderside.disc.test.ts` |
+
+The throw's release clearance (`throwCommit.ts` `throwClear`) and the walk's segment body are one-sided too and meet the
+twins as they meet the faces above them; no case here measures them under an arch.
+
+**The Forge's copies.** A piece's collision is its prototype's polygons cut from its archive's hull
+(`viewer/src/forge/ground.ts` `prototypePolygons`, the owners' runs whole, so the twins ride in a copy of an arch or of
+the flat). The page's hull is `mapCollision`'s (`viewer/src/loadMap.ts`); the room's is the base's (`simMapFromBytes`,
+`mapCollision`) or, for an archive that is not the base, `match/src/forgeSimMap.ts` `archiveParts`' own, which runs
+`archUndersidePatch` too since 2026-12-11 (before it, an arch copied onto another map's layout was solid from below on
+the page and not in the room; `match/test/forgeArchUnderside.test.ts`). A Forge copy is one static owner
+(`forge/piece_<i>`): its healthy and rubble faces are both in it, as for every copied destructible.
+
+**Left for later.** Runtime cost unmeasured (13 faces, about 0.13 per cent of the hull). The reviewers' points for later:
+an independent pin of each selected face's whole record (material, region, appflags) beyond its points.
+
+**A Forge copy placed as clutter** (LATER 2433; the reviewers' finding at the landing, 2026-12-11; mended 2026-12-22). A
+copy of an arch that a maker turns from Prop to "Placed as clutter" takes its walk from the model's own clutter walk
+(`scene/src/clutterCollision.ts` `clutterPrototype`), not from the hull, so `archUndersidePatch` never reached it and it was
+open from below to a round, a blast and the camera (a thrown grenade already met it: it meets a clutter owner from both
+sides, `scene/src/projectile.ts`). `clutterUndersidePatch` gives that walk the same twins: the upward faces of `arch/healthy`, the
+walkways' owner below the model's root, on the page (`viewer/src/loadMap.ts` `clutterWalks`) and in the room
+(`match/src/forgeSimMap.ts` `clutterWalk`). `match/test/forgeArchClutter.test.ts` holds a Prop against a Clutter copy, six
+twins each, on both sides. The SEAL flat needs none: `b1_wc04` is a node of the world and no model, so no piece can be a
+copy of it.

@@ -8,7 +8,7 @@ import { mountThrowables, type MatchThrowDeps } from '../src/matchThrow';
 import { mountFirearm, SWAP_HELD_EDGE_READING, type MatchFirearm } from '../src/matchFirearm';
 import { Fire } from '../src/fire';
 import { Hud } from '../src/hud';
-import { Play } from '../src/play';
+import { Play, type WeaponInput } from '../src/play';
 import { RemotePlayers } from '../src/remotePlayers';
 import { PlayerLoadout } from '../src/loadout';
 import { packGround, WalkMode, type GroundData, type PlaySnapshot } from '../src/walk';
@@ -900,6 +900,64 @@ describe('B-01 D1: the empty grenade in the hand freezes the countdown (0x59bbac
     const w: number[] = [];
     for (let i = 0; i < 8; i++) { r.frame(); w.push(raise().weight); }
     expect(w.at(-1)).toBe(1);                                       // within 8 page frames; today: 0, stays down
+    r.dispose();
+  });
+});
+
+/**
+ * EMPTY-GRENADE-RAISE on the page's assembly (3d40d9080d, a player's report of 2026-11-24: an empty grenade out, an enemy
+ * in sight, the rifle came up; simulation track; reading, pending review). The real walk, `Play`, `mountFirearm` and
+ * this part in `./main`'s frame order, R1 pressed through the firearm; the one input set by the test is the perception's
+ * count of marked enemies (ER-1's `enemiesIdentified`, which needs a room): `Play.setWeaponInput`'s read wrapped to carry
+ * it -- an input of the thing under test, not the thing. The idle branch reads the hand's class alone (`FUN_005c8040`
+ * D:L453568, its body D:L480684-480696; r0004 D4:L494511) and with 'y' asks the rifle down (D:L453597-453600) over the
+ * marked-enemy want (D:L453087-453092); the press reads the count (`FUN_005bdb00` D:L453633; r0004 `FUN_005c46b0`
+ * D4:L494576): none left, the edge 2 then 1 ask it up (D:L453633-453634, D:L453612-453613), let go 3, then 0: down at
+ * once. The rule's code is B-01 D1's (e9370f82a0, `grenadeSelected`); this pins the report's case on the page.
+ */
+describe('EMPTY-GRENADE-RAISE: the empty grenade in the hand with an enemy marked keeps the rifle down (FUN_00594cf0 D:L453568: the class from FUN_005c8040, D:L480684-480696)', () => {
+  /** The part assembled, `Play`'s firearm read carrying `marked.n` marked enemies. */
+  function marking() {
+    const marked = { n: 0 };
+    const original = Play.prototype.setWeaponInput;
+    const spy = vi.spyOn(Play.prototype, 'setWeaponInput').mockImplementation(function (this: Play, read: () => WeaponInput) {
+      original.call(this, () => ({ ...read(), enemies: marked.n }));
+    });
+    const r = part(false, ['M67', 'AN-M8', null], 'rifle', true);
+    spy.mockRestore();
+    const raise = (): ReturnType<Play['weaponStats']>['raise'] => r.play!.weaponStats().raise;
+    /** `n` page frames, the raise's weight and state after each. */
+    const run = (n: number): { weight: number; state: string }[] => {
+      const out: { weight: number; state: string }[] = [];
+      for (let i = 0; i < n; i++) { r.frame(); out.push({ weight: raise().weight, state: raise().state }); }
+      return out;
+    };
+    return { r, marked, raise, run };
+  }
+
+  it('the last M67 thrown, an enemy marked: down 3 s idle; R1 held, up; let go, down at once; the firearm back, up', () => {
+    const { r, marked, raise, run } = marking();
+    marked.n = 1;
+    expect(run(16).at(-1)!.weight).toBe(1);                         // control: the rifle up on the marked enemy (D:L453087-453092)
+    expect(r.t.takeSlot(2)).toBe(true);
+    for (let n = 0; n < 8 && r.t.grenade.stats().left > 0; n++) r.attempt();
+    expect(r.t.grenade.stats().left).toBe(0);
+    expect(r.t.grenade.equipped()).toBe(true);                      // the empty slot stays in the hand (research 361 s2)
+    expect(r.t.grenade.held()).toBe('M67');
+    const idle = run(Math.round(3 / DT));
+    expect(idle.every((f) => f.state === 'down' && f.weight === 0)).toBe(true);   // the firearm's rule: up on the enemy
+    r.press(true);
+    const held = run(16);
+    expect(held.at(-1)).toEqual({ weight: 1, state: 'up' });        // a press with none left: no wind-up, up while held
+    expect(r.t.grenade.stats().left).toBe(0);
+    r.press(false);
+    const after = run(Math.round(1 / DT));
+    expect(after.slice(4).every((f) => f.state === 'down')).toBe(true);   // let go: 3, then 0 -- down, no 5 s countdown
+    expect(after.at(-1)!.weight).toBe(0);
+    r.firearm!.selectFirearm('rifle');
+    expect(r.t.grenade.equipped()).toBe(false);
+    expect(run(16).at(-1)!.weight).toBe(1);                         // control: the firearm back, up on the marked enemy
+    expect(raise().state).toBe('up');
     r.dispose();
   });
 });

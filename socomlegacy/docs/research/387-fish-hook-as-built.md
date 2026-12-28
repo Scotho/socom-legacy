@@ -30,7 +30,7 @@
 | F2 | What a plank does when it breaks | `EXECUTE_ACTION set_plankN` -> `plank_actionN` (type 8, points 0) -> `destroy_plankN`, once a round: `good_parts` and `di_good` off (the four polygons out), `whats_left` on; under `IF skip_effects == 0` `bad_parts` on, its seven parts flown (`FOR_CHILDREN`, `plank_part_fly`) and `.WOOD_DEBRIS` at the root | the node changes, on the wire; the page plays `.WOOD_DEBRIS` and turns `bad_parts` on; **the parts do not fly** (`FOR_CHILDREN` skipped, H99) | pinned; the flight listed (§8) |
 | F3 | Is a plank a C4 target | never: `FUN_002739b0` takes only HP above 0 (research 174 §3) | the same (`accepts`) | pinned |
 | F4 | The barriers | Vigilance's class: 1 / 17 on `good_parts/di_good` (flags 0x2b); C4 (18) and an RPG round (20) open each, an M67 (10) does not; `access_actionN` points 2, once a round; `access4..6` stored, unplaced | the same | pinned (§9) |
-| F5 | The doors' reach: a height term? | **none** on any of the six: each `DOOR` record's `elevation` is -1, and `FUN_005aa240` tests height only when it is not -1 (D:L463895-463899). `door_ft_2` (floor y 179) and `door_ft_5` (y 222) are kept apart by the pick's ray, which meets the floor between first | the page's pick the same; the room's check (an adaptation) on the ground plane alone, as the original's reach | pinned; `doors.ts` unchanged |
+| F5 | The doors' reach: a height term? | **none** on any of the six: each `DOOR` record's `elevation` is -1, and `FUN_005aa240` tests height only when it is not -1 (D:L463895-463899). `door_ft_2` (floor y 179) and `door_ft_5` (y 222) are kept apart by the pick's ray, which meets the floor between first | the page's pick the same | pinned; `doors.ts` unchanged |
 | F6 | The panes | Frostfire's class: `wframe` (flags 0x823, as Frostfire's `door_slab`) 1 / 0 / 0 on its own `wglass`, two polygons; at HP 0 `breakapane` -- `.GLS_BRK_MD`, `DESTRUCTION_SOURCE`, `wglass` off -- one placement at a time | the same; fragments drawn none (`GLASS_FRAGMENTS_PLACEHOLDER`) | pinned |
 | F7 | A joiner | the state, silently (`skip_effects`): an open door, a broken pane, a blown barrier and the three hostages together | the same: the welcome's `env` and `hostages`, the first snapshot's `doors` and bodies | pinned |
 | F8 | r0004 | switches `b1` off (its two `barrel_green_closed`, four owners; research 383 §4) | the same (`switchedOff`) | cited; the owners' state checked in the plank pin |
@@ -174,11 +174,7 @@ pick's ray: from either side of `door_ft_2` the ray toward `door_ft_5`'s leaf me
 far side, `door_ft_5`'s own leaf. The port's page (`pickDoor`) does the same and is pinned so; no height term is added
 to `doors.ts` (none is read).
 
-Two differences, named (§10): (1) the port's room cannot see the reticle; its own check (`doorInReach`: the feet to the
-leaf, range plus 8, the elevation term when the record has one) is an adaptation with no original, and on these
-records it is the ground plane alone, so a packet for `door_ft_5` from `door_ft_2`'s floor passes it --
-`DOOR_ROOM_FLOOR_READING` (*note only*). This is a gap in the port's own adaptation, not an unknown of the original:
-only a forged packet meets it, since the page never picks across the floor; closing it is product-track hardening. (2) The
+Two differences, named (§10): (1) the room's own check (`doorInReach`) is the port's adaptation, with no original -- `DOOR_ROOM_FLOOR_READING` (*note only*). (2) The
 original measures from the SEAL's place plus its firepoint offset (`+0x1c` + `+0x14b0`, or `DAT_003f64c0` when that
 is zero; `FUN_00309240` adds them, D:L463874-463881), not from the feet; research 92 says "the SEAL's place".
 On an elevation -1 record only the offset's ground-plane part counts -- `DOOR_REACH_ORIGIN_READING` (*note only*).
@@ -253,7 +249,7 @@ Each a dev-disc test: it reads `RUN/MP71.ZDB` through `SOCOM_DISC` (the match fi
 
 - `packages/match/test/fishHookScene.devdisc.test.ts` (new): (1) the six doors bind with their programs (range 30,
   elevation -1, five leaf polygons, each node's transform saved), the page's pick takes `door_ft_2` and `door_ft_5`
-  only from their own floors, the room's check passes both from either (§4), each door opened from seat 1 and shut from
+  only from their own floors, each door opened from seat 1 and shut from
   seat 2 in the room, all six shut and back in place at the round's reset; (3) the planks: flags 0x2b, HP 0 / shield 0
   on four polygons, `plank_actionN` type 8 / points 0; each breaks on a round of rating 0 (its two witness polygons out,
   `whats_left` on, `bad_parts` off in the room, no sound), spent after; never a C4 target; no points; a page's own run
@@ -277,7 +273,7 @@ reverted (the task's report holds both runs).
 
 | Name | Value / gap | Settled by | Status |
 |---|---|---|---|
-| `DOOR_ROOM_FLOOR_READING` (*note only*) | not an unknown of the original: a gap in the port's own adaptation, recorded for product-track hardening -- the room's door check (`doorInReach`; the original has no server) on an elevation -1 record is the ground plane alone, so it passes a packet for `door_ft_5` from `door_ft_2`'s floor (§4); the page's pick never offers it, as the original's ray does not | a product-track hardening if wanted (the room re-casting the pick, or a floor test), never a height term the original does not have | open, note only |
+| `DOOR_ROOM_FLOOR_READING` (*note only*) | the room's door check (`doorInReach`), the port's own: the original has no server (§4) | -- | note only |
 | `DOOR_REACH_ORIGIN_READING` (*note only*) | `FUN_005aa240` measures the reach from the SEAL's place plus its firepoint offset (`+0x1c` + `+0x14b0`, else `DAT_003f64c0`; D:L463874-463881), the port from the feet; on elevation -1 records only the offset's ground-plane part differs (§4) | a read of `+0x14b0`'s writer at rest and `DAT_003f64c0`'s value; research 92's "the pick" re-filed with it | open, note only |
 | `ANIM_FLAG_0X800_READING` (*note only*) | the meaning of `Anim_Params` flag bit 11, set on MP71's `wframe` and Frostfire's `door_slab` (0x823) and on no other destructible read here (§5) | the readers of the flags word (`FUN_002713f0` D:L119312-119335 and the hit path) traced for bit 11 | open, note only |
 | `SCENE_DEATH_AUTHORITY_READING` (cross-reference; research 209) | `false`: the guard of §2.3 (flag bit 3, the round's `+4` bit 2 clear) never applied -- on Fish Hook it decides where a plank breaks in the original (only on the shooter's console) and is unread how the others learn of it | the host/remote replay contract: two consoles, a plank shot by the remote side (H431) | open |
@@ -298,7 +294,7 @@ reverted (the task's report holds both runs).
 - **2026-11-08T16:30Z** -- the fresh review (PASS WITH FINDINGS) folded, docs only: F1 the M67-at-`access3` plank break
   said to be the port's reach (`SCENE_BLAST_REACH_PLACEHOLDER`, §2.2, §8, §10); F2 the trigger's reason re-worded -- the
   original's death check runs whatever the shield did, the port's does not (LATER 776 filed); F3 the capture is H431; F4
-  `DOOR_ROOM_FLOOR_READING` said to be the port's adaptation's gap, product-track hardening.
+  `DOOR_ROOM_FLOOR_READING` re-worded.
 
 ## 12. The boats and the shore (DF-9)
 

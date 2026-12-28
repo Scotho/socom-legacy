@@ -19,12 +19,12 @@ makes PLAT-19a an M (a built and validated libmpeg2 spike). R4 adds PLAT-37 (the
 sprint 11 before PLAT-26 needs it in 12 (R7 dropped it again the same day: below). R5 adds MATCH-04 (first person),
 placed in sprint 6, which it shares with nothing.
 
-**Revised 2026-10-01 for two seats** (the owner: "segment the sprints into one for craig and one for chris"; "the
-current tasks are all for craig"): every sprint now has a **Seat** and an **After** line, and the list is cut into two
-lanes ("The two seats" below). Sprint 6, in flight, stays whole with Craig. Ten tasks moved so that each lane can run
-without waiting on the other more than it must: the card's data layer left Craig's sprints for **sprint 15**, whose
+**Revised 2026-10-01 for two seats** (the owner: "segment the sprints into one for scotho and one for chris"; "the
+current tasks are all for scotho"): every sprint now has a **Seat** and an **After** line, and the list is cut into two
+lanes ("The two seats" below). Sprint 6, in flight, stays whole with Scotho. Ten tasks moved so that each lane can run
+without waiting on the other more than it must: the card's data layer left Scotho's sprints for **sprint 15**, whose
 number was empty and is now Chris's first sprint (PLAT-37 from 11; OPT-02 and PLAT-26 from 12; OPT-01, OPT-03, OPT-04,
-OPT-08, OPT-20 and ONL-05 from 13), and PLAT-34 (the ARMORY fold) moved from 16 to Craig's 13, since it re-hosts the
+OPT-08, OPT-20 and ONL-05 from 13), and PLAT-34 (the ARMORY fold) moved from 16 to Scotho's 13, since it re-hosts the
 viewer's own ARMORY code. Where the paragraph above says PLAT-34 sits in 16 and PLAT-37 in 11, this revision supersedes
 it. No task changed; the totals were then 150 tasks and 458 points.
 
@@ -34,7 +34,7 @@ argon2id hash on the server, SAVE PASSWORD: YES a remember token in an HttpOnly 
 card two virtual slots in localStorage in our own JSON -- no `.ps2` images, no import or export. Three M tasks are
 dropped and keep their ids, marked: **PLAT-27** (the card file codec; sprint 6, merged at 1c20d326 before the ruling,
 its readers kept as a dev tool under `tools/`), **PLAT-37** (the `.ps2` filesystem) and **OPT-08** (export and import),
-both sprint 15's. Sprint 6 is 16 tasks and 30 points; sprint 15 was then 7 tasks and 19 points, Craig's lane then 78
+both sprint 15's. Sprint 6 is 16 tasks and 30 points; sprint 15 was then 7 tasks and 19 points, Scotho's lane then 78
 tasks and 224 points, Chris's lane then 65 tasks and 209 points. Their dependents were re-pointed to PLAT-25 and
 PLAT-26 (BOOT-05, MENU-04, OPT-01..OPT-04, OPT-20, PLAT-26); every After line still suffices. No other task moved;
 every table below then stated 147 tasks and 449 points.
@@ -46,7 +46,7 @@ since we have a central host and start the online section with a saved memory ca
 our server). The DNAS and Login screen is important and must match the original." And, asked whether the online side
 is split with Chris: "We are doing all of the online work up to match start for now." The target is the original's
 internet branch from the main menu to the match's start (OT.R1), on our central server (OT.R2). **The seats (OT.R7):
-Craig's lane does the whole path up to the match's start, for now**; what follows the start is not assigned by that
+Scotho's lane does the whole path up to the match's start, for now**; what follows the start is not assigned by that
 ruling (Chris's lane is the owner's to say). Sprint 9 stands as it is. The path's tasks form the next sprints in the
 plan's order: **8** (the services the flow calls; the card's data it reads and writes), **11** (the main menu and the
 online entry: LOGIN, the DNAS screen, SELECT UNIVERSE), **16** (the persona to the SOCOM II ONLINE menu and logoff;
@@ -72,7 +72,7 @@ creating the entire game opener zipper text -> trailer -> menu etc etc". The boo
 Zipper and Sony cards and the intro trailer with its sound, in real time, into the main menu is **on the path** (`/` is
 its route, OT.R10): BOOT-02 (done on `agent/online`, web research 130), BOOT-04 (in flight) and BOOT-06 leave parked
 sprint 12, PLAT-19c (done, research 120 §11) and PLAT-20 (done, research 137) leave parked sprint 21, and the five form
-the new **sprint 24** (Craig's, OT.R7; 5 tasks, 17 points), its After line sprint 11 and its place in the lane behind
+the new **sprint 24** (Scotho's, OT.R7; 5 tasks, 17 points), its After line sprint 11 and its place in the lane behind
 17 -- the smallest cut that holds the boot before the menu's hand-off (BOOT-06, which now stands on MENU-02a: the
 hand-off needs the menu drawn, not its streams; its block says so). Sprint 12 keeps BOOT-05 (a slice or owed: BOOT-04's
 cited card stubs stand), BOOT-07, BOOT-08, BOOT-10 (BOOT-09 is sprint 13's), OPT-05a, PLAT-33 and PLAT-32 (7 tasks,
@@ -80,7 +80,7 @@ cited card stubs stand), BOOT-07, BOOT-08, BOOT-10 (BOOT-09 is sprint 13's), OPT
 MENU-01, MENU-02, PLAT-22 and PLAT-29b (4 tasks, 22 points); both stay parked, and 21 now comes after 24 as well
 (PLAT-29b stands on PLAT-19c), which carries 12, 13, 14 and 22 behind it through their After lines. PLAT-22, the menu's
 music, stays owed, not blocking (OT.R8). No task changed and no lane total moved: every table below still states 160
-tasks and 480 points, Craig's lane then 111 tasks and 319 points. The README's layer map moved BOOT-06 to L8 and BOOT-07 to
+tasks and 480 points, Scotho's lane then 111 tasks and 319 points. The README's layer map moved BOOT-06 to L8 and BOOT-07 to
 L9 with the dependency.
 
 **Revised 2026-10-07 for the voice placement** (OT.R23 / OT.R24, research 170). Research 170 proposed
@@ -94,26 +94,24 @@ proven-level reference only. The active backlog was then **163 tasks and 483 poi
 **Revised 2026-10-07 for the online track and the seats** (the owner, the same day; [the online-path
 plan](../plans/2026-10-02-online-path-target.md), OT.R39 and OT.R40; the merge controller's repair of the voice
 re-cut). OT.R39, "ensure the online track has it scheduled": sprint 20 is unparked and scheduled on the online track,
-in Craig's seat under OT.R7, After sprints 9 and 17; SVC-20a stands on SVC-07a (the swap its block called for) and
+in Scotho's seat under OT.R7, After sprints 9 and 17; SVC-20a stands on SVC-07a (the swap its block called for) and
 SVC-22 no longer on OPT-10 (voice plays at the original's default playback volume until OPT-10's HEADSET VOLUME
-exists). OT.R40, "The ones i scoped should be under me": every roadmap sprint is Craig's -- 15, 10, 22, 23, 18 and 19
+exists). OT.R40, "The ones i scoped should be under me": every roadmap sprint is Scotho's -- 15, 10, 22, 23, 18 and 19
 join his lane with 20, unparked, each block with a **Runs** line naming its track and place: **the online track**,
 after its netcode items NET-DRAIN, NET-LOOK and NET-WIRE, runs 20, 15, 10, 22, 18; **the gameplay track**, after its
 sprint 32 (`docs/plans/2026-10-06-hostage-and-modes.md`), runs 23, then 19, last. Chris's seat keeps no roadmap sprint
 (his own contributions, integrated by the merge controller). Only the offline front end's 21, 12, 13 and 14 stay
 parked; ONL-31 (the online screens' music, on PLAT-22) moved from 22 to 21 so that 22 stands on nothing parked, and
-22's After line dropped 21. No task changed size: every table below then stated 163 tasks and 483 points, Craig's
+22's After line dropped 21. No task changed size: every table below then stated 163 tasks and 483 points, Scotho's
 lane then 159 tasks and 467 points.
 
 **Revised 2026-10-09 for the promotion of segment 06's proposed blocks** (PROMOTE-155; the merge controller's word under
 the owner's delegation, [sprint 10's plan](../plans/2026-10-09-web-sprint-10-the-services.md), its Log and W10.R6; H86
 answered by OT.R33, H89 by OT.R32). Seven blocks of research 155 and 169 are tasks now, each placed beside its parent
-or its prerequisites: **sprint 10** takes SVC-13a (the rating's per-round arithmetic), SVC-23c (the flood limits, built
-in part) and SVC-23d (the vote kick at the round's end); **sprint 22** takes SVC-12d (the room's counters and results,
-before SVC-07), SVC-23a (the ladder's limits and the void) and SVC-23b (the round on the server's terms, (0) built in
-part) -- these two stand on SVC-07, so they cannot be sprint 10's (PROMOTE-155's brief named 10 for them; SVC-23
-closes in 10 without them, its dated line in segment 06); **sprint 18** takes SVC-15a (PLAYER INFO's lookup) with
-SVC-15. No After line changed. Every table below then stated 170 tasks and 500 points, Craig's lane then 166 tasks and
+or its prerequisites: **sprint 10** takes SVC-13a (the rating's per-round arithmetic), SVC-23c and SVC-23d (the vote kick at the round's end); **sprint 22** takes SVC-12d (the room's counters and results,
+before SVC-07), SVC-23a and SVC-23b -- these two stand on SVC-07, so they cannot be sprint 10's (PROMOTE-155's brief named 10 for them; SVC-23
+closes in 10 without them); **sprint 18** takes SVC-15a (PLAYER INFO's lookup) with
+SVC-15. No After line changed. Every table below then stated 170 tasks and 500 points, Scotho's lane then 166 tasks and
 484 points.
 
 **Revised 2026-10-10 for sprint 22's adoption** (PROMOTE-22; the merge controller's word, [sprint 22's
@@ -121,7 +119,7 @@ plan](../plans/2026-10-10-web-sprint-22-the-results-and-the-lobbys-text.md), W22
 promoted blocks of segment 06 -- SVC-23e (the vote's rejoin refusal and the spectators' VOTE ALL, S; W22.R6) and PROVE-1
 (the proven-level harness for the results, M; W22.R7) -- and ONL-16 is re-sized from L to S (W22.R5: only the game
 lobby's text chat is left in it): sprint 22 is 10 tasks and 30 points. No After line changed. Every table below then
-stated 172 tasks and 498 points, Craig's lane then 168 tasks and 482 points.
+stated 172 tasks and 498 points, Scotho's lane then 168 tasks and 482 points.
 
 **Revised 2026-10-11 for sprint 18's adoption** (PROMOTE-18; the merge controller's word, [sprint 18's
 plan](../plans/2026-10-11-web-sprint-18-the-carried-and-the-players-pages.md), W18.R1-R4). **Sprint 18** is cut in two
@@ -131,35 +129,42 @@ the two promoted blocks of segment 05, ONL-30a and ONL-34, beside its own player
 ONL-27, ONL-28 and ONL-29 are its second plan, after the first. CLAN RANKING (ONL-30, re-sized from M to S: its players'
 half is ONL-30a) moves to **sprint 19** with SVC-11, whose clan games give the clans' ladder its rating. Sprint 18 was
 then 18 tasks and 42 points over its two plans (28 and 14); sprint 19 is 6 tasks and 18 points. No After line changed.
-Every table below then stated 179 tasks and 509 points, Craig's lane then 175 tasks and 493 points.
+Every table below then stated 179 tasks and 509 points, Scotho's lane then 175 tasks and 493 points.
 
 **Revised 2026-10-11 for SVC-03a** (REMEMBER-ROTATE; W18.R9 of [sprint 18's
 plan](../plans/2026-10-11-web-sprint-18-the-carried-and-the-players-pages.md): the owner's word on HUMAN_TASKS H178,
 relayed by the merge controller, who added the task to the sprint). Segment 06 gains SVC-03a (S, a slice of SVC-03),
 placed in sprint 18's players' half, wave 1, after STATS-ONE: sprint 18 is 19 tasks and 43 points over its two plans
-(29 and 14). No After line changed. Every table below then stated 180 tasks and 510 points, Craig's lane then 176
+(29 and 14). No After line changed. Every table below then stated 180 tasks and 510 points, Scotho's lane then 176
 tasks and 494 points.
 
 **Revised 2026-10-29 for PLAT-38** (the browser's video settings page; the owner's word in the dispatch seat 04,
 asked "active next sprint, or future scope": "Active, next sprint"). Segment 01 gains PLAT-38 (M, a browser
 adaptation on the product track, OT.R53), placed alone in the new **sprint 42** (the next free web sprint number:
-25-41 are other lanes' web sprints), Craig's seat, After none, paired with the client profiling lane CPF's GPU
-runs. No other sprint and no After line changed. Every table below states the same 181 tasks and 513 points, Craig's
+25-41 are other lanes' web sprints), Scotho's seat, After none, paired with the client profiling lane CPF's GPU
+runs. No other sprint and no After line changed. Every table below states the same 181 tasks and 513 points, Scotho's
 lane 177 tasks and 497 points.
 
 **Revised 2026-11-04 for sprint 43** (the stats API and the Discord LIVE channels; the owner's word in the controller's
 seat, 2026-11-04: "scope it up as a sprint in the repo + trello"). An adopted sprint, written as 37-39 are: one entry in
 the adopted-sprint run under "Sprints 33-36" below, no `### Sprint` block and no row in the order table (W43.R10).
-Craig's seat, After none, its tasks SL-00..SL-09 of
+Scotho's seat, After none, its tasks SL-00..SL-09 of
 [its plan](../plans/2026-11-04-web-sprint-43-the-stats-api-and-the-discord-live-channels.md): product track (OT.R53),
 no roadmap ids, no points; none of its tasks counts toward the backlog's totals. No other sprint and no After line
-changed. Every table below states the same 181 tasks and 513 points, Craig's lane 177 tasks and 497 points.
+changed. Every table below states the same 181 tasks and 513 points, Scotho's lane 177 tasks and 497 points.
 
-**Revised 2026-12-09 for the address ban's two halves** (the owner, verbatim: "B and c for sunday high prio"; the main
-controller's R1477; [the mega sprint's Log](../plans/2026-11-21-mega-sprint.md)): the release of 2026-12-13 opens with lane
-I's P-B (the saved logs imported through the running central, LATER 2239) and P-C (the hosts' live address report, which
-also records play time, LATER 2238), ahead of Sujo's menu. They are service work outside the 2026-10-01 backlog: no task
-or point total above changes.
+This part isn't published.
+
+**Revised 2026-12-15 for the release's date** (the owner, said in the main controller's seat 2026-12-15T01:59:57Z, verbatim:
+"okay, i am making a call. No release tomorrow. Scope up enough work to keep us moving until thursday."; R2740; [the mega sprint's Log](../plans/2026-11-21-mega-sprint.md)): no release on Tuesday
+2026-12-15; the batch's planning cut moves to Thursday 2026-12-17T04:00Z (the main controller's default until the owner names another
+hour); its scope is the Log's task table of that stamp (R2741, R2742). No task or point total above changes.
+
+**Revised 2026-12-17 for the release** (the owner, in the main controller's seat, verbatim: "merge it, tag it, and walk me through
+the exact steps needed to deploy straight awya"; R3108 to R3121; [the mega sprint's Log](../plans/2026-11-21-mega-sprint.md)): Thursday's batch is
+released as v0.4.43 (`main` ac2f997541), built by no host, and v0.4.44 (`main` ee58a7b3f4), live the same day. The web server's
+move (CO-2) stays out of it on his word and opens its own lane after the tag. First in the next batch: run-while-hidden, the
+browser specs' walks, menu font smoothing. No task or point total above changes.
 
 ## How the sprints are sized
 
@@ -177,47 +182,47 @@ Numbering continues the web sprints: the next is **web sprint 6**. Two lanes run
 seat (the next section). "Parallel with" names the sprint the other seat can run at the same time; **After** names the
 sprints that must be merged before a sprint's last task can close, in either lane. A sprint's number is its name, not
 its date: the order inside a lane is the lane's list below, and across the lanes it is the After lines. *(From
-2026-10-02 Craig's lane runs the online path alone (OT.R7): sprints 8, 11, 16 and 17, and 24 the opener (OT.R11); every
+2026-10-02 Scotho's lane runs the online path alone (OT.R7): sprints 8, 11, 16 and 17, and 24 the opener (OT.R11); every
 sprint after 9 off the path is parked, and its After line names the path's last sprint or a sprint after it. From
-2026-10-07 every roadmap sprint is Craig's (OT.R39, OT.R40): the online sprints run on the online track or the gameplay
+2026-10-07 every roadmap sprint is Scotho's (OT.R39, OT.R40): the online sprints run on the online track or the gameplay
 track, each block's **Runs** line; only 21, 12, 13 and 14 stay parked.)*
 
 ## The two seats
 
 | Seat | Lane | Sprints, in the lane's order | Tasks | Pts |
 |---|---|---|---|---|
-| **Craig** | the foundations, the dialog runtime and its harness, the screens and movies; **the online path up to the match's start** (OT.R7): the services and the card's data the flow calls, the main menu, every screen from LOGIN to the game lobby and the ARMORY, the loading screen; **the opener** (OT.R11): the loader's screens, the cards and the trailer with its sound into the menu; **every other roadmap sprint** (OT.R39, OT.R40): on the online track the voice slice, the card's data, the services beyond the path, the online pages beyond it; on the gameplay track the round's screens, leaving, and the round's edges; then **the browser's video settings page** (sprint 42, a browser adaptation; the owner's word, 2026-10-29); then, parked, the main menu's music, the boot's rest, the card's screens, OPTIONS and EXTRAS | 6, 7, 9, 8, 11, 16, 17, 24, 20, 15, 10, 22, 18, 23, 19, 42, 21, 12, 13, 14 | 177 | 497 |
+| **Scotho** | the foundations, the dialog runtime and its harness, the screens and movies; **the online path up to the match's start** (OT.R7): the services and the card's data the flow calls, the main menu, every screen from LOGIN to the game lobby and the ARMORY, the loading screen; **the opener** (OT.R11): the loader's screens, the cards and the trailer with its sound into the menu; **every other roadmap sprint** (OT.R39, OT.R40): on the online track the voice slice, the card's data, the services beyond the path, the online pages beyond it; on the gameplay track the round's screens, leaving, and the round's edges; then **the browser's video settings page** (sprint 42, a browser adaptation; the owner's word, 2026-10-29); then, parked, the main menu's music, the boot's rest, the card's screens, OPTIONS and EXTRAS | 6, 7, 9, 8, 11, 16, 17, 24, 20, 15, 10, 22, 18, 23, 19, 42, 21, 12, 13, 14 | 177 | 497 |
 | **Chris** | no roadmap sprint since OT.R40: his self-chosen contributions, his own `chris/*` branches, integrated into `main` by the merge controller | -- | 0 | 0 |
-| the owner | the four game-run windows (Craig's host and hands) | -- | 4 | 16 |
+| the owner | the four game-run windows (Scotho's host and hands) | -- | 4 | 16 |
 
 - **[2026-10-02, OT.R7] The seats for the online path.** The owner: "We are doing all of the online work up to match
-  start for now." Craig's lane does the whole path up to the match's start -- sprint 9's remainder, the services the
+  start for now." Scotho's lane does the whole path up to the match's start -- sprint 9's remainder, the services the
   flow calls, the card slices, the main menu, every screen from LOGIN to the game lobby and the ARMORY, the loading
   screen -- in sprints 8, 11, 16 and 17, and the opener in 24 (OT.R11, the same day). This overrides the 2026-10-01 cut
   below for those tasks, for now. Sprint 23 (after the start) stays in Chris's lane, where its tasks stood, until the
   owner says; the rest of Chris's lane is parked (OT.R6). The bullets below are the 2026-10-01 cut, kept as written.
-  *(2026-10-07, OT.R39 and OT.R40: sprint 20, then every roadmap sprint, is Craig's; Chris's seat holds no roadmap
+  *(2026-10-07, OT.R39 and OT.R40: sprint 20, then every roadmap sprint, is Scotho's; Chris's seat holds no roadmap
   sprint, and the online sprints are unparked on the online and gameplay tracks.)*
 - **Why this cut.** The roadmap already ran two tracks (the client and the services) for two seats, but the services
   alone are 56 points before the tracks meet. Giving Chris the online front end with its services, and the card's data
   layer (which the personas and the login stand on, and which needs no screen), makes the lanes even and gives each a
-  whole thing to own: Craig, the game's front end up to the ONLINE row of the main menu; Chris, everything behind that
+  whole thing to own: Scotho, the game's front end up to the ONLINE row of the main menu; Chris, everything behind that
   row.
 - **Where the lanes touch** (every crossing is an After line): Chris's 15 and 8 need only sprint 6 (the card store,
   the valve store, the dialog inventory, the service record; the codec left with PLAT-27, dropped by R7); 10 needs 9's
-  keyboard (PLAT-17) for its chat tasks only; **16 needs Craig's 11** (the dialog runtime carrying the main menu) and,
-  for ONL-07 and ONL-10 alone, 12; 17 needs 13's PLAT-34 for the lobby's ARMORY row; **20 needs 17's lobby / bridge slices**. Craig's 12
+  keyboard (PLAT-17) for its chat tasks only; **16 needs Scotho's 11** (the dialog runtime carrying the main menu) and,
+  for ONL-07 and ONL-10 alone, 12; 17 needs 13's PLAT-34 for the lobby's ARMORY row; **20 needs 17's lobby / bridge slices**. Scotho's 12
   needs Chris's 15 (libmc and the valves under the boot card check); 13 and 14 need 15's saves.
-- **The one wait.** Chris's 15, 8 and 10 were then 75 points (81 before R7 took six out of 15); Craig's 7, 9 and 11
+- **The one wait.** Chris's 15, 8 and 10 were then 75 points (81 before R7 took six out of 15); Scotho's 7, 9 and 11
   were then 105 points. If the seats move at one pace, Chris reaches 16 about a sprint early; SVC-20a (the voice
   floor's state machine, decomp only) and SVC-12b's read could be taken forward in that time; the 2026-10-07 voice re-cut now places SVC-20a in sprint 20 instead, and 16's service-side
   task (SVC-07) needs no screen.
 - **What Chris's seat needs.** Its own disc and decompilation (MISSION, "The sources of truth") for the reading
   level. The archived captures the online screens are scored against (`logs/parity/s4_pcsx2`, the ONL-32 set) live on
-  Craig's host and stay out of the tree, so a screen's score is run there, or the archive is shared by the owner's
+  Scotho's host and stay out of the tree, so a screen's score is run there, or the archive is shared by the owner's
   hand; the service and card tests need none of it (they run in CI or against a local service only; R7 took the
-  codec out of the card, its readers a dev tool on Craig's host).
-- **The windows are Craig's**, whichever lane they serve: they are lock-bound game runs on his host.
+  codec out of the card, its readers a dev tool on Scotho's host).
+- **The windows are Scotho's**, whichever lane they serve: they are lock-bound game runs on his host.
 
 **What changed for Chris's lane on 2026-10-01.** Two owner rulings landed after the two-seat cut:
 - **R6** (OC-7 ruled (c)): the online services are built **inside the existing match server**, `packages/server`, one
@@ -230,11 +235,7 @@ track, each block's **Runs** line; only 21, 12, 13 and 14 stay parked.)*
   is create and login by **name and password with an argon2id (or scrypt) hash**, the login errors in the console's
   words, and -- the saved password, **ruled the same day** ("agreed on cookie") -- a **remember token** issued at a
   login with SAVE PASSWORD: YES and set as an HttpOnly, Secure, SameSite cookie on the match server's host (only its
-  hash stored; idle expiry; dropped on a password change), an HTTPS login endpoint beside the WebSocket with the Origin
-  check on it, and a login attempt limit; no card credential, no revocation screen. Whether the WebSocket handshake
-  needs an Origin check too is SVC-03's open design point, not a requirement: only if the cookie is ever presented on
-  the handshake itself; a short-lived ticket from the login endpoint for the socket needs none and keeps a page on
-  another site playable. *(Corrected 2026-10-01: this first said "the Origin check on it and on the handshake".)*
+  hash stored; idle expiry; dropped on a password change), no card credential, no revocation screen.
   **OPT-04**
   keeps SAVEPASSWORD and the password's length in the persona record, never the password or the token. SVC-04
   persists the token hashes with their last-used time. What sprint 15 needs from sprint 6 is now **PLAT-02, PLAT-09
@@ -249,7 +250,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 6 -- Foundations and the four spikes
 
-- **Seat:** Craig. **After:** none.
+- **Seat:** Scotho. **After:** none.
 - **Goal:** the ground every segment stands on, and the four questions that could change the plan answered before a
   line of runtime is written: the ruled MPEG-2 decoder proven in a browser build, the card's store and its quota, the
   service shape, the load budget; and first person restored in the round (R5). *(R7, 2026-10-01: the card's store is
@@ -296,7 +297,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 7 -- The dialog runtime, and the harness that scores it
 
-- **Seat:** Craig. **After:** sprint 6.
+- **Seat:** Scotho. **After:** sprint 6.
 - **Goal:** a `.rdr` dialog loaded from the disc, its zAnim script run, its commands dispatched through a host
   interface, its text drawn by the game's fonts and composited at 640x448; and the capture harness that scores a frame
   exactly as the title gate does, so every later screen is measured from its first draw.
@@ -314,7 +315,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 8 -- The online path I: the services the flow calls, and the card's data it reads and writes
 
-- **Seat:** Craig. **After:** sprint 6.
+- **Seat:** Scotho. **After:** sprint 6.
 - **Goal:** the services the online flow calls first, running locally inside the match server (R6) -- accounts and
   personas (SVC-03), persistence (SVC-04), the server's texts: the universe, the agreement, the news (SVC-05) -- and the
   online dialogs read from the disc (ONL-33); with the card's data the flow reads and writes, as path slices: libmc's
@@ -325,13 +326,12 @@ recompilation project (its tools, a tracing flag, a run).
   green against a local service only (R293); SVC-04's DB effect per operation equals Horizon's `-Show` diff on the
   archived steps, and a restore test passes; SVC-03's account row holds only an argon2id/scrypt hash, a login by name
   and password succeeds and a wrong one is refused in the console's words, and a login with SAVE PASSWORD: YES sets
-  the remember token's HttpOnly cookie, whose hash alone is stored, expires when idle and dies with a password change,
-  behind the Origin check and the attempt limit (R7); ONL-33's chapter regenerated by PLAT-06's test; PLAT-26a's
+  the remember token's HttpOnly cookie, whose hash alone is stored, expires when idle and dies with a password change; ONL-33's chapter regenerated by PLAT-06's test; PLAT-26a's
   result codes table-driven from the stub; OPT-04a's field, cap and no-secret tests; ONL-01a's first-use write and
   read; OPT-20's layout as unit tests from `FUN_0033eb70`. Proven level: ONL-32's transcripts, when the window comes.
 - **Dependencies:** sprint 6 (SVC-01, SVC-02, PLAT-06, PLAT-25).
 - **Owner needs:** SVC-04's **box, retention and the Horizon account migration**; SVC-05's **universe name, news,
-  agreement text, announcements**; SVC-03's **token idle lifetime and the attempt limit's numbers**; OPT-04a's **HOST
+  agreement text, announcements**; OPT-04a's **HOST
   value** (OC-3). **No deploy and no connection to the hosted Horizon** (CLAUDE.md boundaries; HUMAN_TASKS rows).
 - **Main project:** none.
 - **Parallel with:** sprint 9's remainder (the connecting lines, PLAT-11, PLAT-17).
@@ -341,7 +341,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 9 -- Screens, widgets, input, popups, the keyboard, the movie player, the decoder
 
-- **Seat:** Craig. **After:** sprint 7.
+- **Seat:** Scotho. **After:** sprint 7.
 - **Goal:** the screen manager that walks dialogs as `CMenuState` does, every non-ARMORY widget type, popups, the
   software keyboard, input from pad, keyboard, touch and gamepad, the movie player's semantics with the MPEG-2 decoder
   behind it, UI sounds, and the golden manifest that names every screen's capture.
@@ -364,7 +364,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 10 -- Services: the stats record, clans, the ladder, chat, moderation (services track)
 
-- **Seat:** Craig. **After:** sprint 17.
+- **Seat:** Scotho. **After:** sprint 17.
 - **Runs:** the online track, third: after sprints 20 and 15 (OT.R40).
 - **Status:** **closed 2026-10-10** at b18b1226b on `agent/online` (the plan's Log, its close entry: fourteen tasks merged, each reviewed; the pull request the merge controller's, his landing gate the sprint's gate). *(Was:* **adopted 2026-10-09** on `agent/online` (the plan [2026-10-09-web-sprint-10-the-services.md](../plans/2026-10-09-web-sprint-10-the-services.md), W10.R1-R6; the merge controller's word), its tasks dispatched one at a time from that day. *(Until then it read:)* scheduled for the online track, 2026-10-07, on the owner's word (OT.R40; its Seat read "Chris"); parked*)*
   until then (OT.R6). OT-0 (2026-10-02) took SVC-06 to the path (sprint 16) and
@@ -385,13 +385,13 @@ recompilation project (its tools, a tracing flag, a run).
 - **Dependencies:** the online path (sprint 17; through it 16's SVC-06, SVC-09a and 8's SVC-03, SVC-04, ONL-33, 17's
   SVC-14a); sprint 9 (PLAT-17 for SVC-18). SVC-12b's proven level waits for PLAT-36's PEEK.
 - **Owner needs:** **OC-4 the room set**; the **clan cap** (SVC-09); the **ladder rating formula** if server-side
-  (SVC-13); SVC-23's **ban scope, chat filter, idle kick**.
+  (SVC-13); SVC-23's **chat filter, idle kick**.
 - **Main project:** none.
 - **Parallel with:** the gameplay track's sprints.
 
 ### Sprint 11 -- The online path II: the main menu, LOGIN, the DNAS screen, SELECT UNIVERSE
 
-- **Seat:** Craig. **After:** sprints 8, 9.
+- **Seat:** Scotho. **After:** sprints 8, 9.
 - **Status:** closed 2026-10-04 (the online path's plan Log, its close entry; merged to `main` by the controller under
   OT.R13). Every task merged and reviewed; the gate's rows in the Log; the carry in HANDOFF section 7.
 - **Goal:** the main menu as the online path starts at it -- `dlgMenu` without its streams (MENU-02a) over the
@@ -413,7 +413,7 @@ recompilation project (its tools, a tracing flag, a run).
 - **Owner needs:** PLAT-28's **look and wording** and the per-feature list; ONL-04's universe name and news; the DNAS
   capture (**H70**, the score's, not blocking the build).
 - **Main project:** none (PLAT-36's runs for the proven level, not blocking).
-- **Parallel with:** nothing on the path (Craig's lane runs it alone, OT.R7).
+- **Parallel with:** nothing on the path (Scotho's lane runs it alone, OT.R7).
 - **Demonstrable:** the page opens at the SOCOM II main menu; ONLINE leads through the card prompt, LOGIN and the DNAS
   screen to SELECT UNIVERSE on our server; every other item shows the desktop-recompilation screen.
 - *(Until OT-0, 2026-10-02: "The main menu, 1:1, with its music and its movie", which read 9 tasks and 31 points; its
@@ -422,7 +422,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 12 -- The boot's rest: the card check, the attract, region, the relaunch dialogs, the goldens
 
-- **Seat:** Craig. **After:** sprints 15, 21.
+- **Seat:** Scotho. **After:** sprints 15, 21.
 - **Status:** parked until the online path runs (OT.R6), all of it. OT.R11 (2026-10-02) took the opener -- BOOT-02,
   BOOT-04, BOOT-06 -- to the path's sprint 24; until then it was titled "Boot to menu" and read 10 tasks and 32
   points. BOOT-05 stays here as BOOT-04's cited card stubs stand (a slice or owed, OT.R11); BOOT-10 and OPT-05a
@@ -451,7 +451,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 13 -- The memory card's screens, every state; the ARMORY folded
 
-- **Seat:** Craig. **After:** sprint 12.
+- **Seat:** Scotho. **After:** sprint 12.
 - **Status:** parked until the online path runs (OT.R6), all but PLAT-34 (the ARMORY folded), which OT-0 moved to the
   path's sprint 17 beside ONL-17 (2026-10-02); the title's "the ARMORY folded" is that history.
 - **Goal:** each card state's screens (no card, unformatted, no space, overwrite, errors, removal, slot select), their
@@ -479,7 +479,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 14 -- The OPTIONS screens, and EXTRAS
 
-- **Seat:** Craig. **After:** sprints 15, 21.
+- **Seat:** Scotho. **After:** sprints 15, 21.
 - **Status:** parked until the online path runs (OT.R6), all of it; meanwhile OPTIONS and EXTRAS open the
   desktop-recompilation screen (OT.R5; MENU-03's hook). Its After line read "sprints 11, 15" until OT-0 moved MENU-01
   and PLAT-22 to 21.
@@ -506,7 +506,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 15 -- The card's data: libmc, the saves and the personas, as JSON over the virtual card
 
-- **Seat:** Craig. **After:** sprint 17.
+- **Seat:** Scotho. **After:** sprint 17.
 - **Runs:** the online track, second: after sprint 20 (OT.R40). Its OPT-01, OPT-02 and OPT-03 also carry the card's
   CUIVarManager save that Chris's taunts integration is adding (`agent/taunts`).
 - **Status:** **closed 2026-10-09, landed on `main` b4448d97e (PR #108)** (the plan [2026-10-08-web-sprint-15-the-cards-data.md](../plans/2026-10-08-web-sprint-15-the-cards-data.md),
@@ -559,7 +559,7 @@ recompilation project (its tools, a tracing flag, a run).
   and OPT-02's recomp save-and-relaunch and toggle diffs (the proven level; not blocking). (Two slots, the card's
   medium, no import or export, and SAVE PASSWORD are ruled: R7, which replaced R4; the remember token itself is
   SVC-03's, in sprint 8. OPT-08's export-warning wording went with OPT-08.) The f0 card's file list and the archived
-  cards' valves are read on Craig's host with the dev tool under `tools/` (dev-host checks run there; CI builds its
+  cards' valves are read on Scotho's host with the dev tool under `tools/` (dev-host checks run there; CI builds its
   records in the test); the owner's PCSX2 cards are no longer needed here.
 - **Main project:** PLAT-36's MC trace for OPT-01's and PLAT-26's op sequence (proven).
 - **Parallel with:** the gameplay track's sprints.
@@ -570,9 +570,9 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 16 -- The online path III: the persona to the SOCOM II ONLINE menu, logoff; rooms and the bridge
 
-- **Seat:** Craig. **After:** sprint 11.
+- **Seat:** Scotho. **After:** sprint 11.
 - **Status:** **closed 2026-10-04** (the online path's plan's Log, the close entry): ONL-06, ONL-07, ONL-08, ONL-09, SVC-06,
-  SVC-07a and SVC-09a merged, with the server's hardening (OT.R26) and the setup page, ARMORY and site batch (OT.R28-OT.R34);
+  SVC-07a and SVC-09a merged, with the setup page, ARMORY and site batch (OT.R28-OT.R34);
   **ONL-10 and BOOT-10a carried to sprint 17**; the browser specs owed (host memory). Opened 2026-10-04 with sprint 17 (OT.R16).
 - **Goal:** from SELECT UNIVERSE to the SOCOM II ONLINE menu: the persona form and list (ONL-06), connect with its
   errors and the card-save prompt (ONL-07), the agreement (ONL-08), the menu whole with the rows whose pages are parked
@@ -599,7 +599,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 17 -- The online path IV: briefing rooms, CREATE GAME, the game lobby, the ARMORY, loading: the match starts
 
-- **Seat:** Craig. **After:** sprint 16.
+- **Seat:** Scotho. **After:** sprint 16.
 - **Closed:** 2026-10-06 on `agent/online` (the close record in the online path's plan's Log): five close passes, the last dry; the gate green but one pre-existing red; the e2e main's known reds and nothing new; the pull request into `main` is the merge controller's.
 - **Status:** running since 2026-10-04 (OT.R35, after sprint 16's close; ONL-10 and BOOT-10a carried in); every task
   but PLAT-34 (the fold, not done) merged on `agent/online` by 2026-10-05, the close in review (the online path's plan's Log); opened with sprint 16 (OT.R16); the first release's play list is Frostfire, Vigilance and
@@ -628,7 +628,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 18 -- Online III: friends, ignore, clans, rankings, the round's online screens, in-game chat
 
-- **Seat:** Craig. **After:** sprints 10, 22.
+- **Seat:** Scotho. **After:** sprints 10, 22.
 - **Runs:** the online track, fifth and last of its five: after sprint 22 (OT.R40).
 - **Status:** **the players' half CLOSED 2026-10-13, on `main` through checkpoints 1-4** (PRs #166, #172, #173, #175;
   `main` df0eb0d62; every row of its plan merged, each after a fresh review); **the clans' half CLOSED 2026-10-13 on `agent/online`, to `main` with checkpoint 6** (its close record written; CLAN-EIGHTY, the merge controller's fix row, to merge first) (the plan
@@ -647,8 +647,7 @@ recompilation project (its tools, a tracing flag, a run).
   until then (OT.R6), all of it; ONL-20 left for sprint 23 (it follows the match's
   start), and SVC-16 (friends, from 8) and SVC-15 (player info, from 10) joined their pages here (OT-0, 2026-10-02).
   Its After line read "sprint 17".*)*
-- **Goal:** sprint 22's carried items first -- one decoder of the stats record, the void past a restore's abandoned
-  lines, the seats told their rating and medal, the bots' hit share measured, the page's half of VOTE ALL -- then the
+- **Goal:** sprint 22's carried items first -- one decoder of the stats record, the seats told their rating and medal, the page's half of VOTE ALL -- then the
   social pages (FRIENDS, IGNORE, PLAYER RANKING with player info and the menu's top ten, the medal of merit beside the
   name and in the game lobby's lists; create clan, roster and leader pages, invitations, clan messages), the in-round
   scoreboard's online fields, the round and final screens from the real layouts, in-game text chat with taunts.
@@ -681,7 +680,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 19 -- The round's edges: spectating, leaving, the START menu, ABORT, clan games; the proven-level sweep
 
-- **Seat:** Craig. **After:** sprints 18, 23.
+- **Seat:** Scotho. **After:** sprints 18, 23.
 - **Runs:** the gameplay track, second and last: after sprint 23, and after the online track's sprint 18 (OT.R40).
 - **Status:** *[2026-10-15: its third part, **the clans' finish**, CLOSED -- both checkpoints on `main` (PR #220, PR #223;
   5995ce0e2); the plan [2026-10-15-web-sprint-19-the-clans-finish.md](../plans/2026-10-15-web-sprint-19-the-clans-finish.md);
@@ -714,7 +713,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 20 -- Voice: lobby and match push-to-talk
 
-- **Seat:** Craig. **After:** sprints 9 and 17.
+- **Seat:** Scotho. **After:** sprints 9 and 17.
 - **Runs:** the online track, first: after its netcode items NET-DRAIN, NET-LOOK and NET-WIRE (OT.R39, OT.R40).
 - **Status:** **closed 2026-10-08, landed on `main` bd8cea7e3 (PR #76)** (the plan [2026-10-08-web-sprint-20-voice.md](../plans/2026-10-08-web-sprint-20-voice.md), its
   Log's close and landing entries; the landing gate's record in the merge commit): every task merged after a fresh review
@@ -732,8 +731,7 @@ recompilation project (its tools, a tracing flag, a run).
 - **Tasks (7, 23 pts):** SVC-20a, SVC-20b, SVC-20c, SVC-21, SVC-22, ONL-16b, MATCH-05.
 - **Gate:** server tests pin the original floor and channel rules (one holder per channel; 1 s re-ask; 10 s talk,
   10 s lockout, 15 s host expiry; TEAM 0 / DEFENSE 1 / OFFENSE 2, side +4, spectator 10, the non-respawn dead zone,
-  the respawn exception, radio and mute). The relay drops a frame from a sender without the floor and sends accepted
-  frames only to that channel. A two-browser lobby run has A hold talk, B hear a known tone and show A in the original
+  the respawn exception, radio and mute). A two-browser lobby run has A hold talk, B hear a known tone and show A in the original
   talk bar while C's competing press is busy; a two-browser round pins team-only routing, death / respawn routing,
   radio, mute and the original HUD / world talk indicators. The preset tests pin Goldeneye and RUN AND TALK so voice
   never also fires the secondary weapon swap. Audio is mono 8 kHz Opus at **6 kbit/s to start**. The two-instance
@@ -750,7 +748,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 21 -- The main menu's music and the offline commands
 
-- **Seat:** Craig. **After:** sprints 17, 24.
+- **Seat:** Scotho. **After:** sprints 17, 24.
 - **Status:** parked until the online path runs (OT.R6). New at OT-0 (2026-10-02): sprint 11's parked half as it
   stood before the re-cut -- the main menu with its music and its movie (MENU-02, over its path slice MENU-02a), the
   rest of the offline commands (MENU-01, over MENU-01a), streamed music (PLAT-22) and the load-budget threshold
@@ -776,7 +774,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 22 -- Online: the bridge's results, ONLINE OPTIONS, filters and lobby chat
 
-- **Seat:** Craig. **After:** sprints 10, 15.
+- **Seat:** Scotho. **After:** sprints 10, 15.
 - **Runs:** the online track, fourth: after sprint 10 (OT.R40).
 - **Status:** **closed 2026-10-11** at 4718bcc11 on `agent/online` (the plan's Log, its close entry: ten tasks merged, each reviewed by a fresh reviewer; the pull request the merge controller's, his landing gate the sprint's gate). *(Was:* **adopted 2026-10-10** on `agent/online` (the plan
   [2026-10-10-web-sprint-22-the-results-and-the-lobbys-text.md](../plans/2026-10-10-web-sprint-22-the-results-and-the-lobbys-text.md),
@@ -789,7 +787,7 @@ recompilation project (its tools, a tracing flag, a run).
   2026-10-07 voice re-cut. What the path owes along the way (OT.R8) here is text chat, ONLINE OPTIONS, the filters and
   AUTOPLAY, and the online music.*)*
 - **Goal:** text chat in the briefing room and the game lobby, ONLINE OPTIONS and the filters, and the match's results
-  posted to the services. *([2026-10-10, sprint 10's close] SVC-12d, SVC-23a and SVC-23b are this sprint's by PROMOTE-155, ratified by the merge controller 2026-10-09: the per-seat signals, the ladder's limits and the void, the round's cheat signals -- each on SVC-07; with them the vote's rejoin refusal and VOTE ALL, one proposed slice of SVC-23, research 263 §5.3.)*
+  posted to the services. *([2026-10-10, sprint 10's close] SVC-12d, SVC-23a and SVC-23b are this sprint's by PROMOTE-155, ratified by the merge controller 2026-10-09, each on SVC-07; with them the vote's rejoin refusal and VOTE ALL, one proposed slice of SVC-23, research 263 §5.3.)*
 - **Tasks (10, 30 pts):** SVC-07, SVC-12d, SVC-23a, SVC-23b, SVC-23e, ONL-15, ONL-16, ONL-23, OPT-15, PROVE-1.
 - *([2026-10-09, PROMOTE-155] SVC-12d promoted before SVC-07, SVC-23a and SVC-23b after it; the Tasks line read "5, 23
   pts".)*
@@ -800,9 +798,7 @@ recompilation project (its tools, a tracing flag, a run).
   `A_chat_B_to_A.png`; ONL-15's filtered list for a seeded game set matches the recomp's. *([2026-10-10, the plan's
   gate])* The merge controller's landing gate (`npm run typecheck`, `bash workflow/gate.sh` with the data and with
   `--no-data`) green with each task's acceptance -- SVC-12d's scripted match's results equal to the hand count, SVC-07's
-  result applied once and in order with SVC-13's ladder moving after a played web match, SVC-23a's excluded result and
-  the void's two cases, SVC-23b's flags on scripted matches and on none of the honest bot matches, SVC-23e's -972 over
-  the bridge, ONL-15's filtered list for a seeded set, OPT-15's SAVE diff against `logs/parity/s16_l1b_step0b`,
+  result applied once and in order with SVC-13's ladder moving after a played web match, ONL-15's filtered list for a seeded set, OPT-15's SAVE diff against `logs/parity/s16_l1b_step0b`,
   ONL-23's lines drawn and scrolled, PROVE-1 green on the s4 slice -- and the proven level (ONL-32's transcripts,
   PLAT-36's PEEK, through PROVE-1) owed to the owner's windows, not a gate.
 - **Dependencies:** sprint 10 (SVC-12a, SVC-12b, SVC-12c, SVC-13, SVC-13a, SVC-17, SVC-18, SVC-23d); sprint 15
@@ -815,10 +811,10 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 23 -- After the match starts: the round and final screens, leaving and coming back
 
-- **Seat:** Craig. **After:** sprint 17.
+- **Seat:** Scotho. **After:** sprint 17.
 - **Runs:** the gameplay track, first: after its sprint 32, "Following and pathing, the other EXTRACTION maps, then
   ESCORT and BREACH" (`docs/plans/2026-10-06-hostage-and-modes.md`; OT.R40).
-- **Assigned by OT.R40 (2026-10-07):** Craig's seat, the gameplay track; its Seat read "Chris". ONL-20 is already built:
+- **Assigned by OT.R40 (2026-10-07):** Scotho's seat, the gameplay track; its Seat read "Chris". ONL-20 is already built:
   sprint 26's PF-26, the owner's ruling of 2026-10-04 (the three-maps plan: "done there"), so what is left here is
   ONL-22a and ONL-20's close against the gate below. Until OT.R40: **Not assigned by OT.R7.** The owner's word covers the online work up to the match's start; what follows it is not
   assigned (the plan's OT.R7 and its question 1: Chris's lane is the owner's to say). These two tasks stood in Chris's
@@ -851,7 +847,7 @@ recompilation project (its tools, a tracing flag, a run).
 
 ### Sprint 24 -- The online path V: the opener -- the loader's screens, the cards, the trailer, into the menu
 
-- **Seat:** Craig. **After:** sprint 11.
+- **Seat:** Scotho. **After:** sprint 11.
 - **New at OT.R11 (2026-10-02).** The owner: "once that work is complete, proceed agentically through creating the
   entire game opener zipper text -> trailer -> menu etc etc". The boot sequence from the loader's screens through the
   Zipper and Sony cards and the intro trailer with its sound, in real time, into the main menu is on the path; `/` is
@@ -881,13 +877,13 @@ recompilation project (its tools, a tracing flag, a run).
   hold time in a browser without IRX loads (proposed: PCSX2's measured durations); **PLAT-36's trace window** (BOOT-04's
   call trace, PLAT-20's audio dump); PLAT-19c's headed `SUSTAINED=1` run on the owner's machine.
 - **Main project:** PLAT-36's instrument runs (the window, not a blocker).
-- **Parallel with:** sprints 15, 10 and 23 (Chris's parked sprints until OT.R40), nothing on the path (OT.R7). Inside Craig's lane it runs
+- **Parallel with:** sprints 15, 10 and 23 (Chris's parked sprints until OT.R40), nothing on the path (OT.R7). Inside Scotho's lane it runs
   beside sprints 16 and 17 where a seat is free: its first tasks landed beside sprint 9's close, and the owner's order
   puts its close after the match's start ("once that work is complete").
 - **Demonstrable:** the page starts at the loader screen and arrives at the menu through the opening -- the cards, the
   trailer with its sound -- exactly as the console does.
 
-**Sprints 33-36, the playtest mode and the replays (a pointer: the plan and the spec carry them, 2026-10-07).** Craig's
+**Sprints 33-36, the playtest mode and the replays (a pointer: the plan and the spec carry them, 2026-10-07).** Scotho's
 lane `agent/playtest` (the merge controller reserved the numbers 2026-10-06); it waits on none of the path's sprints,
 merges `main` often and touches `room.ts` only through an additive `RoomOptions` hook. The spec is
 [`../specs/2026-10-06-playtest-and-replay-design.md`](../specs/2026-10-06-playtest-and-replay-design.md) (the owner's brief of
@@ -897,11 +893,11 @@ playtest room's instruments, the session service, offline segments, `REPLAYS_DIR
 observations and the live report, closeout, the durability gate. **35** ([plan](../plans/2026-10-08-web-sprint-35-the-replay-viewer-and-the-loop.md), closed 2026-10-08 at 3eea4e22e) the replay viewer in the test room, fix-now and the
 retest, the acceptance e2e. **36** ([plan](../plans/2026-10-08-web-sprint-36-every-match-recorded.md), closed 2026-10-09; landed PR #113) every online match recorded, retention, the list endpoint, the owner rows for placement
 and visibility. Everything in them is a playtest instrument or a browser adaptation with no original (PT.R3); none of its tasks
-counts toward the backlog's totals above. **37** "the playtest tooling" ([plan](../plans/2026-10-09-web-sprint-37-the-playtest-tooling.md), adopted and closed 2026-10-09): #100's one command and one link, PB-5 (i)-(iii), LATER 16-18, and the launch settings before the launch on /testroom and /playtest (PTT-9, W37.R6, the owner's request). **38** "the replay engine" (the owner's approval of the proof of concept, 2026-10-09; W37.R7, narrowed the same evening; [plan](../plans/2026-10-10-web-sprint-38-the-replay-engine.md), adopted and closed 2026-10-10): the state on a seek (244 §7.2's residue), the server's records and retention, and the test room's replay mode; the replay viewer's page (the per-account list, the transport bar, the polish to release) is the parallel tree `agent/modern-ui`'s (MU.R9, MU-10). **39** "the replay viewer to release" ([plan](../plans/2026-10-11-web-sprint-39-the-replay-viewer-to-release.md), adopted 2026-10-11 and closed 2026-10-12 at e7ffafbad): the owner's three issues with the proof of concept, the modern Replays page taken over by this lane (W39.R1), the watcher's HUD, sprint 38's carried engine items, LATER 27 and 30, and the release path -- the console's Replays and its Watch opening the viewer (RV-12 = the console plan's CX-15). **43** "the stats API and the Discord LIVE channels" ([plan](../plans/2026-11-04-web-sprint-43-the-stats-api-and-the-discord-live-channels.md), adopted 2026-11-04 on the owner's word in the controller's seat, Craig's seat, After none; W43.R10): a public read-only JSON API on central under `/api/stats/` and `/api/live/` (a player's nine numbers, the ladder's first page as JSON and PNG, today's top ten by kills, the players online, the public lobbies) and a bot-token Cloudflare Worker rendering it into a LIVE category of the Discord server, the old status Worker removed; tasks SL-00..SL-09, product track (OT.R53), no roadmap ids and no points; the owner's hands H400-H403.
+counts toward the backlog's totals above. **37** "the playtest tooling" ([plan](../plans/2026-10-09-web-sprint-37-the-playtest-tooling.md), adopted and closed 2026-10-09): #100's one command and one link, PB-5 (i)-(iii), LATER 16-18, and the launch settings before the launch on /testroom and /playtest (PTT-9, W37.R6, the owner's request). **38** "the replay engine" (the owner's approval of the proof of concept, 2026-10-09; W37.R7, narrowed the same evening; [plan](../plans/2026-10-10-web-sprint-38-the-replay-engine.md), adopted and closed 2026-10-10): the state on a seek (244 §7.2's residue), the server's records and retention, and the test room's replay mode; the replay viewer's page (the per-account list, the transport bar, the polish to release) is the parallel tree `agent/modern-ui`'s (MU.R9, MU-10). **39** "the replay viewer to release" ([plan](../plans/2026-10-11-web-sprint-39-the-replay-viewer-to-release.md), adopted 2026-10-11 and closed 2026-10-12 at e7ffafbad): the owner's three issues with the proof of concept, the modern Replays page taken over by this lane (W39.R1), the watcher's HUD, sprint 38's carried engine items, LATER 27 and 30, and the release path -- the console's Replays and its Watch opening the viewer (RV-12 = the console plan's CX-15). **43** "the stats API and the Discord LIVE channels" ([plan](../plans/2026-11-04-web-sprint-43-the-stats-api-and-the-discord-live-channels.md), adopted 2026-11-04 on the owner's word in the controller's seat, Scotho's seat, After none; W43.R10): a public read-only JSON API on central under `/api/stats/` and `/api/live/` (a player's nine numbers, the ladder's first page as JSON and PNG, today's top ten by kills, the players online, the public lobbies) and a bot-token Cloudflare Worker rendering it into a LIVE category of the Discord server, the old status Worker removed; tasks SL-00..SL-09, product track (OT.R53), no roadmap ids and no points; the owner's hands H400-H403.
 
 ### Sprint 42 -- The browser's video settings page: render scale, performance options, an FPS overlay, a no-GPU notice
 
-- **Seat:** Craig. **After:** none.
+- **Seat:** Scotho. **After:** none.
 - **Status:** scheduled 2026-10-29 on the owner's word in the dispatch seat 04 ("Active, next sprint", his answer to
   "active next sprint, or future scope"); no plan yet. It runs beside the client profiling lane (CPF,
   `docs/plans/2026-10-28-client-performance-compare.md` on `agent/cpf`), whose GPU runs say which options buy the most
@@ -942,28 +938,28 @@ exists and nothing depends on it (README rule 1).
 
 | # | Name | Seat | Tasks | Pts | After | Parallel with | Needs the owner for | Main project |
 |---|---|---|---|---|---|---|---|---|
-| 6 | Foundations and the four spikes, first person | Craig | 16 | 30 | -- | -- | OC-7 shape; Explore camera | -- |
-| 7 | The dialog runtime and the harness | Craig | 8 | 36 | 6 | -- | -- | -- |
-| 9 | Screens, widgets, input, popups, keyboard, movies | Craig | 10 | 38 | 7 | -- | key bindings, map viewer | -- |
-| 8 | The online path I: the services and the card's data the flow calls | Craig | 8 | 16 | 6 | 9 | box, retention, texts, OC-3; no deploy | -- |
-| 11 | The online path II: the main menu, LOGIN, DNAS, SELECT UNIVERSE | Craig | 10 | 22 | 8, 9 | -- | PLAT-28 wording, universe texts; H70 (the DNAS score) | -- |
-| 16 | The online path III: persona to the ONLINE menu, logoff; rooms and the bridge | Craig | 9 | 27 | 11 | -- | agreement text, name rules, OC-3, OC-4; ONL-32 | local Horizon stack |
-| 17 | The online path IV: rooms, CREATE GAME, the lobby, the ARMORY, loading: the match starts | Craig | 10 | 36 | 16 | -- | OC-4, OC-5; ONL-32; sprint 5 closed | local stack |
-| 24 | The online path V: the opener -- the loader's screens, the cards, the trailer with its sound, into the menu | Craig | 5 | 17 | 11 | 15, 10, 23 | BOOT-01 and PLAT-36 windows; the hold time | instrument runs (window) |
-| 21 | The main menu's music, the offline commands, the online music (parked) | Craig | 5 | 23 | 17, 24 | 15, 10, 23 | 30 s phase | audio runs (window) |
-| 12 | The boot's rest: the card check, the attract, the relaunch dialogs, the goldens (parked) | Craig | 7 | 21 | 15, 21 | 22 | BOOT-01 and PLAT-36 windows | PLAT-32 tracing flag |
-| 13 | The memory card's screens (parked) | Craig | 11 | 17 | 12 | 18 | OPT-19 window, card controls | -- |
-| 14 | The OPTIONS screens, and EXTRAS (parked) | Craig | 13 | 37 | 15, 21 | 18, 19 | MENU-OC-6/7/8/9/11, own settings, extras movies | input/audio traces (window) |
-| 15 | The card's data: libmc, saves, personas (online track) | Craig | 6 | 16 | 17 | 21 | OC-2, OC-3; OPT-19 window | MC trace (window) |
-| 10 | Services: the stats record, clans, ladder, chat (online track) | Craig | 14 | 40 | 17 | 21 | OC-4 rooms, clan cap, formula, moderation | -- |
-| 22 | Online: results, options, filters, chat (online track) | Craig | 10 | 30 | 10, 15 | 12 | who posts stats; ONL-32 | audio runs; local stack |
-| 23 | After the match starts: round screens, leaving (gameplay track) | Craig | 2 | 4 | 17 | 21 | ONL-32 | local stack |
-| 18 | Online III: the carried items, social, clans, player ranking (online track; two plans) | Craig | 19 | 43 | 10, 22 | 13, 14 | ONL-32 | stats PEEK |
-| 19 | The round's edges, clan games and CLAN RANKING, the proven sweep (gameplay track, last) | Craig | 6 | 18 | 18, 23 | -- | formulas; the four windows run | online round with START |
-| 20 | Voice: lobby + match PTT (online track, first) | Craig | 7 | 23 | 9, 17 | 23 | H87 defaults unless changed | Q5 proven-level reference |
-| 42 | The browser's video settings page: render scale, performance options, FPS overlay, no-GPU notice (a browser adaptation) | Craig | 1 | 3 | -- | the client profiling lane (CPF) | the presets' taste is the controller's (OT.R53) | -- |
+| 6 | Foundations and the four spikes, first person | Scotho | 16 | 30 | -- | -- | OC-7 shape; Explore camera | -- |
+| 7 | The dialog runtime and the harness | Scotho | 8 | 36 | 6 | -- | -- | -- |
+| 9 | Screens, widgets, input, popups, keyboard, movies | Scotho | 10 | 38 | 7 | -- | key bindings, map viewer | -- |
+| 8 | The online path I: the services and the card's data the flow calls | Scotho | 8 | 16 | 6 | 9 | box, retention, texts, OC-3; no deploy | -- |
+| 11 | The online path II: the main menu, LOGIN, DNAS, SELECT UNIVERSE | Scotho | 10 | 22 | 8, 9 | -- | PLAT-28 wording, universe texts; H70 (the DNAS score) | -- |
+| 16 | The online path III: persona to the ONLINE menu, logoff; rooms and the bridge | Scotho | 9 | 27 | 11 | -- | agreement text, name rules, OC-3, OC-4; ONL-32 | local Horizon stack |
+| 17 | The online path IV: rooms, CREATE GAME, the lobby, the ARMORY, loading: the match starts | Scotho | 10 | 36 | 16 | -- | OC-4, OC-5; ONL-32; sprint 5 closed | local stack |
+| 24 | The online path V: the opener -- the loader's screens, the cards, the trailer with its sound, into the menu | Scotho | 5 | 17 | 11 | 15, 10, 23 | BOOT-01 and PLAT-36 windows; the hold time | instrument runs (window) |
+| 21 | The main menu's music, the offline commands, the online music (parked) | Scotho | 5 | 23 | 17, 24 | 15, 10, 23 | 30 s phase | audio runs (window) |
+| 12 | The boot's rest: the card check, the attract, the relaunch dialogs, the goldens (parked) | Scotho | 7 | 21 | 15, 21 | 22 | BOOT-01 and PLAT-36 windows | PLAT-32 tracing flag |
+| 13 | The memory card's screens (parked) | Scotho | 11 | 17 | 12 | 18 | OPT-19 window, card controls | -- |
+| 14 | The OPTIONS screens, and EXTRAS (parked) | Scotho | 13 | 37 | 15, 21 | 18, 19 | MENU-OC-6/7/8/9/11, own settings, extras movies | input/audio traces (window) |
+| 15 | The card's data: libmc, saves, personas (online track) | Scotho | 6 | 16 | 17 | 21 | OC-2, OC-3; OPT-19 window | MC trace (window) |
+| 10 | Services: the stats record, clans, ladder, chat (online track) | Scotho | 14 | 40 | 17 | 21 | OC-4 rooms, clan cap, formula, moderation | -- |
+| 22 | Online: results, options, filters, chat (online track) | Scotho | 10 | 30 | 10, 15 | 12 | who posts stats; ONL-32 | audio runs; local stack |
+| 23 | After the match starts: round screens, leaving (gameplay track) | Scotho | 2 | 4 | 17 | 21 | ONL-32 | local stack |
+| 18 | Online III: the carried items, social, clans, player ranking (online track; two plans) | Scotho | 19 | 43 | 10, 22 | 13, 14 | ONL-32 | stats PEEK |
+| 19 | The round's edges, clan games and CLAN RANKING, the proven sweep (gameplay track, last) | Scotho | 6 | 18 | 18, 23 | -- | formulas; the four windows run | online round with START |
+| 20 | Voice: lobby + match PTT (online track, first) | Scotho | 7 | 23 | 9, 17 | 23 | H87 defaults unless changed | Q5 proven-level reference |
+| 42 | The browser's video settings page: render scale, performance options, FPS overlay, no-GPU notice (a browser adaptation) | Scotho | 1 | 3 | -- | the client profiling lane (CPF) | the presets' taste is the controller's (OT.R53) | -- |
 | -- | The owner windows | the owner | 4 | 16 | -- | any | BOOT-01, OPT-19, PLAT-36, ONL-32 | the runs |
-| | **Craig** | | **177** | **497** | | | | |
+| | **Scotho** | | **177** | **497** | | | | |
 | | **Total** | | **181** | **513** | | | | |
 
 ## The decisions behind the order
@@ -1006,21 +1002,21 @@ exists and nothing depends on it (README rule 1).
    main menu and the boot (so the fold is a port onto a proven runtime, not a rewrite beside an unproven one), and
    before ONL-17 (sprint 17) puts the ARMORY behind the game lobby. It moved from 14 to 16 on 2026-10-01 to make room
    for EXTRAS, and from 16 to 13 the same day at the two-seat revision: it re-hosts the viewer's own ARMORY code, which
-   is Craig's lane, and 13 had the room once the card's data left it.
+   is Scotho's lane, and 13 had the room once the card's data left it.
 10. **Sizes.** No sprint exceeds 38 points or carries more than three L tasks except sprint 7 (four: the runtime chain
     PLAT-05 -> 07 -> 08 and the independent harness PLAT-30, split among implementers; a count the 2026-10-01 re-check
     found); sprint 8 is small because its ruling may come late; sprint 19 is small because it absorbs the windows'
     findings. Sprint 6 holds 16 tasks (17 until R7 dropped PLAT-27), above the 8-15 yardstick, because most of them
     are S (documents and spikes);
     sprint 13 held 17 until the two-seat revision took the card's data to 15 and left it 12 (20 points, the smallest
-    of Craig's); OT-0 (2026-10-02) took PLAT-34 to 17, leaving it 11 (17 points). Of the sprints OT-0 made or re-cut,
+    of Scotho's); OT-0 (2026-10-02) took PLAT-34 to 17, leaving it 11 (17 points). Of the sprints OT-0 made or re-cut,
     17 is the largest (36 points, three L: ONL-12, ONL-13, ONL-16a) and 21 carries three L (MENU-01, MENU-02,
     PLAT-22); 23 is small on purpose (the path's tail after the start). *([2026-10-11, PROMOTE-18] two sprints now
     pass the 38 points the first sentence names: sprint 10 at 40 points (14 tasks) and sprint 18 at 42 points (18
     tasks), which runs as two plans of 28 and 14 points, one implementer at a time (W18.R1, the merge controller's
     split).)*
-11. **Two seats, two lanes (the owner, 2026-10-01).** Craig keeps sprint 6 whole and takes the front end offline (7, 9,
-    11, 12, 13, 14); Chris takes online end to end (15, 8, 10, 16-20). The cut follows who can validate what: Craig's
+11. **Two seats, two lanes (the owner, 2026-10-01).** Scotho keeps sprint 6 whole and takes the front end offline (7, 9,
+    11, 12, 13, 14); Chris takes online end to end (15, 8, 10, 16-20). The cut follows who can validate what: Scotho's
     host holds the captures, the PCSX2 cards and the game-run windows the offline screens are scored against; the
     services, the card's data and (until R7 dropped it) the codec are held by tests that need none of them. The card's data went to Chris
     because the personas and the login stand on it and no screen does until 12 (R7 removed the card credential from
@@ -1031,7 +1027,7 @@ exists and nothing depends on it (README rule 1).
     crossings are the After lines, and the one long one is 16 waiting for 11.
 12. **The online path first (the owner, 2026-10-02; [the online-path plan](../plans/2026-10-02-online-path-target.md),
     OT-0).** The target is the original's internet branch from the main menu to the match's start, on our central
-    server; Craig's lane builds all of it, in the plan's order: the services and the card's data the flow calls (8),
+    server; Scotho's lane builds all of it, in the plan's order: the services and the card's data the flow calls (8),
     the main menu and the online entry to SELECT UNIVERSE (11), the persona to the SOCOM II ONLINE menu with rooms and
     the bridge behind it (16), and the briefing rooms to the match's start (17). A path task never waits on a parked
     one: each such dependency is cut by a path slice whose block says what it takes, and the test
@@ -1042,7 +1038,7 @@ exists and nothing depends on it (README rule 1).
 13. **The opener after the path's screens (the owner, 2026-10-02; OT.R11, task OT-11).** "once that work is complete,
     proceed agentically through creating the entire game opener zipper text -> trailer -> menu etc etc": the boot from
     the loader's screens through the cards and the trailer with its sound into the main menu is on the path, as sprint
-    24, Craig's. It is its own sprint and not a part of 11, 16 or 17 because each of those would pass the 38-point
+    24, Scotho's. It is its own sprint and not a part of 11, 16 or 17 because each of those would pass the 38-point
     ceiling with it (39, 44, 53) and because the owner's order puts its close after the match's start; its After line
     is sprint 11 (MENU-02a under the hand-off), the smallest that suffices, so that its first tasks -- BOOT-02 done,
     BOOT-04 in flight -- run beside the path's remainder. BOOT-06 stands on MENU-02a, not MENU-02: the hand-off needs

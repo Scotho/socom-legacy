@@ -143,43 +143,56 @@ export function walkOrder(map: Pick<LoadedMap, 'props'>, model: string, path?: s
  * collision, or one whose collision is baked into the world's (the owner, 2026-11-06: the Delete's warning).
  */
 export function placementOwners(map: Pick<LoadedMap, 'props'>, ground: GroundData, key: string): CollisionOwner[] {
+  return ownersOfPlacement(map, ground, key, ownerIndex(ground));
+}
+
+/** Each owner's place in the hull's list, for `ownersOfPlacement`'s twin step. */
+const ownerIndex = (ground: GroundData): Map<CollisionOwner, number> => new Map(ground.owners.map((o, i) => [o, i]));
+
+/**
+ * The one owner match `placementOwners` and `groundWithout` share: the owners at or under the placement's path, shared
+ * out in walk order, with the twin each realised model root carries.
+ */
+function ownersOfPlacement(map: Pick<LoadedMap, 'props'>, ground: GroundData, key: string, at: Map<CollisionOwner, number>): CollisionOwner[] {
   const [prop, index] = key.split(':').map(Number) as [number, number];
   const p = map.props[prop];
   const path = p?.paths?.[index];
   if (!p || !path) return [];
+  // A placement drawn as an instance's model (`flattenScene`'s `node=model` path) also owns the instance node's own
+  // children: R4B-09's MP72 crate caps, `AddChild`ed to the crate (r4 0x2d719c; research 383). None on the disc as read.
   const eq = path.lastIndexOf('='), slash = path.lastIndexOf('/');
   const own = eq > slash ? `${path.slice(0, eq)}/` : null;
-  const owners = ground.owners.filter((o) => o.count > 0 && !o.switchedOff && (o.path === path || o.path.startsWith(`${path}/`) || (own !== null && o.path.startsWith(own))));
+  // LATER 707 (review 1's F1): an owner switched off at load (r0004's, `CollisionOwner.switchedOff`) has no drawn
+  // placement -- the draw's gate drops it (`placeInstances`) -- so it is no placement's share.
+  const live = (o: CollisionOwner): boolean => o.count > 0 && !o.switchedOff;
+  const owners = ground.owners.filter((o) => live(o) && (o.path === path || o.path.startsWith(`${path}/`) || (own !== null && o.path.startsWith(own))));
   if (owners.length === 0) return [];
+  // This placement's place among every placement of its path, across the map's entries of its model, in walk order.
   const order = walkOrder(map, p.modelName, path);
   const k = order.findIndex((o) => o.prop === prop && o.index === index), n = order.length;
   const share = n > 1 && owners.length % n === 0 ? owners.length / n : owners.length;
-  return n > 1 && owners.length % n === 0 ? owners.slice(k * share, k * share + share) : owners;
+  const mine = n > 1 && owners.length % n === 0 ? owners.slice(k * share, k * share + share) : owners;
+  // The twin (a browser adaptation, FG.R2): an instance node carries a copy of its model's root polygons (`@s2u/scene`
+  // `worldDi`: the exporter writes the root's `di` onto the node that instances it, and the world keeps both), so the
+  // hull files them under the node (`X`) as well as under the root realised beneath it (`X=model`). The walk emits the
+  // node and then its model's root (`flattenScene`), so the node's owner is the one right before the root's: it goes
+  // with the root's, this placement's and no other's. MP72's palm trees, tents and tables are so filed.
+  const out: CollisionOwner[] = [];
+  for (const o of mine) {
+    const e = o.path.lastIndexOf('=');
+    const i = e > o.path.lastIndexOf('/') ? at.get(o) : undefined;
+    const node = i !== undefined && i > 0 ? ground.owners[i - 1]! : undefined;
+    if (node && live(node) && node.path === o.path.slice(0, e) && !mine.includes(node) && !out.includes(node)) out.push(node);
+    out.push(o);
+  }
+  return out;
 }
 
 export function groundWithout(map: Pick<LoadedMap, 'props'>, ground: GroundData, hidden: ReadonlySet<string>): GroundData {
   if (hidden.size === 0) return ground;
   const drop = new Set<CollisionOwner>();
-  for (const key of hidden) {
-    const [prop, index] = key.split(':').map(Number) as [number, number];
-    const p = map.props[prop];
-    const path = p?.paths?.[index];
-    if (!p || !path) continue;
-    // A placement drawn as an instance's model (`flattenScene`'s `node=model` path) also owns the instance node's own
-    // children: R4B-09's MP72 crate caps, `AddChild`ed to the crate (r4 0x2d719c; research 383). None on the disc as read.
-    const eq = path.lastIndexOf('='), slash = path.lastIndexOf('/');
-    const own = eq > slash ? `${path.slice(0, eq)}/` : null;
-    // LATER 707 (review 1's F1): an owner switched off at load (r0004's, `CollisionOwner.switchedOff`) has no drawn
-    // placement -- the draw's gate drops it (`placeInstances`) -- so it is no placement's share.
-    const owners = ground.owners.filter((o) => o.count > 0 && !o.switchedOff && (o.path === path || o.path.startsWith(`${path}/`) || (own !== null && o.path.startsWith(own))));
-    if (owners.length === 0) continue;
-    // This placement's place among every placement of its path, across the map's entries of its model, in walk order.
-    const order = walkOrder(map, p.modelName, path);
-    const k = order.findIndex((o) => o.prop === prop && o.index === index), n = order.length;
-    const share = n > 1 && owners.length % n === 0 ? owners.length / n : owners.length;
-    const mine = n > 1 && owners.length % n === 0 ? owners.slice(k * share, k * share + share) : owners;
-    for (const o of mine) drop.add(o);
-  }
+  const at = ownerIndex(ground);
+  for (const key of hidden) for (const o of ownersOfPlacement(map, ground, key, at)) drop.add(o);
   if (drop.size === 0) return ground;
   const all = groundPolygons(ground);
   const polys = [];

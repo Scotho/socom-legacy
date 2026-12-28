@@ -92,7 +92,7 @@ export function liveServer(notify: () => void, deps: ServerDeps): LiveServer {
       notify();
     }, () => { news.announcement = { kind: 'failed' }; notify(); });
   };
-  // Home's players (Craig, 2026-10-20, in the merge controller's seat: "update the home on nightly to show players in
+  // Home's players (Scotho, 2026-10-20, in the merge controller's seat: "update the home on nightly to show players in
   // all rooms combined"; the merge controller's call): everyone on the server -- the universe's USERS (central's live
   // lobby sessions, `universeUsers`: in a briefing room or in a game, so no room's count is added; a killed tab stays
   // counted up to 5 minutes, `SESSION_SILENT_MS_READING`) plus the hosts' standing rooms' players (`/rooms`, the test

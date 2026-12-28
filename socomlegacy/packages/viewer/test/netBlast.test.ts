@@ -261,11 +261,12 @@ describe('PF-19: a nonlethal blast during traversal or prone (FUN_0057e770 D:L44
     for (const { w, t } of [ladder, hang, climb]) {
       // A running climb is popped with its end handler first, the body on the floor pick (NU-1a B8,
       // CLIMB_KNOCK_SETTLE_READING): the BOX's ground at 0; the ladder and the hang fall from where they are.
-      const y = w === climb.w ? 0 : w.state.y;
+      // HS-077 (research 86 s2.11): off the rungs from the original's body, 15.58 - 11.487 over the port's feet.
+      const y = w === climb.w ? 0 : w.state.y + (w === ladder.w ? 15.58 - 11.487 : 0);
       expect(applyKnock(w, t, PUSH)).toBe(true);
       expect(t.busy()).toBe(false);                                  // the move released ...
       expect(w.airborne).toBe(true);                                 // ... into the air, from where it settled
-      expect(w.state.y).toBe(y);
+      expect(w.state.y).toBeCloseTo(y, 4);
       expect(w.action?.name).toBe('fallForward');                    // ... and the knock laid
       expect([w.state.vx, w.state.vy, w.state.vz]).toEqual(PUSH.velocity);
       const clips = seen(w, STILL, 6 * 60);

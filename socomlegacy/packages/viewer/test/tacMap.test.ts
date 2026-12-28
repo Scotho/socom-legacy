@@ -110,7 +110,7 @@ describe('the tactical map', () => {
 const bytes = fixture('RUN/MP2.ZDB');
 describe.skipIf(bytes === null)(`Frostfire's tactical map data${bytes === null ? ` (${FIXTURES_ABSENT})` : ''}`, () => {
   it('is AIMAPS.MPS: 253 polylines on the BaseMap, the nav points Charlie..Foxtrot, no zones', () => {
-    const { data, diagnostics } = readTacData(bytes!, parseZdb(bytes!));
+    const { data, diagnostics } = readTacData(bytes!, parseZdb(bytes!), 'MP2');
     expect(diagnostics).toEqual([]);
     expect(data!.lines).toHaveLength(253);
     expect(data!.zones).toEqual([]);

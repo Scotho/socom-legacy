@@ -253,8 +253,56 @@ describe('GetLadderInfo: my position, THE PODIUM and the page (FUN_002784d0)', (
     expect(r.events).toEqual([REFRESH, REFRESH, REFRESH, REFRESH, REFRESH]);
   });
 
-  it('a page never answered holds the request (no second); a NoResult page keeps what LADDER_RANKING held and frees the request; rows kept once per position, in order', async () => {
-    const silent = board({ size: 40, me: 1, failList: true });
+  it('HS-214 (REQUEST_FAILED_ADAPTATION): a page that failed frees the request and the next press asks the same page; the rows drawn stay held', async () => {
+    const b = board({ size: 40, me: 1 });
+    const r = rig(b);
+    const starts = () => b.requests.filter((q) => q.op === 'list' && (q.body as { pageSize: number }).pageSize === 14).map((q) => (q.body as { startPosition: number }).startPosition);
+    r.run('GetLadderInfo', LADDER_INFO_MODE.position);
+    await flush();
+    const list = b.service.list;
+    b.service.list = (q) => { void list(q); return Promise.reject(new Error('503')); };
+    r.run('GetLadderInfo', LADDER_INFO_MODE.down);
+    await flush();
+    expect([starts(), r.c.state().inFlight, r.c.state().start, r.c.state().rest.length]).toEqual([[1, 15], false, 1, 14]);
+    b.service.list = list;
+    r.run('GetLadderInfo', LADDER_INFO_MODE.down);
+    await flush();
+    expect([starts(), r.c.state().start]).toEqual([[1, 15, 15], 15]);
+  });
+
+  it('HS-214: the entry\'s own page failed: the next visit asks it again', async () => {
+    const b = board({ size: 40, me: 1 }), r = rig(b), list = b.service.list;
+    b.service.list = () => Promise.reject(new Error('503'));
+    r.run('GetLadderInfo', LADDER_INFO_MODE.position);
+    await flush();
+    b.service.list = list;
+    r.run('GetLadderInfo', LADDER_INFO_MODE.position);
+    await flush();
+    expect(r.rows(LADDER_RANKING_VAR)).toHaveLength(14);
+  });
+
+  it('HS-214: my position\'s request failed: the page from 1, as FUN_002eb340\'s failure; an older one\'s failure moves nothing', async () => {
+    const b = board({ size: 40, me: 30 }), r = rig(b), position = b.service.position;
+    const starts = (): number[] => b.requests.filter((q) => q.op === 'list' && (q.body as { pageSize: number }).pageSize === 14).map((q) => (q.body as { startPosition: number }).startPosition);
+    b.service.position = () => Promise.reject(new Error('503'));
+    r.run('GetLadderInfo', LADDER_INFO_MODE.position);
+    await flush();
+    expect([starts(), r.rows(LADDER_RANKING_VAR).length]).toEqual([[1], 14]);
+    let fail = (): void => {};
+    b.service.position = () => new Promise((_, no) => { fail = () => { no(new Error('503')); }; });
+    r.run('GetLadderInfo', LADDER_INFO_MODE.position);
+    b.service.position = position;
+    r.run('GetLadderInfo', LADDER_INFO_MODE.position);
+    await flush();
+    fail();
+    await flush();
+    expect(starts()).toEqual([1, 28]);
+  });
+
+  it('a page that never settles holds the request (no second); a NoResult page keeps what LADDER_RANKING held and frees the request; rows kept once per position, in order', async () => {
+    const silent = board({ size: 40, me: 1 });
+    const answered = silent.service.list;
+    silent.service.list = (q) => { void answered(q); return new Promise(() => {}); };
     const s = rig(silent);
     s.run('GetLadderInfo', LADDER_INFO_MODE.position);
     await flush();
@@ -276,6 +324,33 @@ describe('GetLadderInfo: my position, THE PODIUM and the page (FUN_002784d0)', (
     const r = rig(b);
     const answers = [6, 7, 8, 9, 10, 11].map((m) => r.run('GetLadderInfo', m).answer);
     expect([answers, b.requests]).toEqual([[true, true, false, false, true, true], []]);
+  });
+});
+
+describe('HS-214: PLAYER INFO\'s requests (REQUEST_FAILED_ADAPTATION)', () => {
+  it('two players asked one after the other, their answers in reverse: the newer one is shown, and MESSAGE\'s name is his', async () => {
+    const b = board({ size: 5 }), r = rig(b), ask = b.service.playerInfo, land: (() => void)[] = [];
+    b.service.playerInfo = (q) => new Promise((res) => { land.push(() => { void ask(q).then(res); }); });
+    r.run('GetPlayerInfo', PLAYER_INFO_ORIGIN.ladder, '1001');
+    r.run('GetPlayerInfo', PLAYER_INFO_ORIGIN.ladder, '1002');
+    land[1]!();
+    await flush();
+    land[0]!();
+    await flush();
+    expect([r.value(PLAYER_INFO_NAME_VAR), r.value(PLAYER_INFO_CHAT_NAME_VAR)]).toEqual([str('p02'), str('p02')]);
+  });
+
+  it('a request that failed: "Could not retrieve player information.", as a refusal', async () => {
+    const b = board({ size: 5 }), r = rig(b), ask = b.service.playerInfo;
+    b.service.playerInfo = () => Promise.reject(new Error('503'));
+    r.run('GetPlayerInfo', PLAYER_INFO_ORIGIN.ladder, '1001');
+    await flush();
+    const failed = [PLAYER_INFO_VAR1, PLAYER_INFO_VAR2, PLAYER_INFO_DESCRIPTION_VAR].map((n) => r.value(n));
+    b.service.playerInfo = ask;
+    r.run('GetPlayerInfo', PLAYER_INFO_ORIGIN.ladder, '9999');
+    await flush();
+    expect(failed).toEqual([PLAYER_INFO_VAR1, PLAYER_INFO_VAR2, PLAYER_INFO_DESCRIPTION_VAR].map((n) => r.value(n)));
+    expect(failed[0]).toEqual(str('Could not retrieve player information.'));
   });
 });
 

@@ -1,18 +1,22 @@
+import { sideRounds, type SideRoundsSeat } from '../../../../match/src/stats/sideRounds';
 import { mapVariant, mapVariantLabel } from '@s2u/archive/mapNames';
 import { accountServiceBase, replayDevDoors } from '../../connectHost';
 import { noteKeptDisc } from '../../discPrompt';
+import { firstLoadVeilStands, liftFirstLoadVeil } from '../../firstLoadVeil';
 import { durationText, fetchPublicReplayEntry, type ReplayEntry } from '../../modern/replays/data';
 import type { ReplayStage } from '../../modern/replays/stage';
-import { PAD_L3, PAD_START, startFrame, VIEWER_START_HOLD_MS, type StartHold } from '../../modern/replays/viewerKeys';   // LUI-20
+import { PAD_L3, PAD_SELECT, PAD_START } from '../../modern/replays/viewerKeys';   // LUI-20
 import { clanTagText } from '../../site/playerLink';
 import { liveDisc } from '../adapters/disc';
+import { livePad } from '../adapters/pad';
 import { mountReplayWatch, type ReplayWatchHandle } from '../adapters/replays';   // LUI-20: the launcher's watch handle
 import { fit } from '../fit';
 import { handledKeys, viewerOwner, viewerPress, type HandledKeys } from '../grammar';           // LUI-20: the one table, the one viewer branch
 import { btn, dpad, esc, ico, shoulders, type FaceButton } from '../icons';
 import { padFrame, type Held, type PadLike } from '../input';                       // LUI-20: the console's pad edge and repeat
 import type { ReplayPageRoute } from '../routes';
-import type { Adapters, Button, ConsoleState, DiscState } from '../state';
+import { CHECKING_DISC_WORDS, KEPT_CHECK_LINE, type Adapters, type Button, type ConsoleState, type DiscState } from '../state';
+import type { ExtractEnv, ExtractionState } from '../../discExtract';
 import { screenHead } from './head';
 import { BRAND_LOGO_ALT, BRAND_LOGO_URL } from './header';
 import { fitLegend, prompts, PROMPT_RANK, type BarView, type Prompt } from './legend';                     // LUI-20: the one hint derivation
@@ -58,10 +62,10 @@ import '../replayPage.css';
  *   menu, the pad gate the framed world reads, LUI-15), the table (`../grammar` `handledKeys`, its viewer entry, read
  *   through `publicViewerKeys`) and the hint derivation (`./legend` `prompts`, `publicViewerPrompts`). The page polls the
  *   pad itself (`../input` `padFrame`, the console's own edge and repeat) and hands each press to the handle as the
- *   console does, through the console's own viewer branch (`../grammar` `viewerPress`; START's tap and hold and L3 read
+ *   console does, through the console's own viewer branch (`../grammar` `viewerPress`; L3 read
  *   each frame, as `viewerFrame`). With the world focused (LUI-17 mend) only Circle is the viewer's: the way back.
  *   Circle backs out -- the world (the focus back on the controls), the replay menu, the keys list, then the page's
- *   Back (the match's page, else `/watch`), which is what the viewer's Escape does here. Outside the viewer (loading, not
+ *   Back (the match's page, else `/watch`), also used for Escape when freed by rebinding START. Outside the viewer (loading, not
  *   found, failed, the disc prompt) Circle is Back alone; the disc choosers stay the pointer's (a pad press opens no file
  *   chooser). The hint bar (`#legend`) is drawn while a controller is connected, every hint a handled button (the world's
  *   drawn, not clickable); nothing is asked of a server.
@@ -69,7 +73,7 @@ import '../replayPage.css';
 export const REPLAY_PUBLIC_PAGE_ADAPTATION = 'the replay page /replay/<id>[?match=]: central\'s public entry, the names and the match\'s scoreboard always, the existing viewer with the visitor\'s own disc (else the disc prompt in its place), Back to the match\'s page when the match is known, else /watch' as const;
 
 /**
- * LCM-RP's render fold (the controller's renders of 2026-11-10, Craig's bar for the site's stats pages; its review's fold):
+ * LCM-RP's render fold (the controller's renders of 2026-11-10, Scotho's bar for the site's stats pages; its review's fold):
  * the page scrolls as one document (no inner scroll box); the stage is a true 16:9 box -- as wide as the content column
  * until 66% of the viewport's height caps it, then narrower and centred -- the map's still dimmed behind it; a note in the
  * stage's place (loading, not found, failed) as tall as its words; the board two side columns from 768 px, stacked below,
@@ -89,6 +93,8 @@ export interface ReplayPageDisc {
   choose(): Promise<boolean>;
   chooseFolder?(): Promise<boolean>;
   onChange(cb: () => void): () => void;
+  /** KEPT-DISC-WAIT: the page is still looking for the disc kept in this browser, and no other was chosen. */
+  checking?(): boolean;
 }
 
 export interface ReplayPageDeps {
@@ -108,10 +114,10 @@ export interface ReplayPageDeps {
   /**
    * RVK-B (LATER 966, V21.R7; the owner, 2026-11-12: "The replay mode should be fully navigable with keyboard and mouse.
    * Every view."): whether the viewer reads its keys (`ReplayViewerOptions.keys`); absent, true -- every build (was a
-   * development build's only). Its Escape is then Back here, the page having no console Escape of its own.
+   * development build's only). Escape defaults to the replay menu, or Back when freed by rebinding.
    */
   keys?: boolean;
-  /** LUI-20: the pads the page reads; absent, `navigator.getGamepads()`. */
+  /** Logical pad samples for tests. By default use the launcher's chosen device and saved button mapping. */
   pads?: () => readonly PadLike[];
   /** LUI-20: the pad poll's scheduler (one run a frame); absent, `requestAnimationFrame`. */
   poll?: (run: (now: number) => void) => void;
@@ -189,7 +195,8 @@ const rec = (v: unknown): Record<string, unknown> | null => (v && typeof v === '
 /**
  * The stats route's match (`/api/stats/match/<id>`, the fields this page reads) as a scoreboard, or null for another
  * shape. Each side's score as the match page counts it (`../../matchPage` `resultOf`): a respawn match's side totals of
- * score, else the rounds each side won.
+ * score, else the rounds each side won (`sideRounds`, HS-041: the seats' tally where a round's report is missing, when the
+ * answer carries it; an open match its ended rounds alone).
  */
 export function replayBoardOf(raw: unknown): ReplayBoard | null {
   const a = rec(raw);
@@ -198,18 +205,22 @@ export function replayBoardOf(raw: unknown): ReplayBoard | null {
   const rounds = a?.['rounds'];
   if (!m || !Array.isArray(players) || !Array.isArray(rounds)) return null;
   const out: ReplayBoardPlayer[] = [];
+  const seats: SideRoundsSeat[] = [];
+  const open = m['live'] === true || m['ended'] === null;
   for (const p of players) {
     const q = rec(p);
     if (!q || typeof q['name'] !== 'string' || !isNum(q['kills']) || !isNum(q['deaths']) || !isNum(q['score'])) return null;
     const side = q['side'] === 0 || q['side'] === 1 ? q['side'] : null;
     const tag = typeof q['tag'] === 'string' ? q['tag'].trim() : '';
     out.push({ name: q['name'], tag, side, kills: q['kills'], deaths: q['deaths'], score: q['score'] });
+    if (!open && isNum(q['roundsWon']) && isNum(q['roundsLost'])) seats.push({ side, roundsWon: q['roundsWon'], roundsLost: q['roundsLost'] });
   }
+  const winners = rounds.map((r) => { const w = rec(r)?.['winner']; return w === 0 || w === 1 ? w : null; });
   const settings = rec(m['settings']);
   const respawn = settings?.['respawn'] === true || m['reason'] === 'respawn';
   const total = (side: 0 | 1): number => (respawn
     ? out.filter((p) => p.side === side).reduce((s, p) => s + p.score, 0)
-    : rounds.filter((r) => rec(r)?.['winner'] === side).length);
+    : sideRounds(side, winners, seats).won);
   return { seal: total(0), terrorist: total(1), players: out };
 }
 
@@ -265,13 +276,17 @@ function resultHtml(board: ReplayBoard | null): string {
 /** The disc prompt's sentence (the render fold): where the replay plays and that the disc stays the visitor's. */
 const DISC_LINE = 'This replay plays on your own copy of SOCOM II: the match\'s world is drawn from your disc, and your disc stays on your device.';
 
-/** The world's place with no disc in (Q8): "Needs disc", a heading, the sentence, the reader's state, the two choosers. */
+/**
+ * The world's place with no disc in (Q8): "Needs disc", a heading, the sentence, the reader's state, the two choosers.
+ * KEPT-DISC-WAIT (LATER 3239): while the page looks for a kept disc it says that instead; the choosers stay.
+ */
 function promptHtml(disc: ReplayPageDisc): string {
   const state = disc.state();
-  const status = state === 'reading' ? 'Your disc is being read' : state === 'error' ? disc.error() || 'Your disc could not be read.' : '';
+  const checking = disc.checking?.() === true;
+  const status = checking ? (state === 'reading' ? KEPT_CHECK_LINE : 'One moment…') : state === 'reading' ? 'Your disc is being read' : state === 'error' ? disc.error() || 'Your disc could not be read.' : '';
   const chooser = (kind: 'image' | 'folder', title: string, sub: string): string =>
     `<li><button type="button" class="cx-item cx-rp-choose" data-replay-disc="${kind}"><span class="cx-item__icon">${ico('disc')}</span><span class="cx-item__text"><span class="cx-item__title">${title}</span><span class="cx-item__sub">${sub}</span></span></button></li>`;
-  return `<div class="cx-rp-prompt" data-locked><p class="cx-eyebrow">${ico('lock')}Needs disc</p><h2 class="cx-rp-prompt__title">Watch it with your disc</h2>`
+  return `<div class="cx-rp-prompt" data-locked><p class="cx-eyebrow">${checking ? `${ico('disc')}${CHECKING_DISC_WORDS}` : `${ico('lock')}Needs disc`}</p><h2 class="cx-rp-prompt__title">Watch it with your disc</h2>`
     + `<p class="cx-rp-prompt__line" data-replay-disc-line>${esc(DISC_LINE)}</p>`
     + `<p class="cx-rp-prompt__state" role="status"${state === 'error' ? ' data-error' : ''}>${esc(status)}</p>`
     + `<ul class="cx-rp-choosers" role="list">${chooser('image', 'Choose disc image', 'An ISO of your SOCOM II disc')}${disc.chooseFolder ? chooser('folder', 'Choose disc folder', 'Your disc in a drive, or a copy of its files') : ''}</ul></div>`;
@@ -286,24 +301,26 @@ const factsOf = (e: ReplayEntry): string => [
 /**
  * The page's disc: the console's disc adapter with no extraction (a disc chosen here is read for this visit only), and a
  * copy kept whole in this browser counting as in -- noted for the world's frame (`../../discPrompt` `noteKeptDisc`,
- * LATER 322's way), as the console publishes it. A browser adaptation.
+ * LATER 322's way), as the console publishes it. The console's own check (`checkKeptDisc`), said while it runs. `parts`: a
+ * test's storage and check of the files. A browser adaptation.
  */
-export function liveReplayPageDisc(doc: Document): ReplayPageDisc {
+export function liveReplayPageDisc(doc: Document, parts: { env?: ExtractEnv; state?: (env: ExtractEnv) => Promise<ExtractionState> } = {}): ReplayPageDisc {
   const subs = new Set<() => void>();
   const notify = (): void => { for (const cb of [...subs]) cb(); };
   const disc = liveDisc(doc, notify);
   let kept = false;
+  let looking: 'record' | 'files' | null = 'record';
   void (async () => {
-    const [{ extractionState, storedExtraction }, { storedRequestOf }] = await Promise.all([import('../../discExtractRecord'), import('../../discStart')]);
-    if ((await extractionState()) !== 'whole') return;
-    const record = await storedExtraction();
-    if (!record) return;
+    const [{ checkKeptDisc }, { storedRequestOf }] = await Promise.all([import('../../discExtractRecord'), import('../../discStart')]);
+    const { record, state } = await checkKeptDisc(parts.env, { ...(parts.state ? { state: parts.state } : {}), whole: () => { looking = 'files'; notify(); } });
+    if (state !== 'whole' || !record) return;
     noteKeptDisc(() => storedRequestOf(record, null));
     kept = true;
-    notify();
-  })().catch(() => undefined);
+  })().catch(() => undefined).finally(() => { looking = null; notify(); });
+  const checking = (): boolean => looking !== null && disc.state() === 'empty';
   return {
-    state: () => (kept && disc.state() !== 'reading' ? 'ready' : disc.state()),
+    state: () => (kept && disc.state() !== 'reading' ? 'ready' : looking === 'files' && checking() ? 'reading' : disc.state()),
+    checking,
     error: () => disc.error(),
     choose: () => disc.choose(),
     chooseFolder: () => disc.chooseFolder(),
@@ -331,10 +348,19 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
   const matchOf = (): string | null => entry?.matchId ?? route.match;
   const backLabel = (): string => (matchOf() !== null ? 'Match' : 'Replays');
   const back = (): void => { const m = matchOf(); navigate(m !== null ? matchPageHref(pageBase, m) : `${pageBase}watch`); };
+  // Browser adaptation. Show HUD Back only for Watch from this match's leaderboard detail page.
+  // A copied ?match= link can open anywhere. The destination is always the local path built above.
+  const fromMatch = (e: ReplayEntry): boolean => {
+    if (!e.matchId || route.match !== e.matchId || !doc.referrer) return false;
+    try {
+      const from = new URL(doc.referrer);
+      return from.origin === win.location.origin && from.pathname === matchPageHref(pageBase, e.matchId);
+    } catch { return false; }
+  };
 
   let state: 'loading' | 'ok' | 'missing' | 'failed' = 'loading';
   let entry: ReplayEntry | null = null;
-  let board: ReplayBoard | null = null;
+  let pending: AbortController | null = null;
   let viewer: PublicWatch | null = null;                            // LUI-20: the launcher's watch handle over the viewer
   let disposed = false;
   let gen = 0;
@@ -391,6 +417,8 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
       ...(deps.frame ? { frame: deps.frame } : {}),
       context: {
         base, ticket: () => null, name: 'Replay', devDoors: replayDevDoors(win.location.search, dev),   // RB-11: signed out
+        // Public Watch uses the recording alone. An explicit linked player still has priority.
+        participants: () => [],
         ...(deps.fetch ? { fetch: deps.fetch } : {}),
       },
       discReading: () => disc.state() === 'reading',
@@ -399,6 +427,7 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
       keyed: () => { touched(); },                                   // LUI-20: any other key reaching the viewer ends it
       viewer: {
         backLabel: backLabel(),                                     // the render fold: the head's Back, the same place
+        ...(fromMatch(entry) ? { hudBack: 'Match' as const } : {}),
         // REPLAY-LINK-TIME (`../../replay/linkTime`, a browser adaptation): the link's tick= or t=, read once into the route
         // at boot, so it survives the disc prompt and the entry's read; a viewer opened again (the disc back in) starts there too
         ...(route.start ? { start: route.start } : {}),
@@ -408,19 +437,18 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
   };
 
   /*
-   * LUI-20 (the module's doc, "The pad"): the pad, polled each frame while the page is up -- START's tap and hold and L3
+   * LUI-20 (the module's doc, "The pad"): the pad, polled each frame while the page is up -- L3
    * read off it as the console's `viewerFrame` reads them, then the console's own presses (`../input` `padFrame`: the edge,
    * the held directions' and L1 / R1's repeat) -- and the hint bar, drawn while a controller is connected.
    */
   const legend = doc.getElementById('legend');
-  const readPads = deps.pads ?? ((): readonly PadLike[] => {
-    const nav = win.navigator as Navigator & { getGamepads?: () => (Gamepad | null)[] };
-    return nav.getGamepads ? Array.from(nav.getGamepads()).filter((p): p is Gamepad => !!p) : [];
-  });
+  // BXR-2: the launcher and a direct link must both see logical buttons before deciding what seeks.
+  const readPads = deps.pads ?? livePad(() => {}, { source: win.navigator }).read;
   const padsNow = (): readonly PadLike[] => { try { return readPads(); } catch { return []; } };
   const held: Held = {};
-  let vStart: StartHold | null = null;
   let vL3 = false;
+  /** LATER 3151: as the launcher's (`../input`): no press counts while the first load's veil stands, nor one held through it. */
+  let veiled = firstLoadVeilStands(doc);
   let padOn = false;
   let rafId = 0;
   /** LUI-20 (B): who held the viewer's pad at the last frame's end (`../grammar` `viewerOwner`); null with no viewer. */
@@ -444,7 +472,7 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
    * LUI-20, the coordinator's decision (a matter of taste on the product track, logged for the owner, his to flip): on
    * this page the ladder's last rung would leave the page and lose the replay just opened, so it has one more rung, with
    * no dialog -- at rest (no menu, no keys list, the world not focused: what `viewerPress` and the handle's `back` leave
-   * to `close`), Circle or Escape puts the focus on the viewer's own Back control (the bar then names it on Cross), and a
+   * to `close`), Circle or a freed Escape puts the focus on the viewer's own Back control (the bar then names it on Cross), and a
    * second one while that stand holds leaves (`back`); Cross on it leaves too (its click, `onClose`). Any other input
    * between -- another press, a seek, START's or L3's act, a key that reaches the viewer (the joint review of
    * 0a66205bc1), the focus moved to another control, a pointer press off the bar -- ends the stand. The pointer's click
@@ -463,6 +491,11 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
     if (!w || !b || b.closest('[hidden]') || b.matches(':disabled')) { stoodAt = -1; back(); return; }
     const at = doc.activeElement;
     if (stoodAt === inputs && at === b) { stoodAt = -1; back(); return; }
+    // Arc folds the page header. Make the real Back button visible before the first Circle asks for focus.
+    if (b.closest('[data-arc]') && !b.hasAttribute('data-confirm-back')) {
+      b.setAttribute('data-confirm-back', '');
+      b.addEventListener('blur', () => b.removeAttribute('data-confirm-back'), { once: true });
+    }
     if (w.focusOn) w.focusOn(b); else b.focus({ preventScroll: true });
     stoodAt = inputs;
     drawBar();
@@ -473,23 +506,22 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
   const pressPad = (b: Button): void => {
     if (disposed) return;
     if (b !== 'circle') touched();                                  // LUI-20: any other press ends the stand on Back
-    if (viewer) viewerPress(viewer, b, { close: leave, startDown: vStart !== null });   // the console's own branch
+    if (viewer) viewerPress(viewer, b, { close: leave });   // the console's own branch
     else if (b === 'circle') back();
     drawBar();
   };
-  /** START's tap and hold and L3's press (the console's `viewerFrame`), with the viewer open; let go elsewhere. */
-  const viewerFrame = (pads: readonly PadLike[], now: number): void => {
+  /** L3 has no console button. START is the regular OPTIONS press, as on the launcher. */
+  const viewerFrame = (pads: readonly PadLike[]): void => {
     const w = viewer;
-    if (!w) { vStart = null; vL3 = false; return; }
-    const s = startFrame(vStart, downAt(pads, PAD_START), now, VIEWER_START_HOLD_MS);
-    vStart = s.h;
+    if (!w) { vL3 = false; return; }
+    w.sampleSelect?.(downAt(pads, PAD_SELECT));
     const l3 = downAt(pads, PAD_L3);
     const l3Press = l3 && !vL3;
     vL3 = l3;
-    if (s.fire === 'menu' || (s.fire === 'toggle' && w.menuOpen())) w.pad('menu');
-    else if (s.fire === 'toggle') w.pad('toggle');
-    if (l3Press && !w.menuOpen()) w.pad('next-kill');
-    if (s.fire !== null || l3Press) { touched(); doc.documentElement.dataset['input'] = 'pad'; drawBar(); }
+    if (l3Press && !downAt(pads, PAD_START) && !w.menuOpen()) {
+      w.pad('next-kill');
+      touched(); doc.documentElement.dataset['input'] = 'pad'; drawBar();
+    }
   };
   const schedule = (): void => {
     if (disposed) return;
@@ -500,15 +532,16 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
     if (disposed) return;
     const pads = padsNow();
     if ((pads.length > 0) !== padOn) drawBar();
-    viewerFrame(pads, now);
-    // LUI-20 (B), as the console poll (`../input`): the pad changed owner since the last frame (START held's menu just
-    // above, a click on the world or a hint): what was held across the change is spent before its repeats are read; a
+    const unseen = veiled;
+    veiled &&= firstLoadVeilStands(doc);
+    if (unseen) vL3 = true; else viewerFrame(pads);
+    // LUI-20 (B), as the console poll (`../input`): the pad changed owner since the last frame (the replay menu, a click on the world or a hint): what was held across the change is spent before its repeats are read; a
     // press here that changes it (the world handed back by Circle): the frame's later presses dropped, everything held spent
     const atStart = ownerNow();
     if (atStart !== owner) for (const h of Object.values(held)) h.spent = true;
-    let handed = false;
+    let handed = unseen;
     const presses = padFrame(pads, held, now);
-    if (presses.length > 0) doc.documentElement.dataset['input'] = 'pad';   // the pad ring shows (shared/ds `is-focused`)
+    if (presses.length > 0 && !unseen) doc.documentElement.dataset['input'] = 'pad';   // the pad ring shows (shared/ds `is-focused`)
     for (const b of presses) {
       if (handed) break;
       pressPad(b);
@@ -576,8 +609,7 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
     } else if (entry) {
       // the stage (the still dimmed, the prompt or the viewer in it), then the board under it; the document scrolls
       stageEl.innerHTML = shell(mapVariantLabel(entry.map, entry.variant), factsOf(entry),                // MN-1 (OT.R113): the one name table
-        `<div class="cx-rp-stage" data-replay-world><img class="cx-rp-stage__still" data-replay-still alt="" decoding="async"><div class="cx-rp-stage__body" data-replay-slot></div></div>${boardHtml(entry, board)}`,
-        resultHtml(board));
+        `<div class="cx-rp-stage" data-replay-world><img class="cx-rp-stage__still" data-replay-still alt="" decoding="async"><div class="cx-rp-stage__body" data-replay-slot></div></div>${boardHtml(entry, null)}`);
       stageStill();
       drawWorld();
     }
@@ -586,21 +618,27 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
   const load = (): void => {
     const mine = ++gen;
     state = 'loading';
-    board = null;
+    pending?.abort();
+    pending = new AbortController();
+    const { signal } = pending;
+    const get = deps.fetch ?? globalThis.fetch.bind(globalThis);
     draw();
-    void fetchPublicReplayEntry(base, route.id, route.match, deps.fetch).then(async (a) => {
+    void fetchPublicReplayEntry(base, route.id, route.match, (input, init) => get(input, { ...init, signal })).then(async (a) => {
       if (mine !== gen || disposed) return;
       if (a.kind !== 'ok') { state = a.kind === 'missing' ? 'missing' : 'failed'; backdrop(null); draw(); return; }
       entry = a.entry;
       backdrop(entry.map, entry.variant);
-      if (entry.matchId) {
-        const get = deps.fetch ?? win.fetch.bind(win);
-        board = await get(`${base}/api/stats/match/${encodeURIComponent(entry.matchId)}`, { credentials: 'omit', redirect: 'error', headers: { accept: 'application/json' } })
-          .then((r) => (r.ok ? r.json() : null)).then(replayBoardOf, () => null);
-        if (mine !== gen || disposed) return;
-      }
       state = 'ok';
       draw();
+      if (entry.matchId) {
+        const board = await get(`${base}/api/stats/match/${encodeURIComponent(entry.matchId)}`, { credentials: 'omit', redirect: 'error', headers: { accept: 'application/json' }, signal })
+          .then((r) => (r.ok ? r.json() : null)).then(replayBoardOf, () => null);
+        if (!board || mine !== gen || disposed) return;
+        // A full draw would dispose playback and reopen the same recording.
+        const section = stageEl.querySelector('[data-replay-board]');
+        if (section) section.outerHTML = boardHtml(a.entry, board);
+        stageEl.querySelector('.cx-screenhead')?.insertAdjacentHTML('beforeend', resultHtml(board));
+      }
     });
   };
 
@@ -621,6 +659,7 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
   return {
     dispose(): void {
       disposed = true;
+      pending?.abort();
       off();
       closeViewer();
       stageEl.removeEventListener('click', onClick);
@@ -642,4 +681,5 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
 /** The launcher's entry on `/replay/` (`../main`): the page on the window's own document. */
 export function bootReplayPage(doc: Document, win: Window, route: ReplayPageRoute): void {
   mountReplayPage(doc, win, route);
+  liftFirstLoadVeil(doc);                                            // LATER 3151: the page's own frame drawn; its map's still comes later
 }

@@ -12,7 +12,7 @@ import { bodyVolumes, stanceVolumes, type StanceVolumes } from '../net/hitVolume
 import { HIT_POSE_MOUNT_READING } from '../net/hitPose';
 import { slotModel } from '../loadout';
 import { deathPose } from '../motionPose';
-import { LANDING_CLIP_ACTIONS, REMOTE_RESPAWN_REBUILD_READING, escorteeSnapshot, escorteeTilts, remoteBodyAction, remoteLauncherInHand, remoteTiltStep, stepFlinch, pushOver } from '../remotePoseRules';
+import { LANDING_CLIP_ACTIONS, REMOTE_RESPAWN_REBUILD_READING, escorteeSnapshot, escorteeTilts, remoteBodyAction, remoteLauncherInHand, remoteTiltStep, stepFlinch, pushFlinch, pushOver, type OneShotSlot } from '../remotePoseRules';
 import { animSetOf, CIV_ANIM_SET, oneShotSeconds } from '../locomotion';
 import { fadeStep } from '../net/escortee';
 import { remoteFootfall, remoteKitOf, footfallsHeard, type RemoteStep } from '../remotePresentation';
@@ -26,11 +26,10 @@ import { prototypeTargets } from './targets';
 import type { SceneFrame } from './sceneFrame';
 
 type Snapshot = ReturnType<typeof snapshotOf>;
-type Remote = {
+type Remote = OneShotSlot & {
   model: number; view: ReturnType<typeof prototypePlayBody>; play: Play; snap: Snapshot | null;
   weapons: { rifle: Group; pistol: Group }; names: { rifle: string | null; pistol: string | null };
   binocs: BinocularPose; hands: ThrowPose; spawns?: number; deadFor: number; fadeAge: number; deathClip: string | null;
-  flinch: { clip: string; t: number; pushed?: true } | null; under?: { clip: string; t: number } | null; coverLand?: number | null;
   tilt?: { acc: number; state: RootTiltState; normal: [number, number, number] };
   launcher: number | null;
   /** XBOX-HOSTAGES: a hostage's body (`../remotePlayers` `addEscortee`): its stance last frame and its stand-to-crouch transition while it plays. */
@@ -133,12 +132,39 @@ export function prototypeRemotes(d: {
     return value;
   };
   const remove = (id: number) => { const remote = remotes.get(id); remote?.play.setBody(null, null); remote?.play.setClips(null); remotes.delete(id); targets.delete(id); };
+  /**
+   * A welcome's reset: the rigs rebuilt from it, and what they held. Not `gear` (Codex C107 (2)): the carrier's satchel is
+   * the bomb page's to turn (`../bombPage` `draw`, on a change of carrier only), kept by id across a welcome as the full
+   * page's `RemotePlayers.gearShown` is (only a seat's `left` forgets it) -- a repeated welcome naming the same carrier turns
+   * nothing, and its rig, rebuilt, wears the satchel still. `dispose` lets it go with the rest.
+   */
   const clear = () => {
     for (const id of remotes.keys()) remove(id);
-    dead.clear(); ghosts.clear(); hostages.clear(); opacities.clear(); turrets.clear(); victories.clear(); targets.clear(); idle.clear(); seen.clear(); gear.clear();
+    dead.clear(); ghosts.clear(); hostages.clear(); opacities.clear(); turrets.clear(); victories.clear(); targets.clear(); idle.clear(); seen.clear();
+  };
+  /** The room's `victory` for a seat: its dance from `elapsed` s, or its stop (no clip); held until the seat's rig exists. */
+  const victory = (id: number, serial: number, clip: string | null, elapsed: number) => {
+    const remote = remotes.get(id);
+    if (!clip) { victories.delete(id); remote?.play.stopVictory(); }
+    else if (remote) remote.play.startVictory(serial, clip, elapsed);
+    else victories.set(id, { serial, clip, elapsed });
   };
   return {
     targets,
+    /** `victory` for another's dance aged by the runtime (`./walkingRuntime`: a kept dance, `../netPage` `victory`). */
+    victory,
+    /**
+     * A kept death (JOINER_KEPT_PRESENTATION_READING; `../netPage` `bodyDied`): laid as a welcome's corpse is -- the join
+     * state's rule (`../joinState`, its clip only inside the rules' corpse time, `corpseShownS`) and `../remotePlayers`
+     * `hydrateCorpse`'s fields -- at `ageS` seconds since the death, so its pose and its corpse time count from the death,
+     * not from the adoption. No kill path is run for it.
+     */
+    keptDeath(id: number, clip: string | null, ageS: number) {
+      const shown = ageS < corpseShownS(rules, 'other') ? clip : null;
+      dead.set(id, { clip: shown, age: ageS }); ghosts.delete(id);
+      const remote = remotes.get(id);
+      if (remote) { remote.deathClip = shown; remote.deadFor = ageS; remote.fadeAge = ageS; remote.flinch = null; remote.under = null; }
+    },
     /** Carrier state can precede a peer's first pose or replacement team rig. */
     setGearVisible(id: number, name: string, on: boolean) {
       let values = gear.get(id); if (!values) { values = new Map(); gear.set(id, values); }
@@ -164,13 +190,21 @@ export function prototypeRemotes(d: {
       const remote = remotes.get(id);
       return remote && remote.view.group.visible ? remote.play.nodeWorld('head') : null;
     },
+    /** `../remotePlayers` `afterShot` (LATER 810): another body's bolt or pump; its feet, or null for no living body. */
+    afterShot(id: number, family: ReloadItem, reloadTime: number, since: number): [number, number, number] | null {
+      const remote = remotes.get(id);
+      if (!remote?.snap || remote.snap.alive === false) return null;
+      remote.play.remoteAfterShot(family, reloadTime, since);
+      return [remote.snap.feet[0], remote.snap.feet[1], remote.snap.feet[2]];
+    },
     /** XBOX-TAGS-FEED: `../remotePlayers` `deathAge` -- the real seconds since the body was drawn dead, null alive or with none. */
     deathAge(id: number): number | null {
       const remote = remotes.get(id);
       return remote?.snap && !remote.snap.alive ? remote.fadeAge : null;
     },
     report() { return { players: remotes.size, models: [...new Set([...remotes.values()].map(remote => remote.model))].sort((a, b) => a - b), hostages: [...hostages.keys()].map(id => ({ id, model: escorteeModel(id), drawn: remotes.get(id)?.view.group.visible ?? false, opacity: opacities.get(id)?.opacity ?? 1 })), unsupportedHostages: [...hostages.keys()].filter(id => escorteeModel(id) < 0), mountedIdleTargets: [...turrets.values()].filter(id => id !== null) }; },
-    event(event: ServerEvent) {
+    /** `since`: a kept welcome's room ticks to the adoption (`./keptSilent` `keptSince`), its dead that much older; 0 live. */
+    event(event: ServerEvent, since = 0) {
       if (event.type === 'spawn' && event.char !== undefined) chars.set(event.id, event.char);
       if (event.type === 'welcome') {
         clear(); chars.clear(); for (const player of event.players ?? []) if (player.char !== undefined) chars.set(player.id, player.char);
@@ -179,11 +213,11 @@ export function prototypeRemotes(d: {
         // `../netPage`'s welcome: each hostage as its escortee, at its opacity (fading when rescued, 0x11), a dead one laid at its age.
         for (const hostage of event.hostages ?? []) {
           hostages.set(hostage.id, hostage.character); opacities.set(hostage.id, { opacity: Math.min(1, Math.max(0, hostage.opacity ?? 1)), fading: hostage.ai === 0x11 });
-          if (!hostage.alive && typeof hostage.age === 'number') dead.set(hostage.id, { clip: hostage.deathClip ?? null, age: Math.max(0, hostage.age) / TICK_HZ });
+          if (!hostage.alive && typeof hostage.age === 'number') dead.set(hostage.id, { clip: hostage.deathClip ?? null, age: (Math.max(0, hostage.age) + since) / TICK_HZ });
         }
         for (const turret of event.turrets ?? []) turrets.set(turret.id, turret.occupant);
         if (event.join?.v === JOIN_STATE_VERSION) {
-          for (const corpse of event.join.corpses) dead.set(corpse.id, { clip: corpse.clip, age: Math.max(0, corpse.age) / TICK_HZ });
+          for (const corpse of event.join.corpses) dead.set(corpse.id, { clip: corpse.clip, age: (Math.max(0, corpse.age) + since) / TICK_HZ });
           for (const id of event.join.ghosts) ghosts.add(id);
         }
       } else if (event.type === 'left') { chars.delete(event.id); remove(event.id); dead.delete(event.id); ghosts.delete(event.id); victories.delete(event.id); gear.delete(event.id); }
@@ -199,17 +233,13 @@ export function prototypeRemotes(d: {
         }
       } else if (event.type === 'flinch') {
         const remote = remotes.get(event.id);
-        if (remote && remote.snap?.alive !== false) { remote.flinch = { clip: event.clip, t: 0 }; remote.under = null; remote.play.stopRemoteReload('flinch'); }
+        if (remote && remote.snap?.alive !== false) { pushFlinch(remote, event.clip); remote.play.stopRemoteReload('flinch'); }
       } else if (event.type === 'motion') {
         const remote = remotes.get(event.id), action = remote?.snap?.action;
         if (remote && remote.snap?.alive !== false) pushOver(remote, event.clip,
           action && LANDING_CLIP_ACTIONS.has(action.name) ? action.serial : null);
-      } else if (event.type === 'victory') {
-        const remote = remotes.get(event.id);
-        if (!event.clip) { victories.delete(event.id); remote?.play.stopVictory(); }
-        else if (remote) remote.play.startVictory(event.serial, event.clip, event.elapsed);
-        else victories.set(event.id, { serial: event.serial, clip: event.clip, elapsed: event.elapsed });
-      } else if (event.type === 'turret') turrets.set(event.id, event.occupant);
+      } else if (event.type === 'victory') victory(event.id, event.serial, event.clip, event.elapsed);
+      else if (event.type === 'turret') turrets.set(event.id, event.occupant);
       else if (event.type === 'hostageState') opacities.set(event.id, { opacity: Math.min(1, Math.max(0, event.opacity)), fading: event.ai === 0x11 });
     },
     frame(dt: number, bodies: readonly SpawnedBodyState[], camera: PerspectiveCamera, listener: readonly [number, number, number] | null, real = dt) {
@@ -297,6 +327,6 @@ export function prototypeRemotes(d: {
       for (const id of remotes.keys()) if (!seen.has(id)) remove(id);
       targets.keep(seen); return actors;
     },
-    dispose: clear,
+    dispose() { clear(); gear.clear(); },
   };
 }

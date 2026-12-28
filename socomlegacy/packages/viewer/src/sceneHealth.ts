@@ -415,6 +415,43 @@ export function r0004ShieldOf(mission: string | null, anim: string): number | nu
   return null;
 }
 
+/**
+ * r0004 parity A18 (research 376 §4; reading, pending review): the one name r0004 changes as it loads an animation --
+ * `CZAnim::Load` `FUN_0026e120` D4:L123538-123559. On the mission `mp12` (`strcmp`, D4:L123539), in the animation whose
+ * own name is `tower_part_fly` (D4:L123546), the first name-table entry equal to `m17` (D4:L123552) is given the index of
+ * `mp12` (`FUN_002695d0` D4:L120597-120609) and the walk stops. The disc's `m17` is the campaign map the tower came from,
+ * placed nowhere on MP12, so without it the pieces' `OBJECT_ADD_CHILD` finds no parent.
+ */
+export const R0004_NAME_EDITS: readonly { mission: string; anim: string; from: string; to: string }[] = [
+  { mission: 'mp12', anim: 'tower_part_fly', from: 'm17', to: 'mp12' },
+];
+
+/**
+ * `archive` as r0004 holds it after its load on `mission` (`R0004_NAME_EDITS`): a copy where an edit applies, the archive
+ * itself where none does. A node reference keeps its name's slot in its word's bits 8-18, so each reference on the edited
+ * slot reads the new name.
+ */
+export function r0004NameEdits(mission: string | null, archive: ZAnimArchive): ZAnimArchive {
+  const edits = R0004_NAME_EDITS.filter((e) => e.mission === mission);
+  if (edits.length === 0) return archive;
+  let changed = false;
+  const sets = archive.sets.map((set) => ({
+    ...set,
+    anims: set.anims.map((anim) => {
+      const edit = edits.find((e) => e.anim === anim.name);
+      const slot = edit ? anim.names.indexOf(edit.from) : -1;
+      if (!edit || slot < 0) return anim;
+      changed = true;
+      return {
+        ...anim,
+        names: anim.names.map((n, i) => (i === slot ? edit.to : n)),
+        nodeRefs: anim.nodeRefs.map((r) => (((r.word >>> 8) & 0x7ff) === slot ? { ...r, name: edit.to } : r)),
+      };
+    }),
+  }));
+  return changed ? { ...archive, sets } : archive;
+}
+
 /** The valve a joiner's replay reads as 1 (`destroy_access1`'s `IF skip_effects == 0` guards its debris and sound). */
 export const SKIP_EFFECTS_VALVE = 'skip_effects';
 
@@ -682,7 +719,7 @@ export class SceneHealth {
     if (!d || this.spent[id]) return false;
     this.spent[id] = true;
     this.hpNow[id] = Math.min(this.hpNow[id]!, 0);
-    if (run) this.world.runProgram(d.program, { root: d.root, nodes: d.nodes, caller: d.targetPath, valve: null, silent: false, presentation: true });
+    if (run) this.world.runProgram(d.program, { root: d.root, nodes: d.nodes, caller: d.targetPath, valve: null, silent: false, presentation: true, death: true });
     return true;
   }
 
@@ -701,7 +738,7 @@ export class SceneHealth {
       if (this.spent[d.id]) continue;
       this.spent[d.id] = true;
       this.hpNow[d.id] = 0;
-      this.world.runProgram(d.program, { root: d.root, nodes: d.nodes, caller: d.targetPath, valve: null, silent, ...(presentation ? { presentation: true } : {}) });
+      this.world.runProgram(d.program, { root: d.root, nodes: d.nodes, caller: d.targetPath, valve: null, silent, death: true, ...(presentation ? { presentation: true } : {}) });
       ran = true;
     }
     return ran;
@@ -738,7 +775,7 @@ export class SceneHealth {
     if (this.hpNow[id]! > 0) return { applied: true, died: false };
     this.spent[id] = true;
     // SUP-03 (ROOM_SKIP_EFFECTS_READING): the room's world runs the death as a joiner's replay does, skip_effects 1.
-    this.world.runProgram(d.program, { root: d.root, nodes: d.nodes, caller: d.targetPath, valve: null, silent: this.world.skipEffects });
+    this.world.runProgram(d.program, { root: d.root, nodes: d.nodes, caller: d.targetPath, valve: null, silent: this.world.skipEffects, death: true });
     this.world.diedHere(id);                                     // V13-3c: the room tells every page (`sceneDeath`)
     return { applied: true, died: true };
   }

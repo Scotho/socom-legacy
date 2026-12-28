@@ -118,6 +118,18 @@ describe('PF-28: the page hydrates the join envelope (research 231)', () => {
   });
 });
 
+describe('protocol 24: the rounds in the air of a malformed envelope (the second reader, finding 4)', () => {
+  it('an entry that is no phase, or no list at all, is left out and the rest of the envelope is laid', () => {
+    const { sinks: base, log } = sinks(), got: unknown[][] = [];
+    const s: JoinSinks = { ...base, sceneProjectiles: (all) => { got.push([...all]); } };
+    for (const bad of [[null], [undefined, 7, 'x', {}], null, 5, { length: 1 }]) {
+      expect(() => applyJoinState({ ...empty, ghosts: [4], sceneProjectiles: bad as never }, 0, 0, s, 'respawn')).not.toThrow();
+    }
+    expect(got).toEqual([[], [], [], [], []]);
+    expect(log.ghosts).toEqual([4, 4, 4, 4, 4]);
+  });
+});
+
 describe('PF-34: the drops in the envelope (research 234 s1)', () => {
   it("applyJoinState hands the drops sink the envelope's whole set once by did, so a rejoin replaces the page's drops (one taken meanwhile is gone); a welcome without drops clears them", () => {
     const sets: DropWire[][] = [];

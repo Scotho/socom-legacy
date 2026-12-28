@@ -19,7 +19,7 @@ import type { SwitchLook } from '../../src/forge/placedAccess';
  * The layout's environment by base (FP-1b, narrowed by FC2.R2 (2), the owner's answer of 2026-11-13 under MISSION
  * OT.R112; a browser adaptation, FG.R2): in a match started from the Forge (Play, a Forge lobby) a layout's light rig,
  * fog colour, drop-shadow direction, fog (on, near, height band) and night play on a disc map as on a new empty map;
- * the sky dome (`skyFrom`) is a new empty map's only; another base (an authored map) takes only the fog distance every
+ * the sky dome (`skyFrom`) a new empty map's, and a disc map's where another map's is chosen (the owner, 2026-12-19); another base (an authored map) takes only the fog distance every
  * layout has. A match started from the original's own menus never comes through this chain, so a disc map there keeps
  * its own. A layout on a disc map with none of the settings composes the same map as before the overhaul -- no outline
  * moved, no objective retargeted, its camera, rig, night and shadow its own.
@@ -78,8 +78,8 @@ describe("the layout's environment by base (withLayoutEnvironment; FC2.R2 (2))",
     expect(withLayoutEnvironment(DISC, settingsOf(emptyLayout({ kind: 'map', archive: 'MP2' })), 'map', null)).toEqual(DISC);
   });
 
-  it('on a disc map in a Forge-started match the five play -- rig, shadow, fog colour, fog band, night -- and the sky does not', () => {
-    const played = withLayoutEnvironment(DISC, SIX, 'map', SKY);
+  it('on a disc map in a Forge-started match the five play -- rig, shadow, fog colour, fog band, night -- and the sky only when another map is chosen', () => {
+    const played = withLayoutEnvironment(DISC, { ...SIX, skyFrom: null }, 'map', SKY);
     expect(played.lightRig).toEqual(SIX.lightRig);
     expect(played.world).toBe(DISC.world);
     expect(played.textures).toEqual({});
@@ -88,6 +88,23 @@ describe("the layout's environment by base (withLayoutEnvironment; FC2.R2 (2))",
     expect(played.night).toEqual({ mission: true, lens: [0.2, 0.898, 0.2, 0.24] });
     // With none of them held, a disc map plays its own.
     expect(withLayoutEnvironment(DISC, settingsOf(emptyLayout({ kind: 'map', archive: 'MP2' })), 'map', SKY)).toEqual(DISC);
+  });
+
+  it("on a disc map another map's sky replaces its own (the owner, 2026-12-19: \"use blizzards sky and fog\"); its own chosen, or none, leaves it", () => {
+    const SKYED = { ...DISC, world: [...DISC.world, { textureName: 'sky01.tif', positions: Float32Array.from([100, 300, 200]) } as unknown as LoadedMesh],
+      textures: { 'sky01.tif': 'OWN' } } as unknown as LoadedMap;
+    const played = withLayoutEnvironment(SKYED, SIX, 'map', SKY);
+    expect(played.world.map((m) => m.textureName)).toEqual(['ground.tif', 'MP6/sky01.tif']);
+    // Over the base's own sky's middle, at the copied dome's own height.
+    expect(Array.from(played.world[1]!.positions)).toEqual([100, 500, 200]);
+    expect(played.textures).toEqual({ 'sky01.tif': 'OWN', 'MP6/sky01.tif': 'SKY' });
+    expect(played.lightRig).toEqual(SIX.lightRig);
+    // None chosen, or the base's own: its own sky as it is.
+    for (const skyFrom of [null, undefined, 'MP2']) {
+      expect(withLayoutEnvironment(SKYED, { ...DEFAULT_SETTINGS, skyFrom }, 'map', SKY), String(skyFrom)).toEqual(SKYED);
+    }
+    // A chosen map with no sky to give (the dome empty) leaves the base's own.
+    expect(withLayoutEnvironment(SKYED, { ...DEFAULT_SETTINGS, skyFrom: 'MP6' }, 'map', { world: [], textures: {}, textureFlags: {} }).world).toBe(SKYED.world);
   });
 
   it('another base (an authored map) takes none of the six, even held: only the fog distance every layout has (FG-24)', () => {

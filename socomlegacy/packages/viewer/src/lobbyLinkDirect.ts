@@ -165,7 +165,7 @@ export interface DirectPressView {
 }
 
 /** Why the cover went (see the module's header). */
-export type DirectReveal = 'lobby' | 'refused' | 'persona' | 'returned' | 'off-path' | 'stalled';
+export type DirectReveal = 'lobby' | 'online' | 'refused' | 'persona' | 'returned' | 'off-path' | 'stalled';
 
 /** The hidden path for one mount: the screen it stands on, for how long, the presses done, and the reveal. */
 export class LobbyLinkDirect {
@@ -179,7 +179,7 @@ export class LobbyLinkDirect {
   private readonly done = new Set<string>();
   private why: DirectReveal | null = null;
 
-  constructor(readonly account: string) {}
+  constructor(readonly account: string, private readonly online = false) {}
 
   /** The cover stands: not revealed yet. */
   get covering(): boolean { return this.why === null; }
@@ -204,8 +204,11 @@ export class LobbyLinkDirect {
     if (d === null || this.done.has(d)) return null;                       // pressed: the screen's own scripts go on
     if (v.popup || v.suspended) { this.settled = 0; return null; }
     const p = LOBBY_LINK_DIRECT_PRESSES.find((x) => uiCommandFold(x.dialog) === d);
-    if (!p || ++this.settled < LOBBY_LINK_DIRECT_SETTLE_FRAMES_ADAPTATION) return null;
-    if (v.enabled(p.control) && (!p.named || v.playerName() === this.account)) {
+    // Skip menu needs no cosmetic settle. The dialog must still be idle, taking input, and enabled.
+    if (!p || ++this.settled < (this.online ? 1 : LOBBY_LINK_DIRECT_SETTLE_FRAMES_ADAPTATION)) return null;
+    const matches = !p.named || v.playerName() === this.account;
+    if (this.online && !matches) { this.reveal('persona'); return null; }
+    if (matches && v.enabled(p.control)) {
       this.done.add(d);
       return p.control;
     }

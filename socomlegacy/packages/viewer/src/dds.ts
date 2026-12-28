@@ -45,22 +45,25 @@ export function decodeDds(b:Uint8Array,expect?:{width:number;height:number}):Dds
     for(let i=0;i<n;i+=4){const s=offset+i;out[i]=b[s+(kind==='bgra'?2:0)]!;out[i+1]=b[s+1]!;out[i+2]=b[s+(kind==='bgra'?0:2)]!;out[i+3]=alpha?b[s+3]!:255;}
     return {width,height,data:out};
   }
-  const px=new Uint8Array(64);
+  // Both views use native byte order. One word copies the same four RGBA bytes.
+  // The block and its palettes are private to this decode, including partial tiles.
+  const px=new Uint8Array(64),rgba=new Uint32Array(px.buffer),pixels=new Uint32Array(out.buffer);
+  const colors=new Array<number>(16),alphas=new Array<number>(8);
   for(let by=0;by<bh;by++)for(let bx=0;bx<bw;bx++){
     const at=offset+(by*bw+bx)*size;
-    if(kind==='bc1')colorBlock(b,at,px,true);
-    else if(kind==='bc2'){colorBlock(b,at+8,px,false);for(let i=0;i<16;i++){const n=(b[at+(i>>1)]!>>((i&1)*4))&15;px[i*4+3]=n*17;}}
-    else if(kind==='bc3'){colorBlock(b,at+8,px,false);alphaBlock(b,at,px);}
+    if(kind==='bc1')colorBlock(b,at,px,true,colors);
+    else if(kind==='bc2'){colorBlock(b,at+8,px,false,colors);for(let i=0;i<16;i++){const n=(b[at+(i>>1)]!>>((i&1)*4))&15;px[i*4+3]=n*17;}}
+    else if(kind==='bc3'){colorBlock(b,at+8,px,false,colors);alphaBlock(b,at,px,alphas);}
     else bc7Block(b,at,px);
     for(let y=0;y<4;y++){const oy=by*4+y;if(oy>=height)break;
-      for(let x=0;x<4;x++){const ox=bx*4+x;if(ox>=width)break;out.set(px.subarray((y*4+x)*4,(y*4+x)*4+4),(oy*width+ox)*4);}}
+      for(let x=0;x<4;x++){const ox=bx*4+x;if(ox>=width)break;pixels[oy*width+ox]=rgba[y*4+x]!;}}
   }
   return {width,height,data:out};
 }
 
 const c565=(c:number,o:number[],i:number)=>{const r=(c>>11)&31,g=(c>>5)&63,bl=c&31;o[i]=(r<<3)|(r>>2);o[i+1]=(g<<2)|(g>>4);o[i+2]=(bl<<3)|(bl>>2);o[i+3]=255;};
-function colorBlock(b:Uint8Array,at:number,px:Uint8Array,bc1:boolean):void{
-  const c0=b[at]!|(b[at+1]!<<8),c1=b[at+2]!|(b[at+3]!<<8),p:number[]=new Array(16);
+function colorBlock(b:Uint8Array,at:number,px:Uint8Array,bc1:boolean,p:number[]):void{
+  const c0=b[at]!|(b[at+1]!<<8),c1=b[at+2]!|(b[at+3]!<<8);
   c565(c0,p,0);c565(c1,p,4);
   if(!bc1||c0>c1)for(let k=0;k<3;k++){p[8+k]=((2*p[k]!+p[4+k]!)/3)|0;p[12+k]=((p[k]!+2*p[4+k]!)/3)|0;}
   else for(let k=0;k<3;k++){p[8+k]=(p[k]!+p[4+k]!)>>1;p[12+k]=0;}
@@ -68,8 +71,8 @@ function colorBlock(b:Uint8Array,at:number,px:Uint8Array,bc1:boolean):void{
   const idx=b[at+4]!|(b[at+5]!<<8)|(b[at+6]!<<16)|(b[at+7]!<<24);
   for(let i=0;i<16;i++){const s=((idx>>>(i*2))&3)*4;px[i*4]=p[s]!;px[i*4+1]=p[s+1]!;px[i*4+2]=p[s+2]!;px[i*4+3]=p[s+3]!;}
 }
-function alphaBlock(b:Uint8Array,at:number,px:Uint8Array):void{
-  const a0=b[at]!,a1=b[at+1]!,a=[a0,a1,0,0,0,0,0,0];
+function alphaBlock(b:Uint8Array,at:number,px:Uint8Array,a:number[]):void{
+  const a0=b[at]!,a1=b[at+1]!;a[0]=a0;a[1]=a1;
   if(a0>a1)for(let k=1;k<7;k++)a[k+1]=(((7-k)*a0+k*a1)/7)|0;
   else{for(let k=1;k<5;k++)a[k+1]=(((5-k)*a0+k*a1)/5)|0;a[6]=0;a[7]=255;}
   // 48 index bits in two 24-bit halves, eight texels each.

@@ -5,7 +5,7 @@ import type { Rgba } from '@s2u/gs';
 import { ARM_WRAP_S_READING, Reticle } from '../src/reticle';
 
 /**
- * N-10 (Craig's playtest screenshot, 2026-11-24): four thin dark lines at the reticle box's corners, pinwheel-wise, one
+ * N-10 (Scotho's playtest screenshot, 2026-11-24): four thin dark lines at the reticle box's corners, pinwheel-wise, one
  * about 30 PS2 pixels beside each arm.
  *
  * - The arm bitmap (`ret_rifle_02`, 32x32) holds the arm at texel columns 29-31, its dark outline in column 31.

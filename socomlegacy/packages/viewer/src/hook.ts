@@ -101,6 +101,8 @@ export interface ViewerHook {
     /** Each other body: its feet, alive, and (protocol 7) the id of the item in its hand and the slot it is in. */
     bodies: { id: number; feet: number[]; alive: boolean; weapon: number; slot: number }[];
     corrections: { small: number; snapped: number; largest: number }; rtt: number; snapshotRate: number; feet: number[] | null;
+    /** lane-stance: the room's posture reports the page adopted, and those the cap held (`NetClient.postureCorrections`). */
+    postureCorrections?: { adopted: number; capped: number };
     /** A player in a room no round has started in: waiting for the other side, or in the launch countdown (`NetPage.waitingRoom`). */
     waiting: boolean;
     /** HX-OBEY: the hostages as the room last told them (`NetPage.hostages`): the AI's top state (9 follows), the leader, the unit. */

@@ -1,0 +1,171 @@
+/* In-match editing only, in CSS pixels. Match the Arc replay dock with the shared launcher tokens. */
+.hud-edit {
+  --gold: var(--s2u-lx-accent, #f2b43a);
+  --ink: var(--s2u-lx-ink-hi, #f4f7f9);
+  --plate: var(--s2u-lx-panel, #02060aeb);
+  --outline: var(--s2u-lx-edge, #3ca0dc24);
+  --radius: var(--s2u-radius-lx-row, 4px);
+  --left: max(12px, env(safe-area-inset-left));
+  --right: max(12px, env(safe-area-inset-right));
+  --top: max(12px, env(safe-area-inset-top));
+  --bottom: max(12px, env(safe-area-inset-bottom));
+  position: fixed; z-index: 2147483600; overflow: hidden; isolation: isolate; container-type: size;
+  user-select: none; touch-action: none; cursor: default; color: var(--ink);
+  font: 500 13px/1.3 system-ui, sans-serif; text-align: left; color-scheme: dark;
+}
+.hud-edit [hidden], .hud-edit[hidden] { display: none !important; }
+.hud-edit *, .hud-edit *::before, .hud-edit *::after { box-sizing: border-box; }
+
+/* Resting targets have two quiet registration corners. Only the active target gets a name and a grip. */
+.hud-edit [data-hud-group] {
+  position: absolute; z-index: 1; cursor: grab; border: 1px solid transparent;
+  transition: background-color .12s, border-color .12s, box-shadow .12s;
+}
+.hud-edit [data-hud-group].is-dormant {
+  z-index: 0; border: 1px dashed #c4d0d966;
+}
+.hud-edit [data-hud-group]::before, .hud-edit [data-hud-group]::after {
+  content: ''; position: absolute; width: 10px; height: 10px; border: solid #fff8; pointer-events: none;
+  filter: drop-shadow(0 1px 1px #000b); transition: opacity .12s;
+}
+.hud-edit [data-hud-group]::before { top: 0; left: 0; border-width: 2px 0 0 2px; }
+.hud-edit [data-hud-group]::after { right: 0; bottom: 0; border-width: 0 2px 2px 0; }
+.hud-edit [data-hud-group] span {
+  position: absolute; top: 0; left: 0; display: none; padding: 4px 9px; color: var(--s2u-lx-on-accent, #140d02);
+  background: var(--gold); font-weight: 650; font-size: 13px; white-space: nowrap; pointer-events: none;
+}
+.hud-edit .is-align-right span { left: auto; right: 0; }
+.hud-edit .is-align-bottom span { top: auto; bottom: 0; }
+.hud-edit [data-hud-group] i {
+  position: absolute; bottom: -1px; right: -1px; width: 24px; height: 24px; cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 58%, var(--gold) 59%); opacity: 0;
+  transition: opacity .12s, transform .12s; transform: scale(.75); transform-origin: bottom right;
+}
+.hud-edit [data-hud-group]:is(.is-inspecting, .is-selected) {
+  z-index: 2; border: 1px solid var(--gold); background: color-mix(in srgb, var(--gold) 6%, transparent);
+  box-shadow: 0 0 0 1px #0006;
+}
+.hud-edit [data-hud-group]:is(.is-inspecting, .is-selected)::before,
+.hud-edit [data-hud-group]:is(.is-inspecting, .is-selected)::after { opacity: 0; }
+.hud-edit [data-hud-group].is-selected:not(.is-inspecting) span { display: block; }
+.hud-edit [data-hud-group]:is(.is-inspecting, .is-selected) i {
+  opacity: 1; transform: scale(1);
+}
+.hud-edit .hud-tip {
+  position: absolute; z-index: 3; pointer-events: none; width: max-content; max-width: calc(100% - 16px);
+  padding: 9px 12px; border-radius: var(--radius); border: 1px solid var(--outline);
+  color: var(--ink); background: #070e15f7; box-shadow: 0 4px 16px #0005;
+  font-size: 12px; line-height: 1.5; animation: hud-tip-in .13s ease-out;
+}
+.hud-edit .hud-tip strong { color: var(--gold); font-size: 13px; }
+.hud-edit .hud-tip div:last-child { color: #b0c1ce; }
+@keyframes hud-tip-in { from { transform: translateY(3px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .hud-edit .hud-tip { animation: none; }
+  .hud-edit [data-hud-group], .hud-edit [data-hud-group] i,
+  .hud-edit [data-hud-group]::before, .hud-edit [data-hud-group]::after { transition: none; }
+}
+.hud-edit.is-dragging [data-hud-group] { cursor: grabbing; }
+.hud-edit.is-dragging [data-hud-group]:not(.is-selected) { visibility: hidden; }
+.hud-edit .guide { position: absolute; z-index: 2; background: var(--gold); pointer-events: none; }
+.hud-edit .guide.x { width: 1px; height: 100%; left: min(var(--snap), 100% - 1px); }
+.hud-edit .guide.y { height: 1px; width: 100%; top: min(var(--snap), 100% - 1px); }
+
+.hud-edit aside, .hud-edit .hud-drawer {
+  border: 1px solid var(--outline); border-radius: var(--radius);
+  background: color-mix(in srgb, var(--plate) 96%, transparent);
+  box-shadow: 0 6px 24px #0004;
+}
+.hud-edit aside {
+  position: absolute; z-index: 3; bottom: var(--bottom); left: var(--left);
+  width: min(356px, 100% - var(--left) - var(--right)); padding: 3px 5px;
+}
+.hud-edit aside.is-top { bottom: auto; top: var(--top); }
+.hud-edit.is-dragging aside { opacity: .16; pointer-events: none; }
+.hud-edit button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 32px; min-height: 32px;
+  cursor: pointer; background: transparent; color: inherit; font: inherit; white-space: nowrap;
+  border: 0; border-radius: var(--radius); padding: 0 7px;
+}
+.hud-edit button:enabled:hover, .hud-edit button[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--gold) 10%, transparent); color: var(--gold);
+}
+.hud-edit button:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.hud-edit button:disabled { opacity: .42; cursor: default; }
+.hud-edit svg { width: 17px; height: 17px; flex: none; }
+.hud-edit .hud-scale {
+  display: grid; grid-template-columns: minmax(0, 1fr) 32px 43px 32px 36px 32px; align-items: center;
+}
+.hud-edit [data-hud-action="elements"] { justify-content: start; padding-inline: 5px; gap: 6px; }
+.hud-edit [data-hud-action="elements"] svg:first-child { color: var(--gold); }
+.hud-edit [aria-expanded] svg:last-child { width: 13px; height: 13px; transform: rotate(-90deg); }
+.hud-edit aside.is-top [aria-expanded] svg:last-child, .hud-edit [aria-expanded="true"] svg:last-child { transform: rotate(90deg); }
+.hud-edit aside.is-top [aria-expanded="true"] svg:last-child { transform: rotate(-90deg); }
+.hud-edit [data-hud-action="elements"] span { overflow: hidden; text-overflow: ellipsis; }
+.hud-edit output { color: var(--gold); font-variant-numeric: tabular-nums; font-weight: 650; font-size: 14px; text-align: center; }
+.hud-edit :is(.hud-actions, .hud-group-tools, .hud-common) { display: flex; align-items: center; }
+.hud-edit .hud-actions { border-top: 1px solid var(--outline); padding-top: 2px; font-size: 12px; justify-content: space-between; }
+.hud-edit .hud-common { margin-left: auto; }
+.hud-edit .hud-actions button { padding-inline: 6px; }
+.hud-edit [role="checkbox"] { gap: 6px; }
+.hud-edit [role="checkbox"]::before {
+  content: ''; width: 14px; height: 14px; border-radius: 3px; border: 1px solid #9faeba;
+}
+.hud-edit [role="checkbox"][aria-checked="true"]::before {
+  content: '✓'; font: 800 12px/12px system-ui, sans-serif; color: #140d02; background: var(--gold); border-color: var(--gold);
+}
+.hud-edit .hud-group-tools:not([hidden]) ~ .hud-common [data-hud-action="undo"] span { display: none; }
+.hud-edit .hud-picker .is-dormant { color: #afc0ce; }
+.hud-edit [data-hud-action="settings"] { border-left: 1px solid var(--outline); margin-left: 3px; border-radius: 0; }
+.hud-edit [data-hud-action="dock"] svg { transform: rotate(-90deg); }
+.hud-edit aside.is-top [data-hud-action="dock"] svg { transform: rotate(90deg); }
+.hud-edit small { color: #c4d0d9; font-size: 13px; font-weight: 400; padding: 0 8px; }
+.hud-edit .hud-status:empty { display: none; }
+.hud-edit .hud-status:not(:empty) { display: block; color: var(--gold); padding-block: 6px; }
+
+.hud-edit .hud-drawer {
+  position: absolute; bottom: calc(100% + 6px); left: 0; max-width: 100%; padding: 6px;
+  max-height: calc(100cqh - var(--top) - var(--bottom) - 100% - 8px); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; background: var(--plate);
+}
+.hud-edit .is-top .hud-drawer { top: calc(100% + 6px); bottom: auto; }
+.hud-edit .hud-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+.hud-edit .hud-picker button { justify-content: start; padding-inline: 8px; }
+.hud-edit .hud-picker [aria-current="true"] { color: var(--gold); box-shadow: inset 2px 0 var(--gold); }
+.hud-edit .hud-nudge { width: 100%; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.hud-edit [data-hud-action="ArrowRight"] svg { transform: rotate(180deg); }
+.hud-edit [data-hud-action="ArrowUp"] svg { transform: rotate(90deg); }
+.hud-edit [data-hud-action="ArrowDown"] svg { transform: rotate(-90deg); }
+.hud-edit aside.is-confirming {
+  width: min(390px, 96%); padding: 20px; left: 50%; top: 50%; bottom: auto; transform: translate(-50%, -50%);
+  max-height: 96%; overflow-y: auto; touch-action: pan-y; background: var(--plate);
+}
+.hud-edit .hud-reset { text-align: right; }
+.hud-edit .hud-reset strong { display: block; text-align: left; font-size: 18px; }
+.hud-edit .hud-reset p { color: #c4d0d9; font-weight: 400; line-height: 1.45; text-align: left; margin: 8px 0 16px; }
+.hud-edit .hud-reset [data-hud-action="confirm"] { color: var(--s2u-lx-on-accent, #140d02); background: var(--gold); margin-left: 8px; padding-inline: 18px; }
+.hud-edit .hud-reset [data-hud-action="confirm"]:hover { background: var(--s2u-lx-accent-hi, #ffd27a); }
+.hud-edit .hud-reset [data-hud-action="confirm"]:focus-visible { outline-color: currentColor; outline-offset: -4px; }
+/* Match the replay viewer's phone breakpoint, including short landscape screens. */
+@media (width <= 760px), (max-height: 550px) and (orientation: landscape) {
+  .hud-edit { --left: max(5px, env(safe-area-inset-left)); --right: max(5px, env(safe-area-inset-right)); }
+  .hud-edit aside:not(.is-confirming) { right: var(--right); margin-inline: auto; }
+  .hud-edit button { min-height: 40px; }
+  .hud-edit .hud-scale { grid-template-columns: minmax(0, 1fr) 38px 42px 38px 42px 38px; }
+  .hud-edit .hud-scale button { min-width: 0; }
+  .hud-edit .hud-nudge button { min-width: 40px; }
+  .hud-edit [data-hud-action="home"] { font-size: 12px; }
+  .hud-edit [data-hud-action="elements"] svg:first-child { display: none; }
+}
+@container (width < 390px) {
+  .hud-edit [data-hud-action="elements"] svg:first-child, .hud-edit [data-hud-action="undo"] span { display: none; }
+  .hud-edit .hud-picker button { font-size: 12px; }
+  .hud-edit .hud-actions button { padding-inline: 4px; }
+  .hud-edit [data-hud-action="all"] span { display: none; }
+}
+@container (width < 320px) {
+  .hud-edit .hud-picker { grid-template-columns: 1fr; }
+  .hud-edit .hud-actions { flex-wrap: wrap; }
+  .hud-edit .hud-group-tools:not([hidden]) ~ .hud-common { margin-inline: auto; }
+  .hud-edit .hud-scale { grid-template-columns: minmax(0, 1fr) 28px 38px 28px 32px 28px; }
+  .hud-edit .hud-scale button { min-width: 0; padding-inline: 3px; }
+}

@@ -3,6 +3,7 @@ import {
   type KeyboardSoundKey, type UiSoundNames, type UiSoundPlayArgs, type UiSoundResolution, type UiSoundTable, type UiSoundWords,
 } from '@s2u/sound';
 import type { ZAnimSoundCommand, ZAnimUiCommand } from '../zanimRuntime';
+import { SoundGroup } from './soundGroup';
 
 /**
  * The menus' sounds as the front end's code plays them (PLAT-23; web research 122 §§1, 3, 4, 6): the zAnim `SOUND`
@@ -157,7 +158,7 @@ export type UiSoundOutcome =
   | { kind: 'played'; play: UiSoundPlay }
   /** No object, the system off, or the bank refused (`UiSoundResolution`'s `silent`). */
   | { kind: 'silent'; resolution: UiSoundResolution }
-  /** A `GROUPS` group: no member chosen (`UI_GROUP_PICK_READING`). */
+  /** A `GROUPS` group whose pick found no member (none loaded): nothing plays (`FUN_003482e0` answers 0). */
   | { kind: 'group'; resolution: Extract<UiSoundResolution, { kind: 'group' }> }
   /** No 0x80: a retune of a voice already playing; a one-shot has none, so nothing sounds. */
   | { kind: 'retune' }
@@ -173,6 +174,8 @@ export interface UiSoundCuesOptions {
   nodePlaces?: (cmd: ZAnimSoundCommand) => boolean;
   /** The context's input string, which `VagStreaming INPUT_STRING` takes (`FUN_00272480(ctx + 0x18, 0)`). */
   inputString?: () => string | null;
+  /** The draw a group's pick takes, 0 to 1 (the original's `rand()` over 2^31, `FUN_00197740`); absent, `Math.random`. */
+  random?: () => number;
   /** Every outcome, as it happens (a trace for PLAT-36's comparison). */
   log?: (o: UiSoundOutcome, source: UiSoundSource | 'command') => void;
 }
@@ -207,6 +210,9 @@ export class UiSoundCues {
    */
   private readonly records = new Map<string, { anim: string; mark: boolean; fade: number; held: boolean }>();
 
+  /** The groups played so far, by name: their weights go on from pick to pick (`SoundGroup`). */
+  private readonly groups = new Map<string, SoundGroup>();
+
   constructor(private readonly table: UiSoundTable, private readonly names: UiSoundNames,
               private readonly keyboardNames: readonly string[], private readonly out: UiSoundOutput,
               private readonly opts: UiSoundCuesOptions = {}) {
@@ -231,7 +237,19 @@ export class UiSoundCues {
       case 'headset':
         o = { kind: 'played', play: { kind: 'headset', source, resolution: r, vol: uiSoundVolumeWord(args.volume, r.object.volume) } };
         break;
-      case 'group': o = { kind: 'group', resolution: r }; break;
+      case 'group': {
+        // A group's play is its picked member's own, the arguments and the caller's slot passed on (`FUN_003482e0`
+        // D:L245009-245054, `FUN_00348710` D:L245161-245203; reading, pending review).
+        let g = this.groups.get(name);
+        if (!g) {
+          const { members, weights, dynamicWeights } = r.group;
+          this.groups.set(name, g = new SoundGroup({ name, dynamic: dynamicWeights, members: members.map((m, i) => ({ name: m, weight: weights[i]! })) }));
+        }
+        const member = g.pick((this.opts.random ?? Math.random)());
+        if (member !== null) return this.play(member, args, source, slot);
+        o = { kind: 'group', resolution: r };
+        break;
+      }
       default: o = { kind: 'silent', resolution: r };
     }
     return this.done(o, source);

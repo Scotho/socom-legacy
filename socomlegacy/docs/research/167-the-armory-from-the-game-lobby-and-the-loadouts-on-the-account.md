@@ -55,14 +55,10 @@ of one side of one mission, `LOADOUT_HTTP_ADAPTATION`); modes 4 and 6 answer 1 o
 mission is the game's (`LOADOUT_MISSION_READING`); the side `player_team` 0 / 8.
 
 The server (SVC-24, OT.R36): `GET /lobby/loadout` answers every record of the bearer's account, `PUT` keeps one side's
-record of one mission. The account is the bearer's (`bearerIdentify`), never a field of the body. A record is kept only
-when the mission is a map the server offers, the side is the SEALs or the terrorists, `MpCharSet` is one of that side's
-four and every item is a UI index `FUN_003d3230` (D:L325704-325934, `ITEM_OF_UI`) lists -- the client's revalidation's
-first test; the map's own test (the `Enable_` valves, the slot rules) is the room's at the launch (§4). The body is
-bounded (`LOADOUT_BODY_MAX_BYTES`, 256: 413 past it); the path sits behind the match server's door, so the per-address
-request rate and the declared body bound of research 169 measure 8 hold for it. The records live on the account record
+record of one mission.  The client's own revalidation first tests each item
+against the UI indexes `FUN_003d3230` (D:L325704-325934, `ITEM_OF_UI`) lists. The records live on the account record
 in SVC-04's store, behind the `LoadoutStore` seam (get / put per account and side, delete with the account), so a
-change of storage touches one module; a full table (0x80 missions) is 409. They survive a restart as the accounts do:
+change of storage touches one module. They survive a restart as the accounts do:
 since OT.R37 in the SQLite store's `loadouts` table, a row per account, mission and side, cascading with the account
 (research 220 §2, R220.6); an ONL-17 `services.json` is imported with them.
 
@@ -81,8 +77,7 @@ bridge reads each seat's stored record for the game's map and side from the `Loa
 `Room.storedProfile`, which re-chooses it as the viewer's `readProfile` does (the column, then each item only where the
 map's `Enable_` valve has the side's bit and the slot takes it) and sets the seat's next type and kit as a `loadout`
 request would. Only for a game of no weapon restriction (EQlimit 0, as `FromBriefing` loads a record only then); an
-invalid record, another side's column, or a round under way change nothing (SEAL 1 / TERRORIST 1, R95.5). A page's own
-later `loadout` request still goes through the room's rules as before. Since 2026-10-16 (ARMORY-SAVE, §7) the lobby's
+invalid record, another side's column, or a round under way change nothing (SEAL 1 / TERRORIST 1, R95.5).  Since 2026-10-16 (ARMORY-SAVE, §7) the lobby's
 ARMORY sends its choice as that request, and a seat's own lobby choice stands over the record at the launch
 (`Player.lobbyChoice`, the console's `IDFromBriefing`).
 
@@ -145,6 +140,14 @@ sides by name, so nothing depends on it.
   end to end on the MP2 fixture; the takeover, SWITCH TEAMS and the promotion on the room),
   `packages/viewer/test/gameLobbyHost.test.ts` (the game socket's send). The 2026-10-07 entry's "still open" below is
   closed by this one.
+- **2026-12-22: the shared ARMORY opens at the build, not at the asking (B327; reading, pending review).** A switch names
+  its dialog at once and builds it once the old one has faded to black. r0004 takes no menu input in between: its menu
+  tick calls the input only while no switch is in flight (`r0004:0x003836a0`, D4:L284427-284434; r0001 `FUN_003654c0`,
+  D:L262262-262269), and a request made before the fader is black is consumed and does nothing (`r0004:0x00383c30`,
+  D4:L284545 on). The shared screen opened on the name, so a Triangle in the fade closed it, its request to go back was
+  dropped, and the player stood in a closed ARMORY until the launch count. It now waits for the build
+  (`packages/viewer/src/frontEnd.ts` hands `LobbyArmory.frame` the shell's switch), so the lobby's fade is seen first, as
+  in the original. Held by `packages/viewer/test/lobbyArmory.test.ts`.
 - **2026-10-07: the shared ARMORY.** The owner's playtest of 2026-10-06 found the lobby's ARMORY drawing no images (its
   `WSMP` / `WSLC` / `EMnn` banks, its `UIVAR`s and its selection rows were the generic runtime's gaps below). The lobby's
   `dlg_equipment_mp.rdr` is now hosted by the test room's screen (`packages/viewer/src/lobbyArmory.ts`): the dialog stays

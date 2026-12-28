@@ -1,7 +1,9 @@
-import { ControllerInput, connectedPads, padKey } from './controllerInput';
+import { ControllerInput, connectedPads, padKey, pressureFallback } from './controllerInput';
 import { PAD_BUTTON, PAD_PRESS, type Input, type PadLike, type PadSource } from './gamepad';
-import { readPreference, SETUP_KEY } from './startupSettings';
+import { controllerStanceMode, readPreference, SETUP_KEY } from './startupSettings';
+import type { StanceMode } from './stanceButton';
 import { noteInput, padHasInput } from './inputSources';
+import { notePadInPlay } from './rumble';
 
 /**
  * This browser's device choice: "auto" (Automatic selection) or one pad's `index:id` -- the console's Options >
@@ -15,7 +17,9 @@ export const PAD_SELECTION_KEY = `${SETUP_KEY}.pad.selection`;
  * as the setup implies"): this browser's saved choices -- the device, the bindings, the dead zone, the crouch shortcut,
  * each pad's under its own profile (`./controllerInput` `ControllerInput`) -- applied wherever the game reads a pad: the
  * menus (`./menuInput` `attachMenuInput`) and the match (`./main` `padFrame`). A chosen pad that is not connected gives
- * way to the automatic choice (the first standard pad). Nothing customised, the logical pad is the physical one -- the
+ * way to the automatic choice (the first standard pad) -- the pressure pad, while it cannot be read, to the same pad's
+ * normal entry first (B251, `./controllerInput` `pressureFallback`).
+ * Nothing customised, the logical pad is the physical one -- the
  * original's layout, its 0.15 adapter untouched (`calibrateStick` at the default). The menus read a pad only once every button
  * and stick has been at rest: a button held as they first read it (the launcher's
  * START) is not a fresh press; the match (`waitForRest: false`) flushes it at the loading hold's release instead,
@@ -65,6 +69,8 @@ function crossThroughSeam(p: PadLike | null, owns: boolean): PadLike | null {
     ...(p.nativePressure !== undefined ? { nativePressure: p.nativePressure } : {}),
     ...(p.stanceCancelled !== undefined ? { stanceCancelled: p.stanceCancelled } : {}),
     ...(p.stanceOff !== undefined ? { stanceOff: p.stanceOff } : {}),
+    ...(p.stanceByPressure !== undefined ? { stanceByPressure: p.stanceByPressure } : {}),
+    ...(p.stancePress !== undefined ? { stancePress: p.stancePress } : {}),
     ...(p.triangleFromProneOnly !== undefined ? { triangleFromProneOnly: p.triangleFromProneOnly } : {}),
     ...(p.stickZone !== undefined ? { stickZone: p.stickZone } : {}),   // PZG review F2: the zone the sticks were guarded with
     ...(p.stickZones !== undefined ? { stickZones: p.stickZones } : {}),   // LATER 1962: each stick's
@@ -97,16 +103,19 @@ export class GamePad {
     if (crossSeam.held && !pads.some((p) => p.index === crossSeam.pad)) crossSeam.held = false;
     const id = wanted.slice(wanted.indexOf(':') + 1);
     const present = wanted !== 'auto' && (pads.some((p) => padKey(p) === wanted) || pads.filter((p) => p.id === id).length === 1);
-    const selection = present ? wanted : 'auto';
+    const selection = present ? wanted : pressureFallback(wanted, pads) ?? 'auto';
     if (this.input.selection !== selection) this.input.select(selection);
     const read = crossThroughSeam(this.input.poll(source), this.ownsCross);   // OA-3 fold F2: a Cross the toast took, up for the game
     if (padHasInput(this.input.raw)) noteInput('pad');   // XBOX-DIAG (`./inputSources`): the Gamepad API's pad with input, menus or match
+    notePadInPlay(this.input.raw);   // B068: the pad read is the pad that rumbles (`./rumble`)
     return read;
   }
   /** The crouch shortcut's button held this frame (the profile's `crouch`, -1 off). */
   get crouch(): boolean { return this.input.crouch; }
   /** PP-5 (OT.R67): the profile's Prone bind held this frame (`prone`, -1 unbound). */
   get prone(): boolean { return this.input.prone; }
+  /** LATER 3598: the stance machine this frame runs: the original's (SEPARATE's) under a pressure press, else the player's mode. */
+  get stanceMode(): StanceMode { return this.input.stanceByPressure ? 'separate' : controllerStanceMode(); }
   /**
    * h59U9CLb (a browser adaptation, off by default): `input` with the profile's extra binds ORed in, off this frame's
    * read (`ControllerInput.applyExtras`); while `menuOpen`, untouched. Nothing stored, `input` itself.
@@ -115,5 +124,5 @@ export class GamePad {
   /** h59U9CLb: the extras' modifiers reset at the match's flush (a button held through it is no combo's press). */
   flushExtras(): void { this.input.flushExtras(); }
   /** OT.R107's fold: a menu took the press -- the pending stance press dropped until the button rests (`ControllerInput.cancelStancePress`). */
-  cancelStancePress(): void { this.input.cancelStancePress(); }
+  cancelStancePress(): boolean { return this.input.cancelStancePress(); }
 }

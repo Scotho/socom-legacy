@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { parseZdb, zdbMember, Zar } from '@s2u/archive';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import {
-  CmdBytes, decodeEffectOp, lightAt, lightRange, NODE_CALLER, decodeEffectProgram, frictionFactor, keyAt, launchDirection, launchMotion, MOTION,
-  parseAnimSets, particleColour, particleFade, particleScale, particleTextureAt, sourceVelocity, stepMotion, terminalFactor, tracerRound,
+  CmdBytes, motionWritesRotation, MOTION_CALLER_DIRECTION_PLACEHOLDER, MOTION_FLOOR_BOUNCE_E_GE_1_PLACEHOLDER, decodeEffectOp, lightAt, lightRange, NODE_CALLER, decodeEffectProgram, frictionFactor, keyAt, launchDirection, launchMotion, MOTION,
+  parseAnimSets, particleColour, particleColourInto, particleFade, particleScale, particleTextureAt, sourceVelocity, stepMotion, terminalFactor, tracerRound,
   SOUND_NEW_PLAY, SOUND_PRIORITY_SLOT_READING, SOUND_STOP, SOUND_STOP_ON_EXIT, ZANIM_COMMAND_NAMES, ZCMD,
-  type EffectProgram, type MotionWorld, type ZAnimLight, type ObjectMotion, type ParticleSource,
+  type EffectProgram, type MotionWorld, type ZAnimLight, type ObjectMotion, type ParticleSource, type Vec3, type MotionState,
 } from '../src/index';
 
 /**
@@ -39,16 +39,40 @@ describe('the command numbering', () => {
 
 describe('the small commands, from their bytes', () => {
   const names = ['NA', 'anim', 'shell_eject', 'rotate', '.JUMP_WHOOSH'];
-  it('CALL_ANIMATION names its animation in the byte at +7', () => {
-    expect(decodeEffectOp(cmd(ZCMD.CALL_ANIMATION, [1, 0, 0, 2, ...new Array(12).fill(0)]), names)).toEqual({ op: 'call', anim: 'shell_eject' });
+  it('CALL_ANIMATION names its animation in the byte at +7; bit 0 of the flag word hands the callee the running context (LATER 3178: FUN_0025d5c0 D:L107577-107593)', () => {
+    expect(decodeEffectOp(cmd(ZCMD.CALL_ANIMATION, [0, 0, 0, 2, ...new Array(12).fill(0)]), names)).toEqual({ op: 'call', anim: 'shell_eject' });
+    expect(decodeEffectOp(cmd(ZCMD.CALL_ANIMATION, [1, 0, 0, 2, ...new Array(12).fill(0)]), names)).toEqual({ op: 'call', anim: 'shell_eject', inherits: true });
   });
+  it('CALL_ANIMATION flag 0x10 starts the place\'s point from the vector the u16 at +0xc names, flag 0x20 adds it (FUN_0025d5c0 D:L107622-107636)', () => {
+    // The payload from +4: flags u16, +6, +7 the name, +8, +9 caller, +10 place, +0xb, +0xc the vector's offset in the
+    // command (u16), +0xe, then the vector at +0x10 (three f32).
+    const vector = (x: number, y: number, z: number): number[] => {
+      const b = new Uint8Array(12), v = new DataView(b.buffer);
+      v.setFloat32(0, x, true); v.setFloat32(4, y, true); v.setFloat32(8, z, true);
+      return [...b];
+    };
+    const call = (flags: number, at: number) => cmd(ZCMD.CALL_ANIMATION, [flags, 0, 0, 2, 0, 0, 3, 0, at, 0, 0, 0, ...vector(0, 30, 0)]);
+    expect(decodeEffectOp(call(0x18, 0x10), names)).toEqual({ op: 'call', anim: 'shell_eject', place: 3, from: [0, 30, 0] });
+    expect(decodeEffectOp(call(0x28, 0x10), names)).toEqual({ op: 'call', anim: 'shell_eject', place: 3, plus: [0, 30, 0] });
+    expect(decodeEffectOp(call(0x20, 0x10), names)).toEqual({ op: 'call', anim: 'shell_eject', plus: [0, 30, 0] });
+    // A vector offset of 0 names no vector (D:L107622, D:L107632): none taken.
+    expect(decodeEffectOp(call(0x38, 0), names)).toEqual({ op: 'call', anim: 'shell_eject', place: 3 });
+  });
+
   it('CALL_ANIMATION flag 4 hands the callee the node at +9 as its caller, flag 8 the node at +10 as its place (research 386 §3.3)', () => {
     // `FUN_0025d5c0` D:L107605-107613 (+9, a type-3 context: the callee's NODE_CALLER) and D:L107620-107629 (+10, its
     // world position): Blizzard's `outhouse1` calls `toilet_flypart1` with flags 0x0d and part1 (node 5) at both.
     expect(decodeEffectOp(cmd(ZCMD.CALL_ANIMATION, [0x0d, 0, 0, 2, 0, 5, 5, ...new Array(9).fill(0)]), names))
-      .toEqual({ op: 'call', anim: 'shell_eject', caller: 5, place: 5 });
+      .toEqual({ op: 'call', anim: 'shell_eject', inherits: true, caller: 5, place: 5 });
     expect(decodeEffectOp(cmd(ZCMD.CALL_ANIMATION, [0x04, 0, 0, 2, 0, 0xfa, 7, ...new Array(9).fill(0)]), names))
       .toEqual({ op: 'call', anim: 'shell_eject', caller: -6 });
+  });
+  it('OBJECT_ADD_CHILD (53) / OBJECT_DELETE_CHILD (54): the parent at +6, the child at +7, the u16 flags at +4 (FUN_0025fab0, FUN_0025fa30; LATER 1952 batch 5c)', () => {
+    // `ant_part_fly1`'s shape: delete the caller (0xfa) from `ant_parts`, then add it to the map-named root, flags 0.
+    expect(ZANIM_COMMAND_NAMES[53]).toBe('OBJECT_ADD_CHILD');
+    expect(ZANIM_COMMAND_NAMES[54]).toBe('OBJECT_DELETE_CHILD');
+    expect(decodeEffectOp(cmd(54, [0, 0, 3, 0xfa, 0, 0, 0, 0]), names)).toEqual({ op: 'deleteChild', parent: 3, child: -6 });
+    expect(decodeEffectOp(cmd(53, [1, 0, 1, 0xfa, 0, 0, 0, 0]), names)).toEqual({ op: 'addChild', parent: 1, child: -6, flags: 1 });
   });
   it("EXECUTE_ACTION (87, set 0) names the action's valve in the u16 at +4; DESTRUCTION_SOURCE (29) its node in the i8 at +4", () => {
     // research 174 s3: 8 bytes, the name index at +4 (Desert Glory's access1: `57 00 20 00 03 00 00 00`, set_access1).
@@ -237,6 +261,29 @@ describe('OBJECT_MOTION\'s arithmetic (FUN_00262690, FUN_00261370)', () => {
     expect(Math.hypot(...d)).toBeCloseTo(0.745, 3);
   });
 
+  it("decodes the fixed launch's own v / a (+0x24 / +0x30), the extra random block (s16 +0x7a) and the default sequence (+0x0a)", () => {
+    // LATER 1952 M3 / M10 / M11 (decode only). r0004 begin `FUN_00263200`: a fixed launch (0x8) with frame 0 copies the
+    // file's +0x24 / +0x30 to v / a (D4:L117346-117347); the s16 at +0x7a, when > 0, is a block of four bases and their
+    // four ranges, drawn in the order azimuth, zenith, speed, acceleration (D4:L117076-117089). Tick `FUN_00261ee0`:
+    // with no material sequence the byte at +0x0a names the default (D4:L116747-116750).
+    const p = new Array(0xa0).fill(0);
+    const put = (o: number, b: number[]): void => { b.forEach((x, i) => { p[o - 4 + i] = x; }); };
+    put(4, u32(MOTION.FIXED_LAUNCH)); put(0x0a, [3]);
+    put(0x24, [...f32(1), ...f32(2), ...f32(3)]); put(0x30, [...f32(-4), ...f32(-5), ...f32(-6)]);
+    put(0x7a, [0x80, 0]);
+    put(0x80, [10, 20, 30, 40, 1, 2, 3, 4].flatMap(f32));
+    const op = decodeEffectOp(cmd(ZCMD.OBJECT_MOTION, p), ['NA', 'anim', 'shell_eject', 'rotate']);
+    const m = (op as { motion: ObjectMotion }).motion;
+    expect(m.fixedVelocity).toEqual([1, 2, 3]);
+    expect(m.fixedAccel).toEqual([-4, -5, -6]);
+    expect(m.extra).toEqual({ launch: { azimuth: 10, zenith: 20, speed: 30, accel: 40 }, range: { azimuth: 1, zenith: 2, speed: 3, accel: 4 } });
+    expect(m.sequence).toBe('rotate');
+    put(0x7a, [0, 0]); put(0x0a, [0]);
+    const none = (decodeEffectOp(cmd(ZCMD.OBJECT_MOTION, p), ['NA']) as { motion: ObjectMotion }).motion;
+    expect(none.extra).toBeNull();
+    expect(none.sequence).toBeNull();
+  });
+
   it('the terminal-velocity table is 1 rising and falls to 0 at |v| = 1/|k|', () => {
     expect(terminalFactor(5, -1 / 980)).toBe(1);           // rising: index 0
     expect(terminalFactor(-100, -1 / 980)).toBeCloseTo(1 - (Math.exp(1) - 1) / (Math.exp(10) - 1), 9);
@@ -246,6 +293,7 @@ describe('OBJECT_MOTION\'s arithmetic (FUN_00262690, FUN_00261370)', () => {
   const casing: ObjectMotion = {
     flags: MOTION.LIFETIME | MOTION.TERMINAL | MOTION.RANDOM_LAUNCH | MOTION.IMPACT_SOUND | MOTION.FLOOR_PROBE | MOTION.LINE_PROBE | MOTION.TUMBLE,
     node: -7, frame: -6, direction: [0, 0, 0], launch: { azimuth: 170, zenith: 30, speed: 25, accel: 0 }, range: { azimuth: 20, zenith: 0, speed: 10, accel: 0 },
+    fixedVelocity: [0, 0, 0], fixedAccel: [0, 0, 0], extra: null, sequence: null, euler: [0, 0, 0],
     gravityScale: 1, terminal: -1 / 980, callerVelocity: 1, bounce: 0.3, tolerance: 0.35, lifetime: 1.2, refSpeed: 0, sound: null,
     tumble: { rate: 0.5236, accel: -0.0873 }, angular: null,
     materials: [{ material: 25, sound: '.BUL_CASE_METAL', sequence: null, refSpeed: null, bounce: 0.35 }],
@@ -285,6 +333,198 @@ describe('OBJECT_MOTION\'s arithmetic (FUN_00262690, FUN_00261370)', () => {
     while (!s.done && t < 3) { stepMotion(casing, s, 1 / 60, null); t += 1 / 60; }
     expect(t).toBeCloseTo(1.2, 1);
     expect(s.position[1]).toBeLessThan(0);
+  });
+
+  // LATER 1952 batch 2, the launch (r0004 begin `FUN_00263200`; research 89 section 2).
+  const turn: Vec3[] = [[0, 0, -2], [0, 2, 0], [2, 0, 0]];          // a frame node's 3x3: 90 degrees about y, scale 2
+  const fixed: ObjectMotion = {
+    ...casing, flags: MOTION.FIXED_LAUNCH, frame: 0, direction: [0, 0.6, -0.8], launch: { azimuth: 0, zenith: 0, speed: 10, accel: -5 },
+    fixedVelocity: [1, 2, 3], fixedAccel: [4, 5, 6],
+  };
+
+  it('M1: gravity joins the acceleration only under flag 0x2 (D4:L117426-117429)', () => {
+    expect(launchMotion(fixed, [0, 0, 0], null, () => 0, -98, 0).accel).toEqual([4, 5, 6]);
+    expect(launchMotion({ ...fixed, flags: MOTION.FIXED_LAUNCH | MOTION.TERMINAL }, [0, 0, 0], null, () => 0, -98, 0).accel).toEqual([4, 5 - 98, 6]);
+  });
+
+  it("M3: a fixed launch with frame 0 flies the file's own v / a (+0x24 / +0x30, D4:L117346-117347), not +0x54", () => {
+    const s = launchMotion(fixed, [0, 0, 0], null, () => 0, -98, 0);
+    expect(s.velocity).toEqual([1, 2, 3]);
+    // A frame named but not found (the original's lookup null, D4:L117096-117097): the file's bytes as well.
+    expect(launchMotion({ ...fixed, frame: -6 }, [0, 0, 0], null, () => 0, -98, 0).velocity).toEqual([1, 2, 3]);
+  });
+
+  it('M2: with a frame node, +0x54 is turned into its world frame and normalised, times block A (FUN_00269d40, D4:L117098-117120)', () => {
+    const s = launchMotion({ ...fixed, frame: -6 }, [0, 0, 0], turn, () => 0, -98, 0);
+    expect(s.velocity[0]).toBeCloseTo(-8, 6);                       // (0, 0.6, -0.8) turned: (-1.6, 1.2, 0), normalised, times 10
+    expect(s.velocity[1]).toBeCloseTo(6, 6);
+    expect(s.velocity[2]).toBeCloseTo(0, 6);
+    expect(s.accel[0]).toBeCloseTo(4, 6);                           // times -5
+  });
+
+  it("under 0x1000 / 0x2000 / 0x4000 the framed branch is skipped (D4:L117093-117094): MOTION_CALLER_DIRECTION_PLACEHOLDER flies the file's bytes", () => {
+    expect(MOTION_CALLER_DIRECTION_PLACEHOLDER).toBe("the file's bytes");
+    for (const f of [0x1000, 0x2000, 0x4000]) {
+      expect(launchMotion({ ...fixed, flags: MOTION.FIXED_LAUNCH | f, frame: -6 }, [0, 0, 0], turn, () => 0, -98, 0).velocity).toEqual([1, 2, 3]);
+    }
+  });
+
+  it('M2: a random launch in a frame is normalised too: the casing leaves at 25-35 units a second (D4:L117365-117384)', () => {
+    const one: Vec3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    const s = launchMotion(casing, [0, 10, 0], one, () => 0, -98, 0.14);
+    expect(Math.hypot(...s.velocity)).toBeCloseTo(25, 6);
+    expect(Math.hypot(...launchMotion(casing, [0, 10, 0], null, () => 0, -98, 0.14).velocity)).toBeCloseTo(25 * Math.hypot(...launchDirection(170, 30)), 6);
+  });
+
+  it('M11: the +0x7a block draws first, its direction added to the launch direction and its amounts to the speed and acceleration (D4:L117076-117089, L117385-117421)', () => {
+    const draws: number[] = [];
+    const seq = [0.5, 0, 0, 0, 0.25, 0, 0, 0];                       // the extra block's four, then the main four
+    const random = (): number => { const r = seq[draws.length] ?? 0; draws.push(r); return r; };
+    const m: ObjectMotion = {
+      ...casing, flags: MOTION.RANDOM_LAUNCH, frame: 0, launch: { azimuth: 0, zenith: 0, speed: 10, accel: 0 }, range: { azimuth: 360, zenith: 0, speed: 0, accel: 0 },
+      extra: { launch: { azimuth: 0, zenith: 0, speed: 1, accel: 2 }, range: { azimuth: 360, zenith: 0, speed: 0, accel: 0 } },
+    };
+    const s = launchMotion(m, [0, 0, 0], null, random, -98, 0);
+    expect(draws.length).toBe(8);
+    const d = launchDirection(90, 0), x = launchDirection(180, 0);  // main azimuth 360 * 0.25, extra 360 * 0.5
+    expect(s.velocity[0]).toBeCloseTo((d[0] + x[0]) * 11, 6);
+    expect(s.velocity[2]).toBeCloseTo((d[2] + x[2]) * 11, 6);
+    expect(s.accel[2]).toBeCloseTo((d[2] + x[2]) * 2, 6);
+  });
+});
+
+describe("OBJECT_MOTION's flight, as r0004 ticks it (FUN_00261ee0; LATER 1952 batch 3)", () => {
+  const bm: ObjectMotion = {
+    flags: MOTION.FIXED_LAUNCH | MOTION.LINE_PROBE, node: -7, frame: 0, direction: [0, 0, 0],
+    launch: { azimuth: 0, zenith: 0, speed: 0, accel: 0 }, range: { azimuth: 0, zenith: 0, speed: 0, accel: 0 },
+    fixedVelocity: [0, 0, 0], fixedAccel: [0, 0, 0], extra: null, sequence: null, euler: [0, 0, 0],
+    gravityScale: 1, terminal: 0, callerVelocity: 0, bounce: 0.3, tolerance: 0.4, lifetime: 0, refSpeed: 0, sound: null,
+    tumble: null, angular: null, materials: [{ material: 25, sound: '.S', sequence: null, refSpeed: null, bounce: 0.5 }],
+  };
+  const state = (p: Vec3, v: Vec3, a: Vec3 = [0, -98, 0]): MotionState => ({
+    position: p, velocity: v, accel: a, euler: [0, 0, 0], tumbleRate: 0, gravityY: -98, elapsed: 0, done: false, halfHeight: 0.05, tolerance: 0.02,
+  });
+  const cross = (a: Vec3, b: Vec3, axis: 0 | 1, at: number, normal: Vec3) => {
+    if ((a[axis] - at) * (b[axis] - at) > 0 || a[axis] === b[axis]) return null;
+    const t = (a[axis] - at) / (a[axis] - b[axis]);
+    return { point: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t] as Vec3, normal, material: 25 };
+  };
+  const ground: MotionWorld = { segment: (a, b) => cross(a, b, 1, 0, [0, 1, 0]), floor: (f) => ({ point: [f[0], 0, f[2]], normal: [0, 1, 0], material: 25 }) };
+  const walls: MotionWorld = {
+    segment: (a, b) => (b[0] > a[0] ? cross(a, b, 0, 1, [-1, 0, 0]) : cross(a, b, 0, -1, [1, 0, 0])), floor: () => null,
+  };
+
+  it('M4: a piece landing by the line probe rests on the PRE-bounce vy (D4:L116643, L116694-116700)', () => {
+    const s = state([0, 0.2, 0], [-4, -6, 0]);
+    stepMotion(bm, s, 0.1, ground);
+    expect(s.done).toBe(true);                                       // |(-2, 3, 0)| < 0.08 * 98, n.y 1 > 0.3, vy0 -6 <= 0
+  });
+
+  it('M6: with 0x80 the line probe runs falling straight down, where 0x40 is clear (D4:L116479-116483, L116615)', () => {
+    const s = state([0, 0.2, 0], [0, -30, 0]);
+    stepMotion(bm, s, 0.1, ground);
+    expect(s.velocity[1]).toBeGreaterThan(0);                        // reflected: 15 up, less a part of a tick of -98
+  });
+
+  it('M5: a line bounce on ground (n.y > 0.3) resets a.y to gravity and steps v by the time left; a wall bounce does neither (D4:L116711-116715)', () => {
+    const g = state([0, 0.2, 0], [-20, -30, 0], [0, -50, 0]);
+    stepMotion(bm, g, 0.1, ground);
+    expect(g.accel[1]).toBe(-98);
+    const w = state([0, 0, 0], [30, 0, 0], [0, -50, 0]);
+    stepMotion(bm, w, 0.1, walls);
+    expect(w.accel[1]).toBe(-50);
+    expect(w.velocity[1]).toBeCloseTo(-50 * 0.1, 9);                 // the whole tick, not the time left after the wall
+  });
+
+  // The original looks for a floor only while more than 0.01 s of the tick is left (D4:L116475); a fast screen's whole frame is less.
+  it.each([[60], [99], [100], [120], [144], [240], [500]])('at %i frames a second a dropped piece lands, by either probe, and does not fall through', (rate) => {
+    for (const probe of [MOTION.FLOOR_PROBE, MOTION.LINE_PROBE]) {
+      const s = state([0, 5, 0], [0, 0, 0]);
+      let low = Infinity;
+      for (let i = 0; i < 4 * rate && !s.done; i++) { stepMotion({ ...bm, flags: MOTION.FIXED_LAUNCH | probe }, s, 1 / rate, ground); low = Math.min(low, s.position[1]); }
+      expect({ probe, done: s.done, through: low < -0.5 }).toEqual({ probe, done: true, through: false });
+      expect(s.position[1]).toBeLessThan(0.1);
+    }
+  });
+
+  it('short frames lose no time: 24 of 1/240 fall as far as six of 1/60, and a lifetime still ends', () => {
+    const m = { ...bm, flags: MOTION.FIXED_LAUNCH | MOTION.FLOOR_PROBE }, a = state([0, 50, 0], [0, 0, 0]), b = state([0, 50, 0], [0, 0, 0]);
+    for (let i = 0; i < 24; i++) stepMotion(m, a, 1 / 240, ground);
+    for (let i = 0; i < 6; i++) stepMotion(m, b, 1 / 60, ground);
+    expect(a.elapsed).toBeCloseTo(b.elapsed, 9);
+    expect(a.position[1]).toBeCloseTo(b.position[1], 0);
+    const l = { ...m, flags: m.flags | MOTION.LIFETIME, lifetime: 0.05 }, c = state([0, 50, 0], [0, 0, 0]);
+    for (let i = 0; i < 15; i++) stepMotion(l, c, 1 / 240, ground);
+    expect({ done: c.done, elapsed: c.elapsed }).toEqual({ done: true, elapsed: 0.05 });
+  });
+
+  it('M7: found below the floor, it is put on the floor plus the tolerance (D4:L116527-116539)', () => {
+    const s = state([0, -0.5, 0], [0, -1, 0]);
+    stepMotion({ ...bm, flags: MOTION.FIXED_LAUNCH | MOTION.FLOOR_PROBE }, s, 0.1, ground);
+    expect(s.done).toBe(true);
+    expect(s.position).toEqual([0, 0.02, 0]);
+  });
+
+  it("a floor coefficient of 1 or more: MOTION_FLOOR_BOUNCE_E_GE_1_PLACEHOLDER applies the e < 1 factor (D4:L116572-116577)", () => {
+    expect(MOTION_FLOOR_BOUNCE_E_GE_1_PLACEHOLDER).toBe('the e < 1 factor');
+    const s = state([0, 0.1, 0], [0, -30, 0], [0, 0, 0]);
+    const m: ObjectMotion = { ...bm, flags: MOTION.FIXED_LAUNCH | MOTION.FLOOR_PROBE, materials: [{ ...bm.materials[0]!, bounce: 1.2 }] };
+    stepMotion(m, s, 0.1, ground);
+    // 1 - (1 - 1.2) |v̂.n| head on, then a.y reset to -98 for the time left, 0.1 (1 - (0.02 - 0.1) / -3).
+    expect(s.velocity[1]).toBeCloseTo(30 * 1.2 - 98 * 0.1 * (1 - 0.08 / 3), 9);
+  });
+
+  it('M10: one bounce event a tick, at the final place, with the default sequence where the entry names none (D4:L116743-116781)', () => {
+    const s = state([0, 0, 0], [60, 0, 0], [0, 0, 0]);
+    const events = stepMotion({ ...bm, sequence: 'seq' }, s, 0.1, walls);
+    expect(events.length).toBe(1);                                   // two walls struck in the tick
+    expect(events[0]!.point).toEqual(s.position);
+    expect(events[0]!.sequence).toBe('seq');
+    expect(events[0]!.entry?.sound).toBe('.S');
+  });
+});
+
+describe("OBJECT_MOTION's rotation, as r0004 begins and ticks it (LATER 1952 batch 4)", () => {
+  const rm: ObjectMotion = {
+    flags: MOTION.FIXED_LAUNCH | MOTION.ROLL, node: -7, frame: 0, direction: [0, 0, 0],
+    launch: { azimuth: 0, zenith: 0, speed: 0, accel: 0 }, range: { azimuth: 0, zenith: 0, speed: 0, accel: 0 },
+    fixedVelocity: [3, 0, 4], fixedAccel: [0, 0, 0], extra: null, sequence: null, euler: [0.1, 0.2, 0.3],
+    gravityScale: 0, terminal: 0, callerVelocity: 0, bounce: 0.3, tolerance: 0, lifetime: 0, refSpeed: 0, sound: null,
+    tumble: { rate: 2, accel: 5 }, angular: null, materials: [],
+  };
+
+  it('decodes the euler at +0x68, which begin leaves as it is but under 0x100 (D4:L117431-117435)', () => {
+    const p = new Array(0xa0).fill(0);
+    [...f32(0.5), ...f32(-0.25), ...f32(1)].forEach((x, i) => { p[0x68 - 4 + i] = x; });
+    expect((decodeEffectOp(cmd(ZCMD.OBJECT_MOTION, p), ['NA']) as { motion: ObjectMotion }).motion.euler).toEqual([0.5, -0.25, 1]);
+    expect(launchMotion(rm, [0, 0, 0], null, () => 0, -98, 0).euler).toEqual([0.1, 0.2, 0.3]);
+    // 0x100: the node's own rotation (`FUN_00332c40`), when the caller gives it.
+    expect(launchMotion({ ...rm, flags: rm.flags | MOTION.ANGULAR }, [0, 0, 0], null, () => 0, -98, 0, [0, 0, 0], [1, 2, 3]).euler).toEqual([1, 2, 3]);
+  });
+
+  it('M8: roll (0x200) turns the euler by the rate times the tick\'s displacement, (d.z, 0, -d.x), no dt and no acceleration (D4:L116813-116820)', () => {
+    const s = launchMotion(rm, [0, 0, 0], null, () => 0, -98, 0);
+    stepMotion(rm, s, 0.1, null);                                    // d = (0.3, 0, 0.4)
+    expect(s.euler[0]).toBeCloseTo(0.1 + 2 * 0.4, 9);
+    expect(s.euler[1]).toBeCloseTo(0.2, 9);
+    expect(s.euler[2]).toBeCloseTo(0.3 - 2 * 0.3, 9);
+    expect(s.tumbleRate).toBe(2);
+  });
+
+  it('a tumble with no launch still turns: the rotation block is outside the flight\'s (D4:L116798-116833)', () => {
+    const m: ObjectMotion = { ...rm, flags: MOTION.TUMBLE, fixedVelocity: [0, 0, 0] };
+    const s = launchMotion(m, [0, 0, 0], null, () => 0, -98, 0);
+    s.velocity = [1, 0, 0];
+    stepMotion(m, s, 0.1, null);
+    expect(s.euler[2]).toBeCloseTo(0.3 - 0.1 * 2 * 1, 9);
+    expect(s.tumbleRate).toBeCloseTo(2 + 5 * 0.1, 9);
+    expect(s.position).toEqual([0, 0, 0]);
+  });
+
+  it('the node\'s rotation is written only under roll or tumble (FUN_00332d00 at D4:L116819, L116831)', () => {
+    expect(motionWritesRotation(MOTION.ROLL)).toBe(true);
+    expect(motionWritesRotation(MOTION.TUMBLE)).toBe(true);
+    expect(motionWritesRotation(MOTION.FIXED_LAUNCH | MOTION.FLOOR_PROBE | MOTION.LINE_PROBE)).toBe(false);
   });
 });
 
@@ -384,7 +624,7 @@ describe.skipIf(!MP2)(`the M4A1 SD's muzzle effect on Frostfire's CZANIM${MP2 ? 
   const ops = (name: string) => programs.get(name)!.sequences.flatMap((s) => s.ops);
 
   it('muzzle_m4SD calls shell_eject and shell_smoke_med; muzzle_m4 adds flash_fire_hider; the _zoom variants', () => {
-    expect(ops('muzzle_m4SD')).toEqual([{ op: 'call', anim: 'shell_eject' }, { op: 'call', anim: 'shell_smoke_med' }]);
+    expect(ops('muzzle_m4SD')).toEqual([{ op: 'call', anim: 'shell_eject', inherits: true }, { op: 'call', anim: 'shell_smoke_med', inherits: true }]);
     expect(ops('muzzle_m4').map((o) => (o.op === 'call' ? o.anim : o.op))).toEqual(['shell_eject', 'flash_fire_hider', 'shell_smoke_med']);
     expect(ops('muzzle_m4SD_zoom').map((o) => (o.op === 'call' ? o.anim : o.op))).toEqual(['zoom_fire_silent', 'shell_smoke_med']);
     expect(ops('muzzle_m4_zoom').map((o) => (o.op === 'call' ? o.anim : o.op))).toEqual(['zoom_flash_fire', 'shell_smoke_med']);
@@ -470,7 +710,7 @@ describe.skipIf(!MP2)(`the M4A1 SD's muzzle effect on Frostfire's CZANIM${MP2 ? 
     expect(sparks.baseFrom).toBe('reflected');
     expect(sparks.atContext).toBe(true);
     expect(sparks.texture).toBe('effect_spark01.tif');
-    expect(ops('bullet_hit_asphalt')).toEqual([{ op: 'call', anim: 'bullet_hit_stone' }]);
+    expect(ops('bullet_hit_asphalt')).toEqual([{ op: 'call', anim: 'bullet_hit_stone', inherits: true }]);
   });
 });
 
@@ -534,4 +774,15 @@ describe('OBJECT_MOTION_FROM_TO position block (research 95 §1.5, 174 §5, 175 
     expect(op).toHaveProperty('rotation');
     expect(op).not.toHaveProperty('translation');
   });
+});
+
+it('overwrites all four colour lanes on reuse and preserves independent samples', () => {
+  const out: [number, number, number, number] = [0, 0, 0, 0];
+  const source: Pick<ParticleSource, 'colours'> = { colours: [[0, 0, 0, 1, 1], [1, 1, 0, 0, 0]] };
+  const kept = particleColour(source, 0.25);
+  expect(particleColourInto(out, source, 0.25)).toBe(out);
+  expect(out).toEqual([0.25, 0, 0.75, 0.75]);
+  particleColourInto(out, { colours: [] }, 0.75);
+  expect(out).toEqual([1, 1, 1, 0.25]);
+  expect(kept).toEqual([0.25, 0, 0.75, 0.75]);
 });

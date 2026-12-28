@@ -131,6 +131,8 @@ export interface ReplayMountDeps {
  * (REPLAY_ADAPTATION), no game value.
  */
 export interface ReplayPageHooks {
+  /** A stale page that decoded stock MP72 cannot attach to a Christmas recording. */
+  crossroadsXmasRevision?: string;
   throwable?(kind: string): ThrowableRecord | null;
   hull?(): HullCast | null;
   held?(): boolean;
@@ -180,6 +182,8 @@ export function replayClient(search: string, deps?: ReplayMountDeps, page: Repla
       ...(page.hull ? { hull: () => page.hull!() } : {}),
       ...(page.held ? { autoplay: false } : {}),          // RV2-03: held until the page's loading screen has gone
       check: (seg) => {
+        // The legacy developer URL has no revision-aware world host. Never play it against the original map.
+        if (seg.header.variant === 'xmas') return 'Open this Frostroads recording in Replays to load its authored map.';
         const r = replayMapAddress(d.location.search, seg.header.map, opts.map);
         if (r && 'navigate' in r) {
           d.location.replace(`${d.location.pathname}${r.navigate}${d.location.hash}`);

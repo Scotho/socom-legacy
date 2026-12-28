@@ -18,8 +18,8 @@ import { LADDER_STANDOFF, Traversal } from '../src/traversal';
  * 2. **The climb down and the slide** (the port): a `Walker` driven by a `Traversal`, mounted from the deck (backing onto
  *    the head) or else from the foot and climbed to the span's middle, then (a) the stick back until the ladder is
  *    left, (b) mounted and climbed again and the action button's slide until it ends. HELD: on the rungs or in the
- *    slide (the mount's clip not measured) neither carries the body under `bottom` - 1 -- or under the foot column's
- *    floor - 1 where one answers within 10 under `bottom` -- and each ends within `MAX_TICKS`; (c) mounted and the stick
+ *    slide (the mount's clip not measured) neither carries the body under `bottom` - `UNDER` -- or under the foot column's
+ *    floor - `UNDER` where one answers within 10 under `bottom` -- and each ends within `MAX_TICKS`; (c) mounted and the stick
  *    pulled back at once, no climb first (a player's step on and straight back off), held the same way. A ladder neither mount reaches is listed as `unmounted` (said, never counted as held).
  *
  * The maps: `SOCOM_DISC`, else `<SOCOM_PC_ROOT>/game/disc`; skipped without either (a skip is said). `LF_MAPS` (comma
@@ -41,6 +41,11 @@ const FORWARD: WalkInput = { forward: 1, right: 0, boost: false };
 const STILL: WalkInput = { forward: 0, right: 0, boost: false };
 const ON_LADDER = new Set(['ladderMount', 'ladderMountTop', 'ladder', 'ladderSlide']);
 const MAX_TICKS = 4000;
+/**
+ * HS-077 (research 86 s2.11): the port's feet are 4.093 under the original's body on the rungs, which steps off under the
+ * floor + 1 (r0004 `FUN_00589840` D4:L484424): 3.093 under the floor, a tick's climb (0.225) and the clip's rounding. *Was* 1.
+ */
+const UNDER = 3.093 + 13.5 / 60 + 0.01;
 
 interface Row {
   map: string; path: string; x: number; z: number; bottom: number; top: number;
@@ -92,20 +97,20 @@ function whileOnLadder(w: Walker, t: Traversal, input: WalkInput): { lowest: num
 }
 
 /**
- * Up the rungs at full stick to 0.4 of the span (under the head on a short ladder: Fish Hook's 40-high ones clear the
- * head ray at 0.49); false when the ladder was left on the way.
+ * Up the rungs at full stick to 0.4 of the span, or to 1 under the height the head ray clears at (the top less 23.404,
+ * HS-077) where that is lower: MP73's 35-high `ladder35` clears at 0.33. False when the ladder was left on the way.
  */
 function toMiddle(w: Walker, t: Traversal, l: Ladder): boolean {
-  const mid = l.bottom + 0.4 * (l.top - l.bottom);
+  const mid = Math.min(l.bottom + 0.4 * (l.top - l.bottom), l.top - 23.404 - 1);
   for (let i = 0; i < 1500 && t.state().kind === 'ladder' && w.state.y < mid; i++) w.tick(FORWARD);
   return t.state().kind === 'ladder';
 }
 
 /**
  * The lowest the body may go: the ladder's `bottom`, or the floor in the foot column when one answers within 10 under
- * it (the descent then steps off on that floor, as the port's foot test reads it), less 1.
+ * it (the descent then steps off on that floor, as the port's foot test reads it), less `UNDER`.
  */
-const floorLimit = (l: Ladder, ff: number | null): number => (ff !== null && ff >= l.bottom - 10 && ff < l.bottom ? ff : l.bottom) - 1;
+const floorLimit = (l: Ladder, ff: number | null): number => (ff !== null && ff >= l.bottom - 10 && ff < l.bottom ? ff : l.bottom) - UNDER;
 
 function census(stem: string): Row[] {
   const sim = simMapFromBytes(new Uint8Array(readFileSync(join(RUN, `${stem}.ZDB`))), `RUN/${stem}.ZDB`);
@@ -150,7 +155,7 @@ function census(stem: string): Row[] {
 describe.skipIf(STEMS.length === 0)(`B-50: every ladder of the 22 maps ends at its foot${STEMS.length ? '' : ' (no dev disc: SOCOM_DISC / SOCOM_PC_ROOT unset; SKIPPED)'}`, () => {
   const all: Row[] = [];
 
-  it.each(STEMS)('%s: the climb down and the slide never pass under the ladder\'s bottom - 1, and end', (stem) => {
+  it.each(STEMS)('%s: the climb down and the slide never pass under the step off at the ladder\'s bottom, and end', (stem) => {
     const rows = census(stem);
     all.push(...rows);
     for (const r of rows) {
@@ -181,6 +186,8 @@ describe.skipIf(STEMS.length === 0)(`B-50: every ladder of the 22 maps ends at i
     console.log(`[ladderFoot] COUNTS mounted ${mounted}, unmounted ${unmounted.length}, mounted with a leg not run ${legsNotRun.length}`);
     expect(all.length).toBeGreaterThan(0);
     if (ONLY.length === 0) {
+      // The same three as before HS-077 (research 86 s2.11).
+      expect(unmounted.map((r) => `${r.map} (${r.x}, ${r.z})`)).toEqual(['MP10 (1352.16, 1211.01)', 'MP62 (1692.23, 1901.92)', 'MP62 (1348.99, 1395.63)']);
       expect([all.length, new Set(all.map((r) => r.map)).size, mounted, unmounted.length, legsNotRun.length]).toEqual([39, 14, 36, 3, 0]);
     }
   });

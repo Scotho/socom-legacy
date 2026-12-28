@@ -170,6 +170,8 @@ export const FLINCH_CLIPS: readonly string[] = [...new Set(FLINCH.flatMap((r) =>
  * under half (`flinchStance`, from the mover's action, `flinchBodyOf`). [reading: 0x11 / 0x13 / 0x19 are named from
  * the rows they give (research 179 s11.6's interpretive step); the `+0x1060` bit 4 that forces the prone row
  * (L458777) and states 7-10 have no port counterpart; the base is the posture, `stand` while a crouch runs]
+ * HS-064 part 4: the same row is written to the wanted stance (`+0x374`) at every such hit, the flinch taken or refused
+ * (r0004 `FUN_005a5d20` D4:L499734-499850, the write D4:L499802-499804): `../mover` `Walker.layHitStance`.
  */
 export const FLINCH_STANCE_READING = 'origin under half' as const;
 
@@ -230,8 +232,9 @@ export function deathStanceOf(w: { stance: Stance; posture: Stance; action: { na
   flinchedSince = false): Stance {
   // The Codex second read cx-1747 (F1): the arm asks the CURRENT play (`FUN_0057d220`, D4:L478054-478067), and an accepted
   // flinch replaces the play (`FUN_005a2690` D:L460018-460025; the stack cleared, `FUN_0058a4d0`) -- so after a flinch
-  // taken since the change began no transition is current and the row is the raw word's. The port's mover keeps its
-  // action through a flinch; the caller says whether one was taken since (`flinchedSince`).
+  // taken since the change began no transition is current and the row is the raw word's. Since HS-064 part 4 the port's
+  // mover ends the change with the flinch too (`Walker.layHitStance`), so no change is found here that a flinch was taken
+  // in: `flinchedSince` changes no row any more (it was built when the mover kept its action through a flinch).
   if (flinchedSince) return w.stance;
   return flinchStance({ ...flinchBodyOf(w), posture: w.stance });
 }
@@ -249,7 +252,7 @@ export function deathStanceOf(w: { stance: Stance; posture: Stance; action: { na
  * `landBackwards`, and `landDeath`, which a living body online plays only as the forward knock's landing); the heavy
  * landing's `hit` and `hitStomach` (the long hits `Hit01` and `Hit stomach01`); a swap, full-body or the moving overlay;
  * a launcher raise or lower. Allowed: the jump, the launch and the fall, the soft and hard landings, the get-ups, the
- * stance transitions (whole-body over them: the transition's clock runs on under the flinch, `FLINCH_LAYER_PLACEHOLDER`),
+ * stance transitions (HS-064 part 4: popped by it, `Walker.layHitStance`),
  * the climbs and the step-up, the peek. R4P-227: the motion flagged 0x40 and the turret (`+0xeb8`) are the START's
  * (`flinchStartRefused`: `FLINCH_LOOPED_GATE_READING`, `FLINCH_MOUNTED_READING`), never this per-frame predicate's; the
  * restrained / turret anim sets (`+0x528`) are not built. [reading: the hang taken as the ladder's state; the climbs other than the
@@ -288,13 +291,16 @@ export interface FlinchGateBody {
 export const FLINCH_LOOPED_GATE_READING = 'a locomotion set on top, no one-shot, no traversal clip, on the floor' as const;
 
 /**
- * R4P-227: whether the turn or step in place (`seal_step`, `seal_crouch_step`) and the stop after a stick release
- * (research 217: type 0x11 before 0x12) carry flag 0x40 is unread. The port's ground state is `idle` there, so it
- * FLINCHES meanwhile. Research 80 (the jump's rule, `FUN_0057e1b0`) reads the turn steps as looped, which would refuse it
- * unless their type is 1, 0x12 or 0x1a (unread). What settles it: the top play's `+0x28` and type while turning in place,
- * one more FLINCH-PC3 leg.
+ * HS-064 part 1 (research 179 s11.4; reading, pending review): the turn in place is a looped top, so it REFUSES the
+ * flinch's start as the run does (r0004 `FUN_005a8200`: the flag 0x40 test D4:L501048, the three idles D4:L501070-501072).
+ * The turn's plays are 0x10 standing (`FUN_0058b680` D4:L485328-485343), 0x15 crouched (`FUN_0058a290` D4:L484861-484877)
+ * and 0x1c prone (`FUN_00589bc0` D4:L484571-484586), none of them 1, 0x12 or 0x1a; their clips are `looped` 1 on the disc
+ * (`motion.rdr`: `seal_step`, `seal_crouch_step`, `seal_prone_turn`, the pistol's, the launcher set's
+ * `seal_launcher_step`). *Was* `'the turn in place flinches'`. The stop after a crouch run is no turn: `Stand -> Crouch`
+ * (0x11, D4:L484978-484987; `seal_stand2crouch` looped 0) or the idle is on top, and it flinches. The port's stand-in is
+ * `Walker.turningInPlace`.
  */
-export const FLINCH_STEP_TOP_READING = 'the turn in place flinches' as const;
+export const FLINCH_STEP_TOP_READING = 'the turn in place is a looped top: no flinch' as const;
 
 /**
  * R4P-227 (research 179 s11.4; reading, pending review; FLINCH-PC3 leg 5 agrees, unscored): `FUN_005a2690` starts no
@@ -305,13 +311,15 @@ export const FLINCH_STEP_TOP_READING = 'the turn in place flinches' as const;
 export const FLINCH_MOUNTED_READING = 'Player.mounted' as const;
 
 /**
- * R4P-227 (`FLINCH_LOOPED_GATE_READING`): a looped locomotion is the top play -- the ground ran a set, nothing on it: no
+ * R4P-227 (`FLINCH_LOOPED_GATE_READING`): a looped locomotion is the top play -- the ground ran a set, or the body turns
+ * in place (`Walker.turningInPlace`, `FLINCH_STEP_TOP_READING`), nothing on it: no
  * mover action (`bodyOwner`) and no room one-shot (`oneShotOnTop`, review F1). The airborne clause adds no rule of the
  * original (r0004 0x5a8850-0x5a8a50 reads neither `+0x105e` nor `+0x1061`): it is implied by the `fall` action the air
  * starts (`../mover` `setAirborne`, which `bodyOwner` reports), kept as a guard that agrees.
  */
-export function flinchLoopedTop(walker: { readonly ground: { readonly state: string }; readonly airborne?: boolean; bodyOwner(): unknown; oneShotOnTop?: (() => boolean) | null }, traversal: { clip: string } | null): boolean {
-  return traversal === null && walker.airborne !== true && walker.bodyOwner() === null && walker.oneShotOnTop?.() !== true && walker.ground.state !== 'idle';
+export function flinchLoopedTop(walker: { readonly ground: { readonly state: string }; readonly airborne?: boolean; readonly turningInPlace?: boolean; bodyOwner(): unknown; oneShotOnTop?: (() => boolean) | null }, traversal: { clip: string } | null): boolean {
+  return traversal === null && walker.airborne !== true && walker.bodyOwner() === null && walker.oneShotOnTop?.() !== true
+    && (walker.ground.state !== 'idle' || walker.turningInPlace === true);
 }
 
 /**
@@ -393,6 +401,21 @@ export const RESPAWN_PROMPT_S = 5;
  * clock waits for max(`RESPAWN_PROMPT_S`, this) of the room's ticks, as the room's own `respawnReady` does.
  */
 export const RESPAWN_FADE_S = 10;
+/**
+ * LATER 1843 (atlas LEADS L204; reading, pending review): a spawn fades the body in from alpha 0 at 4.0 a second
+ * (`FUN_0059f660` D4:L496718-496723), and the death fade runs at 0.1/s from the alpha the body had (`FUN_0059d4a0`
+ * D4:L495437-495447), so the press waits max(> `RESPAWN_PROMPT_S`, `deathFadeS(alpha)`). The room's
+ * `SPAWN_FADE_IN_PER_S` (`match/src/room.ts`, pinned equal by `respawnPrompt.test.ts`).
+ */
+export const SPAWN_FADE_IN_PER_S = 4;
+/** The body's alpha `sinceSpawnS` seconds after its spawn (LATER 1843). */
+export function spawnAlpha(sinceSpawnS: number): number {
+  return Math.min(1, Math.max(0, SPAWN_FADE_IN_PER_S * sinceSpawnS));
+}
+/** The seconds a body that died at `alpha` takes to fade to 0 at 0.1/s (LATER 1843): `RESPAWN_FADE_S` from whole. */
+export function deathFadeS(alpha: number): number {
+  return RESPAWN_FADE_S * alpha;
+}
 
 /**
  * The body fades from 1 to 0 at 0.1 a second once dead (`FUN_005979a0` L454491): gone after this many seconds. NU-4
@@ -446,9 +469,11 @@ export const OWN_BODY_FADE_READING = '10 s respawn, none classic' as const;
  * respawn rule. The room's victory offer (`Room.victoryStatus`'s `present`) and the page's bodies (`RemotePlayers`, the
  * join envelope's corpses) read it alike.
  */
-export function corpseShownS(rules: Rules, whose: 'own' | 'other', waiting = false): number {
+export function corpseShownS(rules: Rules, whose: 'own' | 'other', waiting = false, deathAlpha = 1): number {
   if (rules === 'classic' && !waiting) return Infinity;              // CLASSIC_BODY_STAYS_READING, OWN_BODY_FADE_READING
-  return whose === 'own' ? BODY_FADE_S : Infinity;                    // OWN_BODY_FADE_READING; REMOTE_BODY_FADE_READING
+  // LATER 1843: the own fade runs from the alpha the body died with (`deathAlpha`, the client's `deathAlpha`): under 1
+  // when it was killed inside its spawn's 0.25 s fade-in, so the corpse goes sooner.
+  return whose === 'own' ? BODY_FADE_S * Math.min(1, Math.max(0, deathAlpha)) : Infinity;   // OWN_BODY_FADE_READING; REMOTE_BODY_FADE_READING
 }
 
 /**

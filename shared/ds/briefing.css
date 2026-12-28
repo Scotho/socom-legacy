@@ -1,0 +1,47 @@
+/* Reusable launcher surfaces. A straight leading edge marks selection. Focus stays outside the row. */
+@layer s2u.components {
+  .s2u-sheet {
+    color: var(--s2u-lx-ink);
+    background:
+      radial-gradient(ellipse 58% 1rem at 65% 0%, color-mix(in srgb, var(--s2u-lx-glow) 12%, transparent), transparent 100%),
+      var(--s2u-lx-panel);
+    border: 1px solid color-mix(in srgb, var(--s2u-lx-sheet) 36%, transparent);
+    border-radius: var(--s2u-radius-lx-tile);
+  }
+  .s2u-choice {
+    display: flex; position: relative; isolation: isolate; align-items: center; text-align: left;
+    min-width: 0; min-height: var(--s2u-hit-min); padding: .75rem 1.25rem .75rem 1rem;
+    gap: .75rem; cursor: pointer; border: 0; border-radius: var(--s2u-radius-lx-row);
+    background: transparent; color: var(--s2u-lx-ink);
+  }
+  .s2u-choice::before {
+    content: ""; position: absolute; inset: 0; z-index: -1; border-radius: var(--s2u-radius-lx-row);
+    pointer-events: none; background-color: color-mix(in srgb, var(--s2u-lx-sheet) 12%, transparent);
+    border: 1px solid var(--s2u-lx-edge);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .s2u-choice::before { transition: background-color var(--s2u-dur-fast), border-color var(--s2u-dur-fast); }
+  }
+  @media (hover: hover) {
+    .s2u-choice:where(:hover:not(:disabled))::before {
+      background-color: color-mix(in srgb, var(--s2u-lx-sheet) 24%, transparent);
+      border-color: color-mix(in srgb, var(--s2u-lx-sheet) 52%, transparent);
+    }
+  }
+  .s2u-choice[aria-checked="true"], .s2u-choice[aria-current="true"] { color: var(--s2u-lx-accent-hi); }
+  .s2u-choice[aria-checked="true"]::before, .s2u-choice[aria-current="true"]::before {
+    background-color: color-mix(in srgb, var(--s2u-lx-accent) 14%, transparent);
+    border-color: color-mix(in srgb, var(--s2u-lx-accent) 45%, transparent);
+    background-image: linear-gradient(var(--s2u-lx-accent), var(--s2u-lx-accent));
+    background-repeat: no-repeat; background-size: 3px 100%;
+  }
+  .s2u-choice:focus-visible, .s2u-choice.is-pad-focused {
+    outline: var(--s2u-focus-w) solid var(--s2u-lx-accent-hi); outline-offset: var(--s2u-focus-offset);
+  }
+  .s2u-choice:disabled, .s2u-sheet .s2u-action:disabled { cursor: wait; opacity: .65; }
+  @media (forced-colors: active) {
+    .s2u-choice { border: 1px solid ButtonText; }
+    .s2u-choice[aria-checked="true"], .s2u-choice[aria-current="true"] { border-color: Highlight; text-decoration: underline; }
+    .s2u-choice:focus-visible, .s2u-choice.is-pad-focused { outline-color: Highlight; }
+  }
+}

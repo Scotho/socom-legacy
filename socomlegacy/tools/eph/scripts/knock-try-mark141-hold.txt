@@ -1,0 +1,13 @@
+# EPH script (tools/eph/script.ts grammar). BATCH-B (BeginKnockLanding r0004:0x00585b50): CAN A KNOCK BE STAGED on M51 slot 5? The kit has no M67; try the MARK141 (flash-bang) at the player's own feet.
+# Starts from the EPH bench state 5 on r0004 (M51 insertion, standing, rifle down, Help OFF; PC 4 rig A). Kit (pc4 bench memory): M4A1 SD, Mark 23 SD, slot 4 MARK141 x6; select slot 4 by R2, d-pad down, R2.
+# Look: actionId / topActionId / posture / stanceRequest after the bang (a knock's fall, landing and get-up actions), or nothing (the MARK141 does not knock: not stageable on this state).
+500 r2 1
+600 r2 0
+900 down 1
+1000 down 0
+1300 r2 1
+1400 r2 0
+1800 rdown 1    # look down at the feet
+2400 rdown 0
+2800 r1 1       # throw: held 1 s (a 100 ms tap did not throw, knock-try run 1)
+3800 r1 0

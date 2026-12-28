@@ -112,7 +112,7 @@ describe('the asset source by the URL', () => {
   it('main.ts asks for the served index only through the devmode source, never the maps path on its own', () => {
     // The one fetch of the served index goes through `served(SERVED)`, and SERVED is `startSource`'s answer.
     expect(main).toMatch(/const SERVED: SourceRequest \| null = startSource\(SEARCH, MAPS\)/);
-    expect(main).toMatch(/SERVED \? await served\(SERVED\) : false/);
+    expect(main).toMatch(/hasServed: \(\) => \(SERVED \? served\(SERVED\) : Promise\.resolve\(false\)\),/);   // LATER 2469: asked through `bootChoice`
     expect(main).not.toMatch(/fetch\(`\$\{MAPS\}/);
   });
 });

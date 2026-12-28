@@ -46,6 +46,6 @@ describe('S3b item 8: the content loader is a dynamic import, out of the decode 
   });
 
   it('the workers are ES module bundles (vite worker.format es), which Rollup code-splits and tree-shakes', () => {
-    expect(src('vite.config.ts')).toMatch(/worker: \{ format: 'es' \}/);
+    expect(src('vite.config.ts')).toMatch(/worker: \{ format: 'es', plugins: \(\) => \[crossroadsXmasPlugin\(xmas\)\] \}/);
   });
 });

@@ -151,13 +151,17 @@ export function thawMesh(f: FrozenMesh): EditMesh {
 export function freezeGeometry(g: WorldGeometry, prev: FrozenGeometry | null): FrozenGeometry {
   const before = new Map<string, FrozenMesh>();
   for (const o of prev?.objects ?? []) if (!before.has(o.id)) before.set(o.id, o.mesh);
+  // The first object on each mesh, found in one pass (reader 3's third reread, S2: the objects were searched from the
+  // first for every mesh).
+  const firstOn = new Map<EditMesh, GeoObject>();
+  for (const o of g.objects) { const m = o.mesh; if (!firstOn.has(m)) firstOn.set(m, o); }
   const made = new Map<EditMesh, FrozenMesh>();
   const frozenOf = (o: GeoObject): FrozenMesh => {
-    let f = made.get(o.mesh);
+    const m = o.mesh;
+    let f = made.get(m);
     if (!f) {
-      const first = g.objects.find((x) => x.mesh === o.mesh)!;
-      f = freezeMesh(o.mesh, before.get(first.id) ?? null);
-      made.set(o.mesh, f);
+      f = freezeMesh(m, before.get(firstOn.get(m)!.id) ?? null);
+      made.set(m, f);
     }
     return f;
   };

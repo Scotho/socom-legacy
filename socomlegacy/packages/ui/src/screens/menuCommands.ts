@@ -206,7 +206,30 @@ export interface MenuCommandsOptions {
   iop?: (set: IopModuleSet) => void;
   /** `FUN_0053df50`: the mission allocator's sweep (`MISSION_MEMORY_PLACEHOLDER`). */
   missionMemory?: () => void;
+  /**
+   * r0004's `r0004:0x0031eb30`: whether the lobby client holds a friend request to me (its record count not 0), which
+   * TestUIVar answers for `FRIEND_INVITATION_TEST_READING`'s names. The port's seat is the friends list's requests to me
+   * (`FriendListCommands.invitationRecords()`); absent, none held.
+   */
+  friendInvitationsPending?: () => boolean;
 }
+
+/**
+ * FRIEND_INVITATION_TEST_READING: the two names r0004's TestUIVar `r0004:0x00279180` treats apart. It compares the
+ * argument with `ConfirmationListVar` (0x00419f60) case-blind (`r0004:0x00198b80`) and, equal, finds
+ * `FriendConfirmationListVar` (0x00419f80) instead (D4:L130128-130132); once a variable is found, a name equal to
+ * `FriendConfirmationListVar` (case-blind) answers `r0004:0x0031eb30` -- the count `DAT_004531d4` not 0
+ * (D4:L223479-223483) -- in place of the value (D4:L130150-130152). So both names, in any case, answer "a request is
+ * pending" when the rows' variable exists, and false when it does not. `DAT_004531d4` is read as the requests to me:
+ * a count of 0x40-byte records searched by name at +0x1c (D4:L223357-223362), the layout of r0001's requests list
+ * (`DAT_0044fe04`, 0x40-byte records, the name at +0x1c; research 268 §2.1) -- by layout, not by a trace. r0001's
+ * `FUN_00278200` has neither step (D:L123344-123364): r0001, superseded by r0004 (OT.R97). Reading, pending review; a
+ * capture of r0004 (FRIENDS with a request pending, CONFIRM open, an update while it is open) proves it. [reading]
+ */
+export const FRIEND_INVITATION_TEST_READING = ['ConfirmationListVar', 'FriendConfirmationListVar'] as const;
+
+/** `r0004:0x00198b80`'s compare: equal letter for letter, case-blind. */
+const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /** `atoi` (`FUN_00191490` -> `strtol(s, 0, 10)`, D:L9969-9977): a leading integer, else 0. */
 export function atoi(s: string): number {
@@ -300,13 +323,18 @@ export class MenuCommands {
   };
 
   /**
-   * `FUN_00278200` (D:L123324-123365): the variable by name; an int != 0, a real != 0.0, a string present and not
-   * empty, an array whose count (+2) is not 0; else -- no name, no var, a type-0 node -- 0.
+   * r0004's TestUIVar `r0004:0x00279180` (the twin of `FUN_00278200`, D:L123324-123365): the variable by name; an int
+   * != 0, a real != 0.0, a string present and not empty, an array whose count (+2) is not 0; else -- no name, no var, a
+   * type-0 node -- 0. r0004 adds `FRIEND_INVITATION_TEST_READING`: the first name is read as the second before the
+   * find, and the second, once found, answers whether a friend invitation is pending in place of its value.
    */
   TestUIVar: UiCommandHandler = (cmd) => {
-    const name = this.arg(cmd);
+    const [alias, rows] = FRIEND_INVITATION_TEST_READING;
+    const arg = this.arg(cmd);
+    const name = sameName(arg, alias) ? rows : arg;
     const v = name === '' ? undefined : this.o.uiVars.find(name);
     if (!v) return false;
+    if (sameName(name, rows)) return this.o.friendInvitationsPending?.() ?? false;
     switch (v.value.type) {
       case 'int': return v.value.value !== 0;
       case 'real': return v.value.value !== 0;

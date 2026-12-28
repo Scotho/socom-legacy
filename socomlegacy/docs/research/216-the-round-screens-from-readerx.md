@@ -103,7 +103,7 @@ XR-05 / PF-14 own it). The page joins the seat's counters to its scoreboard row 
 | `HIT_COUNT_READING` (`match/src/room.ts` `countShot`) | which event counts a shot (+0x54c, round +0x594) and a hit (+0x548, round +0x590) | 179 cites only the ratio's writer (D:L76064-76069), not the counters'. The controller's ruling PF.R20: a shot is one `fire` the room takes and resolves (a shotgun's shell once), a launched round once, a rocket once; a hit one whose ray met a living player's body the room did not refuse -- an enemy's, friendly fire being off (W3.R11), within reach -- once a shell, or a launched round's or rocket's direct hit on one, once a flight; a blast neither | writers traced 2026-11-24 (§9; reading, pending review): Hit `FUN_005458a0`, Shot `FUN_00544fc0`; the hit filtered by class (`HIT_STAT_CLASSES_READING`, built); the shot's own filter `SHOT_STAT_CLASSES_READING` held for the controller's ruling on PF.R20; still open: what refuses a same-side hit upstream of r0004 0x5ab5f0 |
 | `HIT_STAT_CLASSES_READING` (`scene/src/arsenal.ts` `countsHit`; `match/src/room.ts` `directHit`) | the item classes whose projectile counts no hit: the thrown items (121-140, 0x79) and the launched rounds (171-184, 0xab) | r0004 `0x3f2670` on the projectile's own record, before Hit and WasHit at 0x5ab858, 0x5a7c2c, 0x5a7774 (§9); a listing of r0004, one reader | reading, pending review (R4P-105); owed: a capture of an M203 direct hit's stats (YOUR STATS' hit percentage) |
 | `SHOT_STAT_CLASSES_READING` | the item classes whose release counts no shot: 0xab, 0xb9, 0x79, 0x97, 0xbe, 0xe6 | r0004 `0x3f4070` = `FUN_003d1e20` D:L324468-324485, before Shot in the fire function (§9) | *note only* -- not built: the port counts a launched round, a rocket and the MGL turret's round a shot (PF.R20), held for the controller's ruling |
-| `HIT_STATS_RECEIVER_READING` | whether a receiving console's count (0x5a7660: a shotgun's hit only) is the one a results screen or the stats upload reads | which console's block is read online is not traced (§9) | *note only* -- not built; owed: the readers of the round block online (`FUN_002be150`'s neighbourhood) |
+| `HIT_STATS_RECEIVER_READING` | whether a receiving console's count (0x5a7660: a shotgun's hit only) is the one a results screen or the stats upload reads | which console's block is read online is not traced (§9) | *note only* -- settled 2026-12-22, nothing to build (§9; reading, pending review) |
 | `ROCKET_BLAST_HIT_READING` | whether a rocket's blast counts a hit | whether radius damage enters the part-hit path (`FUN_005abbc0` D:L464698-464765) that calls Hit is not read (§9) | *note only* -- not built: a blast counts no hit (PF.R20); owed: a read of the blast's damage path |
 | `HEADSHOT_COUNT_READING` (`match/src/room.ts` `kill`) | when +0x544 (round +0x58c) counts | a headshot is a head hit, part 0, death cause 3 (research 91 s1, L464739-464743), but the counter's writer was not traced; PF.R21: a kill whose fatal part is the head (a shotgun volley's last pellet names it, as the death clip does) | open: the writer of round +0x58c |
 | `FINAL_TITLE_READING` (`viewer/src/roundScreens.ts`) | which of FINAL ROUND's two `TitleBar` objects is drawn | the dialog holds the CONTROLS caption (75,50) 1.75 and a `font_titlebar_01` GAME COMPLETE at (15,45) 0.95; no script names either and the loader keeps both (203 s12); PF.R24: the first only | open: a FINAL ROUND capture (the owner's session S2, research 206 s4.4) |
@@ -243,7 +243,7 @@ r0004 is the specification.
   flight)`); a bullet's and a shell's hit (`bulletHit`, `volleyHit`) are a firearm's, whose class always counts. Tests:
   `scene/test/arsenal.test.ts` (the predicate over the ranges' edges), `central/test/roundStats.test.ts` "R4P-105" (an
   M203 FRAG dud's direct hit no hit, its damage pinned as it was; a dropped M67's blast no hit; a LAW HEAT dud's direct
-  hit still a hit). `signals.hits` / `hitsByPart` follow `shotsHit` (the same call).
+  hit still a hit). 
 - **What the player sees (corrected 2026-11-24 after a rendered check).** On this build the thrown items (M67, HE and
   the rest of class 0x79) carry `impact: false` (`scene/src/projectile.ts`), so the room's `flyFrame` never casts them
   against a body and `directHit` never meets one: a grenade's blast never counted a hit before R4P-105 either, and the
@@ -266,6 +266,13 @@ r0004 is the specification.
   - *A receiving console* (`HIT_STATS_RECEIVER_READING`, *note only*): 0x5a7660 looks the record up only for class 0x51
     (a shotgun, 0x5a7734-0x5a7758), so a receiver counts only a shotgun's hit; which console's block the results screen
     and the stats upload read online is not read. The room is one authority and counts once.
+    *Settled 2026-12-22 (two readers, source only; reading, pending review):* the count it feeds, times hit (+0x10), is
+    folded for the local body only (D4:L82137-82160) and packed by `FUN_0054a450` into a copy that is never read
+    (D4:L170817-170848): no screen, packet or saved record found carries it. The offline gate is the same
+    (D4:L502610-502622). Nothing to build.
+    The same branch also raises hits (+4) on that console's copy of the shooter (D4:L500561-500564), and hits are shown,
+    as the hit percentage; but the percentage reads the local player's own block only (D4:L58719, D4:L58977,
+    D4:L82186-82190), so nothing is owed for it either.
   - *A rocket's blast* (`ROCKET_BLAST_HIT_READING`, *note only*): whether a blast's radius damage ever enters the
     part-hit path that calls Hit (`FUN_005abbc0` D:L464698-464765) is not read; the port counts a blast no hit
     (PF.R20), which for 121 and 171 agrees either way.

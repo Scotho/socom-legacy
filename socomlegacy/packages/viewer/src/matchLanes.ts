@@ -96,6 +96,10 @@ export function playerLanes(l: LaneParts, before: Input, after: Input, dt: numbe
   // pad's reader takes Triangle's button from the game while the profile's Prone is bound (`./controllerInput` `poll`;
   // the review's F1 moved the gate there from here, where the profile is not known), so `after.stance` is taken as given.
   // OT.R107: a SEPARATE Prone bind's Triangle (`Input.stanceOff`) is Triangle's action only, never the stance (`stanceLane`).
-  l.stanceButton.lanes(walk.stanceMode?.() ?? PRONE_POP_ADAPTATION, { triangle: walking && stanceLane(after), prone: walking && after.prone, ...(walking && after.stanceLength !== undefined ? { triangleLength: after.stanceLength } : {}), ...(walking && after.stanceTimed ? { triangleTimed: true } : {}) }, dt, walk);
+  // LATER 3598: a pressure pad's press is the original's light or full one, acted on the frame it is decided. One a menu took
+  // never comes here: the pages drop it (`GamePad.cancelStancePress`).
+  const press = walking && !after.stanceCancelled ? after.stancePress : undefined;
+  if (press === 'light') walk.crouch();
+  l.stanceButton.lanes(walk.stanceMode?.() ?? PRONE_POP_ADAPTATION, { triangle: walking && stanceLane(after), prone: walking && after.prone, ...(press === 'full' ? { full: true } : {}), ...(walking && after.stanceLength !== undefined ? { triangleLength: after.stanceLength } : {}), ...(walking && after.stanceTimed ? { triangleTimed: true } : {}) }, dt, walk);
   firearm.viewLanes(walking);                         // the view from the head past third person, the scope's walk, the binoculars
 }

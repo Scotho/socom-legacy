@@ -136,7 +136,7 @@ describe("the README says what the address and the offline match do (review 2, m
     expect(RETIRED_PARAMS).not.toContain('rules');
     const links = section('**Shareable links** (owner','\n\n');
     expect(links).toMatch(/`rules=classic` or `rules=respawn` \(OT\.R71\)/);
-    expect(links).toMatch(/`online=off`, `shared` or `local`\. On load/);
+    expect(links).toMatch(/`online=off` or `local`\. On load/);
   });
 
   it('the Offline match section is classic: no respawns, the lone SEAL dead gives the Terrorists the round', () => {

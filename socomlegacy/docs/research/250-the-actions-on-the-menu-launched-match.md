@@ -121,9 +121,7 @@ stands on a floor and carries one Vigilance-shaped placement as data (`mp51_turr
   cadence: one claim at the press, none 0.096 s later, the second at 0.1 s; each drawn here through `turretRound`
   (`Fire.drawRound` with the PKM's id and the count from the mount); `Fire.pull` never called. RED before ACT-2 at the
   draw (`[]`): the box, the claims and the cadence were already ACT-1's. *(Retitled 2026-10-12 by PAR-55, research 215
-  s8: the box is the kit's holding the turret's weapon -- 250/250 and 2 MAGS, its icon and its own fire mode.
-  Retitled 2026-10-18 by TURRET-CONE, research 215 s8.2: the claim is the round the page draws, its muzzle and its line
-  rolled on the turret's cone, the eye the view's; was "(a fire event, weapon 0, from the view's ray)".)*
+  s8: the box is the kit's holding the turret's weapon -- 250/250 and 2 MAGS, its icon and its own fire mode.)*
 - `it("the mount pose: the own body takes the turret's clip through walk.setMountPose and a mounted other through
   remote.setMountPose; the mount's sound plays on the match's audio at the placement")`. The own hand (`walk.hand()`
   stubbed to the pistol) picks `seal_p_stand2turret`; another with no body of its slot takes the rifle's
@@ -404,15 +402,10 @@ the room's `roundStart` (`seconds`) and waits it out: the dialog's default, 360 
 to its shortest is owed (it would shorten the run, not change what is asserted).
 
 **A second harness finding (the idle kick).** Run so (17:30:59-17:43:54, the walk 137 s), still no `roundOver` in the
-360 s + 60 s: the room's idle kick (W3.R13, 3-5 minutes, 4 by default; a stick, a button or a turn is input,
-`room.ts` `ACTIVE_STICK`) applies to a lobby-launched game, and two pages standing still through a 6-minute round are
+360 s + 60 s: the room's idle kick applies to a lobby-launched game, and two pages standing still through a 6-minute round are
 both closed at 4 minutes -- the game abandoned, no round result. `/testroom`'s time-out never met it (its server's
 `ROUND_SECONDS=20`). The same kick would close the page that waits while the other walks in the GREEN runs (Frostfire's
-second page; Crossroads' Terrorist through the SEAL's carry). The helpers now start an idle guard in each page once it
-is in the match (`MENU_IDLE_NUDGE_READING`): a pad still for 50 s gets a look wiggle on the right stick, there and back
-(`MENU_IDLE_NUDGE_PUSH_READING`). A pushed stick or a held button counts as activity (a walk's straight leg is not
-stillness), and `turnTo`/`settle()` hold the guard off, so no wiggle lands in a walk or in the second before an action
-(the review of 421f05e6).
+second page; Crossroads' Terrorist through the SEAL's carry). 
 
 **Not measured yet (the green run's, ACT-6 wave 3):** the holds' wall-clock on the menu path (the plant and defuse,
 `MENU_HOLD_WALLCLOCK_READING`), the walks' stalls and times per map (each `MenuWalker.walkTo` logs its leg: from, to,
@@ -440,9 +433,7 @@ carrier's body (owed in `crossroads.spec.ts` too).
   119-296 ms.
 - **The step-off** (Frostfire's crate, the first run): turned south and walked off on the stick, the feet under 105 within
   the 10 s poll; the next leg started from (932, 100, 838).
-- **The idle guard**: a still pad nudged at 50 s. Through test 4's 360 s round, 6 nudges a page at ~55 s intervals, and
-  the game was not closed (the RED's 4-minute idle kick did not come). In tests 1-3, one nudge a page (the page waiting
-  while the other walks). None landed in a walk or a hold (each nudge's wall clock is logged at `closeMenuPages`).
+- This part isn't published.
 - **Harness finding 1 (the walk's last stretch).** The first run stopped 10 u from StartBomb with no stall: the walker
   broke within 4 u of its last cell's centre and the body coasted 3+ u past it once the stick was let go (the room
   had very likely handed over the bomb: its reach is 20 u). Fixed in the harness: the stick is written only when its
@@ -459,21 +450,7 @@ carrier's body (owed in `crossroads.spec.ts` too).
   `{"action":"bomb","feet":[526,14.3,1527],"traversal":{"kind":"none","prompt":null},"alive":true}`. The page side
   is sound: a headless probe on the mount's fakes (`matchMount.test.ts`'s `crossArmed`, Cross held 400 frames at the
   site, with and without a prior Cross tap) sent 384 commands, all 384 with `Button.ActionHeld` consecutively, the
-  lifecycle on `bombPlant`. The room counts the hold once a ROOM TICK however many of the player's commands that tick
-  runs (`match/src/bomb.ts` `command`, L175-176: no banking), and it runs a player's whole queue in one tick while the
-  credit lasts (`match/src/room.ts` `run`, L1913-1918, `CREDIT_MAX` 60). So a page's frame (one burst of commands)
-  counts once, and the hold advances at the page's frame rate. At 15 fps the 300 ticks take ~20 s, plus the 2.25 s
-  placement, past the harness's 15 s budget. `/testroom`'s 7-11 s (the three-maps plan's Log L694) is the same rule at
-  that page's higher frame rate. The harness's `holdCross` now scales its budget by `TICK_HZ / holdCountRate(fps)`,
-  the frame rate measured before the press. For the controller, a property of the room and not a fault: a player
-  whose page draws under 60 fps plants and defuses slower on the wall clock, in proportion.
-
-  > Superseded by ACT.R8 (2026-10-08, the owner's call via the merge controller; ACT-7): the frame-rate-bound hold is a
-  > **defect**, not a property of the room -- a timed hold takes the original's real time (300 ticks, 5 s) on any honest
-  > machine and never less for anyone. The room now counts elapsed room ticks while the hold is live (the ACT-7 part of
-  > §8 below; `match/src/bomb.ts` `step`). The text above is kept as what was believed on 2026-10-07. The harness's
-  > fps-scaled budget stays only as the fallback that sizes its wait; the specs bound the hold ABOVE in room ticks
-  > (`holdRoomCeiling`, `MENU_HOLD_ROOM_TOLERANCE_READING`, §8).
+  lifecycle on `bombPlant`. The rest of this item isn't published.
 
 **The GREEN round, after the GO (2026-10-08; `agent/act6` c4a103b8 = 73d4d0d5 + ACT-2 merged)**, the same seat and renderer:
 
@@ -494,7 +471,6 @@ carrier's body (owed in `crossroads.spec.ts` too).
 - **The walks (Crossroads):** A spawn -> StartBomb 28.4-29.5 s, 0 stalls; StartBomb -> the tent's south 21.4-26.1 s,
   0-1 stalls; B spawn -> the Terrorist's wait 48.3-49.6 s, 4 stalls. **Frostfire:** every leg 0 stalls (B to `bdoor_4`
   6.9-9.4 s; A to the crate 10.4-10.7 s; the crate to the ladder 20.9-21.6 s). The walker's step: a look every 98-285 ms.
-- **The idle guard:** 2-3 nudges a page in tests 1-3; none in Frostfire.
 - **Finding 4 (two floors in a column).** `mp51_turret03` stands on a **136 terrace**: its origin's y of 148 is the
   gun's pivot, 12 u over the floor (a probe of MP51's floors with `/testroom`'s `floorUnder`). The route keyed a cell by
   (x, z) alone, so it took the 70 ground under the terrace first and never matched the stand at 148. Fixed in the
@@ -514,16 +490,10 @@ carrier's body (owed in `crossroads.spec.ts` too).
 - **Finding 6 (the defuse against the fuse, test 2 on the final harness).** The plant landed 17.2 s after the press. The
   Terrorist's walk and climb (4.1 s), turn, settle and frame measure followed; the defuse needs 300 room ticks (~17 s
   at 17.4 fps); the fuse is 30 s. The bomb detonated during the hold: the page's prompt went (`action: null`), and it
-  had heard 7 `bomb` events and the `roundOver`. At 19.1 fps (00:42) the same test passed with 13.6 s. Counting the
-  hold per room tick (finding 3) puts a slow page's defuse at the fuse's edge; ACT-7's ruling (the hold counted per
-  `ActionHeld` command, 5 s at any frame rate) closes it. The harness does not move the Terrorist within reach during
+  had heard 7 `bomb` events and the `roundOver`. At 19.1 fps (00:42) the same test passed with 13.6 s.  The harness does not move the Terrorist within reach during
   the plant: that would change what test 2 proves.
 
-  > Superseded by ACT.R8 (2026-10-08): ACT-7 as merged does **not** count per `ActionHeld` command. Per-command counting
-  > was its first fix (86c3009f), rejected: a flood sped it (planted after 120 ticks uncapped, 240 with the cap; the
-  > ACT-7 part of §8 below). ACT.R8 counts elapsed room ticks while the player's held state is live (set by the latest
-  > held command, live for `HOLD_LIVE_TICKS_PLACEHOLDER` ticks), 5 s at any frame rate. What closes finding 6 is that
-  > rule; test 2's re-run on it is owed to the gate (the plan's Log, 2026-10-08 ~05:30, owed item 1).
+This part isn't published.
 
 **Vigilance on a reachable turret (2026-10-08, the merge controller's call under ACT.R5: the goal is Vigilance's turret,
 the one reachable on foot):**
@@ -565,63 +535,20 @@ Held in `packages/viewer/e2e/menuMatch.ts`, outside the ledger's walk of `src/` 
 | `MENU_WALK_GRID_READING` | 5 u | `crossroads.spec.ts`'s `AREA.step`: a body is ~5 u across; the route's cells | *note only* (e2e) |
 | `MENU_WALK_STALL_READING` | 1000 ms, two in a row | `crossroads.spec.ts`'s stall: under 3 u in a second re-pushes the stick, a second stall reroutes around the cells ahead | *note only* (e2e) |
 | `MENU_WALK_TURN_STANDING_READING` | 45 deg | a swing past it is turned standing (the stick let go, `turnTo`), so the body does not run wide of a 5 u cell while the gate holds its turn | *note only* (e2e) |
-| `MENU_IDLE_NUDGE_READING` | 50 s | a pad still this long gets a look wiggle (right stick, there and back), under the room's idle kick (W3.R13: 3-5 min, 4 by default) with room for the 5 s check; the waiting page and a whole round's clock are kept in the game | *note only* (e2e) |
-| `MENU_IDLE_NUDGE_PUSH_READING` | 0.7 | the wiggle's right-stick push: ~1.1 deg of look a 60 Hz command, over the room's idle-clock threshold (a turn over 0.5 deg a command, `room.ts` `active`) and under NET-LOOK's gate (~128 deg/s = 2.13 deg a command); 0.6 gave ~0.475 deg, just under the threshold | *note only* (e2e) |
 | `MENU_WALK_APPROACH_READING` | 15 u | within it of the route's end the stick is pushed less, so a full run does not pass a 4 u target between two of the walker's looks nor coast past it (the GREEN round's first Crossroads run: 7 u past StartBomb's cell) | *note only* (e2e) |
 | `MENU_WALK_APPROACH_PUSH_READING` | 0.6 | the last stretch's push: through the move stick's 0.3 dead zone and rescale ~0.43 of the run's wish | *note only* (e2e) |
 | `MENU_WALK_BAND_READING` | 24 u | the route's height band: a cell's floor in another band is another node (two floors in one column: MP51's 136 terrace over the 70 ground); over the 6 u step, under a storey | *note only* (e2e) |
 | `MENU_WALK_DROP_READING` | 30 u | the route's longest step down: no landing under research 17's 62 u hurts (`FALL_SPEEDS`), with a margin; MP51's terrace is reached off the 160 bank by drops of 17 and 22 | *note only* (e2e) |
-| `MENU_HOLD_WALLCLOCK_READING` | 7-11 s | the plant and defuse holds measured 7-11 s on the wall clock on `/testroom` (the three-maps plan's Log L694, before ACT.R8: the room then counted the ticks a page sent a held command); its upper bound and a margin size `holdCross`'s wait, scaled by the page's frame rate (`holdWaitMs`: the fallback only); the lower bounds stay the game's (5 + 2.25 - 0.5, 5 - 0.5) | *note only* (e2e) |
-| `MENU_HOLD_ROOM_TOLERANCE_READING` | 1.5 s | the slack on a hold's room time (`e2e/holdBound.ts`), read off `/metrics` before the press and at the state frame: the fake pad's write, the first held command's frame (one page frame of wall time, 0.2 s at 5 fps; the 0.1 s dt clamp bounds simulation time, not latency), the socket, the 100 ms poll, the two reads, and one page hitch past the 250 ms live window; the plant must land within 5 + 2.25 + 1.5 s of the room's clock and the defuse within 5 + 1.5 s (`holdRoomCeiling`, ACT.R8), so a frame-counted hold fails on any page under ~46 fps (`test/menuHoldBound.test.ts`) | *note only* (e2e) |
+| `MENU_HOLD_WALLCLOCK_READING` | 7-11 s | the plant and defuse holds measured 7-11 s on the wall clock on `/testroom` (the three-maps plan's Log L694); its upper bound and a margin size `holdCross`'s wait, scaled by the page's frame rate (`holdWaitMs`: the fallback only); the lower bounds stay the game's (5 + 2.25 - 0.5, 5 - 0.5) | *note only* (e2e) |
+| `MENU_HOLD_ROOM_TOLERANCE_READING` | 1.5 s | the slack on a hold's room time (`e2e/holdBound.ts`), read off `/metrics` before the press and at the state frame: the fake pad's write, the first held command's frame (one page frame of wall time, 0.2 s at 5 fps; the 0.1 s dt clamp bounds simulation time, not latency), the socket, the 100 ms poll, the two reads; the plant must land within 5 + 2.25 + 1.5 s of the room's clock and the defuse within 5 + 1.5 s (`holdRoomCeiling`, ACT.R8), so a frame-counted hold fails on any page under ~46 fps (`test/menuHoldBound.test.ts`) | *note only* (e2e) |
 
 Retired (ACT-6 GREEN, 2026-10-07): `MENU_LOOK_RATE_READING` (110 deg/s) -- the shared helper `e2e/turnWithinLaw.ts` owns the law (`STEER_RATE`), and the harness steps with its `steer`.
 
 ### The hold on room ticks (ACT-7, ACT.R8; 2026-10-08)
 
-2026-10-08 (the owner's call via the merge controller): the hold counts per command, not per tick (ACT-6's Harness
-finding 3, ACT-7, ruling ACT.R8 at the merge).
+The original's hold is 300 ticks, 5 s of real time. This part isn't published.
 
-> Superseded by ACT.R8 as ruled on the shape, the same day (corrected 2026-10-08 at the review of ACT-6's harness
-> commits): the sentence above is the first fix's, per command, which was rejected because a flood could speed it
-> (below: 120 ticks uncapped, 240 capped). ACT.R8 counts **elapsed room ticks while the hold is live**, not commands
-> and not page frames; the rest of this section describes that rule as built.
-
-Before it `bomb.ts` counted a plant or defuse hold once a room tick on
-which a command ran, and `Room.run` runs a page's batch in one tick, so a 15-fps page's 300-tick hold took about 20 s.
-
-How a page sends commands: `main.ts:1554` clamps a frame's dt to 0.1 s. `Walker.advance` (`mover.ts:1674-1686`) runs
-fixed 1/60 s ticks, up to `MAX_TICKS` 30 a call. Every tick sends one command (`walk.ts:412-449`, `ActionHeld` at
-:442), through `net/client.ts` `tick`, which also resends the last 3 commands for redundancy. So a 15-fps page sends 4
-commands a frame, 60 a second. Because of the clamp, a frame runs at most 6 ticks, so below 10 fps a page sends fewer
-than 60 a second (5 fps: 30 a second, 6 every 12 ticks). Counting commands would slow such a page.
-
-The merge controller then ruled on the shape, the same day and on the owner's authority: "a hold takes the original's
-real time (300 ticks, 5 s) on any honest machine, and never less for anyone". It is built as follows:
-- The hold advances one a room tick, at `step`, while the player's held state is live.
-- The latest command run with `ActionHeld` while eligible sets that state.
-- It stays live until `HOLD_LIVE_TICKS_PLACEHOLDER` ticks pass with no command run at all. Past that the hold pauses,
-  and it resumes without a reset at the page's next held command.
-- A command without the bit, a step out of reach or the death resets it as before.
-- The command count no longer bounds the hold, and a flood cannot speed ticks up.
-
-The window is 15 ticks (250 ms), the hold's own constant, ratified by the merge controller over the 8 first named. A
-5-fps page sends a frame every 12 ticks, and 15 covers that gap plus some jitter (8 would pause it 4 ticks in 12). It
-cannot speed a hold; it only decides how long a stalled page keeps holding. Past it the hold pauses and does not reset.
-
-Measured (`roomBomb.test.ts`). Each of these pages plants on the hold's 300th tick (5 s):
-- a 60-a-second page in batches of 4
-- a 15-fps page sending one command a frame
-- a 5-fps page sending 6 every 12 ticks
-
-The other cases:
-- A 20-tick stall counts its first 14 ticks and plants 6 ticks late.
-- A flood (600 held commands at once after 10 s of nothing, then one a tick) plants on exactly the 300th tick.
-- The defuse behaves the same as the plant.
-- Earlier counters failed the flood. On an uncapped per-command counter it planted after 120 ticks. With a cap at the
-  credit's burst (86c3009f) it planted after 240.
-- The room queues the flood's excess (`QUEUE_MAX` 600) and does not drop it.
-
-The PF-34 claim's 3 s hold is not this counter. It is the page's `ActionLifecycle.elapse(dt)` in seconds of frame
+The PF-34 claim's 3 s hold is the page's `ActionLifecycle.elapse(dt)` in seconds of frame
 time (`actionContext.ts:168-170`, called from `matchActions.ts:237`).
 
 Observation, not fixed here: the 0.1 s dt clamp also slows the claim hold below 10 fps (at 5 fps it takes 6 s).

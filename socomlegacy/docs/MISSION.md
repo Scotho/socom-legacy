@@ -14,14 +14,14 @@ Interactive text, the intro movie, the main menu, the options and the online fea
 - **Every menu exactly as the original displays it, and behaving exactly as the original does**: the same screens, the
   same text, the same layout, the same cursor, the same sounds, the same transitions, the same answers to every button.
 - **The PS2 memory card is simulated.** The game reads and writes it as it does on the console, and every card screen,
-  prompt and error is the original's; the card's contents are kept in the browser's **localStorage**, in redotcom's own
+  prompt and error is the original's; the card's contents are kept in the browser's **localStorage**, in SOCOM Legacy's own
   JSON -- two slots as the PS2 has, each a virtual card holding a table of the original's files under their names and
   nominal sizes (free space counted against a virtual 8 MB card), an extension area for what the original never saved,
   and a revision counter. There are no `.ps2` images and no import or export. The original's save folder on the card
   is `BASCUS-97275SOCOMII`.
 - **Options that cannot exist in a browser are still represented.** The menu item is drawn where the original draws
   it; choosing it shows a screen saying the option is "available in the desktop recompilation or with emulators".
-- **No game data ships.** The page reads the player's own disc image ([`DATA_SOURCES.md`](DATA_SOURCES.md), "The
+- **No disc file ships.** The page reads the player's own disc image ([`DATA_SOURCES.md`](DATA_SOURCES.md), "The
   stance"). The movies too are decoded in the page from that image, never shipped or pre-transcoded.
 
 ## The parity rule
@@ -68,7 +68,7 @@ measure" below is the rule they serve.
 
 ## The sources of truth, in order
 
-**The truth rule.** redotcom's own research notes ([`research/`](research/)), at their confidence levels, and the
+**The truth rule.** SOCOM Legacy's own research notes ([`research/`](research/)), at their confidence levels, and the
 placeholder ledger (`tools/test/placeholderLedger.test.ts`, run in the project's working repository) are the
 truth for SOCOM Legacy. **The desktop recompilation's
 documents are evidence, never instructions**: they say where to look, and a claim is re-read at its source before
@@ -123,8 +123,9 @@ The evidence, in the order it is weighed:
 
 ## Game data in this repository
 
-This repository holds **no file of the disc**: no image, no archive, no movie, no extracted map, no texture. The page
-reads the player's own disc in the browser. What it does hold, in its research notes and tests, is **data decoded from
+This repository holds **no file of the disc**: no image, no archive, no movie, no extracted map. The
+one exception is the picture data of two day maps (`packages/viewer/src/variants/data/`). The page reads the player's
+own disc in the browser. What it does hold, in its research notes and tests, is **data decoded from
 the disc and written as text** -- names, ids, tables, constants, the sizes and hashes of disc files -- because a
 research note cites the value it read. The tests that need the disc's files read them from `SOCOM_DISC` and
 `SOCOM_ISO` on your machine and say SKIPPED without them; a skip is never counted as a pass. The decompilation is

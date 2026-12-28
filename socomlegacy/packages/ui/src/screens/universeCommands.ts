@@ -112,6 +112,8 @@ export class UniverseList {
   entriesEnded = false;
   /** `DAT_0044fd88`: the news has ended. */
   newsEnded = false;
+  /** The queries sent so far: only the last one's answer is taken. */
+  private queries = 0;
 
   constructor(private readonly o: { uiVars: UiVarManager }) {}
 
@@ -138,12 +140,23 @@ export class UniverseList {
     return null;
   }
 
+  /** The page's in-page reboot: the console's program starts with neither list, and an answer still on its way is lost. */
+  reboot(): void {
+    this.queries++;
+    this.entries.length = 0;
+    this.newsList.length = 0;
+    this.entriesEnded = false;
+    this.newsEnded = false;
+  }
+
   /** `FUN_002fb340` phase 0 (D:L198737-198746): the entries cleared, the two flags cleared, the query sent. */
   start(service: UniverseService): void {
+    const query = ++this.queries;
     this.entries.length = 0;
     this.entriesEnded = false;
     this.newsEnded = false;
     service.query({ ...UNIVERSE_QUERY }).then((r) => {
+      if (query !== this.queries) return;                        // a later query is out: this answer is not its
       for (const e of r.universes) this.entry(e);
       for (const n of r.news) this.newsChunk(n);
     }, () => { /* never answered: the flags stay clear and the worker runs on */ });

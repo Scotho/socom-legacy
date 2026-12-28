@@ -133,7 +133,7 @@ describe('HOTFIX DOOR-RESET: the room names its door refusals in its dropped tal
     s.use(0);
     for (let k = 0; k < 10; k++) s.use(0, 1);                     // one tick apart, inside the swing's ~17
     expect(s.room.takeDrops()).toMatchObject({ 'door: busy': 10 });
-    // central's `refused` flag counts every key of `signals.refused` (FLAG_REFUSED_PLACEHOLDER, a seat a round).
+    // a busy door adds no key to the refused ones
     expect(Object.keys(s.p1().signals.refused).filter((k) => k.startsWith('door: '))).toEqual([]);
     s.p1().alive = false;
     s.use(0); s.use(1); s.use(7);

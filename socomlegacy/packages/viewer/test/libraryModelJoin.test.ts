@@ -54,13 +54,17 @@ const turretShape = (map: LoadedMap): string[] => map.props.filter((p) => /turre
 
 /** The loader's counts before the change (hull polygons, merged world draws, prop groups), per map: every map on the disc. */
 const BEFORE: Record<string, { hull: number; world: number; props: number }> = {
-  MP72: { hull: 9866, world: 164, props: 205 }, MP2: { hull: 3321, world: 142, props: 185 },
+  // MP72's hull: the disc's 9866 and CROSSROADS-ARCH-UNDERSIDE's 13 downward twins (`scene/src/archUnderside.ts`, an
+  // owner's departure, MISSION OT.R236 (1): the two arches' 12, the SEAL flat passage's 1) -- not the join's.
+  MP72: { hull: 9866 + 13, world: 164, props: 205 }, MP2: { hull: 3321, world: 142, props: 185 },
   MP6: { hull: 5887, world: 92, props: 342 }, MP71: { hull: 8948, world: 393, props: 150 },
   MP11: { hull: 3640, world: 140, props: 58 },
   MP1: { hull: 9291, world: 163, props: 216 }, MP5: { hull: 7507, world: 177, props: 47 },
   MP7: { hull: 8387, world: 113, props: 168 }, MP8: { hull: 11853, world: 195, props: 24 },
   MP9: { hull: 14714, world: 235, props: 369 }, MP10: { hull: 10770, world: 248, props: 73 },
-  MP12: { hull: 7970, world: 121, props: 64 }, MP51: { hull: 9006, world: 323, props: 180 },
+  // MP12's hull: the disc's 7970 and RUINS-TERRACE-WEDGE's one face on the terrace over the wedge
+  // (`scene/src/ruinsTerraceWedge.ts`, an owner's departure, HUMAN_TASKS H543; research 462 s3-s4) -- not the join's.
+  MP12: { hull: 7970 + 1, world: 121, props: 64 }, MP51: { hull: 9006, world: 323, props: 180 },
   MP52: { hull: 4734, world: 335, props: 40 }, MP53: { hull: 7659, world: 356, props: 6 },
   MP61: { hull: 5632, world: 420, props: 137 }, MP62: { hull: 6439, world: 333, props: 78 },
   MP64: { hull: 13138, world: 288, props: 280 }, MP73: { hull: 14202, world: 532, props: 250 },

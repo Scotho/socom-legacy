@@ -43,14 +43,7 @@ matches and their weapon breakdown. The Discord LIVE category gets its fourth ch
 
 - **The ledger**: SQLite `results_lines(id, file IN (journal, audit, dead, flags, hosts), line)` (SCHEMA V7,
   `serviceStore.ts:1501-1506`); V8 is `client_errors` (`:1514-1519`) -- **sprint 43's SL-02 said V8 for the respawn
-  tally; V8 is taken, and SL-02 is dropped by this design (Phase A), so V9 is the match tables'.** No per-match table. A counted match writes one `results.audit` entry per account
-  (`stats/results.ts:906-916`): `mark{seq, match{room, serial, startedAt}}`, `at`, `host`, `game{playersAtStart,
-  password}`, `input.seat` (side, joinedInProgress, playedMs, roundsWon/Lost/Drawn, the full `MatchBlock`: headShots,
-  hits, shots, kills, deaths, suicides, teamKills, escortees, objectives, bombs, score), `counters{before, added}`.
-  A counted round writes one entry per account (`:884-888`) with `game.roundKills`, `roundMs`, `sidesAtStart`.
-  Excluded results (respawn, under five, password) keep one `ExcludedLine` (`:443-456`) with the account ids and a
-  round's kills; the match blocks are dropped. Signals (`stats/signals.ts:178-262`: shots, hits, hitsByPart, refusals,
-  rtt, commandRate, build) are stored for counted rounds only; `trade` is dropped (NCW-19, LATER 750).
+  tally; V8 is taken, and SL-02 is dropped by this design (Phase A), so V9 is the match tables'.** No per-match table.
 - **The wire, match → central**: `HostReport { game, match, key, result: HandOver, info: ResultGame, starts }`
   (`hostResults.ts:222-224`); `HandOver = RoomRoundResult | RoomMatchResult` (`match/src/stats/roomResults.ts:71-140`);
   `ResultGame` (`results.ts:219-231`) carries `gameType` (a number), `respawn`, `password`, `playersAtStart` -- **no map,
@@ -62,7 +55,7 @@ matches and their weapon breakdown. The Discord LIVE category gets its fourth ch
   `roundKills` reaches central); bomb planted / defused / detonated with the actor (`:2616-2622`); hostage rescued /
   killed (`:2657-2668`); `RoomOptions` `roundSeconds`, `maxRounds`, `eqLimit`, `allowFriendlyFire`, `maxPlayers`,
   `teamSize` (`:197-281`); joins and leaves (host log lines only).
-- **HTTP**: public, rate-limited (30 per 10 s per address), CORS `*`, GET/HEAD/OPTIONS, 10 s caches
+- **HTTP**: public, CORS `*`, GET/HEAD/OPTIONS, 10 s caches
   (`lobbyLinkHttp.ts:36-46, 64-68, 184-203, 219-306`), mounted `main.ts:324`: `/api/lobby/<id>`, `/online/lobby/<id>`,
   `/api/live`, `/api/ladder`, `/api/ladder/top.png`. Logged-in: `/lobby/*`, `/modern/account`, `/replays`
   (`replay/http.ts:129`; W36.R2 at its header). The Front Worker's `deploy/pages/routes.json` is the route table
@@ -74,16 +67,7 @@ matches and their weapon breakdown. The Discord LIVE category gets its fourth ch
   announced to central by the control-link message `replay { row: HostedReplayRow }` (`controlLink.ts:726`; the row's
   `room` is `game/<map>/<gameId>`, its `startedAt` the file's open at `matchReset`, `room.ts:9387`, no match serial),
   kept by `HostedReplays` in memory (`central/src/replays.ts:20-24`) and lost on a restart until the host's inventory
-  re-sends (H247). A page fetches one from the host's door, `https://<host>.play.socom2legacy.com/replays/<id>`, with
-  a 60 s grant minted by `POST /replays/grant` for a logged-in account from the page origin
-  (`central/src/replays.ts:247-300`, `tickets.ts:469-484` the `acct` claim); the host verifies the grant offline and
-  requires an Origin (`host/src/replays.ts:26-31`). The control link's limits: version 7 exact-match both ways
-  (`controlLink.ts:1022`, `host/src/link.ts:600`), an unknown type closes the link (`link.ts:713`),
-  `CONTROL_MAX_MESSAGE_BYTES` 262,144 (`controlLink.ts:131`); the repository's precedent for a new capability is an
-  additive hello field at the unchanged version. `readHandOver` / `readResultGame` (`hostResults.ts:980-1116`) copy
-  known members and ignore unknown top-level ones; `readBlock` (`:932`) refuses any extra key inside a seat's block.
-  A refused report's raw is dropped past `HOST_DEAD_LETTERS_PER_HOUR_ADAPTATION` = 100 per host per hour
-  (`hostResults.ts:232, 736`). A `RoomMatchResult` exists only at a match's end, not when a side empties
+  re-sends (H247). A `RoomMatchResult` exists only at a match's end, not when a side empties
   (`room.ts:9611`): an abandoned match yields round results only.
 - **Sprint 43's open rows** (its task table `:483-494`): SL-00 (the lane `agent/stats-live`, never cut), SL-01 the public
   player view, SL-02 the respawn tally (dropped here: derived from the match rows, Phase A), SL-03 the day fold, SL-05 `statsApiHttp.ts` with `/api/stats/player/<name>`,
@@ -148,8 +132,7 @@ matches and their weapon breakdown. The Discord LIVE category gets its fourth ch
   public listing reads a table, not memory. `matches.replay_id` is set when a row's `room` and `started_at` match
   within `REPLAY_JOIN_TOLERANCE_MS_ADAPTATION` (5000; the two clocks are the room's own).
 - Indexes on `match_players(account, match_id)`, `matches(started_at)`, `matches(map)`, `replays(room, started_at)`.
-- Written by a `matchRecords` intake beside `hostResults.ts`, one transaction per chunk; a void (`cli/voidMatch.ts`)
-  sets `reason 'void'` and leaves the rows. **Retention**: counted matches' rows are kept as the ledger is;
+- Written by a `matchRecords` intake beside `hostResults.ts`, one transaction per chunk. **Retention**: counted matches' rows are kept as the ledger is;
   uncounted matches' `match_events` are pruned after `MATCH_EVENTS_UNCOUNTED_RETENTION_DAYS_ADAPTATION` (30) by the
   existing retention sweep, the `matches` and `match_players` rows kept (the 24/7 bot lobby writes on the order of
   100k event rows a day otherwise).
@@ -175,29 +158,13 @@ opaque strings of `started_at` and `id`. Every answer carries `adaptations: [...
   `HostedReplays`; the bearer is read only to recognise the operator (the `orphans` list stays the operator's). The
   header's W36.R2 paragraph is rewritten to the new ruling with its date; `REPLAYS_LIST_MAX_PLACEHOLDER` and the id
   pattern stay.
-- **The fetch** `GET /replays/<id>` on central answers **302** to the host's door with a fresh grant in the query --
-  `https://<host>.play.socom2legacy.com/replays/<id>?grant=<token>` -- for any caller, under the public routes'
-  existing limiter only (30 per 10 s per address, the same as every public route) and **no bound of its own** (the
-  owner, 2026-11-07: "no bound"); 404 for an id no row names. A community host's opt-out is a LATER row, not built
-  ("opt out can be something to put in the way later stack"). The grant is the existing 60 s ticket with `public: true` in place
-  of the `acct` claim (`replays.ts:247-300`, `tickets.ts:469-484`); `POST /replays/grant` for a logged-in page stays.
-- **The host's verifier** (`host/src/replays.ts:26-31`) accepts a `public` grant with no account and **without an
-  Origin** (a `curl` has none); everything else about it -- the signature, the 60 s, the id match -- holds. Hosts
-  pick this up on their 15-minute rebuild; until a host has it, central's 302 still points at it and the door answers
-  403 as today: the API's `replay` field carries `available: false` for a host whose hello does not say
-  `publicReplays: true` (the same additive-hello mechanism as B1).
-- `deploy/THREAT_MODEL.md` (or the deploy README's threat section, the builder finds it) gains the row: a host's
-  replay files are served to anyone with a grant central mints for anyone, under the public routes' limiter only
-  (the owner's word); the exposure is the hosts' egress, not a player's data (a replay holds names and moves already public on `/api/live` and in the
-  match rows). H157 is marked answered. The `.s2r` is gzipped bytes; a reader is the replay viewer (`?devmode`), not
-  this API's concern.
+- This part isn't published.
 
 **B5. The Discord LIVE Worker** is not extended beyond SL-07's fourth channel in this work; a per-match post is a
 later ask.
 
 ### What is excluded, by design
-Assists (the original has none; KD not KDA, W43 decision 2); ping, rtt and `commandRate` per player (the signals stay
-in the ledger, never on a public route); IP addresses, hosts' internal names; the `.s2r` parsed on central (the events
+Assists (the original has none; KD not KDA, W43 decision 2); ping per player; hosts' internal names; the `.s2r` parsed on central (the events
 come from the room's report, not from the replay); a web page in the launcher (a later product task reads these
 routes).
 
@@ -207,11 +174,10 @@ routes).
 |---|---|
 | match `test/matchRecord*.test.ts` (new) | `open` / `round` / `close` chunks for a counted, a respawn, an under-five, a CPU and an abandoned match; each chunk under 256 KiB with 500 events; `eventsDropped` said; a bot seat `cpu:<n>`; **nothing sent when central's hello lacks `matchRecords`**; the results path's messages unchanged (`HandOver`, `ResultGame` byte-equal to today's for the same match) |
 | match `test/replay*.test.ts` | nothing new enters the replay stream |
-| host `test/link*.test.ts` | the capability read from central's hello; `matchRecord` forwarded; a public grant verified without an Origin, a non-public one still needing it |
+| host `test/link*.test.ts` | the capability read from central's hello; `matchRecord` forwarded |
 | central `test/serviceStore*.test.ts` | V9 migrates from V8 on a copy of a V8 store; the five tables and their indexes exist; the uncounted events' prune |
 | central `test/matchRecords.test.ts` (new) | each chunk written in one transaction; `counted` set by the results worker's fold and `reason` by the record; a void marks `reason 'void'`; the replay join within tolerance; **the career record is byte-identical** before and after each case |
 | central `test/statsApi.test.ts` | each route's shape, 404s, pagination, the limiter and cache headers, CORS; a bot name on the player route is 404; `respawnKills` derived as SL-02's rule |
-| central `test/replayHttp*.test.ts` | anyone lists; the fetch 302s to the host with a public grant under the public routes' limiter and no other; the operator alone sees `orphans`; an unknown id is 404; `available: false` for a host without the capability |
 | central `test/controlLink*.test.ts` | the hello's two additive flags; a protocol-7 host without them is unchanged |
 | central `test/pagesRoutes.test.ts`, `centralFront.test.ts`, `centralDeploy.test.ts` | the `/api/stats/` prefix row (the `/replays` rows already pass) |
 | `tools/test/placeholderLedger.test.ts`, `conventions.test.ts` | the new constants listed; H157 and the MISSION rows |
@@ -223,7 +189,7 @@ the playtest accounts (a `SELECT` of `accounts.stats` before and after, compared
 ## 6. Left to the builder
 
 The exact column types; the cursor encoding; the hello flags' names; where the `matchRecord` intake lives beside
-`hostResults.ts`; the public grant's claim shape; the threat-model file; the order of B1-B4 within the lane (B1 and B2
+`hostResults.ts`; the order of B1-B4 within the lane (B1 and B2
 land together in one release of central and the hosts; the hello flags make either order safe).
 
 ## 6a. Weighed and not taken
@@ -233,13 +199,10 @@ land together in one release of central and the hosts; the hello flags make eith
   the link's 256 KiB, an abandoned match has no match result, and `readBlock` refuses extra keys -- the per-round
   chunks avoid all three.
 - **Keeping SL-02's tally beside the match rows**: two definitions of "Kills (Respawn)" that would disagree.
-- **Hosts serving replays with no grant at all**: the minted public grant keeps the door's verifier and the 60 s
-  window in place, so a replay link is central's to give; the owner chose no bound beyond the public routes' limiter.
+- This part isn't published.
 
 ## 7. For the owner
 
-1. **"Every replay public" reaches the hosts' doors** (B4) -- asked 2026-11-07 whether the grant should carry its own
-   bound and whether community hosts may opt out: **"no bound, opt out can be something to put in the way later
-   stack."** So: the public routes' existing limiter only, no grant cap; the opt-out a LATER row.
+1. This part isn't published.
 2. Nothing else: the three rulings in §2 are his words tonight and are numbered into MISSION by the plan (numbers
    claimed in `agent-mail/LATER-CLAIMS.md` first). H402's two hands (the KV namespace, `#server-status`) stay his.

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GAME_FRAME_DT } from '@s2u/scene';
 import { ControllerInput, StancePress } from '../src/controllerInput';
 import { noInput, padInput, type Input } from '../src/gamepad';
+import { pressureDetector } from '../src/pressureDetect';
 import { playerLanes, type LaneParts } from '../src/matchLanes';
 import { StanceButton, stanceOnTapOriginal } from '../src/stanceButton';
 import { SETUP_KEY, controllerStanceMode, defaultController, setControllerStanceMode } from '../src/startupSettings';
@@ -28,8 +29,8 @@ const TRIANGLE = 3;
 const FRAME_MS = GAME_FRAME_DT * 1000;
 const PAGE_MS = 1000 / 60;
 
-beforeEach(() => { localStorage.clear(); });
-afterEach(() => { localStorage.clear(); });
+beforeEach(() => { localStorage.clear(); pressureDetector.clear(); });
+afterEach(() => { localStorage.clear(); pressureDetector.clear(); });
 
 /** A script of presses on one button: [from ms, to ms, pressure], half-open; at rest elsewhere. */
 type Script = [number, number, number][];
@@ -73,10 +74,12 @@ function page(script: Script, o: { until?: number; phase?: number; step?: number
   };
   let before: Input = noInput();
   const src = { getGamepads: () => [p] };
+  p.buttons[0] = { pressed: false, value: 0.2 };             // the pad is known to give pressure, as from the menus
   for (; t < until; t += step) {
     const v = pressure(script, t);
     p.buttons[TRIANGLE] = { pressed: v > 0, value: v };
     const i = padInput(input.poll(src));
+    p.buttons[0] = { pressed: false, value: 0 };
     if (input.crouch) i.crouch = true;
     if (input.prone) i.prone = true;
     playerLanes(l, before, i, step / 1000, { walking: true, menu: false });

@@ -1,8 +1,8 @@
 # FCW-35: rules come from installed packs (the design note for H354)
 
 Drafted by the UI seat, 2026-10-27, on the dispatcher's ask; the owner's row is H354 (`HUMAN_TASKS.md`). **Docs
-only: no `creator-contracts` code until Craig says go.** FCW.R19 is the dispatcher's reading of the reviewer's
-recommendation; FCW-30's contract owner and Craig may overturn it. This note is what it would mean, what it costs,
+only: no `creator-contracts` code until Scotho says go.** FCW.R19 is the dispatcher's reading of the reviewer's
+recommendation; FCW-30's contract owner and Scotho may overturn it. This note is what it would mean, what it costs,
 and the one alternative.
 
 ## The question in one line
@@ -56,7 +56,7 @@ every layout becomes a fork of its mode, sharing needs the whole spec in the sha
 not measured), and the store path needs a conversion. It also keeps two kinds of mode (inline and installed)
 the Forge and the room must both handle.
 
-## What Craig is asked
+## What Scotho is asked
 
 **Answered (2026-10-28, H354, the owner's words verbatim there):** the rules do not go in the Forge layout; its
 settings for matches do; a separate Forge layout save is an option if the customization grows large. FCW-35 proceeds on

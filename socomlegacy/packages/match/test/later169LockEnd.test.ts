@@ -18,13 +18,7 @@ const COST = FIRE_STALL_CREDIT_TICKS + FIRE_ARRIVAL_JITTER_TICKS;
  * A case's refusals past the stated cost: each round refused 'reload or empty' at a command-clock slack past the lock of
  * `lateness - COST` ticks or more -- every refusal when the lock's event waited `COST` or less (an honest round's slack
  * is never negative), and above it those outside the stated window (LATER 336's re-review, finding 2: was 0 for any
- * case over `COST`, whatever it refused). The window is widened by a fall of the line's best offset between the lock's
- * lay and the round (`floor`) beyond the lock's slack (`Player.lockSlack`, 21 less the lateness it was laid at): the part
- * not covered is dropped and the lock reads that much later against the round's dating. A lock laid at the clamp (slack
- * 0) is the widest case, not the only one; the term below counts the whole fall, which for a lock with slack leaves the
- * window a little wide -- measured once, jitter 0-80 ms, 450 ms, seed 2: the floor 4 at the lay and 3 at the rounds, a
- * round refused at +6 against a lateness of 30. A rise of the floor (`max(0, ...)`) narrows the real window; the pin
- * leaves it at `lateness - COST` there (LATER 336's delta review, nit 6: tight enough, said rather than modelled).
+ * case over `COST`, whatever it refused).
  */
 const pastCost = (s: { lock: { lateness: number; floor: number } | null; post: { out: string; cmdSlack: number; floor: number }[] }): number =>
   s.post.filter((x) => x.out.includes('reload or empty') && x.cmdSlack >= (s.lock?.lateness ?? 0) - COST + Math.max(0, (s.lock?.floor ?? x.floor) - x.floor)).length;
@@ -33,17 +27,13 @@ const within = (bad: Record<string, string>, key: string, refused: number, most:
 
 /**
  * LATER 169, folded into LATER 336's rework. What the rework settles and what it leaves: a fall of the line's best offset
- * during the lock (`lagFloor` stepping down) moves the lock with the dating (`Room.keepSchedule`): no round refused. A
- * stall over FIRE_STALL_CREDIT_TICKS + FIRE_ARRIVAL_JITTER_TICKS (24 ticks) on the event that SET the lock is the cost
- * FIRE_STALL_CREDIT_TICKS states -- a lock ends at most 24 ticks before its end on the room's clock as the room learnt of
- * it (H89 D7, the owner's call) -- so the honest round there is refused up to (lateness - 24) ticks past the lock's end:
- * pinned below as that cost (`COST`), never past it. Curing it is a change of the stated cost, for the owner.
+ * during the lock (`lagFloor` stepping down) moves the lock with the dating (`Room.keepSchedule`): no round refused. (The rest of this note is not published.)
  *
  * LATER 169, MEASURED (an offload's measurement; for seat-shots, who owns `room.ts`): does the room's
  * lock check on its own clock -- `fireAt`: `firedAt + FIRE_ARRIVAL_JITTER_TICKS < p.lockClock[w]` -> 'reload or empty'
  * -- refuse an honest page's round at a lock's end (a reload's, a bolt's or a pump's after-shot)?
  *
- * The harness is LATER 105's line model (`roomRifleJitterBloom.test.ts` `burst`: a latency, a seeded jitter, one stall,
+ * The harness is LATER 105's line model (another test `burst`: a latency, a seeded jitter, one stall,
  * one ordered socket; copied, not imported) joined to LATER 326's page (`helpers/fireCadence.ts` `burst`: the viewer's own
  * kit `Fire`, its own round naming -- copied, not imported), with what neither had: the kit's reload and after-shot
  * lock, its `reload` / `reloadPress` events named as `net/firearmWire.ts` names them (the last command sent), the

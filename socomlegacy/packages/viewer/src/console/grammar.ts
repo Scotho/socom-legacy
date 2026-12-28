@@ -1,4 +1,4 @@
-import { selectXboxGraphics } from '../graphicsBackend';
+import { dropWrongPick, pickForUnnamedConsole, wrongPickAsked, wrongPickStep, XBOX_PICK_CONFIRM } from '../xboxSetup';
 import { ownNameShown } from '../streamerMode';
 import { cueFor, cueSnap, type CueSnap, type UiCue } from './sounds';
 import { CROUCH_BIND, DRAFT_PRIMARY_ONLY_WORDS, FEATURE_BIND_BASE, STICK_BIND_BASE, type BindingEvent, type PadBinding } from '../padBinding';
@@ -16,25 +16,26 @@ import { DEAD_VALUES, PAD_DEAD_ZONE_LABEL, PAD_DEAD_ZONES_RESET_WORDS, REMAP_FIN
 import { PAGE_FEATURES } from '../padExtras';
 import {
   CATS, DISC_SOURCES, HOME_CATEGORY, INSTALL_APP_ROW, KEPT_DISC_ROW, SHARE_SEND_ROW, XBOX_HOST_DOWNLOAD_ROW, XBOX_HOST_GUIDE_ROW, LOADOUT_SAVE_ROW, OVERLAY_LOCK_WORDS, PERSONA_DELETE_ROW, PERSONA_EDIT_ROWS, PERSONA_GENDER_ROW, PERSONA_NEW_CREATE_ROW,
-  MODS_DROP_ROW, MODS_FIRST_PACK_ROW, MODS_TEXTURE_ROW, modsRowCount, modsTestHdRow, PERSONA_NEW_GENDER_ROW, PERSONA_NEW_ROWS, PERSONA_PHRASE_ROW, PERSONA_TOWN_ROW, REMAP_ROW, canChangeRow, canResetRow, cardNames, deployChecks, discSource, homeItems, isToggleRow, loadoutRows, optRowsNow, PANEL_LINK_ROW, panelOfLinkRow, themePicks, loadoutSideItems, serverItems, serverRowCount,
-  optCategories, optTabs, overGame, personaEditLock, replayRows, replayStatus, roomFull, normalize, playNeed, roundRunning, selectedRoom, sessionLock, signInFresh, startReady, visibleRooms, browseRows, BROWSE_KINDS, BROWSE_CLASSIC, BROWSE_CUSTOM, customShown,
-  inputReady, launchCheckRows, launchCheckStart, launchCheckTitle, LAUNCH_DEPLOY_ROW, LAUNCH_DISC_ROW, LAUNCH_PAD_ROW, LAUNCH_PADSET_ROW, LAUNCH_SEND_ROW, LAUNCH_SHARE_ROW, LAUNCH_SKIP_ROW,
-  SEND_MENU_ROW, SEND_PAGE, pageHoldsUnsaved, sendAt, sendInMenu, sendState, sendTargets, sourceMenuRows,
+  accountItems, MODS_DROP_ROW, MODS_FIRST_PACK_ROW, MODS_TEXTURE_ROW, modsRowCount, modsTestHdRow, PERSONA_NEW_GENDER_ROW, PERSONA_NEW_ROWS, PERSONA_PHRASE_ROW, PERSONA_TOWN_ROW, REMAP_ROW, canChangeRow, canResetRow, cardNames, deployChecks, discSource, homeItems, isToggleRow, loadoutRows, optRowsNow, PANEL_LINK_ROW, panelOfLinkRow, themePicks, loadoutSideItems, serverItems, serverRowCount,
+  optCategories, optTabs, overGame, personaEditLock, replayRows, replayStatus, roomFull, normalize, playNeed, roundRunning, selectedRoom, sessionLock, signInFresh, startHeldLine, startReady, visibleRooms, browseRows, BROWSE_KINDS, BROWSE_CLASSIC, BROWSE_CUSTOM, customShown,
+  inputReady, DEPLOY_NEED_LINES, launchCheckRows, launchCheckStart, launchCheckTitle, LAUNCH_DEPLOY_ROW, LAUNCH_DISC_ROW, LAUNCH_PAD_ROW, LAUNCH_PADSET_ROW, LAUNCH_SEND_ROW, LAUNCH_SHARE_ROW, LAUNCH_SKIP_ROW,
+  SEND_MENU_ROW, SEND_PAGE, pageHoldsUnsaved, sendAt, sendInMenu, sendState, sendTargets, sourceMenuRows, waysOf,
   type Adapters, type Button, type ConsoleState, type FieldTarget, type LoadoutLocked, type LoadoutOutcome, type LoadoutSide, type PersonaOutcome,
-  type QuickSignIn, type ReplaysMore, type ReplayWatch, remapStickAt,   // LUI-20: `viewerPress`'s handle
+  type PrivacyNotice, type QuickSignIn, type ReplaysMore, type ReplayWatch, remapStickAt,   // LUI-20: `viewerPress`'s handle
 } from './state';
 import { SKIP_MENU_ROW, setSkipMenu, skipMenuOn } from './skipMenu';
 import { optCatIndex } from './state';   // LUI-2: a tab id from before the rail opens the tab it moved to
 import { clearInviteTaken } from '../inviteHost';
 import { REPLAY_ROUND_WORDS } from '../modern/replays/view';
-import { hasViewerPad, PAD_L3, PAD_START, startFrame, VIEWER_START_HOLD_MS, type StartHold, type ViewerPadAct } from '../modern/replays/viewerKeys';   // LUI-17
+import { hasViewerPad, PAD_L3, PAD_SELECT, PAD_START, type ViewerPadAct } from '../modern/replays/viewerKeys';   // LUI-17
 import type { PadLike } from './input';                             // LUI-17: the pads `viewerFrame` reads
 import { LOADOUT_UNOFFERED_WORDS } from './render/loadouts';
 import { editorRows, fieldMeta, normalizeProfile, personaItems, recordRows } from './render/profile';
 import { BRIEFING_CROSS_WORDS, briefingCardFlips, briefingCrossWords, customItems, flipBriefingCard, forgetFocus, lobbyGameItems, lobbyRoomItems, normalizeLobbies, roomTabOf, roomTabRows } from './render/lobbies';
 import type { LauncherNav, LauncherSnap } from './history';
+import type { LinkedAccounts, LinkedControl } from './linked';
 import { settleLoadoutDeepLink } from './routes';
-import { isCommunityAct, openDiscord, openGithub, openNewTab } from './discord';
+import { isCommunityAct, openDiscord, openGithub, openNewTab } from './communityLinks';
 import { copyLauncherAddress, installCopyOffered } from '../pwa/install';
 import { inert } from './state';                                     // LUI-1: `handledKeys` reads a coming or locked row
 import { replayMatchOf, reportRowCount } from './render/report';      // LUI-19: the match report
@@ -181,8 +182,9 @@ export function pageList(S: ConsoleState, A: Adapters): PagedList | null {
  * cluster's, never a prompt, and L2 / R2 paging a long list is `pageList`'s, so neither is here. Null where no table is
  * kept: a dialog (each keeps its prompts beside its own handler), Home with a drop-up or Play's panel open, and the
  * button mapping screen (its listen and teach states are its own, `pressRemap`).
- * LUI-17 (RB.R9): the replay viewer over the page keeps one (`viewerHandled`): there START is the viewer's play / pause
+ * LUI-17 (RB.R9): the replay viewer over the page keeps one (`viewerHandled`): there START opens the replay menu
  * (no START cluster is drawn under it), and L3 and SELECT -- buttons the console's walk never reads -- are named too.
+ * KEPT-DISC-WAIT: a START held (`holdStart`) takes Circle before any screen does, as `pressNow` has it.
  */
 export type HandledButton = Button | 'l3' | 'select';
 export type HandledKeys = Partial<Record<HandledButton, string>>;
@@ -211,11 +213,11 @@ function lockKey(S: ConsoleState, v: LoadoutLocked): string {
 
 /**
  * LUI-17 (RB.R9; the launcher submenus plan, "The replay pad map"): the replay viewer's table -- `press`'s viewer overlay
- * branch and, for START's hold and L3, `viewerFrame`. The D-pad walks the viewer's controls (on the seek bar Left and Right
+ * branch and, for L3, `viewerFrame`. The D-pad walks the viewer's controls (on the seek bar Left and Right
  * seek), Cross presses the focused control, Circle closes (an inner layer first). With a recording open (`mapped`):
- * START play / pause (held: the replay menu), L1 / R1 10 s, L2 / R2 the rounds, L3 the followed player's next kill, SELECT
+ * START the replay menu, L1 / R1 10 s, L2 / R2 the rounds, L3 the followed player's next kill, SELECT
  * the world's scoreboard (the world reads it; the bar names it). The menu open: the walk, Cross, and Circle or START close
- * it. Triangle and Square are the world's own (`VIEWER_PAD_WORLD`), never this handler's.
+ * it. Triangle backs out of the native menu. Outside it, Triangle and Square belong to the world.
  */
 function viewerHandled(A: Adapters): HandledKeys {
   const w = A.replays.watching?.() ?? null;
@@ -224,7 +226,7 @@ function viewerHandled(A: Adapters): HandledKeys {
   // the way back to the controls. Nothing of the pad map: it stands down there (`ReplayWatchPad.pad`).
   if (hasViewerPad(w) && w.worldFocused()) {
     return {
-      circle: 'back', cross: 'world-free', left: 'world-player', right: 'world-player', up: 'world-scenic', down: 'world-scenic',
+      circle: 'back', options: 'menu', cross: 'world-free', left: 'world-player', right: 'world-player', up: 'world-scenic', down: 'world-scenic',
       triangle: 'world-in-view', square: 'world-up', select: 'world-scoreboard',
     };
   }
@@ -233,8 +235,13 @@ function viewerHandled(A: Adapters): HandledKeys {
   if (f?.kind === 'seek') { k.left = 'seek'; k.right = 'seek'; } else { k.left = 'move'; k.right = 'move'; }
   if (f?.kind === 'control') k.cross = 'press';
   if (!hasViewerPad(w) || !w.mapped()) return k;
-  if (w.menuOpen()) { k.circle = 'close-menu'; k.options = 'close-menu'; return k; }
-  k.options = 'play-pause';
+  if (w.menuOpen()) {
+    k.circle = k.options = k.triangle = 'close-menu';
+    // Options draws its own button prompts in the match frame.
+    if (w.settingsOpen?.()) k.square = k.l1 = k.r1 = k.l2 = k.r2 = 'settings';
+    return k;
+  }
+  k.options = 'menu';
   k.l1 = 'jump'; k.r1 = 'jump';
   k.l2 = 'round'; k.r2 = 'round';
   k.l3 = 'next-kill';
@@ -246,26 +253,18 @@ function viewerHandled(A: Adapters): HandledKeys {
  * LUI-20 (the launcher submenus plan, row LUI-20): the replay viewer's press -- `press`'s viewer overlay branch and its
  * pad-map half (was `viewerPad`), moved here unchanged as one pure function so that the launcher's console and the public
  * replay page (`./render/replayPublic.ts`, no console booted) run the one branch. `w` the watch handle; `close` what
- * Circle does past the handle's inner layers (the console closes the viewer; the public page goes Back); `startDown` the
- * pad's START held (`viewerFrame`'s, so its release or its hold decides and the poll's OPTIONS press does nothing).
- * LUI-17 mend: the world focused, only Circle is the viewer's (the way back); the rest is the world's alone. Circle: an
- * inner layer of the viewer (RVK-B's keys list, `ReplayWatch`'s optional `back`; LUI-17: the replay menu before it; the
- * mend: the world first) takes it first. Cross only on a focused control (the table's word); the D-pad walks; OPTIONS a
- * key's or a click's play / pause or the menu's close at once; L1 / R1 and L2 / R2 the 10 s and round steps while the
- * menu is closed.
+ * Circle does past the handle's inner layers (the console closes the viewer; the public page goes Back).
+ * BXR-2: START is the poll's nonrepeating OPTIONS press in both the world and the controls. Circle still backs
+ * out one layer at a time. The rest of the world's pad never reaches the controls.
  */
-export function viewerPress(w: ReplayWatch | null | undefined, b: Button, o: { close(): void; startDown: boolean }): void {
-  const world = hasViewerPad(w) && w.worldFocused();
-  if (world && b !== 'circle') return;
+export function viewerPress(w: ReplayWatch | null | undefined, b: Button, o: { close(): void }): void {
+  if (b === 'options' && hasViewerPad(w)) { w.pad('menu'); return; }
+  if (hasViewerPad(w) && w.worldFocused() && b !== 'circle') return;
   if (b === 'circle') { if (!(w && 'back' in w && typeof w.back === 'function' && w.back() === true)) o.close(); return; }
+  if (hasViewerPad(w) && w.menuOpen() && (b === 'triangle' || w.settingsOpen?.())) { w.press(b); return; }
   if (b === 'cross') { if (w?.focused()?.kind === 'control') w.press(b); return; }
   if (b === 'up' || b === 'down' || b === 'left' || b === 'right') { w?.press(b); return; }
   if (!hasViewerPad(w)) return;
-  if (b === 'options') {
-    if (o.startDown) return;                                    // the pad's START down: its release or its hold decides
-    w.pad(w.menuOpen() ? 'menu' : 'toggle');
-    return;
-  }
   const act: ViewerPadAct | null = b === 'l1' ? 'jump-back' : b === 'r1' ? 'jump-forward' : b === 'l2' ? 'round-back' : b === 'r2' ? 'round-forward' : null;
   if (act && !w.menuOpen()) w.pad(act);
 }
@@ -273,16 +272,23 @@ export function viewerPress(w: ReplayWatch | null | undefined, b: Button, o: { c
 /**
  * LUI-20 (the reviewers' fix-before-landing (B)): who holds the viewer's pad now -- the world itself (its surface or frame
  * focused, the mend's stand-down), the replay menu, or the viewer's controls; null with no handle. When it changes under a
- * held input (Circle handing the world back, START held opening the menu, a click on the world), the pad poll spends every
+ * held input (Circle handing the world back, START opening the menu, a click on the world), the pad poll spends every
  * control held at that moment until it is let go (`./input`, as a stand-down; `./render/replayPublic` the same), so a held
  * stick never walks or seeks the new owner at once.
  */
-export function viewerOwner(w: unknown): 'world' | 'menu' | 'controls' | null {
+export function viewerOwner(w: unknown): 'world' | 'menu' | 'controls' | 'scoreboard' | null {
   if (!hasViewerPad(w)) return null;
+  if (w.boardHeld?.()) return 'scoreboard';
   return w.worldFocused() ? 'world' : w.menuOpen() ? 'menu' : 'controls';
 }
 
 export function handledKeys(S: ConsoleState, A: Adapters): HandledKeys | null {
+  const k = screenKeys(S, A);
+  return k && S.startHeld && !S.accountOpen && !S.overlay ? { ...k, circle: 'cancel-start' } : k;
+}
+
+/** `handledKeys` of the screen itself, or of what is open over it. */
+function screenKeys(S: ConsoleState, A: Adapters): HandledKeys | null {
   if (S.accountOpen) return { circle: 'close' };                     // `pressNow`: the account menu takes Circle alone
   if (S.overlay === 'viewer') return viewerHandled(A);               // LUI-17
   if (S.overlay) return null;
@@ -564,6 +570,8 @@ export class ConsoleController {
   private holdExtract = false;
   /** RB-26: the host's link has opened Play's share area (once a page: `syncHostLink`). */
   private hostLinkOpened = false;
+  /** XBOX-PICK-WRONG: the saved Xbox pick was looked at (once a page: `syncWrongPick`). */
+  private wrongPickRead = false;
   /** The page where the ephemeral account disclosure was opened. */
   private accountPlace = '';
 
@@ -576,9 +584,10 @@ export class ConsoleController {
   }
 
   render(): void {
-    this.syncViewer(); this.syncExtract(); this.syncShare(); this.syncHostLink(); this.sayReplaysFailure();
+    this.syncViewer(); this.syncExtract(); this.syncShare(); this.syncHostLink(); this.syncWrongPick(); this.sayReplaysFailure();
     // PERSONA-PERSIST (a), fold B: the quick sign-in's held answer, at the first draw with no dialog open.
     if (this.pendingQuick && this.S.overlay === null) { const r = this.pendingQuick; this.pendingQuick = null; this.applyQuick(r); }
+    this.links?.flush();
     // CX-LOADOUTS: the round compared at each draw (its beginning drops the reads in flight, its end asks again), and the
     // screens' being shown (a list left closes its editor).
     this.A.loadouts?.sync(this.S.screen === 'loadouts' || this.S.screen === 'loadout');
@@ -588,9 +597,15 @@ export class ConsoleController {
     settleLoadoutDeepLink(this.S, this.A);
     normalize(this.S, this.A); normalizeProfile(this.S, this.A); normalizeLobbies(this.S, this.A);
     if (this.S.accountOpen && (this.S.overlay || this.capturing() || this.accountPlace !== `${this.S.screen}:${this.S.cat}`)) this.S.accountOpen = false;
+    if (this.keysOf !== this.S.overlay) { this.keysOf = this.S.overlay; this.S.ownKeys = false; }   // LATER 3236: each dialog starts on the on-screen keyboard
+    // KEPT-DISC-WAIT: a held START is the press of the place it was made in, over the kept disc alone: gone with either.
+    if (this.S.startHeld && (this.heldAt !== this.place() || this.discTaken() || this.A.disc.state() === 'error')) this.dropHeldStart();
     this.host.render();
     this.nav?.sync(this.S, this.A);
   }
+
+  /** LATER 3236: the dialog `ConsoleState.ownKeys` belongs to. */
+  private keysOf: ConsoleState['overlay'] = null;
 
   /** CX-34: page mode only. Called once, before the first draw, after `adopt`. */
   useNav(nav: LauncherNav): void { this.nav = nav; }
@@ -600,6 +615,19 @@ export class ConsoleController {
     const S = this.S;
     // Browser Back applies the entry. The screen's own close still has to run: the viewer layer, the binding
     // machine, and the extraction popover are not in the snapshot.
+    if (S.overlay !== snap.overlay && (S.overlay === 'linked' || S.overlay === 'signin')) this.cancelSignIn();
+    if (S.overlay === 'linked' && snap.overlay !== 'linked') this.A.linked?.dismiss();
+    // A history entry contains no sign-in or policy text. Only the live dialog and its decline
+    // confirmation may travel between one another. Back releases a pending login, Forward cannot recreate it.
+    const policyOpen = (x: Pick<LauncherSnap, 'overlay' | 'confirmKind'>) =>
+      x.overlay === 'agreement' || (x.overlay === 'confirm' && x.confirmKind === 'decline');
+    if (policyOpen(S) && !policyOpen(snap)) {
+      this.notice = undefined;
+      S.overlay = null;
+      void this.A.session.signOut();
+    } else if (!policyOpen(S) && policyOpen(snap)) snap = { ...snap, overlay: null };
+    // XBOX-PICK-WRONG: an entry kept from while the question was up does not ask it again once it is answered.
+    if (snap.overlay === 'confirm' && snap.confirmKind === 'xbox-pick' && wrongPickStep() !== 'ask') snap = { ...snap, overlay: null };
     if (S.overlay === 'viewer' && snap.overlay !== 'viewer') this.A.replays.watching?.()?.close();
     // DS3-SXS: the Pressure controller setup keeps Button mapping's machine open under it (Back lands on its row).
     const mapping = (x: string): boolean => x === 'remap' || x === 'pressureSetup';
@@ -679,8 +707,8 @@ export class ConsoleController {
    * RB-26 (the replay batch plan; DSH.R16): a page a host's link opened (`?discshare-host=<token>`, the adapter's
    * `hostLinked`) opens Play's "Before you deploy" panel on the share's area once, as soon as the launcher page's Home has
    * nothing over it (a sign-in, the agreement, the sender's dialog first), and makes its request against the host. The
-   * cursor's one move to Deploy counted as made (`auto`), so a pad waking does not take the area away. Not an Xbox
-   * choice (no `selectXboxGraphics`): the link says nothing of the device. Circle then backs out as from the row.
+   * cursor's one move to Deploy counted as made (`auto`), so a pad waking does not take the area away. It says
+   * nothing of the device. Circle then backs out as from the row.
    */
   private syncHostLink(): void {
     const S = this.S;
@@ -693,6 +721,21 @@ export class ConsoleController {
     S.chk = { open: true, row: LAUNCH_SHARE_ROW, auto: true, share: true };
     if (share.receiver().phase === 'idle') share.request();
     this.host.announce(SHARE_TITLE);
+  }
+
+  /**
+   * XBOX-PICK-WRONG (`../xboxSetup`): once a page, when the launcher page's Home has nothing over it, a saved Xbox pick on
+   * a device that names a part no Xbox has: the question, or the quiet return.
+   */
+  private syncWrongPick(): void {
+    const S = this.S;
+    if (this.wrongPickRead || S.mode === 'overlay' || S.screen !== 'home' || S.overlay !== null || S.chk.open || S.start !== 'idle') return;
+    this.wrongPickRead = true;
+    const step = wrongPickStep();
+    if (step === 'quiet') dropWrongPick();
+    if (step !== 'ask') return;
+    S.overlay = 'confirm'; S.confirmKind = 'xbox-pick'; S.confirmRow = 0;
+    this.host.announce(XBOX_PICK_CONFIRM.title);
   }
 
   /** DSH-5: the sender's dialog -- Up / Down / Left / Right its buttons, Cross the focused one, Circle its No (or Close, Stop). */
@@ -749,8 +792,7 @@ export class ConsoleController {
   openShare(): void {
     const share = this.A.discShare;
     if (!share) return;
-    // Explicit Xbox receiver selection, not controller/UA detection or the sender's transfer path.
-    selectXboxGraphics();
+    pickForUnnamedConsole();   // XBOX-PICK-WRONG: a named PC, Mac or phone keeps its picture; a console nothing recognises gets the Xbox one
     this.S.chk.share = true;
     if (share.receiver().phase === 'idle') share.request();
     this.cue('open');
@@ -886,6 +928,8 @@ export class ConsoleController {
   }
 
   dispose(): void {
+    this.cancelSignIn();
+    this.dropHeldStart();
     clearTimeout(this.toastTimer); clearTimeout(this.errTimer); clearTimeout(this.armTimer);
     this.rmOff?.(); this.rmOff = null;
     this.A.remap?.close();
@@ -915,10 +959,16 @@ export class ConsoleController {
     // OVERLAY-CONSOLE (OT.R60): over a game page the disc is the game's (it opened it at its boot): no chooser, its line.
     if (overGame(this.S)) { this.legendError(OVERLAY_LOCK_WORDS.disc); return; }
     if (discSource(this.A) === 'folder' && this.A.disc.chooseFolder) { this.chooseFolder(); return; }
-    if (this.A.disc.state() === 'reading') return;
+    if (this.discTaken()) return;
+    this.dropHeldStart();
     const read = this.A.disc.choose();
     this.render();
     read.then((ok) => { if (ok) this.toast('Disc ready: ' + this.A.disc.title()); this.render(); }, () => { this.render(); });
+  }
+
+  /** A disc the player chose is being read: no second chooser over it. The kept disc's check (KEPT-DISC-WAIT) is no choice. */
+  private discTaken(): boolean {
+    return this.A.disc.state() === 'reading' && !this.A.disc.checking?.();
   }
 
   /**
@@ -929,25 +979,77 @@ export class ConsoleController {
    */
   private chooseFolder(): void {
     const disc = this.A.disc;
-    if (!disc.chooseFolder || disc.state() === 'reading') return;
+    if (!disc.chooseFolder || this.discTaken()) return;
+    this.dropHeldStart();
     const read = disc.chooseFolder();
     this.render();
     read.then((ok) => { if (ok) this.toast('Disc ready: ' + disc.title()); this.render(); },
       (e: unknown) => { this.legendError(e instanceof Error ? e.message : String(e)); this.render(); });
   }
 
-  openSignIn(): void {
+  /** `./linked`'s controller, where this build has the part. */
+  private linkControl?: { of: LinkedAccounts; is: LinkedControl };
+  private get links(): LinkedControl | undefined {
+    const of = this.A.linked;
+    if (!of) return undefined;
+    if (this.linkControl?.of !== of) this.linkControl = { of, is: of.control({
+      S: this.S, A: this.A,
+      render: () => { this.render(); },
+      toast: (words) => { this.toast(words); },
+      close: () => { this.host.close?.(); },
+      signOut: () => { this.doAct('signout'); },
+      password: (slot) => { this.openPassword(slot); },
+      checkWays: (ready, unavailable) => { this.checkWays(ready, unavailable); },
+      persona: () => { this.openPersona(); },
+      agreement: () => { this.openAgreement(); },
+      signedIn: (accepted) => { this.toast(signedInWords(this.A.session.persona(), accepted)); },
+      notice: (read, choose, verify) => { this.openNotice(read, choose, undefined, verify); },
+      request: (switching, login, active) => this.requestSignIn(switching, login, active),
+    }) };
+    return this.linkControl.is;
+  }
+
+  openSignIn(missingName?: string): void {
+    const linked = (): boolean => this.links?.first(missingName) ?? false;
+    if (linked()) return;
+    this.openPassword();
+    this.checkWays(linked);
+  }
+
+  /** What the server has open, asked while the sign-in sheet waits. `ready` answers whether it took the page over. */
+  private checkWays(ready: () => boolean, unavailable?: () => void): void {
+    const { S } = this;
+    const ways = waysOf(this.A);
+    if (!ways || (S.mode !== 'overlay' && ways.apart === undefined) || sessionLock(S)) return;
+    // Defer the first overlay read to Sign in or Profiles. Back or a replacement
+    // dialog must not be undone when that request completes.
+    const si = S.si;
+    si.checking = si.busy = true;
+    void ways.observe().then(ok => {
+      si.checking = si.busy = false;
+      if (S.overlay !== 'signin' || S.si !== si) return;
+      if (!ok || !ready()) unavailable?.();
+      this.render();
+    });
+  }
+
+  private openPassword(slot?: 1 | 2): void {
     this.S.overlay = 'signin';
-    this.S.si = signInFresh();
+    this.S.si = this.freshSignIn();
+    if (slot) this.S.si.slot = slot;
+    if (this.A.card.namesAt && this.A.linked?.enabled) this.S.si.zone = 'personas';
     // No persona on the card: Add new is the only tile, its name the first field (slice 2; the prototype has one).
-    if (cardNames(this.A).length === 0) this.S.si.target = 'name';
+    if (cardNames(this.A, this.S.si).length === 0) this.S.si.target = 'name';
   }
 
   /** Add new's tile (ADD-NEW; the code's name kept): after the card's personas. */
-  private another(): number { return cardNames(this.A).length; }
+  private another(): number { return cardNames(this.A, this.S.si).length; }
 
   /** PERSONA-PERSIST (a) (OT.R61 (b)): "Remember me" offered on the sign-in (ticked by default, `signInFresh`). */
-  remembers(): boolean { return this.A.session.remembers?.() ?? false; }
+  remembers(): boolean { return (!this.S.si.slot || this.S.si.slot === this.A.card.slot()) && (this.A.session.remembers?.() ?? false); }
+
+  /** The sign-in as it opens, Remember me as this browser's player last left it (ROLLING-SIGN-IN); on where nobody chose. */
+  private freshSignIn(): ConsoleState['si'] { return signInFresh(this.A.session.rememberChoice?.()); }
 
   /** The sign-in remembers: offered and ticked. */
   private remembering(): boolean { return this.remembers() && this.S.si.remember; }
@@ -979,7 +1081,12 @@ export class ConsoleController {
   private applyQuick(r: QuickSignIn): void {
     const S = this.S;
     // AGREEMENT-ONCE: an agreement accepted on this browser earlier left the session signed in already; its line is said.
-    if (r.ok && r.accepted && this.A.session.signedIn()) { S.overlay = null; this.toast(signedInWords(this.A.session.persona(), r.accepted)); return; }
+    if (r.ok && r.accepted && this.A.session.signedIn()) {
+      S.overlay = null;
+      this.toast(signedInWords(this.A.session.persona(), r.accepted));
+      if (r.persona.toLowerCase() === this.A.session.persona().toLowerCase()) this.links?.offer();
+      return;
+    }
     if (this.A.session.signedIn()) return;
     if (r.ok) {
       if (this.A.session.persona() === '') return;                   // ended meanwhile (START's hand-over): nothing to show
@@ -989,8 +1096,8 @@ export class ConsoleController {
     }
     // OPS-Q1 (BAN_TOAST_MS_ADAPTATION): a banned account is offered no password: no dialog, its words the toast.
     if (r.banned) { this.toast(r.error, BAN_TOAST_MS_ADAPTATION); return; }
-    this.openSignIn();
-    const i = cardNames(this.A).indexOf(r.persona);
+    this.openPassword();
+    const i = cardNames(this.A, this.S.si).indexOf(r.persona);
     if (i >= 0) S.si.persona = i; else { S.si.persona = this.another(); S.si.name = r.persona; }
     S.si.zone = 'keys'; S.si.target = 'password'; S.si.kr = 1; S.si.kc = 0;
     S.si.error = r.error;
@@ -1029,6 +1136,7 @@ export class ConsoleController {
     if (this.S.accountOpen) return;
     const S = this.S;
     if (S.mode === 'overlay') return;                                 // OVERLAY-CONSOLE: no START over a game page
+    if (this.holdStart(() => { this.start(force); })) return;
     if (!startReady(S, this.A)) {
       const disc = this.A.disc.state();
       // CX-16: the line names the active source (the design's words for the image).
@@ -1054,6 +1162,45 @@ export class ConsoleController {
     S.launch = { target: selectedRoom(S, this.A)?.name ?? null, error: '' };
     this.render();
     this.armTimer = setTimeout(() => { S.start = 'launching'; S.overlay = 'launch'; this.render(); this.handOver(); }, ARMING_MS);
+  }
+
+  /** KEPT-DISC-WAIT: the START held (`holdStart`), told from one dropped and pressed again, and the place it was pressed in. */
+  private heldStart: object | null = null;
+  private heldAt = '';
+  private place(): string { return `${this.S.screen}:${this.S.cat}:${this.S.opt.panel ?? ''}`; }
+
+  /**
+   * KEPT-DISC-WAIT (LATER 3239): START, or Play's Cross, pressed while the load is still checking the disc kept in this
+   * browser: held, the legend saying so, and `again` -- the same press -- made when the check ends, so it launches, or asks
+   * for the disc when none is kept. Circle takes it back, as do another disc (chosen or dropped) and leaving the screen or
+   * its category (`render`); a dialog open by then drops it. Answers whether the press was held. A browser adaptation.
+   */
+  private holdStart(again: () => void): boolean {
+    const { S, A } = this;
+    if (!A.disc.checking?.() || !A.disc.loaded || S.start !== 'idle') return false;
+    if (!S.startHeld) {
+      const mine = this.heldStart = {};
+      S.startHeld = true;
+      this.heldAt = this.place();
+      this.cue('confirm');
+      this.host.announce(startHeldLine(A));
+      void A.disc.loaded().then(() => {
+        if (this.heldStart !== mine) return;
+        this.dropHeldStart();
+        if (S.overlay === null && S.start === 'idle') again();
+        this.render();
+      });
+    }
+    this.render();
+    return true;
+  }
+
+  /** KEPT-DISC-WAIT: the held START let go; answers whether there was one. */
+  private dropHeldStart(): boolean {
+    const held = this.heldStart !== null;
+    this.heldStart = null;
+    this.S.startHeld = false;
+    return held;
   }
 
   /** START's hand-over to the original's front end (slice 3; the live page's `launch` adapter). */
@@ -1121,12 +1268,16 @@ export class ConsoleController {
     else if (k === 'install') S.overlay = 'install';
     else if (k === 'loadout-sides') { S.screen = 'loadoutSides'; S.lo.row = 0; }
     else if (k === 'loadouts') this.openLoadouts(arg === 'terrorist' ? 'terrorist' : 'seal');   // CX-LOADOUTS
-    else if (k === 'persona') this.openPersona();                                                // CX-PERSONA
+    else if (k === 'persona') {
+      if (!this.links?.profiles()) this.openPersona();
+    }
     else if (k === 'record') this.openRecord();
     else if (k === 'custom') this.openCustom();                                                  // CX-LOBBIES
     else if (k === 'server') { S.screen = 'server'; S.sv.row = 0; A.server.loadNews?.(); }       // CX-28
     else if (k === 'mods') { S.screen = 'mods'; S.md.row = 0; this.removeAsk = null; A.mods?.open(); }   // B206 ML-2
     else if (k === 'signin') this.openSignIn();
+    else if (this.links?.act(k ?? '', arg ?? '')) { /* one of the linked profiles' own rows */ }
+    else if (k === 'card-profiles') this.openPassword();
     else if (k === 'signout') { if (!this.signOutLocked()) { S.overlay = 'confirm'; S.confirmRow = 0; S.confirmKind = 'signout'; } }
     else if (k === 'cat') S.cat = Math.max(0, CATS.findIndex((c) => c.id === arg));
     else if (k === 'opt') { S.screen = 'options'; S.opt = { cat: Math.max(0, optCatIndex(optCategories(S, A), arg)), row: 0, zone: 'rows' }; }
@@ -1146,7 +1297,7 @@ export class ConsoleController {
     }
     // LATER 291: the pad's Cross. A click on the link follows the href and does not come through here. RB-45 (c): a new
     // tab only for a user activation (a key's press); a pad's says how, as `page` above. The GitHub link beside it (the
-    // owner, 2026-11-12, `./discord`) the same.
+    // owner, 2026-11-12, `./communityLinks`) the same.
     else if (k === 'discord' || k === 'github') {
       if (!this.gesture()) this.legendError(NEW_TAB_POINTER_WORDS);
       else if (k === 'github') openGithub();
@@ -1194,6 +1345,7 @@ export class ConsoleController {
    */
   play(): void {
     if (playNeed(this.S, this.A) === null) { this.start(); return; }
+    if (this.holdStart(() => { this.play(); })) return;
     this.openCheck();
   }
 
@@ -1232,7 +1384,7 @@ export class ConsoleController {
     const S = this.S;
     const A = this.A;
     if (row === LAUNCH_DISC_ROW) {
-      if (A.disc.state() === 'reading') this.legendError('Your disc is still being read.');
+      if (this.discTaken()) this.legendError('Your disc is still being read.');
       else if (!gesture) this.legendError(POINTER_CHOOSER_WORDS);
       else this.chooseDisc();
     } else if (row === LAUNCH_PAD_ROW) {
@@ -1241,7 +1393,7 @@ export class ConsoleController {
     } else if (row === LAUNCH_DEPLOY_ROW) {
       const need = playNeed(S, A);
       if (need === null) { S.chk.open = false; this.start(); return; }
-      this.legendError(need === 'reading' ? 'Your disc is still being read.' : need === 'disc' ? 'Disc required' : A.controls?.reason() ?? 'Connect a controller to start.');
+      this.legendError(need === 'reading' || need === 'checking' ? `${DEPLOY_NEED_LINES[need]}.` : need === 'disc' ? 'Disc required' : A.controls?.reason() ?? 'Connect a controller to start.');
     } else if (row === LAUNCH_SKIP_ROW) {
       setSkipMenu(!skipMenuOn());                                     // SKIP-MENU (LR.R33): flipped and saved, the panel stays
       S.opt.flip = SKIP_MENU_ROW;                                     // the review fold (1): the knob's motion, as LR-13's toggles
@@ -1440,7 +1592,7 @@ export class ConsoleController {
 
   qType(ch: string): void {
     const q = this.S.q;
-    if (q.text.length < SEARCH_TEXT_MAX) q.text += q.shift ? ch.toUpperCase() : ch;
+    if (q.text.length < SEARCH_TEXT_MAX) q.text += q.shift || this.S.shiftHeld === true ? ch.toUpperCase() : ch;
   }
 
   applySearch(): void {
@@ -1577,7 +1729,7 @@ export class ConsoleController {
     const si = this.S.si;
     if (si.busy) return;
     si.error = '';
-    const c = si.shift ? ch.toUpperCase() : ch;
+    const c = si.shift || this.S.shiftHeld === true ? ch.toUpperCase() : ch;   // OSK-SHIFT: or the physical Shift held
     const cap = this.limits();
     if (si.target === 'name') { if (si.name.length < cap.name) si.name += c; }
     else if (si.text.length < cap.password) si.text += c;
@@ -1598,9 +1750,50 @@ export class ConsoleController {
     si.text = si.text.slice(0, cap.password);
   }
 
-  siSubmit(): void {
+  /** Never carry a credential or refusal to a different card identity. */
+  selectSignInProfile(index: number): void {
     const si = this.S.si;
-    const names = cardNames(this.A);
+    if (this.S.overlay !== 'signin' || si.busy) return;
+    const next = Math.max(0, Math.min(this.another(), index));
+    if (next !== si.persona) { si.text = ''; si.error = ''; }
+    si.zone = 'personas';
+    si.persona = next;
+    si.target = next >= this.another() && this.A.data !== 'sample' ? 'name' : 'password';
+  }
+
+  // Browser Back can close a sheet while switching profiles or reading its policies.
+  // End only that attempt, including the server login waiting behind an unseen notice.
+  private signing?: object;
+  private cancelSignIn(): void {
+    if (this.S.si.checking) this.S.si = this.freshSignIn();
+    if (!this.signing) return;
+    this.signing = undefined;
+    // Forward may reopen this form before a late reply. Give the next attempt a fresh identity.
+    this.S.si.text = '';
+    this.S.si = { ...this.S.si, busy: false };
+    void this.A.session.signOut();
+  }
+
+  private async requestSignIn(switching: boolean, login: () => ReturnType<Adapters['session']['signIn']>,
+    active: () => boolean) {
+    const attempt = this.signing = {};
+    const cancelled = { ok: false as const, error: 'Sign-in cancelled.' };
+    try {
+      if (switching) await this.A.session.signOut();
+      if (this.signing !== attempt || !active()) return cancelled;
+      const result = await login();
+      if (this.signing === attempt && !active()) this.cancelSignIn();
+      return this.signing === attempt ? result : cancelled;
+    } finally {
+      if (this.signing === attempt) this.signing = undefined;
+    }
+  }
+
+  siSubmit(): void {
+    if (this.S.si.busy || waysOf(this.A)?.passwordsOff) return;
+    const si = this.S.si;
+    if (this.links?.submitCard()) return;
+    const names = cardNames(this.A, this.S.si);
     const another = si.persona >= names.length;
     if (another && this.A.data === 'sample') { si.error = 'Only ' + this.A.card.persona() + ' is on this memory card in the prototype.'; return; }
     // Add new: Done on the name field moves on to the password (the keyboard's Done is named NEXT there).
@@ -1609,7 +1802,14 @@ export class ConsoleController {
     if (!si.text) { si.error = 'Enter the password for ' + (persona || 'the persona') + '.'; return; }
     si.busy = true;
     this.render();
-    this.A.session.signIn(persona, si.text, this.remembering()).then((res) => {
+    const signIn = () => si.slot && si.slot !== this.A.card.slot()
+      ? this.A.session.signIn(persona, si.text, false, true)
+      : this.A.session.signIn(persona, si.text, this.remembering());
+    // As with a switch of linked profiles, only the active game session ends. Keep their own sign-in.
+    const switching = !!this.A.linked?.enabled && this.A.session.signedIn() && !sessionLock(this.S);
+    const current = () => this.S.overlay === 'signin' && this.S.si === si && si.busy;
+    this.requestSignIn(switching, signIn, current).then((res) => {
+      if (!current()) return;
       if (res.ok && res.note) this.toast(res.note);                    // PERSONA-PERSIST (a), fold A: not remembered, and why
       if (res.ok && res.next === 'agreement') this.openAgreement();
       else if (res.ok) {
@@ -1617,12 +1817,13 @@ export class ConsoleController {
         // The review's F1: fold A's note (not remembered, and why) is kept beside the agreement's line, not overwritten.
         const said = signedInWords(this.A.session.persona(), res.accepted);
         this.toast(res.note ? `${said}. ${res.note}` : said);
+        this.links?.offer();
       } else {
         si.busy = false;
         si.error = res.error;
       }
       this.render();
-    }, () => { si.busy = false; this.render(); });
+    }, () => { if (current()) { si.busy = false; si.error = 'Sign-in failed. Try again.'; this.render(); } });
   }
 
   siKey(r: number, c: number): void {
@@ -1637,15 +1838,110 @@ export class ConsoleController {
   /** The USER AGREEMENT after a login (slice 2; the original's `dlgUsagePolicy`): Accept focused, its text asked. */
   private openAgreement(): void {
     const ag = this.A.session.agreement;
+    const pending = ag?.privacy?.pending?.();
+    if (pending) this.openNotice(pending);
+    else {
+      this.S.overlay = 'agreement';
+      this.S.ag = { row: 0, scroll: 0, text: ag?.waiting ?? '' };
+    }
+    this.loadAgreement();
+  }
+
+  private loadAgreement(): void {
+    const form = this.S.ag, ag = this.A.session.agreement;
+    if (!ag || form.usage === 'Loading') return;
+    form.usage = 'Loading';
+    form.text = ag.waiting;
+    void ag.text().catch(() => null).then(text => {
+      if (form !== this.S.ag) return;
+      form.text = text || 'The user agreement could not be loaded. Please try again.';
+      form.usage = text ? undefined : 'Retry';
+      this.render();
+    });
+  }
+
+  /** A game login already has its own agreement. Continue returns to it without accepting anything. */
+  gamePrivacy(read: PrivacyNotice | null, current: () => boolean, continued: () => void): void {
+    this.openNotice(read, () => { continued(); return true; }, current);
+    this.render();
+  }
+
+  private notice?: { read: PrivacyNotice | null; choose?: () => boolean; current?: () => boolean; verify?: () => Promise<boolean> };
+  private openNotice(read: PrivacyNotice | null, choose?: () => boolean, current?: () => boolean, verify?: () => Promise<boolean>): void {
+    this.notice = { read, choose, current, verify };
     this.S.overlay = 'agreement';
-    this.S.ag = { row: 0, scroll: 0, text: ag?.waiting ?? '' };
-    ag?.text().then((t) => { if (this.S.overlay === 'agreement' || this.S.confirmKind === 'decline') this.S.ag.text = t; this.render(); }, () => { this.render(); });
+    const privacy = this.A.session.agreement?.privacy;
+    this.S.ag = { row: 0, scroll: 0, text: this.A.session.agreement?.waiting ?? '', view: 'privacy',
+      privacy: read ? read.text ?? privacy?.unavailable : privacy?.waiting, notice: !read ? 'Loading' : read.text ? 'Continue' : 'Retry' };
+  }
+
+  private noticeAction(back: boolean): void {
+    const { S, A } = this;
+    const active = this.notice;
+    if (!active || !S.ag.notice || S.overlay !== 'agreement') return;
+    const { read, choose } = active;
+    if (back || active.current?.() === false) {
+      // The game's agreement stays covered while the login is being cancelled.
+      if (active.current) { this.host.close?.(); return; }
+      this.notice = undefined;
+      S.overlay = null;
+      if (choose) this.host.close?.();
+      else void A.session.signOut();
+    } else if (!read) return;
+    else if (S.ag.notice === 'Retry') {
+      S.ag.notice = 'Loading';
+      S.ag.privacy = A.session.agreement?.privacy?.waiting;
+      const form = S.ag;
+      void read.retry().then(text => {
+        if (this.notice !== active || S.ag !== form || S.overlay !== 'agreement' || active.current?.() === false) return;
+        read.text = text;
+        form.notice = text ? 'Continue' : 'Retry';
+        form.privacy = text ?? A.session.agreement?.privacy?.unavailable;
+        this.render();
+      });
+    } else if (S.ag.notice === 'Continue') {
+      if (active.verify) {
+        const form = S.ag;
+        form.notice = 'Loading';
+        void active.verify().then(valid => {
+          if (this.notice !== active || S.ag !== form || S.overlay !== 'agreement') return;
+          if (!valid) {
+            this.notice = undefined;
+            S.overlay = null;
+            if (S.page?.onlinePicker?.()) this.links?.open();
+            this.toast('Could not confirm this profile. Choose it again.');
+          } else {
+            active.verify = undefined;
+            form.notice = 'Continue';
+            this.noticeAction(false);
+          }
+          this.render();
+        });
+        return;
+      }
+      this.notice = undefined;
+      read.viewed();
+      if (choose) {
+        S.overlay = null;
+        if (choose()) this.host.close?.();
+        else this.toast('Return to the ONLINE login screen to choose a profile.');
+      } else if (A.session.signedIn()) {
+        S.overlay = null;
+        this.toast(signedInWords(A.session.persona()));
+        this.links?.offer();
+      } else {
+        delete S.ag.notice;
+        S.ag.view = 'agreement';
+        S.ag.scroll = 0;
+      }
+    }
   }
 
   /** R681: the agreement's box shows the privacy notice (asked once a dialog), or the agreement again. */
   togglePrivacy(): void {
     const S = this.S, pv = this.A.session.agreement?.privacy;
     if (!pv || S.overlay !== 'agreement') return;
+    if (S.ag.notice) { this.noticeAction(false); return; }
     if (S.ag.view === 'privacy') { S.ag.view = 'agreement'; S.ag.scroll = 0; return; }
     S.ag.view = 'privacy'; S.ag.scroll = 0;
     if (S.ag.privacy === undefined) {
@@ -1719,11 +2015,9 @@ export class ConsoleController {
   /*
    * LUI-17 (RB.R9; the launcher submenus plan, `docs/plans/2026-12-09-launcher-submenus.md`, "The replay pad map"; a
    * browser adaptation with no original): the pad map on the launcher's Watch. The presses the poll hands `press` (L1 / R1
-   * with the console's own repeat, so a held shoulder pages; L2 / R2; OPTIONS) go to the viewer's handle here; START's
-   * tap and hold, and L3 (no console button), are read off the pad each frame (`viewerFrame`, from `remapFrame`).
+   * with the console's own repeat, so a held shoulder pages; L2 / R2; OPTIONS) go to the viewer's handle here;
+   * L3 (no console button) is read off the pad each frame (`viewerFrame`, from `remapFrame`).
    */
-  /** START down since (its tap or hold undecided, or the hold fired), and L3 down at the last frame. */
-  private vStart: StartHold | null = null;
   private vL3 = false;
 
   /** The pads the console reads (its adapter's, else the browser's), for the viewer's frame; none on a failure. */
@@ -1735,29 +2029,21 @@ export class ConsoleController {
     } catch { return []; }
   }
 
-  /**
-   * One frame of the viewer's pad (LUI-17), at the poll before its presses (`remapFrame`): START tapped plays or pauses at
-   * its release (with the menu open, closes it); held `VIEWER_START_HOLD_MS`, opens or closes the replay menu once; L3's
-   * press seeks to the followed player's next kill. Nothing outside the viewer, and its state let go there.
-   */
-  private viewerFrame(now: number): void {
-    if (this.S.overlay !== 'viewer') { this.vStart = null; this.vL3 = false; return; }
+  /** L3 has no console button. START goes through the ordinary OPTIONS press. */
+  private viewerFrame(): void {
+    if (this.S.overlay !== 'viewer') { this.vL3 = false; return; }
     const pads = this.rawPads();
     const on = (i: number): boolean => pads.some((p) => {
       const b = p.buttons[i];
       return b !== undefined && (typeof b === 'number' ? b > 0.5 : b.pressed || b.value > 0.5);
     });
-    const s = startFrame(this.vStart, on(PAD_START), now, VIEWER_START_HOLD_MS);
-    this.vStart = s.h;
     const l3 = on(PAD_L3);
     const l3Press = l3 && !this.vL3;
     this.vL3 = l3;
     const w = this.A.replays.watching?.() ?? null;
     if (!hasViewerPad(w)) return;
-    if (s.fire === 'menu' || (s.fire === 'toggle' && w.menuOpen())) w.pad('menu');
-    else if (s.fire === 'toggle') w.pad('toggle');
-    if (l3Press && !w.menuOpen()) w.pad('next-kill');
-    if (s.fire !== null || l3Press) this.render();
+    w.sampleSelect?.(on(PAD_SELECT));
+    if (l3Press && !on(PAD_START) && !w.menuOpen()) { w.pad('next-kill'); this.render(); }
   }
 
   /** The prototype's states panel (sample adapters only): flip the disc, the sign-in or the pad. */
@@ -1779,9 +2065,11 @@ export class ConsoleController {
   private signOutNow(forget = false): void {
     this.S.rooms.selected = null;
     this.A.rooms.select?.(null);
-    this.toast(forget ? 'Signed out. This browser no longer remembers you' : 'Signed out');
     const name = this.A.session.persona();
-    this.A.session.signOut(forget).then(() => { this.restSignedOut(forget ? null : name); this.render(); }, () => { this.render(); });
+    Promise.all([this.A.session.signOut(forget), this.A.linked?.logout()]).then(() => {
+      this.toast(forget ? 'Signed out. This browser no longer remembers you' : 'Signed out');
+      this.restSignedOut(forget ? null : name); this.render();
+    }, () => { this.toast('Sign-out incomplete. Retry from the account menu.'); this.render(); });
   }
 
   /**
@@ -1950,7 +2238,7 @@ export class ConsoleController {
    * the question, the profile).
    */
   remapFrame(now: number): void {
-    this.viewerFrame(now);                                      // LUI-17 (RB.R9): START's tap and hold, L3, on Watch
+    this.viewerFrame();                                         // L3 on Watch
     const m = this.binding();
     if (m) m.frame(now);
     // PS2P: a pressure pad seen with no Stance mode stored, by whichever reader (this screen's, the console's pad, the
@@ -2340,12 +2628,15 @@ export class ConsoleController {
   /* ---------- CX-PERSONA: the Profile's Persona and Service record (`./render/profile`, over `./adapters/profile`) ---------- */
 
   /** Pushes the persona list from the Profile's row, its focus on the first row; the universe a new persona needs asked now. */
-  openPersona(): void {
+  private editingCard?: 1 | 2;
+  openPersona(slot?: 1 | 2): void {
     const P = this.A.profile;
     if (!P) return;
+    this.editingCard = slot;
     this.S.screen = 'persona';
     this.S.pf.row = 0;
-    P.open('persona');
+    if (slot) P.open('persona', slot);
+    else P.open('persona');
   }
 
   /** Pushes the Service record from the Profile's row: the record, the loadouts and the rank read now (OT.R14). */
@@ -2363,7 +2654,12 @@ export class ConsoleController {
     const at = Math.max(0, CATS.findIndex((c) => c.id === 'profile'));
     S.screen = 'home';
     S.cat = at;
-    S.item[at] = item;
+    const preceding = this.A.linked?.rows(S, this.A).length ?? 0;
+    S.item[at] = item === 3 && this.A.linked?.connected && preceding ? preceding - 1 : preceding + item;
+    if (item === 3 && this.editingCard) {
+      this.openPassword(this.editingCard);
+      this.editingCard = undefined;
+    }
   }
 
   /** The persona list again, on the row of `kind` (and `id`, a persona's). */
@@ -2388,7 +2684,7 @@ export class ConsoleController {
   fType(ch: string): void {
     const fd = this.S.fd;
     fd.error = '';
-    if (Array.from(fd.text).length < fieldMeta(this.S, this.A).cap) fd.text += fd.shift ? ch.toUpperCase() : ch;
+    if (Array.from(fd.text).length < fieldMeta(this.S, this.A).cap) fd.text += fd.shift || this.S.shiftHeld === true ? ch.toUpperCase() : ch;
   }
 
   /** The field's text clipped to its cap (typed on a real keyboard). */
@@ -2800,7 +3096,8 @@ export class ConsoleController {
     if (S.overlay === 'confirm' && S.confirmKind === 'conflict') { this.pressConflict(b); this.render(); return; }
     if (S.overlay === 'confirm') {
       const decline = S.confirmKind === 'decline';
-      const last = S.confirmKind === 'signout' && (A.session.forgets?.() ?? false) ? 2 : 1;   // OT.R61: Forget this device
+      if (S.confirmKind === 'xbox-pick' && (b === 'cross' || b === 'circle')) wrongPickAsked();   // XBOX-PICK-WRONG: once
+      const last = S.confirmKind === 'signout' && A.session.signedIn() && A.session.forgets?.() ? 2 : 1;   // OT.R61: Forget this device
       if (b === 'up' || b === 'left') S.confirmRow = Math.max(0, S.confirmRow - 1);
       else if (b === 'down' || b === 'right') S.confirmRow = Math.min(last, S.confirmRow + 1);
       else if (b === 'cross' && S.confirmRow === 2 && last === 2) {
@@ -2815,6 +3112,7 @@ export class ConsoleController {
         else if (S.confirmKind === 'loadout-defaults') this.loadoutOutcome(this.A.loadouts?.defaults() ?? null);
         else if (S.confirmKind === 'persona-delete') this.deletePersona();             // CX-PERSONA
         else if (S.confirmKind === 'share-deploy') { this.start(true); return; }       // DSH-10 (Q11): deploy; the share ends
+        else if (S.confirmKind === 'xbox-pick') this.toast(dropWrongPick());   // XBOX-PICK-WRONG
         else if (S.confirmKind === 'share-close') this.closeSendArea();                // the DSH-10 review's F2: the share ends
         else if (!this.signOutLocked()) this.signOutNow();          // OVERLAY-CONSOLE: a lock met while it was asked
       } else if (b === 'cross' || b === 'circle') S.overlay = decline ? 'agreement' : null;   // No, first and focused
@@ -2824,7 +3122,8 @@ export class ConsoleController {
     if (S.overlay === 'agreement') {
       // The original's dlgUsagePolicy: LEFT / RIGHT between ACCEPT and DECLINE, UP / DOWN scroll the text; Circle is
       // Decline (the modern panel's Escape). OPTIONS is not read.
-      if (b === 'triangle' && A.session.agreement?.privacy) this.togglePrivacy();   // R681: the privacy line
+      if (S.ag.notice && (b === 'cross' || b === 'circle')) this.noticeAction(b === 'circle');
+      else if (b === 'triangle' && A.session.agreement?.privacy && !S.ag.notice) this.togglePrivacy();   // R681: the privacy line
       else if (S.ag.view === 'privacy') {
         // R681 (the review of c8523cdb99, findings 1 and 2): over the privacy notice the agreement is not on screen, so
         // nothing accepts or declines it -- Cross and Circle (Escape) return to the agreement; the D-pad scrolls only.
@@ -2835,11 +3134,17 @@ export class ConsoleController {
       else if (b === 'left' || b === 'right') S.ag.row = b === 'left' ? 0 : 1;
       else if (b === 'up') S.ag.scroll = Math.max(0, S.ag.scroll - AGREEMENT_SCROLL_STEP);
       else if (b === 'down') S.ag.scroll += AGREEMENT_SCROLL_STEP;
-      else if (b === 'circle' || (b === 'cross' && S.ag.row === 1)) this.askDecline();
+      else if (b === 'circle' || (b === 'cross' && S.ag.row === 1)) {
+        if (S.ag.usage) { S.overlay = null; void A.session.signOut(); }
+        else this.askDecline();
+      }
+      else if (b === 'cross' && S.ag.usage) this.loadAgreement();
       else if (b === 'cross') {
-        A.session.agreement?.accept();
+        A.session.agreement?.accept(S.ag.text);
+        if (!A.session.signedIn()) { this.render(); return; }
         S.overlay = null;
         this.toast(signedInWords(A.session.persona()));
+        this.links?.offer();
       }
       this.render();
       return;
@@ -2857,6 +3162,7 @@ export class ConsoleController {
       this.render();
       return;
     }
+    if (S.overlay === 'linked') { A.linked?.press(b); return; }
     if (S.overlay === 'signin') { this.pressSignIn(b); return; }
     if (S.overlay === 'search') { this.pressSearch(b); return; }
     if (S.overlay === 'field') { this.pressField(b); this.render(); return; }     // CX-PERSONA: the Profile's field
@@ -2889,10 +3195,11 @@ export class ConsoleController {
       // (LUI-17: the replay menu before it). LUI-17 (RB.R9): Cross only on a focused control (the table's word), and the
       // pad map's presses -- START, L1 / R1, L2 / R2 -- through the handle's pad side.
       // LUI-20: the branch is `viewerPress` (above `handledKeys`), which the public replay page calls too
-      viewerPress(A.replays.watching?.(), b, { close: () => { this.closeViewer(); }, startDown: this.vStart !== null });
+      viewerPress(A.replays.watching?.(), b, { close: () => { this.closeViewer(); } });
       this.render();
       return;
     }
+    if (b === 'circle' && this.dropHeldStart()) { this.cue('back'); this.render(); return; }   // KEPT-DISC-WAIT
     // CX-12: L2 / R2 page the screen's list when it is taller than its pane (`pageList`, the host's `page`); where it fits,
     // or where they are the screen's own, the press goes on as before.
     if ((b === 'l2' || b === 'r2') && this.pageBy(b === 'l2' ? -1 : 1)) { this.render(); return; }
@@ -2998,6 +3305,7 @@ export class ConsoleController {
         // OVERLAY-CONSOLE (MU2-7's review F1): in a running round under the overlay Watch waits (the round keeps the disc
         // readers), said in the Replays section's words.
         if (roundRunning(S)) this.legendError(REPLAY_ROUND_WORDS);
+        else if (A.disc.checking?.()) this.legendError(`${DEPLOY_NEED_LINES[A.disc.state() === 'reading' ? 'reading' : 'checking']}.`);   // KEPT-DISC-WAIT
         else if (A.disc.state() !== 'ready') this.legendError('Watching a replay needs your disc: Cross on Play, or the disc mark.');   // LR-24: the way now
         else this.watch();                                         // CX-15: the viewer over the page
       }
@@ -3194,19 +3502,43 @@ export class ConsoleController {
     this.press(b);
   }
 
+  private editSelectedCard(): void {
+    if (!this.A.profile || !this.A.card.namesAt || this.S.si.busy) return;
+    const slot = this.S.si.slot ?? this.A.card.slot();
+    this.S.overlay = null;
+    this.S.si = this.freshSignIn();
+    this.openPersona(slot === 2 ? 2 : 1);
+  }
+
   pressSignIn(b: Button): void {
     const S = this.S;
     const si = S.si;
-    if (si.busy) return;
+    if (si.busy && !(si.checking && b === 'circle')) return;
     if (b === 'circle') { S.overlay = null; this.render(); return; }
-    if (b === 'l1') { if (this.remembers()) { si.remember = !si.remember; this.toggled(); } }   // PERSONA-PERSIST (a): Remember me
+    if (waysOf(this.A)?.passwordsOff) return;                          // PSYNC-2: the sheet has words and Close alone
+    const tools = si.zone === 'personas' && this.A.linked?.enabled;
+    const sources = this.A.card.namesAt && this.A.linked?.enabled;
+    if (tools && b === 'square') { this.links?.recover(); return; }
+    if (tools && b === 'triangle' && this.A.profile && sources) { this.editSelectedCard(); this.render(); return; }
+    if (this.A.linked?.cardProfile(this.A, si)) {
+      if (b === 'cross' || b === 'r2' || b === 'options') { this.siSubmit(); return; }
+      if (b !== 'l1' && b !== 'r1' && b !== 'left' && b !== 'right') return;
+      si.zone = 'personas';
+    }
+    if ((b === 'l1' && !sources) || (b === 'options' && tools && this.remembers())) {
+      if (this.remembers()) { si.remember = !si.remember; this.A.session.rememberChosen?.(si.remember); this.toggled(); }
+    }
+    else if ((b === 'r1' || b === 'l1') && this.A.card.namesAt) {
+      const slot = si.slot ?? this.A.card.slot();
+      if (slot === (b === 'r1' ? 2 : 1) && this.A.linked?.connected) this.links?.open();
+      else this.openPassword(slot === 1 ? 2 : 1);
+    }
     else if (b === 'square') this.siDelete();
     else if (b === 'triangle') this.siType(' ');
     else if (b === 'l2') si.shift = !si.shift;
     else if (b === 'r2' || b === 'options') { this.siSubmit(); if (si.busy) return; }
     else if (si.zone === 'personas') {
-      if (b === 'left') si.persona = Math.max(0, si.persona - 1);
-      else if (b === 'right') si.persona = Math.min(this.another(), si.persona + 1);
+      if (b === 'left' || b === 'right') this.selectSignInProfile(si.persona + (b === 'left' ? -1 : 1));
       else if (b === 'down' || b === 'cross') {
         si.zone = 'keys'; si.kr = 0; si.kc = 0;
         si.target = si.persona >= this.another() && this.A.data !== 'sample' ? 'name' : 'password';
@@ -3223,6 +3555,9 @@ export class ConsoleController {
   pointer(act: string, d: DOMStringMap, isAction = false): boolean {
     this.S.opt.flip = undefined;                                      // LR-13 (review F4): a flip's mark lasts one draw
     // CX-51: a tap plays the cue a press would. A legend prompt is a press (`press` plays its own cue).
+    if (act === 'signin-card' && this.S.overlay === 'signin' && !this.S.si.busy) { this.openPassword(d.i === '2' ? 2 : 1); this.render(); return true; }
+    if (this.links?.pointer(act, d)) return true;
+    if (act === 'edit-card' && this.S.overlay === 'signin') { this.editSelectedCard(); this.render(); return true; }
     if (act === 'press') return this.pointerNow(act, d, isAction);
     const was = cueSnap(this.S);
     // CX-51 (the owner, 2026-10-21: "make mouse clicks trigger the same audio effects as controller on launcher as
@@ -3291,7 +3626,7 @@ export class ConsoleController {
     else if (act === 'account') { if (S.overlay) return false; this.account(); }
     else if (act === 'cat') S.cat = i;
     else if (act === 'accountmenu') { this.toggleAccountMenu(); return false; }
-    else if (act === 'profileitem') { if (S.overlay) return false; S.accountOpen = false; this.doAct(homeItems('profile', S, A)[i]?.act); }
+    else if (act === 'profileitem') { if (S.overlay) return false; S.accountOpen = false; this.doAct(accountItems(S, A)[i]?.act); }
     else if (act === 'loside') { S.lo.row = i; this.doAct(loadoutSideItems(A)[i]?.act); }
     else if (act === 'item') {
       // LR-13: a click on the Theme item opens and closes its drop-up; on another item it closes.
@@ -3456,11 +3791,12 @@ export class ConsoleController {
     }
     else if (act === 'srcopt') { if (i === SEND_MENU_ROW && sendInMenu(S, A)) { S.src.row = i; this.openSendArea(true); } else this.pickSource(i); }   // DSH-11: SEND DISC
     else if (act === 'start') { this.start(); return false; }
-    else if (act === 'persona') { S.si.persona = Math.max(0, Math.min(this.another(), i)); S.si.zone = 'personas'; S.si.target = S.si.persona >= this.another() && A.data !== 'sample' ? 'name' : 'password'; }
+    else if (act === 'persona') this.selectSignInProfile(i);
     else if (act === 'agree') { if (S.ag.view === 'privacy') return false; S.ag.row = i; this.press('cross'); return false; }   // R681 review (1): inert over the privacy notice
     else if (act === 'ag-privacy') { this.togglePrivacy(); this.render(); return false; }   // R681: the privacy line's button
-    else if (act === 'remember') { if (S.overlay === 'signin' && !S.si.busy && this.remembers()) { S.si.remember = !S.si.remember; this.toggled(); } }   // OT.R61
-    else if (act === 'key') { S.si.zone = 'keys'; S.si.kr = Number(d.r); S.si.kc = Number(d.c); this.siKey(S.si.kr, S.si.kc); if (S.si.busy) return false; }
+    else if (act === 'ag-cancel') { this.noticeAction(true); this.render(); return false; }
+    else if (act === 'remember') { if (S.overlay === 'signin' && !S.si.busy && this.remembers()) { S.si.remember = !S.si.remember; this.A.session.rememberChosen?.(S.si.remember); this.toggled(); } }   // OT.R61
+    else if (act === 'key') { if (S.si.busy) return false; S.si.zone = 'keys'; S.si.kr = Number(d.r); S.si.kc = Number(d.c); this.siKey(S.si.kr, S.si.kc); if (S.si.busy) return false; }
     else if (act === 'stateflip') { S.states.row = i; this.flipState(i); return false; }
     else if (act === 'confirm') { S.confirmRow = i; this.press('cross'); return false; }
     this.render();

@@ -5,10 +5,8 @@ import { dirname, join } from 'node:path';
 import { fmvPlugin, OWNER_MOVIE_EXCEPTION } from '../fmvShip';
 
 /**
- * `s2u:fmv`'s output check over a fake build output. The owner's OT.R34 exception to MISSION R3 is exactly
- * `startup/menuloop.mp4`; any other movie fails the build. Since CX-13 no build emits that file (the backdrop media
- * pipeline that copied it is gone; no page has read it since CX-9b), but the exception stands as the owner's word, and
- * the check keeps it at exactly that path: the files are put into the output here, as the removed plugin emitted them.
+ * `s2u:fmv`'s output check over a fake build output. The one path it passes over is exactly
+ * `startup/menuloop.mp4`; any other movie fails the build. No build writes that file: it is put into the output here.
  */
 function build(extra: Record<string, string> = {}, captures = false): { outDir: string; run: () => void } {
   const root = mkdtempSync(join(tmpdir(), 'startup-fmv-'));

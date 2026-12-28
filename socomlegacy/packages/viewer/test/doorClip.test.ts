@@ -18,6 +18,7 @@ import { BodyFlag, type BodyState } from '../src/net/protocol';
 import { Traversal, TRAVERSAL_CLIP } from '../src/traversal';
 import { MoverSim } from '../src/net/moverSim';
 import { applyKnock } from '../src/net/blast';
+import { flinchBodyOf, flinchStance } from '../src/net/deaths';
 import { groundGrid, groundPolygons, Walker, type GroundData } from '../src/walk';
 import type { Command } from '../src/net/protocol';
 
@@ -222,12 +223,12 @@ describe('a pushed motion on a remote body (stepFlinch, pushed)', () => {
     expect(typeof pushOver).toBe('function');                                         // today: absent
     const r: { flinch: unknown; under?: unknown } = { flinch: { clip: 'seal_flinch_rarm', t: 0.3 } };
     pushOver!(r, 'seal_open_door');
-    expect(r).toEqual({ flinch: { clip: 'seal_open_door', t: 0, pushed: true }, under: { clip: 'seal_flinch_rarm', t: 0.3 }, coverLand: null });
+    expect(r).toEqual({ flinch: { clip: 'seal_open_door', t: 0, pushed: true, serial: expect.any(Number) }, under: { clip: 'seal_flinch_rarm', t: 0.3 }, coverLand: null });   // HS-111: a push names itself (`FUN_0028dc90` D:L135215-135220: every push cross-fades)
     const q: { flinch: unknown; under?: unknown } = { flinch: null };
     pushOver!(q, 'seal_open_door');
     expect(q.under ?? null).toBeNull();
     pushOver!(r, 'seal_open_door');                                                   // the review's F6: a push over the push
-    expect(r).toEqual({ flinch: { clip: 'seal_open_door', t: 0, pushed: true }, under: { clip: 'seal_flinch_rarm', t: 0.3 }, coverLand: null });
+    expect(r).toEqual({ flinch: { clip: 'seal_open_door', t: 0, pushed: true, serial: expect.any(Number) }, under: { clip: 'seal_flinch_rarm', t: 0.3 }, coverLand: null });
   });
 
   // LATER 512's review F2: a landing that plays a clip pops the stack to its base (`FUN_0058a5e0` D:L466897, research 92
@@ -1006,8 +1007,29 @@ describe("LATER 526: a refused take's pop and hold placement undone on the walk 
     const grid = groundGrid(ground);
     const room = new MoverSim(new Walker(grid), new Traversal(grid, groundPolygons(ground)));
     room.walker.place(5, 40 - 10, 6);
+    // R4-LADDER head 2: the page is the room's guest (`WalkMode` wires `PAGE_LADDER_GUEST` once a tap is set), so its ladder
+    // press asks and waits for the room's grant; the room's mover is the room's mirror of the page (match `room.ts`
+    // `ladderNetOf`): its ask goes to the host, which grants a free ladder (the holder this seat) and tells the page
+    // (`climbOk`, here `walk.climbGranted` after the command's run, as `NetClient` passes it); the take rides the page's next
+    // command (`Command.climbTake`) and both mount on it; the arrival empties the holder.
+    let holder = -1, ok: { ladder: number; seq: number } | null = null;
+    (room.moves as Traversal).setLadderNet({
+      id: 1, selfGrant: false,
+      send: (type, ladder, seq) => {
+        if (type === 4) { if (holder === ladder) holder = -1; return false; }
+        if (holder !== -1) return false;
+        holder = ladder; ok = { ladder, seq };
+        return true;
+      },
+      granted: (ladder) => holder === ladder,
+      arrived: () => { holder = -1; },
+      release: (ladder) => { if (holder === ladder) holder = -1; },
+    });
     const sent: Command[] = [];
-    walk.setNetTap((cmd) => { const c = { ...cmd, seq: sent.length + 1 }; sent.push(c); room.apply(c); });
+    walk.setNetTap((cmd) => {
+      const c = { ...cmd, seq: sent.length + 1 }; sent.push(c); room.apply(c);
+      if (ok) { const g = ok; ok = null; walk.climbGranted(g.ladder, g.seq); }
+    });
     walk.setMode('walk');
     const page = (): Walker => walk['walker'] as Walker;
     const moves = (): Traversal => walk['moves'] as Traversal;
@@ -1181,6 +1203,9 @@ describe("LATER 526: a refused take's pop and hold placement undone on the walk 
     const apply = r.room.apply.bind(r.room);
     r.room.apply = (c: Command) => {
       const out = apply(c);
+      // HS-064 part 4 (research 179 s11.6): the hit after command s - 1 finds the crouch just begun, so its flinch ends the
+      // change and the wanted stance is the one left (was: the change played on under it).
+      if (c.seq === s - 1) r.room.walker.layHitStance(flinchStance(flinchBodyOf(r.room.walker)), true);
       roomRan.set(c.seq, { stance: r.room.walker.stance, pending: r.room.walker.pendingStance });
       return out;
     };
@@ -1730,9 +1755,11 @@ describe("LATER 526: a refused take's pop and hold placement undone on the walk 
     const room = roomFlinch(r, from, until);
     const starts = startsOf(r);
     r.walk.setFlinchPose(flinch560, { start: from, until });
-    r.frames(1);                                                 // command `from`, the stick still
+    // LC-1: CLIMB pressed at the ladder (was: the stick into it, the touch); R4-LADDER head 2: the press asks on command
+    // `from` (the stick still) and the room's grant mounts on the next, the take's -- the mount's command as before.
+    r.walk.action();
+    r.frames(1);                                                 // command `from`: the ask
     expect(r.walk.flinching(), 'inside the window').toBe(true);
-    r.walk.action();                                             // LC-1: CLIMB pressed at the ladder (was: the stick into it, the touch)
     r.frames(1);
     const at = from + 1;
     expect(starts, "the page's mount, on its command").toEqual([at]);
@@ -1752,9 +1779,9 @@ describe("LATER 526: a refused take's pop and hold placement undone on the walk 
     const t = r.sent().length, from = t + 1, until = t + 40;
     const room = roomFlinch(r, from, until);                     // the room's window from `from`; the page not yet told
     const starts = startsOf(r);
+    r.walk.action();                                             // LC-1: the press asks (R4-LADDER head 2), on command `from`
     r.frames(1);
-    r.walk.action();                                             // LC-1: the press mounts
-    r.frames(1);
+    r.frames(1);                                                 // the grant's take: the mount
     const at = from + 1;
     expect(starts).toEqual([at]);
     expect(room.pops).toEqual([at]);
@@ -1778,9 +1805,9 @@ describe("LATER 526: a refused take's pop and hold placement undone on the walk 
     const room = roomFlinch(r, from, until);
     const starts = startsOf(r);
     r.walk.setFlinchPose(flinch560, { start: from, until });
-    r.frames(1);                                                 // command `from`, the stick still
-    r.walk.action();                                             // LC-1: the press mounts
-    r.frames(1);                                                 // command C = from + 1: the mount
+    r.walk.action();                                             // LC-1: the press asks (R4-LADDER head 2)
+    r.frames(1);                                                 // command `from`, the stick still: the ask
+    r.frames(1);                                                 // command C = from + 1: the grant's take, the mount
     const at = from + 1;
     expect(starts).toEqual([at]);
     expect(room.pops).toEqual([at]);
@@ -1799,10 +1826,11 @@ describe("LATER 526: a refused take's pop and hold placement undone on the walk 
     const r = rig([LADDER]);
     const s = r.page().state, feet = [s.x, s.y, s.z] as const, yaw = s.yaw;
     const t = r.sent().length;
-    r.walk.action();                                             // LC-1: mounted on the press
+    r.walk.action();                                             // LC-1: the press asks; the grant's take mounts (R4-LADDER head 2)
     r.frames(3);
     const replay = r.sent().slice(t);
     expect(replay.length).toBe(3);
+    expect(replay.filter((c) => c.climbTake === true), "the replay carries the grant's take").toHaveLength(1);
     expect(r.walk.respawn(feet, yaw, replay)).toBe(true);
     expect((r.moves() as unknown as { ladder: unknown }).ladder, "the replay's mount").not.toBe(null);
     expect((r.walk as unknown as { basePopped: boolean }).basePopped, 'no mark carried past the replay').toBe(false);   // was: true

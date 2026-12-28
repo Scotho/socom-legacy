@@ -36,7 +36,7 @@ export { STILL_FROM_DISC } from './discExtractWords';
  *
  * A **browser adaptation** (FI.R2, OT.R53: the product track) with no original: the original reads its own disc. The
  * stored files are the disc's own bytes, read back by the same readers by the same paths, so nothing the game reads
- * changes. **Nothing leaves the player's machine** (DA.R3): no network, no upload. FI.R6 supersedes DA.R6's opt-in for
+ * changes. **No file of the disc leaves the player's machine** (DA.R3): no network, no upload. FI.R6 supersedes DA.R6's opt-in for
  * the read path only; DA-8's whole-image copy (`./discCopy`) stays as it is. The popover that shows this is DX-2's; when
  * the page starts from it is DX-3's.
  */

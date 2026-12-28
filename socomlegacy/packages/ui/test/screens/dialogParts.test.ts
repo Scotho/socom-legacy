@@ -171,6 +171,9 @@ describe("PLAT-15's widgets drawn, ticked and commanded where PLAT-10's entry bu
     expect(p.dialog.scripts!.runtime.isRunning('show')).toBe(true);
     expect(p.widgetHost.hasAnimation('show')).toBe(true);
     expect(p.widgetHost.hasAnimation('nothing')).toBe(false);
+    // The RESPAWN guard's question on the real page (`BUTTON_RESPAWN_GUARD_READING`): the dialog's own runtime answers it.
+    expect(p.widgetHost.animationRunning?.('show')).toBe(true);
+    expect(p.widgetHost.animationRunning?.('nothing')).toBe(false);
     p.widgetHost.sound('SELECTION');
     p.widgetHost.sound('TELETYPE');
     expect(sounds).toEqual(['SELECTION', 'TELETYPE']);

@@ -1,0 +1,30 @@
+{
+ "MP6": {
+  "paths": 805,
+  "posing": 2139,
+  "reset": 359,
+  "again": 1232,
+  "emits": "90c52bebb88c0dc9e7a6e17ffdd83a7884e7b84a21e5522b992d71a9e51d1119"
+ },
+ "MP7": {
+  "paths": 499,
+  "posing": 1071,
+  "reset": 117,
+  "again": 359,
+  "emits": "96f6d75278394a76d2f2f058ccec02082a8c6768030e67f33d5591e3a4e630f6"
+ },
+ "MP9": {
+  "paths": 789,
+  "posing": 2020,
+  "reset": 71,
+  "again": 900,
+  "emits": "2cc55cd6bb20850fb5d3c146b3eb5896311a4b4fb3eceba25ab7d549c9eb79c8"
+ },
+ "MP12": {
+  "paths": 582,
+  "posing": 876,
+  "reset": 44,
+  "again": 228,
+  "emits": "6944c3d40de074c71f50828d4c8390951e77c66ee5dedeee551fb8ee3135725f"
+ }
+}

@@ -1,3 +1,4 @@
+import './threeMeetingPlacesInstall';   // FIRST: three's meeting places closed before any three code runs (XBOX-PERF piece 3, a browser adaptation)
 import type {Rgba} from '@s2u/gs';
 import {decodeDds} from './dds';
 import {fullAlpha,reverseRows} from './hdTexturePack';

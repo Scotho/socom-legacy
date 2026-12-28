@@ -1,7 +1,7 @@
 import { readPreference, savePreference } from './startupSettings';
 
 /**
- * **The detail distance -- a browser adaptation, no original** (ruling PF.R60; the owner, Craig, 2026-10-27, on the
+ * **The detail distance -- a browser adaptation, no original** (ruling PF.R60; the owner, Scotho, 2026-10-27, on the
  * Forge's Frostfire floor losing its detail layer beyond ~300 units: "it appears to be a detail textures issue at a certain
  * distance. I'd like to roughly double it", then "please make this a slider, and for modern mode, double the default. ps2
  * mode keeps the original.").

@@ -22,7 +22,7 @@ Vocabulary. **Part** = the 6-slot hit location, 0 HEAD, 1 RARM, 2 LARM, 3 BODY, 
 | fall damage | every part `-= max x f`, `f = clamp((v-170.7)/(237.5-170.7))`; 62-unit fall starts it, 120 kills | `FUN_005ac1f0` L464864-464960; `FUN_0059ba80` L456671-456682; dynamics.rdr |
 | death condition | head <= 0 or body <= 0 (or not alive) | `FUN_005a54d0` L461376-461380 |
 | respawn availability | SUPPRESSION (game type 5) and host option `mp_allow_respawn`; no respawn game type | `FUN_002a7560` L149405-149431, caller L55619-55620 |
-| respawn delay | selected r0004: both help and accepted Action require elapsed strictly greater than 5.0 s and model alpha zero; the nominal full-alpha fade is 10 s | research 352 sections 2-4, native `FUN_001f97b0` / `FUN_00597d90`; the earlier r0001 locations are retained in section 4.1 |
+| respawn delay | selected r0004: both help and accepted Action require elapsed strictly greater than 5.0 s and model alpha zero; the nominal full-alpha fade is 10 s; the fade runs from the alpha at death, so a body killed inside its 0.25 s spawn fade-in waits max(> 5 s, 10 x alpha) (LATER 1843, section 4.1) | research 352 sections 2-4, native `FUN_001f97b0` / `FUN_00597d90`; the earlier r0001 locations are retained in section 4.1 |
 | respawn fade-in | alpha 0 -> 1 at 4/s (0.25 s); no banner or countdown | `FUN_00599b60` L455695 |
 | respawn point choice | key 1/3 record in the slot's block whose nearest enemy is farthest (max-min squared distance) | `FUN_002b7ee0` L158655-158718; `FUN_002b8100` L158720 |
 | round-start slots | key 0/2 record: non-respawn game = record `+0xfc8`; respawn game = random in the slot's block (`count/24` records) | `FUN_00598b90(a,0)` L75931; L158760-158787 |
@@ -206,6 +206,85 @@ the loaded original instructions: both the help and accepted Action require elap
 seconds and model alpha zero; Action is a fresh press. The death fade starts without an Action press. These are
 reviewed readings, with the priority/frame-delta qualifications and remaining partial-alpha substitution recorded
 there and in [351](351-respawn-help-presentation.md). The older r0001 line references below retain their provenance.
+
+**LATER 1843 (atlas LEADS L204; reading, pending review):** the death fade runs at 0.1/s from the alpha the body had
+(r0004 `FUN_0059d4a0` D4:L495437-495447, `FUN_00557940` D4:L457424-457445), and a spawn fades alpha in from 0 at 4.0/s
+(r0004 `FUN_0059f660` D4:L496718-496723; the r0001 row below). With the gate (`FUN_00597d90` D4:L492559-492588, strict
+5.0 at D4:L492563, alpha test D4:L492587-492588) a body killed whole waits 10 s, and one killed `t` < 0.25 s after its
+spawn waits max(> 5 s, 10 x 4t). The room applies it (`match/src/room.ts` `respawnReady`, `spawnAlpha`, `deathFadeS`;
+`match/test/respawnPressGate.test.ts`), and the page's ready and own corpse follow it on the room's ticks as heard
+(`viewer/src/net/client.ts` `deathAlpha`, `netPage.ts` `roomTakesPress`, `net/deaths.ts` `corpseShownS`;
+`viewer/test/respawnPrompt.test.ts`; the Xbox Lite page's `xboxPrototype/walkingMatch.ts` and `walkingRuntime.ts`:
+`viewer/test/xboxWalkingMatch.test.ts`, `viewer/test/xboxRespawnFade.test.ts`): the spawn and the kill carry no tick.
+The room sends each inside its tick, before that tick's snapshot, so the page dates the spawn by the last snapshot
+heard before it and the kill by the first heard after it, however many were lost between (the respawn gate's review,
+2026-12-16, finding 1; until that snapshot comes, the last one before the kill and one snapshot interval more), and
+the death at that snapshot's tick less one, since a press the page sends on a snapshot runs at the room's next tick at
+the earliest: its alpha is never under the room's and its count never past the room's at the press. A `resume` the
+room sends in a returning seat's spawn call to lay its kept kit (`room.ts` `spawn`, NET-RES.R11 (b): its `seq` the
+spawn's `after`, no snapshot between) keeps that spawn's dating; any other resume counts the body whole (finding 2).
+With no snapshot heard yet the page dates a spawn by the welcome's `tick`, the room's tick at the hello: the room's
+hello spawns the seat at that same tick (`start`: a fresh joiner's first spawn, a returning seat's kit return) before
+any snapshot, and every later spawn on that socket is at or after it (the cure's review, 2026-12-16). These hold on an
+ordered stream, the real socket; the latency instrument (`?lag=` with jitter) times each inbound message alone, so a
+snapshot sent before a kill can arrive after it and date the death early by a tick or a few. The spawn-kill timing is
+inferred from these reads, not measured; owed: a PCSX2 capture of r0004 killing a player within 0.25 s of a respawn,
+reading the model alpha (+0x9c) and the frame the press is first taken.
+
+- **When a spawn fades in** (re-read at r0004 for the review of #1125, 2026-12-16; reading, pending review). The fade-in
+  is not asked at every rebuild. The rebuild `FUN_0059f660` (the atlas's `CZSealBody::ReCreate`) zeroes the alpha and
+  asks the fade only in the branch taken when the body's controller (+0xc0) answers its +0x2c query (D4:L496708-496712)
+  -- the branch that makes this body the local player (D4:L496713; `FUN_002b4f90` returns that pointer,
+  D4:L164797-164801) and gives it the camera (D4:L496729-496730) -- and there only online (the online byte 0x0045d481,
+  D4:L496714; offline the branch neither zeroes the alpha nor asks a fade, D4:L496715). Then `FUN_002c4c40`
+  (D4:L496720-496721; the atlas's proposed `IsActorSpectator`, r0001's `FUN_002c2fd0`) decides. D4:L496713 has just
+  made this body the local player, so it takes its local branch (D4:L173382-173384): `FUN_00313f10`
+  (D4:L216929-216942; the atlas's unchanged twin of r0001 `FUN_002f6d00`, `CZOnlineLobby::JoinAsSpectator`), true when
+  this console joined as a spectator (the spectate-request valve, named at 0x004212f0, or the byte 0x0044ddf8, the
+  atlas's `IsSpectator`). Its other branch, the seat record's team-word bit 0x10000 (D4:L173387-173398; a spectator's
+  team word, research 205 §1.3), serves another seat and is not reached from here. True: `FUN_00548800`
+  (D4:L496726; the atlas's proposed `EnterGhostState`, the body hidden in the death state) and no fade; false: the
+  fade-in (D4:L496722-496723). So a playing seat's own body fades in at each online rebuild, and a spectator console's
+  never does.
+- **The round start** (the same re-read; reading, pending review). Online, the next round starts at the MP exit state's
+  tick `FUN_00223680` (research 115 §8.2; the atlas's `CMPExitState::Tick`) on game state 3 or 5 (D4:L82036-82042). It
+  rebuilds every type-2 body whose +0xfd1 is clear through `FUN_0059e690` with its kind 0 (D4:L82047-82053). A respawn
+  after the press goes through the same `FUN_0059e690` with kind 1, from `FUN_0054beb0` online (D4:L452890-452895).
+  `FUN_0059e690`'s whole body is under the online byte (D4:L496089); it calls the rebuild once (D4:L496177), before it
+  reads its kind (D4:L496248, D4:L496283). `FUN_0059efa0`'s two calls of the rebuild (D4:L496388, D4:L496404) are
+  offline only: its one caller is `FUN_0054beb0`'s offline branch (D4:L452877-452882). So the start of round 2 or a
+  later round and a respawn take the same call and the same fade-in.
+- **Open.** (a) What the controller's +0x2c query answers is not read: that it marks the local player's own controller
+  is inferred from what its branch does. A read of the controller classes' +0x2c slots, or the capture in (b), settles
+  it. (b) Round 1's bodies come from the level's init with no rebuild (the room's `startRound` reading: `FUN_002a7d40`
+  D:L50946, LATER 274). Whether a body made there starts at alpha 0 and fades in is not read. A source read of the
+  level init's writes of the node's alpha (+0x9c), or a capture on the two-console rig of a body's alpha (+0x9c) over
+  the first second after round 1's start, after a later round's start and after a respawn, settles it.
+- **The port assumes the fade-in at every spawn** (`SPAWN_FADE_IN_SPAWNS_PLACEHOLDER`, section 16; `match/src/room.ts`
+  `spawn`, its `spawnedAt` and `deathAlpha`; the page's `viewer/src/net/client.ts` `spawned`). That covers every round's
+  start, round 1 included, every respawn, the rule spawner's placements, a seat that comes back, and the waiting room's
+  rebuild in place (`rebuildWaiting`, and the return to the waiting room). This reading does not cover the waiting
+  room's rebuild. By this reading the assumption stands for a respawn and for the start of round 2 or later. For round 1
+  and for the waiting room's rebuild it is assumed, not read. Only a kill inside the first 0.25 s after such a spawn
+  could tell them apart.
+- **The page's lag** (the review of #1125). The page is never early, but it is late. The room counts its tick before it
+  runs the commands, and it sends a snapshot every second tick (`room.ts` `stepRoom`), so a spawn or a kill at tick T is
+  sent before T's snapshot: the last snapshot the page has heard is 1 or 2 ticks old at the spawn, and the first it
+  hears after the kill is 0 or 1 tick after it, so the page over-estimates the time from the spawn to the kill by 1 to 3
+  ticks: 0.067 to 0.2 of alpha. Where the fade decides both waits (the room's and the page's both end past 5 s and short
+  of 10 s), the player waits 0.7 to 2 s longer than the room allows, since the page holds the press until its own ready
+  (`netPage.ts` `pressRespawn`); less where the 5 s floor or a whole body's 10 s cuts it. Those figures hold while no
+  snapshot is dropped. A dropped one (`client.ts` drops a sealed frame it cannot open) only makes the page later: lost
+  before the spawn or after the kill, they widen the span the page counts (until 2026-12-16 a loss before the kill dated
+  it by an older tick and could put the page early: the respawn gate's review, finding 1). Without a loss the wait is
+  never longer than the 10 s of a body killed whole, which the page waited before; snapshots lost right after the kill
+  start the page's count late by the span lost, and the wait past 10 s by as much.
+- **A replay** shows the own corpse for 10 s, whatever alpha the body died with: the replay client's `deathAlpha`
+  returns 1 (`viewer/src/replay/replayClient.ts`).
+- **Mixed builds: the room and the page ship together.** A new page with an old room shows the ready early after a
+  spawn-kill. Its press lasts a single tick (`walk.ts` `queueRespawnAction`), and the old room's gate drops it
+  (`room.ts`: the dead's Action is taken only when `respawnReady`), so the player presses again after 10 s. An old page
+  with a new room waits its old 10 s: late, never refused.
 
 Game types (every MP map has one fixed type, `missionlist.rdr` `TYPE`, game `+0x111`): 1 BREACH, 2 DEMOLITION, 3 ESCORT, 4 EXTRACTION, 5 SUPPRESSION (`FUN_002c9540` L168878-168906; names L184050-184060). There is no respawn game type; respawn is a create-game option (UIMnLOC 283 "Set respawn option for SUPPRESSION maps", 285). SUPPRESSION maps: Frostfire (2), Abandoned (5), Rat's Nest (8), Vigilance (51), Shadow Falls (64), Chain Reaction (81).
 
@@ -625,12 +704,12 @@ holds the two lists in step).
 | `AUTOCOMM_TEXT_PLACEHOLDER` (*note only*; 91b) | text of comms 0x27/0x28/0x44; searched `FUN_005e7f20`; HudCLOC 60555-60561 candidates | resolved (web sprint 25 PF-10, 2026-10-04, a reading pending review): `FUN_005e7960` (D:L498028-498236) takes the text and the sound from the speaker's own character's `multiplayer` list, and no character of `character.rdr` lists 0x27, 0x28 or 0x44 -- `orders.rdr`'s table (`_60555_EnemyKilled_MSG`, `SND_ENEMY_DEAD`) is not that list -- so nothing is posted or played: `KILL_AUTOCOMM_READING` |
 | `KILL_AUTOCOMM_READING` (web sprint 25 PF-10: `netPage.ts`) | the auto-comm after a kill (section 10): 0x27 by the killer when the victim is not on the local team, else 0x28 by the victim (`FUN_00547860` D:L412893-412909), looked up in the speaker character's `multiplayer` list (`FUN_005e7960`; `FUN_0053bbd0`, the record's `+0x3a0`, copied from its base at D:L406773-406793); with no row the line is empty (0x662798) and its length 0 (`FUN_00199288`, D:L498217) posts nothing | open (a reading: no character lists 0x27 or 0x28, so the page posts the kill line alone; a console frame after a kill would prove it) |
 | `GHOST_ROW_PLACEHOLDER` (*note only*; 91b) | that `+0xfd1` (rows hidden from the scoreboard) is the ghost flag; `FUN_0022de60` L80608; `FUN_00223970` L76148 copies `+0xfd1` to `+0xfd2` | open (91a's `+0xd2` bit 0x10000 ghost test is a related but different field) |
-| `CONE_WINDOW_PLACEHOLDER` (launch review, OWNER-3: the server's cone, `net/shotCone.ts`) | the ticks of the server's own run of `Accuracy` a round's cone may be matched against (6, 100 ms): the page ticks its bloom by frames (`main.ts` `gunFrame`), the server by commands; no game source -- the game has no server | open (a server tolerance) |
-| `CONE_SLACK_PX_PLACEHOLDER` (launch review, OWNER-3) | reticle pixels (`kit+0x84c`'s units) the page's cone may stand off the server's (2): frame- against tick-sampled turn and pitch rates. Since PF-02 (2026-10-04) the page's and the room's `Accuracy` step on separate 30 Hz game-frame accumulators and may be a frame apart, so the slack applied is `coneSlackPx` = this + one game frame of the knock's return, derived from the stance record: `ReticuleKnockReturn x 525/15734` (4.34 px on the M4A1 standing). It is the smallest simple bound over every honest case the PF-02 review and its fix found (worst 3.18 px, a round every 2 commands; at most 1.40 px at cadences the fire rate allows); the size's own frame step is left out for the room's strictness (research 169; the controller's ruling). Since MISSION R8 both kits run continuously and the page stands at most a part-tick past the room at a round (at most 0.39 px measured at 144 Hz page frames, research 208 section 9): the slack is kept as the bound. `shotCone.test.ts` 'the page's own frames at 144 and 30 Hz ...' | open (a server tolerance; the derived part is not a placeholder) |
-| `CONE_SWAY_BOX_ADAPTATION` (P13, 2026-11-02, the online-parity sweep's AR-1: `net/shotCone.ts`; an adaptation, the room's trust) | a scoped round's claim is checked against the whole box of the sway's limits -- +-`SniperDistLimit` at the most exertion (`AimMover.sway`), magnification 1 (`coneBox`) -- never the sway's point the page's round leaves at (`FUN_005bd100` D:L474217-474226, research 84 §8 and §17). The room trusts the page inside the box: a forged page places scoped rounds anywhere in it, at least three times an honest round's reach at a 3x scope and up to about eight at a low exertion (3 / 0.36: the sway steps only while the exertion is over 0.2, `FUN_005b9280` D:L472139, so its limits never close below 0.36 of the box); honest play untouched. Dead state under it: the room's exertion, `enterView` at the scope's edge and the set-change raise move nothing the scoped check reads, and `CONE_SCOPE_LEVEL_READING` (AR-8) feeds no verdict. No game source -- the game has no server | open (an adaptation): LATER 640 -- the scoped claim against the sway's point over the window, plus or minus a named slack divided by `lookScaleOf`, bound by honest-round tests at 30, 60 and 144 page frames a second; with it the set-change raise, `enterRaises` and the scope's level settled |
-| `ROOT_POSE_SLACK_PLACEHOLDER` (launch review, OWNER-3) | units the body's posed root (the clips', which the page's camera stands on, `FUN_0029a950` via `FUN_002869d0`) may stand off the stance's measured root the server has (4: the standing jump lifts it 3.6); the server poses no skeleton | open |
+| `CONE_WINDOW_PLACEHOLDER` | (not published) | open (a server tolerance) |
+| `CONE_SLACK_PX_PLACEHOLDER` | (not published) | open (a server tolerance) |
+| `CONE_SWAY_BOX_ADAPTATION` | (not published) | open (a server tolerance) |
+| `ROOT_POSE_SLACK_PLACEHOLDER` | (not published) | open (a server tolerance) |
 | `RESPAWN_BLOCK_PLACEHOLDER` (`room.ts` `pick`) | **Narrowed by RSP-5, 2026-10-21:** original nonempty respawn lists use the client block, dead enemy bodies and first-record tie/no-enemy rules; all eligible original starts have width one and consume no RNG. Fresh r0004 code/data/implementation reading and review: [research 353](353-r0004-respawn-spawn-picker.md). | open only for missing respawn-data fallback, custom starts below 24 records and native RNG-stream equivalence for larger custom starts; original DME allocation/runtime comparison remains unmeasured |
-| `VOTE_BAN_SCOPE_PLACEHOLDER` (`room.ts` `banned`, `VOTE_BAN_MS`) | how long a removed player is refused: the original refuses a rejoin to "that game" (section 17); a dedicated room never ends | open (10 minutes, two of the original's matches); 2026-10-10 (SVC-23): kept on H-next d's default -- the original's account refused that game with -972 (`FUN_002edba0` D:L190430) on its own ban request (`FUN_002f95f0` D:L197800-197804), the lobby's `banFromGame` not yet called, and what settles it (the owner; ONL-32's rejoin transcript): web research 263 sections 5.3 and 6 |
+| `VOTE_BAN_SCOPE_PLACEHOLDER` | how long a removed player is refused: the original refuses a rejoin to "that game" (section 17), with -972 (`FUN_002edba0` D:L190430) on its own ban request (`FUN_002f95f0` D:L197800-197804) | the port's side isn't published |
 | `DEATH_NAME_PLACEHOLDER` (`net/deaths.ts`) | four `damanim.rdr` names with no clip of their own name -- "Die", "Death02", "Crawl death01", "Crawl death02"; searched `MOTION_P.ZAR`'s keys | retired 2026-10-05 (web sprint 28, PF-21): `animset.rdr`'s `GLOBAL` names them -- Die `death_stand_chest01`, Death02 `_chest02`, Crawl death01 `death_stand_groin02`, Crawl death02 `death_stand_groin01`: the order read here had the crawls swapped (research 179 §11.2, research 217 §4) |
 | `HIT_VOLUMES_PLACEHOLDER` (`net/hitVolumes.ts` `placeholderVolumes`) | the hit volumes without a skeleton: the game hits the skeleton node the round meets (`FUN_005abbc0`, section 1.3) | fallback only: hand-laid capsules on the stances' heights, used when a map's skeleton did not load; `skeletonVolumes` poses the SEAL's own skeleton otherwise |
 | `SPINELO_RADIUS_PLACEHOLDER` (`net/hitVolumes.ts`) | `spinelo`'s capsule radius: its `nparams` bbox is empty (it moves no vertex most; research 78 section 3), so none is measured | retired 2026-11-10 (BONE-BOXES, research 217 §3.6b): the hit volume is the bone's box, `spinelo`'s an empty one nothing enters; was open (2.0, between the hips' 1.65 and `spinehi`'s 2.1) |
@@ -639,10 +718,11 @@ holds the two lists in step).
 | `RADIO_MENU_PLACEHOLDER` (`netPage.ts`) | the radio menu's own look (TEAMMATES > a player > "VOTE RETAIN:REMOVE", section 17) | deferred (sprint 3): K opens the page's list in the message window, with the game's words |
 | `CLAYMORE_PLACEHOLDER` (retired in web sprint 4 M7: the room sets the claymore down on a `throw` of it and off by its Detonator's, `room.ts` `placeCharge`/`detonate`) | the claymore in a match (placed, not thrown) | was deferred (sprint 3) |
 | `KIT_PLACEHOLDER` (`room.ts` `THROWN`) | the throwables a SEAL carries in a match: the viewer's kit at each record's `capacity`; per-map kits are deferred | retired (web sprint 4, M3/M4): each player's kit is its character type's `default_weapons` (`viewer/src/loadout.ts`, research 94 R94.7), its firearms' records keyed by item id; the throwables' fixed pouch is `POUCH_PLACEHOLDER` (research 94) until M7 |
-| `THROW_SLACK_READING` (review 2, M-8: `room.ts` `throwLaunchAllowed`) | how far a throw event's velocity may stand from the nearest launch the game's throw makes from the named hand at the command's frame (`throwVelocity`, `CZKit_TickExplosives` 0x5c2134-0x5c22d8, over the power 0..1 and the aim's clamp 0..55 degrees; at most `ComputeMaxVel` 0x5976e0 for the stance's `max_distance`, 0x5c1970): the page lets go on the posed hand at its release, the look a tick from the command's; no game source -- the game has no server. The old `THROW_SPEED_MAX` (400 u/s, any direction) is retired: the bound is now the game's own `ComputeMaxVel` | open (a server tolerance: 0.1 of the stance's fastest throw, 24 u/s standing) |
+| `THROW_SLACK_READING` | (not published) | open (a server tolerance) |
 | `STANCE_CHANGE_TICKS_PLACEHOLDER` (launch review, OWNER-3) | ticks after a posture change during which the posed root may be anywhere between the two stances' (60); the change clips' lengths are not read into the server | retired 2026-10-06 (web sprint 30, PF-37; research 236 s2, 179 L695-710): `stanceChangeTicks(from, to)`, the transition's clip in ticks -- 37 / 51 / 57 |
-| `START_REACH_PLACEHOLDER` (SVC-23b, 2026-10-04: `room.ts`; research 169 §7 measure 5 (b), weak point 3) | units a round's muzzle, a thrown grenade's hand and a launched round's or rocket's muzzle may stand from the server's own head at the command (`shotCone.ts` `headPoint`: the scope's eye over the feet, the stance's or the move's root, the peek), plus the root's slack (`ROOT_POSE_SLACK_PLACEHOLDER`, a posture change's span); a set charge's point that far across from the feet; the line from the head to the start clear of walls. 16: the farthest start the page's tables put from that head, the prone throw's release point (`throwAnim`, 14.8 from the prone head), rounded up -- the rifle's muzzle about 9.3 (research 79 §2, §3.4), a charge under the hand about 8 (`grenade.ts` `placeCharge`). Replaced `MUZZLE_SLACK` (40 units from a fixed eye height, the body's middle alone wall-tested); no game source -- the game has no server | open (a server tolerance: the posed muzzle and hand minus the server's head, measured in the page over every clip and weapon, would settle it) |
-| `CHARGE_HAND_HEIGHT_PLACEHOLDER` (SVC-23b, the re-review of 2026-10-04: `room.ts` `startRefused`) | units over the feet of the page's hand when it sets a charge down: its cast falls from there plus `PLACE_CAST_LIFT_READING` (`grenade.ts` `placeCharge`: the posed right hand, or the stand-in (2, 8, -8) in the actor frame). The room tests a charge's path from the head down to that height over the body, across at it, then down to the charge, so a charge is not set past cover the hand does not clear. 8: the page's stand-in; no game source for the server's side -- the game has no server | open (a server tolerance: the posed right hand's height through `Place claymore`, measured in the page, would settle it) |
+| `START_REACH_PLACEHOLDER` | (not published) | open (a server tolerance) |
+| `CHARGE_HAND_HEIGHT_PLACEHOLDER` | (not published) | open (a server tolerance) |
+| `SPAWN_FADE_IN_SPAWNS_PLACEHOLDER` (2026-12-16, the respawn gate's review, finding 3: `room.ts` `spawn`) | which spawns start the 0.25 s fade-in, so a kill inside it fades from under 1 (section 4.1, "When a spawn fades in", "The port assumes the fade-in at every spawn"): read, pending review, for a respawn after the press and the start of round 2 or later (`FUN_0059e690`'s one rebuild call D4:L496177; the rebuild's fade-in `FUN_0059f660` D4:L496708-496726); not read for round 1's bodies (the level's init, no rebuild: `FUN_002a7d40` D:L50946, LATER 274) nor for the waiting room's rebuild in place (`rebuildWaiting`, the return to the waiting room) | open ('every spawn': the port starts the fade-in at every `spawn`, those two included; no behaviour of its own). Settled by a source read of the level init's writes of the node's alpha (+0x9c), or a capture on the two-console rig of a body's alpha over the first second after round 1's start, a later round's start and a respawn (section 4.1, Open (b)) |
 
 ## 17. The kicks: the vote to remove, and no idle kick (research 91c, 2026-09-29)
 
@@ -964,12 +1044,8 @@ The wire is protocol 4:
 - The round start carries `rounds`.
 - There is a new `eliminated` event.
 
-Protocol 5 (the launch review, 2026-09-29): a `fire` carries the eye its aim left from and that aim (`eye`, `aim`),
-which the room checks against its own run of the page's accuracy cone (OWNER-3, `packages/viewer/src/net/shotCone.ts`;
-its tolerances in section 16); `promoted` carries `ghost` (a promotion into a classic round in play); an idler moved out
-is sent `demoted` with its place in the queue. The room decides a round or a reload at its own command, once the
-command after it has run, and counts the fire rate (the fastest enabled mode's wait, `FUN_005c09f0`) and the reload's
-lock (the clip's length, `reloadClip.ts`) on the player's commands run, never on a number the client sends.
+Protocol 5 (the launch review, 2026-09-29): a `fire` carries `eye` and `aim`; `promoted` carries `ghost` (a promotion into a classic round in play); an idler moved out
+is sent `demoted` with its place in the queue. The original's fire wait is `FUN_005c09f0`'s, by the fire mode.
 
 SHOTGUN-PELLET-CONE (LATER 934, 2026-11-12; reading, pending review): a shotgun's pull is `NumProjectilesFired` rays at
 one command, and the original blooms the kit between them. `FUN_005be9a0`'s pellet loop (D:L475580-475677; the count
@@ -977,27 +1053,13 @@ one command, and the original blooms the kit between them. `FUN_005be9a0`'s pell
 section C2.1) and then calls `FUN_005c5340` (D:L475604), which ends in the bloom `FUN_005c3360` (D:L479542; its knock on
 `kit+0x24`, D:L477757-477760), so pellet k leaves by the cone pellets 1..k-1 bloomed. The page does the same
 (`fire.ts`'s pellet loop, each ray through `matchFirearm.ts`'s gun: `perturb` by `Accuracy.cone`, then
-`Accuracy.round`). The room judged every ray against the command's cone before the pull, so an honest page's pellets 2-4
-could fall outside it: on 2026-11-11 it refused 46 JACKHAMMER and 10 870 pellets, 3.4% of shotgun rays against 0.3% for
-other weapons, never the first (b0's read of the day's refusals,
-`agent-mail/evidence/xbox-day-2026-11-12/FIRE-CONE-REFUSALS.md`). Now `ShotCone.round` records the cone after the rounds
-taken at a command (`AimFrame.bloomed`, re-recorded when `replay` runs the command again) and, for a pull's later ray
-(`ShotCone.check`'s `laterRay`, the room's `ofVolley` in `fireAt`), `coneBox` adds it to the window at the round's own
-command, so ray k is judged against the cone rays 1..k-1 bloomed; the first ray, and any other round -- a traded round
-judged on the last alive command's frame (NCW-2 B-trade) among them -- takes the frame's cone alone, as before. No new
-constant: the window and the slack are section 16's. Held by viewer `test/shotConeVolley.test.ts` (the page's `Accuracy`
-beside `ShotCone`, every corner of every pellet's cone, from rest and mid-burst) and match
-`test/roomShotgunVolleyCone.test.ts` (the page's `Fire` kit through the room's command path; `fireCadence.ts`'s `burst`
-gives each pellet its own draw). **CORRECTED 2026-11-22 (SWAPFIRE-CONE-ORDER's review F4, `agent-mail/planning/mega-2026-11-21/pilot/kill/keyjob-cone-order-fold.md`; research 321 s3.1; reading, pending review): every pellet of a pull draws from the ONE cone cached as the frame began (body+0x5d4; r0004 0x597a90 / 0x5c3cb0) -- the bloom between pellets writes the kit's size, not the cache, and nothing rewrites the cache within the pull; so "pellet k leaves by the cone pellets 1..k-1 bloomed" above does not hold. The page changed with 387856a919 (and 33e45d0446): every pellet draws from roundCone, the frame's one sample. The room's `bloomed` record is now looser than the page (keep or remove: the controller's call).**
+`Accuracy.round`).  **CORRECTED 2026-11-22 (SWAPFIRE-CONE-ORDER's review F4, `agent-mail/planning/mega-2026-11-21/pilot/kill/keyjob-cone-order-fold.md`; research 321 s3.1; reading, pending review): every pellet of a pull draws from the ONE cone cached as the frame began (body+0x5d4; r0004 0x597a90 / 0x5c3cb0) -- the bloom between pellets writes the kit's size, not the cache, and nothing rewrites the cache within the pull; so "pellet k leaves by the cone pellets 1..k-1 bloomed" above does not hold. The page changed with 387856a919 (and 33e45d0446): every pellet draws from roundCone, the frame's one sample.**
 
 Protocol 6 (grenade harm, 2026-09-29; `PROTOCOL_VERSION` in `packages/viewer/src/net/protocol.ts`): the snapshot's
 action codes gain the blast's four knock clips, `fallForward`, `fallBackwards`, `landBackwards` and `getUpBackwards`
 (`net/blast.ts`, research 85 section 12), and the server sends the player a blast reached a `blast` event, `{ ring,
 knock, after }`: `ring` the ringing ears (seconds at a volume, 5 s at 0.35) or null, `knock` the velocity and the fall
-clip laid on its mover after command `after` -- the page lays the same on its prediction -- or null. Review 2 added
-the room's own refusals (a swap during a reload lock, a round or reload during a swap's clip, a reload in the air --
-research 84 section 18 -- and a throw not bound to the thrower's frame, section 16's `THROW_SLACK_READING`), which
-change no message.
+clip laid on its mover after command `after` -- the page lays the same on its prediction -- or null. 
 
 Protocol 7 (review 2 m-13 and review 3 B2, 2026-09-30): the `kill` event's `how` takes `'orphan'` with `killerName`
 (a grenade whose thrower left before it went off: no suicide's -2, the thrower's name kept; m-13), and the room sends
@@ -1099,7 +1161,7 @@ changes no reading of the original: it records the port's version (a product-tra
 Protocol 18 (LATER 1147, 2026-11-17; research 443, the owner's order relayed by the main controller): the page reads
 the fire button as the PS2 reads it -- through the pad layer once a kit step (`FUN_002d9ff0`), the gate answering only
 at state 2 (`FUN_002c60c0`), so a press's first round leaves on the second step that reads it down and is named at that
-step's command (viewer `fire.ts`, `padButton.ts`); the room's gate takes rounds on whole steps (viewer `net/fireGate.ts`).
+step's command (viewer `fire.ts`, `padButton.ts`).
 No frame changes: a 17 `.s2r` decodes on the live decoders (match `replay/format.ts`). Because the rule changes what a
 page's rounds are, a protocol-17 page is refused at the hello ("protocol 17, this server speaks 18"), and an 18 page by a
 17 room the same way; before any deploy the page and the match server ship together. The readings themselves are
@@ -1108,8 +1170,7 @@ research 443's; this paragraph records the port's version (a product-track recor
 Protocol 19 (LATER 1141, 2026-11-18; research 441, the owner's approval relayed by the main controller): a muzzle round's
 `fire.aim` is the bare look (the eye's ray, no displacement), and the event names `at`, the round's aim point P1 (the
 point under the bare reticle), from which the page and the room work out the depth ratio f that scales the vertical knock
-cap and the cone's offsets (`FUN_005c3360`, `FUN_005bd100`); the room's checks of `at` are a browser adaptation (viewer
-`net/shotCone.ts`, `AT_SLACK_ADAPTATION`, `AT_BODY_REACH_ADAPTATION`). No frame changes: an 18 `.s2r` decodes on the live
+cap and the cone's offsets (`FUN_005c3360`, `FUN_005bd100`). No frame changes: an 18 `.s2r` decodes on the live
 decoders (match `replay/format.ts`). Because the rule changes what a page's rounds are, a protocol-18 page is refused at
 the hello ("protocol 18, this server speaks 19"), and a 19 page by an 18 room the same way; the page and the match server
 ship together. The readings are research 441's; this paragraph records the port's version (a product-track record).
@@ -1131,7 +1192,41 @@ hits on the Guard set, a protocol-20 page is refused at the hello ("protocol 20,
 same way: the page shows the original's abort dialog, no reload words (LATER 1976); the page and the match server ship together. The readings are research
 460's; this paragraph records the port's version (a product-track record).
 
-The owner's rulings of 2026-10-01 add, without a new version (both additive): the launch countdown's `countdown` event (`{ seconds }`, null when called off) and the welcome's and promotion's `countdown` (the seconds left); see the table's "launch countdown" row. The same play test found that the room's shape check took a `fire`'s `viewTick` for an integer while the page sends its interpolation clock, a fraction of a tick (`NetClient.viewTick`): every page's round was dropped unread. The check is now a finite number (`room.ts` `text`), which the rewind interpolates (`past`).
+Protocol 22 (lane SJ, MP61 Sujo's radio menu, 2026-12-09; research 174 section 10, the joint review's S3 of
+5cd2d9ae87): the room reads a page's `action` naming a tcm record as a NODEACTION row picked at a radio. A 21 page
+sends the record under its reticle at the press, which a 22 room would take as a picked row and so call a strike with no
+menu; a protocol-21 page is therefore refused at the hello ("protocol 21, this server speaks 22") and shows the
+original's abort dialog, with no reload words (LATER 1976), and a 22 page by a 21 room the same way; every open page
+must be reloaded at the release. No frame's layout changes: a 21 `.s2r`
+decodes on the live decoders (match `replay/format.ts`). The readings are research 174's; this paragraph records the
+port's version (a product-track record).
+
+Protocol 23 (the movement batch, 2026-12-15; the owner's "yes on protocol bump", said in the main controller's seat):
+the batch's movement fixes change the mover's rules a page predicts and the room runs, so a 22 page would predict its
+own body the old way against a 23 room with nothing to heal the difference -- as Protocol 15 (PROTO-15) moved for a
+change of the mover's rules alone. A protocol-22 page is therefore refused at the hello ("protocol 22, this server
+speaks 23") and shows the original's abort dialog, with no reload words (LATER 1976), and a 23 page by a 22 room the
+same way; every open page must be reloaded at the release. No frame's layout changes: a 22 `.s2r` decodes on the live
+decoders (match `replay/format.ts`), and a 23 recording opened on a 22 page is refused in words ("This replay is from
+a newer version: reload the page.", viewer `replay/refusalKind.ts`). The readings are each movement row's own; this
+paragraph records the port's version (a product-track record).
+
+Protocol 24 (lane MAPS, MP73 Sandstorm's helicopter strike, 2026-12-19; the owner's "I am okay eithba protocol bump if
+the real solution is doable", said in the main controller's seat): a scene program's round whose weapon has a muzzle
+velocity now flies in the room (research 174 section 11: on the disc, MP73's two helicopter firepoints and no other
+multiplayer map's command), and the pages are told its flight -- the `sceneProjectile` event (a phase at its launch,
+after each room step in which it met something, and 'detonated' at its blast, which the existing `sceneRound` still
+draws) and the join envelope's optional `sceneProjectiles`; and the helicopter itself is drawn from the room's journal
+of the action trees that fly a node (`SCENE_PRESENTATION_JOURNAL_ADAPTATION`: the `action` event's optional
+`presentation` and the envelope's optional `scenePresentation`; research 174 section 11.7). A 23 page in a 24 room would be hurt by rockets it never
+draws, so a protocol-23 page is refused at the hello ("protocol 23, this server speaks 24") and shows the original's
+abort dialog, with no reload words (LATER 1976), and a 24 page by a 23 room the same way; every open page must be
+reloaded at the release. JSON only: no frame's layout changes, a 23 `.s2r` decodes on the live decoders (match
+`replay/format.ts`), and the replay format stays 5 (the new event is an `event` record a format-5 reader decodes and
+passes over). Defined at 24 and read by no room yet: the `hand` message's optional `back` (seat-r0004's, LATER 2563).
+This paragraph records the port's version (a product-track record); the flight's readings are research 174's.
+
+The owner's rulings of 2026-10-01 add, without a new version (both additive): the launch countdown's `countdown` event (`{ seconds }`, null when called off) and the welcome's and promotion's `countdown` (the seconds left); see the table's "launch countdown" row. 
 
 The `objectives` script was read again for this section from `MP51.ZDB:MZANIM.ZAR`, with `parseAnimSets` and
 `decodeEffectProgram`, for the `start`, `mission_timer`, `abort`, `success`, `failure` and `game_over` sequences.
@@ -1320,8 +1415,7 @@ keeps the stick, the look and the trigger (`FLINCH_LAYER_PLACEHOLDER`). In first
 page's eye is `scopeEyeHeight`, not a node (the original's may move; PLAT-36), but the hidden body is posed all the
 same (corrected on review, 2026-10-02): the muzzle the local round's leg starts from (`fire.ts`, and the accuracy
 pip's `blockedMuzzle` in third person) and the posed root the third-person camera stands on (`walk.setPosedRoot`,
-`FUN_0029a950`) follow the clip while it plays (`play.test.ts`). Cosmetic: the room's round takes no origin from the
-page. The
+`FUN_0029a950`) follow the clip while it plays (`play.test.ts`).  The
 health-drop gate is pinned (`room.test.ts`: a round of 14 at piercing 0 on the body's armour 25, no flinch for anyone).
 
 ### 21.1 Placeholders (2026-10-02)
@@ -1341,9 +1435,48 @@ health-drop gate is pinned (`room.test.ts`: a round of 14 at piercing 0 on the b
   L460021-460024, their readers unread) is not read: the page leaves the stick, the look and the trigger alone. The
   whole-body clip poses the page's own body in the scope too (hidden): the muzzle and the posed root follow it in both
   views -- what the game's posed actor gives if its flinch is whole-body, the unread layering.
+- `ACTION_CLOCK_START_READING` (`animator.ts`; LATER 3071, 2026-12-19; reading, pending review): a play the animator
+  makes for a mover action already under way starts at the action's own clock (`oneShotPhase` of `t / seconds`), not
+  at the clip's first key. The original refuses or starts a flinch through `FUN_005a2690` (r0001 D:L460011-460035),
+  which pops the stack to its base kind and pushes the flinch (`FLINCH_GATE_READING`): where it starts a flinch over a
+  get-up the get-up is gone after it, and where it refuses one (the pop's branch also tests the actor's state against 8;
+  states 8, 9 and 10 are unread by name) the get-up plays straight through -- never a second time either way. The port keeps the mover's get-up running under the flinch
+  (`FLINCH_LAYER_PLACEHOLDER`), and the animator now shows that action at its own clock when the flinch ends -- the
+  port's own second get-up (the body drawn back on the floor, the camera on its posed root dropping with it) removed.
+  Whether the body should instead stand at once (the original's pop) is the mover's, named and not built. It also
+  changes two other things drawn: a body killed during its get-up (or a dead landing the stick cut) cross-fades to the
+  landing's last key where it replayed the landing, and a remote copy first seen mid-action starts at the action's clock
+  where it replayed the action whole; a resumed play stands one step behind an unbroken one. **A smaller drop
+  remains** (the second reader's run of 2026-12-19, not this seat's measure): the flinch is drawn whole-body and
+  standing, so when it ends over a get-up still under way the root falls from the flinch's pose to the get-up's own
+  pose at that clock -- from about 10.2 to 5.03 at tick 72 in its run, meeting the no-flinch control's root at tick 75
+  -- where before it fell to the floor and rose again. What removes it is not the animator's: the original's pop of
+  the get-up at the flinch's start (the body at its base stance after the flinch, `FUN_005a2690`), or the flinch laid
+  as a layer over the get-up's body (`FLINCH_LAYER_PLACEHOLDER`'s unread layering). Settles: the
+  mover's pop to the base at the flinch's start, read and built; held by `animatorActionClock.test.ts` (its cases 5
+  and 6: a death in the get-up, a copy first seen mid-action) and match `hitPoseFlinchGetUp.test.ts` (the room's poser).
 - `FLINCH_STANCE_READING` (`net/deaths.ts`): `FUN_005a0270` L458734-458780 picks the stance row from the actor's state
   (7/9/10 stand, 8 and the rest `FUN_0057dbb0`), a stance-change motion's phase (0x11/0x13/0x19) and the `+0x418`
-  prone bit; the room reads the body's posture for all of it.
+  prone bit; the room reads the body's posture for all of it. HS-064 part 4: the row is the wanted stance after the hit
+  too (research 179 §11.6).
+
+### 21.2 The second hit with the same clip (HS-111, 2026-12-22; reading, pending review)
+
+| value | meaning | citation |
+|---|---|---|
+| each push ends by copying every node's place and rotation as last drawn into the pose the cross-fade leaves from, then sets the fade's length and its time left to the pushed motion's `+0x20` (its `BlendTime`) | every push cross-fades from the pose on screen; the one condition is that the fade length held before it is over 0 | `FUN_0028dc90` D:L135215-135220 -> `FUN_0028e3e0` D:L135389-135410; r0004 `FUN_0028f020` D4:L142985-142990 -> `FUN_0028f770` D4:L143159-143180, unchanged |
+| no test there of the motion that was on top, nor of a fade still running | the same clip again fades as another clip does, and a fade cut short fades from where it had got to | the same lines |
+| a second flinch pops the first, then pushes its own; the pop takes the same copy | nothing is kept of the first flinch but the pose drawn | `FUN_005a2690` D:L460018-460019, D:L460041-460042; `FUN_0058a4d0` D:L446753-446781; `FUN_0028da00` D:L135042-135044; r0004 D4:L501055-501056, D4:L501078-501079, the same pair in `FUN_005a7f00` D4:L500787-500788; r0004's pop `FUN_0028ed90` takes the copy at D4:L142813 |
+
+*Was:* the port's animator started a cross-fade when its play's key changed, and a one-shot's key was its clip's name:
+a second hit drawn from the same clip put the clip back to its first key in one frame, on the drawn bodies, on the
+victim's camera (its posed root) and in the pose the room judges rounds against. Now each push has a serial
+(`motionPose.ts` `pushSerial`), kept in the slot (`remotePoseRules.ts` `OneShot`: `pushFlinch`, `pushOver`) or by the
+own flinch's pose (`walk.ts` `flinchSerials`), carried by the pose (`animator.ts` `TraversalPose.serial`) into the key.
+A flinch covered by the fall or by a door's push keeps its serial and is handed back as today. The serial is the port's
+own device and goes on no wire. Not proven: the size of the original's step at a second hit, by a capture. Held by
+`viewer/test/flinchAgainBlend.test.ts`. Not cured, named: a traversal move (a climb, a dive, a lean) pushed over the same
+move is still keyed by its clip alone and would jump; whether a player can reach that is not settled.
 
 ## 22. Chris's round fixes, ported (INT-NET-1, 2026-10-02)
 
@@ -1394,7 +1527,7 @@ has no record of plays nothing (the shot's fallback to the side's rifle would be
 the port drew no reload on any remote body at any time: the `reloadSound` above played only the sound. Two pieces of
 evidence say the original draws it. (1) `FUN_005c2a90` starts the reload's motion (`FUN_005a82e0`, D:L477479) and plays
 the `ReloadSound` (D:L477484) in the one step, so a console that hears a reload on its copy of an actor also starts the
-clip there. (2) The owner's observation of the original running (Craig, 2026-11-09 ~20:55Z, in the controller's seat,
+clip there. (2) The owner's observation of the original running (Scotho, 2026-11-09 ~20:55Z, in the controller's seat,
 verbatim: "the original does show reloads. confirm if needed for info." -- a playtest observation, not a capture),
 which answers research 179's open question (`REMOTE_RELOAD_SOUND_READING`'s row: "a manual reload may have no sender")
 in favour of a sender existing. **How** the original carries it is still unread: the copy's record replay
@@ -1424,7 +1557,8 @@ Tests: `viewer/test/remoteReload.test.ts` (the clip on the play), `viewer/test/r
 `viewer/test/netPageRound.test.ts` (the routing), `central/test/roomRemoteReload.test.ts` (the room's fields equal
 its lock's). Not built: a reload under way at a join or a replay seek is not caught up (the event is transient,
 `replay/fold.ts`; the snapshot's still reload hold code is not read into a clip -- no catch-up built on a guess); a
-turret's reload sends no take; the bolt's and pump's after-shot clip for another body is not sent (LATER 810).
+turret's reload sends no take. The bolt's and pump's after-shot clip for another body was not drawn (LATER 810) until
+§22.6.
 
 ### 22.3 The others' footfalls heard
 
@@ -1446,9 +1580,8 @@ the others are not played (as his): whether the original sounds them on another 
 
 ### 22.4 The claymore online: the ground under a charge, the Detonator's owner
 
-Two of Chris's claymore fixes hold on our wire (web sprint 4 M7) and are ported; his own messages are not. The room
-refuses a claymore or a PMN with no surface under it (one in mid-air), as the page places it (`FUN_005c2430`) but with
-the original's ceiling at the hand, not his feet + 1; and the page's copy of another player's claymore goes off at its
+Two of Chris's claymore fixes hold on our wire (web sprint 4 M7) and are ported; his own messages are not. The original places
+a claymore with its ceiling at the hand (`FUN_005c2430`); the rest of that fix isn't published. The page's copy of another player's claymore goes off at its
 owner's Detonator only (`CZKit_DetonateRemoteExplosives` +0xac). The cone's measuring point is left open
 (`CLAYMORE_CONE_POINT_READING`). Research 85 §9.7.2 holds the read and its names.
 
@@ -1461,11 +1594,71 @@ model's refresh, leaving the pouch broken. Records and counts are now read by ow
 `launchRemote` for the wire's `grenade` kind): such a name is refused, the hand unchanged. His other half (C4 refused)
 is not ours: C4 is a kit item here (research 94 §C5.1). `viewer/test/grenade.test.ts`.
 
+### 22.6 The others' pump is heard, their pump and bolt seen (HS-012, LATER 810; 2026-12-22; reading, pending review)
+
+Read in r0004's listing (`socom2_game_r0004.elf.decomp.c`, lines `D4:L`), by source inspection; nothing was measured
+running.
+
+**One timer, two endings.** A kit has one timer, `+0x820`. The kit's frame runs it down and, below 0, ends it in one of
+two ways (D4:L518305-518324): with a reload owed, the reload (the next magazine, the motion and the `ReloadSound`); else the
+after-shot (`FUN_005ca4d0`, D4:L519558-519652: the bolt's or pump's clip and the held weapon's `+0xa0` sound at the actor).
+The fire step arms it: no round left, the automatic reload (D4:L521391); more than one left and the timer at 0, the
+record's `ReloadDelayAfterShot` (D4:L521408-521414). The pad arms a reload by hand, on the pad's own console only.
+
+**What runs on a peer.** Another player's shot runs the fire step on this console's copy of the kit: the
+remote controller's PreTick `FUN_005edbd0` (D4:L539728-539742) -> `FUN_005cdc20` (D4:L521636-521643) -> `FUN_005cc9d0`.
+(`FUN_002c3400` is the road of thrown and launched items alone; the first draft cited it.) That path takes no round off the
+copy's count; the owner's own path does (from D4:L517318). Two things follow:
+- **By this reading a hand's reload makes no sound on a peer; the port still plays it.** The copy does not read empty (one
+  exception below), so the automatic reload does not arm there, and no pad arms one by hand. What a peer is sent is the
+  reload's motion (D4:L487057-487065, sent by `FUN_002bd790`, received by `FUN_002bd720` D4:L169547-169561), which plays a
+  clip and no sound, and no `seal_*reload*` clip has a callback (`viewer/test/golden/motion-rdr.json`, off the disc's
+  `motion.rdr`). Nothing was changed for it here: the others' reloads stay audible (`REMOTE_RELOAD_SOUND_READING`, §22.2;
+  the owner, 2026-12-22), and whether to follow the original is undecided.
+- **The bolt and the pump run on the copy.** "More than one left" holds there, so each shot arms the after-shot
+  when no timer runs -- after the owner's last round too. Among the records only the 870's names a sound (`.SHOTGUN_COCK`,
+  delay 0.01 s, research 94 §C1.1); the bolt rifles' (0.5 s) is a clip without one.
+
+- **The exception** (`REMOTE_COPY_EMPTY_PLACEHOLDER`, named and not built). A player swaps a weapon he never fired for one on the
+  ground: the copy's rounds are cleared (D4:L498973-498977) and the picked-up ones poured into every magazine but the
+  loaded one (D4:L514320-514322). His next shot then arms the automatic reload on the copy (D4:L521389-521391): one
+  `ReloadSound`, and no pump for that shot. The port pumps.
+
+**Before.** The page drew and played no other player's after-shot.
+
+**The port, the page alone.** `viewer/src/remoteAfterShot.ts` keeps the copies' timers (`RemoteAfterShots`), armed as
+`NetPage.drainShots` shows a pull and run once a game frame after it (a copy fires in PreTick, its kit's frame follows in the
+same update, D4:L456596-456598); at its end the body starts the after-shot clip
+(`RemotePlayers.afterShot`, `Play.remoteAfterShot`) and the record's sound plays at the drawn body (`afterShotSound`). A body
+dead or not drawn does neither. A reload begun since the shot (a last round, then a reload inside the bolt's half second)
+keeps its clip and the sound still plays: the after-shot plays its sound whatever the clip's answer (D4:L519646-519652), and
+the clip is refused while a reload clip is on the body (D4:L510795). A moving shotgun-family reload, which a bolt rifle's
+is, is not one that test counts (`IS_RELOADING_UNCOUNTED_CLIPS`), so by reading the after-shot replaces it there and here. An older reload's clip gives way: it runs on the drawn
+clock, a little behind the shots. The Xbox Lite page does the same through its own sound and runtime. No room code and no
+wire field changed.
+
+**Not modelled, each named.** A second cock: the pump clips themselves carry a callback, `shotgun_pump` (0.35 of the clip;
+crouched 0.45; `motion-rdr.json`), whose animation plays `.SHOTGUN_COCK`, so by reading the original sounds it again about
+0.3 s after the first; the port's reload layer raises no callback, for the page's own 870 either. A hidden tab, or a held
+frame, plays the others' shots and reloads but no pump. The hit pose (`REMOTE_AFTER_SHOT_HITPOSE_PLACEHOLDER`); the body states that refuse the clip on
+the copy (a dive, a climb); a launcher's after-shot (the room tells its rounds as throws); the clip and
+sound are the fired weapon's, where the original reads the weapon in hand when the timer ends (a change within a bolt's
+half second).
+
+**What would settle it.** Two consoles recorded together, one firing the 870 to its last round and a bolt rifle; the
+other's audio and its view of that body (research 206, item 18).
+
+Tests: `viewer/test/remoteAfterShotPage.test.ts`, `viewer/test/remoteReload.test.ts`, `viewer/test/remotePlayers.test.ts`, `viewer/test/xboxLiteKeptEvents.test.ts`,
+`viewer/test/xboxRemoteRuntime.test.ts`, `tools/test/presentationAudit.test.ts`.
+
 ### 22.9 Placeholders and readings (2026-10-02)
 
 | name | what stands in | what would settle it |
 |---|---|---|
-| `REMOTE_RELOAD_SOUND_READING` (`viewer/src/netPage.ts`) | the room sends `reloadSound` when it takes a magazine; the other pages play the item's `ReloadSound` at the drawn body; the after-shot sound is not sent | the trigger of a remote actor's reload on a peer (`FUN_005c2a90`'s and `FUN_005c32b0`'s callers for a non-local controller) |
+| `REMOTE_RELOAD_SOUND_READING` (`viewer/src/netPage.ts`) | the room sends `reloadSound` when it takes a magazine; the other pages play the item's `ReloadSound` at the drawn body. By §22.6's reading of r0004 a hand's reload makes no sound on a peer; kept audible, the owner's to decide | two consoles recorded, one reloading by hand and by emptying the magazine |
+| `REMOTE_AFTER_SHOT_READING` (`viewer/src/remoteAfterShot.ts`; 2026-12-22, HS-012) | another player's bolt or pump: the copy's own `+0x820` timer, armed by each shot shown when none runs, the last round's included; at its end the clip and the record's sound (the 870's alone) at the drawn body (§22.6) | the same recording, one firing the 870 to its last round |
+| `REMOTE_COPY_EMPTY_PLACEHOLDER` (`viewer/src/remoteAfterShot.ts`; 2026-12-22, HS-012) | a copy always has a round, so every shot of a bolt or pump works it: false for the first shot after a never-fired weapon is swapped for one on the ground (§22.6) | the copy's magazines kept on the page; a two-console recording of that swap |
+| `REMOTE_AFTER_SHOT_HITPOSE_PLACEHOLDER` (`viewer/src/remoteAfterShot.ts`; 2026-12-22, HS-012) | the room's hit test lays no after-shot clip on the body it judges, so the arms drawn and the arms judged differ while a bolt or pump is worked | `room.ts` starting the poser's clip at its own after-shot pick |
 | `REMOTE_RELOAD_MOTION_READING` (`viewer/src/netPage.ts`; 2026-11-09, REMOTE-RELOAD) | the room's `reloadSound` at the take carries the posture, moving, family and seconds its lock was set from; the other pages start that body's reload clip (the still clip of the posture, or the moving overlay) -- that the original draws it is `FUN_005c2a90`'s one step (D:L477479, D:L477484) and the owner's observation of the original (2026-11-09, not a capture) | what the original's wire carries for another player's reload, and when the peer's clip starts: the two-console capture (research 206 item 18: B's audio and B's view of A's body) |
 | `REMOTE_STEP_STICK_READING` (`viewer/src/remotePlayers.ts`) | another player's step or stealth step by its replicated ground motion's larger axis; every drawn, living body's footfall heard | what a remote actor's controller holds for `FUN_005a39b0`'s stick floats; `FUN_005a3570`'s `+0xe0` gate |
 
@@ -1531,5 +1724,200 @@ one `bullet_hit_person` and one `.BUL_INTO_BODY` a body hit, none for a hull hit
 | name | what stands in | what would settle it |
 |---|---|---|
 | `OWN_BLOOD_READING` (`viewer/src/netPage.ts`) | the shooter's page plays its round's blood when the room's `impact` returns (its own `shot` plays nothing), a round trip after the round; the original's console walks its own round at once | none to read: the room's authority (a capture would measure the original's frame) |
-| `BODY_BLOOD_MARK_PLACEHOLDER` (*note only*) | the page draws no blood mark: `FUN_003d0ba0` is called for a body hit too (D:L319421) with the PERSON row of `BULLET_MARK_SMALL` (blood 2-3, research 89 §5), but where it lands (the body's nodes, the surface behind, nowhere) is unread -- neither Chris's work nor ours establishes a lasting blood decal | read `FUN_003d0ba0` on a character node; a capture of a hit SEAL and the wall behind |
+| `BODY_BLOOD_MARK_PLACEHOLDER` (*note only*) | the page draws no blood mark: `FUN_003d0ba0` is called for a body hit too (D:L319421) with the PERSON row of `BULLET_MARK_SMALL` (blood 2-3, research 89 §5), but where it lands (the body's nodes, the surface behind, nowhere) is unread -- neither Chris's work nor ours establishes a lasting blood decal. *2026-12-14 (PR 1103's review):* section 23.2 draws no mark and reads none: the 2026-12-13 edit of this row ("the surface behind is read and drawn", the body's own mark "read as half size") belonged to a splat feature taken off that branch before review, and is withdrawn; the row stands as it stood before it | read `FUN_003d0ba0` on a character node; a capture of a hit SEAL and the wall behind |
 | `BODY_PENETRATION_READING` (*note only*) | the room stops a round at the first body (penetration 0); `PERSON` is 0.97 and `FUN_003c8920` lets the round on | read the body's nodes' material in `FUN_003c9b70`'s walk (whether each bone's hit carries PERSON's 0.97) and the owner's call |
+
+### 23.2 The blood a head-shot death squirts: a clip callback's drawing on its body (2026-12-13; reading, pending review)
+
+The player's report (2026-12-13, with a clip of the original): a SEAL shot in the head spits blood as its death
+animation plays; the page showed the hit's spots and never that. It is not the hit's animation (`bullet_hit_person`,
+section 23): it is the death clip's own callback.
+
+Read, r0001 (`FUN_<addr>`, `D:L<line>`) and the disc's data through the repository's readers:
+
+| what | where |
+|---|---|
+| A clip's callbacks are tested each tick, four slots a clip at most; a slot's record is taken when the clip's phase crosses the record's | `FUN_0028c9e0` D:L134402-134445 (the slots D:L134406-134409, D:L134442; the crossing `FUN_0028c7c0`, D:L134419) |
+| The record's zAnim animation is looked up by its name once and kept | D:L134420-134428 (`FUN_0026a250`, D:L134425) |
+| It is started on the body: the body's root (its vtable `+0x10`), that object's node at `+0xc`, and the node's `+0x64` pointer in its place where it is set; then `FUN_00272bb0(anim, 1, 2, node, 0)` | D:L134429-134437 |
+| Argument type 2 hands the node to `FUN_00270460` | `FUN_00272c30` D:L120442-120465 |
+| which drops the animation's kept node pointers and its instance, writes the node into the animation's ROOT slot and resolves the table again | `FUN_00270460` D:L118700-118726 (the slot D:L118724) |
+| A named node with no parent byte is found by name under the animation's root node. One the root does not hold is looked for in the world only where the reference allows it: its search mode (the record's bits 19-21, `(byte 2 & 0x3f) >> 3`) is not 1, or it is the root's own reference, or the animation has no root reference; else it has no node. One with a parent byte is found under that parent. A reference whose bit 22 is set and bit 30 clear is not looked for at all. The pointer is kept in the table | `FUN_0026f4e0` D:L118182-118229 (the gate D:L118188-118190; under the root D:L118191-118198; the world's condition D:L118199-118203, the world D:L118204-118217; the parent D:L118220-118227) |
+| The byte 0xf9 is the animation's instance, and its root slot's node where it has none | D:L118170-118179 |
+| `death_stand_head01`, `02`, `03` and `04` (2.1, 3.7, 2.7 and 3.9 s) each carry `zanim_callback (knife_blood_squirt, 0.1)`, beside `headshot_kill` at 0.05, `toss_radio` at 0.1 and `seal_thud`; `death_crouch_head01` carries no blood callback; `death_stand_chest01` (3.8 s) carries `vomit_blood` at 0; `guard_knife_death` carries `knife_blood_squirt` at 0.433 | `RUN/READERC.ZAR` `motion.rdr` (`viewer/src/motionTable.ts`; the golden `viewer/test/golden/motion-rdr.json`): 6 clips of its 398 |
+| Both drawn programs' references on all 34 maps' archives: `NA`, `dummy_node`, `head`, every parent byte 0, bits 22 and 30 clear, the search modes 0, 0 and 1 -- so `head` is looked for under the body only, never in the world (PR 1103's review, 2026-12-14) | the maps' `CZANIM` / `MZANIM` chunks through `@s2u/scene` `readZAnim` (`ZAnimNodeRef.search`); `effectsFromDisc` carries the modes (`nodeSearch`), `clipCallbackBlood.test.ts` reads MP2's |
+| `knife_blood_squirt`: nodes `NA`, `dummy_node`, `head`; root `dummy_node`; one sequence: the particle source `knife_blood_spurt_p` on `head`, followed, 2 particles every 0.05 s without end, placed (-1.256, 1.4, 0) in the head's frame, thrown (-10, 10, -4) with 1 of scatter, falling at 20, 0.6 to 0.7 across, living 0.4 to 0.5 s, `effect_spark02.tif` in dark red; a wait of 0.5 s; the source switched off | a map's `CZANIM` chunk (`effectsFromDisc`, MP2; `viewer/test/clipCallbackBlood.test.ts` reads it) |
+| `vomit_blood`: the same three nodes; a coin of 0.3; then a wait of 0.08 s and the source `vbd_p5` on `head`, followed, 15 particles every 0.01 s, 38 times | the same |
+
+So a standing SEAL killed by a head shot squirts blood from its head for half a second, a tenth of the way into its
+death clip (0.21 to 0.39 s after the kill), and the squirt rides the head as the body falls. The player's clip agrees:
+the kill at about 3.85 s, the forward fold (`death_stand_head02`), and a red streak under the head from 4.22 s that
+follows it down.
+
+What the page did: the animator emitted each callback (`AnimEvent` `callback`), and only the sound heard it
+(`./walkSounds`). No callback's animation was drawn, on the page's own body or another's.
+
+Built (`viewer/src/clipEffects.ts`; drawing only -- no clip, death, hit, damage or message changes):
+- `EffectPlace.root` (`viewer/src/effects.ts`): the type-2 argument. A run with a root finds a named node under it
+  (`Object3D.getObjectByName`; a body's bones carry its parts' names, `./bodyView`), the root slot and, with no instance,
+  0xf9 are the root itself. The particle source's `follow` then reads the head bone's world matrix each tick. *Since
+  PR 1103's review (2026-12-14):* a name the root does not hold is looked for in the world only where the original would
+  (D:L118199-118203): `./effectData` carries each reference's search mode (`SearchedProgram.nodeSearch`), and mode 1
+  under a root with a root reference gives no node. Not built, both named in `rootedNode` as a reading: a reference with a
+  parent byte is looked for under the whole root (the original: under that parent only, D:L118220-118227), and the bit
+  22 / bit 30 gate (D:L118188-118190); neither drawn program carries either. Nor is a program whose root byte is 0: the
+  original stores the type-2 node nowhere then (`FUN_00270460` returns at D:L118700-118701), so its names are looked for
+  in the world and 0xf9 has no node, where the port still looks under the root it was given; it cannot happen today --
+  both drawn programs' root byte is 1 on all 34 maps (the read of record on 7fd128919f, L3). A run without a root keeps
+  the port's lookup as it was, and so differs from the original before this change and still: it finds a mode-1 (LOCAL)
+  name in the world, where the original gives a mode-1 reference that is not the root's own no node unless the
+  animation has no root reference (D:L118188-118217) -- 6,625 of the 16,919 references on the 34 maps are mode 1 (the
+  same read's census, L4; a LATER row, the coordinator's to file).
+- The page's own body: `drawClipCallbacks` on `Play.onEvent`, rooted on `Play.bodyGroup()`.
+- The others' bodies and the hostages': `RemotePlayers.setClipCallbacks`, each callback with its body's group. *Since
+  PR 1103's review:* through the body's one `Play.onEvent` listener, the footfalls' (`listen`), made when either hook is
+  set and never twice; none with neither (the map viewer's watcher).
+- Both through the one effects engine (`./matchFirearm`), for the match page and `/testroom`. A hidden tab draws none.
+  `/testroom` (`./main`) sets the others' hook itself, once: the firearm's own `setClipCallbacks?.` finds none on the
+  closures that page lends it (its others are made after it); `./matchMount` lends the real one.
+- *Since PR 1103's review:* a body that goes takes its runs. The original lets no animation run on a node that goes:
+  `CMission::RecycleEntity` (`FUN_002b2310` D:L155553-155557) hands a recycled entity's node to `FUN_0026ada0`
+  (D:L115429-115445), each set to `FUN_0026c240` (D:L116114-116139), each animation to `FUN_00270570`
+  (D:L118735-118826): one running, or with a particle source still going (D:L118749-118772), that references the node
+  or holds it as its node argument (D:L118774-118788) is stopped with the immediate flag -- its sources' live particles
+  removed (`FUN_002707c0` D:L118879-118884, `FUN_00329aa0`) -- and its sources deleted (D:L118807-118817, `FUN_0032a6b0`
+  D:L227179). *Codex C93 (2026-12-14):* which entities take that path is read now: `FUN_002b2310` hands the node on
+  only when the entity's `+0xe1` bit 5 is set (D:L155553-155557; r0004 `FUN_002b3d20` D4:L164137-164141), and the one
+  writer of that bit is CTCreate::Tick (`FUN_005dd990` D:L493188; r0004 D4:L535371), on the actors a zAnim create
+  command makes -- never a player's body. `RecycleEntity`'s callers are that command and an AI corpse's post-mortem
+  (`FUN_0056ee80` D:L432681). So a player's respawn stops nothing: the port's copy keeps its group and the run draws
+  on (`setClipCallbacks`' `gone` is no longer called at a respawn). What the original does with an animation on a
+  player's node when that body leaves is unread, and the port must destroy its object then: it stops what is rooted on
+  a body object it destroys, `BODY_GONE_EFFECTS_PLACEHOLDER` (section 23.3) -- another's at `remove` (its player gone, a
+  side, type or appearance rebuild, a room's clear: `Effects.stopUsingNode`, its sources and their particles by
+  `ParticleGeometry.drop`), and since C93 the page's own at its replacement (`OwnBody`'s new `gone` op, wired in
+  `./matchMount` and `./main` to `MatchFirearm.clipBodyGone`). `FUN_00270570`'s other branch -- an animation already
+  in its cleanup only has its matching references cleared (D:L118789-118801) -- has no counterpart: the port runs a
+  run's cleanup at once (`EffectRun.end`), so no run is ever caught in it. A round's end stops them all
+  (`Effects.clearRound`, `ROUND_END_EFFECTS_READING`), a new map too (`reset`). Unread still: whether the node
+  `FUN_002b2310` hands over -- the entity's `+0x28` (`FUN_0029ed20` D:L144922-144926) -- is the node the callback rooted
+  its animation on -- the body object's `+0xc` node, or that node's `+0x64` (D:L134430-134434); it matters only for an
+  entity with bit 5 (the read of record on 7fd128919f, L5).
+- *Not drawn* on the Xbox lightweight renderer (`viewer/src/xboxPrototype/`; `XBOX_CALLBACK_DRAWN_PLACEHOLDER`, *note
+  only*, section 23.3): its `remoteRuntime.ts` drives the others' bodies without `RemotePlayers` with a listener of its
+  own, and `walkingRuntime.ts` hands the local play's events to the sound alone, so neither blood animation shows there,
+  on its own body or the others'. That renderer has an effects engine (`walkingEffects.ts`): the gap can be closed.
+- A body first seen already past the callback (a late joiner's, a kept death) crosses nothing, as the original's test
+  is the crossing. *Codex C93 (2026-12-14):* a death the page heard happen crosses from its clip's START on its first
+  key. The page poses a death by its clock, so that first key is already a step in -- another's `deadFor` is stepped
+  before its pose (`RemotePlayers.frame`), the page's own reads the wall clock since its kill (`NetPage`) -- and the
+  animator took a new move's first key as both ends of its crossing, so `death_stand_chest01`'s `vomit_blood` (at 0)
+  was never rolled. The original crosses from the phase before the tick's advance: `FUN_0057a330` keeps it
+  (D:L438871), advances the play (D:L438901), reads it after (D:L438995) and hands both to `FUN_0028c9e0` (D:L439009),
+  inclusive (`FUN_0028c7c0` D:L134339-134343); a clip pushed at the kill starts at its start, and its first ADVANCING
+  tick crosses from 0: the new play is held one advance (`FUN_0028dc90` sets flag 8, D:L135209-135212;
+  `FUN_0028c4f0` consumes it without advancing, D:L134241 / D:L134257), then advances by that tick's dt, which has no
+  upper clamp (RCNT0 times the scale, D:L304762-304764; the actor stores it as given, `FUN_00551ec0` D:L418488), so a
+  long first frame fires every callback up to it, late, and drops none. Built: `TraversalPose.from` (0) and
+  `forwardOnly`, set by `deathPose`'s `live` -- the page's own kill, and another's death heard through
+  `RemotePlayers.died` (before its body is built too; *was* on its first posed key only; *since Codex C93b-1 and the
+  whole-suite box's LATER 939 red, 2026-12-16:* its token rides every key and a copy rebuilt while dead keeps it, so the
+  rebuilt copy poses as its twin and crosses the start only if no animator took it before); a joiner's corpse
+  (`hydrateCorpse`) is not live, and still crosses nothing behind its first key. The animator reads `from` on a new play's first key alone. *The two paths differ in one
+  thing (the delta review of fe2b66d431, 2026-12-15):* the page's own pose runs on the wall clock since its kill, so a
+  stretch with no frame lands on its first key -- it crosses from 0 however late, unless the page drew nothing since the
+  kill (`OWN_DEATH_HIDDEN_ADAPTATION`, below); another's runs on the page's clamped frame clock from the heard kill, so
+  its first key is never more than one clamped step in (its token taken by the animator that steps it, C93b-1).
+- The root handed is the body's group, the bones' parent. Whether the original's `+0x64` pointer is that node or the
+  root part's own, `head` is found under either.
+
+Tests (`viewer/test/clipCallbackBlood.test.ts`): the node found under the root and followed (unit); the hook's rule
+and the page's wiring (unit); a remote body's callback reaching the hook (unit, the body and the play mocked); the four
+head deaths, the chest death and two that carry none through the page's animator (the fixtures' `MOTION_P.ZAR`,
+`READERC.ZAR`, `MP2.ZDB`); and with `SOCOM_DISC` the two programs run on a body. Not yet seen rendered in a browser
+beside the clip. *PR 1103's review (2026-12-14):* the box's five reds in `remoteFootsteps.test.ts` were this change's --
+both body builders added a second, unconditional `play.onEvent` listener to every body, where the footfall hook's
+contract is one listener a body and none without a hook (no footfall was lost in play: the footfall listener stood
+first and whole); one listener serves both hooks now. Added (unit): the one listener and a hook set later, the gone
+hook at a respawn and a leaving, `stopUsingNode` (another body's and an unrooted run go on), and the search-mode rule;
+(dev-disc) both programs' references read as above.
+
+How the two drawn animations meet the ways a page comes to a death (Codex C93's questions, 2026-12-14). TEST: a test
+holds it (`viewer/test/clipCallbackBlood.test.ts`, `clipCallbackTiming.test.ts`; unit, or the fixtures' data through
+the page's animator, or `SOCOM_DISC`); READING: the code read, no test drives that path. *The hub review of
+6bb85cf4fe and its delta (2026-12-15):* every TEST row below has run green on the hub at 05e2e8625f or later.
+
+| event | `knife_blood_squirt` (the standing head deaths, phase 0.1) | `vomit_blood` (`death_stand_chest01`, phase 0, a 0.3 coin) |
+|---|---|---|
+| the page's own first frame late on a visible page (0.09, 0.11, 0.15, 0.25 s) | TEST: `clipCallbackTiming` "the own first frame late on a visible page": the squirt once | TEST: the same: `vomit_blood` rolled each time |
+| a live death, its first key a step in (1/60, 1/30, 0.05 s) | TEST: the animator; another's body end to end (`RemotePlayers` frames to the animator) | TEST: the animator; another's body end to end; the page's own (`NetPage`'s kill, its first sample 40 ms in) |
+| a late joiner (`hydrateCorpse`, 1.5 s dead) | TEST: crosses nothing | TEST: crosses nothing |
+| a reconnect | READING: `NetPage.reopen` clears the copies (`remote.clear`: the gone hook stops a running squirt, BODY_GONE_EFFECTS_PLACEHOLDER), the welcome lays the corpses through `hydrateCorpse` (not live) | the same |
+| a replay seek forward across a death | READING: the seek folds the events (none played) and its welcome lays the corpse at its age (`hydrateCorpse`): no blood; a step forward plays the kill (`died`): live | the same |
+| a replay seek back across a death | TEST: the seek stops every rooted run (`clipCallbackWiring` "the seek calls the firearm's stopBodyEffects"; `clipCallbackBlood` "every rooted run stops and its particles go"), and the body drawn alive at an earlier tick hands its group on (`clipCallbackBlood` "alive drawn again at an earlier tick") | the same tests; READING for this program (the same engine path) |
+| the player's view's lead switch (a body drawn alive again, `lead` ticks late) | TEST: `clipCallbackBlood` "alive drawn again at an earlier tick (the lead switch, a seek back)": handed to the gone hook, its blood stopped | the same test |
+| a respawn inside the effect's life | TEST: a respawn at a later tick hands nothing on (`clipCallbackBlood` "a body the page destroys...", and "...a respawn at a later tick is not"). READING: a player's respawn never calls `RecycleEntity` -- its only direct callers are `FUN_0056ee80` D:L432681 and `FUN_005dd990` D:L493142 (r0004 D4:L473173, D4:L535325) -- and what the respawn's own rebuild (`FUN_00598b90` -> `FUN_00599b60` D:L455158 -> `FUN_00553ea0`) does to an animation on the node is unread; moot live: a respawn comes only past 5.0 s dead at zero alpha (research 91 s4.1, `FUN_00592560` D:L451680-451701; the room waits 10 s, `room.ts` RESPAWN_PRESS_S / RESPAWN_FADE_S), while the squirt's last particle is gone about 1.31 s after the kill (0.92 s after its start, 0.21-0.39 s in) and `vomit_blood`'s 0.58 s after it (dev-disc, MP2: the hub review's run). The case arises only through a page-made revival (the rows above) | the same |
+| the body destroyed (a leave, a rebuild, a room's clear; the page's own replaced) | TEST: handed on (`remove`, `OwnBody`), stopped and its particles gone (`stopUsingNode`) -- BODY_GONE_EFFECTS_PLACEHOLDER | TEST: the same engine path (`stopUsingNode` on the squirt's shape); READING for this program |
+| the body destroyed after the squirt's source switched off and its run ended (past 0.5 s) | TEST (*Codex C93b-2, 2026-12-16: not a parity fault*): `clipCallbackBlood` "the squirt switched off and ended before the body goes": its last sparks fall on; switched off but still running, they go. READING: the original's node stop takes a finished animation only while a source of it is active or draining (`FUN_00270570` D:L118749-118772; `FUN_002707c0` D:L118847-118866), the run's end drains only a source active then (D:L118555-118567; `FUN_00329ab0` D:L226749-226755), and a switch-off marks no drain and removes no particle (`FUN_00329ac0` D:L226758-226779) -- as `ParticleGeometry.holds` answers. A replay seek (`stopRooted`, a browser adaptation) keeps the same rule | READING: the same rule |
+| a spectator switching target | READING: no body is made or destroyed; the run stays on its own body -- except under the player's view, where the body left goes `lead` ticks late (the lead switch's row) | the same |
+| a round's restart | TEST: `Effects.clearRound` stops the run, every particle gone | READING: the same path |
+| the first sample a positive phase on every callback touched | TEST (above) | TEST (above) |
+| the last hop: drawn in the page's scene | TEST: a visible particle batch under `Effects.object`; READING: the page adds that object to its scene (`./matchFirearm` `scene.add(effects.object)`); SOCOM_DISC: the disc's program emits at the head | READING: the same object; SOCOM_DISC: the disc's program emits over 100 about the head on a passed coin |
+| a hidden tab | TEST: draws none (`drawClipCallbacks`); the page's own kill heard while hidden, its first frame 20 s later on return, crosses no callback at all, blood or sound, the corpse settled (`clipCallbackTiming` "the own kill heard in a hidden tab"); the page hidden 0.3 s after a kill it saw, before the first frame: nothing behind that first key, a corpse 0.3 s into its clip, the squirt still ahead of it fired once (`clipCallbackTiming` "the page hidden 0.3 s after a kill it saw") -- OWN_DEATH_HIDDEN_ADAPTATION | the same tests: `vomit_blood` (at 0) not rolled |
+| a replay seek back INSIDE a death (the corpse re-laid younger) | TEST: `clipCallbackBlood` "a replay seek back INSIDE a death": no squirt at the seek frame, one at its moment after it (forwardOnly) | READING: the same rule; `clipCallbackBlood` "a seek back across the kill" holds one roll a viewing |
+| a replay seek forward inside a death | TEST: `clipCallbackBlood` "a seek forward inside a death": nothing fired again; *Codex C93b-3 (2026-12-16; a browser adaptation):* a seek's re-lay of a copy already drawn (`hydrateCorpse`) hands a fresh token with no `from` (`deathPose`'s `relaid`), so its first key crosses nothing behind it whichever way the playhead went -- "across the squirt's moment (0.17 s re-laid at 0.8 s)": no squirt (was: fired at the destination); "short of the squirt's moment (0.1 s at 0.25 s)": once, after the seek | READING: the same |
+| another's death heard before the page's clips came, or before its body's animator was built | TEST (*Codex C93b-1, 2026-12-16*): `clipCallbackBlood` "another's head-shot death heard before the clips came...": the squirt once, on the first key posed after they came (was: none) | TEST: `clipCallbackBlood` "another's death heard before the page's clips came" and "...whose body's animator first steps at the fourth posed key": `vomit_blood` rolled once, on that first key (was: none) |
+| the page's own animator rebuilt mid-death (`Play.rebuild`) | TEST: `clipCallbackTiming` "the own animator rebuilt mid-death at its second key": once across the two animators (the token alone holds it; without it, red) | the same test |
+
+The gaps the matrix leaves: nothing rendered in a browser yet (the reviewer's owed check: a chest death under a 150 ms
+stall); and the original's own reading for a leaving player's node (BODY_GONE_EFFECTS_PLACEHOLDER). *2026-12-15:* the
+rows once marked "owed" have their runs: hub at 05e2e8625f and 1c8fc7f14a (clipCallbackBlood, clipCallbackTiming,
+clipCallbackWiring green), and the RED at f8338e9674 run by the reviewer (6 failed for their reasons).
+
+*The hub review of 6bb85cf4fe (2026-12-15), built at 3408f5e412 by reading:*
+- **F1, the page's own first frame late.** The page's own death pose runs on the wall clock and a kill heard while the
+  tab is hidden (no animation frame) was first sampled at the return: its first step crossed the whole clip -- the
+  squirt on a corpse dead 20 s, `vomit_blood` rolled, the clip's `seal_thud`, `headshot_kill` and `toss_radio` heard at
+  once; and an own animator rebuilt mid-death would roll again. *Was (3408f5e412-fe2b66d431):* a 0.1 s look-back,
+  LIVE_CALLBACK_STEP_ADAPTATION, called "the pages' frame-step clamp" -- wrong twice (the delta review of fe2b66d431,
+  D-F1): the own pose runs on the wall clock, not the clamped step, and it dropped `vomit_blood` on any visible page
+  whose first frame came over 0.1 s after the kill, where the original never drops it. *Now (05e2e8625f, the
+  coordinator's ruling):* the first step of a death the page saw begin crosses from phase 0 however late, as the
+  original's first advancing tick does (above); the one exception is OWN_DEATH_HIDDEN_ADAPTATION (section 23.3): the page
+  drew nothing (`NetPage.displayIdle`, its existing reader; its existing `visibilitychange` listener marks the death)
+  between the kill and that first step -- then nothing behind the first key, a corpse drawn mid-clip, as a joiner's.
+  The own kill's token (`TraversalPose.start`) is taken by the first animator that crosses it, so a rebuild rolls
+  nothing again. *Was (to 790ac4c979):* the remote path's flag was cleared on the copy's first dead frame whether or not
+  that frame posed a key. *Now (Codex C93b-1, 2026-12-16):* the remote copy holds its death's token too
+  (`deathStart`), handed with every key and taken only by the animator that steps one, so a death heard before the
+  page's clips came (the test room loads them late) or before the body's animator was built still crosses its start on
+  the first key stepped, late -- as the own path's late first frame does.
+- **D-F2, a seek back inside a death** (the delta review of fe2b66d431). The seek's welcome re-lays a kept corpse
+  younger, and the kept animator fired the crossed range backwards at the seek frame, then again forward. A death's
+  keys are `forwardOnly` now (the original only advances a death): a key that goes back fires nothing and re-arms the
+  crossing from itself, so playing on fires each callback once, as a fresh viewing.
+- **F2, a dead-to-alive change the page makes.** A replay's seek stops every rooted run (`Effects.stopRooted`,
+  `MatchFirearm.stopBodyEffects`, the action part's seek listener), and a body whose drawn tick goes back while it goes
+  from dead to alive (the player's view's lead, a seek back) hands its group to the gone hook. Both browser adaptations:
+  the original moves no body back in time. A live respawn's tick goes on: nothing changes there.
+- **L1.** The entity constructor `FUN_0029ee10` clears `+0xe1` bit 5 (D:L144981, the `& 0xffffdfff` on the `+0xe0`
+  word; r0004 D4:L153071), so a pooled entity cannot inherit it.
+
+The cap (the review's question, 2026-12-14): `vomit_blood` (15 particles every 0.01 s, 38 times: 570 a run) has no
+instance cap -- its flags 0xa2 carry the copy bit with a limit of 0 (`effectInstanceLimit`, `viewer/src/effects.ts`;
+`CZAnim::GetAvailable` `FUN_00270ef0` D:L119142-119214) -- so several chest deaths at once each run their own. What
+bounds them is the live particle cap, `MAX_PARTICLES` = 5000 (`viewer/src/particleGeometry.ts`, the game's sort of up
+to 5000, `FUN_00326c30`): past it a spawn is refused, about eight such runs at once. Whether the original's live list
+refuses a spawn past 5000 the same way is LATER 725's question, open there: its first look points the other way -- the
+original's spawn takes a record off a free list and makes a new one when the list is empty, the 5000 being the draw's
+sort limit -- so past the cap the port may drop particles (every effect's, not only the blood's) the original draws.
+
+### 23.3 Placeholders and readings (2026-12-13)
+
+| name | what stands in | what would settle it |
+|---|---|---|
+| `CALLBACK_DRAWN_READING` (`viewer/src/clipEffects.ts`) | of the callbacks' animations the page draws two, `knife_blood_squirt` and `vomit_blood`; the original starts every callback's animation on the body. Not drawn: `show_radio`, `hide_radio`, `toss_radio` (24 death clips; the body's `h_radio`, `handheld` and `toggle` nodes, which the page's bodies do not hold), `show_cigarette`, `toss_cigarette`, `cigarette_flame`, `cigarette_smoke`, `cigarette_whisps`, `vomit` (the guards' idles) and `cold_breath` (its condition's command 70 unread, research 89) | each read and drawn in its own task: the radio's and the cigarette's nodes on the body first |
+| `BODY_GONE_EFFECTS_PLACEHOLDER` (`viewer/src/clipEffects.ts`; added 2026-12-14, Codex C93) | the page stops what is rooted on a body object it destroys -- another's at `RemotePlayers.remove` (its player gone, a side, type or appearance rebuild, a room's clear), its own at `OwnBody`'s replacement -- each run stopped, its particles gone (`Effects.stopUsingNode`); not at a respawn. The original hands a recycled entity's node to its animations only with `+0xe1` bit 5 (`FUN_002b2310` D:L155553-155557), set by CTCreate::Tick alone (`FUN_005dd990` D:L493188), never on a player's body; what it draws for an animation on a player's node when that body leaves is unread | a read of the player-leave path's node deletion (whether the node is kept, pooled or freed with the animation on it); a capture of a player leaving during a head-shot squirt |
+| `LIVE_CALLBACK_STEP_ADAPTATION` (*retired* 2026-12-15, replaced by OWN_DEATH_HIDDEN_ADAPTATION; was `viewer/src/motionPose.ts`, 3408f5e412-fe2b66d431) | was: a 0.1 s look-back on a heard death's first step, said to be "the pages' frame-step clamp"; removed by the delta review of fe2b66d431 (D-F1): it dropped `vomit_blood` on a visible page's late first frame, which the original never drops | -- |
+| `OWN_DEATH_HIDDEN_ADAPTATION` (`viewer/src/netPage.ts`; added 2026-12-15, the delta review of fe2b66d431, D-F1; a browser adaptation) | the page's own death crosses its clip's callbacks from phase 0 on its first posed step however late it comes (the original's first advancing tick: `FUN_0028dc90` D:L135209-135212, `FUN_0028c4f0` D:L134241 / D:L134257, `FUN_0057a330` D:L438871-439009, dt unclamped D:L304762-304764) -- except when the page drew nothing (`NetPage.displayIdle`: hidden since the kill) before that first step: then nothing behind its first key, as a joiner's corpse; the original has no hidden page | an adaptation: kept while a page can be hidden |
+| `XBOX_CALLBACK_DRAWN_PLACEHOLDER` (*note only*; added 2026-12-14, the read of record on 7fd128919f, L2) | the Xbox lightweight renderer (`viewer/src/xboxPrototype/`) draws no clip callback's animation: its `remoteRuntime.ts` listens to the others' plays itself and `walkingRuntime.ts` gives the local play's events to the sound only, so neither `knife_blood_squirt` nor `vomit_blood` shows there, on any body | built, not read: `CALLBACK_DRAWN_READING`'s two drawn on that renderer's effects engine (`walkingEffects.ts`), rooted on each body |

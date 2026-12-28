@@ -12,7 +12,7 @@ import {
 /**
  * HUD-ALIVE C (OT.R117; product track, **a browser adaptation**): the port's range readout -- the range finder's metres
  * in the info box's spot at (587, 433), where the original draws the consoles' count -- is a setting kept in this
- * browser, off by default (the owner, Craig, 2026-11-09: "make the [meters] a setting soption and turn it OFF by
+ * browser, off by default (the owner, Scotho, 2026-11-09: "make the [meters] a setting soption and turn it OFF by
  * default"). When on it takes the count's place: one number fits there.
  */
 function memory(): { settings: Settings; data: Map<string, string> } {

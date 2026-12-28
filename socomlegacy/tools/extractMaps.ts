@@ -161,7 +161,7 @@ export interface ExtractMapsOptions {
    * (resolved, case-folded on win32): then nothing is copied and the index is written in place.
    */
   maps: string;
-  /** The test-fixtures root to refresh (three maps and the common archives), or null/undefined to leave fixtures alone. */
+  /** The test-fixtures root to refresh (four maps and the common archives), or null/undefined to leave fixtures alone. */
   fixtures?: string | null;
   /** The movies and `SOUNDS/VAGSTORE.ZAR` too (`--with-streams`). */
   streams?: boolean;

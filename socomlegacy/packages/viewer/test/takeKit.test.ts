@@ -22,6 +22,9 @@ function rig(hand: Firearm = 'rifle', start: readonly [WeaponRecord, WeaponRecor
     },
     fire: {
       takeWeapon: (r, rounds) => { log.push(`takeWeapon ${r.name} ${rounds.join(',')}`); },
+      layRings: (recs, rounds, loaded, hand) => {
+        log.push(`layRings ${([0, 1] as const).map((s) => `${recs[s].name} ${rounds[s].join(',')} ${loaded[s]}`).join(' ')} hand ${hand}`);
+      },
       setRing: (r, slots, replaced, only) => { log.push(`setRing ${r.name} ${slots.join(',')} ${replaced ?? '-'} ${only?.join(',') ?? '-'}`); },
     },
     accuracy: { setWeapon: (r) => { log.push(`accuracy ${r.name}`); } },
@@ -60,6 +63,17 @@ describe('PF-34 review: takeKit, one function for both pages (research 234 s6)',
     takeKit(w.deps, [DEFAULT_RIFLE.id, HELD_SIDEARM.id, 121, 255, 255], null, [[30, 17, 0, 0, 0, 0, 0, 0, 0, 0], ring(12)], [[1], []]);
     expect(w.log).toEqual(['take 54,15,121,255,255', 'setRing M4A1 30,17,0,0,0,0,0,0,0,0 - 1', 'setRing Mark 23 12,0,0,0,0,0,0,0,0,0 - ']);
     expect(w.modes).toEqual({ rifle: 99, pistol: 98 });
+  });
+
+  it("HS-205: a resume's rings with the magazine in each weapon go in whole (layRings), no ring set beside it", () => {
+    const r = rig('rifle');
+    const rounds: [number[], number[]] = [[23, 25, 30, 0, 0, 0, 0, 0, 0, 0], ring(12)];
+    takeKit(r.deps, [HELD_RIFLE.id, HELD_SIDEARM.id, 121, 255, 255], null, rounds, undefined, undefined, { magazine: [1, 0], weapon: 1 });
+    expect(r.log).toEqual(['take 62,15,121,255,255', 'layRings M4A1 SD 23,25,30,0,0,0,0,0,0,0 1 Mark 23 12,0,0,0,0,0,0,0,0,0 0 hand 1', 'accuracy Mark 23']);
+    // No weapon named: the page's own hand.
+    const p = rig('pistol');
+    takeKit(p.deps, [HELD_RIFLE.id, HELD_SIDEARM.id, 121, 255, 255], null, rounds, undefined, undefined, { magazine: [1, 0] });
+    expect(p.log.at(-2)).toMatch(/ hand 1$/);
   });
 });
 

@@ -276,6 +276,8 @@ export interface MenuPageAttachment {
    * taps the same input's; the keys, the pad and the touch layer stay the one source. Let go by `detach`.
    */
   also(canvas: HTMLCanvasElement): void;
+  /** LATER 3236: a hardware pad is read now (never the touch layer's own). */
+  padInUse(): boolean;
   detach(): void;
 }
 
@@ -312,6 +314,7 @@ export function attachMenuInput(canvas: HTMLCanvasElement, win: Window, deadZone
   return {
     page,
     connect: (i) => { page.release(); touch.release(); input = i; i.source = page; },
+    padInUse: () => pad.input.raw !== null,
     also: (c) => { others.push(page.attachPointer(tap, c)); },
     detach: () => { for (const off of others.splice(0)) off(); detach(); touch.dispose(); },
   };

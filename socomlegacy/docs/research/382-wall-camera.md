@@ -6,6 +6,9 @@ Date: 2026-11-02. Track: simulation. Status: **reading** for the original calls 
 
 ## 1. The ordinary downward look
 
+*(Removed 2026-12-14 by CAMERA C1, research 90 §10.2 (LATER 2248, OT.R212 (13)): the drawn camera's body-side pull-backs
+and the interpolated frame's recheck below are gone; the drawn camera is the pass's. Kept as the record.)*
+
 The camera target can be beyond a wall while the body remains outside it. In the synthetic reproduction, feet z=3.5 face a wall at z=0 and pitch is -45 or -70. `localCamera` puts the target ahead of the body's clearance; the obstruction pass starts at that target and can return an eye on its side of the wall. This is the already recorded H337 / research 201 section 14 uncertainty, not evidence to replace `LEAD_PROBE_START_PLACEHOLDER`.
 
 H309 and OBF.R1 require the drawn view to stay outside walls. `NEAR_CLEARANCE_ADAPTATION` previously anchored only a peek's eye and target to the body axis. The same safeguard now applies to ordinary views. Both focus and eye are checked from the body's axis using the existing `headEye` stand-off and the pass's cameratype-1 proximity filter. Ordinary views keep their pre-clearance look direction; peeks keep their existing two-anchor correction. The camera's game eye and target remain the original pass's results and continue to feed shots, orders and perception.
@@ -35,7 +38,7 @@ Free spectator flight is separate. `FUN_002964f0` bounds it by authored extents 
 
 ## 3. Downward probe filter
 
-`FUN_0029cbb0` explicitly selects mode 0 at D:L143678 and then `FUN_0029cd20` at D:L143689. The lead probe therefore uses the existing movement/peek predicate (bit 18 skipped), and the picker's cameratype-1 proximity rule. The old mode-1 `isCameraSurface` predicate skipped bit 19 instead. The headless room validation does not duplicate this cast: `net/shotCone` sweeps the documented 0..8 lead uncertainty along the facing, so the corrected lead remains within the existing validation domain.
+`FUN_0029cbb0` explicitly selects mode 0 at D:L143678 and then `FUN_0029cd20` at D:L143689. The lead probe therefore uses the existing movement/peek predicate (bit 18 skipped), and the picker's cameratype-1 proximity rule. The old mode-1 `isCameraSurface` predicate skipped bit 19 instead. 
 
 The probe's uninitialised start word remains `LEAD_PROBE_START_PLACEHOLDER` with H337's default. This correction resolves the filter only, not that runtime unknown.
 
@@ -205,8 +208,7 @@ INV-WATER-CROUCH made front-only for the throw's clearance and the overhead rays
 **What changed.** Viewer `cameraRig.ts` `cameraPass` casts every probe through `segmentHits(.., accept, ALL_LAYERS,
 true)` (`frontOnly`). It was the two-sided `segmentHit` for the side probes and the two-sided `segmentHits` for the main
 probe. The main probe's "any hit" (`DAT_00416038`) is the front-only list's, as the original's is the same query's.
-The room's reproduction (`net/shotCone.ts` `reproducedEye`, LATER 305) calls `cameraPass` itself, so the eye that shots,
-orders and perception are judged from follows. Nothing else in `shotCone.ts` casts the pass.
+
 
 **What did not change.** These stay as they were:
 - the in-at-once pull, the 1.5 s hold (`CAM_HOLD`), the hold's 3.3 floor and the 3 % let-out (`CAM_REGROW`), all the
@@ -220,14 +222,11 @@ No constant was added or renamed.
 **The tests.**
 - viewer `cameraPassFrontOnly.test.ts` (unit): a one-sided face met from behind moves neither the main probe nor a side
   probe and sets no hold; met from its front it does (the controls).
-- `shotConeViewLine.test.ts` ("LATER 1057: ...", the room's reproduction): a back wall met from behind pulls neither
-  the page's eye nor the room's.
 - `cameraPassTentDisc.test.ts` (the dev disc, MP72): the investigation's walk in and out under the valance holds the
   boom at 26.80 and the hold at 0 at every tick.
 - The existing camera tests' synthetic walls were written with their normals away from the target, and a one-sided pass
   would meet them from behind. They are re-wound to face the side the boom comes from, so those synthetic cases'
-  numbers stand: `playerCamera`, `cameraWallClip`, `cameraThinPost` (the post's faces now face out), `shotConeViewLine`
-  (the back wall), `matchNet`, `povCamera`, match `roomBarriers` (`CAMWALL`).
+  numbers stand: `playerCamera`, `cameraWallClip`, `cameraThinPost` (the post's faces now face out), `matchNet`, `povCamera`, match `roomBarriers` (`CAMWALL`).
   - `cameraWallClip`'s WALL-CAM downward case is the one wall re-wound to face the target. Its look target lies past
     the wall (H337), and the case asks the drawn guard to protect a game eye left past it.
 - *Corrected 2026-11-15* (*was:* "so the base's numbers stand"): three tests' numbers did not stand, and were re-filed
@@ -252,9 +251,8 @@ No constant was added or renamed.
   and would confound it. The expected result by this reading: the distance stays the goal's and the hold stays 0.
 
 **Owed for the box** (no node run on the authoring host): the targeted files above and the whole viewer, match and
-central suites (the pass feeds the room's view-line rule, LATER 305); the disc-backed camera files (`cameraWallClip`'s
-disc spots and hull sweep, `cameraThinPost`'s arcade, `povPassCorner`, `playersViewWallLeg`, `h337PredictionDisc`,
-central `roomHostageOrderEye`, `turretHold`, `turretPage`), whose disc faces may be met from behind; the corpus
+central suites; the disc-backed camera files (`cameraWallClip`'s
+disc spots and hull sweep, `cameraThinPost`'s arcade, `povPassCorner`, `playersViewWallLeg`, `h337PredictionDisc`, `turretHold`, `turretPage`), whose disc faces may be met from behind; the corpus
 regeneration (`docs/corpus`).
 
 ## 9. The view switch's re-pitch (FP-REPITCH, LATER 1582 / 1583)
@@ -293,7 +291,7 @@ D4:L505378-505405, a firearm state; LATER 1583). ATLAS s13.4.
   733.50, first eye z 736.00, the point at z 740.00: the head eye 2.5 u ahead of the feet). Third -> first -9.17 ->
   +49.86 at d 4 (59.03 deg) and +27.12 at d 8 (36.29); first -> third back to -5.61 / -7.25 (55.47 / 34.37); laid at once,
   'one frame, no ramp', NO clamp down to 6.2 u. FP-NEARPOINT-LOOK-PC2 (sha256 2080ab18...) at d 8: entry +27.12, stick to
-  +40.24, switch to third +5.35 (34.89 deg). These are the honest switch sizes the room's computed bound must pass (LATER 1632).
+  +40.24, switch to third +5.35 (34.89 deg).
 
 **The port** (`../../packages/viewer/src/headRepitch.ts` `repitchToward`, `walk.ts` `setScoped` / `repitchOnSwitch`,
 `matchFirearm.ts` `walk.aimPointAt`): the transcription above. The vertex is `scopeEye` (third -> first) or
@@ -323,12 +321,7 @@ head write is not read (reading, pending review); PC 4's reticle-size reads on t
 
 ### 9.1 Readings (named in the code)
 
-- (retired 2026-11-27 by D23: the switch's word on the wire, `Command.repitch`, laid as given by the look gate) `FP_REPITCH_ROOM_LAG_DEPARTURE_PLACEHOLDER` (viewer `src/headRepitch.ts`; `walk.ts` `setScoped`) = 'the re-pitch reaches
-  the body at the look gate's law': a named DEPARTURE (LATER 1582), not a browser adaptation. The original writes the new
-  pitch into the controller and the head on the switch's pass; the port's body, page and room alike, takes it through the
-  look gate at ~1.87 degrees a tick (a still body's 4 banked ticks on the first), r0004's 7-17 degree re-pitches in ~1-5
-  ticks, and the room's cone reads that ramp as a full-stick pitch turn. Settled by a wire word for the switch (the owner's,
-  v0.4.33).
+- `FP_REPITCH_ROOM_LAG_DEPARTURE_PLACEHOLDER` (viewer `src/headRepitch.ts`; LATER 1582): retired 2026-11-27 by D23.
 
 **Departure, named, now retired:** `FP_REPITCH_ROOM_LAG_DEPARTURE_PLACEHOLDER` (9.1, LATER 1582; D23 2026-11-27). **Not built:** LATER 1583 (the other
 entries into third person; the stored point's keep = 1, auto-aim and body-hit overrides; mode 1; the item-up branch untested).
@@ -384,8 +377,7 @@ D4:L149802-149813; one caller, D4:L84976, its order against the camera tick not 
 side probes take the region the previous pass left. The port reads `cameraFloor` (the query `floorPick.ts` transcribes)
 at the pass's eye after each pass and keeps a nonzero word. **The main probe keeps every layer:** its r0004 call is
 `FUN_0033b6b0` (`CWorld::GetIntersects`, D4:L151270; body D4:L241170-241190), which sets no mask and goes through
-`CGrid::GetIntersect` (`FUN_002f1690`), never reaching `TestMask`. The room's reproduced eye (`net/shotCone.ts`) passes
-no camera region and keeps every layer (`SHOT_EYE_LAYERS_READING`, note only).
+`CGrid::GetIntersect` (`FUN_002f1690`), never reaching `TestMask`. 
 
 **Other writers of `+0x2a4`, MODELLED since the fresh Fable review's F1:** `FUN_0054b850` and `FUN_0054b9a0` write
 all-ones through `FUN_00291f90` (D4:L452688, D4:L452734; `CAMERA_PLACE_REGION_READING`, `PlayerCamera.placed`). They also
@@ -419,9 +411,6 @@ not the original running.
   it with its fifth argument, but neither record set here uses it.
 - Bots (`bots/navigation.ts`, `matchBots.ts`) and the nav builders (`aimaps.ts`) keep every layer; their paths may cross
   a column the walker no longer takes (LATER 1005's row names it for the bots' lane).
-- The room's reproduced eye (viewer `src/net/shotCone.ts` ~:1408) keeps every layer while the page's side casts are
-  masked, so a side-only face can displace the room's eye against the page's; whether that rejects a shot is unverified
-  (`SHOT_EYE_LAYERS_READING`).
 - A walker rebuilt without its saved state (a remote rebuilt over the wire) starts with no last polygon: every layer for
   its first frame, as a placing. A traversal (a ladder, a climb) leaves the last pick's region in place.
 
@@ -444,7 +433,3 @@ not the original running.
   region, the camera node's origin -- this pass's eye after the chord (`FUN_0029d190`'s translation, D4:L151020-151022),
   read after the pass. Unread: that `FUN_0029d190`'s third argument is the `+0xb4` node's own matrix. 'goal-eye' takes
   the eye handed to the pass. Settles it: tracing that argument, or a memory trace of `+0x2a4`.
-- `SHOT_EYE_LAYERS_READING` (*note only*): the room's reproduced eye (`net/shotCone.ts` `reproducedEye`) carries no
-  camera region, so its side probes take every layer where the page's take the camera's can-see region; a side face on a
-  layer the page's camera does not see can move the reproduced eye where the drawn one is not moved. Settles it: the
-  region carried on the wire, or a measure of how often the two eyes differ.

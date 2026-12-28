@@ -18,15 +18,15 @@ import type { SpectatorMode } from '../../spectatorView';
 /** The one key the replay viewer's camera choice is kept under. */
 export const REPLAY_CAMERA_KEY = 's2u.replay.camera.v1';
 
-/** RV2.R1: the viewer's camera with nothing kept -- PLAYER, the spectator's follow mode. */
-export const REPLAY_CAMERA_DEFAULT: SpectatorMode = 'follow';
-
 /**
  * PV-8 (the player's-view lane; a browser adaptation, no original): a camera of the replay strip -- one of the spectator
  * camera's three modes, or `'pov'`, the follow with the player's view on (`../../spectatorView` `SpectatorView.pov`,
  * PV-6a). `'pov'` is no `SpectatorMode`: the strip reaches it by the follow's presses, then `setPov` (`./worldStage`).
  */
 export type ReplayCamera = SpectatorMode | 'pov';
+
+/** Replay adaptation. Start in the player's view. The stage falls back to follow if the view is unavailable. */
+export const REPLAY_CAMERA_DEFAULT: ReplayCamera = 'pov';
 
 /**
  * The cameras a kept value may name: the strip's (PV-8: the spectator camera's three and the player's view). The kept
@@ -38,12 +38,17 @@ const MODES: readonly ReplayCamera[] = ['follow', 'pov', 'free', 'scenic'];
 export interface CameraChoiceStore {
   get(key: string): string | null;
   set(key: string, value: string): unknown;
+  /**
+   * C98-6: the read that tells a failure from nothing kept (`@s2u/card` `Settings.read`), where the store has one; its
+   * `get` answers null for both. A reader that fails closed asks this.
+   */
+  read?(key: string): { readonly ok: true; readonly value: string | null } | { readonly ok: false };
 }
 
 const isMode = (v: unknown): v is ReplayCamera => typeof v === 'string' && (MODES as readonly string[]).includes(v);
 
 /**
- * The kept camera choice, or `follow` (nothing kept, a storage that throws, a value that names no camera). PV-8: a kept
+ * The kept camera choice, or the default (nothing kept, a storage that throws, a value that names no camera). PV-8: a kept
  * `'pov'` is read as it is; a recording that carries no view shows PLAYER for that watch without writing here.
  */
 export function readCameraChoice(store: CameraChoiceStore = pageSettings): ReplayCamera {

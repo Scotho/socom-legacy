@@ -1,4 +1,5 @@
 import { decodeEffectProgram, type EffectCondition, type EffectOp, type EffectProgram, type ZAnimArchive } from '@s2u/scene';
+import type { PerimeterCue } from './perimeterCues';
 
 /**
  * The round's streamed cues as the map's own `objectives` script plays them (socomlegacy/docs/research/124 §5; the
@@ -70,6 +71,11 @@ export interface RoundCues {
   decided?: DecidedCues;
   /** LATER 131 (`ESCORT_IN_ROUND_LINES_READING`): ESCORT's in-round lines the room's `escort` names; absent off ESCORT. */
   escort?: EscortCues;
+  /**
+   * LATER 2303 (`./perimeterCues`): the breach maps' PERIMETER BREACHED watchers. Not derived by `roundCuesFromArchive`
+   * (its pinned cues stay as they were): laid on by `./soundData` at the map's load, absent where the map has none.
+   */
+  perimeter?: readonly PerimeterCue[];
 }
 
 /**
@@ -438,7 +444,8 @@ function afterLoop(ops: readonly EffectOp[]): CueStep[] {
 }
 
 /** A step of the bomb's cues, if the op is one. */
-function bombStep(o: EffectOp): BombStep | null {
+/** An op's step in a cue (a message, a sound, a WAIT in seconds), or null; `./perimeterCues` reads it too. */
+export function bombStep(o: EffectOp): BombStep | null {
   if (o.op === 'message') return { message: o.text, locId: o.locId, scale: o.scale };
   return step(o);
 }
@@ -900,5 +907,8 @@ export function cueNames(c: RoundCues): string[] {
     ...Object.values(c.decided?.elimination ?? {}), ...Object.values(c.decided?.terroristElimination ?? {}),   // LATER 130
     ...Object.values(c.hostages ?? {}).flatMap((h) => h.copies ?? []), ...escortSteps(c)].flat();   // LATER 131: the escort lines'
   const hostages = Object.values(c.hostages ?? {}).flatMap((h) => (h.sound ? [h.sound] : []));
-  return [...new Set([...[...all, ...c.timeExpired, ...bomb, ...decided].flatMap((s) => ('sound' in s ? [s.sound] : [])), ...hostages])];
+  // LATER 2303, the review's (2): the breach watchers' voices and music (`./perimeterCues`, laid on at the load) -- the
+  // load reads the round's streams by these names alone (`./soundData`), so a watcher left out here never sounds.
+  const perimeter: BombStep[] = (c.perimeter ?? []).flatMap((w) => w.steps);
+  return [...new Set([...[...all, ...c.timeExpired, ...bomb, ...decided, ...perimeter].flatMap((s) => ('sound' in s ? [s.sound] : [])), ...hostages])];
 }

@@ -1,10 +1,12 @@
 import { Group } from 'three';
 import { SEAL_TUNING, surfaceMaterial, tracerRound, type Loadout, type TracerKind } from '@s2u/scene';
-import { Accuracy, defaultFireMode, worldFov, itemReticleOf, fireInterval, kickStarts, kickTicks, lookRates, nextFireMode, perturb, roundsPerPull } from '../accuracy';
+import { Accuracy, defaultFireMode, worldFov, itemReticleOf, fireInterval, kickStarts, kickTicks, lookRates, nextFireMode, roundsPerPull } from '../accuracy';
 import type { FlyCamera } from '../camera';
 import { FireCore, cameraAimCap, reloadEndOfBody, type FireEvent } from '../fireCore';
+import type { HeldRound } from '../firearms';
+import { gunRound } from '../gunRound';
 import { Kit, pressShoulder, SWAP_HELD_EDGE_READING, type Firearm } from '../kit';
-import { firearmSlotPresent, heldWeaponModels, initialFirearmSlot, kitRecords, slotModel } from '../loadout';
+import { firearmSlotPresent, heldWeaponModels, initialFirearmSlot, kitRecords, slotModel, wireKit } from '../loadout';
 import { pitchStickInView } from '../look';
 import type { NetClient } from '../net/client';
 import { FirearmWire } from '../net/firearmWire';
@@ -13,11 +15,13 @@ import { lookContextOf } from '../net/lookGate';
 import type { ServerEvent } from '../net/protocol';
 import type { Play } from '../play';
 import { reloadHoldPeriod } from '../reloadClip';
+import { thermalLensFitted } from '../sights';
 import { reloadPopped, StillReloadLife } from '../stillReloadLife';
 import type { WalkMode } from '../walk';
 import { RAISE_TIMES } from '../weaponRaise';
 import { shortTurn } from '../yaw';
-import { eyeBob, fireRefused, reloadRefused, Zoom } from '../zoom';
+import { takeKit } from '../takeKit';
+import { BINOCULARS, eyeBob, fireRefused, reloadRefused, Zoom } from '../zoom';
 import type { WalkingMap } from './runtimeAssets';
 
 const slotOf = (item: Firearm): 0 | 1 => item === 'pistol' ? 1 : 0;
@@ -40,8 +44,12 @@ export function prototypeCombat(d: {
   drawsTracer?(kind: TracerKind): boolean;
   /** SWAP-FIRE: the item up in the hand's `ID` -- a throwable, a charge, the Detonator -- or null (`../matchFirearm` `FirearmHands.handItem`); absent, none. */
   handItem?(): number | null;
+  equipmentUp?(): boolean;
+  heldRounds?(): readonly HeldRound[];
+  launcherTaken?(slot: number, round: number | null, rounds: number): void;
 }) {
   const { walk, fly, play } = d;
+  let liveLoadout: Loadout = [...d.loadout()];
   let records = kitRecords(d.map.arsenal?.table ?? null, d.loadout());
   const modes: Record<Firearm, number> = { rifle: defaultFireMode(records[0]), pistol: defaultFireMode(records[1]) };
   let hand: Firearm = itemOf(initialFirearmSlot(d.map.arsenal?.table ?? null, d.loadout()));
@@ -58,6 +66,13 @@ export function prototypeCombat(d: {
   zoom.setNight(!!d.map.night?.mission);
   let zoomTicks = -1, lastFov = baseFov;
   fly.setFov(baseFov);
+  /**
+   * The view's zoom and extra range, one rule for the aim's cap and the walking frame: none of a scope's 300 under the
+   * thermal lens (R4P-110, r0004 0x547e50: `../sights` `thermalLensFitted`; `../zoom` `viewRangeExtra`). The hand slot's
+   * item as `../matchFirearm` `handSlotItem`: the item up (a launcher unnamed, null), else the slot from a swap's press.
+   */
+  const renderView = () => zoom.renderView(thermalLensFitted(liveLoadout,
+    d.equipmentUp?.() ? d.handItem?.() ?? null : selectedRecord().id));
   const setZoom = (state: number) => {
     const before = zoom.state(); zoom.set(state);
     if (before >= 4 && zoom.state() < 4) accuracy.leaveScope();
@@ -71,6 +86,8 @@ export function prototypeCombat(d: {
     if (before >= 4 && zoom.state() < 4) accuracy.leaveScope();
     accuracy.enterView(before, zoom.state()); return zoom.state();
   };
+  /** HS-064 part 2: as `../netPage`: the room refused the reload and kept its `Prone cover`. */
+  const roomRefusedReload = (seq: number): void => walk.reloadRefused(seq, after => d.client()?.replayed(after));
   const wire = new FirearmWire({
     client: () => { const client = d.client(); if (!client) throw new Error('Combat transport has no client'); return client; },
     sidearmId: () => records[1].id,
@@ -83,15 +100,16 @@ export function prototypeCombat(d: {
     startBody: () => walk.startBody(), muzzle: () => play.muzzle(),
     targetDistance: d.targetDistance, bodyDistances: d.bodyDistances,
     reloadSeconds: (family, seconds) => play.reloadSeconds(family ?? null, seconds ?? 0),
-    aimCap: () => cameraAimCap(d.map.camera?.mid, zoom.renderView().farExtra), launchPoint: () => play.launchPoint(),
+    aimCap: () => cameraAimCap(d.map.camera?.mid, renderView().farExtra), launchPoint: () => play.launchPoint(),
     look: () => walk.mode() === 'walk' ? { pitch: fly.pose().pitch * Math.PI / 180, stance: walk.posture(), pitchPush: fly.pitchPush() } : null,
     kickPitch: radians => fly.addPitch(radians),
     ready: (): boolean => d.enabled() && !kit.swapping() && !walk.isDead() && firearmSlotPresent(d.loadout(), slotOf(hand)),
+    alive: (): boolean => !walk.isDead(),   // A02 F1: the dry branch asks the alive bit (`KIT_DRY_BRANCH_LIVING_PLAYER_READING`)
     airborne: () => walk.mover()?.airborne ?? false,
     fireRefused: () => fireRefused(zoom.state()) || !walk.fireAllowed(), reloadRefused: () => reloadRefused(zoom.state()),
     raiseRefused: () => play.weaponStats().raise.weight < 1,
     inHand: () => true, itemUp: () => false, launcherUp: () => false,
-    flinching: () => walk.flinching() || walk.knockCovered(), climbHolds: () => walk.climbHolds(),
+    flinching: () => walk.flinching(), knockCovered: () => walk.knockCovered(), climbHolds: () => walk.climbHolds(),
     reloadCut: () => play.takeReloadCut(), reloadCounted: family => play.reloadCounted(family),
   }, record());
   // LATER 2021 (R529): the room's own material lookup (match `room.ts` `fireAt`), for the round's PENETRATION and the eye's aim
@@ -101,14 +119,15 @@ export function prototypeCombat(d: {
   if (d.drawsTracer) { fire.setTracerRule(tracerRound); fire.setTracerModel(kind => d.drawsTracer!(kind)); }
   fire.setGun({
     trigger: () => accuracy.trigger(), roundsPerPull: () => roundsPerPull(mode), interval: wait => fireInterval(wait, mode),
-    round: direction => {
-      const perturbed = perturb(direction, accuracy.cone(zoom.state(), zoom.magnification()));
-      if (accuracy.round(zoom.state(), walk.posture()).dropZoom) {
+    // LITE-ROUND-DEPTH: the standard page's round, its depth ratio included (`../gunRound`). Was: the direction alone.
+    round: (direction, depth) => {
+      const { dir, dropZoom } = gunRound({ accuracy, zoom, walk }, direction, depth);
+      if (dropZoom) {
         // MatchFirearm.dropScope: the second scoped round keeps the knock. Only
         // an explicit view step out uses leaveScope (research 233).
         const before = zoom.state(); zoom.set(1); accuracy.enterView(before, zoom.state());
       }
-      return perturbed;
+      return dir;
     },
     kickStarts: () => kickStarts(zoom.state(), accuracy.rounds()), kickTicks: () => kickTicks(zoom.state()),
   });
@@ -138,6 +157,7 @@ export function prototypeCombat(d: {
   play.setWeaponInput(() => ({ trigger: fire.triggerHeld(), aiming: walk.view() === 'scope', enemies: d.enemies?.() ?? 0, gated: !d.enabled() }));
   walk.setRaiseSource(() => play.raisedUp()); walk.setReloadLock(command => fire.reloadLocked(command));
   walk.setReloadingLock(command => fire.isReloading(command));   // L50: the lean's gate asks IsReloading (`../matchFirearm`)
+  walk.setKitTimer(command => fire.kitTimer(command));           // HS-059 part 1
   walk.setStillClip(stillReload); walk.setLookContext(weapon => lookContextOf(records[weapon]));
   const offs = [
     fire.subscribe(event => {
@@ -152,12 +172,14 @@ export function prototypeCombat(d: {
       }
       play.weaponEvent(event); d.event(event);
       if (d.client()) wire.fireEvent(event);
+      if (event.type === 'reloadStart') walk.reloadStarted();   // HS-064 part 2: a reload pops the knock's `Prone cover`
       if (event.type === 'reloadStart' || event.type === 'afterShot') walk.holdReload(reloadHoldPeriod(event.family, event.seconds));
     }),
     walk.onActionEnd(event => { const reason = reloadEndOfBody(event); if (reason) fire.cancelReload(reason); }),
     walk.onStackPop((pop, count) => reloadPopped(pop, fire, stillReload, count)),
   ];
   const spawn = () => {
+    liveLoadout = [...d.loadout()];
     modes[hand] = mode;
     const previous = records; records = kitRecords(d.map.arsenal?.table ?? null, d.loadout());
     if (records[0].id !== previous[0].id) modes.rifle = defaultFireMode(records[0]);
@@ -171,7 +193,7 @@ export function prototypeCombat(d: {
   };
   spawn();
   return {
-    fire, accuracy, kit, zoom, hang, spawn, setZoom, stepZoom,
+    fire, accuracy, kit, zoom, renderView, hang, spawn, setZoom, stepZoom,
     switchFireMode() {
       if (d.enabled() && !walk.isDead()) {
         mode = nextFireMode(record(), mode, zoom.target() > 1.01, []); modes[hand] = mode;
@@ -200,11 +222,13 @@ export function prototypeCombat(d: {
       // slot's item (`FUN_005c2670` D:L477280) -- a grenade, a charge or the Detonator up closes the size at its own
       // TargetConstrict to 0 (D:L477282-477288). Named before this frame's `accuracy.update`.
       accuracy.setItem(itemReticleOf(d.map.arsenal?.table ?? null, d.handItem?.() ?? null));
+      // SWAPFIRE-CONE-ORDER (`../matchFirearm` `gunFrame`): this frame's round (`fireFrame`) reads the cone as the frame began.
+      accuracy.sampleCone();
       if (snapshot) {
         const look = fly.pose(), rates = lastLook ? lookRates(shortTurn(lastLook.yaw, look.yaw), look.pitch - lastLook.pitch, dt) : { yawRate: 0, pitchRate: 0 };
         lastLook = { yaw: look.yaw, pitch: look.pitch };
         const wish = fly.groundWish(), slow = zoom.moveScale();
-        accuracy.update(dt, { stance: snapshot.stance, rawStance: walk.stance(), velocity: [snapshot.vx, snapshot.vy, snapshot.vz],
+        accuracy.update(dt, { stance: snapshot.stanceInUse ?? snapshot.stance, rawStance: walk.stance(), velocity: [snapshot.vx, snapshot.vy, snapshot.vz],
           airborne: snapshot.airborne, ...rates, zoomState: zoom.state(),
           sticks: { forward: wish.forward * slow, right: wish.right * slow, turn: rates.yawRate / SEAL_TUNING.turnMaxRate, pitch: pitchStickInView(rates.pitchRate, zoom) } });
       } else {
@@ -219,6 +243,10 @@ export function prototypeCombat(d: {
       if (walk.mode() === 'walk') kit.frame(dt); else kit.settle();
       play.setMounts(kit.state().mounts); play.setRaiseTimes(RAISE_TIMES);
     },
+    /** HS-074 (`../matchFirearm` `gunFrame`): the own exertion while the scope is up (over the binoculars' state), else null. */
+    heartbeat(): number | null {
+      return walk.mode() === 'walk' && !walk.isDead() && zoom.state() > BINOCULARS ? accuracy.state().exertion : null;
+    },
     fireFrame(dt: number) {
       if (!d.enabled() || walk.isDead()) fire.release();
       const held = fire.triggerHeld(); walk.setTrigger(held); wire.setTrigger(held);
@@ -231,24 +259,30 @@ export function prototypeCombat(d: {
       if (event.type === 'stale' && (event.request === 'fire' || event.request === 'reload')) {
         if (event.request === 'fire') counts.staleFire++; else counts.staleReload++;
         wire.stale(event.request, event.seq);
+        if (event.request === 'reload') roomRefusedReload(event.seq);
       }
       if (event.type === 'impact' && event.id === d.client()?.id) counts.hits++;
       if (event.type === 'combat' && event.request === 'fire' && (event.attacker?.id === d.client()?.id || event.status === 'rejected' && event.attacker === null)) {
         if (event.status === 'rejected') { counts.serverRejected++; lastRejection = event.reason; }
         else counts.serverAccepted++;
       }
-      if (event.type === 'blast' && event.knock?.fall === 'proneCover' && wire.reloadSeq !== null && wire.reloadSeq > event.after) fire.undoReload();
       if (event.type === 'kit') {
-        const previous = records; records = kitRecords(d.map.arsenal?.table ?? null, d.loadout());
-        for (const slot of [0, 1] as const) {
-          const changed = records[slot].id !== previous[slot].id;
-          if (changed) modes[itemOf(slot)] = defaultFireMode(records[slot]);
-          fire.setRing(records[slot], event.rounds[slot], changed ? previous[slot].name : undefined, event.filled?.[slot]);
-        }
-        fire.setWeapon(record()); mode = modes[hand]; hang();
+        // Same accepted-kit path as matchFirearm (research 234 sections 4/6;
+        // takeKit retains the hand, exact/additive rings and pickup fire modes).
+        // liveLoadout keeps the pre-event inventory even after runtime updates its lookup.
+        takeKit({ loadouts: { loadout: () => liveLoadout, records: () => records,
+          take(loadout) { const next = wireKit(loadout); if (!next) return; liveLoadout = next; records = kitRecords(d.map.arsenal?.table ?? null, next); } },
+          fire, accuracy, hand: () => hand, inHand: () => !(d.equipmentUp?.() ?? false), records: next => { records = next; },
+          modes, heldRounds: () => d.heldRounds?.() ?? [], launcherTaken: d.launcherTaken,
+          swapClip: name => walk.pickupSwap(name),
+          renew() { mode = modes[hand]; zoom.setWeapon(record()); walk.setHeldModels(heldWeaponModels(d.map.arsenal?.table ?? null, liveLoadout)); hang(); },
+        }, event.loadout, event.slot ?? null, event.rounds, event.filled, event.added);
       }
     },
-    flinch(window: FlinchWindow) { if (reloadInFlinch(wire.reloadSeq, window)) fire.undoReload(); },
+    flinch(window: FlinchWindow) {
+      const seq = wire.reloadSeq;
+      if (seq !== null && reloadInFlinch(seq, window)) { fire.undoReload(); roomRefusedReload(seq); }
+    },
     state() { return { weapon: slotOf(hand), record: record(), state: fire.state(), mode }; },
     report() { return { weapon: slotOf(hand), weaponId: record().id, weaponName: record().name, mode,
       magazine: fire.state().magazine, held: fire.triggerHeld(), raise: play.weaponStats().raise, swap: kit.state().swap,

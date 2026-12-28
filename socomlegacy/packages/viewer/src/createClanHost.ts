@@ -77,6 +77,8 @@ export interface CreateClanMount {
   event: (kind: number, text: string | null) => void;
   /** ONL-07's lobby: its +0x7d, its state and the account's name; absent, the readings (`WORLD_LOBBY_STATE_READING`, `ACCOUNT_NAME_READING`). */
   lobby?: { readonly up: boolean; state(): number; account?(): string | null } | null;
+  /** The shown menu's input timer (`MenuShell.suspendInput`), for r0004's pause at the create; absent, none. */
+  suspendMenuInput?: (seconds: number) => void;
 }
 
 /** The mount (`FrontEndSession`'s one call): the row over the session's transport. */
@@ -86,6 +88,7 @@ export function connectCreateClan(host: UiCommandHost, m: CreateClanMount): Crea
     uiVars: m.uiVars, clan: m.clan, service: m.service ? sessionCreateClan(m.service, m.ticket, m.sessionLost) : undefined,
     event: m.event, ticket: m.service ? m.ticket : undefined,
     ...(lobby ? { lobbyUp: () => lobby.up, lobbyState: () => lobby.state(), accountName: () => lobby.account?.() ?? null } : {}),
+    ...(m.suspendMenuInput ? { suspendMenuInput: m.suspendMenuInput } : {}),
   });
   commands.register(host);
   return commands;

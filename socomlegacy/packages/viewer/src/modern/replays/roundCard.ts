@@ -4,6 +4,7 @@ import { OURS_WORD } from '../../console/render/browse';
 import type { ServerEvent, Team } from '../../net/protocol';
 import { pageSettings } from '../../pageStore';
 import type { FeedSide } from './hud';
+import { watchedRosterTick } from './opening';
 import { clockText, type TransportClient } from './transport';
 
 /**
@@ -275,6 +276,8 @@ export interface RoundCardOptions {
   persona?: () => string | null;
   /** The match report, Triangle and its button; absent, neither is drawn or taken (the report is LUI-19's). */
   onReport?: () => void;
+  /** During clip capture the recorder owns playback. Still draw the card and consume crossings. */
+  recording?: () => boolean;
   /** Where the pause setting is kept; absent, the page settings. */
   store?: RoundPauseStore;
 }
@@ -457,18 +460,20 @@ export function mountRoundCard(host: HTMLElement, client: TransportClient, o: Ro
     const open = client.state === 'open' && !(client.held?.() ?? false);
     if (!open) { lastTick = null; seeked = false; current = null; hide(); return; }
     const all = summaries();
-    const tick = client.serverTick();
+    // C98-1: at a linked stop the clock reads the exclusive Out while the world holds Out - 1 (its records wait for
+    // Resume, `ReplayClient.advance`): the card reads the tick the world shows, as the roster does (`./opening`)
+    const tick = watchedRosterTick(client, client.serverTick());
     // a round end crossed by play (no seek since the last frame); with the setting on, it pauses there once
     const crossed = !seeked && lastTick !== null && tick > lastTick ? all.find((s) => lastTick! < s.over && s.over <= tick) ?? null : null;
     // the coordinator ruling (2026-12-09, after the render): the card takes the focus only here -- its own setting has just
     // paused the replay at the boundary -- and only from a focus at rest; never while the replay plays
     let pausedHere = false;
-    if (crossed && client.playing() && readRoundPause(store)) {
+    if (crossed && !o.recording?.() && client.playing() && readRoundPause(store)) {
       client.toggle();
       pausedHere = !client.playing();
       if (tick >= crossed.until) client.seek(crossed.over);   // played past its whole window in one frame: back to its end
     }
-    const now = client.serverTick();
+    const now = watchedRosterTick(client, client.serverTick());
     lastTick = now;
     seeked = false;
     const s = summaryAt(all, now);

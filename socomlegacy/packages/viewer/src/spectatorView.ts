@@ -117,8 +117,8 @@ export interface SpectatorHost {
   /**
    * PV-7b review F4 (POV_VIEW_ADAPTATION): the view given back -- nothing when none was drawn. Called on a follow or watch
    * frame whose body is in neither the room's list nor the retired queue (the no-body branch of `follow`/`followWatched`),
-   * where neither the draw nor the follow runs; the camera itself is left where it stands, as today
-   * (FOLLOW_AFTER_DELETE_PLACEHOLDER). Absent: nothing.
+   * where the draw does not run; the camera is then held at the leaver's last body (FOLLOW_AFTER_DELETE_PLACEHOLDER,
+   * LEAVER-FREECAM). Absent: nothing.
    */
   povRelease?(): void;
   /**
@@ -382,7 +382,7 @@ export const FOLLOW_PITCH = 0;
  *   body it saw (FOLLOW_RETIRED_BODY_PLACEHOLDER).
  * - **Deletion: one a run.** `FUN_0029f510` deletes the first pending removal only (D:L145118-145123), a periodic task
  *   (registered at D:L50922; it then ticks the listed actors, D:L145122-145123); the view deletes one retired body a frame (FOLLOW_DELETE_QUEUE_PLACEHOLDER), and once the followed body
- *   is deleted hands no pose (FOLLOW_AFTER_DELETE_PLACEHOLDER).
+ *   is deleted holds the camera at its last body (FOLLOW_AFTER_DELETE_PLACEHOLDER, LEAVER-FREECAM).
  * Manual cycling (Right / Left) steps from the kept body's slot since DEAD-CYCLE (LATER 79, research 314 §5.6). The
  * benched dead player's teammate view (`followWatched`) keeps a dead teammate's body too since LATER 69 (§5.6).
  */
@@ -395,9 +395,10 @@ export const FOLLOW_PITCH = 0;
  * Where the retired actor stands and whether it is drawn are unread; settled by ONL-32's capture of a spectator
  * following a player who leaves the game. A second user (DEAD-WATCH, research 314 §5.6): the benched teammate view
  * (`followWatched`) whose watched teammate leaves -- the original keeps that retired actor bound too (the death camera
- * at 7 binds no one online); the port's view keeps no retired body and hands no pose from the departure, the camera
- * where the last pose stood it, moving with the sticks. The same capture, of a dead player watching a teammate who
- * leaves, settles it.
+ * at 7 binds no one online); the port's view keeps no retired body and from the departure holds the camera at the
+ * teammate's last body (LEAVER-FREECAM; was: no pose handed, the fly camera moving with the sticks). The same capture,
+ * of a dead player watching a teammate who leaves, settles it. In live play both stand only where no teammate of the
+ * leaver lives (LEAVER_TO_TEAMMATE_OWNER).
  */
 export const FOLLOW_RETIRED_BODY_PLACEHOLDER = 'the last body the page saw, not alive, kept' as const;
 
@@ -416,16 +417,32 @@ export const FOLLOW_DELETE_QUEUE_PLACEHOLDER = 'queued at the departure; one del
 /**
  * FOLLOW_AFTER_DELETE_PLACEHOLDER (AD-8; research 314 §5.4 item 3.4, §8): what a spectator's camera follows once its
  * actor is deleted. `FUN_0029f850` (D:L145217-145247) writes no camera's +0xbc / +0xc0 / +0x10c, and whether the camera
- * is notified (an entry of the actor list, or through slot +0x54) is unread; no replacement is invented: the view hands
- * no pose and keeps its mode and target until a control binds another. What the page shows meanwhile: the HUD's follow
- * box with the departed player's name and no stats (`hud.ts`'s follow arm; the page's names outlive a `left`,
- * `netPage.ts`'s `left` case), and the fly camera, handed no pose, moving with the sticks while the mode reads follow.
+ * is notified (an entry of the actor list, or through slot +0x54) is unread; no replacement is invented: the view keeps
+ * its mode and target until a control binds another, and stands the camera at the leaver's last body, not alive, every
+ * frame (LEAVER-FREECAM, 2026-12-08: was no pose, so the page's fly camera flew with the sticks while the mode read
+ * follow -- a free camera the original moves only in free, `FUN_002964f0` D:L140442; the second reader's C5 reads a
+ * retired leaver as never deleted in the match, so the original's camera stays on it). What the page shows meanwhile:
+ * the HUD's follow box with the departed player's name and no stats (`hud.ts`'s follow arm; the page's names outlive a
+ * `left`, `netPage.ts`'s `left` case), and the camera held where the follow last stood it.
  * Settled by reading the camera's membership of the actor list, or ONL-32's trace of +0xbc / +0xc0 / +0x10c across a
- * followed actor's deletion. A second user (DEAD-WATCH, research 314 §5.6): the benched teammate view, which hands no
- * pose from the departure on (FOLLOW_RETIRED_BODY_PLACEHOLDER's second user), so past the deletion too, its watched
- * teammate kept until a cycle.
+ * followed actor's deletion. A second user (DEAD-WATCH, research 314 §5.6): the benched teammate view, which holds the
+ * camera at the teammate's last body from the departure on (FOLLOW_RETIRED_BODY_PLACEHOLDER's second user), so past the
+ * deletion too, its watched teammate kept until a cycle. In live play both stand only where no teammate of the leaver
+ * lives (LEAVER_TO_TEAMMATE_OWNER).
  */
 export const FOLLOW_AFTER_DELETE_PLACEHOLDER = 'the camera left where it stands' as const;
+
+/**
+ * LEAVER_TO_TEAMMATE_OWNER (an intentional departure from the original, RULED: OT.R237 (1); the owner, 2026-12-10,
+ * verbatim: "i would prefer we switch to the next available player on the team that the person is currently
+ * spectating"): in live play, a followed or watched player who leaves the game hands the view to the next living player
+ * of his own team, in the order Right walks (`nextFollow`) from his place -- his team alone, a pure watcher's too, whose
+ * Right takes both. With none living ("Stay put, as original") the camera holds (FOLLOW_AFTER_DELETE_PLACEHOLDER), and a
+ * teammate who spawns later does not move it. THE ORIGINAL never moves it: the leaver's actor is retired and no camera
+ * is touched (`FUN_005998b0` D:L455507-455535, research 314 §5.4 item 2; a reading, pending review). The page tells the
+ * leave (`SpectatorView.left`) in live play only: a replay's watcher keeps the hold. `false` restores the original's hold.
+ */
+export const LEAVER_TO_TEAMMATE_OWNER: boolean = true;
 
 /**
  * SPECTATOR-VIEW W6 (research 248 F5, 314 §5.2): the scenic view's magnification, `FUN_002964f0`'s mode-2 arm -- m + dt x
@@ -657,6 +674,14 @@ export class SpectatorView {
   private seen = new Map<number, SpectatorBody>();
   /** AD-8: the retired leavers in their removal queue's order, the first deleted first (FOLLOW_DELETE_QUEUE_PLACEHOLDER). */
   private retiredNow: SpectatorBody[] = [];
+  /**
+   * LEAVER-FREECAM (FOLLOW_AFTER_DELETE_PLACEHOLDER): the bound leaver's last body once the room and the retired queue
+   * have none -- the spectator's target at its deletion, or the watched teammate's last body -- held, not alive, for
+   * the camera alone (`hold`), never a candidate of the cycle or the jump.
+   */
+  private heldNow: SpectatorBody | null = null;
+  /** LEAVER_TO_TEAMMATE_OWNER: the bound player who left since the last frame, and his team then; the next frame's alone. */
+  private leaverNow: { id: number; team: Team } | null = null;
   /** PV-6a (POV_VIEW_ADAPTATION): the player's view chosen; and whether the host drew it this frame. */
   private povNow = false;
   private povShownNow = false;
@@ -826,6 +851,7 @@ export class SpectatorView {
     this.host.resetFollow?.();
     this.benchedNow = false;
     this.watchingNow = null;
+    this.heldNow = null;
     this.povNow = false;                                 // PV-6a: the watch ended, the player's view with it (PV.R5; `pov`'s only clear)
     this.povShownNow = false;
     if (this.host.seat().role !== 'spectator') {
@@ -899,6 +925,7 @@ export class SpectatorView {
     this.povShownNow = false;
     if (this.povNow && !this.offered()) this.povNow = false;   // PV-6b: a client that stops carrying the view ends it
     this.holdStep(dt);
+    this.leaveToTeammate();
     if (this.magTold !== this.magNow) this.setMagnification(this.magNow);   // the first frame: the page told 1
     if (this.host.seat().role === 'spectator') {
       // AD-8's bookkeeping is a spectator's only (a player follows no one): a player's frame reads the room's bodies no
@@ -922,6 +949,33 @@ export class SpectatorView {
   }
 
   /**
+   * LEAVER_TO_TEAMMATE_OWNER: the page heard `id` leave the game, live, `team` his side as the roster last held it (told
+   * before the roster lets him go). Kept only when the view is bound to him; the next frame moves it (`leaveToTeammate`).
+   */
+  left(id: number, team: Team | undefined): void {
+    if (LEAVER_TO_TEAMMATE_OWNER && team !== undefined && this.boundId() === id) this.leaverNow = { id, team };
+  }
+
+  /**
+   * LEAVER_TO_TEAMMATE_OWNER, at the frame after the leave: Right's step from the leaver's place over Right's own
+   * candidates of his team (never the dead player's own body), bound as Right binds. Tried once: with none living the
+   * view stays and holds. Not where the view has moved since (a cycle, a turnover), nor where the room lists his body
+   * again (a team switch or a re-seat is a `left` then a `joined` of one id).
+   */
+  private leaveToTeammate(): void {
+    const leaver = this.leaverNow;
+    if (leaver === null) return;
+    this.leaverNow = null;
+    if (this.boundId() !== leaver.id || this.host.bodies().some((b) => b.id === leaver.id)) return;
+    const seat = this.host.seat(), spectator = seat.role === 'spectator';
+    const living = spectator ? this.spectatorBodies().filter(alive).map((b) => b.id) : this.teammates(seat);
+    const next = nextFollow(leaver.id, living.filter((id) => seat.teams.get(id) === leaver.team));
+    if (next === null) return;
+    if (spectator) this.followBody(next);
+    else this.watch(next);
+  }
+
+  /**
    * PV-6a: Cross's hold counted in the frame's real seconds while the last unblocked pad sample holds it down. The
    * switch at POV_HOLD_S_ADAPTATION is `pad`'s, on a sample still showing Cross down (the review's F1), not the frame's.
    */
@@ -933,8 +987,9 @@ export class SpectatorView {
   /**
    * RVK-A (LATER 966, V21.R7; the owner, 2026-11-12): the replay viewer's roster -- a player's name puts the camera on
    * that player. A browser adaptation with no original: the replay viewer's stage alone calls it (`./modern/replays/
-   * worldStage`), and no control of a match reaches it. It is the spectator's Right / Left cycle landing on `id` in one
-   * step: legal only where that cycle could land -- a spectator's seat, `id` one of the living bodies the cycle gathers
+   * worldStage`), and no control of a match reaches it (in a match, this module's own
+   * `leaveToTeammate` alone calls it). It is the spectator's Right / Left cycle landing on `id` in one step: legal only
+   * where that cycle could land -- a spectator's seat, `id` one of the living bodies the cycle gathers
    * (`spectatorBodies().filter(alive)`, as `next` does) -- and then exactly the cycle's bind below, the same state and the
    * same host calls (none but the magnification's, out of scenic); the frame then follows it as it follows a cycled body.
    * From free and scenic too, as Right from there: the remembered mode as `bindRemembered` leaves it, the scenic index
@@ -1062,8 +1117,8 @@ export class SpectatorView {
 
   /**
    * AD-8: the followed player at the follow camera's distances, dead or alive (the actor kept, D:L140893-140918; never
-   * rebound, D:L141363-141376); a leaver at its retired body (FOLLOW_RETIRED_BODY_PLACEHOLDER); once deleted, no pose
-   * (FOLLOW_AFTER_DELETE_PLACEHOLDER).
+   * rebound, D:L141363-141376); a leaver at its retired body (FOLLOW_RETIRED_BODY_PLACEHOLDER); once deleted, held at
+   * that body (FOLLOW_AFTER_DELETE_PLACEHOLDER, LEAVER-FREECAM: `hold`).
    */
   private follow(dt = 0): void {
     const id = this.targetNow;
@@ -1073,7 +1128,24 @@ export class SpectatorView {
       if (this.host.follow) this.host.follow(body, dt);
       else this.host.spectate(followPose(body)); // Compatibility for non-rendering hosts without a world.
       this.warmPov(body, dt, false);              // PV-6b: after today's follow, the rig kept warm
-    } else this.host.povRelease?.();              // PV-7b F4: no body -- a view drawn is given back (else nothing)
+    } else {
+      this.host.povRelease?.();                   // PV-7b F4: no body -- a view drawn is given back (else nothing)
+      this.hold(id, dt, false);                   // LEAVER-FREECAM: the camera kept on the leaver's last body
+    }
+  }
+
+  /**
+   * LEAVER-FREECAM (FOLLOW_AFTER_DELETE_PLACEHOLDER): a bound body neither the room nor the retired queue lists -- the
+   * camera stood at the leaver's last body, not alive, every frame, as a follow stands it, so the page's fly camera
+   * never answers the sticks while the mode is follow or a teammate is watched (the original moves the camera by the
+   * sticks in free only, `FUN_002964f0` D:L140442). Nothing held for that id (never seen): no pose, as before.
+   */
+  private hold(id: number | null, dt: number, watched: boolean): void {
+    let held = this.heldNow;
+    if (held === null || held.id !== id) return;
+    if (held.flags & BodyFlag.Alive) this.heldNow = held = { ...held, flags: held.flags & ~BodyFlag.Alive };
+    if (this.host.follow) this.host.follow(held, dt, watched || undefined);
+    else this.host.spectate(followPose(held));
   }
 
   /**
@@ -1082,7 +1154,8 @@ export class SpectatorView {
    * queued (`FUN_005998b0` D:L455516-455525; FOLLOW_RETIRED_BODY_PLACEHOLDER). A body back in the list is no longer retired.
    */
   private retireAndDelete(): void {
-    this.retiredNow.shift();
+    const deleted = this.retiredNow.shift();
+    if (deleted && deleted.id === this.targetNow) this.heldNow = deleted;   // LEAVER-FREECAM: kept for the camera (`hold`)
     const now = new Map(this.host.bodies().map((b) => [b.id, b] as const));
     if (this.retiredNow.length) this.retiredNow = this.retiredNow.filter((b) => !now.has(b.id));
     for (const [id, b] of this.seen) {
@@ -1135,8 +1208,13 @@ export class SpectatorView {
       this.host.returnSelf?.();
       return;
     }
+    this.watch(next);
+  }
+
+  /** The dead player's view put on teammate `id`: the cycle's bind, and a leaver's (LEAVER_TO_TEAMMATE_OWNER). */
+  private watch(id: number): void {
     if (this.watchingNow === null) this.host.leaveSelf();
-    this.watchingNow = next;
+    this.watchingNow = id;
     this.followWatched();
   }
 
@@ -1145,8 +1223,8 @@ export class SpectatorView {
    * dead watcher moves only on a cycle press (`FUN_00547350` D:L412733-412750, the latch's one writer the pad,
    * D:L451683-451694), and its death camera, at 7 once a remote teammate is bound (`FUN_002980d0` D:L141378-141389),
    * binds no one online (its binds D:L141484, D:L141529, D:L141616 in the offline states 2 and 4) and refuses a bind of
-   * the actor it holds (`FUN_002956e0` D:L139710-139714). A body gone from the room's list hands no pose: the view stays
-   * where the last one stood it (FOLLOW_RETIRED_BODY_PLACEHOLDER, FOLLOW_AFTER_DELETE_PLACEHOLDER's stand-in).
+   * the actor it holds (`FUN_002956e0` D:L139710-139714). A body gone from the room's list holds the camera at its last
+   * body (LEAVER-FREECAM, `hold`; FOLLOW_RETIRED_BODY_PLACEHOLDER, FOLLOW_AFTER_DELETE_PLACEHOLDER's stand-in).
    * (Was NU-11's: on to the next living teammate when the watched one died.)
    * INV-SPECTATE C (research 314 §5.7; reading, pending review): eased -- the death camera at 7 sets the blend flag
    * (`FUN_00297410` D:L141028-141032), so the rig is asked to ease (`SpectatorHost.follow`'s `ease`); a new bind snaps.
@@ -1155,11 +1233,15 @@ export class SpectatorView {
   private followWatched(dt = 0): void {
     const body = this.host.bodies().find((b) => b.id === this.watchingNow);
     if (body) {
+      this.heldNow = body;                        // LEAVER-FREECAM: the last body, kept for the camera if he leaves
       if (this.drawPov(body, dt, true)) return;   // PV-6a: the player's view drawn; else today's eased follow (PV.R6)
       if (this.host.follow) this.host.follow(body, dt, true);
       else this.host.spectate(followPose(body)); // Compatibility for non-rendering hosts without a world.
       this.warmPov(body, dt, true);               // PV-6b: after today's follow, the rig kept warm
-    } else this.host.povRelease?.();              // PV-7b F4: no body -- a view drawn is given back (else nothing)
+    } else {
+      this.host.povRelease?.();                   // PV-7b F4: no body -- a view drawn is given back (else nothing)
+      this.hold(this.watchingNow, dt, true);      // LEAVER-FREECAM: the camera kept on the leaver's last body
+    }
   }
 
   /** PV-6a (POV_VIEW_ADAPTATION): the host asked to draw the player's view when it is chosen; true when it drew it. */

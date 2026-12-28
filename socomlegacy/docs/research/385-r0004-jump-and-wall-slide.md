@@ -31,7 +31,7 @@
 | P2 | the standing jump drives the forward axis only | r0001's: both axes at the sets' tops | built, then **rejected by OT.R108** and reverted: the port keeps r0001's air control | reading (not applied) |
 | P3 | a SEAL's node is never stored as the contact | the contact claim holds already: the port's grid holds no body; the bodies passing through each other is the port's own (LATER 711) | pinned, the contact only (central `roomR0004Jump.test.ts`) | reading, pending review |
 | P4 | a turn step's velocity zeroed before the speed test; the root-delta's vertical zeroed | the outcome already: the port has no root-delta velocity | pinned (viewer `r0004Jump.test.ts`) | reading, pending review |
-| P5 | jump refused online while `+0x1334 > 0` (a climb request pending) | no pending request exists in the port | not built: R4B-14 (G5) owns the timer | reading, pending review |
+| P5 | jump refused online while `+0x1334 > 0` (a climb request pending) | BUILT 2026-12-15 (R4-LADDER head 2, research 391 s2.9): `Walker.jump` refuses while the driver's `climbAsked` answers -- a guest's request waiting (viewer `ladderRequest.test.ts` (e), match `roomLadderRequest.test.ts`); was: no pending request in the port | built | reading, pending review |
 | P6 | jump refused while one of `FUN_005a78d0`'s six climb clips is on top | the outcome already: a move holds the mover (`Traversal.busy`) | cited | reading, pending review |
 | P7 | the slow branch returns no jump while holding a turret (`+0xeb8`) or in the turret set | the outcome already: a mounted body's command carries no jump (PF.R31) | cited | reading, pending review |
 
@@ -119,7 +119,13 @@ H155, LATER 299) stays an **inference**; the quirk is the owner's.
 - **P6** (r4 0x583608-0x58361c -> 0x5ad5b0 = `FUN_005a78d0`, D:L462447-462466: `Climb crate` 0x2a, `Climb medium`,
   `Stand -> Hang` 0x21, `Climb over`, `Step up`, `Stand -> Ladder` 0x2c): refused with any on top. The port's traversal
   holds the mover through each (`Traversal.busy`, `MoverSim.jump`, `WalkMode.jump`), so `Walker.jump` is never asked
-  there; the hang's own let-go is the jump latch (`FUN_00581dc0`, D:L418136-418138), not this function.
+  there; the hang's own let-go is the jump latch (`FUN_00581dc0`, D:L418136-418138), not this function. *Pinned through
+  the room (2026-12-15, R4-LADDER head 1; reading, pending review):* `match/test/roomLadderJumpMount.test.ts` -- a Jump on
+  every command of `Climb crate`, `Climb medium`, `Climb over`, `Stand -> Hang` and `Step up` (the fixtures' clips) and of
+  the ladder's foot mount and rungs (r4 0x554630, D4:L481364, r0001's own `FUN_0054f6e0` D:L440809) is refused by the room
+  and the page on the same commands, and the first Jump after a climb jumps on the same command on both. Two layers carry
+  it: `MoverSim.jump` hands a press under a move to `Traversal.jump` (the hang's let-go only), and `Walker.jump`'s looped-top
+  test refuses under a climb's one-shot (`Traversal.topOneShot`); with both removed every case goes red (run 2026-12-15).
 - **P7** (r4 0x58369c-0x5836bc, the slow branch only): `+0xeb8` set (a turret held) or `+0x528` equal to `[0x4507a0]`
   (r0001 `DAT_0044d410`, the turret set; the pairing at r0001 0x58081c / r4 0x585dbc) returns no jump. A mounted body's
   command in the port carries no jump (PF.R31, `room.ts` "the command a mounted body runs"); r0001's own
@@ -129,7 +135,7 @@ H155, LATER 299) stays an **inference**; the quirk is the owner's.
 
 *OT.R108 (2026-11-06) moved each back: `walk.test.ts`'s air-control pin to main's text (65 aside, the diagonal 65), the
 MP2 walk hash to c2b30349..., `movement.jump.air-control` to research 80 with the ruling named, roomFuzz's top speed to
-65 x sqrt 2 and its floor to `> 65`, research 169 s10's sentence to r0001's; `r0004Jump.test.ts`'s P2 block now pins
+65 x sqrt 2 and its floor to `> 65`, an unpublished note's sentence to r0001's; `r0004Jump.test.ts`'s P2 block now pins
 the kept air control.*
 
 - viewer `walk.test.ts` "the standing jump's stick drives it at the forward sets' top speeds: 65 ahead, 37 back, none
@@ -140,7 +146,7 @@ the kept air control.*
 - central `roomFuzz.test.ts` (review G3-1 F1): the mover's top speed 65 x sqrt 2 = 91.9 (r0001's diagonal standing
   jump, superseded) -> 65; its fastest-stride floor `> 65` -> `> 65 - 1e-6` (every seed's fastest is now 65 to the
   sum's rounding, 65.000000000003). With `jumpControl` reverted to r0001's rule in a scratch run, all three seeds fail
-  on outruns (66.4 a second, 4.427 u over 4 commands); research 169 s10's sentence re-filed the same way.
+  on outruns (66.4 a second, 4.427 u over 4 commands); an unpublished note's sentence re-filed the same way.
 
 ## 7. The capture that settles it (for ac's rig; not run)
 

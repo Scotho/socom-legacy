@@ -177,13 +177,13 @@ export function voiceCount(channel: number | null, members: { channel: number; m
 /**
  * HUD-ALIVE (OT.R117; **a browser adaptation**, the owner's chosen deviation from the original): the voice element's
  * left number shows the SEALs alive, and a second number in the box's right corner the Terrorists alive, for the round
- * in progress. The owner, Craig, 2026-11-09, in the main controller's seat 99, verbatim:
+ * in progress. The owner, Scotho, 2026-11-09, in the main controller's seat 99, verbatim:
  * - "1. is the icon above the health bar at bottom right, make the [meters] a setting soption and turn it OFF by default
  *   by the name. 2. where the icon is above the health bar to the right (skull i think), i believe it has a right
  *   aligned label with i'm not sure what exactly. The left label should be added it and tracks the number of seals alive. the right side tracks the numebr of terorists alive"
  * - told that the original's box shows one number (the voice channel's count) and no team counts: "alive count is a chosen feature addition deviating rom the original".
  *
- * HUD-ALIVE-BOXES: the owner, Craig, 2026-11-11/12, in the main controller's seat 2f, verbatim:
+ * HUD-ALIVE-BOXES: the owner, Scotho, 2026-11-11/12, in the main controller's seat 2f, verbatim:
  * - "For the left and right seal/terrorsit alive count,
  *   change the background color that's slightly reduced opacity to match the background color of seal and terrorist from the select screen.
  *   Ensure both are centered in their square, the right one looks uncentered."

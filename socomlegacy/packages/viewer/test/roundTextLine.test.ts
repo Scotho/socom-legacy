@@ -738,14 +738,32 @@ describe('the HUD\'s text line (FUN_002ca100 D:L169289-169322; the static initia
  */
 describe('/testroom mounts the line (main.ts; OT.R43)', () => {
   const main = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/main.ts'), 'utf-8');
+  it('excludes both replay routes before the editor subscribes or the composer can open', () => {
+    const devReplay = main.match(/const replayOn = (.*);/)?.[1];
+    expect(devReplay).toBeTruthy();
+    const mount = main.slice(main.indexOf('const hud = new Hud();'), main.indexOf('const tacMap ='));
+    expect(mount).toContain('const replayHud = !!REPLAY_WORLD || (' + devReplay + ');');
+    expect(mount).toContain('const hudEditor = replayHud ? null : mountHudEditor(');
+    expect(mount).toContain('online: () => net !== null && !solo && !replayHud');
+  });
   it('imports it, and mounts it on the HUD right after the HUD is made, online with a server, its whisper sending nothing', () => {
     expect(main).toMatch(/^import \{ mountRoundTextLine \} from '\.\/roundTextLine';$/m);
     const at = main.indexOf('const hud = new Hud();');
-    const block = main.slice(at, at + 900);
-    expect(block).toMatch(/const hud = new Hud\(\);\r?\n(?:\/\/[^\n]*\r?\n)*mountRoundTextLine\(\{/);
-    expect(block).toMatch(/online: \(\) => net !== null && !solo/);
-    expect(block).toMatch(/whisper: \(\) => \{ \/\* [^*]*\*\/ \}/);
-    expect(block).toMatch(/actors: \(\) => net\?\.rows \?\? \[\]/);
+    // Only the replay guard and the editor mount may intervene. Keep all line options on that same call.
+    const block = main.slice(at, main.indexOf('const tacMap =', at)).split(/\r?\n/).filter(l => !l.startsWith('//'));
+    expect(block.slice(0, 3)).toEqual([
+      'const hud = new Hud();',
+      expect.stringMatching(/^const replayHud = [^;]+;$/),
+      'const hudEditor = replayHud ? null : mountHudEditor(canvas, {',
+    ]);
+    const end = block.indexOf('});');
+    expect(end).toBeGreaterThan(3);
+    expect(block.slice(3, end).every(l => l.startsWith('  '))).toBe(true);
+    const line = block[end + 1]!;
+    expect(line).toMatch(/^const typed = mountRoundTextLine\(\{ hud, win: window, online: \(\) => net !== null && !solo && !replayHud,/);
+    expect(line).toMatch(/whisper: \(\) => \{ \/\* [^*]*\*\/ \}/);
+    expect(line).toMatch(/actors: \(\) => net\?\.rows \?\? \[\]/);
+    expect(main).toMatch(/^if \(hudEditor\) \{\r?\n  gamePad\.input\.editorActive = hudEditor\.active;\r?\n  gamePad\.input\.editorPad = hudEditor\.pad;\r?\n  gamePad\.input\.roundLine = typed\.line;$/m);
   });
 });
 
@@ -759,7 +777,7 @@ describe('RC-2: both mounts wire sendChat to the game socket (main.ts, matchMoun
   const SEND = /sendChat: \(text, team\) => \{ if \(net\?\.client\.state === 'open'\) net\.client\.send\(\{ type: 'chat', text, \.\.\.\(team \? \{ team: true \} : \{\}\) \}\); \}/;
   it('main.ts: the mount line after the HUD', () => {
     const main = src('main.ts');
-    const line = main.split('\n').find((l) => l.startsWith('mountRoundTextLine({'))!;
+    const line = main.split('\n').find((l) => l.startsWith('const typed = mountRoundTextLine({'))!;
     expect(line).toMatch(SEND);
   });
   it('matchMount.ts: the text line\'s mount', () => {

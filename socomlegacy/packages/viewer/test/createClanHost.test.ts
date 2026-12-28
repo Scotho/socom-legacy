@@ -74,6 +74,13 @@ describe('connectCreateClan: the row on the session over the transport', () => {
     expect(uiVars.find('PLAYER_NAME_AND_TAG')!.value).toEqual({ type: 'string', value: 'socomc' });
   });
 
+  it('r0004: the create\'s pause reaches the menu through the mount\'s suspendMenuInput (FUN_0027ba70 D4:L131573)', () => {
+    const host = new UiCommandHost(), pauses: number[] = [];
+    connectCreateClan(host, { uiVars: new UiVarManager(), clan: new LobbyClan(), ticket: () => 'T1', sessionLost: () => {}, event: () => {}, suspendMenuInput: (s) => { pauses.push(s); } });
+    expect(host.dispatch(cmd('CreateClan')).kind).toBe('table');
+    expect(pauses).toEqual([0.5]);
+  });
+
   it('the lobby down: nothing sent; with no transport every request is never answered', async () => {
     const down = new UiCommandHost(), calls: Call[] = [];
     connectCreateClan(down, { uiVars: new UiVarManager(), clan: new LobbyClan(), service: fetchCreateClanService('http://own', fetching(200, {}, calls)), ticket: () => 'T1', sessionLost: () => {}, event: () => {}, lobby: { up: false, state: () => 0 } });
@@ -96,7 +103,8 @@ describe('frontEnd.ts mounts it (ONL-26; the seat\'s claim of the four lines, HA
 
   it('the session mounts the row over SOCOM II ONLINE\'s client clan, the ticket, the lobby\'s events and its state, after connectWorldOfSocom', () => {
     const call = 'connectCreateClan(this.host, { uiVars: this.uiVars, clan: this.world.commands.clan, service: o.createClan, ticket: () => this.lobby?.ticket() ?? null, '
-      + 'sessionLost: (t) => { this.lobby?.sessionLost(t); }, event: lobbyEventInto(() => this.machine, this.parts), lobby: this.connect?.lobby ?? null });';
+      + 'sessionLost: (t) => { this.lobby?.sessionLost(t); }, event: lobbyEventInto(() => this.machine, this.parts), lobby: this.connect?.lobby ?? null, '
+      + 'suspendMenuInput: (s) => { this.machine.menu.shell?.suspendInput(s); } });';
     expect(src).toContain(call);
     expect(src.indexOf(call)).toBeGreaterThan(src.indexOf('this.world = connectWorldOfSocom('));
   });

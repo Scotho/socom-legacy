@@ -11,6 +11,7 @@ import { checkRulesScript, forgeRuleHost, RULES_TEST_NPC_SEAT, RULES_TEST_SEATS_
 import type { ForgeLayout } from '../../src/forge/rulesAuthoring';
 import { encodeCommands } from '../../src/net/codec';
 import { LoopbackMatch } from '../../src/net/loopback';
+import { ringFor } from '../../src/magazines';
 import { EYE_HEIGHT } from '../../src/mover';
 import { PROTOCOL_VERSION, TICK_HZ, type Command } from '../../src/net/protocol';
 import { cameraLook, centreClaim, faceToward } from '../../src/net/shotCone';
@@ -120,6 +121,12 @@ describe('issue #766: Forge Play seats a patrol release', () => {
     expect(host.snapshot().diagnostics.map((d) => d.code)).toEqual([]);
     expect(host.snapshot().variables['left']).toBe(N);
 
+    // ROOM-KEEPS-REFUSED-ROUND-SPENT (S6's room half, 2026-12-16): `kill` claims a round every command, past the rifle's
+    // rate, and each claim the room refuses is now kept spent on its ring as the claiming page keeps it -- a 30-round
+    // magazine ran dry after the first kill and every later claim was refused 'reload or empty' (the box at 0a7c40d2e4).
+    // The shooter's magazine is deep enough that the spray never runs it dry; what is asserted is unchanged.
+    const shooter = room.player(1)! as unknown as { mags: unknown[]; records: [{ magazine: number; mags: number }] };
+    shooter.mags[0] = ringFor({ ...shooter.records[0], magazine: 1000 });
     const kill = (target: number): void => {
       // One round can pass through two bodies standing in the spawner's radius. Park the others off the shot.
       seated.forEach((id, i) => { if (id !== target && room.player(id)?.alive) room.player(id)!.sim.walker.place(-800, 20, -800 + i * 40); });

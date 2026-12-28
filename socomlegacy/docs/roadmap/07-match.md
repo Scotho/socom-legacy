@@ -38,7 +38,7 @@ a LAN game without IN-GAME TEXT MESSAGES. No capture of it exists (the proven le
 - **Goal:** START during an online round opens the original's menu with its online rows, toggles each as the original
   does, and does not pause the round.
 - **What the original does:** T1-T5; the offline variant is T7. The VOICE MODULATION row writes the same `VoiceMask`
-  valve OPT-15/SVC-22 name (V17 of segment 06).
+  valve OPT-15/SVC-22 name.
 - **Today:** ~~none in SOCOM Legacy; the viewer's own pause and settings UI (`viewer/src/ui.ts`) is not the game's.~~
   *[2026-10-13, built in web sprint 18 on the owner's word, merged at 504ae730d; web research 266 §8]*
   `viewer/src/startMenu.ts`: the row table and the seat's rows as read, each row's effect from `FUN_002041e0`'s cases,
@@ -101,7 +101,7 @@ a LAN game without IN-GAME TEXT MESSAGES. No capture of it exists (the proven le
   **the Explore camera** is recorded as the owner's open call, not ruled. ONL-19, ONL-20, ONL-21, ONL-22, MATCH-01 and
   MATCH-02 are cited as the owners of their parts. Its finding: 122 rows (94 named readings, 28 unnamed gaps of the
   round itself) have no task in the roadmap -- recorded as the owner's call **OC-M3**, not ruled.
-  `tools/test/roundLedger.test.ts` (CI) holds it to the sources: every `*_PLACEHOLDER` / `*_READING` of the viewer,
+  another test (CI) holds it to the sources: every `*_PLACEHOLDER` / `*_READING` of the viewer,
   server, scene and sound sources is a row of research 101 (the ledger or its exclusions).
 - **Gap:** the ledger -- written (web research 101, 2026-10-01); what stays is placing OC-M3's rows (the owner's) and
   keeping the ledger current as rows close.

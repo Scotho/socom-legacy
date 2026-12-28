@@ -107,6 +107,16 @@ describe('ladderClient', () => {
     expect(f.calls).toEqual(['/api/ladder/clans?from=1&count=25', '/api/ladder/clans?from=26&count=5']);
   });
 
+  it('LATER 1894: clansUrl writes by= only when not Score, after the period; the client passes the ask\'s by', async () => {
+    expect(clansUrl(1, 25, '/api/', 'all', 'score')).toBe('/api/ladder/clans?from=1&count=25');
+    expect(clansUrl(1, 25, '/api/', 'all', 'wins')).toBe('/api/ladder/clans?from=1&count=25&by=wins');
+    expect(clansUrl(26, 25, '/api/', 'week', 'wl')).toBe('/api/ladder/clans?from=26&count=25&period=week&by=wl');
+    const page = { by: 'wl', total: 1, from: 1, count: 25, qualifier: 10, winsSince: 7, rows: [{ pos: 1, tag: 'FX', name: 'Fixture Clan', members: 4, score: 900, wins: 9, losses: 3, wl: 3, games: 12 }] };
+    const f = stub({ [clansUrl(1, 25, '/api/', 'day', 'wl')]: { status: 200, body: page } });
+    const got = await ladderClient(f).clans({ from: 1, period: 'day', by: 'wl' });
+    expect([got.by, got.qualifier, got.winsSince, got.rows[0]!.wins, got.rows[0]!.losses, got.rows[0]!.wl, got.rows[0]!.games]).toEqual(['wl', 10, 7, 9, 3, 3, 12]);
+  });
+
   it('a thrown fetch stays a rejection (the page shows its error state)', async () => {
     const f: LadderFetch = async () => { throw new Error('offline'); };
     await expect(ladderClient(f).leaders('all')).rejects.toThrow('offline');

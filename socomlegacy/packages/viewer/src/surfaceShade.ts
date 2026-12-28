@@ -1,4 +1,6 @@
-import { type BufferAttribute, type Material, Mesh, type Object3D, Raycaster, Triangle, Vector3, Vector4 } from 'three';
+import { type BufferAttribute, type Intersection, type Material, Mesh, type Object3D, Raycaster, Triangle, Vector3, Vector4 } from 'three';
+import { PROP_RUN_DRAW, PROP_RUN_MEMBER } from './worldMerge';
+import { LOD_POOL_DRAW, LOD_POOLED } from './drawAlone';
 
 /**
  * The world's drawn vertex colour under a point, rgba with 1.0 the PS2's unity (0x80), or null where nothing drawn lies
@@ -47,13 +49,29 @@ export function surfaceShade(root: Object3D): SurfaceShade {
     raycaster.near = 0;
     raycaster.far = 2 * MARK_DEPTH;
     const drawn: Mesh[] = [];
+    let members = 0;
     const visit = (o: Object3D): void => {
       if (!o.visible || o.userData['effectLightPass'] === true) return;   // a LIGHT's second draw, not a surface (89 §10)
-      if (o instanceof Mesh && o.geometry.getAttribute('color')) drawn.push(o);
+      // XBOX-PERF piece 5 (product track): a merged run is the cameras' draw, never a surface; its members are read.
+      // XBOX-PERF piece 2 (product track): the level-of-detail pool's draw is a stand-in, never a surface (`./drawAlone`);
+      // a member it draws now (`LOD_POOLED`) is off the camera's layers, as a run's member is, and is read the same way.
+      if (o instanceof Mesh && o.geometry.getAttribute('color') && o.userData[PROP_RUN_DRAW] !== true && o.userData[LOD_POOL_DRAW] !== true) {
+        drawn.push(o);
+        if (o.userData[PROP_RUN_MEMBER] === true || o.userData[LOD_POOLED] === true) members++;
+      }
       for (const c of o.children) visit(c);
     };
     visit(root);
-    const hits = raycaster.intersectObjects(drawn, false).filter((h) => h.face && h.barycoord);
+    let all: Intersection[];
+    if (members === 0) all = raycaster.intersectObjects(drawn, false);
+    else {
+      // A member is on no camera layer; it answers through its own `raycast`. Every other mesh as `intersectObjects` takes
+      // it (its layer test, then its `raycast`, one list sorted by distance), in the same order.
+      all = [];
+      for (const m of drawn) if (m.userData[PROP_RUN_MEMBER] === true || m.userData[LOD_POOLED] === true || m.layers.test(raycaster.layers)) m.raycast(raycaster, all);
+      all.sort((a, b) => a.distance - b.distance);
+    }
+    const hits = all.filter((h) => h.face && h.barycoord);
     if (hits.length === 0) return null;
     const off = (d: number): number => Math.abs(d - MARK_DEPTH);
     const solid = hits.filter((h) => !((h.object as Mesh).material as Material).transparent);

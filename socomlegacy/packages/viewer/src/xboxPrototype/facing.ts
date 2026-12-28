@@ -10,6 +10,9 @@ export function facingPlacement(model: Matrix4, facade: number) {
   model.decompose(position, quaternion, scale);
   const origin = position.toArray(), eyeValues = [0, 0, 0];
   return { frame(eye: Vector3): boolean {
+    // A camera-held sky can translate this facade between frames. Face from its
+    // current position; recomposing the constructor's position would undo that move.
+    position.setFromMatrixPosition(model).toArray(origin);
     eye.toArray(eyeValues);
     turnFacade({ quaternion, scale }, facade, origin, eyeValues);
     model.compose(position, quaternion, scale);

@@ -253,8 +253,9 @@ describe('PV-5a: the views from the head', () => {
   it('prone in a scope on a slope (floorNormalY 0.8), leaning: the prone eye\'s tilt', () => {
     equalsOwner(circle(scoped(5, (n) => ({ stance: 'prone', root: rootY('prone'), floorNormalY: 0.8, peek: n > 20 ? 1 : 0 }))), unevenTimes(120));
   });
-  it('LATER 1401: a watched camera does NOT take JUMP_OVERHEAD_CAMERA_ADAPTATION -- under a roof the drawn jump height lifts the frame as on the owner page, with no cap', () => {
-    // research 90 s10.1 and JUMP_OVERHEAD_CAMERA_ADAPTATION's label: watched cameras keep the original's frame (no overhead cap).
+  it('LATER 1401: under a roof the drawn jump height lifts a watched frame as on the owner page -- no camera takes an overhead cap', () => {
+    // A watched camera never took JUMP_OVERHEAD_CAMERA_ADAPTATION (research 90 s10.1), and since 2026-12-15 no camera does
+    // (the cap removed, research 90 s10.3): the watched frame and the owner page's are one frame, lifted alike.
     const roofed = world([poly('roof', 3, [-190, 22, -190, 190, 22, -190, 190, 22, 190, -190, 22, 190])]);
     const jump = (n: number): Partial<PovBody> => ({ drawn: [0, n > 10 && n < 40 ? 3 * Math.sin((n - 10) / 10) : 0, 0] });
     equalsOwner(circle(jump), unevenTimes(60), roofed);

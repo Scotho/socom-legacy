@@ -10,7 +10,14 @@ import { sampleAdapters } from '../../src/console/sampleAdapters';
 import { cardOptionStore } from '../../src/modern/settings/store';
 import type { LauncherState } from '../../src/modern/launcherState';
 import { mountShell } from './shell';
+import { turn } from '../support/equalInTurns';
 
+// These tests run back to back and hold their worker; vitest gives up on a worker silent for 60 s (issue #1108, LATER
+// 3111 and 3000). One turn of the event loop before each test: nothing a test reads or asserts changes.
+beforeEach(() => turn());
+
+/** The clock's own, taken before the fake timers replace it. */
+const realImmediate = globalThis.setImmediate;
 let page: ConsolePage | null = null;
 beforeEach(() => { vi.useFakeTimers(); localStorage.clear(); mountShell(document); });
 afterEach(() => { page?.dispose(); page = null; vi.restoreAllMocks(); vi.useRealTimers(); localStorage.clear(); });
@@ -69,13 +76,16 @@ describe('one shared Controller page', () => {
    * is a LATER row (seat-merge's, read with the narrow-screen slider fault).
    */
   const STICK_SWEEP_TIMEOUT_MS = 60_000;
+  // A sweep that never lets go holds the worker for its whole length; three in a row outlast the 60 s in which vitest's own calls
+  // (`onTaskUpdate`) must be answered, and the run ends red with every test passed. So a sweep gives way after every tenth position.
   for (const id of ['STICK_SENSITIVITY', 'STICK_INERTIA', 'STICK_DEADZONE']) {
-    it(id + ': pointer positions sweep every percent down and back up, pad steps stay 2%, and close saves', () => {
+    it(id + ': pointer positions sweep every percent down and back up, pad steps stay 2%, and close saves', async () => {
       const { slots, options, rows } = boot();
       const index = rows().findIndex(r => r.id === id);
       for (const percent of [...Array.from({ length: 101 }, (_, i) => 100 - i), ...Array.from({ length: 101 }, (_, i) => i)]) {
         page!.ctl.optSlide(index, percent / 100);
         expect(options.value(id), 'pointer at ' + percent).toBe(percent);
+        if (percent % 10 === 0) await new Promise<void>(go => { realImmediate(go); });
       }
       page!.ctl.optSlide(index, .5);
       page!.ctl.optStep(-1);

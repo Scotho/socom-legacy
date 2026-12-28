@@ -50,25 +50,25 @@
 /* LATER 1891: the release the page was built from, one small line under the stage (a label, the shell's fine line) */
 .lb-foot { margin: 18px 0 0; font-family: var(--s2u-font-mono); font-size: 11px; letter-spacing: .04em; color: var(--sp-ink-3); text-align: center; }
 
-/* the rail: the launcher's menu rows, the chosen one filled gold with its chevron */
+/* the rail: shared selection surface, independent focus and an active check */
 .lb-rail-list { display: flex; flex-direction: column; gap: 4px; }
 .lb-rb {
-  position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); grid-template-rows: auto auto; align-items: center; column-gap: 8px;
-  text-align: left; border: 0; cursor: pointer; padding: 9px 30px 9px 12px; min-height: 58px; background: none; border-radius: var(--sp-r-row); color: var(--s2u-lx-ink); isolation: isolate; transition: color .15s;
+  position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); grid-template-rows: auto auto; align-items: center; gap: 0 8px;
+  text-align: left; border: 0; cursor: pointer; padding: 9px 30px 9px 12px; min-height: 58px; background: none; border-radius: var(--sp-r-row); color: var(--s2u-lx-ink); isolation: isolate; transition: color var(--s2u-dur-fast);
 }
-/* the slant on ::before, so the button and its ring are never clipped */
-.lb-rb::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: var(--sp-r-row); background: linear-gradient(90deg, var(--sp-row), transparent); clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%); transition: background .15s; }
-.lb-rb:hover::before { background: linear-gradient(90deg, var(--sp-row-hover), var(--sp-edge-soft)); }
 .lb-rb-n { grid-row: 1 / 3; font-size: 11px; color: var(--sp-ink-3); align-self: center; }
 .lb-rb-t { font-family: var(--s2u-font-display); font-style: italic; font-weight: 700; font-size: 23px; line-height: 1; text-transform: uppercase; letter-spacing: .01em; }
 .lb-rb-d { grid-column: 2; font-family: var(--s2u-font-mono); font-size: 11.5px; color: var(--sp-ink-3); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lb-rb--more { min-height: 38px; padding-block: 6px; }
 .lb-rb--more .lb-rb-n { grid-row: auto; }
 .lb-rb--more .lb-rb-t { font-size: 17px; font-weight: 600; }
-.lb-rb.on { color: var(--s2u-lx-on-accent); }
-.lb-rb.on::before { background: var(--s2u-lx-accent); }
-.lb-rb.on .lb-rb-n, .lb-rb.on .lb-rb-d { color: var(--s2u-lx-on-accent); opacity: .72; }
-.lb-rb.on::after { content: ""; position: absolute; right: 20px; top: 50%; width: 7px; height: 7px; margin-top: -4px; border-top: 2px solid var(--s2u-lx-on-accent); border-right: 2px solid var(--s2u-lx-on-accent); transform: rotate(45deg); }
+.lb-rb.on { color: var(--s2u-lx-accent-hi); }
+.lb-rb.on .lb-rb-n { color: var(--s2u-lx-accent); }
+.lb-rb.on .lb-rb-d { color: var(--s2u-lx-ink); }
+.lb-rb.on::after {
+  content: ""; position: absolute; right: 14px; top: 50%; width: 5px; height: 10px;
+  border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-62%) rotate(45deg);
+}
 
 /* the sheet (its look, the gold trim and the streak, is .sp-sheet): the container its columns fold by */
 .lb-sheet { container: lb-sheet / inline-size; padding: 20px 20px 18px; }
@@ -132,8 +132,8 @@
 /* the list */
 .lb-list { --lb-gap: 10px; --lb-cols: 44px minmax(0, 1fr) 92px 54px 54px 54px 54px 56px; }
 .lb-lh, .lb-row { display: grid; grid-template-columns: var(--lb-cols); column-gap: var(--lb-gap); align-items: center; }
-/* LATER 1798 stage 6: the Clans tab's five columns -- rank, tag, name, members, score */
-.lb-list.lb-clans { --lb-cols: 44px 72px minmax(0, 1fr) 80px 92px; }
+/* LATER 1798 stage 6: the Clans tab's columns -- rank, tag, name, members, score; LATER 1894: W, L, W/L at the players' widths */
+.lb-list.lb-clans { --lb-cols: 44px 72px minmax(0, 1fr) 80px 92px 54px 54px 56px; }
 .lb-lh { padding: 0 12px 8px; border-bottom: 1px solid var(--s2u-lx-edge); margin-bottom: 6px; font-weight: 500; font-size: 11.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--sp-ink-3); }
 .lb-ch { min-width: 0; white-space: nowrap; }
 .lb-ch.r, .lb-cell.r { text-align: right; justify-self: end; }
@@ -252,8 +252,7 @@
   .lb-rail::-webkit-scrollbar { display: none; }
   .lb-rail .sp-sec { display: none; }
   .lb-rail-list { flex-direction: row; gap: 6px; }
-  .lb-rb, .lb-rb--more { flex: none; grid-template-columns: auto; grid-template-rows: auto; min-height: 42px; padding: 8px 22px 8px 12px; scroll-snap-align: start; }
-  .lb-rb::before { clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%); background: var(--sp-row); }
+  .lb-rb, .lb-rb--more { flex: none; grid-template-columns: auto; grid-template-rows: auto; min-height: 44px; padding: 8px 14px; scroll-snap-align: start; }
   .lb-rb-n, .lb-rb-d { display: none; }
   .lb-rb-t, .lb-rb--more .lb-rb-t { font-size: 19px; font-weight: 700; white-space: nowrap; }
   .lb-rb.on::after { display: none; }
@@ -292,7 +291,7 @@
 @container lb-sheet (max-width: 540px) {
   .lb-list { --lb-gap: 8px; --lb-cols: 28px minmax(0, 1fr) auto 46px; }
   .lb-list [data-c="w"], .lb-list [data-c="l"] { display: none; }
-  .lb-list.lb-clans { --lb-cols: 28px 56px minmax(0, 1fr) 72px; }
+  .lb-list.lb-clans { --lb-cols: 28px 56px minmax(0, 1fr) 72px 46px; }   /* LATER 1894: W and L folded as the players' are; W/L kept */
   .lb-clans [data-c="mb"] { display: none; }
   .lb-lh { padding: 0 8px 8px; }
   .lb-row { padding: 9px 8px; min-height: 56px; }

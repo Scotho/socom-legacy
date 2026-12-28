@@ -1,14 +1,7 @@
 import { Frame } from './protocol';
 
 /**
- * THE SNAPSHOT SEAL -- a BROWSER ADAPTATION of the port's own WebSocket wire, with no original (the product track; the
- * owner's request of 2026-12-05: "harden our existing packets enough that existing wallhacks wouldn't be functional",
- * and his choice "Try a packet scramble tonight"). It changes nothing the game does.
- *
- * It is OBFUSCATION, NOT CRYPTOGRAPHY. Its one purpose: a tool written against the clear snapshot frame (`Frame.Snapshot`)
- * -- a reader of the socket's frames, inside the page or outside it -- reads nothing from a sealed one until its author
- * follows the page's own code. It hides nothing from a page that runs our code (the key is in the welcome, the mix is
- * below); only the fog of war removes information from the wire.
+ * THE SNAPSHOT SEAL -- a BROWSER ADAPTATION of the port's own WebSocket wire, with no original (the product track). It changes nothing the game does. The rest of this note is not published.
  *
  * The frame: `[u8 Frame.Sealed][u32 iv, little-endian][the whole clear frame, its type byte included, XOR a keystream]`.
  * The keystream's 32-bit word `w` (bytes `4w .. 4w+3`, little-endian) is a mix of two of the key's four words, the iv and
@@ -32,7 +25,7 @@ export function sealKey(nonceHex: string): Uint32Array | null {
   return key;
 }
 
-/** murmur3's 32-bit finalizer: an avalanche over one word (obfuscation's mixing, no secrecy claimed). */
+/** murmur3's 32-bit finalizer: an avalanche over one word. */
 function fmix32(h: number): number {
   h ^= h >>> 16;
   h = Math.imul(h, 0x85ebca6b);
@@ -83,8 +76,7 @@ export function unsealFrame(key: Uint32Array, sealed: Uint8Array): Uint8Array | 
 /**
  * The iv after `iv` on a connection whose counter started at `start`, or null when that would be `start` again: every
  * u32 is used once a connection (2^32 sealed snapshots, years at the snapshot rate), and the server ends the connection
- * at the wrap rather than repeat one (the joint review of 2026-12-05). No integrity is claimed anywhere: a frame's
- * integrity is the transport's (the WebSocket's TCP and TLS).
+ * at the wrap rather than repeat one (the joint review of 2026-12-05). 
  */
 export function nextSealIv(iv: number, start: number): number | null {
   const next = ((iv >>> 0) + 1) >>> 0;

@@ -82,8 +82,7 @@ The game lobby's line (`FUN_002ba850` D:L160057-160063 -> the filter -> `FUN_002
 session's message to -1 (D:L160109) -- the page's `{ type: 'chat', text }` on the game socket (`GameSocketHost.chat`, an
 open socket only) -- and the seat's own line through the receiver at once (D:L160111), under the seat's own name. The
 original sends and draws the filter's reply text (`FUN_002f4df0` -> `FUN_002f4ea0`, +0x15, D:L194765-194778); the page
-sends and draws the raw text, identical while `CHAT_FILTER_PLACEHOLDER` only cuts -- a real filter would show the sender
-its raw line, so this own line is tied to that placeholder. The briefing room's own line is the unfiltered text in the
+sends and draws the raw text. The briefing room's own line is the unfiltered text in the
 original too (`FUN_002f4ba0` draws the record's pre-filter text, D:L194707): the port matches it there.
 
 What the page sends: `/lobby/chat` `{ messageType: 0, targetId: -1, message }` for a room's line; `/lobby/find-player`
@@ -157,8 +156,7 @@ push the page already has carries the lobby's lines (the game socket is the game
 SVC-18's `/lobby/chat-lines` once each 1000 ms while the lobby is up with a ticket, one request at a time, a reply taken
 only under the ticket it was sent with (as `GAME_LIST_LATEST_REPLY_ADAPTATION`); the front end's frame steps it
 (`connectBriefingRoom`'s `frame`, on the page's animation-frame clock). Each line is handed on in order, with no queue
-between. A browser adaptation of the transport; its cost a line drawn up to a second late, well under the server's
-20 requests a second per address (`D9_HTTP_RATE_PER_S_PLACEHOLDER`).
+between. A browser adaptation of the transport.
 
 ### 1.7 The ignore filter's effect
 
@@ -338,7 +336,7 @@ line, an all line and a custom message, each side's message window against the p
   a seat out of scope is not sent the line, where the console's receiver drops it (as SVC-17's
   `IGNORED_GAME_LINE_ADAPTATION`, the server holding no client of the console's). The page's `chat` carries `team: true`
   when `ChatRecipient` is non-zero (`net/protocol.ts`, additive); the relayed line carries `team: true` on a scope 1-3.
-  The sender's side is never the page's to name: the server takes it from the seat. `room.ts` is not touched: the game
+  `room.ts` is not touched: the game
   seat's text reaches the bridge first (`server.ts`, `session.game?.text`), and a maps' room has no game lobby.
 
 ### 3.2 The game lobby's two forms
@@ -422,8 +420,7 @@ research 265 §1.1), its effect here.
 the sender's side only and an ALL line to every seat, before the launch and once launched, over real sockets; with two
 watchers, a side's TEAM line reaching neither, a watcher's TEAM line -- scope 3 -- the other watcher only, its ALL line
 every seat; the ignore filter as before), `servedMaps.test.ts` (REFUSED-MAP: the refused frame's `map`, none for a map
-sent as no string), `resultsNegative.test.ts` (a
-TEAM line among the messages no page may move a record with); `packages/ui/test/screens/gameLobbyScreen.test.ts`
+sent as no string); `packages/ui/test/screens/gameLobbyScreen.test.ts`
 (`ChatRecipient` 1 sends the team's line and draws the "(Team)" form, a relayed team line the same, 0 keeps "(All)"),
 `briefingRoomChat.test.ts` (the round takes the polled whisper and universe line with name and kind, never the panel;
 the two forms); `packages/viewer/test/gameLobbyHost.test.ts` (`chat(text, true)` on the wire, the relayed `team`
@@ -583,13 +580,11 @@ original's. Built on `agent/round-chat` (`../plans/2026-11-13-round-chat.md`, RC
 - **The rule, in one place** (`match/src/gameChat.ts` `roundChatReaches(sender, team, receiver)`, re-exported by
   central `src/chat.ts`): a seat is `{ side, alive }` -- its side the room lobby member's team (null: a spectator, always
   dead), its life the room's (`match/src/room.ts` `chatState(roomId)`'s `alive`; a seat with no member counts as dead).
-  Whether the room is in a round is the room's own (`Room.chatInRound`), never read through the sender's membership, so
-  a sender the room no longer places fails closed (the review's F5). V21.R15a's table, decided by the server. All three relays use it in a round and the original's `gameChatScope` / `gameChatReaches` outside one:
+  V21.R15a's table, decided by the server. All three relays use it in a round and the original's `gameChatScope` / `gameChatReaches` outside one:
   central `src/bridge.ts`, match `src/game.ts`, match `src/forgeGame.ts`, each in its `chatLine`. In a round the relay
   also sends the line back to its sender (the page draws no echo of its own), so the sender sees the side and life the
   server judged it by.
-- **The rate limit** (`ROUND_CHAT_RATE_ADAPTATION`: 5 lines in 10 s per seat, `ChatRateLimit`): none existed; it applies
-  to every game line a relay takes, the lobby's too. A line over it is dropped silently.
+- This part isn't published.
 - **The wire** (protocol 15 kept): the relayed `chat` gains an additive `round: { side, dead }` (`RoundChatSender`) on a
   line relayed under the round's rule; the page's request is unchanged, `team` the `/team` prefix. An older page puts
   such a line in the lobby's panel, as before.
@@ -606,8 +601,9 @@ original's. Built on `agent/round-chat` (`../plans/2026-11-13-round-chat.md`, RC
   panel; `[icon] NAME: text`, or `NAME (team): text` with the body in the team's green (`MESSAGE_COLOURS[3]`); OFF
   (`EnableExternalWhispers` 0) hides it. A line with no segments draws exactly as before.
 - **The colours** (`src/roundChatIcons.ts` `ROUND_CHAT_NAME_COLOURS_ADAPTATION`, provisional until the owner has seen
-  them): the Terrorists' the original's message red `MESSAGE_COLOURS[5]` (128, 64, 64); the spectators' the scoreboard's
-  spectators' name colour `SPECTATOR_RGB_READING` (115, 115, 115); the SEALs' a proposed lighter blue (72, 100, 128) --
+  them): the Terrorists' the original's message red `MESSAGE_COLOURS[5]` (128, 64, 64); the spectators' a grey of
+  the port's own (115, 115, 115) -- the scoreboard's spectators' names had it too until they were read white
+  (`SPECTATOR_RGB_READING`, research 269 §5.6, 2026-12-22); the chat keeps the grey; the SEALs' a proposed lighter blue (72, 100, 128) --
   the original's blues (the scoreboard's bar (32, 32, 64), the window's (64, 64, 96)) are too dark for a name.
 - **The icons.** The skull is the disc's: `action_dead_zone.tif` (64 x 64, `HUD_TXR.ZED` on every map), the HUD voice
   element's icon for the dead zone (research 170 R170.9, 227), a skull and crossbones. No eye icon is on the disc: every
@@ -618,7 +614,7 @@ original's. Built on `agent/round-chat` (`../plans/2026-11-13-round-chat.md`, RC
 - **Replays.** Relayed chat never reaches a recording: the recorder takes only what goes through the room's broadcast,
   and the relays send per connection (`viewer/src/replay/fold.ts`'s `chat: 'transient'` is a classification only). The
   lines therefore do not reach replays, as the main controller's default asks (RC.R3), until the owner rules otherwise.
-- **Tests.** match `test/gameChatRound.test.ts` (the full table, the limit), `test/matchGame.test.ts`,
+- **Tests.** match `test/gameChatRound.test.ts` (the full table), `test/matchGame.test.ts`,
   `test/forgeGame.test.ts`; central `test/bridge.test.ts` (SVC-19's in-round half replaced by the round's rule);
   viewer `test/roundTextLine.test.ts`, `test/matchMount.test.ts`, `test/headset.test.ts`, `test/roundChatHud.test.ts`,
   `test/roundChatIcons.test.ts`; the owner's picture, `e2e/zz-round-chat-picture.spec.ts` (on request).

@@ -244,6 +244,8 @@ None is added; ordinary game ambience remains. `test/victoryDisc.test.ts` reads 
    `FUN_0058a4d0` pops to the stance's base, then the dance's push links over it, as the flinch's does, research 230
    s5.2.4); unread is the dance's clip under a fall's cover and through a stance change -- the room keeps them refused,
    `VICTORY_OFFER_BUSY_PLACEHOLDER` (`'refused'`, §10), each action filed in `VICTORY_OFFER_ACTION_GATE`.
+   *2026-12-22 (A12):* the air is no longer under it: r0004's own test refuses a body in the air (`FUN_00582fd0`
+   D4:L481171-481172), and an item that cannot be selected (D4:L481182-481186); research 215 s4, s8.8.
 
 - **The offer's hold refusal and the pistol hand** (2026-10-26, LATER 220 head 7's review F1; reading, pending review; LATER
   509). The room's offer refuses every kit hold (`victoryStatus`' `!w.holding`), but the common gate's throw term holds only
@@ -327,4 +329,4 @@ Report what differs from the original; a difference is recorded for the owner, n
 | VICTORY_ORDER_AMONG_UNREAD_BITS | Where 0x200000 sits against the pickup's and the turret's unread bits | note only; the port puts it after both (§3) |
 | VICTORY_ACTOR_STATES | The original's actor states other than the supported subset (§4.2) | note only; `unsupported-state` |
 | VICTORY_MIXED_REACH | The proximity list's order in a reach with a live actor or a friendly corpse (§4.1) | note only; `unsupported-order` |
-| VICTORY_OFFER_BUSY_PLACEHOLDER | The offer over the air and the mover's actions the gate names no refusal over (§4.8; `VICTORY_OFFER_ACTION_GATE`'s 'uncited': the jump's, the stance changes, an ordinary flinch, a living SEAL's knock family, the pick-up's `Swap rifle`): `'refused'`, the room's rule; the offer reads as offered and the press's first step is read, the dance's clip under a fall's cover and through a stance change unread | in code (`packages/match/src/room.ts`, `victoryStatus`); placeholder; settles: a capture of the prompt and its press during a jump, a stance change, a flinch and a knock, each apart (LATER 171) |
+| VICTORY_OFFER_BUSY_PLACEHOLDER | The offer over the mover's actions (the air, until 2026-12-22, A12: r0004 refuses it itself) the gate names no refusal over (§4.8; `VICTORY_OFFER_ACTION_GATE`'s 'uncited': the jump's, the stance changes, an ordinary flinch, a living SEAL's knock family, the pick-up's `Swap rifle`): `'refused'`, the room's rule; the offer reads as offered and the press's first step is read, the dance's clip under a fall's cover and through a stance change unread | in code (`packages/match/src/room.ts`, `victoryStatus`); placeholder; settles: a capture of the prompt and its press during a jump, a stance change, a flinch and a knock, each apart (LATER 171) |

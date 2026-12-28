@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatShows } from '@s2u/ui';
 import { liveOptions, STREAMER_CHAT_IN_ROW, STREAMER_DETAILS_ROW, STREAMER_MODE_ROW, STREAMER_MY_VOICE_ROW, STREAMER_VOICE_IN_ROW } from '../src/console/adapters/options';
+import { Hud } from '../src/hud';
+import { roundChatPost } from '../src/matchMessages';
 import { ROUND_LINE_KIND, roundQueueLine } from '../src/roundChat';
 import { resetStreamerCache, saveStreamerRow, setSocialLookup, setStreamerMode, streamerChatShows } from '../src/streamerMode';
 
@@ -35,6 +37,33 @@ describe('STREAMER-P1: Chat from others', () => {
     expect(roundQueueLine({ text: 'me: hi', name: 'me', kind: ROUND_LINE_KIND.whisper, own: true }, o)).not.toBeNull();
     saveStreamerRow('chatIn', 'matches-friends');
     expect(roundQueueLine({ text: 'x: hi', name: 'stranger', kind: ROUND_LINE_KIND.universe }, o)).not.toBeNull();
+  });
+  it.each(['friends', 'off'] as const)('filters round chat before the live HUD and history under %s, keeping own lines', (mode) => {
+    const hud = new Hud();
+    hud.setVisible(true);
+    const posted = vi.spyOn(hud, 'postMessage');
+    const censor = vi.fn((text: string) => text);
+    const post = roundChatPost({ hud, self: () => 1, external: () => true, censor });
+    const line = { type: 'chat', sender: 2, name: 'stranger', text: 'hidden', round: { side: 'seal', dead: false } } as const;
+    setStreamerMode(true);
+    saveStreamerRow('chatIn', mode);
+    setSocialLookup(who => who.name === 'pal');
+    post(line);
+    post({ ...line, team: true });
+    expect(posted).not.toHaveBeenCalled();
+    expect(censor).not.toHaveBeenCalled();
+
+    post({ ...line, sender: 3, name: 'pal', text: 'hi' });
+    post({ ...line, sender: 1, name: 'me', text: 'ok' });
+    const shown = mode === 'friends' ? ['pal: hi', 'me: ok'] : ['me: ok'];
+    expect(censor.mock.calls).toEqual(mode === 'friends' ? [['hi']] : []);
+    expect(posted).toHaveBeenCalledTimes(shown.length);
+    expect(hud.postsForDev().map(p => p.text)).toEqual(shown);
+    hud.step(15);
+    expect(hud.postsForDev()).toEqual([]);
+    hud.setTextLine('', true);
+    hud.step(1);
+    expect(hud.state().model.banner.flatMap(m => m.lines.map(l => l.text))).toEqual(shown);
   });
   it('the review’s F1: under the preset, a whisper or a universe line from someone NOT in the round is a lobby stranger’s: dropped', () => {
     setStreamerMode(true);

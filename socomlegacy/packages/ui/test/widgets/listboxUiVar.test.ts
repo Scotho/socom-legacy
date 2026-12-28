@@ -1,3 +1,4 @@
+import { MAP_TABLE, variantName } from '@s2u/archive/mapNames';
 import { describe, expect, it } from 'vitest';
 import type { RdrNode } from '@s2u/archive';
 import { buildDialogScreen, UiVarManager, ValveStore, type UiDrawItem } from '../../src/index';
@@ -188,4 +189,29 @@ describe('LISTBOX: the keyed cell, AddItem and GetContents (CREATE GAME\'s PLAY 
     set.nodeCommand(opWithVar(10, 'NA'), new RecordingHost());
     expect(uiVars.find('OUT')?.value).toEqual({ type: 'array', value: [I(72)] });
   });
+});
+
+it.each(['AVAILABLE_MISSIONS', 'SELECTED_MISSIONS'])('%s keeps the ranked event label and preserves the canonical name for PLAYLISTVAR', (name) => {
+  const d = design([list(name, ...columns)]);
+  const face = textFace(), uiVars = new UiVarManager();
+  const set = WidgetSet.build(d, buildDialogScreen(d), { face: () => face, valves: new ValveStore(), uiVars });
+  const event = variantName(72, 'xmas')!;
+  uiVars.set('ROWS', { type: 'array', value: [row(72, 'CROSSROADS'), row(72, event)] });
+  const items = (set.get(name) as ListboxWidget).items;
+  expect(items.map((it) => it.captions[1])).toEqual(['CROSSROADS', event]);
+  expect(items[0]!.codes[1]).toHaveLength('CROSSROADS'.length);
+  expect(String.fromCharCode(...items[1]!.codes[1]!)).toBe(event);
+  expect(items[1]!.fitMapLabel).toBe(true);
+});
+
+// The owner, 2026-12-20: "Keep original text" -- CREATE GAME's lists draw every map's caption as at b16d48870a.
+it.each(['AVAILABLE_MISSIONS', 'SELECTED_MISSIONS'])('%s draws every map\'s own caption, Medley and Random too, with no rank suffix', (name) => {
+  const d = design([list(name, ...columns)]);
+  const face = textFace(), uiVars = new UiVarManager();
+  const set = WidgetSet.build(d, buildDialogScreen(d), { face: () => face, valves: new ValveStore(), uiVars });
+  const rows = [row(0xfe, 'MEDLEY'), row(0xff, 'RANDOM'), ...MAP_TABLE.map((m) => row(m.level, m.name))];
+  uiVars.set('ROWS', { type: 'array', value: rows });
+  const items = (set.get(name) as ListboxWidget).items;
+  expect(items.map((i) => String.fromCharCode(...i.codes[1]!))).toEqual(['MEDLEY', 'RANDOM', ...MAP_TABLE.map((m) => m.name)]);
+  expect(items.every((i) => i.fitMapLabel !== true)).toBe(true);
 });

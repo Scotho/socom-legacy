@@ -54,7 +54,7 @@ describe.skipIf(!DISC)(`V13-3: Blizzard's outhouses and snow windows (dev disc${
     }
 
     let now = 0;
-    const room = new Room({ ...map, gameType: 2 }, null, { now: () => now, random: () => 0.5, launchCountdownS: 0 });
+    const room = new Room({ ...map, gameType: 2 }, null, { now: () => now, random: () => 0.5, launchCountdownS: 0, rules: 'classic' });
     const client = new Client();
     room.hello(1, client, { type: 'hello', version: PROTOCOL_VERSION, name: 'p1', map: 'MP1' }, '192.0.2.1');
     let seq = 0;

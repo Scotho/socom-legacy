@@ -101,6 +101,7 @@ export class DialogParts {
     this.widgetHost = {
       animation: (name, argument) => name !== null && scripts !== null && scripts.startBinding(name, argument),
       hasAnimation: (name) => name !== null && scripts !== null && scripts.runtime.find(name) !== null,
+      animationRunning: (name) => scripts !== null && scripts.runtime.isRunning(name),   // r0004 0x00395530 D4:L294535-294536
       sound: (name) => { o.sound?.(name); },
       screenEvent: (code) => { scripts?.event(code); },
     };

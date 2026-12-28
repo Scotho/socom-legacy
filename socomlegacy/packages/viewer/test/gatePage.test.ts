@@ -8,7 +8,8 @@ import { GateSet, leadIns, type GateHandle, type GateSpec } from '../src/gates';
 import { ACTION_TYPE_CODES, type MapAction } from '../src/mapActions';
 import type { MapInstance, MapMeta } from '../src/mapMeta';
 import { groundGrid, packGround } from '../src/mover';
-import type { DoorWire } from '../src/net/protocol';
+import type { DoorWire, ServerEvent } from '../src/net/protocol';
+import { replayKeptEvents } from '../src/net/keptEvents';
 import type { SceneDestructible } from '../src/sceneHealth';
 import { bareMeta, WorldState } from '../src/worldState';
 
@@ -168,6 +169,18 @@ describe('LATER 307: the lever program presented on the page', () => {
     r.run(3);
     expect(r.moved.some((x) => x.path === LEAF)).toBe(false);               // no gate_move translation on the page
     expect(r.gates.stats()[0]!.offset).toEqual([0, 0, 0]);                  // the leaf is the room's pose (shut on the wire)
+    expect(r.world.valve('gate1')).toBe(1);                                  // the lever's valve, as the room's run left it
+  });
+
+  it('L2 (R2749; the review of 150cf52954): a lever pull KEPT from the load -- the handles drawn at their end at once, no 0.5 s turn, nothing left running, no sound', () => {
+    const r = rig2();
+    replayKeptEvents([{ type: 'action', action: 0, by: 2 } as ServerEvent], (ev) => { r.page.event(ev); });
+    expect(r.angle(HAND1)).toBeCloseTo(-100, 3);                             // at once, at the adoption
+    expect(r.angle(HAND2)).toBeCloseTo(-100, 3);
+    const drawn = r.moved.length;
+    r.run(1);
+    expect(r.moved.filter((x) => x.path === HAND1 || x.path === HAND2)).toHaveLength(drawn);   // no turn drawn after it
+    expect(r.sounds).toEqual([]);
     expect(r.world.valve('gate1')).toBe(1);                                  // the lever's valve, as the room's run left it
   });
 

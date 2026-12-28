@@ -1,0 +1,476 @@
+/* Arc. Browser adaptation for the drawn replay stage only. The page, clip recorder and native fullscreen
+   retain their controls. Camera, speed and export panels are transient over the single world. */
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-layout]:has(.cx-replay__main) {
+  /* Scale Replay-B's 1280 x 720 measurements once, including the type and the hit areas.
+     The console already rescales its root font with the viewport. */
+  --arc-viewport: 1;
+  --arc-ui: 1;
+  --arc-scale: calc(var(--arc-viewport) * var(--arc-ui));
+  --arc-inset: min(2.35vw, 4.2vh, 45px);
+  --arc-edge: max(10px, min(3.25vh, 35px), env(safe-area-inset-bottom));
+  display: block;
+  padding: 0;
+  position: relative;
+  isolation: isolate;
+}
+/* Honor the launcher's Interface size as room permits. A 722px dock needs 850px for
+   115% and 960px for 130% with the compact layout's 1% gutters on both sides. */
+@media (min-width: 850px) and (min-height: 480px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-layout]:has(.cx-replay__main) { --arc-ui: min(var(--cx-ui-scale, 1), 1.15); }
+}
+@media (min-width: 960px) and (min-height: 540px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-layout]:has(.cx-replay__main) { --arc-ui: var(--cx-ui-scale, 1); }
+}
+/* Keep ordinary browser zoom and compact hit targets. Scale the controls together on large displays. */
+@media (min-width: 1440px) and (min-height: 810px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-layout]:has(.cx-replay__main) { --arc-viewport: 1.125; }
+}
+@media (min-width: 1600px) and (min-height: 900px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-layout]:has(.cx-replay__main) { --arc-viewport: 1.25; }
+}
+@media (min-width: 1760px) and (min-height: 990px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-layout]:has(.cx-replay__main) { --arc-viewport: 1.375; }
+}
+@media (min-width: 1920px) and (min-height: 1080px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-layout]:has(.cx-replay__main) { --arc-viewport: 1.5; }
+}
+:root[data-console] [data-cx-viewer] .cx-replay[data-layout][data-arc] .cx-replay__body:not(.is-state),
+:root[data-console] [data-cx-viewer] .cx-replay[data-layout][data-arc] .cx-replay__body .cx-replay__main {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+:root[data-console] [data-cx-viewer] .cx-replay[data-layout][data-arc] .cx-replay__main { container: arc-stage / size; }
+:root[data-console] [data-cx-viewer] .cx-replay[data-layout][data-arc] .cx-replay__main .cx-replay__world {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  aspect-ratio: auto;
+}
+/* The live frame resizes its camera to the available viewport, including fullscreen.
+   Size the host only. Export can still request its own temporary frame dimensions. */
+:root[data-console] [data-cx-viewer] .cx-replay[data-layout][data-arc] .cx-replay__world[data-world="drawn"] > :first-child:not(.cx-replay__lamp, .cx-replay__cameras) {
+  width: 100%;
+  height: 100%;
+}
+:root[data-console] [data-cx-viewer] .cx-replay[data-layout][data-arc]
+  :is(.cx-replay__head, .cx-replay__aside),
+:root[data-console] [data-cx-viewer] .cx-replay[data-layout][data-arc] [data-camera-toggle],
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc] :is(.cx-replay-hud__feed, .cx-replay-hud__camera, .cx-replay__score),
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-arc-pov] :is(.cx-replay-hud__clock, .cx-replay-hud__score),
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-replay__world:has(> .cx-replay-round:not([hidden])) .cx-events { display: none; }
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-replay__main > .cx-replay__transport {
+  position: absolute;
+  z-index: 5;
+  inset: auto 0 var(--arc-edge);
+  padding: 0;
+  background: none;
+  margin: auto;
+  /* The launcher has already taken its gutters out of the stage. Scale against the
+     picture once, then cap against the real space left inside those gutters. */
+  width: min(98%, calc(722px * var(--arc-scale)), calc(56.4vw * var(--arc-ui)));
+  container-type: inline-size;
+}
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-layout] .cx-replay__main .cx-replay__transport .cx-replay-transport {
+  display: grid;
+  zoom: var(--arc-scale);
+  grid-template-columns: minmax(0, 1fr) 44px 62px 44px minmax(0, 1fr);
+  grid-template-rows: 43px 48px;
+  align-items: center;
+  gap: 0;
+  padding: 0 13px 10px;
+  border-radius: var(--s2u-radius-lx-row);
+  border: 1px solid var(--s2u-overlay-edge);
+  box-shadow: var(--s2u-overlay-shadow);
+  background: var(--s2u-overlay-dock);
+}
+:root[data-console] [data-arc] :is(.cx-replay-controls, .cx-replay-controls__buttons, .cx-replay-controls__readout, .cx-arc-tools) { display: contents; }
+:root[data-console] [data-arc] .cx-replay-controls__buttons > :not([data-action="toggle"], [data-action^="jump-"]),
+:root[data-console] [data-arc] .cx-replay-controls__readout > :not([data-time], .cx-replay-speed, [data-clip-toggle],
+  [data-arc-loop], [data-arc-speed], [data-extra-cycle]),
+:root[data-console] [data-arc] .cx-arc-move { display: none; }
+:root[data-console] [data-cx-viewer] [data-arc] .cx-replay-transport [hidden] { display: none; }
+:root[data-console] [data-arc] .cx-replay-transport__status { position: absolute; bottom: 100%; background: var(--s2u-overlay-panel); padding: 6px; }
+:root[data-console] [data-arc] .cx-replay-controls__buttons [data-action="jump-back"] { grid-area: 2 / 2; }
+:root[data-console] [data-arc] .cx-replay-controls__buttons [data-action="toggle"] { grid-area: 2 / 3; justify-self: center; margin: 0; }
+:root[data-console] [data-arc] .cx-replay-controls__buttons [data-action="jump-forward"] { grid-area: 2 / 4; }
+:root[data-console] [data-arc] .cx-replay-time {
+  grid-area: 1 / 1;
+  margin: 0;
+  font-size: 12.25px;
+  color: var(--s2u-overlay-muted);
+  padding-inline-start: 3px;
+  justify-self: start;
+  max-width: 128px;
+  white-space: normal;
+  line-height: 1.5;
+}
+:root[data-console] [data-arc] .cx-replay-time strong { color: var(--s2u-lx-ink-hi); font-weight: 600; }
+:root[data-console] [data-arc] .cx-replay-time[data-long] { font-size: 11px; }
+:root[data-console] [data-arc] .cx-arc-rounds { display: flex; grid-area: 1 / 5; justify-self: end; }
+:root[data-console] [data-arc] .cx-arc-rounds svg { width: 16px; height: 16px; }
+:root[data-console] [data-arc] :is([data-arc-round], [data-arc-go]) { font: 600 13px/1 var(--s2u-font-mono); }
+:root[data-console] [data-arc] [data-arc-go][aria-current] { color: var(--s2u-lx-accent); text-decoration: underline; }
+:root[data-console] [data-arc] :is([data-arc-camera], [data-arc-speed], [data-arc-loop]) {
+  grid-area: 2 / 1;
+  justify-self: start;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  font: 500 14.5px/1 var(--s2u-font-label);
+}
+:root[data-console] [data-arc] [data-arc-camera] { width: 87px; gap: var(--s2u-space-2); }
+:root[data-console] [data-arc] [data-arc-camera] span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+:root[data-console] [data-arc] [data-arc-camera] svg:first-child { flex: none; width: 18px; height: 18px; }
+:root[data-console] [data-arc] :is([data-arc-camera], [data-arc-speed]) svg:last-child {
+  width: 14px;
+  height: 14px;
+  transform: rotate(90deg);
+  color: var(--s2u-lx-ink);
+}
+:root[data-console] [data-arc] [data-arc-speed] { width: 53px; margin-left: 90.5px; font: 600 14.4px/1 var(--s2u-font-mono); }
+:root[data-console] [data-arc] [data-arc-loop] { margin-left: 147px; }
+:root[data-console] [data-arc] :is([data-arc-edit], [data-extra-cycle], [data-clip-toggle], [data-share-box]) { grid-area: 2 / 5; justify-self: end; }
+:root[data-console] [data-arc] .cx-replay-transport { --tool-step: 44px; --share-space: 0px; --tags-space: 0px; }
+:root[data-console] [data-arc] .cx-replay-transport:has([data-share-box]) { --share-space: var(--tool-step); }
+:root[data-console] [data-arc] .cx-replay-transport:has([data-extra-cycle]) { --tags-space: var(--tool-step); }
+:root[data-console] [data-arc] [data-arc-edit] { margin-right: calc(var(--tool-step) + var(--tags-space) + var(--share-space)); }
+:root[data-console] [data-arc] .cx-replay-controls__readout [data-extra-cycle] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--s2u-hit-min);
+  margin-right: calc(var(--tool-step) + var(--share-space));
+  position: relative;
+  padding: 0;
+}
+:root[data-console] [data-arc] [data-extra-cycle][data-tone=section] { --badge: var(--s2u-overlay-seal); }
+:root[data-console] [data-arc] [data-extra-cycle][data-tone=bad] { --badge: var(--s2u-overlay-ter); }
+:root[data-console] [data-arc] [data-extra-cycle] .cx-replay-seg__badge {
+  position: absolute;
+  bottom: 7px;
+  right: 7px;
+  width: 14px;
+  line-height: 13px;
+  text-align: center;
+  border-radius: 2px;
+  background: var(--badge, var(--s2u-lx-accent));
+  color: var(--s2u-lx-on-accent);
+  font-size: 10px;
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--s2u-overlay-popover);
+}
+:root[data-console] [data-arc] [data-extra-cycle] .cx-replay-seg__cycle-icon { width: 18px; height: 18px; }
+:root[data-console] [data-arc] [data-clip-toggle] { margin-right: var(--share-space); }
+:root[data-console] [data-cx-viewer] [data-arc] [data-share-box] { align-self: center; }
+:root[data-console] [data-cx-viewer] [data-arc] [data-share-status]:not(:empty) {
+  position: absolute;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2u-space-2);
+  color: var(--s2u-lx-ink-hi);
+  font: 400 14px/1.2 var(--s2u-font-label);
+  letter-spacing: .02em;
+  padding: 10px 14px;
+  box-shadow: inset 0 0 0 1px var(--s2u-overlay-edge), var(--s2u-overlay-shadow);
+  border-radius: var(--s2u-radius-lx-row);
+  background: var(--s2u-overlay-popover);
+  max-width: calc(100% - 16px);
+  box-sizing: border-box;
+}
+:root[data-console] [data-arc] :is([aria-pressed="true"], [aria-expanded="true"]).cx-replay-btn:not(.cx-replay-btn--play) { color: var(--s2u-lx-accent); }
+:root[data-console] [data-arc] .cx-replay-clip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  padding: var(--s2u-space-2);
+  max-height: calc(92vh / var(--arc-scale) - 160px);
+  overflow-y: auto;
+  background: var(--s2u-overlay-popover);
+  box-shadow: var(--s2u-overlay-shadow);
+  border: 1px solid var(--s2u-overlay-edge);
+  border-radius: var(--s2u-radius-lx-row);
+}
+
+/* The original controls remain the focus and input targets, including in browser fullscreen. */
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-replay__main .cx-replay-transport
+  :is(.cx-replay__cameras, .cx-replay-speed, .cx-arc-choices):not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  position: absolute;
+  inset: auto auto calc(100% + 6px) 0;
+  margin: 0;
+  max-width: 100%;
+  max-height: calc(92vh / var(--arc-scale) - 160px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--s2u-overlay-edge);
+  background: var(--s2u-overlay-popover);
+  box-shadow: var(--s2u-overlay-shadow);
+  border-radius: var(--s2u-radius-lx-row);
+  z-index: 3;
+  opacity: 1;
+  pointer-events: auto;
+}
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-replay__main .cx-replay-transport .cx-arc-choices:not([hidden]) {
+  right: 0;
+  left: auto;
+  max-width: min(100%, 336px);
+}
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-replay__main .cx-replay-transport .cx-replay__cameras:not([hidden]) {
+  flex-direction: column;
+  flex-wrap: nowrap;
+}
+:root[data-console] [data-cx-viewer] [data-arc] .cx-replay__cameras .cx-replay__camera { justify-content: flex-start; }
+:root[data-console] [data-cx-viewer] [data-arc] .cx-replay__cameras .cx-replay__presses { display: flex; }
+:root[data-console] [data-arc] .cx-replay__cameras [data-stats-toggle] {
+  width: 100%;
+  justify-content: flex-start;
+  gap: var(--s2u-space-2);
+  padding-inline: var(--s2u-space-3);
+  font: 500 14px/1 var(--s2u-font-label);
+}
+:root[data-console] [data-arc] .cx-replay-speed__value { min-width: 48px; font-size: 14px; }
+
+/* Paint inside a full hit target so adjacent active tools never form one block. */
+:root[data-console] [data-arc] .cx-replay-transport :is([data-arc-camera], [data-arc-speed], [data-arc-loop],
+    [data-arc-edit], [data-extra-cycle], [data-clip-toggle], [data-share]) {
+  position: relative;
+  isolation: isolate;
+  background: none;
+  box-shadow: none;
+}
+:root[data-console] [data-arc] .cx-replay-transport :is([data-arc-camera], [data-arc-speed], [data-arc-loop],
+    [data-arc-edit], [data-extra-cycle], [data-clip-toggle], [data-share])::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: var(--s2u-radius-lx-row);
+  transition: background var(--s2u-dur-fast) var(--s2u-ease);
+}
+:root[data-console] [data-arc] .cx-replay-transport :where([data-arc-camera], [data-arc-speed], [data-arc-loop], [data-arc-edit], [data-extra-cycle], [data-clip-toggle], [data-share]):enabled:hover::before { background: var(--s2u-overlay-hover); }
+:root[data-console] [data-arc] .cx-replay-transport :is([data-extra-cycle]:not([data-tone=ink]),
+    [data-arc-loop][aria-pressed=true], [data-arc-edit][aria-pressed=true], [data-arc-camera][aria-expanded=true],
+    [data-arc-speed][aria-expanded=true], [data-clip-toggle][aria-expanded=true]) {
+  color: var(--s2u-lx-accent);
+}
+:root[data-console] [data-arc] .cx-replay-transport :is([data-extra-cycle]:not([data-tone=ink]),
+    [data-arc-loop][aria-pressed=true], [data-arc-edit][aria-pressed=true], [data-arc-camera][aria-expanded=true],
+    [data-arc-speed][aria-expanded=true], [data-clip-toggle][aria-expanded=true])::before {
+  background: var(--s2u-overlay-selected);
+  box-shadow: inset 0 -2px var(--s2u-lx-accent);
+}
+:root[data-console] [data-arc] .cx-replay-transport [data-extra-cycle]:not([data-tone=ink]) svg { translate: -2px -1px; }
+@container (width >= 590px) {
+  :root[data-console] [data-arc] .cx-replay__transport .cx-replay-transport { --tool-step: 47.5px; }
+}
+/* The ring indicates a timed skip. Its centre follows the configured jump, including on hold. */
+:root[data-console] [data-arc] .cx-replay-controls__buttons [data-jump-seconds] { position: relative; }
+:root[data-console] [data-arc] [data-jump-seconds] svg { width: 25px; height: 25px; stroke-width: 1.65; }
+:root[data-console] [data-arc] [data-jump-seconds]::after {
+  content: attr(data-jump-seconds);
+  position: absolute;
+  top: 52%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font: 600 9px/1 var(--s2u-font-mono);
+  color: inherit;
+}
+:root[data-console] [data-arc] [data-action=toggle] svg { width: 24px; height: 24px; fill: currentColor; stroke-width: 1.25; }
+:root[data-console] [data-arc] .cx-replay-transport :is([data-arc-edit], [data-extra-cycle], [data-clip-toggle], [data-share]) svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 1.85;
+}
+:root[data-console] [data-arc] .cx-replay-transport [data-arc-loop] svg { width: 21px; height: 21px; stroke-width: 1.85; }
+:root[data-console] [data-arc] .cx-replay-band:has(> .cx-replay-band__input:is(:focus-visible,.is-focused)) {
+  outline: 2px solid var(--s2u-lx-accent-hi);
+  outline-offset: -3px;
+}
+@container (width >= 590px) {
+  :root[data-console] [data-arc] .cx-arc-rounds button { min-width: 44px; width: 44px; padding: 0; }
+  :root[data-console] [data-arc] .cx-arc-rounds [data-action] { color: var(--s2u-overlay-muted); }
+  :root[data-console] [data-arc] .cx-replay-transport:has([data-time][data-long]) .cx-replay-band { margin-left: 136px; }
+}
+/* Thin visible progress above a full 44px native seek target. */
+:root[data-console] [data-arc] .cx-replay-transport .cx-replay-band {
+  grid-area: 1 / 1 / 2 / -1;
+  margin: 0 140px 0 108px;
+  outline-offset: -5px;
+  height: 44px;
+  padding: 0;
+  box-shadow: none;
+  background: linear-gradient(var(--s2u-overlay-rail), var(--s2u-overlay-rail)) center / 100% 4px no-repeat;
+}
+:root[data-console] [data-arc] .cx-replay-band__fill { top: 20px; height: 4px; background: var(--s2u-lx-accent); }
+:root[data-console] [data-arc] .cx-replay-band__rounds { z-index: 1; }
+:root[data-console] [data-arc] .cx-replay-band__round { top: 16px; height: 12px; border-left-color: var(--s2u-overlay-muted); background: none; box-shadow: -1px 0 var(--s2u-overlay-popover), 1px 0 var(--s2u-overlay-popover); }
+:root[data-console] [data-arc] :is(.cx-replay-band__win, .cx-replay-band__num) { display: none; }
+:root[data-console] [data-arc] .cx-replay-band__mark[data-mark] {
+  --dash: 5px;
+  top: 31px;
+  height: 2px;
+  width: var(--dash);
+  margin-left: calc(var(--dash) / -2);
+  border-radius: 3px;
+  --mark: var(--s2u-overlay-mark);
+  background: color-mix(in srgb, var(--mark) 74%, transparent);
+}
+:root[data-console] [data-arc] .cx-replay-band__mark[data-cluster] { --dash: 9px; background: var(--mark); }
+:root[data-console] [data-arc] .cx-replay-band__marks [data-mark="kill"] { --mark: var(--s2u-lx-accent); }
+:root[data-console] [data-arc] .cx-replay-band__marks [data-mark="death"] { --mark: var(--s2u-lx-bad); }
+:root[data-console] [data-arc] .cx-replay-band__head { top: 22px; height: 0; z-index: 2; }
+:root[data-console] [data-arc] .cx-replay-band__head::before { top: 0; transform: translate(-50%, -50%); box-shadow: 0 0 0 2px var(--s2u-overlay-popover); }
+:root[data-console] [data-arc] .cx-replay-band__hover { z-index: 3; bottom: 100%; }
+:root[data-console] [data-arc] .cx-clip-range__selection { top: 16px; bottom: 16px; border-width: 1px; }
+:root[data-console] [data-arc] .cx-clip-range__bound::before { display: none; }
+:root[data-console] [data-arc] .cx-clip-range__bound::after { top: 11px; bottom: 11px; border-radius: 2px; width: 7px; margin-left: -3.5px; }
+:root[data-console] [data-arc] .cx-clip-range__handle[data-clip-handle] { top: 0; bottom: auto; font-size: 0; }
+:root[data-console] [data-arc] .cx-clip-range {
+  --split: clamp(44px, var(--clip-mid), calc(100% - 44px));
+}
+:root[data-console] [data-arc] [data-clip-handle=start] {
+  left: clamp(0px, calc(var(--clip-at) - 22px), calc(var(--split) - 44px));
+}
+:root[data-console] [data-arc] [data-clip-handle=end] {
+  left: clamp(var(--split), calc(var(--clip-at) - 22px), calc(100% - 44px));
+}
+/* Grow upwards from the dock. The match clock, rail and round selector never move during trim. */
+:root[data-console] [data-arc-trim][data-arc-range] .cx-arc-move {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto 1fr;
+  position: absolute;
+  inset: auto 0 100%;
+  box-sizing: border-box;
+  align-items: center;
+  padding-inline: var(--s2u-space-4);
+  background: var(--s2u-overlay-panel);
+  border: 1px solid var(--s2u-overlay-edge);
+  border-bottom: 0;
+  border-radius: var(--s2u-radius-lx-row) var(--s2u-radius-lx-row) 0 0;
+  color: var(--s2u-overlay-muted);
+  font: 500 13px/1.25 var(--s2u-font-mono);
+}
+:root[data-console] [data-arc] .cx-arc-move :is([data-arc-in], [data-arc-out]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 500 14px/1.2 var(--s2u-font-label);
+}
+:root[data-console] [data-arc] .cx-arc-move strong {
+  color: var(--s2u-lx-accent-hi);
+  font: 500 14px/1.25 var(--s2u-font-mono);
+}
+:root[data-console] [data-arc] .cx-arc-move [data-arc-out] { justify-self: end; flex-direction: row-reverse; }
+:root[data-console] [data-arc] .cx-arc-duration { color: var(--s2u-lx-ink-hi); min-width: 6ch; text-align: center; }
+:root[data-console] [data-arc] .cx-arc-move button svg { width: 16px; height: 16px; }
+:root[data-console] [data-arc] .cx-replay-transport:has(:is([data-clip], .cx-replay-speed, .cx-replay__cameras, .cx-arc-choices):not([hidden]), [data-share-status]:not(:empty)) .cx-arc-move,
+:root[data-console] [data-arc]:has([data-keys-list][data-open]) .cx-arc-move { display: none; }
+@container (width < 440px) {
+  :root[data-console] [data-arc] .cx-arc-move { padding-inline: var(--s2u-space-2); font-size: 11px; }
+  :root[data-console] [data-arc] .cx-arc-move :is([data-arc-in], [data-arc-out]) {
+    flex-direction: column;
+    gap: 2px;
+    align-items: flex-start;
+    font-size: 12px;
+  }
+  :root[data-console] [data-arc] .cx-arc-move [data-arc-out] { align-items: flex-end; }
+  :root[data-console] [data-arc] .cx-arc-move strong { font-size: 11px; }
+}
+@media (max-width: 1100px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-replay__main > .cx-replay__transport { width: min(98%, calc(722px * var(--arc-ui))); }
+}
+/* Just above the third-row threshold, keep the skip targets clear at 115%. */
+@container (590px <= width < 660px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-layout] .cx-replay__main .cx-replay__transport .cx-replay-transport { padding-inline: 6px; }
+}
+@container (width < 590px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-layout] .cx-replay__main .cx-replay__transport .cx-replay-transport {
+    grid-template-rows: 44px 48px 44px;
+    padding-inline: 6px;
+  }
+  :root[data-console] [data-arc] .cx-replay-transport .cx-replay-band { margin: 0 var(--s2u-space-3); }
+  :root[data-console] [data-arc] :is(.cx-arc-rounds, .cx-replay-time) { grid-row: 2; }
+  :root[data-console] [data-arc] .cx-replay-time { font-size: 11px; }
+  :root[data-console] [data-arc] :is([data-arc-camera], [data-arc-speed], [data-arc-loop],
+    [data-arc-edit], [data-extra-cycle], [data-clip-toggle], [data-share-box]) { grid-area: 3 / 1 / 4 / -1; }
+}
+@container (width < 430px) {
+  :root[data-console] [data-arc] .cx-arc-rounds [data-action] { min-width: 32px; }
+  :root[data-console] [data-arc] [data-arc-camera] { width: 76px; gap: 2px; }
+  :root[data-console] [data-arc] [data-arc-speed] { width: 60px; margin-left: 76px; gap: 2px; }
+  :root[data-console] [data-arc] [data-arc-loop] { margin-left: 136px; }
+}
+@container (width < 380px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-layout] .cx-replay__main .cx-replay__transport .cx-replay-transport { padding-inline: clamp(0px, 50cqw - 157px, var(--s2u-space-2)); }
+  :root[data-console] [data-arc] .cx-arc-rounds [data-action] { min-width: 26px; }
+  :root[data-console] [data-arc] [data-arc-round] { min-width: 32px; }
+  :root[data-console] [data-arc] [data-arc-camera] { width: 44px; }
+  :root[data-console] [data-arc] [data-arc-camera] span, :root[data-console] [data-arc] [data-arc-speed] svg { display: none; }
+  :root[data-console] [data-arc] [data-arc-speed] { width: 44px; margin-left: 44px; font-size: 12px; }
+  :root[data-console] [data-arc] [data-arc-loop] { margin-left: 88px; }
+  :root[data-console] [data-arc] .cx-replay-time { padding-left: var(--s2u-space-1); }
+}
+@container (width < 316px) {
+  /* On a 320px display the launcher's gutters leave less than seven 44px targets. */
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-layout] .cx-replay__main .cx-replay__transport .cx-replay-transport { zoom: .9; }
+  :root[data-console] [data-arc] .cx-arc-rounds [data-action] { min-width: 24px; }
+  :root[data-console] [data-arc] [data-arc-round] { min-width: 28px; }
+}
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-replay__world .cx-replay-hud__toast { bottom: 160px; }
+@container arc-stage (width < 603px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-replay__world .cx-replay-hud__toast { bottom: calc(160px + var(--arc-edge)); }
+}
+
+/* On short stages the open picker needs the space behind the event list. */
+@container arc-stage (height < 470px) {
+  :root[data-console] [data-arc] .cx-replay__main:has(.cx-replay-transport [aria-expanded="true"]) .cx-events { display: none; }
+}
+
+/* Preserve the public viewer's second-press exit confirmation while the old head is hidden. */
+:root[data-console] [data-cx-viewer] .cx-replay[data-layout][data-arc]
+  .cx-replay__head > :not(.cx-screenhead__text:has([data-confirm-back])) { display: none; }
+:root[data-console] [data-cx-viewer] .cx-replay[data-layout][data-arc]
+  .cx-replay__head:has([data-confirm-back]) {
+  display: block;
+  position: absolute;
+  z-index: 7;
+  right: 16px;
+  top: 16px;
+  padding-inline: var(--s2u-space-3);
+  background: var(--s2u-overlay-popover);
+}
+:root[data-console] [data-cx-viewer] .cx-replay[data-layout][data-arc]
+  .cx-replay__head:has([data-confirm-back]) > .cx-screenhead__text { display: block; }
+:root[data-console] [data-cx-viewer] .cx-replay[data-layout][data-arc]
+  .cx-replay__head:has([data-confirm-back]) .cx-screenhead__text > :not(.cx-crumb) { display: none; }
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-replay__head [data-confirm-back] .cx-back__label { display: inline; }
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-replay__head [data-confirm-back] + .cx-crumb__here { display: none; }
+
+:root[data-console] [data-cx-viewer] [data-arc] [data-share-status] svg {
+  width: 18px;
+  height: 18px;
+  color: var(--s2u-lx-good);
+}
+
+/* REPLAY-BAR-CLEAR (a browser adaptation): the player's view draws the watched player's HUD, whose stance word stands at
+   the foot of the picture, its box's top 33 of the HUD frame's 448 rows up (`hudGroupRects`). The bar stands just above
+   it, and the seek's message moves up with the bar. The HUD's places are the original's and stay. A phone's bar, which
+   fills the width, keeps its place; so does the bar of every other camera. */
+@media (min-width: 850px) and (min-height: 480px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-arc-pov] .cx-replay__main > .cx-replay__transport {
+    bottom: max(var(--arc-edge), calc(33 / 448 * 100cqh + 6px));
+  }
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-arc-pov] .cx-replay__world .cx-replay-hud__toast {
+    bottom: calc(160px + max(0px, calc(33 / 448 * 100cqh + 6px) - var(--arc-edge)));
+  }
+}

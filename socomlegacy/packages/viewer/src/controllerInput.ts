@@ -1,14 +1,14 @@
 import { GAME_FRAME_DT, GameFrameAccumulator } from '@s2u/scene';
-import { pressurePad } from './pressurePad';
-import { PRESSURE_SEPARATE_TOAST, pressureDetector, recordPressureDefault, takePressureDefault } from './pressureDetect';
-import { activePadMap, PAD_BUTTON, PAD_DEAD_ZONE, padButtonLanes, type Input, type PadButton, type PadLike, type PadMap, type PadSource } from './gamepad';
+import { pressurePad, PRESSURE_PAD_ID, PRESSURE_PAD_INDEX } from './pressurePad';
+import { PRESSURE_SEPARATE_TOAST, pressureDetector, pressurePadKind, recordPressureDefault, takePressureDefault } from './pressureDetect';
+import { activePadMap, PAD_BUTTON, PAD_DEAD_ZONE, PAD_PRESS, padButtonLanes, type Input, type PadButton, type PadLike, type PadMap, type PadSource } from './gamepad';
 import { knownLayout } from './padKnownLayouts';
 import { padFamily } from './padFamily';
 import { standardView, type PadLayout } from './padLayout';
 import { STANCE_PRESS_ACTIVE_PLACEHOLDER, STANCE_PRESS_REARM_READING } from './stanceButton';
 import { readOverlayButton } from './overlayButtonSetting';
 import {
-  applyPadBinds, bindHooks, EMPTY_PAD_BINDS, FEATURE_BINDS_KEY, PAGE_FEATURES, PadExtrasState, padBindsKeyCodes, padBindsRecord, padExtrasKeyOf, parseFeatureBinds, profileKeys,
+  applyPadBinds, bindHooks, EMPTY_PAD_BINDS, PAGE_FEATURES, PadExtrasState, padBindsKeyCodes, padBindsRecord, padExtrasKeyOf, parseFeatureBinds, profileKeys, storedFeatureRecord,
   parsePadBinds, physicalPressed, type FeatureBinds, type PadBinds, type PadExtrasContext,
 } from './padExtras';
 import { keyMatches } from './padExtras';
@@ -33,13 +33,38 @@ import {
 export const THROW_PRESSURE_BUTTONS_READING: readonly PadButton[] = ['R1', 'Cross'];
 export const padKey = (pad: PadLike): string => `${pad.index}:${pad.id}`;
 const profileKey = (pad: PadLike): string => `${SETUP_KEY}.pad.${JSON.stringify([pad.id, pad.mapping, pad.buttons.length, pad.axes.length])}`;
-export const buttonDown = (b: { pressed: boolean; value: number }): boolean => b.pressed || b.value >= 0.5;
+export const buttonDown = (b: { pressed: boolean; value: number }): boolean => b.pressed || b.value >= PAD_PRESS;
+/** B251: the one browser-listed pad that names a DualShock 3 (054c:0268); with none, or two, nothing is guessed. */
+function onlyDs3(pads: readonly PadLike[]): PadLike | null {
+  const ds3 = pads.filter((p) => pressurePadKind(p.id) === 'ds3');
+  return ds3.length === 1 ? ds3[0]! : null;
+}
+/**
+ * The browser's connected pads, and the WebHID pressure pad beside them once it can be read. B251 (a browser adaptation,
+ * nothing of the game): with no readable frame on this connection it is left out, so the normal pad is read as before
+ * Connect; after a long stall it is left out only where the same pad is plainly there as a normal one (`onlyDs3`), else its
+ * neutral stand-in stays, so a stall never hands control to another person's pad (`./pressurePad` `standsDown`).
+ */
 export function connectedPads(source: PadSource): PadLike[] {
   try {
     const pads = Array.from(source.getGamepads?.() ?? []).filter((p): p is PadLike => !!p?.connected);
     const pressure = pressurePad.read();
-    return pressure && !pads.some((p) => p.id === pressure.id && p.index === pressure.index) ? [...pads, pressure] : pads;
+    if (!pressure || pads.some((p) => p.id === pressure.id && p.index === pressure.index)) return pads;
+    const down = pressurePad.standsDown();
+    return down === 'never' || (down === 'stalled' && onlyDs3(pads)) ? pads : [...pads, pressure];
   } catch { return []; }
+}
+/** The pressure pad's own key, as Connect stores it (`./padBinding`). */
+export const PRESSURE_PAD_KEY = `${PRESSURE_PAD_INDEX}:${PRESSURE_PAD_ID}`;
+/**
+ * B251: the key read in place of a chosen pressure pad that is not in `pads` (`connectedPads`): the one DualShock 3's among
+ * them, else 'auto'. Null where that is not the case: any other choice, or the pressure pad there. The choice stays stored,
+ * so the page moves to the pressure pad by itself at its first readable frame.
+ */
+export function pressureFallback(wanted: string, pads: readonly PadLike[]): string | null {
+  if (wanted !== PRESSURE_PAD_KEY || pads.some((p) => padKey(p) === wanted)) return null;
+  const ds3 = onlyDs3(pads);
+  return ds3 ? padKey(ds3) : 'auto';
 }
 /**
  * The browser's Pad dead zone (this browser) on one stick: a pure drift guard (PZG, finding 14; a browser adaptation).
@@ -66,6 +91,13 @@ export const TOUCHPAD_CROUCH_TOAST = 'Crouch bound to Touchpad';
 export function padHasTouchpad(raw: PadLike | null): boolean {
   return raw?.mapping === 'standard' && padFamily(raw.id) === 'playstation' && raw.buttons.length > TOUCHPAD_BUTTON;
 }
+
+/**
+ * LATER 3598: the buttons that give a pressure on a pressure pad, by their standard place: the four faces, the four
+ * shoulders and the d-pad (the DualShock 2's and 3's twelve). SELECT, START, the stick clicks and what lies past them give
+ * none, so a stance bound there keeps the timed tap and hold.
+ */
+export const PRESSURE_BUTTONS: ReadonlySet<number> = new Set([0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15]);
 
 /** The logical buttons the menus need (`./startupSettings` `MENU_REQUIRED`, where the profile's load repairs them too). */
 export { MENU_REQUIRED };
@@ -128,6 +160,8 @@ export class StancePress {
     return press;
   }
   reset(): void { this.armed = false; this.peak = 0; }
+  /** LATER 3598: a press under way dropped undecided, as its rule is another's now; at rest nothing changes. */
+  dropPress(): void { if (this.peak > 0) this.reset(); }
 }
 
 /**
@@ -296,7 +330,7 @@ function ownFocus(doc: Document | null): boolean {
 
 /** N4: `e` is a page feature's key bind with Ctrl, Alt or Meta (`./streamerMode` acts on it). */
 function featureChord(e: KeyboardEvent): boolean {
-  const f = parseFeatureBinds(readPreference(FEATURE_BINDS_KEY));
+  const f = parseFeatureBinds(storedFeatureRecord());
   return PAGE_FEATURES.some(({ id }) => f[id].some((t) => t?.kind === 'key' && (t.ctrl || t.alt || t.meta) && keyMatches(t, e)));
 }
 /** The round's /w line as the match's reader reads it (`./roundTextLine` `RoundTextLine`: its open state and its text). */
@@ -330,6 +364,18 @@ const bindCodes = (b: PadBinds, f: FeatureBinds): string[] => [
   ...PAGE_FEATURES.flatMap(({ id }) => f[id].flatMap((t) => (t?.kind === 'key' ? [t.code] : []))),
 ];
 
+/**
+ * How long the pad in use lies idle before another pad's press takes over on Automatic (milliseconds; a browser adaptation,
+ * the original has one pad a port): one controller that shows as two pads changes its copies a read or so apart, and must
+ * not hand the page to and fro.
+ */
+export const PAD_TAKEOVER_IDLE_MS_ADAPTATION = 500;
+/**
+ * How long that press stands, the pad in use still at rest, before it takes over (milliseconds; the same adaptation): after
+ * a rest either copy of the one controller may show the press first, the other a read or two behind it.
+ */
+export const PAD_TAKEOVER_STAND_MS_ADAPTATION = 60;
+
 export class ControllerInput {
   config = defaultController();
   /** The crouch shortcut takes its button from the pad (the match); the menus keep it (L2 is the disc's scroll-down). */
@@ -339,6 +385,8 @@ export class ControllerInput {
    *  button held through it is held, not pressed; `./padFlush`), and where a pad connected mid-match is a press. */
   waitForRest = true;
   selection = 'auto';
+  /** Two taught pads of one model are connected: which of them the saved layout is for is not known. */
+  private ambiguous = false;
   raw: PadLike | null = null;
   /** The chosen pad as the standard layout (LATER 380: a pad of another layout through its taught layout); null when it
    *  cannot be read so -- none chosen, or one of another layout not taught. Its buttons are physical, before the bindings. */
@@ -348,8 +396,17 @@ export class ControllerInput {
   crouch = false;
   /** PP-5: the profile's Prone bind held this frame (`config.prone`, -1 unbound); in SEPARATE only (STM.R1a). */
   prone = false;
-  /** PS2P: the Prone bind's button's pressure, in SEPARATE on a pressure-capable pad (`StancePress`). */
+  /** PS2P, LATER 3598: the stance's own button's pressure on a pressure-capable pad (`StancePress`), in both stance modes. */
   private readonly press = new StancePress();
+  /**
+   * LATER 3598 (the owner, 2026-12-24: "By default it must play exactly like the original in both stance modes"): the
+   * stance's button is read by its pressure -- the match then runs the original's stance machine, whichever mode is set
+   * (`GamePad.stanceMode`). Decided at rest and at a press's first frame, never inside a press.
+   */
+  stanceByPressure = false;
+  /** The stance's button was down at the last read; and the pads whose button gave a value between off and full. */
+  private stanceWasDown = false;
+  private readonly gavePressure = new Set<string>();
   /** OT.R107's fold: the polls read, the poll the Prone button went down on (its raw value, this poll's: null at rest),
    *  and the menu's take of Triangle -- the poll it began on and the last poll it was told (`cancelStancePress`). */
   private polls = 0;
@@ -389,15 +446,50 @@ export class ControllerInput {
   private featureFresh = true;
   private readonly featureOn = new Set<string>();
 
+  /** Browser adaptation. Match-only HUD controls run on the standard physical layout, before every profile bind. */
+  editorActive?: () => boolean;
+  editorPad?: (pad: PadLike | null) => void;
+  historyTriggers?: (pad: PadLike, moved: boolean) => boolean;
+  private readonly withheld = new Set<number>();
+  private editing = false;
+
+  private hudPad(pad: PadLike, moved: boolean): PadLike {
+    // An overlay's neutral sample is not evidence of physical release.
+    if (pad.stanceCancelled) return pad;
+    if (this.editing) this.editorPad?.(pad.mapping === 'standard' ? pad : null);
+    const reading = !this.editing && pad.mapping === 'standard'
+      && this.historyTriggers?.(pad, moved);
+    if (!this.editing && !reading && !this.withheld.size) return pad;
+    const buttons = pad.buttons.map((b, i) => {
+      // Mask even partial pressure during capture. Afterwards a noisy trigger can be up without reading zero.
+      const taken = this.editing || (reading && (i === PAD_BUTTON.L2 || i === PAD_BUTTON.R2));
+      if (!buttonDown(b)) this.withheld.delete(i);
+      else if (taken) this.withheld.add(i);
+      return taken || this.withheld.has(i) ? { pressed: false, value: 0 } : b;
+    });
+    // Native Gamepad fields can be prototype getters.
+    return {
+      ...pad, id: pad.id, index: pad.index, connected: pad.connected, mapping: pad.mapping,
+      axes: this.editing ? pad.axes.map(() => 0) : pad.axes, buttons,
+      stanceCancelled: this.editing || pad.stanceCancelled,
+    };
+  }
+
   constructor() { if (typeof document !== 'undefined') boundKeys.attach(document); }
 
   /**
    * BIND-COLUMN, the re-review's R1: the round's /w line the match mounted (`./matchMount`, one wiring line), or null. The
-   * player types in it -- no bound key then feeds a lane (`typing`; the pad's slots always act) while it is open. Since
-   * LATER 2020 (MISSION OT.R192) the keyboard's line is closed in every build until its bound keys open it (its page binds,
-   * `./roundTextLine` `ROUND_CHAT_BOUND_OPENERS_ADAPTATION`; a development build's tilde or ENTER as well) -- the release
-   * line is no longer "always open". Which reading applies is taken once, as it is handed over: a line is made closed, so
-   * one that reads open then is a line with no open state, typing while it holds text (`RoundTextLine.open`'s first branch).
+   * player types in it -- no bound key then feeds a lane (`typing`) while it is open; the pad's slots still act, but for
+   * L2 and R2, which scroll the delivered chat and do not reach play while the line is open (HQ7, a browser adaptation:
+   * `historyTriggers` from `./hudHistoryInput`, masked in `hudPad`). Accepted as built by the main controller's ruling,
+   * 2026-12-16, for the owner to overturn if he wishes (plan 2026-12-14-hud-qol, Log): the line is the original's
+   * USB-keyboard line (OT.R48, `./roundLineKeys`), but its open state and its openers are a browser adaptation, so while
+   * it is open the triggers serve it, and with it closed the game's own reading of the pad is unchanged. Whether the
+   * original's pad acts while its keyboard line holds text has not been read. Since LATER 2020 (MISSION OT.R192) the
+   * keyboard's line is closed in every build until its bound keys open it (its page binds, `./roundTextLine`
+   * `ROUND_CHAT_BOUND_OPENERS_ADAPTATION`; a development build's tilde or ENTER as well) -- the release line is no longer
+   * "always open". Which reading applies is taken once, as it is handed over: a line is made closed, so one that reads
+   * open then is a line with no open state, typing while it holds text (`RoundTextLine.open`'s first branch).
    */
   set roundLine(l: RoundLineState | null) { this.line = l; this.lineOpensByKey = !!l && !l.open; }
   get roundLine(): RoundLineState | null { return this.line; }
@@ -431,20 +523,24 @@ export class ControllerInput {
    * nothing is dropped, so a press that starts on the next poll arms as any. Dropped, the press cannot arm again before the
    * button has stepped at rest (`StancePress`: armed only after `STANCE_PRESS_REARM_READING` frames at rest).
    */
-  cancelStancePress(): void {
+  cancelStancePress(): boolean {
     if (this.takeAt !== this.polls && this.takeAt !== this.polls - 1) this.takeFrom = this.polls;
     this.takeAt = this.polls;
-    if (this.proneDownAt !== null && this.proneDownAt <= this.takeFrom) this.press.reset();
+    // LATER 3598: true when the press under way is the menu's -- one decided on this very poll is the page's to drop.
+    const taken = this.proneDownAt !== null && this.proneDownAt <= this.takeFrom;
+    if (taken) this.press.reset();
+    return taken;
   }
   /**
    * BIND-COLUMN (h59U9CLb's place): this frame's `input` with the profile's binds ORed in (`./padExtras` `applyPadBinds`),
    * off the physical buttons the last `poll` read and the bound keys held (`boundKeys`); `menuOpen` -- or the overlay's
    * untouched pad (`../modern/overlay`: `stanceCancelled`) -- untouched. While the player types in the round's /w line no
-   * bound key feeds a lane (`typing`; the pad's slots still act). **With no standard pad read, `input` itself, keys
+   * bound key feeds a lane (`typing`; the pad's slots still act, but for L2 and R2, which scroll the delivered chat and do
+   * not reach play while the line is open: `hudPad`, HQ7). **With no standard pad read, `input` itself, keys
    * and all (OT.R169: a keyboard alone never plays a match).** The page features' pad triggers fire here, once a press.
    */
   applyExtras(input: Input, menuOpen: boolean): Input {
-    const blocked = menuOpen || this.raw?.stanceCancelled === true;
+    const blocked = menuOpen || this.editing || this.raw?.stanceCancelled === true;
     this.featureStep(blocked);
     const typing = this.typing();
     return applyPadBinds(this.binds, input, this.extrasPressed, (c) => !typing && boundKeys.isDown(c), this.extrasState, blocked, lanesOfRow, this.extrasContext());
@@ -479,7 +575,9 @@ export class ControllerInput {
   }
   focus(on: boolean): void { this.focused = on; this.reset(); }
   save(): void {
-    if (this.profile) {
+    if (this.profile && this.ambiguous && readPreference(this.profile) !== null) {
+      this.stored = null;                                      // kept for the visit; the saved one is read again once one is unplugged
+    } else if (this.profile) {
       savePreference(this.profile, JSON.stringify(this.config));
       // OBF-12's review, fold 1: what storage now holds, not what was meant -- a write it refused (full, unreachable)
       // leaves the text as it was, so the next poll keeps this config for the visit instead of reading the old one back.
@@ -565,6 +663,27 @@ export class ControllerInput {
     this.save();
     return true;
   }
+  /**
+   * LATER 3598: whether `button`'s press is read by its pressure from now on. The pad is known to give one: seen by the
+   * detector (`./pressureDetect`), or said so by the profile and seen on this button. A pad that only ever sends off and
+   * full is never read so, or its every press were the full one and no crouch were left. Nor is a button without a
+   * pressure of its own (`PRESSURE_BUTTONS`). A press keeps the rule it began with to its end, the frame it is let go on
+   * included: the rule is asked on a press's first frame and at rest after it. A WebHID DualShock 3 needs one value between
+   * off and full, so its first press counts (a digital adapter's byte reads its ends alone); the detector's own is two.
+   */
+  private readByPressure(button: number, value: number, down: boolean): boolean {
+    const pad = this.raw, own = this.config.nativePressure, before = this.stanceByPressure;
+    if (!pad || own === false || !PRESSURE_BUTTONS.has(button)) this.stanceByPressure = false;
+    else {
+      const key = `${pad.id}:${button}`;
+      if (value > 0 && value < 1) this.gavePressure.add(key);
+      if (!this.stanceWasDown) this.stanceByPressure = pressureDetector.capable(pad) || ((own === true || pad.id === PRESSURE_PAD_ID) && this.gavePressure.has(key));
+    }
+    // The press steps once a 30 Hz game frame, so one that ended under the other rule can still be in the reader here.
+    if (this.stanceByPressure !== before) this.press.dropPress();
+    this.stanceWasDown = down;
+    return this.stanceByPressure;
+  }
   /** The chosen pad's layout: one taught on its profile, else a built-in one; null for a standard pad or an unknown one. */
   layout(): PadLayout | null {
     if (!this.raw || this.raw.mapping === 'standard') return null;
@@ -599,7 +718,7 @@ export class ControllerInput {
       this.featuresRead = undefined;                      // SF-2: the damage report's default read again against them
     }
     profileKeys.codes = this.keyCodes;                    // SF-2: the profile's key codes, handed to the stored binds' readers
-    const f = readPreference(FEATURE_BINDS_KEY);
+    const f = storedFeatureRecord();
     if (f !== this.featuresRead) { this.featuresRead = f; this.features = parseFeatureBinds(f, this.keyCodes); }
     boundKeys.want(bindCodes(this.binds, this.features));
   }
@@ -627,14 +746,41 @@ export class ControllerInput {
     const same = this.devices.filter((p) => p.id === id);
     return same.length === 1 ? same[0] : undefined;
   }
+  /** Each pad's buttons at the last read, by its key: a take-over asks for a press made since (`poll`). */
+  private downBefore = new Map<string, boolean[]>();
+  /** Another pad's press made while the pad in use lay idle, waiting to stand long enough: its button and when, by its key. */
+  private takeover = new Map<string, { button: number; at: number }>();
+  /** When the pad in use was last pressed or pushed (`performance.now`); none yet, long ago. */
+  private usedAt = -Infinity;
   poll(source: PadSource): PadLike | null {
     this.polls++;
     const proneDownAt = this.proneDownAt;
     this.proneDownAt = null;                           // OT.R107's fold: set again below while the pressure-read Prone is down
     this.devices = connectedPads(source);
-    const chosen = this.selection === 'auto'
+    const kept = this.selection === 'auto'
       ? this.devices.find((p) => padKey(p) === this.identity && p.mapping === 'standard') ?? this.devices.find((p) => p.mapping === 'standard') ?? this.devices[0]
       : this.devices.find((p) => padKey(p) === this.selection) ?? this.sameId();
+    // Two standard pads on Automatic: the one in use is kept, but while it lies idle a button pressed on another takes
+    // over -- a pad missing for one read gets the page back so. Only a fresh press does: a button up at the read before
+    // (a pad lying on its trigger, or first seen with one down, takes nothing), and a stick may only be drifting. And only
+    // one that stands: a copy of the same controller shows its press here a read or two before the pad in use does.
+    const before = this.downBefore, at = performance.now();
+    this.downBefore = new Map(this.devices.map((p) => [padKey(p), p.buttons.map(buttonDown)]));
+    const stands = (p: PadLike): boolean => {
+      const key = padKey(p), was = before.get(key), waiting = this.takeover.get(key);
+      const held = waiting ? p.buttons[waiting.button] : undefined;
+      if (waiting && held && buttonDown(held)) return at - waiting.at >= PAD_TAKEOVER_STAND_MS_ADAPTATION;
+      const button = was ? p.buttons.findIndex((b, i) => buttonDown(b) && was[i] === false) : -1;
+      if (button >= 0) this.takeover.set(key, { button, at }); else this.takeover.delete(key);
+      return false;
+    };
+    const used = !!kept && (kept.buttons.some(buttonDown) || kept.axes.some((a) => Math.abs(a) > 0.45));
+    if (kept && padKey(kept) !== this.identity) this.usedAt = -Infinity;
+    if (used) this.usedAt = at;
+    const idle = this.selection === 'auto' && kept?.mapping === 'standard' && !used && at - this.usedAt >= PAD_TAKEOVER_IDLE_MS_ADAPTATION;
+    if (!idle) this.takeover.clear();
+    const chosen = (idle ? this.devices.find((p) => p !== kept && p.mapping === 'standard' && stands(p)) : undefined) ?? kept;
+    if (chosen !== kept) { this.usedAt = at; this.takeover.clear(); }
     this.raw = chosen ?? null;
     this.view = null;
     this.extrasPressed = null;
@@ -643,8 +789,11 @@ export class ControllerInput {
     const identity = chosen ? padKey(chosen) : '';
     const moved = identity !== this.identity;
     if (moved) { this.identity = identity; this.profile = chosen ? profileKey(chosen) : ''; }
-    // Identical pads cannot safely share an inferred identity: keep defaults until selected/configured.
-    const ambiguous = chosen && this.devices.filter((p) => profileKey(p) === this.profile).length > 1;
+    // Two pads of one model share the profile. An ordinary pad's is right for both; a taught one's may not be (another pad
+    // on the same adapter), so it is not read while both are connected, and `save` writes nothing over it.
+    const twins = !!chosen && this.devices.filter((p) => profileKey(p) === this.profile).length > 1;
+    const ambiguous = twins && chosen?.mapping !== 'standard';
+    this.ambiguous = ambiguous;
     // OBF-12 (the owner, 2026-10-30: a Restore defaults "persisted despite the ui for prone saying disabled"): the profile
     // is read again whenever what is stored under it changes, not only when the pad changes -- the mapping screen's own
     // reader (`./padBinding`) writes it while the match's (`./setupPad` `GamePad`, made once at the mount) reads on, the
@@ -660,15 +809,23 @@ export class ControllerInput {
     // PS2P: the pad's pressure seen (`./pressureDetect`), at its first detection with no Stance mode stored the default is
     // only recorded -- never applied here, where the reader may be the match's (5d's fold, 2026-11-01: "The mode must never
     // change under the player in a match"); the front end's console applies it (`applyPressureDefault`).
-    if (chosen && pressureDetector.observe(chosen) && !ambiguous && readPreference(STANCE_MODE_KEY) === null) recordPressureDefault(chosen);
+    if (chosen && pressureDetector.observe(chosen) && !twins && readPreference(STANCE_MODE_KEY) === null) recordPressureDefault(chosen);
     // The delta review's S2 (stale): no chosen pad, no profile keys -- the damage report's default D is back for the stored
     // binds' readers (`profileKeys`; set again by `readExtras` once a pad is chosen).
-    if (!chosen) { profileKeys.codes = []; return null; }
+    this.editing = this.editorActive?.() === true;
+    if (!chosen) {
+      this.stanceByPressure = false;
+      this.stanceWasDown = false;                          // back with its button held, the press is asked its rule anew
+      if (this.editing) this.editorPad?.(null);
+      profileKeys.codes = [];
+      return null;
+    }
     // LATER 380: a pad of another layout taught by press (`./padLayout`, its profile's `layout`), or else one whose layout
     // is built in (`./padKnownLayouts`), is read through it as a standard pad -- the bindings, the calibration and the
     // binds below as for any standard pad.
     const layout = this.layout();
-    const pad = chosen.mapping !== 'standard' && layout ? standardView(chosen, layout) : chosen;
+    const physical = chosen.mapping !== 'standard' && layout ? standardView(chosen, layout) : chosen;
+    const pad = this.focused ? this.hudPad(physical, moved) : physical;
     if (pad.mapping === 'standard') this.view = pad;
     if (!this.focused) return null;
     if (this.neutral && this.waitForRest) {
@@ -677,7 +834,7 @@ export class ControllerInput {
     }
     // A pad without the standard mapping and not taught is read as main read it before: its own layout, no bindings, no
     // calibration (the bindings are written in the standard positions; the review's last round).
-    if (pad.mapping !== 'standard') return chosen;
+    if (pad.mapping !== 'standard') { this.stanceByPressure = false; return pad; }
     const axes = [...pad.axes];
     const zones = padZones(this.config);   // LATER 1962: the left stick (axes 0/1) at its zone, the right (2/3) at its own
     // LATER 1962 (both reviews' F1): PZG leaves a stick at the default untouched here because the 0.15 adapter guards a pair
@@ -698,29 +855,39 @@ export class ControllerInput {
     // cloned from it). The mode is read here, each poll, beside OBF-12's profile read (one storage read; a change of mode
     // over a running match is taken at once), rather than handed in by each of the readers' callers.
     // Research 373: the reader's values are pressure (the WebHID pad's, or the profile's word) -- carried to `padInput`'s
-    // `stancePressure`; it decides nothing there.
+    // `stancePressure`; it decides nothing there (the press does: `stancePress`).
     const nativePressure = this.config.nativePressure ?? pad.nativePressure ?? false;
     const separate = controllerStanceMode() === 'separate';
     this.readExtras();
     // PS2P (the owner, 2026-11-01: "Keep our separate logic"): in SEPARATE on a pressure-capable pad the Prone bind's
-    // button is read by its pressure (`StancePress`): the full press is Prone's one-frame press, the light press Crouch's --
-    // as two buttons would be pressed; a Crouch on a button of its own is held as on any pad. A Crouch sharing Prone's
-    // button on a pad read without pressure is no Crouch (Prone's alone: one button cannot be both). COMBINED is B193's.
+    // button is read by its pressure (`StancePress`), its press handed on as the original's own (`Input.stancePress`); a
+    // Crouch on a button of its own is held as on any pad.
+    // LATER 3598 (the owner, 2026-12-24): COMBINED reads the button the player's stance is on the same way (Triangle, or
+    // whatever is bound in its place), and so does SEPARATE with no Prone bound. Without pressure: COMBINED is B193's timed
+    // tap and hold, and so is a SEPARATE button that Crouch and Prone share -- else it had a prone and no crouch.
     const c = this.config;
-    if (separate && c.prone >= 0 && this.pressureCapable()) {
-      const value = pad.buttons[c.prone]?.value ?? 0;
-      const raw = pad.buttons[c.prone];
-      if (raw && (buttonDown(raw) || value > STANCE_PRESS_ACTIVE_PLACEHOLDER)) this.proneDownAt = proneDownAt ?? this.polls;
-      let press: 'light' | 'full' | null = null;
-      if (pad.stanceCancelled === true) this.press.step(value, true);
-      else for (let n = this.pressSteps(); n > 0; n--) press = this.press.step(value) ?? press;
-      this.prone = press === 'full';
-      this.crouch = press === 'light' || (c.crouch !== c.prone && held(c.crouch));
-    } else {
-      this.press.reset();
-      this.crouch = separate && c.crouch !== c.prone && held(c.crouch);
-      this.prone = separate && held(c.prone);
+    const stanceLogical = PAD_BUTTON[activePadMap().lanes.find(([, lane]) => lane === 'stance')?.[0] ?? 'Triangle'];
+    const viaStance = !separate || c.prone < 0;
+    const own = viaStance ? c.bindings[stanceLogical] ?? -1 : c.prone;
+    // Whether it is down is asked as of every button (`buttonDown`: the pad's `pressed`, or half pressure and more); the
+    // pressure says only light or full. That a press is ARMED by the pad's digital bit and not by its pressure is the
+    // original's (`+7`, `FUN_002d9ff0` D:L179137-179171; r0004 `FUN_002f7020` D4:L199660, asked at D4:L494269-494271); once
+    // armed it follows the pressure and asks the bit no more (D4:L494273-494283). Taking no pressure while the button is up
+    // is ours (a browser adaptation): what the byte still reads then -- falling, or a worn button's 1 or 2 of 255 -- is no press.
+    const ownButton = own >= 0 ? pad.buttons[own] : undefined, ownPressed = !!ownButton && buttonDown(ownButton);
+    const ownValue = ownPressed ? ownButton!.value : 0;
+    let press: 'light' | 'full' | null = null;
+    if (pad.stanceCancelled === true) this.press.step(ownValue, true);
+    else {
+      this.readByPressure(own, ownValue, ownPressed);
+      for (let n = this.pressSteps(); n > 0; n--) press = this.press.step(ownValue) ?? press;
     }
+    const byPressure = this.stanceByPressure;
+    if (byPressure && ownPressed) this.proneDownAt = proneDownAt ?? this.polls;
+    if (!byPressure) press = null;
+    const shared = separate && !byPressure && c.prone >= 0 && c.crouch === c.prone;
+    this.crouch = separate && c.crouch !== c.prone && held(c.crouch);
+    this.prone = separate && !byPressure && !shared && held(c.prone);
     // STM.R1 ("The original triangle button (prone) gets disabled for this mode"), as the review's F1 settled it (the
     // controller's call, 2026-10-30): in SEPARATE Triangle's stance is off only while the profile's Prone is bound, so no
     // way into SEPARATE -- a Separate saved under PP-5, one chosen with no pad read, a pad never read since, Restore
@@ -729,7 +896,7 @@ export class ControllerInput {
     // profile are both known. Off, Triangle's logical button is taken from the game as a bind's button is (in the match
     // only, `releaseCrouch`; the menus keep it); with Prone cloned on it (`cloneTriangleToProne`) it is Prone's already.
     // OT.R107 (below): taken from the stance lane only -- the Prone button serves Triangle's action everywhere else.
-    const triangleOff = separate && this.config.prone >= 0;
+    const triangleOff = separate && this.config.prone >= 0 && !shared;
     // The Crouch and Prone binds take their buttons from the pad in the match (`releaseCrouch`), as the shortcut did.
     const taken = (physical: number, logical: number): boolean => this.releaseCrouch
       && ((separate && (physical === this.config.crouch || physical === this.config.prone)) || (triangleOff && logical === PAD_BUTTON.Triangle));
@@ -737,7 +904,7 @@ export class ControllerInput {
     const buttons = this.config.bindings.map((physical, logical) => physical >= 0 && taken(physical, logical) ? released : pad.buttons[physical] ?? released);
     // OT.R107 (the owner, 2026-11-06: "everywhere that people have assigned prone when in separate mode should also serve
     // the action of triangle"): in the match, with Triangle's stance off, the logical Triangle is held by the Prone bind's
-    // button -- on a pressure pad any press, light or full (`STANCE_PRESS_ACTIVE_PLACEHOLDER`, `StancePress`'s rest) -- and
+    // button -- on a pressure pad any press, light or full -- and
     // by Triangle's own button where it is not Crouch's, for every reader of Triangle but the stance lane: the pad says
     // `stanceOff` and `./gamepad` `stanceLane` takes none of it. So the START menu's close on its release (`FUN_002041e0`
     // D:L61669-61671), its confirm's BACK (D:L61878-61882), WEAPON EXCHANGE's back, the ARMORY's, the Chat menu's, the R2
@@ -758,14 +925,20 @@ export class ControllerInput {
     let triangleFromProneOnly = false;
     if (triangleOff && (proneFree || crouchDown)) {
       const p = pad.buttons[c.prone];
-      const proneDown = proneFree && !!p && (buttonDown(p) || (this.pressureCapable() && p.value > STANCE_PRESS_ACTIVE_PLACEHOLDER));
+      const proneDown = proneFree && !!p && buttonDown(p);
       const own = c.bindings[PAD_BUTTON.Triangle] ?? -1;
       const ownDown = own >= 0 && (!this.releaseCrouch || (own !== c.prone && own !== c.crouch)) && held(own);
       triangleFromProneOnly = (proneDown || crouchDown) && !ownDown;
       buttons[PAD_BUTTON.Triangle] = proneDown ? { pressed: true, value: p!.value } : crouchDown ? pad.buttons[c.crouch]!
         : ownDown ? pad.buttons[own]! : proneFree ? released : buttons[PAD_BUTTON.Triangle]!;
     }
-    return { ...pad, id: pad.id, index: pad.index, connected: pad.connected, mapping: pad.mapping, nativePressure, stanceCancelled: pad.stanceCancelled, axes,
+    // LATER 3598: the stance's button held from its first pressure on, as the press is (OT.R107's rule for Prone's); and the
+    // shared button's timed tap and hold.
+    const byStance = this.releaseCrouch && byPressure && viaStance;
+    if (byStance && ownPressed) buttons[stanceLogical] = { pressed: true, value: ownValue };
+    if (this.releaseCrouch && shared) buttons[stanceLogical] = ownButton ?? released;
+    return { ...pad, id: pad.id, index: pad.index, connected: pad.connected, mapping: pad.mapping, nativePressure,
+      ...(byStance ? { stanceByPressure: true } : {}), ...(press ? { stancePress: press } : {}), stanceCancelled: pad.stanceCancelled, axes,
       stickZone: zones[0], stickZones: zones,   // PZG: the zones the sticks were guarded with, for `padStick` and `padRaw` (LATER 1962: [left, right])
       ...(this.releaseCrouch && triangleOff ? { stanceOff: true } : {}),
       ...(this.releaseCrouch && triangleFromProneOnly ? { triangleFromProneOnly: true } : {}), buttons };

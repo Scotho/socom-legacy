@@ -1,0 +1,11 @@
+# EPH script (tools/eph/script.ts grammar). R4P-201 / LATER 1675 (lead L56): r0004 CanChangeStance (0x00558080) -- is a BLOCKED prone or crouch DROPPED, or GRANTED LATER?
+# Starts from the EPH bench state 5 on r0004 (M51 insertion, standing, rifle down, Help OFF; PC 4 rig A). PCSX2 alone (probe.ts), three trials.
+# Ground: as STANCE-REFUSE-1675-r0004 1675-hill-prone: turn left (right stick left 400 ms), walk 2 s into the rock face, stop at about (992.1, -146.5, 954.3), dry (flags105e 1); a full Triangle there was refused and dropped in that record (2.5 s tail).
+# Look: stanceRequest (+0x374) and posture (+0x174) every frame after the press; whether either ever becomes the pressed stance later.
+# Case hill-prone-later: the refused full Triangle at the face, then NOTHING for 7 s (tail): granted later while still at the face?
+500 rleft 1
+900 rleft 0
+1000 lup 1
+3000 lup 0
+3300 triangle 1.0
+3400 triangle 0

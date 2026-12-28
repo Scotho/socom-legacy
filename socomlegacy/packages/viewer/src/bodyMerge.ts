@@ -97,13 +97,15 @@ export function mergeSkins(sources: readonly MergeSource[], unity: number, slots
 }
 
 /**
- * The switch: off by default; a development build reads `s2u.cfb.bodymerge === '1'` once at load through the page's one
- * storage door (`./pageStore` `pageSettings`; the key is in its inventory, `PAGE_SETTING_KEYS`). A release build folds the
- * read away (the literal `import.meta.env.DEV`; `test/build_cfbSwitches.test.ts`).
+ * The switch: ON by default (P-1b: a body's opaque pieces merged in runs of consecutive pieces, drawn in stored node order,
+ * `./bodyNodeOrder`); a development build reads `s2u.cfb.bodymerge === '0'` once at load, through the page's one storage
+ * door (`./pageStore` `pageSettings`; the key is in its inventory, `PAGE_SETTING_KEYS`), to turn it OFF -- today's
+ * one-draw-a-piece path in three's own order. A release build folds the read away (the literal `import.meta.env.DEV`;
+ * `test/build_cfbSwitches.test.ts`): no player can turn it off.
  */
 export const BODY_MERGE_SWITCH = 's2u.cfb.bodymerge';
-let bodyMerge = false;
-if (import.meta.env.DEV) bodyMerge = pageSettings.get(BODY_MERGE_SWITCH) === '1';   // read through the page's one storage door
+let bodyMerge = true;
+if (import.meta.env.DEV) bodyMerge = pageSettings.get(BODY_MERGE_SWITCH) !== '0';   // read through the page's one storage door
 export function setBodyMerge(on: boolean): void { bodyMerge = on; }
 export function bodyMergeOn(): boolean { return bodyMerge; }
 

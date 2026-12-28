@@ -7,6 +7,7 @@ import type {} from '../src/hook';
 import { scopeEye } from '../src/cameraRig';
 import { TEST_ROOM } from './urls';
 import { holdReleased } from './loadHold';
+import { readHeadView } from './headViewRead';
 
 /**
  * Walk mode on Frostfire (web sprint 1, W1.4 step 6): research 24 section 6.1's route from A's spawn to B's floor,
@@ -296,13 +297,15 @@ test('the game\'s camera at Frostfire\'s spawn A, in the PS2 presentation, besid
   // hook's step: wait on that state rather than a count of frames (a SwiftShader frame can outlast `settle`'s two).
   await expect.poll(() => page.evaluate(() => window.__viewer.camera()?.mode), { timeout: 5_000 }).toBe('scope');
   await settle(page);
-  const first = await page.evaluate(() => ({ camera: window.__viewer.camera(), body: window.__viewer.stats().body, z: window.__viewer.zoom(), feet: window.__viewer.feet()!, anim: window.__viewer.stats().anim }));
+  // LATER 2492 (#1090): the camera and the feet through `readHeadView` (`./headViewRead`): one still tick in the same task,
+  // so the eye and the reported root stand on the same posed root (read after a frame that ran no tick, they did not).
+  const first = { ...await page.evaluate(readHeadView), ...await page.evaluate(() => ({ body: window.__viewer.stats().body, z: window.__viewer.zoom(), anim: window.__viewer.stats().anim })) };
   expect(first.z.view).toBe('first');
   expect(first.camera!.mode).toBe('scope');
   // PF-05 (sprint 25): the eye is FUN_0029ae50's, the skeleton root + 4.4 (`cameraRig` `scopeEye`; research 180 §1.3,
   // 84 §11) -- 15.884 on the stance's 11.484 -- no longer the head volume's 18.3. The root is the live standing idle's
-  // (`seal_stand`'s root moves between about 10.8 and 11.5 over its frames), the one the camera's last tick stood on;
-  // the eye is placed each frame on the posed root, so the two agree to the hundredth or so.
+  // (`seal_stand`'s root moves between about 10.8 and 11.5 over its frames). The eye is placed each frame on the posed
+  // root and the camera's root is its last tick's; `readHeadView` ticks once first, so the two are the same pose.
   const headOver = (c: { rootY: number }): number => scopeEye('stand', c.rootY)[1];
   expect(first.anim?.play).toMatch(/^idle:stand/);
   expect(first.camera!.eye[1] - first.feet[1]).toBeCloseTo(headOver(first.camera!), 1);
@@ -310,7 +313,7 @@ test('the game\'s camera at Frostfire\'s spawn A, in the PS2 presentation, besid
   await page.locator('#view').screenshot({ path: join(CAMERA_SCREENS, 'frostfire-ps2-spawn-a-first-person.png') });
   expect(await page.evaluate(() => window.__viewer.zoomIn())).toBe(5);
   await settle(page);
-  const scoped = await page.evaluate(() => ({ camera: window.__viewer.camera(), body: window.__viewer.stats().body, feet: window.__viewer.feet()! }));
+  const scoped = { ...await page.evaluate(readHeadView), body: await page.evaluate(() => window.__viewer.stats().body) };   // #1090: as `first`
   expect(scoped.camera!.mode).toBe('scope');
   expect(scoped.camera!.eye[1] - scoped.feet[1]).toBeCloseTo(headOver(scoped.camera!), 1);   // the scope's eye is first person's (PF-05)
   expect(scoped.body?.visible).toBe(false);

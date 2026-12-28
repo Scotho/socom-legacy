@@ -254,8 +254,47 @@ export const RAISE_CAPABILITY_GATE_READING = 'taken as passed' as const;
  * withdrawal of 2026-11-22, research 321 s3.4); a manually selected slot stays in the hand empty (research 361 s2,
  * `EMPTY_SLOT_KEEPS_ITEM_READING`), its class 0x79, so the idle branch keeps the countdown frozen and lowers until the
  * firearm is taken back, and the countdown named here runs from that return.
+ * EMPTY-GRENADE-RAISE (3d40d9080d, 2026-11-24; re-read at the source by lane-l2188, 2026-12-14; reading, pending
+ * review): the value re-filed on that premise -- the launch's return (`FUN_005c1970` D:L477135-477141) runs only under
+ * the `+0x828` marker, set only by the Action button's use (`FUN_005c0020` D:L475979; its callers pass the plant item
+ * types 0x9a, 0x97, 0x98, D:L451514, D:L452055, D:L452208), which manual selection (`FUN_005c4b10`, the index stored
+ * D:L478842) does not write (research 361 s2; `+0x824` still the grenade's and `+0x828` -1 at count 0, measured,
+ * research 326 s7.3), so the class stays 'y' and the last grenade's throw is the others' (`THROW_RIFLE_RAISE_READING`: down two
+ * updates after the release), the rifle down after it (`EMPTY_GRENADE_RAISE_READING`); the held press's chain through
+ * the pop (1, 3, 2, 1) is unchanged. The countdown above still runs where the hand does go back to the firearm: for a
+ * hand grenade, a swap (the `+0x828` return is the plants'); in the port also a kit with no slot rings
+ * (`./grenadeCore` `finishThrow`). Was: `"the countdown, the pop's one-update lower"`.
  */
-export const THROW_LAST_GRENADE_RAISE_READING = "the countdown, the pop's one-update lower" as const;
+export const THROW_LAST_GRENADE_RAISE_READING = "the slot stays 'y': as with one left; the countdown only where the firearm comes back" as const;
+
+/**
+ * EMPTY-GRENADE-RAISE (3d40d9080d, a player report, 2026-11-24: no rifle up with a hand grenade out, with grenades left
+ * or none; reading, pending review -- written on a host with no decompilation, its cites re-read at the source by
+ * lane-l2188, 2026-12-14, r0001 and r0004 agreeing): a hand grenade's slot with none left. It stays the selected slot
+ * (research 361 s2: `FUN_005c4b10` stores the index, D:L478842, and writes no `+0x828`; `FUN_005bdc30` D:L474606-474659
+ * has no ammunition test for hand grenades, the note's; research 326 s7.3 measured `+0x824` 4 at count 0, 3/3;
+ * `EMPTY_SLOT_KEEPS_ITEM_READING`), and the controller's idle branch reads that slot's class alone -- `FUN_005c8040`
+ * (`CZKit::GetCurItemIDType`, D:L480684-480696: the selected slot's item pointer and its type, no count; r0004
+ * `FUN_005cf750` D4:L522772-522783), called by the controller `FUN_00594cf0` at D:L453568 (D4:L494511) -- and tests
+ * nothing else at the edge 0: 'y' asks the
+ * rifle down (D:L453597-453600; D4:L494540-494543) over the marked-enemy and scope want (D:L453087-453092), the countdown
+ * skipped, frozen; not 'y' runs it (D:L453571-453595). So the lower holds with none left, an enemy marked or not. The
+ * count is the press's alone: `FUN_005bdb00` (`CZKit::CurItemHasAmmo`, D:L474541-474549 -> `FUN_005bda70`
+ * D:L474517-474538, any of the slot's magazines above 0; r0004 `FUN_005c46b0`) at D:L453633 (D4:L494576) finding none,
+ * there is no wind-up and no remap -- the edge stays 2, then 1, each asking the rifle up (D:L453633-453634,
+ * D:L453612-453613; D4:L494576-494577, D4:L494555-494556; the edge measured 2 then 1 after the last launch, research
+ * 326 s7.2), and let go the edge 3 resets the countdown (D:L453602-453610) and the edge 0 lowers at once. What is read
+ * and what is not: the edge 2's up is the export's own (D:L453634); the edge 1's is not -- its call (D:L453613; r0004
+ * D4:L494556) shows no second argument in either export, and its 1 is `HELD_TRIGGER_ITEM_RAISE_READING`'s, read off
+ * r0001's ELF (0x596128, 0x59612c, 0x596298), not off r0004's: "while held" is only as good as that reading. In code since
+ * B-01 D1 (e9370f82a0, the same day, a parallel fix): `RaiseInput.grenadeSelected` (the class) for the edge 0,
+ * `RaiseInput.grenade` (the class with a round) for the edge 2's wind-up, fed by `./matchThrow`; the pick's own
+ * `grenadeEmpty` field is that pair's difference and was not kept. Was (before B-01 D1): `./matchThrow`'s feed dropped
+ * the class with the count, so an empty grenade in the hand ran the firearm's rule -- up on a marked enemy, up 5 s after
+ * a press. Settles: a capture -- an empty M67 slot selected by hand, an enemy marked, the raise state `actor+0xf74` per
+ * frame, idle and with R1 held and let go.
+ */
+export const EMPTY_GRENADE_RAISE_READING = "down while idle, as with one left; a press asks up while held, no wind-up" as const;
 
 /**
  * B-01 D1 (research 321 s7.10; reading, pending review; observed in IQ-169, unscored; the D1-specific leg IQ-185
@@ -320,7 +359,10 @@ export const ACTION_PLANT_RAISE_READING = 'none' as const;
  * the firearm's alone (`netPage.ts` `walk.setTrigger`) -- or its firearm changes. Its take-up, its wind-up and a placing's
  * press are not on the wire: a copy's rifle is not lowered at a take-up (D2) and not raised at a placing (D3), whose hold
  * code is the bomb's plant's too. And where the owner's rifle comes up with no trigger (the review's F3), the copy's stays
- * at 0: (a) the slot's last grenade (the own body at 1 at the pop under the countdown, `THROW_LAST_GRENADE_RAISE_READING`);
+ * at 0: (a) the slot's last grenade -- *re-filed 2026-11-24 (`THROW_LAST_GRENADE_RAISE_READING`, research 326 s7's row):
+ * no longer such a case for a slot selected by hand: its class stays 'y' after the last launch, so the own body is
+ * down at the pop, as the copy (`weaponRaise.test.ts`, "the slot's last grenade thrown"); was: "the own body at 1 at
+ * the pop under the countdown"*;
  * (b) the firearm taken back after a throw or a wind-up's press -- the countdown their updates reset (D:L453603-453610,
  * D:L453625-453632) is frozen while the class is 'y' (D:L453598) and nothing on the swap path writes `ctrl+0x234`, so the
  * owner's rifle is up for up to 5 s; (c) the firearm taken during the wind-up, the same. All three show on the owner's
@@ -340,7 +382,7 @@ export function ease(s: number): number {
  * LATER 185: `ease` in single precision toward zero, as `FUN_00286b80`'s tail computes it (D:L130804-130810: `(s x 2) x
  * s`; `1 - ((d x 0.5) x d)` with `d = (s - 1) x 2`).
  */
-function easeF32(s: number): number {
+export function easeF32(s: number): number {
   if (s <= 0.5) return fmul(fmul(s, 2), s);
   const d = fmul(fsub(s, 1), 2);
   return fsub(1, fmul(fmul(d, 0.5), d));
@@ -451,6 +493,8 @@ export interface RaiseInput {
    * (PC 4, B01-RECAP-PC4) owed): a hand grenade selected, whatever its count -- the
    * class alone (`FUN_005c8040` D:L480684-480696; r0004 `CZKit::GetCurItemIDType` 0x5cf750, no count read), the idle
    * branch's test (0x59bbac-0x59bbc4, 0x59be00-0x59be0c). Absent, `grenade`'s (a copy's inferred hand).
+   * EMPTY-GRENADE-RAISE (`EMPTY_GRENADE_RAISE_READING`): set with `grenade` unset, the slot is empty -- down while idle,
+   * and its press no wind-up's.
    */
   grenadeSelected?: boolean;
   /** The throw's wind-up held (`ctrl+0x170` bit 0x40, set by the press D:L453637). */
@@ -481,7 +525,10 @@ export interface RaiseInput {
 export interface ItemRaise {
   /** A hand grenade up with one left (class 'y'): the edge-2 wind-up's test. */
   grenade: boolean;
-  /** B-01 D1: a hand grenade selected, whatever its count (the class alone): the idle branch's. Absent, `grenade`'s. */
+  /**
+   * B-01 D1: a hand grenade selected, whatever its count (the class alone): the idle branch's. Absent, `grenade`'s.
+   * Set without `grenade`: the empty slot (`EMPTY_GRENADE_RAISE_READING`).
+   */
   grenadeSelected?: boolean;
   /** The throw's wind-up held. */
   windUp: boolean;
@@ -747,6 +794,8 @@ export class WeaponRaise {
         // branch asks `CZKit::GetCurItemIDType` (0x5cf750, no count) at 0x59bbac-0x59bbc4 and with it set jumps over the
         // countdown's decrement (0x59be20-0x59be84) and re-seed (0x59be88-0x59bed8) at 0x59be00-0x59be0c: frozen under an
         // empty slot as under a full one (`EMPTY_SLOT_KEEPS_ITEM_READING`). Was: `grenade`, the count folded in.
+        // EMPTY-GRENADE-RAISE (`EMPTY_GRENADE_RAISE_READING`): over an enemy marked too -- the class is the edge 0's one
+        // test (D:L453570-453600; D4:L494513-494543)
         if (input.grenadeSelected ?? input.grenade) want = DOWN;
         else if (want === DOWN) {
           this.countdown -= real;
@@ -757,6 +806,7 @@ export class WeaponRaise {
         // RAISE-HELD-FIRE (`HELD_TRIGGER_ITEM_RAISE_READING`): a press with a hand grenade up is the wind-up's -- the
         // countdown reset, no request, the edge 2 -> 3 -> 0 (D:L453624-453660). B-01 D1: the class AND a round left
         // (r0004 0x59bc40-0x59bc50, `CurItemHasAmmo` 0x5c46b0): an empty slot's press asks up below, as the firearm's
+        // (`EMPTY_GRENADE_RAISE_READING`: `FUN_005bdb00` D:L453633, D4:L494576)
         reset();
         this.edge = 0;
       } else {

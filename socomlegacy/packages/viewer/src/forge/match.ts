@@ -15,6 +15,7 @@ import { holdGraphicsRecoveryNotice } from '../graphicsLost';
 import { mountMatch, type MatchAssets, type MountedMatch } from '../matchMount';
 import type { LoadingScreen } from '../loadingAssets';
 import { NetClient, type NetWalk } from '../net/client';
+import { authoredRules } from '../net/rules';
 import { LoopbackMatch, simClipsOfPlay, simMapOfLoaded, type LoopbackOptions } from '../net/loopback';
 import type { ServerEvent } from '../net/protocol';
 import type { PlayClips } from '../play';
@@ -250,7 +251,7 @@ export async function startForgeMatch(target: HTMLElement, o: {
    * own `maxRounds`, `roundSeconds`, `allowFriendlyFire` and `maxPlayers`, passed through to the page's room unchanged.
    * `onRoundStart` is the page's (FG-50 puts the layout's slot back after round 1 has spawned).
    */
-  room?: Pick<LoopbackOptions, 'maxRounds' | 'roundSeconds' | 'allowFriendlyFire' | 'maxPlayers' | 'onRoundStart' | 'beforeRoundStart'>;
+  room?: Pick<LoopbackOptions, 'rules' | 'maxRounds' | 'roundSeconds' | 'allowFriendlyFire' | 'maxPlayers' | 'onRoundStart' | 'beforeRoundStart'>;
   /** FG-24: the match's brighten for the layout's light (`./settings` `matchBrightenOf`); unset, the match's own. */
   brighten?: number;
   /** Saved Forge lighting adaptation, with the editor base world calibration. */
@@ -314,10 +315,12 @@ export async function startForgeMatch(target: HTMLElement, o: {
   // A test's stand-in map is null (`simMapOfLoaded` mocked). The room's own map always has a stem.
   stemName = simMap?.stem ?? '';
   loop = new LoopbackMatch(simMap, simClipsOfPlay(o.clips), {
+    authored: true,                                              // LATER 3581: the layout's respawn places as it has them, as online
     // NPB-8: the map's own kit tables, as the test room and the lobby's rooms hold them: every seat carries its type's kit
     // and the brain issues its NPCs the lobby bots' role kits. A map without them (a mission, the blank floor) keeps the baked pair.
     kits: o.map.arsenal ?? null,
     ...(o.room ?? {}),
+    ...(o.room?.rules && simMap ? { rules: authoredRules(o.room.rules, simMap.gameType, simMap.stem) } : {}),   // OT.R282 is not the Forge's
     ...(playSeats ? { soloSide: playSeats.sideOf } : soloSideOption(markers, o.side)),
     // RB-47 (RB.R4, RB.R6; OT.R114, a browser adaptation): the test room's -- the mouse's turn cap off for the page's player
     // (`../net/lookGate` 'free'; an NPC seat keeps the law), where the page reads the mouse (`kbm: 'forge'` below).

@@ -12,11 +12,14 @@ import { dialogLookup } from '../../src/screens/dialogArchive';
 import type { GameListEntry } from '../../src/screens/briefingRoomCommands';
 import type { ChannelListEntry } from '../../src/screens/worldOfSocomCommands';
 import { WORLD_OF_SOCOM } from '../../src/screens/worldOfSocomCommands';
-import { GAME_LOBBY } from '../../src/screens/gameLobbyCommands';
+import { GAME_LOBBY, GameLobbyCommands } from '../../src/screens/gameLobbyCommands';
+import { UiVarManager } from '../../src/uiVars';
+import { VALVE_TYPE, ValveStore } from '../../src/valves';
 import {
   INVITE_BUTTON, INVITE_BUTTON_CAPTION, INVITE_COPY_ANIMATION, INVITE_DESCRIBE_ANIMATION, INVITE_DESCRIPTION_LOC, INVITE_GAME_PARAM, inviteButtonGate, INVITE_PARAM, INVITE_REFUSAL_TEXT_IDS, INVITE_ROUTE, INVITE_UNIVERSE_PARAM,
-  InviteSearch, inviteHref, inviteOf, inviteUniverse, isLobbyLinkPath, lobbyInviteOf, withInviteButton, withoutInvite, type InviteLink,
+  INVITE_JOIN_LIST_QUERY_ADAPTATION, InviteSearch, inviteHref, inviteOf, inviteUniverse, isLobbyLinkPath, lobbyInviteOf, withInviteButton, withoutInvite, type InviteLink,
 } from '../../src/screens/inviteJoin';
+import { AUTOPLAY_LIST_PAGE_SIZE_READING, AUTOPLAY_LIST_QUERY } from '../../src/screens/autoplayCommands';
 import { HAVE } from './worldOfSocomRig';
 import { gameLobbyRig } from './gameLobbyRig';
 
@@ -126,10 +129,18 @@ function searchRig(list: GameListEntry[] | null, rooms = ROOMS) {
 }
 
 describe('InviteSearch (INVITE_JOIN_ADAPTATION): AUTOPLAY\'s chain aimed at one game', () => {
+  it('its list query is its own: PageID 1, PageSize 999 (central\'s maximum), never tied to AUTOPLAY\'s r0004 100', () => {
+    // central lists games by world id ascending, so a new game is listed last: a page of 100 would lose it past 100 games.
+    expect(INVITE_JOIN_LIST_QUERY_ADAPTATION).toEqual({ pageId: 1, pageSize: 999 });
+    expect(INVITE_JOIN_LIST_QUERY_ADAPTATION).not.toBe(AUTOPLAY_LIST_QUERY);
+    expect(INVITE_JOIN_LIST_QUERY_ADAPTATION.pageSize).not.toBe(AUTOPLAY_LIST_PAGE_SIZE_READING);
+  });
+
   it('found by world id and drawn name: held, MP_RANDOM_GAME_FOUND, its room joined by GF1 -- the rest is AUTOPLAY\'s own tail', async () => {
     const t = searchRig(last([game('other$~Alpha', 5, { genericField1: 1 }), game('friday$~Bravo', 7)]));
     t.s.start(LINK);
     await t.settle();
+    // the invite join's own query, INVITE_JOIN_LIST_QUERY_ADAPTATION (999), not AUTOPLAY's r0004 100
     expect([t.asked, t.found, t.events, t.joined]).toEqual([['clear 10', 'list 999'], ['friday$~Bravo'], [{ event: 'MP_RANDOM_GAME_FOUND', text: null }], ['Bravo']]);
   });
 
@@ -209,7 +220,50 @@ describe('InviteSearch (INVITE_JOIN_ADAPTATION): AUTOPLAY\'s chain aimed at one 
     const t = searchRig(null);
     t.s.start(LINK);
     await t.settle();
+    // the invite join's own query, INVITE_JOIN_LIST_QUERY_ADAPTATION (999), not AUTOPLAY's r0004 100
     expect([t.asked, t.events]).toEqual([['clear 10', 'list 999'], []]);
+  });
+});
+
+/**
+ * LATER 1539's valve half (reading (r0004), pending review; research 265 §2.7): the invite runs AUTOPLAY's tail through
+ * `randomGameFound` (INVITE_JOIN_ADAPTATION), whose original is r0004's random join -- the nine valves written through
+ * `FUN_00316450` (D4:L218325). A refused invite reaches no tail, so it writes nothing.
+ */
+describe('the invite\'s join writes the invited game\'s valves through AUTOPLAY\'s tail (FUN_00316450 at D4:L218325)', () => {
+  /** An invited game whose room's EQUIPMENT preset is `eq` ('D'[5]). */
+  const limited = (eq: number, o: Partial<GameListEntry> = {}): GameListEntry => {
+    const b = new Uint8Array(256); b[0] = 0x44; b[5] = eq; b[8] = 2;
+    return game('friday$~Bravo', 7, { gameStats: [...b].map((x) => x.toString(16).padStart(2, '0')).join(''), ...o });
+  };
+  /** One lobby's valves under the search; `listed` is what the next game list answers. */
+  function lobbyRig() {
+    const valves = new ValveStore();
+    const lobby = new GameLobbyCommands({ uiVars: new UiVarManager(), valves: () => valves, games: () => [] });
+    const joined: string[] = [], events: string[] = [];
+    let listed: GameListEntry[] = [];
+    const s = new InviteSearch({
+      service: { clearGameListFilter: () => Promise.resolve({ status: 0 }), gameList: () => Promise.resolve(listed) },
+      rooms: () => ROOMS, event: (k) => { events.push(names[k]!); }, found: (g) => { lobby.randomGameFound(g); },
+      joinRoom: (n) => { joined.push(n); return true; }, locText: (id) => TEXT[id] ?? null,
+    });
+    const invite = async (list: GameListEntry[]): Promise<void> => {
+      listed = last(list); joined.length = 0; events.length = 0;
+      s.done();
+      s.start(LINK);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    };
+    /** EQlimit, mp_friendly_fire, mp_allow_respawn. */
+    const read = (): number[] => ['EQlimit', 'mp_friendly_fire', 'mp_allow_respawn'].map((n) => valves.acquire(n, VALVE_TYPE.PERM).value);
+    return { invite, joined, events, read };
+  }
+
+  it('an invite into a limited room writes EQlimit; a refused invite after it writes nothing', async () => {
+    const t = lobbyRig();
+    await t.invite([limited(2, { rulesSet: 2 })]);                           // SHOTGUNS ONLY; respawn on, friendly fire off
+    expect([t.joined, t.read()]).toEqual([['Bravo'], [2, 0, 1]]);
+    await t.invite([limited(3, { playerCount: 16, rulesSet: 1 })]);          // SNIPERS ONLY, the reverse, but full: #441, refused
+    expect([t.events, t.joined, t.read()]).toEqual([['MP_MEDIUS_JOIN_ROOM_FAILURE'], [], [2, 0, 1]]);
   });
 });
 
@@ -292,6 +346,7 @@ describe.skipIf(!HAVE)(`the invite's join over the machine${HAVE ? '' : ' (no di
     await r.settle(4);
     expect(r.shown()).toBe(true);                                                                            // #801, kept
     await until(r, () => r.current() === GAME_LOBBY);
+    // the invite join's own query, INVITE_JOIN_LIST_QUERY_ADAPTATION (999), not AUTOPLAY's r0004 100
     expect(r.asked).toEqual(['clear 10', 'list 999']);
     expect(r.requests.filter((q) => q.op === 'join-channel').map((q) => q.body)).toEqual([{ mediusWorldId: 2, lobbyChannelPassword: '' }]);
     expect(r.joins).toEqual([{ mediusWorldId: 7, joinType: 0, gamePassword: '' }]);

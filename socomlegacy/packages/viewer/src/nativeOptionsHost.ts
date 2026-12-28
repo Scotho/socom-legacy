@@ -361,14 +361,11 @@ export class NativeOptionsHost {
 
   frame(now: number, snapshot: PadSnapshot = NO_PAD): boolean {
     if (this.exited) return false;
-    if (this.pointerPressed.size) {                                  // WM-6A: the pointer's press, one frame
-      snapshot = { ...snapshot, down: new Set([...snapshot.down, ...this.pointerPressed]) };
-      this.pointerPressed.clear();
-    }
+    if (this.pointerPressed.size) snapshot = { ...snapshot, down: new Set([...snapshot.down, ...this.pointerPressed]) };   // WM-6A: the pointer's press
     if (this.options.saveOnReturn && snapshot.down.has('CROSS') && this.shell.currentName.toLowerCase() === OPTIONS_MENU.toLowerCase() &&
       this.input.ring()?.focused?.name === 'SaveAndLeaveBtn') this.returnPressed = true;
     this.input.source = { read: () => this.padFor(snapshot) };
-    this.clock.advance(now, (_tick, dt) => {
+    const ticks = this.clock.advance(now, (_tick, dt) => {
       if (this.exited) return;
       // WM-6A: back on OPTIONS from ADVANCED's sub-page, built and taking input: its RETURN, as a press there would.
       if (this.advancedReturnOwed && this.shell.currentName.toLowerCase() === OPTIONS_MENU.toLowerCase() && this.shell.switchState < 0 &&
@@ -382,6 +379,7 @@ export class NativeOptionsHost {
       this.last = this.shell.draw().filter(it => it.kind !== 'clear' && it.kind !== 'movie' &&
         (popup || !('node' in it) || it.node !== 'MENUFADER') && !(unseen && 'node' in it && it.node === 'POPUP'));
     });
+    if (ticks > 0) this.pointerPressed.clear();   // held until a tick has read it: a display faster than the menu has frames with none
     return !this.exited;
   }
 

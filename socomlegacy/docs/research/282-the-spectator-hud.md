@@ -110,10 +110,11 @@ and at `startRound`.
   bytes to the seat's side and to the spectators (`TEAM_HEALTH_RECIPIENTS_ADAPTATION`: never to the other side's seats),
   so the page draws the followed body's bar from `NetClient.healthOf` on a spectator's follow and on a dead player's
   watched teammate (`SPECTATOR_FOLLOWED_HEALTH_READING`); a body the room never sent and a replay (`ReplayClient
-  .healthOf`) draw none. Not drawn (the fresh review's F2): the bar's loss flash -- `FUN_00241cc0`'s third part (`+0x130`,
-  the trail `+0x1c0`/`+0x1c4`, D:L90009-90035), shown as the fill drops and reset when the viewed actor changes (the
-  `+0x1c8` compare, D:L89961-89972) -- the page draws the fill and the lost part only, as for the walker's own bar and the
-  reticle's (research 321 §4 part 4). *(Was: "No snapshot carries another body's health ... the followed body's bar is not
+  .healthOf`) draw none. The part just lost -- `FUN_00241cc0`'s third part (`+0x130`, the trail `+0x1c0`/`+0x1c4`,
+  D:L90009-90035), shown as the fill drops and reset when the viewed actor changes (the `+0x1c8` compare,
+  D:L89961-89972) -- is drawn since 2026-12-22 as on the walker's own bar (`healthBarLoss.ts`, research 151 §9.2; the
+  page knows the viewed actor by its name, so two of one name count as one); the reticle's bar (research 321 §4 part 4)
+  has none yet. *(Was: "Not drawn (the fresh review's F2)".)* *(Was: "No snapshot carries another body's health ... the followed body's bar is not
   drawn (`SPECTATOR_FOLLOWED_HEALTH_PLACEHOLDER`)" -- written before NU-3c.)*
 - In free and scenic the viewed actor is the spectator's own object, whose bar and name the original draws
   (`SPECTATOR_OWN_INFO_PLACEHOLDER`). **Read for LATER 119** (reading, pending review; not built): online

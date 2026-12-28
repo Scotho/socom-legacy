@@ -67,10 +67,10 @@ export interface ExperimentalSettings {
   bloomBlue: number;
 }
 
-// The owner's chosen values, not a reading of the original (H135). Craig, 2026-10-08: character lighting on at ambient
+// The owner's chosen values, not a reading of the original (H135). Scotho, 2026-10-08: character lighting on at ambient
 // 0.8; the map texture mip bias on at its default. The local texture pack on with the Experimental view (GX.R8,
 // 2026-10-09: "include the option as on while experimental is turned on"): since GX-21 the map's default pack
-// (`current.json`'s) is the chooser's default. Craig, 2026-10-11, after his A/B on main 01035996d ("some new
+// (`current.json`'s) is the chooser's default. Scotho, 2026-10-11, after his A/B on main 01035996d ("some new
 // experimental defaults ... texture pack approved"): the map detail adjustment on at strength 0.55 and distance 1.60;
 // FXAA on; the render-scale resolve filter on at bicubic (it applies while the render scale is above 1, as the default
 // 1.5 is). None of these run unless the Experimental view is selected.

@@ -13,6 +13,11 @@ import { GamePad } from '../../src/setupPad';
 import { SETUP_KEY, controllerStanceMode, parseController } from '../../src/startupSettings';
 import { mountShell } from './shell';
 import { PAGE_FEATURES } from '../../src/padExtras';
+import { turn } from '../support/equalInTurns';
+
+// These tests run back to back and hold their worker; vitest gives up on a worker silent for 60 s (issue #1108, LATER
+// 3111 and 3000). One turn of the event loop before each test: nothing a test reads or asserts changes.
+beforeEach(() => turn());
 
 /**
  * OBF-10 (the owner: "playstation pad rebinding on the menu"): a remap driven end to end through the LIVE chain -- the

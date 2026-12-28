@@ -8,7 +8,8 @@ import { expect, test, type Page } from '@playwright/test';
  * (`../src/console/console.css`, `@media (width <= 760px)`). It now also applies on a short landscape
  * (`(max-height: 550px) and (orientation: landscape)`), its type too: the title, the keys and the word keys take the phone's
  * 2.75 / 1.125 / 0.8125rem (times LR-46's token), not the later `(width > 760px)` 3.5 / 1.5 / 1.125rem (the cx-284 review,
- * finding 2: padding and key height alone missed it). Each case attaches its numbers and a screenshot for the owner's eye.
+ * finding 2: padding and key height alone missed it). Since 2026-12-22 the sign-in is the new sheet (`../src/console/signIn.css`,
+ * LATER 2966: the owner accepted its look on a phone), so its key height and title are the sheet's below. Each case attaches its numbers and a screenshot for the owner's eye.
  */
 const SAMPLE = '/console?sample';
 test.setTimeout(45_000);
@@ -31,7 +32,7 @@ for (const size of [{ width: 844, height: 390 }, { width: 780, height: 360 }]) {
   test.describe(`LATER 284 (ii) the sign-in on a short landscape at ${size.width}x${size.height}`, () => {
     test.use({ viewport: size, hasTouch: true, isMobile: true });
 
-    test('takes the compact dialog (its padding, 40 px keys and its type), as a phone under 760 px does', async ({ page }, testInfo) => {
+    test(`takes the sheet's short layout (its padding, its keys and its title), with the phone's key type`, async ({ page }, testInfo) => {
       await signIn(page);
       const m = await page.getByRole('dialog').evaluate((el: HTMLElement) => {
         const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
@@ -49,11 +50,11 @@ for (const size of [{ width: 844, height: 390 }, { width: 780, height: 360 }]) {
       });
       await testInfo.attach('landscape', { contentType: 'application/json', body: JSON.stringify(m) });
       expect(m.paddingTop, 'the compact padding (1.25rem)').toBeCloseTo(1.25 * m.rem, 0);
-      expect(m.keyMin, 'the compact keys').toBe('40px');
-      // the compact type (the keys were the desktop's 1.5 / 1.125rem at 844x390 and 780x360 on 69e546294f). The sign-in is
-      // the lx dialog, whose own title rule (2.125rem, console.css .cx-dialog--lx .cx-dialog__title) outranks every layout
-      // rule: its title is 2.125rem at every size, a guard here (the box, 2026-11-30: 29.376 px both at the head and before).
-      expect(m.title, 'the lx dialog title (2.125rem, every layout)').toBeCloseTo(2.125 * m.scale * m.rem, 0);
+      // 38 px or 2.9rem, was 40 px: the accepted sheet's keys (LATER 2966). Only a pad draws them here, never a finger.
+      expect(parseFloat(m.keyMin ?? ''), 'the sheet\'s keys').toBeCloseTo(Math.max(38, 2.9 * m.rem), 0);
+      // the compact key type (the desktop's 1.5 / 1.125rem at 844x390 and 780x360 on 69e546294f).
+      // The title is 35 px or 3.15rem, was the lx dialog's 2.125rem: the accepted sheet's own title (LATER 2966).
+      expect(m.title, 'the sheet\'s title').toBeCloseTo(Math.max(35, 3.15 * m.scale * m.rem), 0);
       expect(m.keyFont, 'the compact keys (1.125rem)').toBeCloseTo(1.125 * m.scale * m.rem, 0);
       expect(m.wordFont, 'the compact word keys (0.8125rem)').toBeCloseTo(0.8125 * m.scale * m.rem, 0);
       await page.screenshot({ path: testInfo.outputPath(`signin-landscape-${size.width}x${size.height}.png`) });

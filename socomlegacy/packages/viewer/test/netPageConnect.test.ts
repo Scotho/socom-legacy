@@ -3,9 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { PerspectiveCamera } from 'three';
 import { GAME_FRAME_DT, HELD_RIFLE, HELD_SIDEARM } from '@s2u/scene';
 import { Hud } from '../src/hud';
-import { LOCAL_RETRY_MS, NetPage, WAITING_LINE_READING, ABANDON_LINE_READING, type NetPageDeps } from '../src/netPage';
+import { GAME_SOCKET_CLOSED_DIALOG_READING, LOCAL_RETRY_MS, NetPage, WAITING_LINE_READING, ABANDON_LINE_READING, type NetPageDeps } from '../src/netPage';
+import { pinnedMatchSocket } from '../src/connectHost';
 import type { WebSocketLike } from '../src/net/client';
 import { SERVER_CLOSING_REFUSAL, SERVER_CLOSING_RETRY_MS, type ServerEvent } from '../src/net/protocol';
+import { clearNetEnding, netEndingLine, NET_ENDING_TEXTS_ADAPTATION } from '../src/net/netEnding';
 import { countdownLine, OWNER_LAUNCH_COUNTDOWN_S } from '../src/net/rules';
 import type { RemotePlayers } from '../src/remotePlayers';
 import type { WalkMode } from '../src/walk';
@@ -18,7 +20,7 @@ import { runThrowWireTrace, THROW_WIRE_TRACE } from './helpers/throwWireTrace';
  * sides shows the original's lobby line (`WAITING_LINE_READING`). A fake socket stands in for the server.
  */
 
-function page(local = false, undone: string[] = []) {
+function page(local = false, undone: string[] = [], game?: NetPageDeps['game']) {
   const sockets: WebSocketLike[] = [];
   const posted: string[] = [];
   const banners: number[] = [];
@@ -34,6 +36,7 @@ function page(local = false, undone: string[] = []) {
   const deps: NetPageDeps = {
     walk, remote, hud, clips: () => null, remoteGrenade: () => undefined, spectate: () => undefined,
     respawned: () => undefined, newRound: () => undefined, roundEffects: () => undefined, weapons: () => [HELD_RIFLE, HELD_SIDEARM],
+    ...(game ? { game } : {}),
     local, undoReload: () => { undone.push('flinch'); }, staleReload: (id) => { undone.push(`reload ${id}`); },
     staleRound: (shot) => { undone.push(`round ${shot}`); }, staleThrow: (kind) => { undone.push(`throw ${kind}`); },
     socket: () => {
@@ -257,6 +260,62 @@ describe('a refusal while the server drains is retried on the backoff; any other
       expect(p.net.status()).toMatchObject({ state: 'refused', reason: SERVER_CLOSING_REFUSAL.reason });
       expect(p.sockets.length).toBeGreaterThan(120);                 // a count cap of 140 would have ended near 7 minutes at 3 s
     } finally { clock.mockRestore(); }
+  });
+
+  /** HS-143: one 'server closing', then only sockets that fail (1006), a retry each 10 s until `ms` after the refusal. */
+  const closingThenFailed = (p: ReturnType<typeof page>, welcomed: boolean): ((ms: number) => void) => {
+    let now = 1_000_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const retry = (): void => (p.net as unknown as { retry(): void }).retry();
+    p.socket().onopen?.({} as Event);
+    if (welcomed) { p.server(welcome()); p.socket().onclose?.({ code: 1006, reason: '' }); retry(); now += 2_000; retry(); p.socket().onopen?.({} as Event); }
+    p.server({ type: 'refused', reason: SERVER_CLOSING_REFUSAL.reason });
+    p.socket().onclose?.({ code: SERVER_CLOSING_REFUSAL.code, reason: SERVER_CLOSING_REFUSAL.reason });
+    const start = now;
+    let failed = p.sockets.length;
+    return (ms) => {
+      while (now < start + ms) {
+        now = Math.min(start + ms, now + 10_000); retry();
+        if (p.sockets.length > failed) { failed = p.sockets.length; p.socket().onclose?.({ code: 1006, reason: '' }); }
+      }
+    };
+  };
+  const gameOf = (ended: number[]): NonNullable<NetPageDeps['game']> => ({
+    id: 7, ticket: 'tkt', pinned: pinnedMatchSocket('', { protocol: 'https:', host: 'site.test', origin: 'https://site.test' }, false, false),
+    ended: (d: number) => { ended.push(d); },
+  });
+
+  it('HS-143: one "server closing", then only failed sockets: a game\'s seat ends once past SERVER_CLOSING_RETRY_MS, not before', () => {
+    for (const welcomed of [true, false]) {
+      const ended: number[] = [];
+      const p = page(false, [], gameOf(ended));
+      try {
+        const until = closingThenFailed(p, welcomed);
+        until(SERVER_CLOSING_RETRY_MS);
+        expect(ended, `welcomed ${welcomed}: at the limit`).toEqual([]);
+        expect(p.net.status().state).toBe('retrying');
+        until(SERVER_CLOSING_RETRY_MS + 1);
+        expect(ended, `welcomed ${welcomed}: past it`).toEqual([GAME_SOCKET_CLOSED_DIALOG_READING]);
+        expect(netEndingLine()).toBe(NET_ENDING_TEXTS_ADAPTATION['server-update']);
+        const opened = p.sockets.length;
+        until(SERVER_CLOSING_RETRY_MS + 300_000);
+        expect(ended).toHaveLength(1);
+        expect(p.sockets).toHaveLength(opened);
+        expect(p.net.status().state).toBe('refused');
+      } finally { vi.restoreAllMocks(); clearNetEnding(); p.net.close(); }
+    }
+  });
+
+  it('HS-143: a page with no game goes on retrying past the limit, as before', () => {
+    const p = page();
+    try {
+      const until = closingThenFailed(p, true);
+      until(SERVER_CLOSING_RETRY_MS + 1);
+      const opened = p.sockets.length;
+      until(SERVER_CLOSING_RETRY_MS + 120_000);
+      expect(p.sockets.length).toBeGreaterThan(opened);
+      expect(p.net.status().state).toBe('retrying');
+    } finally { vi.restoreAllMocks(); p.net.close(); }
   });
 
   it('another refusal (no such map) stops for good: no new socket, the status refused with its reason', () => {

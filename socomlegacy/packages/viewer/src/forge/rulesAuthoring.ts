@@ -338,20 +338,45 @@ export function forgeAuthoringText(l: ForgeLayout, name: string): { text: string
   return { text: JSON.stringify(envelope) };
 }
 
+/** A placed extraction zone by the page's own name (`../forge/page` `placementIds`), where a file says `zone:<n>`. */
+const PAGE_ZONE_NAME = /^xzone:(?=\d+$)/;
+/**
+ * LATER 3400 (a) (a browser adaptation, the editor's own files): a layout as read off a file, before the file's rule
+ * checks it (`checkRecord`, `parseLayout`; `TREE_REF`), its extraction zones by the file's name. Up to v0.4.45 the page
+ * wrote its own name for one (`xzone:<n>`) in the Outliner's tree and order, and Download, which does not check, put it in
+ * a file nothing would open again -- perhaps the only copy of a map. Those two fields and that name only: any other wrong
+ * name is refused as it was, and so is a file that names one zone both ways in two places (a placement twice: no page
+ * wrote that, and which place is the zone's cannot be told). Neither field ever names a rules zone. `raw` itself when
+ * there is nothing to change.
+ */
+export function withFileZoneNames(raw: unknown): unknown {
+  if (!isObj(raw)) return raw;
+  const { tree, order } = raw;
+  const old = (v: unknown): v is string => typeof v === 'string' && PAGE_ZONE_NAME.test(v);
+  const inFile = (v: unknown): unknown => (old(v) ? v.replace(PAGE_ZONE_NAME, 'zone:') : v);
+  const inTree = Array.isArray(tree) && tree.some((e) => Array.isArray(e) && e.some(old));
+  const inOrder = Array.isArray(order) && order.some(old);
+  if (!inTree && !inOrder) return raw;
+  return { ...raw, ...(inTree ? { tree: tree.map((e: unknown) => (Array.isArray(e) ? e.map(inFile) : e)) } : {}), ...(inOrder ? { order: order.map(inFile) } : {}) };
+}
+
 /**
  * A kept text read back: an envelope as its record (checked with its rules' modes) and its rules (checked against the
  * record's layout), or any other text as `readCreatorRecord` reads it (a v1 file, a v2 or a v3 record). Throws with the
- * reason otherwise.
+ * reason otherwise. Either way an older file's name for an extraction zone is taken for the file's (`withFileZoneNames`).
  */
 export function readForgeAuthoring(text: string, name: string): { record: CreatorLayoutRecord; rules?: ForgeRulesDraft } {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { throw new Error('not a forge layout: the file is not JSON'); }
-  if (!isObj(raw) || raw['schema'] !== FORGE_AUTHORING_SCHEMA) return { record: readCreatorRecord(text, { name }).record };
+  if (!isObj(raw) || raw['schema'] !== FORGE_AUTHORING_SCHEMA) {
+    const named = withFileZoneNames(raw);
+    return { record: readCreatorRecord(named === raw ? text : JSON.stringify(named), { name }).record };
+  }
   const extra = Object.keys(raw).find((k) => !['schema', 'version', 'record', 'rules'].includes(k));
   if (extra) throw new Error(`not a forge layout: the authoring text names no field ${extra.slice(0, 40)}`);
   if (raw['version'] !== FORGE_AUTHORING_VERSION) throw new Error(`not a forge layout: an authoring text of version ${FORGE_AUTHORING_VERSION} only`);
   const rules = readRulesDraft(raw['rules']);
-  const record = readCreatorRecord(JSON.stringify(raw['record']), { name, modes: draftModes(rules) }).record;
+  const record = readCreatorRecord(JSON.stringify(withFileZoneNames(raw['record'])), { name, modes: draftModes(rules) }).record;
   const why = refusalWords(checkForgeRules({ ...layoutOfRecord(record), rules }));
   if (why) throw new Error(`not a forge layout: ${why}`);
   return { record, rules };

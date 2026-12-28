@@ -161,8 +161,8 @@ interface HidAccess {
 /**
  * PAD-DS3 (a browser adaptation, OT.R28; no original): how long a connected pad may send no input report before the
  * Connect row calls it silent -- "listed but silent", LATER 1117. Three seconds is long enough for a pad that streams
- * at USB rates (a report every few ms) to have spoken, and short enough that a player is not left waiting. It only
- * changes a line of words; nothing of the game.
+ * at USB rates (a report every few ms) to have spoken, and short enough that a player is not left waiting. B251: the same
+ * time without a readable frame, after one, is a long stall (`PressurePad.standsDown`). Nothing of the game.
  */
 export const PRESSURE_SILENT_MS_ADAPTATION = 3000;
 /**
@@ -259,6 +259,8 @@ export class PressurePad {
   private connecting = false;
   private starting = false;
   private needsRest = false;
+  /** B251: a long stall was seen (`standsDown`); let go by a frame with every button up (`take`). */
+  private stalled = false;
   private order: PressureButtonOrder | null = null;
   /**
    * LATER 2018: the order was seen on this connection (a press settled it); false while it is only assumed (preset under
@@ -290,8 +292,9 @@ export class PressurePad {
   mode(): PressureHidMode | null { return this.device?.opened ? this.hidMode : null; }
   /**
    * LATER 2013 (ii): read-only; the button order is known (`pressureButtonOrder`, settled by one Triangle or R1 press whose
-   * pressure byte and digital bit agree) on the open device. Until then `read` gives the all-zero neutral pad: connected,
-   * but no button does anything. LATER 2018: known from the open, with no press, under SXS (the Sony order preset) and for
+   * pressure byte and digital bit agree) on the open device. Until then `read` gives the all-zero neutral pad, which the
+   * pages do not read (B251, `standsDown`): the normal pad works, without pressure.
+   * LATER 2018: known from the open, with no press, under SXS (the Sony order preset) and for
    * a device whose order was saved before (`PRESSURE_ORDER_KEY`). It sends nothing.
    */
   ordered(): boolean { return !!this.device?.opened && this.order !== null; }
@@ -411,7 +414,7 @@ export class PressurePad {
       // `pressureDetect`'s 0.05..0.95 band (it would import this module's ids back: a cycle); a light press under 0.05 counts.
       if (frame.buttons.slice(0, 4).some((b) => b.value > 0 && b.value < 1)) this.pressureSeen = true;
       if (this.frame && now - this.at > 250) this.needsRest = true;
-      if (frame.buttons.every((b) => !b.pressed && b.value === 0)) this.needsRest = false;
+      if (frame.buttons.every((b) => !b.pressed && b.value === 0)) { this.needsRest = false; this.stalled = false; }
       this.frame = frame; this.at = now;
     }
   }
@@ -436,9 +439,25 @@ export class PressurePad {
     if (!this.device?.opened) return null;
     if (this.frame && this.clock() - this.at <= 250 && !this.needsRest) return this.frame;
     if (this.frame) this.needsRest = true;
-    // Keep its identity present: GamePad must not fall back to another person's device when USB reports pause.
+    // Keep its identity present: GamePad must not fall back to another person's device when USB reports pause. Whether
+    // this neutral pad counts as a pad at all is the pad list's to say (B251: `standsDown`, `./controllerInput` `connectedPads`).
     return { id: PRESSURE_PAD_ID, index: PRESSURE_PAD_INDEX, connected: true, mapping: 'standard', nativePressure: true, stanceCancelled: true,
       buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0] };
+  }
+  /**
+   * B251 (product track; a browser adaptation, OT.R28 -- no original, nothing of the game): the open device has nothing to
+   * read, so `read`'s neutral pad is only a stand-in and must not keep a working pad from being read.
+   * - 'never': no readable frame on this connection -- no report at all, reports whose button order is not known yet, a
+   *   mode this reader cannot read, or SXS reads refused or of a wrong length.
+   * - 'stalled': it gave one, then none for `PRESSURE_SILENT_MS_ADAPTATION`; so until a frame with every button up, so
+   *   the page never comes back to this pad with a button held.
+   * - null: neither (a stall shorter than that keeps `read`'s neutral pad), or no open device.
+   */
+  standsDown(): 'never' | 'stalled' | null {
+    if (!this.device?.opened) return null;
+    if (!this.frame) return 'never';
+    if (this.clock() - this.at >= PRESSURE_SILENT_MS_ADAPTATION) this.stalled = true;
+    return this.stalled ? 'stalled' : null;
   }
   /**
    * Connect: the browser's chooser (`requestDevice`). LATER 2013 (i): with `o.granted` (`reopen`'s path) the first
@@ -515,7 +534,7 @@ export class PressurePad {
   }
   async disconnect(): Promise<void> {
     const device = this.device;
-    this.device = null; this.frame = null; this.needsRest = false; this.order = null; this.orderSeen = false; this.orderKey = null;
+    this.device = null; this.frame = null; this.needsRest = false; this.stalled = false; this.order = null; this.orderSeen = false; this.orderKey = null;
     this.connectedAt = -1; this.gotReport = false; this.pressureSeen = false;
     this.shapeBad = false; this.undecided = 0; this.undecidedDown = false; this.last = null;
     this.stopPoll?.(); this.stopPoll = null; this.polling = false; this.session++;

@@ -487,8 +487,7 @@ scope for now ([`../MISSION.md`](../MISSION.md)); campaign-only file classes are
   under the HLE the IPU is never programmed (PC research 09 L10-13); PCSX2, which emulates the IPU, is the reference for
   the colour conversion.
 - **The ruling (the owner, 2026-10-01, R3; the controller's research):** an open-source MPEG-2 decoder, decoding
-  **client-side from the player's own ISO** -- no movie bytes ever shipped or pre-transcoded by us, save the setup page's background video, the owner's exception
-  (OT.R34, 2026-10-04) ("no game data in
+  **client-side from the player's own ISO** -- no movie bytes ever shipped or pre-transcoded by us ("no game data in
   git"; [`../DATA_SOURCES.md`](../DATA_SOURCES.md), "The stance").
   - **Licence:** the project is GPL-3.0 (`package.json` `"license": "GPL-3.0"`), so GPL-2.0-or-later libmpeg2 and
     LGPL-2.1+ FFmpeg are both compatible. MPEG-2's patents expired in February 2018 everywhere but Malaysia and the
@@ -1216,7 +1215,7 @@ Planned 2026-11-07 as [the video settings page](../plans/2026-11-07-video-settin
   `docs/plans/2026-10-28-client-performance-compare.md`, on `agent/cpf` until that lane lands); the renderer strings
   each browser reports under software rendering (`WEBGL_debug_renderer_info` may be withheld); the help page's content
   and where it lives; how low the lowest preset may go before LATER 295's aliasing.
-- **Owner calls:** placed by the owner, Craig, in the dispatch seat 04, 2026-10-29 (before 20:45Z), asked "active next
+- **Owner calls:** placed by the owner, Scotho, in the dispatch seat 04, 2026-10-29 (before 20:45Z), asked "active next
   sprint, or future scope": "Active, next sprint" -- sprint 42, paired with the client profiling lane's (CPF) GPU runs.
   The presets' names and steps are a product-track matter of taste, the controller's (OT.R53).
 - **Merged from:** none (asked by the owner 2026-10-29, from the BOP / CPF performance work: client FPS on low-end

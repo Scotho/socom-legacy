@@ -106,7 +106,7 @@ describe('what the page shows with the night vision on mp62 (the one store, `Cam
     expect(shown({ ...g.on(fog), enabled: true })).toEqual([8, 70, 18]);
   });
 
-  it('walking across +0x24 1535 is no writer: the store holds the last write (MP62_LENS_TRIGGER_READING)', () => {
+  it('walking across +0x24 1535 is no writer: the store holds the last write (each write replaces the last)', () => {
     const fog = fresh();
     const f = new CameraFog(fog.color);
     f.load(fog, map('MP62'));

@@ -18,6 +18,7 @@ import { pageShape } from './shape';
 import { localStartMenuOptions, playOptionsGlobals, sessionStartMenuOptions, type StartMenuOptions } from './startMenu';
 import { cardTauntTexts, TAUNT_VARS } from './tauntSettings';
 import { makeUiSoundHost, readUiSoundFiles, type UiSoundAudio } from './uiSoundHost';
+import { overlayVoiceLines, type MenuMusic } from './menuMusic';
 
 /**
  * RB-3 (PS-1; the replay batch, product track -- the port's own wiring moved, no behaviour of the game changed): the
@@ -297,6 +298,7 @@ export function pageMatchDeps(card: CardSlots = pageCard, o: { picture?: Picture
   let out: { setSoundMode?(mode: number): void } | null = null;
   let following: (() => void) | null = null;
   let settings: NativeSettings | undefined;
+  let lines: MenuMusic | null = null;
   let stopped = false;
   const brightness = (): void => { setBrightness(brightnessOfVars(liveTuners())); };
   const offLive = observeOptionCommits(card, ({ field }) => {
@@ -315,8 +317,11 @@ export function pageMatchDeps(card: CardSlots = pageCard, o: { picture?: Picture
             const assets = await readNativeOptionsAssets(source);
             const sounds = await readUiSoundFiles(source);
             const a = audio();
+            lines?.stop();
+            // LATER 1452: AUDIO's sample voices, on the match's output; none once the match has closed under the read.
+            lines = a && !stopped ? overlayVoiceLines(source, a) : null;
             return {
-              assets, sounds: sounds.files && a ? makeUiSoundHost(sounds.files, a).cues : null,
+              assets, sounds: sounds.files && a ? makeUiSoundHost(sounds.files, a, lines ? { music: lines } : {}).cues : null,
               state: () => pageOptions ?? adoptPageOptions(pageNativeOptionsState(assets.disc, card), local, (s) => { pageOptions = s; }, stopEarly,
                                                        { setSoundMode: (mode) => { out?.setSoundMode?.(mode); } }),   // RB-48: the match's own output, not the page's
             };
@@ -357,6 +362,8 @@ export function pageMatchDeps(card: CardSlots = pageCard, o: { picture?: Picture
       following = null;
       out = null;
       settings?.dispose();
+      lines?.stop();                                                     // the close: a line cut, the waiting ones dropped (R4P-250)
+      lines = null;
       pageOptions?.dispose?.();
     },
   };

@@ -100,18 +100,24 @@ cannot arise. §2's trace is r0001's own network path for a flagged scene death:
 message 0x40. It names the path the `SCENE_DEATH_ON_WIRE_READING` doc says is "not traced", for the bit-4 animations;
 that row is not changed here.
 
-## 4. MP12's tower debris and `zoom_flash_fire` (moot: no consumer)
+## 4. MP12's tower debris (ported, A18) and `zoom_flash_fire` (moot: no consumer)
 
 The animation load is r4 0x26e120, r0001 `FUN_0026d370`. After the name table is read (0x26e1dc), r0004 makes two edits:
 - **MP12 `tower_part_fly`** (0x26e1e4-0x26e2e4): on mp12, at the first name-table entry equal to `m17` (0x4186c0), r0004
   calls the new 0x2695d0 with `mp12` (0x4186a8). That points the entry at the set's interned `mp12`, so
   `OBJECT_ADD_CHILD(ref2, caller)` re-parents each tower part to the map's root.
-  **Moot.** The port's scene programs run through `WorldState.runProgram` (viewer `worldState.ts`), which has no
-  `OBJECT_DELETE_CHILD`, `OBJECT_ADD_CHILD` or `OBJECT_MOTION`; `@s2u/scene` `effects.ts` decodes the two child commands
-  by name only. The port shows neither r0001's detached part nor r0004's flight, and nothing reads the reference the
-  rename changes. The reference's only reader is `readMapMeta`'s placement diagnostic (`m17` is not placed on MP12).
-  When scene programs get the child and motion commands, this rename comes with them: a name-table rewrite at load, mp12
-  only.
+  **Ported** (r0004 parity A18, 2026-12-22; reading, pending review). `CZAnim::Load` `FUN_0026e120` D4:L123538-123559: the
+  mission by `strcmp` with `mp12`, the animation's own name by `strcmp` with `tower_part_fly`, then a walk of its name
+  table that stops at the first `m17` and gives that slot `mp12`'s index (`FUN_002695d0` D4:L120597-120609). Viewer
+  `sceneHealth.ts` `R0004_NAME_EDITS` holds the one edit and `r0004NameEdits` applies it to a copy of the archive in
+  `readMapMeta`, before any reader: the name table and each node reference on that slot (its word's bits 8-18). `mp12`
+  then names the map's root (`mapRootName`; `FUN_00269e00` D4:L120906-120912; the root carries the name of the map it is
+  loaded by, `FUN_00336340` D4:L238196, `FUN_0033d920` D4:L242415), so command 53 makes each piece a child
+  of the world and its flight (research 89 §2, LATER 1952) throws it; the program has no off and no fade, so the pieces
+  stay where they come to rest until the round's reset puts them back (all three save their translation, rotation and
+  parent). Until 2026-12-22 this was called moot: the port's scene programs ran neither child command nor the flight,
+  and a page faded the pieces out (research 386 §3.5).
+  The room's world never flies a piece (`SCENE_NODE_MOTION_PLACEHOLDER`): what it judges is as before.
 - **`zoom_flash_fire`, every map** (0x26e2e8-0x26e33c): r0004 clears byte+5 bit 4 (flags bit 12) of the common set's
   `zoom_flash_fire` (`CZANIM.ZAR`, flags 0x10a2, the cluster's [data]). With the bit set and the root reference empty,
   `FUN_0026f210` (D:L118066-118097) allocates a 0xC0 node named `%s::created_root` at each start.
@@ -182,13 +188,18 @@ Its dev-disc cases (`SOCOM_DISC`; they skip without it, and a skip is said):
 on the missing `chartype.rdr`, `simKitsFromBytes` holds no map arsenal, the room's valves on M63 are empty, and MP2's
 read as the disc's.
 
+`viewer/test/r0004NameEdits.test.ts` (A18, synthetic): the first `m17` slot only, by exact name, on that map and that
+animation only, the parsed archive unchanged. `viewer/test/ruinsTowerFlight.devdisc.test.ts` (A18, dev-disc): the renamed
+reference, the three calls' callers, the pieces thrown and never faded, still drawn and still at eleven seconds, a
+room's run posing none.
+
 ## 8. Readings
 
 | Name | Status and evidence needed |
 |---|---|
 | `MISSION_NAME_READING` | scene `arsenal.ts`: `'stem-lower-case'`. The mission name r0004's per-map rules compare (r4 0x442f0c; r0001 the mission's `+0x1c`, `DAT_004364fc`, set by `FUN_002acc10` D:L152294-152345) is the archive stem in lower case, as every literal the patch compares it with is (mp1, mp7, mp12, mp72, m63). Reading, pending review. Open: the string the lobby and the campaign hand `FUN_002acc10` traced (D:L47903, D:L123881, D:L126674, D:L148810), or 0x442f0c read over PINE in a PCSX2 `--build r0004` round on MP7. |
 | `OUTHOUSE_NETWORK_FLAGS_R0004_READING` (*note only*) | moot: r0004 sets MP1's outhouses' flag bits 4 (broadcast) and 3 (authority guard), r4 0x26d300-0x26d37c. The room is the one authority and the wire carries the target's state (§3). Open only if the port ever lets a page decide a scene death. |
-| `TOWER_PART_REPARENT_R0004_READING` (*note only*) | moot: r0004 renames MP12 `tower_part_fly`'s `m17` reference to `mp12`, r4 0x26e1e4-0x26e2e4 and 0x2695d0. The port's scene programs run no `OBJECT_DELETE_CHILD`, `OBJECT_ADD_CHILD` or `OBJECT_MOTION` (§4). Owed with those commands: the rename at load, mp12 only. What r0001 shows (the parts vanish) and what r0004 shows (they fly) is settled by a capture of MP12's tower on each revision. |
+| `TOWER_PART_REPARENT_R0004_READING` (*note only*) | built 2026-12-22 (A18, §4; reading, pending review): r0004 renames MP12 `tower_part_fly`'s `m17` reference to `mp12`, r4 0x26e1e4-0x26e2e4 and 0x2695d0; viewer `sceneHealth.ts` `R0004_NAME_EDITS`. Still open: what r0001 shows (the parts vanish) and what r0004 shows (they fly) is settled by a capture of MP12's tower on each revision. |
 | `ZOOM_FLASH_CREATE_ROOT_R0004_READING` (*note only*) | moot: r0004 clears `zoom_flash_fire`'s flags bit 12, r4 0x26e2e8-0x26e33c. No port code reads bit 12, and the port allocates no node per light start (§4). Whether r0001's `created_root` nodes are freed (`FUN_00271650`, the end path) is not read. |
 
 `R0004_SHIELD_EDITS` (50, 50, 22) and `R0004_MISSION_VALVES` (M63's `Enable_ThermScope` 1) are not stand-ins. They are

@@ -4,14 +4,14 @@ import type { CollisionOwner, GridParams, WorldPoly } from '@s2u/scene';
 import { FlyCamera } from '../src/camera';
 import { packGround, rootY, TICK, WalkMode, type Walker } from '../src/walk';
 import { startLines, type StartBody } from '../src/net/startLine';
+import { hipPoint } from '../src/net/shotCone';
 
 /**
  * JUMP-AIM-ROOT FOLD (the review's finding 3; research 80 s7, 2026-11-11; reading, pending review): the page's start
  * body (`WalkMode.startBody`, LATER 366 / OT.R80: the body `Fire.ray`'s start lines are measured from, `startWalled`)
  * stands on the same root as the room's (`room.ts` `startBody`, `Room.aimRootOf`): one rule (`net/shotCone.ts`
  * `aimRoot`), each side's own animator's posed root -- the page's `Play` animator (`setPosedRoot`, the page camera's
- * root), the room's `HitPoser` (the same `Animator` on the room's snapshot, HIT-POSE's A = B: match
- * `test/jumpAimRoot.test.ts`). A crouched jumper's start line on the page is drawn from the posed root, in the jump and
+ * root), the room's `HitPoser` (the same `Animator` on the room's snapshot, HIT-POSE's A = B: another test). A crouched jumper's start line on the page is drawn from the posed root, in the jump and
  * through the ease back to the crouch idle; a still crouch, a standing body, as before. The posed roots fed are shadow's
  * capture of the original's crouched jump (2026-11-11: frames 14, 18, 31, 41 -- 12.404, 15.059, 11.053, 5.960).
  * Unit-test evidence only; the page's flat floor, no disc.
@@ -80,16 +80,22 @@ describe('JUMP-AIM-ROOT FOLD: the page\'s start body stands on the posed root as
     expect(m.startBody()!.moveRoot, 'back on the crouch idle').toBeNull();
   });
 
-  it('controls: a still crouch on its idles and a standing body keep the stance root (null), as before', () => {
+  it('controls: a still crouch on its idles and a standing body keep the stance root (null) -- the START BODY\'s rule (START_BODY_STAND_ROOT_READING), whatever the standing body\'s posed root: a run\'s, a landing\'s, the jump\'s', () => {
     const c = page('crouch').m;
     for (const r of [5.50390625, 5.0313, 4.707, null]) { c.setPosedRoot(r); expect(c.startBody()!.moveRoot, `crouch posed ${r}`).toBeNull(); }
     const s = page('stand');
-    s.m.setPosedRoot(11.484);
-    expect(s.m.startBody()!.moveRoot).toBeNull();
+    // The C4 reach's hip is strict (`C4_HIP_REACH_SQ`): on every posed root a standing body's start body, and so its hip,
+    // is the stance's one height -- the number the room's start body reads too (another test).
+    for (const r of [11.484, 10.3047, 11.0176, 7.13, null]) {
+      s.m.setPosedRoot(r);
+      const b = s.m.startBody()!;
+      expect(b.moveRoot, `standing, posed ${r}`).toBeNull();
+      expect(hipPoint(b)[1] - b.feet[1], `the hip, posed ${r}`).toBe(rootY('stand'));
+    }
     expect(s.m.jump(), `the jump refused: in the air ${s.w.airborne}, action ${s.w.action?.name ?? 'none'}`).toBe(true);
     s.m.walkFor(2 * TICK, { forward: 0, right: 0, boost: false });
     expect(s.w.action?.name).toBe('jump');
     s.m.setPosedRoot(15.059);
-    expect(s.m.startBody()!.moveRoot, 'a standing jump: JUMP_AIM_ROOT_BODIES_READING crouched').toBeNull();
+    expect(s.m.startBody()!.moveRoot, 'a standing jump: the start body on the stance\'s root').toBeNull();
   });
 });

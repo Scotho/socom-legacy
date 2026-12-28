@@ -3,7 +3,7 @@ import {
   InviteSearch, inviteHref, inviteOf, inviteUniverse, isLobbyId, lobbyInviteOf, locTextOf, uiCommandFold, widgetPad, withInviteButton as designWithInviteButton, withoutInvite, WORLD_OF_SOCOM,
   type AutoplayService, type BriefingRoomCommands, type CaptionSource, type ChannelListEntry, type DialogDesign, type GameLobbyCommands, type InviteLink,
   type LobbyService, type UiCommandHost, type UiScreen, type UiVarManager, type ValveStore, type WidgetHost, type WidgetPad, type ZAnimUiCommand,
-  INVITE_ROUTE,
+  INVITE_ROUTE, MEDIUS_STATUS,
 } from '@s2u/ui';
 import { directUniverse, LobbyLinkDirect, takeLobbyLinkDirect } from './lobbyLinkDirect';
 import { routeSegmentsOfPath } from './menuRoutes';
@@ -106,6 +106,8 @@ export interface HandOffOptions {
   id: string;
   /** The window's wait (a test's); absent, `INVITE_HANDOFF_WAIT_MS_ADAPTATION` on the clock. */
   wait?: (ms: number) => Promise<void>;
+  /** A CONNECT visit may end during the ping window. The receiving tab acts as soon as the offer arrives. */
+  canOffer?(): boolean;
   /**
    * Ping only, never an offer (a page that took its invite, INVITE_TAKEN_MARK_ADAPTATION): only a tab in a game lobby or
    * a match stops this one (its line); a free holder or an asking tab does not -- this page goes on to log in and that
@@ -140,7 +142,7 @@ export async function handOff(link: InviteLink, o: HandOffOptions): Promise<Invi
       return outcome;                                                    // free or asking: this page goes on (null)
     }
     const free = held.find((h) => h.busy === null);
-    if (free) {
+    if (free && (!o.canOffer || o.canOffer())) {
       ch.postMessage({ v: 1, type: 'offer', to: free.from, from: o.id, nonce, invite: { ...link } } satisfies Message);
       await wait(INVITE_HANDOFF_WAIT_MS_ADAPTATION);
       if (taken) return (outcome = 'taken');
@@ -220,9 +222,10 @@ export interface InviteMount {
   /**
    * LOBBY_LINK_DIRECT_ADAPTATION (`./lobbyLinkDirect`, OT.R121): the launcher's START on this lobby link found the disc kept
    * whole and its session signed in as `account`, so the login path runs behind the cover, its presses made for the player,
-   * until the GAME LOBBY or a screen where he must act. Absent: today's flow.
+   * until the GAME LOBBY or a screen where he must act. Skip menu sets online only for a signed-in
+   * launch without a link. Its destination is SOCOM II ONLINE, before the invite's join.
    */
-  direct?: { account: string } | null;
+  direct?: { account: string; online?: boolean } | null;
   id: string;
   open: InviteChannelOpen;
   wait?: (ms: number) => Promise<void>;
@@ -374,15 +377,23 @@ export async function copyText(text: string, nav: { clipboard?: { writeText(text
  * service itself is answered -- with no invite untouched, with one its two calls wrapped in place -- because the page's
  * lines (`./connectHost`'s absent-service and signed-in-elsewhere lines) are keyed on it (the review's 1).
  */
-export function guardInviteLogin(svc: LobbyService, mount: InviteMount | null, handed: (h: InviteHanded) => void): LobbyService {
+export function guardInviteLogin(svc: LobbyService, mount: InviteMount | null, handed: (h: InviteHanded) => void, admitted?: (q: object) => boolean): LobbyService {
   if (!mount?.link) return svc;
   // A page that took its invite (INVITE_TAKEN_MARK_ADAPTATION) only pings: a tab in a game or its lobby stops it, never an offer.
-  const ask = async (): Promise<InviteHanded | null> => (mount.link && mount.pending()
-    ? handOff(mount.link, { open: mount.open, id: mount.id, ...(mount.wait ? { wait: mount.wait } : {}), ...(mount.took ? { pingOnly: true } : {}) }) : null);
+  const ask = async (q: object): Promise<InviteHanded | null> => (mount.link && mount.pending()
+    ? handOff(mount.link, { open: mount.open, id: mount.id, wait: mount.wait, pingOnly: mount.took,
+        canOffer: () => !admitted || admitted(q) }) : null);
   const never = <T>(): Promise<T> => new Promise<T>(() => {});
   const login = svc.login.bind(svc), register = svc.register.bind(svc);
-  svc.login = async (q) => { const h = await ask(); if (h) { handed(h); return never(); } return login(q); };
-  svc.register = async (q) => { const h = await ask(); if (h) { handed(h); return never(); } return register(q); };
+  const guard = async <T extends { status: number }>(q: object, send: () => Promise<T>) => {
+    const h = await ask(q);
+    // The tab can leave CONNECT while waiting for another tab. Check at the actual send.
+    if (admitted && !admitted(q)) return { status: MEDIUS_STATUS.Fail };
+    if (h) { handed(h); return never<T>(); }
+    return send();
+  };
+  svc.login = q => guard(q, () => login(q));
+  svc.register = q => guard(q, () => register(q));
   return svc;
 }
 
@@ -418,7 +429,7 @@ const JOINING: ReadonlySet<number> = new Set([0x0f, 0x11, 0x13, 0x14]);
 interface MachineView {
   states: { top(): unknown };
   menu: unknown;
-  queue: { count: number };
+  queue: { count: number; switchMenu?(name: string): boolean };
   /** `inputTimer` (+0x900, `SuspendMenuInput`) and the popups LOBBY_LINK_DIRECT_ADAPTATION's presses wait on. */
   shell(): { currentName: string | null; switchState: number; inputTimer?: number; screen?: UiScreen | null; popups?: { shown(screen: UiScreen | null): boolean } } | null;
 }
@@ -427,14 +438,16 @@ export interface InviteSessionOptions {
   mount: InviteMount | null;
   briefing: { service?: Pick<AutoplayService, 'clearGameListFilter' | 'gameList'>; commands: Pick<BriefingRoomCommands, 'joinRoomForRandomGame'> };
   world: { commands: { rooms(): readonly ChannelListEntry[]; clan: { clanId: number } } };
-  gameLobby: { commands: Pick<GameLobbyCommands, 'randomGameFound' | 'game'>; socket: { link(): unknown } | null };
+  gameLobby: { profileRead?(): boolean; commands: Pick<GameLobbyCommands, 'randomGameFound' | 'game'>; socket: { link(): unknown } | null };
   /** The session's match (`LobbyMatch`; made after this part, so asked when needed). */
   match: () => { readonly blocked: boolean; roundClock(): number | null };
-  lobby: () => { up: boolean; state(): number; ticket(): string | null } | null;
+  lobby: () => { up: boolean; state(): number; ticket(): string | null; account(): string | null } | null;
   machine: () => MachineView;
   parts: {
     current: {
+      dialog?: { scripts?: { runtime: { isRunning(name: string): boolean } } | null };
       widgetHost: { animation(name: string | null, argument: string | null): boolean };
+      popup?(): { popup: { keep: boolean; valve: unknown } } | null;
       nodeCommand(cmd: ZAnimUiCommand): unknown;
       /** PLAT-15's set (LOBBY_LINK_DIRECT_ADAPTATION's presses): a control's spec, its enabled bit, a pad record to it. */
       widgets?: { specOf(name: string): unknown; enabled(spec: never): boolean; input(name: string, pad: WidgetPad, host: WidgetHost, focus?: number): boolean };
@@ -460,6 +473,8 @@ export interface InviteSession {
   busy(): InviteBusy | null;
   /** LOBBY_LINK_DIRECT_ADAPTATION (OT.R121): the login path runs behind the cover now -- nothing drawn, no pad read. */
   covering(): boolean;
+  /** The browser's first privacy notice must be visible even for a lobby link. */
+  revealLogin(): void;
   /** An invite taken from another tab: false when declined (this tab's own invite join armed or under way; defence in depth, LATER 89/70). */
   take(link: InviteLink): boolean;
   close(): void;
@@ -481,8 +496,11 @@ export function connectInvite(host: Pick<UiCommandHost, 'setBindingGate'>, o: In
    * LOBBY, the join is over whatever the disc's waits still count: the cover goes at once.
    */
   let sawSocket = false;
-  /** LOBBY_LINK_DIRECT_ADAPTATION: the login path's presses, for the address's own lobby link only. */
-  let direct: LobbyLinkDirect | null = o.mount?.direct && o.mount.link?.lobbyId ? new LobbyLinkDirect(o.mount.direct.account) : null;
+  // Browser adaptation. The launcher can request ONLINE only when no invite is pending.
+  const target = o.mount?.direct;
+  const online = link === null && target?.online === true;
+  let leavingConnect = false;
+  let direct = target?.account && (online || link?.lobbyId) ? new LobbyLinkDirect(target.account, online) : null;
   const locText = locTextOf(o.parts.o.captions ?? null);
   const search = new InviteSearch({
     ...(o.briefing.service ? { service: o.briefing.service } : {}),
@@ -591,14 +609,38 @@ export function connectInvite(host: Pick<UiCommandHost, 'setBindingGate'>, o: In
       }
       // LOBBY_LINK_DIRECT_ADAPTATION (OT.R121): behind the cover, LOGIN's CROSS, the persona form's CONNECT and USER
       // AGREEMENT's ACCEPT, once each; to the GAME LOBBY, past the join's start, or a reveal.
-      if (direct?.covering) { const c = direct.step(directView(dialog)); if (c) cross(c); }
-      if (link === null) return;
+      if (direct?.covering) {
+        const view = directView(dialog);
+        if (online) {
+          // Do not interrupt the game's progress messages (e.g. LOGIN's keep popup, research 144 §6).
+          const box = view.popup && o.parts.current?.popup?.()?.popup;
+          const authenticated = lobby?.up && lobby.state() === LOGGED_IN && !!lobby.ticket() && lobby.account() === direct.account;
+          if (same(dialog, WORLD_OF_SOCOM)) direct.reveal(authenticated ? 'online' : 'refused');
+          else if (same(dialog, 'dlgUsagePolicy.rdr') && !authenticated) direct.reveal('refused');
+          else if (view.popup && !(box && box.keep && !box.valve)) direct.reveal('refused');
+          // Browser shortcut only. Once this login and its server profile have both arrived,
+          // route to the normal agreement without sitting through CONNECT's fallback wait
+          // (research 157 §4). Slow and failed reads stay on the game's own path.
+          else if (authenticated && !view.popup && !view.suspended && !leavingConnect
+            && same(dialog, 'dlgNetConnect.rdr') && o.gameLobby.profileRead?.()
+            // After this sequence the native transition owns the next switch, even during its fade.
+            && o.parts.current?.dialog?.scripts?.runtime.isRunning('DownloadCharacterProfile')) {
+            leavingConnect = !!o.machine().queue.switchMenu?.('dlgUsagePolicy.rdr');
+          }
+        }
+        const c = direct.step(view);
+        if (c) cross(c);
+      }
+      if (link === null && !(online && direct?.covering)) return;
       // INVITE_FLOW_ADAPTATION: SELECT UNIVERSE, once per invite, when its list has come.
       if (!universeTried && same(dialog, INVITE_UNIVERSE_DIALOG) && o.universes.entriesEnded) {
         universeTried = true;
-        const name = inviteUniverse(link, listed()) ?? (direct?.covering ? directUniverse(listed()) : null);   // OT.R121: the launcher's rule
-        if (name !== null) start(INVITE_UNIVERSE_ANIMATION, name);
+        const servers = listed();
+        const name = (link && inviteUniverse(link, servers)) ?? (direct?.covering ? directUniverse(servers) : null);   // OT.R121: the launcher's rule
+        const advanced = name !== null && start(INVITE_UNIVERSE_ANIMATION, name);
+        if (online && !advanced) direct?.reveal('refused');
       }
+      if (link === null) return;   // Skip menu has no game to join.
       // INVITE_JOIN_ADAPTATION: SOCOM II ONLINE, logged in, its rooms answered, settled: the screen's own join_random_game, once.
       if (!same(dialog, WORLD_OF_SOCOM)) { settle = 0; return; }
       settle++;
@@ -609,6 +651,7 @@ export function connectInvite(host: Pick<UiCommandHost, 'setBindingGate'>, o: In
     },
     holds, busy, take,
     covering: () => direct?.covering ?? false,
+    revealLogin: () => direct?.reveal('refused'),
     close: () => { answers.close(); },
   };
 }

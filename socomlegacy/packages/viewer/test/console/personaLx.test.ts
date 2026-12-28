@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { personaEditHtml, personaHtml, personaItems, personaNewHtml } from '../../src/console/render/profile';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
+import { PERSONA_WORDS } from '../../src/console/adapters/profile';
+import { resetStreamerCache, setStreamerMode } from '../../src/streamerMode';
 import {
   createState, PERSONA_DELETE_ROW, PERSONA_EDIT_ROWS, PERSONA_GENDER_ROW, PERSONA_NEW_ROWS, type Adapters, type PersonaEditorView, type PersonaListView, type ProfileAdapter,
 } from '../../src/console/state';
@@ -50,7 +52,7 @@ describe('Profile: Personas, the list (LR-4)', () => {
   it('a row per persona (its name, its server, SIGNED IN on the session\'s), New persona the primary action, the match name; act and index each', () => {
     const { box, A } = draw({ row: 1 });
     const r = rows(box);
-    expect(r.map(label)).toEqual(['Hawk', 'Viper', 'New persona', 'Match name']);
+    expect(r.map(label)).toEqual(['Hawk', 'Viper', 'Save to card', 'Match name']);
     expect(r).toHaveLength(personaItems(A).length);
     r.forEach((x, i) => expect([x.dataset['act'], x.dataset['i']]).toEqual(['pfrow', String(i)]));
     expect(r.map(value)).toEqual(['', 'SIGNED IN', '', '']);
@@ -64,7 +66,7 @@ describe('Profile: Personas, the list (LR-4)', () => {
   it('a row whose Cross does nothing is muted (the session\'s persona the card does not hold, the empty card\'s note)', () => {
     const { box } = draw({ list: { ...LIST, rows: [], empty: 'No persona on this card', signedIn: 'Ghost', held: false } });
     const r = rows(box);
-    expect(r.map(label)).toEqual(['Ghost', 'No persona on this card', 'New persona', 'Match name']);
+    expect(r.map(label)).toEqual(['Ghost', 'No persona on this card', 'Save to card', 'Match name']);
     expect(r.map(muted)).toEqual([true, true, false, false]);
     expect(value(r[0]!)).toBe('SIGNED IN');
   });
@@ -86,6 +88,30 @@ describe('Profile: Personas, the list (LR-4)', () => {
 });
 
 describe('Profile: Personas, the editor and the new persona (LR-4)', () => {
+
+  it('identifies the selected card on both forms and distinguishes a local save from profile creation', () => {
+    const slotLine = 'Memory card 2';
+    const edit = draw({ screen: 'personaEdit', editor: { ...EDITOR, slotLine } }).box;
+    expect(edit.querySelector('.cx-checks')!.textContent).toContain(slotLine);
+    expect(label(rows(edit)[PERSONA_DELETE_ROW]!)).toBe('Remove from card');
+    const save = draw({ screen: 'personaNew', list: { ...LIST, slotLine } }).box;
+    expect(save.querySelector('.cx-checks')!.textContent).toContain(slotLine);
+    expect(save.textContent).toContain('Save an existing profile name');
+    expect(save.textContent).toContain('To create an online profile, ');
+  });
+
+  it('hides account names in the checks, editor labels and removal prompt in streamer mode', () => {
+    setStreamerMode(true);
+    try {
+      expect(draw().box.innerHTML).not.toMatch(/Hawk|Viper/);
+      expect(draw({ screen: 'personaEdit' }).box.innerHTML).not.toContain('Viper');
+      expect(PERSONA_WORDS.deleteLead('Viper')).not.toContain('Viper');
+    } finally {
+      localStorage.clear();
+      resetStreamerCache();
+    }
+  });
+
   it('the editor: list rows with their values, Gender a select with its pointer steps, Delete the danger action; act and index each', () => {
     const { box } = draw({ screen: 'personaEdit' });
     const r = rows(box);
@@ -116,13 +142,13 @@ describe('Profile: Personas, the editor and the new persona (LR-4)', () => {
     const { box } = draw({ screen: 'personaNew', row: 2 });
     const r = rows(box);
     expect(r).toHaveLength(PERSONA_NEW_ROWS);
-    expect(r.map(label)).toEqual(['Name', 'Home town', 'Gender', 'Create persona']);
+    expect(r.map(label)).toEqual(['Name', 'Home town', 'Gender', 'Save to card']);
     r.forEach((x, i) => expect([x.dataset['act'], x.dataset['i']]).toEqual(['pfnew', String(i)]));
     expect(r.map(value).slice(0, 3)).toEqual(['Enter a name', 'Optional', 'Male']);
     expect(r[2]!.querySelectorAll('button[data-act="pfnewstep"]')).toHaveLength(2);
     expect(r[2]!.classList.contains('is-focused')).toBe(true);
     expect(r[3]!.classList.contains('is-primary')).toBe(true);
-    expect(box.querySelector('h1.cx-title')!.textContent).toBe('New persona');
+    expect(box.querySelector('h1.cx-title')!.textContent).toBe('Save to card');
   });
 
   it('every card string is text', () => {

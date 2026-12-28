@@ -7,6 +7,9 @@ import type { Rgba } from '@s2u/gs';
 import { GAME_FRAME_DT } from '@s2u/scene';
 import { GS_SAMPLE_OFFSET, HUD_COLOURS, taggedName } from './hudLayout';
 import { FONT_TEXT_01, layoutText } from './hudFont';
+import type { MeshBasicNodeMaterial } from 'three/webgpu';
+import { observeHudSmoothing } from './hudPreferences';
+import type { nameGlyphs } from './hudTextNode';
 import { UiTextureExperiment } from './experimentalUiTextures';
 import type { UiSamplingSettings } from './experimentalUiSampling';
 import { RETICLE_TEXTURES, type ReticleBitmaps, type ReticleSampler } from './hudBitmaps';
@@ -151,19 +154,22 @@ const SCOPE_QUAD = 320;
 export const ARM_TINT: [number, number, number] = [204 / 255, 204 / 255, 31 / 255];
 
 /**
- * EMPTY_RETICLE_COLOUR_READING (research 321 sections 4.1 and 7.5, NU-3b C5): the arms' colour with nothing left to fire
- * (`FUN_005bdb00` answering 0) is `DAT_0040c0b8/bc/c0` (D:L70064-70072) -- past the file's bytes of its load segment
- * (.bss, zero-filled at load) and written by no line of the decompilation: (0, 0, 0), the arms black. A capture of an
- * empty M4A1's reticle settles it.
+ * EMPTY_RETICLE_COLOUR_READING (research 321 sections 4.1 and 7.5, NU-3b C5; LATER 2040): the arms' colour with nothing
+ * left to fire (`FUN_005bdb00` answering 0) is `DAT_0040c0b8/bc/c0` (D:L70064-70072): DARK GREY (24, 24, 24). The words
+ * are .bss in the file and r0001's export holds no writer of them, which is why this read (0, 0, 0) until 2026-12-04; the
+ * writer is a static initialiser -- r0004 `FUN_0042ac90` writes 24.0 to the three (D4:L362355-362357; read by
+ * `FUN_00215c10` D4:L76102-76111; r0001's twin `__sinit` at 0x003fe490 is absent from the export) -- and a GS dump of
+ * r0004 running shows it drawn: the arms' RGBAQ (24, 24, 24, 100) with an empty magazine, (200, 200, 24, 100) with ammo
+ * (record BATCH-D-r0004, RETICLE-EMPTY-r0004). Reading, pending review (the second read of the dump's bytes).
  */
-export const EMPTY_RETICLE_COLOUR_READING: readonly [number, number, number] = [0, 0, 0];
+export const EMPTY_RETICLE_COLOUR_READING: readonly [number, number, number] = [24, 24, 24];
 
 /**
  * The arms' colours (`FUN_00215c10`'s vertex colours, scaled so the rest one is the measured `ARM_TINT`); `range` is the
  * grey (130, 130, 130) of an aimed point inside the round's arming distance (`armingColour`; R94.16). NU-3b C5: the same
  * grey (`DAT_003dc588/90/98`) over a blocked muzzle (`blocked`, D:L69983-69992) and while a climb or a ladder's start is
- * on top (`climbing`, D:L70260-70266) -- named apart so the page can tell which test gave it -- and `empty`, the black
- * with nothing left to fire (`EMPTY_RETICLE_COLOUR_READING`). (Was, before NU-3b: rest, friendly, hostile and range.)
+ * on top (`climbing`, D:L70260-70266) -- named apart so the page can tell which test gave it -- and `empty`, the dark
+ * grey with nothing left to fire (`EMPTY_RETICLE_COLOUR_READING`). (Was, before NU-3b: rest, friendly, hostile and range.)
  */
 export type ReticleColour = 'rest' | 'friendly' | 'hostile' | 'range' | 'blocked' | 'climbing' | 'empty';
 const GAME_COLOUR: Record<ReticleColour, [number, number, number]> = {
@@ -1385,9 +1391,11 @@ export type DisplacedCameraAim = 'the round\'s line' | 'the frame\'s centre';
 
 /**
  * RETICLE_DISPLACED_CAMERA_AIM_ADAPTATION (AIM-AT-REST, the fresh review's F1-F2, 2026-11-22; research 321 s7.9; a
- * browser adaptation, no original): where the page's DRAWN camera is displaced off the game's -- H309's body-side
- * pull-backs and near clearance (`./playerCamera` `draw`, `NEAR_CLEARANCE_ADAPTATION`), the jump's overhead cap
- * (`JUMP_OVERHEAD_CAMERA_ADAPTATION`) -- the frame's centre is no longer on the round's line. The original has no
+ * browser adaptation, no original): where the page's DRAWN camera is displaced off the game's -- since the jump cap's
+ * removal (2026-12-15, research 90 §10.3) by nothing a living player's camera does (`./playerCamera` `draw`: only the
+ * dead player's look-down guard, with no reticle); until then by the jump's overhead cap (`JUMP_OVERHEAD_CAMERA_ADAPTATION`)
+ * and, before CAMERA C1 (LATER 2248, research 90 §10.2), by H309's body-side pull-backs and near clearance
+ * (`NEAR_CLEARANCE_ADAPTATION`), all removed, so the own reticle is the frame's exact centre -- the frame's centre is no longer on the round's line. The original has no
  * displaced drawn camera: its HUD's centre is `320 + kit+0x18 + kit+0x20` (`FUN_00216770` D:L70421-70424), the frame's
  * centre plus the knock, always. So which the player sees there is the owner's choice: `'the round\'s line'` (the
  * default, as v0.4.29 shipped) -- the game's aim point projected through the drawn camera (`matchFirearm` `aimReticle`)
@@ -1433,7 +1441,7 @@ export function pipCentre(
 }
 
 /**
- * RETICLE_CORNER_TRUNCATION_READING (Craig's playtest, 2026-11-22, a release blocker; research 321 s7.9): whether the
+ * RETICLE_CORNER_TRUNCATION_READING (Scotho's playtest, 2026-11-22, a release blocker; research 321 s7.9): whether the
  * ring's and the pip's corners are truncated to whole PS2 pixels. The read says the original does (`FUN_00216770`
  * D:L70428-70430; `FUN_00364770` D:L261801-261802), but the port's aim is a fresh 3D projection each frame
  * (`matchFirearm` `aimPoint`) with a float wobble far under a pixel, and the pip (16x16) rests with its corner exactly
@@ -1728,6 +1736,30 @@ export function reticleShown(o: { walking: boolean; spawned: boolean; dead: bool
 }
 
 /**
+ * SCOREBOARD-SCOPE-MASK -- a DEPARTURE FROM THE ORIGINAL, THE OWNER's (OT.R225: "land it and don't have an option for it,
+ * it stays on as a recorded departure", 2026-12-09; first seen in a developer's playtest, 2026-12-06,
+ * the M82A1A on Crossroads: scoped in, or with the binoculars up, the scoreboard took the scope's black away and left the
+ * zoomed world bare under the board). NOT parity: by the reading the original does the same -- while the scoreboard is up
+ * its HUD's tick hides the reticle object every frame (research 87 section 12, D:L56808-56828; the atlas's CHUD+0x11dfc
+ * reading, `FUN_001f7ff0` D:L56815, the object's Off slot 0x18), and the scope's tube `ret_scope_01`, its ring
+ * `ret_scope_02` and the binoculars' `ret_binocs` are that object's bitmaps (`BitmapReticule_Init`, research 321 R321.6);
+ * no capture of it. The divergence keeps the scope's and the binoculars' mask -- with the black bars beside it on a wide
+ * frame -- drawn under the board; the arms, the pip, the meter, a target's name and bar, the threat marks and the night
+ * goggles stay hidden as the original hides them, and the tactical map, a round screen and the death still hide all of
+ * it. The board draws over the mask (the HUD's pass after the reticle's, `main.ts`). On by the owner's ruling, with no
+ * player option and no setting; off would be the original's (a reading, no capture).
+ */
+export const SCOREBOARD_SCOPE_MASK_OWNER = true as boolean;
+
+/**
+ * Whether the scope's or the binoculars' mask stays drawn while the reticle is hidden (`SCOREBOARD_SCOPE_MASK_OWNER`):
+ * the scoreboard up and every other gate of `reticleShown` open.
+ */
+export function scopeMaskKept(o: { walking: boolean; spawned: boolean; dead: boolean; tacMap: boolean; scoreboard: boolean; screenUp: boolean }): boolean {
+  return SCOREBOARD_SCOPE_MASK_OWNER && o.scoreboard && reticleShown({ ...o, scoreboard: false });
+}
+
+/**
  * PAR-94 B3 (research 322 §4.1 B3, D5; the sprint 40 ledger's C84): `/testroom`'s `spawned` -- whether its frame draws the
  * walker's kit, the HUD and the reticle, at all. Not while its ARMORY is open: the original has no HUD while an
  * equipment screen is up (the lobby's ARMORY is a menu state's; offline the mission's selection comes before the load,
@@ -1739,20 +1771,28 @@ export function pageSpawned(o: { room: boolean; spawned: boolean; armoryOpen: bo
   return !o.armoryOpen && (!o.room || o.spawned);
 }
 
+type GlyphMaterial = MeshBasicMaterial | MeshBasicNodeMaterial;
 export class Reticle {
   /** R376: the grain's mode (`NVG_GRAIN_OWNER` unless a test asks for the other). */
   private readonly nvgGrain: NvgGrainMode;
-  constructor(opts: { nvgGrain?: NvgGrainMode } = {}) { this.nvgGrain = opts.nvgGrain ?? NVG_GRAIN_OWNER; }
+  private readonly nameGlyphs?: typeof nameGlyphs;
+  constructor(opts: { nvgGrain?: NvgGrainMode; nameGlyphs?: typeof nameGlyphs } = {}) {
+    this.nvgGrain = opts.nvgGrain ?? NVG_GRAIN_OWNER;
+    this.nameGlyphs = opts.nameGlyphs;
+  }
   private readonly sampling = new UiTextureExperiment();
   /** Test-room-only browser experiment (research 260); aim, spread and timing stay in the original path. */
-  setExperimentalSampling(settings: UiSamplingSettings): void { this.sampling.set(settings); }
+  setExperimentalSampling(settings: UiSamplingSettings): void {
+    this.sampling.set(settings);
+    this.updateNameSampling();
+  }
   private readonly scene = new Scene();
   private readonly camera = new OrthographicCamera(0, 1, 0, 1, -1, 1);
   private meshes: { part: Quad['part']; mesh: Mesh }[] = [];
   private scopeMeshes: Mesh[] = [];
   private bars: Mesh[] = [];
   private textures: DataTexture[] = [];
-  private materials: MeshBasicMaterial[] = [];
+  private materials: (MeshBasicMaterial | MeshBasicNodeMaterial)[] = [];
   private armMaterial: MeshBasicMaterial | null = null;
   private fixedMaterial: MeshBasicMaterial | null = null;
   /** NU-3a: set 3's sight -- `ret_rocket_01` in the arms' tint, sampled at `LAUNCHER_SIGHT_UV` -- or null when not served. */
@@ -1797,6 +1837,8 @@ export class Reticle {
   /** CROSSHAIR-COLOUR (`setRestTint`, a browser adaptation): this browser's resting tint, or null for the game's own. */
   private restTint: [number, number, number] | null = null;
   private on = false;
+  /** SCOREBOARD-SCOPE-MASK: the scope's or the binoculars' mask drawn while `on` is false (`setMaskKept`). */
+  private maskKept = false;
   private frame = { width: 0, height: 0 };
   private readonly size = new Vector2();
   /** WEAPON: the accuracy pip (`stepPip`), its mesh and material, and the frames it has faded over. */
@@ -1813,9 +1855,11 @@ export class Reticle {
   private targetName: string | null = null;
   private targetBar: number | null = null;
   private font: { width: number; height: number } | null = null;
-  private glyphMaterials: Record<'text' | 'shadow', MeshBasicMaterial> | null = null;
+  private glyphMaterials: Record<'text' | 'shadow', GlyphMaterial> | null = null;
+  private unwatchFont?: () => void;
+  private smoothNames = true;
   /** Authored CPU name accents: shared per ink, disposed with the font; ordinary text still uses its native material. */
-  private glyphInks = new Map<string, MeshBasicMaterial>();
+  private glyphInks = new Map<string, GlyphMaterial>();
   private glyphMeshes: Record<'text' | 'shadow', Mesh[]> = { text: [], shadow: [] };
   private barMeshes: Record<'fill' | 'lost', Mesh> | null = null;
   /**
@@ -2024,12 +2068,18 @@ export class Reticle {
     if (font) {
       const map = texture(font, true);   // the HUD's `flipRows`'d font atlas (`./matchFirearm`): keyed turned back (HD.R8)
       this.textures.push(map);
-      const glyph = (rgba: readonly number[]): MeshBasicMaterial => {
-        const m = new MeshBasicMaterial({ map, transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, fog: false, toneMapped: false, color: new Color().setRGB(rgba[0]!, rgba[1]!, rgba[2]!), opacity: rgba[3]! });
+      const Glyph = this.nameGlyphs?.Material ?? MeshBasicMaterial;
+      const glyph = (rgba: readonly number[]) => {
+        const m = new Glyph({ map, transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, fog: false, toneMapped: false,
+          color: new Color().setRGB(rgba[0]!, rgba[1]!, rgba[2]!), opacity: rgba[3]! });
         this.materials.push(m);
         return m;
       };
       this.glyphMaterials = { shadow: glyph(TARGET_NAME_LOOK_READING.shadow), text: glyph(TARGET_NAME_LOOK_READING.text) };
+      if (this.nameGlyphs) this.unwatchFont = observeHudSmoothing(enabled => {
+        this.smoothNames = enabled;
+        this.updateNameSampling();
+      });
       this.font = { width: font.width, height: font.height };
     }
     const flat = (rgba: readonly number[], part: 'fill' | 'lost'): Mesh => {
@@ -2053,6 +2103,12 @@ export class Reticle {
   setAimPoint(nx: number, ny: number): void { this.aim = [nx, ny]; }
 
   setVisible(on: boolean): void { this.on = on; }
+
+  /**
+   * SCOREBOARD-SCOPE-MASK (`scopeMaskKept`, the owner's to rule): with the reticle hidden, the scope's or the binoculars'
+   * mask and its black bars still drawn -- nothing else of the reticle.
+   */
+  setMaskKept(on: boolean): void { this.maskKept = on; }
 
   /**
    * The HUD's drawn size and the knock's offset, PS2 pixels (`./accuracy`'s `reticle()`): the arms pushed out by
@@ -2263,9 +2319,10 @@ export class Reticle {
    * CROSSHAIR-COLOUR (product track, **a browser adaptation** with no original; `./crosshairColour`, proposed for the
    * owner's ruling): this browser's own resting colour for the arms, as the page's tint (0..1 a channel, the frame's own
    * values), or null for the game's (200, 200, 24). Only the rest state takes it -- the teammate's green, the enemy's
-   * red, the greys and the black are the game's signals (`FUN_00215c10`) and are drawn as before -- and the game's own
-   * state (`state().colour`) is untouched: it changes what `rest` is drawn in, never which state the arms are in. Kept
-   * across a map's bitmaps (`setBitmaps`); set 3's sight takes it with the arms, the ring and the dot stay untinted.
+   * red, the greys and the empty dark grey are the game's signals (`FUN_00215c10`) and are drawn as before -- and the
+   * game's own state (`state().colour`) is untouched: it changes what `rest` is drawn in, never which state the arms are
+   * in. Kept across a map's bitmaps (`setBitmaps`); set 3's sight takes it with the arms, the ring and the dot stay
+   * untinted.
    */
   setRestTint(tint: readonly [number, number, number] | null): void {
     this.restTint = tint ? [tint[0], tint[1], tint[2]] : null;
@@ -2335,10 +2392,17 @@ export class Reticle {
 
   /** NU-3b C4: the name's glyphs (`layoutText` at `TARGET_NAME_SCALE`, the shadow one unit off) and the bar's two quads. */
   private renderTarget(): void {
-    const t = this.targetDrawn();
+    const t = this.on ? this.targetDrawn() : null;   // SCOREBOARD-SCOPE-MASK: no name or bar over a kept mask
     const s = this.frame.height / PS2_HEIGHT;
     const used = { text: 0, shadow: 0 };
     if (t && this.glyphMaterials && this.font) {
+      // A pack restores the minification filter it saved on entry. The user may have switched
+      // smoothing since then. Keep mipmapped replacements intact and sync the original on return.
+      const map = this.glyphMaterials.text.map!;
+      if (map.minFilter !== map.magFilter && !map.generateMipmaps && !map.mipmaps?.length) {
+        map.minFilter = map.magFilter;
+        map.needsUpdate = true;
+      }
       const { glyphs } = layoutText(t.name, t.pen[0] / s, t.pen[1] / s, TARGET_NAME_SCALE);
       const [dx, dy] = FONT_TEXT_01.dropShadow.pixels;
       for (const pass of ['shadow', 'text'] as const) {
@@ -2371,7 +2435,25 @@ export class Reticle {
     }
   }
 
-  private glyphInk(rgb: readonly number[]): MeshBasicMaterial {
+  private updateNameSampling(): void {
+    if (!this.glyphMaterials || !this.nameGlyphs) return;
+    const { text, shadow } = this.glyphMaterials;
+    const smooth = this.smoothNames && !this.sampling.settings.enabled;
+    if (!(text instanceof this.nameGlyphs.Material) || !!text.colorNode === smooth) return;
+    // Only the name atlas needs bilinear taps for the contour fit. Leave all other textures alone.
+    const map = text.map!;
+    map.magFilter = smooth ? LinearFilter : NearestFilter;
+    if (!map.generateMipmaps && !map.mipmaps?.length) map.minFilter = map.magFilter;
+    map.needsUpdate = true;
+    const node = smooth ? this.nameGlyphs.node(map) : null;
+    for (const material of [text, shadow, ...this.glyphInks.values()]) {
+      if (!(material instanceof this.nameGlyphs.Material)) continue;
+      material.colorNode = node;
+      material.needsUpdate = true;
+    }
+  }
+
+  private glyphInk(rgb: readonly number[]): GlyphMaterial {
     const key = rgb.join(',');
     let ink = this.glyphInks.get(key);
     if (!ink) {
@@ -2431,7 +2513,10 @@ export class Reticle {
     // THREAT-MARKS: the eight quads outside the reticle's gate (THREAT_DEAD_FADE_READING): with the reticle off (a death),
     // the scene draws them alone.
     const threat = this.layThreat();
-    const reticleOn = this.on && this.meshes.length > 0;
+    // SCOREBOARD-SCOPE-MASK (`scopeMaskKept`, the owner's to rule): the reticle hidden, its scope's or binoculars' mask kept.
+    const masked = !this.on && this.maskKept
+      && ((this.mode === 'scope' && this.scopeMeshes.length > 0) || (this.mode === 'binoculars' && this.binocMeshes.length > 0));
+    const reticleOn = (this.on || masked) && this.meshes.length > 0;
     if (!reticleOn) {
       if (!threat) return;
       for (const child of this.scene.children) if (!this.threatMeshes.includes(child as Mesh)) child.visible = false;
@@ -2472,7 +2557,7 @@ export class Reticle {
       // #982 review B1 (reading, pending review): not hidden by the binoculars -- `FUN_00215250` fades it 32 a frame and
       // hides it at zero (D:L69738-69750, r0001; `setPip`), and `ChangeReticule` type 7 never hides `+0x1f0`
       // (`FUN_00213e20` D:L69510-69571); the mask's quads, second-list members, draw over it. Was: `&& !binocs`.
-      this.pipMesh.visible = !!p && this.pip.alpha > 0 && !none;
+      this.pipMesh.visible = !!p && this.pip.alpha > 0 && !none && !masked;   // SCOREBOARD-SCOPE-MASK: the mask alone
       if (p) {
         const s = layout.scale;
         const src = this.set === 4 ? meterCentreSource(GRENADE_METER_CENTRE_OWNER, this.laid, { aim: this.aim, offset: this.offset }) : { aim: this.aim, offset: this.offset };
@@ -2601,6 +2686,8 @@ export class Reticle {
   }
 
   private clear(): void {
+    this.unwatchFont?.();
+    this.unwatchFont = undefined;
     this.sampling.clear();
     for (const { mesh } of this.meshes) { this.scene.remove(mesh); mesh.geometry.dispose(); }
     for (const mesh of [...this.scopeMeshes, ...this.bars, ...this.nightMeshes, ...this.grainMeshes, ...this.binocMeshes, ...this.meterMeshes.map((m) => m.mesh)]) { this.scene.remove(mesh); mesh.geometry.dispose(); }

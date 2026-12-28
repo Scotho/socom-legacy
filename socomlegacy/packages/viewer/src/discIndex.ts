@@ -1,4 +1,7 @@
-import { listMaps, type AssetSource, type MapInfo } from '@s2u/archive';
+import { listMaps, mapArchiveId, type AssetSource, type HttpAssetSource, type MapInfo } from '@s2u/archive';
+import type { DiscExtractRecord } from './discExtract';
+import type { KeptDiscCheck } from './discExtractRecord';
+import { modOverridesActive } from './mods/override';
 
 /**
  * A dropped disc's map list and what would not read in it (PL-11, wave-1 B13's carry-over). `listMaps` offers an
@@ -15,6 +18,16 @@ export async function listDiscMaps(source: AssetSource): Promise<{ maps: MapInfo
   const problems: IndexProblem[] = [];
   const maps = await listMaps(source, (path, message) => problems.push({ path, message }));
   return { maps, problems };
+}
+
+/** A served tree's maps, named by its index, and the maps a mod adds to it (`./mods/override`), named from their own archives. */
+export async function listServedMaps(source: HttpAssetSource): Promise<{ maps: MapInfo[]; problems: IndexProblem[] }> {
+  const maps = await source.maps();
+  if (!modOverridesActive()) return { maps, problems: [] };
+  const served = new Set(maps.map((m) => m.path));
+  const paths = (await source.list()).filter((p) => mapArchiveId(p) !== null && !served.has(p));
+  const added = await listDiscMaps({ list: async () => paths, read: (path) => source.read(path) });
+  return { maps: [...maps, ...added.maps], problems: added.problems };
 }
 
 /** `RUN/MP7.ZDB` -> `MP7.ZDB`; the reason without the path when the reader already led with it. */
@@ -62,4 +75,39 @@ export function bootSource(served: boolean, hasServed: boolean, pendingIso: bool
   if (opened) return 'wait';
   if (served && hasServed) return pendingIso ? 'wait' : 'served';
   return 'offer-disc';
+}
+
+/** What `bootChoice` asks of the page, each read when it is needed: a disc may be chosen while the page comes up. */
+export interface BootParts {
+  /** `?devmode` names a served tree, and whether it answers. */
+  served: boolean;
+  hasServed(): Promise<boolean>;
+  /** A disc was chosen on this visit (its check may still run, or have refused it); its maps are being listed; a source is open. */
+  choosing(): boolean;
+  pending(): boolean;
+  opened(): boolean;
+  /** The check of the disc kept in this browser (`./discExtractRecord` `checkKeptDisc`); null, never looked for (the replay viewer's frame). */
+  kept: (() => Promise<KeptDiscCheck>) | null;
+  /** The check is slow (`KEPT_LOOK_WAIT_MS_ADAPTATION`), or will never answer: the disc page is offered while it runs. */
+  slow(): void;
+}
+
+/** How long the test room says it is reading the kept disc before it offers the disc page too. Chosen, not measured. */
+export const KEPT_LOOK_WAIT_MS_ADAPTATION = 5000;
+
+/**
+ * TESTROOM-KEPT-DISC (LATER 2469): `bootSource` with the disc kept in this browser before the disc page: where the page
+ * would ask for a disc and none was chosen on this visit, a disc kept whole is opened instead. A disc chosen while the
+ * check runs wins over it, as does the served tree. A storage that never answers does not keep the way in from the visitor
+ * (`slow`); the check's answer still counts when it comes. A browser adaptation.
+ */
+export async function bootChoice(p: BootParts): Promise<'served' | 'offer-disc' | 'wait' | { kept: DiscExtractRecord }> {
+  const hasServed = p.served ? await p.hasServed() : false;
+  const now = (): ReturnType<typeof bootSource> => bootSource(p.served, hasServed, p.pending(), p.opened());
+  const asks = (): boolean => now() === 'offer-disc' && !p.pending() && !p.choosing();
+  if (!p.kept || !asks()) return now();
+  const offer = setTimeout(() => { if (asks()) p.slow(); }, KEPT_LOOK_WAIT_MS_ADAPTATION);
+  const found = await p.kept().catch(() => null);
+  clearTimeout(offer);
+  return found?.state === 'whole' && found.record && asks() ? { kept: found.record } : now();
 }

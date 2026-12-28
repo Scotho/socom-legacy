@@ -133,12 +133,12 @@ Repository validation: `npx tsc --noEmit -p tools` passes; `npx vitest run tools
 
 The plan includes concrete tests and source-gate tasks. None of these owed captures is concealed behind a “complete map” badge. Existing deliberate owner differences and earlier launch-page work are preserved.
 
-## 7. HDD maps: pending data, explicitly excluded from source-complete count
+## 7. HDD maps: data in hand since 2026-12-22, not audited, excluded from source-complete count
 
 | Map | Reported SOCOM II mode | Current status | Work when locally available |
 |---|---|---|---|
-| After Hours | Suppression | HDD archive unavailable; no source/runtime audit claimed | Identify revision and hash, inspect all reader/AI/scene/effect/controller paths, then run the same mode/environment/turret/collision review |
-| Liberation | Escort | HDD archive unavailable; no source/runtime audit claimed | Resolve NPCs/regions/staging independently; do not copy another Escort map's delays, then full environment audit |
-| Last Bastion | Breach | HDD archive unavailable; no source/runtime audit claimed | Resolve bomb/barrier/strike/weapon placement independently, then full source and route audit |
+| After Hours (MP63) | Suppression | Package read and pinned; no source/runtime audit claimed | Inspect all reader/AI/scene/effect/controller paths, then run the same mode/environment/turret/collision review |
+| Liberation (MP74) | Escort | Package read and pinned; no source/runtime audit claimed | Resolve NPCs/regions/staging independently; do not copy another Escort map's delays, then full environment audit |
+| Last Bastion (MP54) | Breach | Package read and pinned; no source/runtime audit claimed | Resolve bomb/barrier/strike/weapon placement independently, then full source and route audit |
 
-These three remain MAP-12 pending. Their names do not justify assigning invented archive IDs, asset counts or implementation estimates. No additional confirmation is required to finish the 22 available maps' research; lack of HDD data is a bounded coverage limitation, not a reason to stop the retail audit.
+The archive numbers and modes are the packages' own headers' (r0004's `.CDB` form, `packages/archive/src/cdb.ts`; pinned in `packages/archive/src/dlcMaps.ts`): a reading, pending review. The audits are MAP-12 and R4B-22, one a map.

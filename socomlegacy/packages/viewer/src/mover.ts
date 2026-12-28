@@ -1,12 +1,13 @@
 import {
-  ALL_LAYERS, buildGrid, cellAt, regionMask, isCameraSurface, isWallSurface, materialTable, modelGate, polygonNormal, probeGround, ringCells, segmentHit, segmentHits, selectFloor, surfaceWord, surfaceMaterial, upNormal,
+  ALL_LAYERS, buildGrid, cellAt, regionMask, isCameraSurface, isWallSurface, materialTable, modelGate, polygonNormal, probeGround, ringCells, segmentHits, selectFloor, surfaceWord, surfaceMaterial, upNormal,
   GameFrameAccumulator, GAME_FRAME_DT, SEAL_LOCOMOTION, SEAL_TUNING, DEFAULT_SIDEARM, DEFAULT_WEAPON,
   type CollisionObject, type CollisionOwner, type SegmentHit as SegmentHitOf, type MotionClip, type Grid, type GridParams, type Hit, type WorldPoly,
 } from '@s2u/scene';
+import { R0004_NODE_NAME_PREFIX } from '@s2u/scene';
 import type { GroundWish, Pose } from './camera';
 import { airBands, oneShotSeconds, SEAL_ANIMS } from './locomotion';
 import { landingKind, sealTuning, type LandingKind } from './physics';
-import { SLIDE_DISC_SURFACE_KIND, SLIDE_SPAN_MIN, slideSpanOf, steepGroundFrame } from './steepSlide';
+import { SLIDE_DISC_SURFACE_KIND, SLIDE_SPAN_MIN, slideFloorSearch, slideSpanOf, steepGroundFrame } from './steepSlide';
 import type { TraversalPose } from './animator';
 import type { GateTop } from './net/actionGate';
 import { SCOPE_SLOW } from './zoom';
@@ -17,6 +18,10 @@ import { OrderedBoundsIndex } from './orderedBoundsIndex';
 import { contactSlide, type OtherBody } from './pushApart';
 import { CLIMBABLE, CORNER_DOT, footStepOffset } from './climb';
 import { weaponLineLengthOf, WEAPON_LINE_NO_FIREPOINT, WEAPON_LINE_ONE_SIDED_READING } from './weaponLine';
+import { weaponLinePush } from './weaponLinePush';
+import { easeF32 } from './weaponRaise';
+import { canPitchOf, seedWeaponCache, stepWeaponCache, type WeaponCacheInput, type WeaponCacheState } from './weaponCache';
+import { modelPointsOf } from './weaponPoints';
 import { FootPlant, TURN_IN_PLACE } from './footPlant';
 import {
   actionClipOf, GROUND_PLAY_PHASE, groundClipOf, oneShotPhase, PRONE_TILT_EASE_BASIS_READING, rootTiltStart, rotateByQuat, stepRootTilt,
@@ -101,9 +106,10 @@ type GroundCorrection = (feet: readonly [number, number, number]) => readonly [n
  *   probe line as a wall (`wallProbeHeights`), the original's segment query lifted by `step_height` (issue #111,
  *   research 217 s2.6, research 86 s6.5). One steeper than `max_slope` 50 degrees is not refused either (LATER 590,
  *   closed, research 217 s2.7): the segments at `step_height` stop a steep face they meet (`FUN_0054aa30` D:L415167),
- *   and on the ground it slides (`./steepSlide`, research 201 §3); one down to
+ *   and on the ground it slides (`./steepSlide`, research 201 §3); one less than
  *   `ground_touch_distance` 8 under the feet is stepped down to (`READERC.ZAR/dynamics.rdr`,
- *   reCOM `zCharacter/char_dyn.cpp:17-20`; research 17 section 8's `+0x14..+0x1c`). No floor, and the step is refused.
+ *   reCOM `zCharacter/char_dyn.cpp:17-20`; research 17 section 8's `+0x14..+0x1c`), 8 or more taken off from (r0004
+ *   D4:L497305's `<=`). No floor, and the step is refused.
  *   The origin is y + the probe's lift (`Walker.probeLift`, PROBE-ORIGIN, LATER 785): r0004's floored root,
  *   max(the skeleton root's height, 11.48 standing / 5.0 crouched / 0 prone) -- 11.48 standing, 5.504 crouched, so a
  *   standing body's window reaches the feet + 12.48 (the r0004 origin trace; research 80 s7). The origin is one per
@@ -209,6 +215,24 @@ export const EYE_HEIGHT = 15.4;
 export const BODY_RADIUS = 3.5;
 /** FUN_0054aa30 D:L415166/416025-416044; FUN_005483d0 D:L413432/413538, RAM0x44c268. */
 export const AI_HULL_READING = { ahead: 1.4, still: 0.0005, slope: 0.6427876353263855 } as const;
+/**
+ * R0004-MOVER row 7, Codex C86 (3) (reading, pending review; research 334 s3 and s9): the sides the AI's centre line
+ * (`Walker.glideAi`) meets a polygon of a node the r0004 map patch ADDS (an owner path holding `R0004_NODE_NAME_PREFIX`).
+ * `'one-sided'` (built): the 105 nodes of `r0004MapPatchTable.ts` are added by 76 export functions, which hold exactly 105
+ * calls of the node constructor `FUN_003343d0` -- one a node -- and the constructor clears `+0x80` bit 1
+ * (D4:L236898-236899). The patch's eleven stores to `+0x80` are five bit-0 clears (MP1, D4:L186515-186531), four
+ * whole-byte copies between level nodes (MP51, D4:L183837-183945), one more (MP62's di2 from di3, `FUN_002db3d0`
+ * D4:L185700) and g14_5's byte copied onto itself (D4:L185495): none sets bit 1 on a node the patch adds. So
+ * `FUN_002eff40` gives the node the side word 0x20 (D4:L195766-195773). The fresh review of 520cb5dadd read the node
+ * vtable's +0x40 (`FUN_003357d0`) and +0x18 `AddChild` (`FUN_003334e0`, called at MP82's D4:L190790-190791) and their
+ * callees three calls deep: no `+0x80` store. Patch nodes are built directly, never instanced, so research 382 s8's
+ * instance copy never reaches them. `'two-sided'`: the alternative left open only by a bit-1 writer not of the
+ * `& 0xfd | 2` form. [reading: settled by an r0004 capture -- the MP82 VIP walked into `r0004@0x2e7850` from
+ * (2066, 27.54, 1370) heading -z, held or dropped, or a RAM read of that node's `+0x80` byte after the load]
+ */
+export const AI_LINE_PATCH_NODE_SIDES_READING = 'one-sided' as 'one-sided' | 'two-sided';
+/** Whether an owner's path is a node the r0004 map patch added (`applyR0004MapPatch` names them `r0004@<pc>`). */
+const isPatchNodePath = (path: string): boolean => path.split('/').some((seg) => seg.startsWith(R0004_NODE_NAME_PREFIX));
 
 /**
  * No step moves further than this at once, so a wall 3.5 away cannot be stepped through at any speed. LATER 1148: the walk's
@@ -343,7 +367,7 @@ export const AIR_WALLS_PER_TICK_READING = 'per-frame' as 'per-frame' | 'per-tick
  * correction once: asked + (cast resolved - cast)) leaves a jammed frame moved by (1 - k) of its asked move and fails the
  * ditch capture's held take-off frame (m51DitchBlock.disc.test.ts, 3 of 6 red); MP64's respawn 181 rests at the same
  * point under both (1390.440, 9.321, 2438.177; the two differ only on the first frame's in-between ticks) -- the hub's
- * trace of 2026-11-29, D:/s2u-records/AIR-WALLS-PORTLOG-hub/n1-bridges.txt. Settled by the same capture.
+ * trace of 2026-11-29. Settled by the same capture.
  */
 export const AIR_FRAME_CAST_READING = 'frame-dt' as const;
 /**
@@ -528,6 +552,53 @@ export const PRONE_PROBE_TILT_READING = 'root' as ProneProbeTilt;
  */
 export const WALL_HEAD_LINE_READING = 'posed' as 'posed' | 'idle';
 /**
+ * H110 (HUMAN_TASKS H110; research 217 s2.2a): the head line under the owner's switch. NOT a reading of the original: the
+ * original's controlled body casts ONE head segment (r0001 `FUN_0054aa30` D:L415437-415537; r0004's twin 0x0054f700 has
+ * no decompiled body, D4:L454785-454786) at the posed head + 2 (D:L415443, D:L415459; `WALL_HEAD_LINE_READING`,
+ * `wallHeadLine`), its END on one of two arms (D:L415471-415483): along the travel, or -- the frame still or forward, and
+ * the body raised (the top play's looped bit 0x40, D:L415475-415476, with `FUN_00286c90(+0x458)` over 0,
+ * D:L415477-415479), prone (the stance word 2) or in
+ * 0x11 / 0x13 / 0x19 (D:L415480-415482) -- along the facing by 1.1 x the firepoint's forward part (D:L415472;
+ * `HEAD_LINE_MUZZLE_READING`; the raise arm: 'raised', below). The owner answered the row on 2026-12-13 (R2503): "DROP THE
+ * HEAD LINE (the head-height wall check; prone stops at stairs and kerbs)". The row did not tell him the same line's
+ * muzzle arm holds a body off a wall (three captured stand-offs: prone 16.04, the crouch run's release to 12.88, the
+ * raised rifle at a wall over the head), so the main controller put the choice back to him with three values
+ * (2026-12-15), and until his word the switch ships the original's:
+ * - `'cast'` (SHIPPED): the line whole, as the original and as before H110.
+ * - `'dropped'`: no head segment at all, his words taken literally. The walls are met by the low lines alone (the centre
+ *   and the side lines at the feet + 6.5 standing and crouched, + 3.0 prone: `WALL_PROBE_READING`), so a lintel or a bar
+ *   above them is walked or crawled under; and the muzzle arm's stand-offs go with the line -- prone stops on the
+ *   centre's 12.32 off a wall (the capture's 16.04), the crouch run's release and the stance transitions push nothing
+ *   (`CROUCH_RUN_RELEASE_PUSH_READING`; the capture's 5.85 -> 12.88), and the raise arm (built 2026-12-15 as `'raised'`,
+ *   below, switched off) has nothing to raise.
+ * - `'stand-off-only'`: the segment is cast only when its end takes the muzzle arm -- the split is the original's own
+ *   test, nothing invented -- so the captured stand-offs are the original's to the digit, and a body whose line would run
+ *   along the travel (walking, running, crouch-walking, crouch-running, not raised) walks under a lintel. It still stops
+ *   where the muzzle arm meets a face at the head's height: prone at a bar from about 5.6 to 7, a body in a stance
+ *   transition under a lintel. (The raise arm, built 2026-12-15, is `'raised'`'s alone: it is not offered with this
+ *   value, so a raised body here walks under a lintel as any body whose line runs along the travel.)
+ * - `'raised'` (LATER 1578, research 391 section 11.14; built 2026-12-15, SWITCHED OFF: the fourth value, for the same
+ *   choice): 'cast' WITH the original's raise arm -- `HEAD_LINE_RAISED_ARM_READING`. A body with the rifle up is held
+ *   off a wall taller than its head at 1.1 x its cached firepoint's forward part, as PC 1's capture of the original has
+ *   it (a walk-in at M51's `g160_1`: 15.2, 12.74, 11.38 and 15.9 u for the full stick, the half stick and the looks 20
+ *   up and down; the port with this value alone 15.80, 12.73, 12.14 and 16.20 -- three in the capture's range, the look
+ *   up 0.76 u out, named -- and with the weapon line's push switched on as well 15.80, 12.73, 11.46 and 16.13), where
+ *   under 'cast' it walks on to the centre line's 5.4 to 7.5. Not offered with 'stand-off-only'. The mount's firepoint
+ *   NODE is asked before the cached point (`Walker.weaponNodesNow`; D:L415441-415456): with none (the RPG-7) the line
+ *   runs along the travel, whatever the cache keeps.
+ * Under every value: prone's stops at kerbs over 3 and at stairs are the prone LOW line's (the feet + 3.0, the prone
+ * size class's height 6.0 x 0.5, D:L415231-415233; PF-16), the row's other option ("put the prone foot back at 6"), not
+ * chosen; the jump's ray reads the posed head whatever the line (`JUMP_HEAD_READING`, `FUN_0057f150`; `Walker.jumpClear`
+ * reads `Walker.headLine`, not the lines cast). Where the line is not cast the walk keeps no record of it (the walk's
+ * hits, `Walker.storeContact`'s first two lines: the centre's alone), and the port's disc paths (`Walker.pushOut`'s slide,
+ * the wedge's `penetration`, the crossing guard `crosses`) meet the walls at the low line alone (`Walker.probeHeights`):
+ * their head height is the travel arm's lintel check. Page and room run this one walker (players, bots, a hostage's
+ * airborne move); the walker keeps no state for it (its test-only seam `Walker.headLineHold` is null in every walker the
+ * page and the room make).
+ */
+export type HeadLineOwner = 'cast' | 'dropped' | 'stand-off-only' | 'raised';
+export const WALL_HEAD_LINE_OWNER = 'cast' as HeadLineOwner;
+/**
  * The head node's greatest height over the feet over a held cycle, the port's animator (`Animator` over `MOTION_P.ZAR`'s
  * clips and `READERC.ZAR`'s `motion.rdr`, on `seal_A_scuba`'s tree from `MP2.ZDB`'s `CLIB_GEO.ZED`; the engine's blend
  * `FUN_00577000` / `FUN_00576e30` as the animator transcribes it) -- re-measured by `crouchRunHeadLineDisc.test.ts`.
@@ -654,7 +725,7 @@ export const WALL_END_CONTACT_READING: 'face-normal' | 'radial' = 'face-normal';
 export const AIR_WALL_HEIGHTS_READING = 'start-and-end' as 'start-and-end' | 'start';
 
 /**
- * READING, provisional (Craig's loose jump batch, 2026-11-08; pending a capture of the change): the airborne records'
+ * READING, provisional (Scotho's loose jump batch, 2026-11-08; pending a capture of the change): the airborne records'
  * direction carries the body's vertical speed on every 60 Hz tick (`'velocity'`), not the 30 Hz frames' height step,
  * which is 0 on half the ticks (`'frame-step'`, the port before). The original's tick is the game frame, whose
  * displacement always holds the fall (`FUN_0054d9a0` D:L416501-416530; the records' direction `FUN_0054aa30`
@@ -764,6 +835,8 @@ export const SEGMENT_FIREPOINT_READING: Readonly<Record<Stance, readonly [number
  * capture of M51 house2's west wall (r0004: standing 6.78 and crouch-walking 9.48 are the centre's, prone 16.04 the
  * muzzle's; research 217 s2.9). `'held'` (checkpoints 1-3): the envelope over 0 on every looped play. `'none'`: the end
  * always `fStack_10`. [reading, pending review: `+0x458` is not identified; owed an RDRAM read of `+0x458` walking]
+ * H110 (`WALL_HEAD_LINE_OWNER`): under 'dropped' no head line is cast, so this arm acts on nothing; under
+ * 'stand-off-only' the line is cast exactly when this test takes the muzzle; under 'cast' (shipped) as the original.
  */
 export const HEAD_LINE_MUZZLE_READING = 'prone-or-transition' as 'prone-or-transition' | 'held' | 'none';
 /**
@@ -855,8 +928,9 @@ export const AIR_FLOOR_PROBE_READING = 'frame-end' as 'frame-end' | 'sub-step';
  * body, a let-go, the launch and a blast knock land on the contact, the bit unset. `'contact-frame'`: the port before LATER 1176.
  * [reading, pending review: the r0004 twins of `FUN_0059b440` / `FUN_0059ad30` not re-read (the trace fits them); whether
  * a jump whose launch has popped (the fall pushed after it) takes the same frame is the same code path, not captured; the
- * port decides by the action, not the bit: a `Jump fall` body that rises into ground has the bit cleared by that clamp in
- * the original, so its later downward contact lands at once -- here it still pends (the fresh review's F2, rare, unmodelled)]
+ * port decides by the action, not the bit; a flagged body lifted while RISING is not landed on the next frame: it rides on
+ * and lands on its later contact (C3, 2026-12-15: the clamp clears the bit, D:L456314-456323, and the strict landing needs
+ * a fall speed >= 0, D:L456513-456514; *was* the fresh review's F2, unmodelled)]
  */
 export const LANDING_FRAME_READING = 'next-frame' as 'next-frame' | 'contact-frame';
 /**
@@ -886,11 +960,106 @@ export const FALL_POSE_ROOT_READING = Object.freeze({ run: 10.3047, crouchWalk: 
  */
 export const FALL_ROOT_BLENDED_GAITS_READING = 'no step' as const;
 /**
- * FLE-1, NAMED (parity clause 7, two readings): a body put in the air by a placing, a climb's let-go or a seat
- * (`setAirborne`) is NOT flagged -- (a) the branch's own condition predicts it is; (b) the placed 56 u row measured no
- * loss, which a flagged fall's late landing does not give. Left as today. Settles it: a write-watch of a placed drop.
+ * FLE-1 / LATER 1240 / LATER 2652 (research 151 s10.4, s10.9; reading, pending review): a body put in the air by
+ * `setAirborne` -- a climb popped by a flinch, the death's release, a test's placing -- falls UNDER THE FLAG.
+ * `'flagged'`: `FUN_005af930`'s airborne branch pushes the fall with the flag for any living airborne body with none of
+ * the listed actions on top (D:L466816-466828, D:L466956-466970, `FUN_0057e050` D:L440726-440728; r0004 the same,
+ * `FUN_005b5660` D4:L508175-508188 -> `FUN_005832c0` D4:L481281). MEASURED (a capture of the original, PC 1, r0004,
+ * MP8 land01, 2026-12-15; research 151 s10.9): a placed standing body's fall carries the flag from its first fall frame to
+ * contact, and the steady drops land a frame after contact (54 u: 156.826 -> 0; 56 u: 164.667 -> 0.0270; 58 u: 164.667 ->
+ * 0.0270), as the port does from rest; R145's older 56 u "no loss" is best read as a one-vsync frame of pacing (unrecorded
+ * there). Open: the steady 60 u drop's first air frame rises +0.625 u (`FALL_PLACED_HOP_READING`). A corpse
+ * takes no flag (C2: the arm is raised only for a body alive at the frame's end); the hang's jump-down does not take it
+ * either (`FALL_FLAG_HANG_DROP_READING`). `'not flagged'`: the port before.
  */
-export const FALL_FLAG_PLACED_READING = 'not flagged' as const;
+export const FALL_FLAG_PLACED_READING = 'flagged' as 'flagged' | 'not flagged';
+/**
+ * LATER 1816 (research 86 s6.1; OPEN, A PLACEHOLDER -- the name is `*_READING` by the main controller's naming): the clip a
+ * FATAL dive landing lays on the corpse. The original's dive landing (`FUN_00580360`), on its dead branch, pushes the clip
+ * `FUN_005a0950(actor, 3, 2)` picks (D:L441944). `FUN_005a0950` (D:L458898 onward) has two branches, chosen by the
+ * actor's controller callback (`+0xc0`, slot `+0x2c`) and a mask test on `+200` (D:L458906-458920): one reads a count at
+ * 0x44d054 (D:L458922) and a list at 0x44d058 (D:L458931), falling back to `DAT_0044d0c4` (D:L458933, D:L458936); the
+ * other a count at `DAT_0044ce74` (D:L458943) and a list at 0x44ce78 (D:L458952), falling back to `DAT_0044cee4`
+ * (D:L458954, D:L458959). BOTH PICK AT RANDOM among the entries (`FUN_00197740()` modulo the count, D:L458928-458929,
+ * D:L458949-458950). The lists' entries for (3, 2) are unread, so `'landDeath'` (`Land forward`) is the PORT'S STAND-IN,
+ * not a reading; if the count there is over 1 the port's one fixed clip differs from the original's random choice in
+ * KIND, not only in value. Settles it: the two lists' entries for (3, 2) read at their data, which branch a dying SEAL's
+ * actor takes, and the count; or a capture of fatal dive landings reading the clip id pushed, over several trials.
+ */
+export const DIVE_LAND_DEATH_CLIP_READING = 'landDeath' as const;
+/**
+ * [c]'s first-frame height step, in units (research 151 s10.9, s5; named on C113's stricter reader's fix-before-landing
+ * finding, 2026-12-16: *was* a literal 0 at `setAirborne`'s arm, the hop named in prose only): what the flagged push of a
+ * body put in the air adds to its altitude at its first air frame's end. `0`: the port's placed body falls from rest.
+ * MEASURED otherwise for a placed standing body: PC 1's steady drops rise +0.625 u on their first air frame (0x9 at f2),
+ * taking 60 u to frame 22 (172.508 -> 0.1444) where the port gives 164.67 -> 0.02702 (`fallFlagEntries.test.ts`'s
+ * `it.fails`); not the standing pose step (`seal_stand`'s root 11.4844 over the fall clip's 10.5977: 0.887); its source
+ * unread. Also the arm of the flinch's pop of the jump-down in its PUSH (`Traversal.flinchPop` -> `setAirborne`), whose own
+ * pose step `FALL_FLINCH_POP_POSE_STEP_PLACEHOLDER`'s row bounds. Settled by: the fall push's pose step for a standing body
+ * at rest (`FUN_0059b870` D:L456611-456612) read with the stand play's root at that phase, and a placement logged per
+ * vsync with the stack's phase.
+ */
+export const FALL_PLACED_HOP_READING = 0;
+/**
+ * PLACEHOLDER (named; the blind reader of 970419aec1, F1, research 151 s5): the pose step of the flagged push after a
+ * flinch pops the hang's jump-down (0x24) in its FALL (`flagFall`). Under the flag `FUN_0059b870` adds the last frame's
+ * posed root height less this frame's (D:L456611-456612), on the push's own frame: the jump-down's root at the pop less
+ * the fall clip's 10.5977. Once the jump-down's play PHASE (the play's `+0x1c`) is past 0.2 -- the original compares the
+ * phase with 0.2, not seconds (`FUN_0059afd0` D:L456390-456394; r0004 `FUN_005a0af0` D4:L497414-497418) -- it writes no
+ * root (`HANG_DROP_ROOT_READING`), so the posed root is the clip's own -- on the disc's `seal_hang_jumpdown`
+ * (`MOTION_P.ZAR` through `clipsFromPack`) 21.297 at its key time 0.24 s down to 6.793 at 0.72 s, 11.398 on its held last
+ * key (the clip's own times: when they fall in play depends on its playback): the step between -3.80 and +10.70 u, large
+ * where the pop comes early. Unread: what tops the stack after the pop, and on which frame the flag rises (the port raises it at
+ * the current air frame's end, right only if the hit's pop runs before the victim's driver). Zero, the port before,
+ * stands in. Settled by: an r0004 capture of a seat shot during the hang drop's fall logging `+0x14c4`, `+0x2e4`, the
+ * `+0x1061` byte and the stack's top per frame around the hit; or those reads at the source.
+ */
+export const FALL_FLINCH_POP_POSE_STEP_PLACEHOLDER = 0;
+/**
+ * C4 (research 151 s10.8; reading, pending review, supported by a capture): the hang's jump-down ("Hang jump down",
+ * 0x24) falls WITHOUT the flag. HANGDROP-PC1 (PC 1, r0004 on the online pair, 2026-12-16; a capture of the original, one machine, three trials, not scored by the harness): per game frame from the let-go the `+0x1061` byte read 0x04 on every frame
+ * f0-f40 (bit 1, the fall flag, never set), the state word `+0x174` read 0 from f1, and the fall speed `+0x1340` grew
+ * 7.841 a frame (f10-f19) to the landing; `viewer/test/hangDropPc1.devdisc.test.ts` compares the port's flag (no frame-K
+ * lift) and its per-frame step with those values within the capture's spread (0.001). The two readings first weighed are
+ * WITHDRAWN: (i)'s mechanism (the state staying the hang's 4, the airborne step skipped, `+0x2e4` == `+0x404` from 0.2 s)
+ * is false by the capture; (ii) holds for the speed (the airborne step runs, gravity's step each frame) but not for the
+ * flag (the push that would carry it never sets it). Not this constant's, and not cured: the drop's own motion
+ * (HANG-DROP-FALL: the port lands at its frame 14 at 53.74 u/s, the original at f20 at 78.41) and the entry
+ * (HANG-ENTRY). The flinch pops of a climb (`Traversal.flinchPop`) are not this path: the flinch's pop rewrites the state
+ * word from a play (`+0x174` written from a play only at a pop, `FUN_0028da00` D:L135104; research 230), the airborne
+ * step runs, and the flinch in the air is pushed the flagged fall (D:L440726-440727).
+ */
+export const FALL_FLAG_HANG_DROP_READING = 'not flagged' as 'not flagged' | 'flagged';
+/**
+ * LATER 2652 [b] (research 151 s5, s10; a reading, pending review, on the source): the air tick's push of `Jump fall` --
+ * a body in the air with neither the launch nor the fall on top, i.e. a running jump whose launch ran out (2.21 s) in the
+ * air -- carries the flag. `'flagged'`: the airborne branch's push (`FUN_005af930` D:L466956-466970 -> `FUN_0057e050`,
+ * the flag D:L440726-440728; r0004 `FUN_005b5660` D4:L508175-508188 -> `FUN_005832c0` D4:L481281), the push whose flag
+ * the r0004 trace shows on a walk-off (research 151 s8.4); the fall lands a game frame after its contact frame.
+ * `'not flagged'`: the port before. Who meets it (research 151 s5's row, s10.6, s10.10 (5)): on the page, only a flight
+ * longer than the launch -- about 350 u under the take-off, a landing far past the deadly speed, lethal flagged or not.
+ * In the ROOM also an ordinary running jump whose seat's commands were dropped mid-flight: the dropped stretch runs the
+ * launch's clock with the body held (`elapse`), so its 2.21 s can run out mid-flight, even mid-rise, and the next movement
+ * ticks push the flagged fall; it lands a frame after contact, 7.84 u/s faster -- on flat ground under the light speed
+ * (no damage), off a ledge or a drop able to cross it or move the loss (`roomFall.test.ts` (5)). Settled by: a capture of
+ * a running jump off a drop longer than the launch, the flag and the fall speed logged per frame.
+ */
+export const FALL_FLAG_AIR_PUSH_READING = 'flagged' as 'flagged' | 'not flagged';
+/**
+ * PLACEHOLDER (named; the second reader's finding (3) on C105 6a606ee91f, research 151 s5): the pose step [b]'s flagged
+ * air push adds to the altitude. Under the flag `FUN_0059b870` adds the last frame's posed root height less this frame's
+ * (D:L456611-456612; the last saved at D:L439111-439116 by the play's advance `FUN_0057a330`, which the driver runs at
+ * D:L418454, after the push at D:L418169), so the push's own frame takes one. The frame before the push is the launch's
+ * pop frame (`FUN_00582540` D:L418193; the push waits a frame, `launchPopped_`), and what tops the stack after the launch
+ * pops in the air -- the root posed on that frame -- is unread. The disc's roots bound it: the launch's own 10.5742
+ * (`seal_runningjump_launch`; `RUNNING_JUMP_ROOT` rounds it to 10.57) gives -0.0234 against the fall clip's 10.5977
+ * (`FALL_POSE_ROOT_READING`; both through the repository's reader, `fallRootsDisc.test.ts`), the standing idle's
+ * 11.4844 +0.887, the crouched run's 10.3047 -0.293. Zero, the port before, stands in; the fall clip's root is constant on
+ * its keys, so no later frame adds anything. Settled by: the stack's top after `FUN_00582540` pops the launch in the air,
+ * read with its play's root at that phase; or an r0004 capture of a running jump off a drop longer than the launch
+ * logging `+0x14c4` (the posed root's y), `+0x2e4` and the stack's top per frame around the pop and the push.
+ */
+export const FALL_AIR_PUSH_POSE_STEP_PLACEHOLDER = 0;
 /**
  * FLE-1, NAMED: the crouch walk's pose step is taken on the forward, settled case on a level or downhill top, no water;
  * the slope scale uphill, water, the other classes and the band pick's result at that speed are unread (FLE-1B).
@@ -938,7 +1107,11 @@ const IDLE_HEAD: Readonly<Record<'idle', Readonly<Record<Stance, number>>>> = {
 };
 /** The head line over the head node: + 2 (D:L415443). */
 const HEAD_LINE_LIFT = 2;
-/** The heights over the feet a wall is met at in `stance` at rest: the low probe, then the head line (PF-16). */
+/**
+ * The heights over the feet the original's probes stand at in `stance` at rest: the low probe, then the head line (PF-16).
+ * H110: the walk meets walls at the head line's height under `WALL_HEAD_LINE_OWNER` 'cast' (shipped) and, on its
+ * muzzle arm only, 'stand-off-only' (`Walker.probeHeights`, `Walker.bodySegments`); these are the original's heights.
+ */
 export function wallProbeHeights(stance: Stance): readonly [number, number] {
   return [WALL_PROBE_READING[stance].h, IDLE_HEAD.idle[stance] + HEAD_LINE_LIFT];
 }
@@ -949,6 +1122,8 @@ const POSED_CLASS = ['right', 'forward', 'left', 'back'] as const;
  * keys about it; null for an action that plays neither airborne clip (a blast's `fallForward` / `fallBackwards`: not
  * measured, the caller keeps the idle head).
  */
+/** The fall the air push starts, at its first key: what the walls of the push's frame read (`Walker.airHeadPush_`). */
+const AIR_PUSH_HEAD: Pick<MoverAction, 'name' | 't'> = Object.freeze({ name: 'fall', t: 0 });
 export function airPosedHead(air: Pick<MoverAction, 'name' | 't'>): number | null {
   const row = air.name === 'launch' ? AIR_POSED_HEAD_READING.launch : air.name === 'fall' ? AIR_POSED_HEAD_READING.fall : null;
   if (!row) return null;
@@ -1046,8 +1221,8 @@ export const STANCE_GATE_PENETRATION_PASS_PLACEHOLDER = false as boolean;
  * where `|v|` is the horizontal length of `actor+0x14b0` -- the `firepoint`'s offset from the feet, written each tick
  * by `FUN_005df450` -> `FUN_005df930` (D:L493889; the node 0x660410), not a speed (`CROUCH_GATE_REACH_READING`). A
  * remote body asks nothing (`IsRemote`, the controller's vtable +0x34: research 193). [reading: the segments level, the
- * material filter `stanceGateMeets` (LATER 2134), as `PRONE_GATE_READING`'s; a refusal drops the press -- the original keeps the request
- * `actor+0x374` and asks again each tick (`FUN_00552d60` D:L418875), owed: research 217 §1.4]
+ * material filter `stanceGateMeets` (LATER 2134), as `PRONE_GATE_READING`'s; what a refusal does to the request
+ * `actor+0x374` is `STANCE_REFUSED_REQUEST_READING`'s (r0004: dropped, bar a crouch with the rifle up)]
  */
 export const CROUCH_GATE_READING = { scale: 1.2, pronePad: 0.5, behind: 7, lift: 1.2 } as const;
 /**
@@ -1226,6 +1401,465 @@ export const STEEP_FLOOR_CONTACT_READING = { normalY: 0.1, distance: 6, gain: 0.
 export const STEEP_FLOOR_CONTACT_PRONE_READING = { min: 7, scale: 8 } as const;
 
 /**
+ * R0004-MOVER row 2, part (e) (research 391 section 9.5; reading, pending review; the main controller's ruling R2551):
+ * THE PRONE STEP-DOWN. At the frame's take (the down probe's handler `r0004:0x005b6200`), a grounded body whose floor's
+ * own height plus `margin` is under its feet -- prone 3.0 (UpdateAirborneFromFloorHit `r0004:0x005a0850`,
+ * D4:L497327-497332, the feet `+0x2e4` the last take's snap wrote, the floor's soil offset in, D4:L508339; r0001
+ * `FUN_0059ad30` the same; a standing body's 3.5, r0001's 5.0, is left: its record is cleared in the same take) -- runs
+ * the walk-off probe `r0004:0x0054f580` (D4:L454758-454779): from the feet the actor still holds at the take (`+0x1c`:
+ * the frame's START, since the post-tick loop syncs them from the node only after the take, D4:L153159-153160, the sync
+ * D4:L152924-152932) lowered `lower`, it takes the frame's displacement as the move wrote it back after the walls
+ * (`+0xf44` / `+0xf4c`, D4:L453834-453836), made `still` long along itself when its square is under `stillSquare`
+ * (D4:L454764-454766; a zero one stays zero, D4:L228423, and casts nothing), and casts ONE level segment from the feet
+ * plus it to there plus `scale` x it (D4:L454768-454770) -- the frame's lip crossing and half a frame behind it, met
+ * from outside -- with the body's own collision off, through GetIntersect's one hit (D4:L454775, the look-ahead's
+ * record). SetFloorContact (`r0004:0x005b6a60`, D4:L508562-508574) keeps that hit as the floor contact `+0x1100` only
+ * when its normal's y is not over cos `max_slope` (`obstacleKept`'s test; r0001's `FUN_005b0c10` kept every hit) and
+ * otherwise clears it; a miss writes nothing (D4:L454778). The take then clears the record for a body that is NOT
+ * prone (D4:L508340-508341), so it lasts for a prone body, and the displacement builder pushes off it every frame
+ * (`floorContactPush`, D4:L455172-455210): a prone body that crawls off a face is put 7-8 u clear of it. Built at a
+ * walked frame's end (`Walker.stepDownProbe`); a frame end's miss, put back, clears it (D4:L508322, the put-back's
+ * branch: the switch 0x40a390 is 1 running, IQ-120). Named, not built: the record through a fall (the take-off branch,
+ * D4:L497305-497317; the capture (c) waits on the feet's level track), the steep floor's own writes
+ * of the same record (D4:L455848, D4:L455861; the port's sliding push keeps none), the climb's clear (D4:L482957; no
+ * prone body climbs in the port), the queue's player gate for an AI (below). The probe's gates, read: the controller's
+ * +0x34, `IsRemote` (the atlas's r0001 table: only `CRemoteCtrl` answers), which the port's walkers never are; the top
+ * motion's `UseVelY` (`r0004:0x005806f0`, D4:L479737-479748, bit 4 at D4:L479745-479747; the loader `FUN_002889b0`
+ * D4:L139152-139157 sets it from the field's presence, an empty list): on the disc 28 of the 398 `motion.rdr` records
+ * carry it -- the climbs, hangs and ladders, which the port plays under a traversal where no walked frame ends, AND the
+ * two knock falls, under which the port's knock hold is not checked against it (LATER 2633) -- and none of the 34 prone
+ * records or any stance transition, so going prone over a lip is pushed (`test/proneUseVelY.devdisc.test.ts`). The down
+ * probe's queue (`r0004:0x005b6620`, D4:L508422-508436) runs for a controller whose +0x2c, `IsPlayer`, answers, else
+ * only on a frame that set `+0xe1` bit 0 (its writers not traced): whether r0004's AI is pushed is not read; the
+ * port's bots take the player's path (`PRONE_STEP_DOWN_BODIES_READING`). The kept face's plane is unbounded
+ * (`floorContactPush`, as D4:L454712-454714):
+ * a prone body past the face's end is held 7-8 u short of the plane (no capture covers it). Against the captures (e) (r0004, M51, a 5.0 u face, 0.15 u a frame: 5.6-7.1 u clear
+ * a frame on, 7.2-7.6 in 2-3 frames) and B90 (r0004, MP6, a 7.9 u shelf, 0.37 u a frame: 5.19-5.32, 1.56-1.60,
+ * 0.47-0.48 u a frame), both unscored: `test/proneStepDown.test.ts`.
+ */
+export const PRONE_STEP_DOWN_READING = { margin: 3, lower: 2.5, scale: -1.5, still: 5, stillSquare: 0.1 } as const;
+
+/**
+ * R0004-MOVER row 2 (e) (research 391 section 9.6; reading, pending review -- the port's choice, the original's unread):
+ * which bodies run the walk-off probe and take the floor contact's push. `'every-walked-body'`: every body whose frame
+ * ends on the walk's path -- the page's player, the room's players AND the room's bots, which tick the same `Walker`
+ * through `MoverSim` -- runs the take's probe (`Walker.stepDownProbe`) and takes the push (`Walker.floorContactPushed`).
+ * r0004 queues the down probe (`r0004:0x005b6620`, D4:L508420-508436) only for a body whose controller's +0x2c answers
+ * -- `IsPlayer` in the atlas's r0001 table (`docs/atlas/data/r0001/data/vtables-OVL2-p1.jsonl`: `CSealCtrl` and
+ * `CSealCtrlSquirm` r0001:0x005431f0, 1; `CSealCtrlAi` r0001:0x00575c30 and `CRemoteCtrl` r0001:0x005e6250, 0;
+ * research 199 section 12) -- unless `+0xe1` bit 0 is set, whose writers are not traced; with no probe queued the take
+ * does nothing (D4:L508274). So whether r0004 pushes an AI SEAL off a lip is NOT read. A hostage moves by `glideAi`
+ * and runs neither. Declared, not switched: no code reads it, the behaviour is unchanged. Settled by LATER 2633's
+ * capture of an offline AI crawling prone off a 3-8 u face (per frame the feet and `+0x111c`), and a read of `+0xe1`
+ * bit 0's writers.
+ */
+export const PRONE_STEP_DOWN_BODIES_READING = 'every-walked-body' as 'every-walked-body';
+
+/**
+ * R0004-MOVER row 2 (e) (research 391 section 9.5; a declared deviation of the 60 Hz tick, MISSION R8; reading, pending
+ * review): `'frame-share'` -- the original pushes off the floor contact once a game frame, on the frame's whole
+ * displacement (D4:L455172-455210). The port's frame is two 60 Hz ticks (three about once in 500): on the frame's first
+ * tick (`Walker.startsGameFrame`) `Walker.floorContactPushed` makes the frame's push from the feet as this tick's move,
+ * run over the frame's ticks, would leave them, and each tick of the frame raises its own move to its share (one over
+ * the frame's ticks), a share spent once, in order, on its own frame's ticks; `Walker.frameWalls` holds the share level
+ * when it predicts the frame's move. The bridge `OBSTACLE_PUSH_TICKS_READING` names for the obstacle slot, named here
+ * for this push. Its cost (the review of cd7373fbad, L4): a three-tick push frame's first step is 5.422 u against 5.474
+ * on two-tick frames (the push made from the three-tick walk's feet), three frames' total 7.591-7.638 u against 7.642.
+ * (`PRONE_STEP_DOWN_READING.stillSquare` is 0.1 where r0004's float is 0.099999994, D4:L454764: 6e-9 in a squared
+ * length, not modelled.)
+ */
+export const FLOOR_CONTACT_PUSH_TICKS_READING = 'frame-share' as 'frame-share';
+
+/**
+ * The floor contact's push (`r0004:0x0054f3a0`, D4:L454698-454734; r0001 `FUN_0054a6d0`, D:L414410-414469) for the feet
+ * `moved` (the frame's displacement added): a level segment from them to `distance` x the record's normal back, its end's
+ * y put back to theirs (D4:L454703-454711); `t` the record's plane's place on it, unclamped (D4:L454712-454713,
+ * `FUN_00288140` D4:L138653); under 1, the push on x and z -- the normal x `distance x (1 - t) x gain`
+ * (D4:L454714-454718) -- else null. The caller merges each axis by sign (`obstacleMerge`'s rule, D4:L454719-454734). It
+ * never clears the record.
+ */
+export function floorContactPush(
+  record: Readonly<ObstacleSlot>, moved: readonly [number, number, number], distance: number,
+): [number, number] | null {
+  const along = -distance * (record.nx * record.nx + record.nz * record.nz);   // n . (end - start), the end kept level
+  if (along === 0) return null;                                  // no level part: no kept record has one (`obstacleKept`)
+  const t = (record.nx * (record.x - moved[0]) + record.ny * (record.y - moved[1]) + record.nz * (record.z - moved[2])) / along;
+  if (!(t < 1)) return null;
+  const k = distance * (1 - t) * STEEP_FLOOR_CONTACT_READING.gain;
+  return [record.nx * k, record.nz * k];
+}
+
+/**
+ * R0004-MOVER row 1 (research 391 section 8; OT.R97; reading, pending review): THE OBSTACLE SLOT's wall push, r0004's
+ * ResolveWallContact `r0004:0x0054f0a0` (D4:L454584-454675; r0001 `FUN_0054a3d0` D:L414314-414405, the same but for
+ * the limit). While the slot (`actor+0x1120`, set flag `+0x113c`) holds a face, the displacement builder
+ * (`r0004:0x00552790`, D4:L455211-455224; r0001 `FUN_0054d9a0` D:L416616-416628) hands it the feet as the frame's
+ * displacement would leave them (`+0x1c` + `+0xf44`): a level segment from `lift` over those feet (D4:L454611) to `reach`
+ * along the stored normal's back (the scale -10, `0xc1200000`, D4:L454617; its end put back on the start's height,
+ * D4:L454619) is met with the stored plane (through the hit point, D4:L454620-454621), and while the plane's place `t`
+ * on it is under `limit` the frame's displacement is raised, each of x and z by its sign, to the stored normal x
+ * `(limit - t) x reach x gain` (D4:L454622-454648). A push whose square is under `spent` is the last (the slot is
+ * cleared after it, D4:L454665-454667); at `t` >= `limit` nothing is pushed and the slot is cleared (D4:L454670). So a
+ * vertical face lets go 12 u out (r0001: 13) and pushes 0.6 x (12 - d) a game frame. A push that changed the
+ * displacement drops the stored climb contact (`FUN_005b3890(actor, 1)`'s twin, D4:L454650; `Walker.contact_`). Not
+ * built, named: the push also asks the rifle DOWN (`r0004:0x005e7600` with 2, D4:L454652) and writes the controller's
+ * countdown (D4:L454653-454664) -- `OBSTACLE_PUSH_LOWERS_RIFLE_READING`. `limit` 1.2 is r0004's (D4:L454622,
+ * D4:L454626); `OBSTACLE_SLOT_LIMIT_R0001` keeps r0001's.
+ */
+export const OBSTACLE_SLOT_READING = { lift: 5, reach: 10, limit: 1.2, gain: 0.6, spent: 0.01 } as const;
+/** r0001's plane limit (`FUN_0054a3d0` D:L414352, D:L414356): superseded by r0004's 1.2 (OT.R97), read by no code. */
+export const OBSTACLE_SLOT_LIMIT_R0001 = 1.3;
+/**
+ * R0004-MOVER row 1 (research 391 section 8.4; reading, pending review): `'not-built'` -- every push of the obstacle
+ * slot asks the rifle down (`r0004:0x005e7600(actor, 2)`, D4:L454652: the state `+0xf74` to 0x12, the envelope
+ * `+0x1160` set to run out) and writes the controller's idle countdown (`+0x234` from `+0x22c` / `+0x230`,
+ * D4:L454653-454664). The mover holds neither: the raise state is the command's (`Walker.raised`, laid by the page's
+ * `./weaponRaise`), so a pushed body's rifle stays as the page has it. What it changes: in the original the envelope
+ * runs out 0.5 s (`RAISE_TIMES`' out) after the first push, and the next refused crouch then drops the request and the
+ * slot (`OBSTACLE_SLOT_CROUCH_KEEP_READING`); here a body whose push cannot clear the gate (walled in behind) is pushed
+ * for as long as the page keeps the rifle up. Settled by carrying the lower to the page's raise (its own task, the
+ * page's and the room's seam), or by a capture: a crouch pressed rifle up with the back to a second wall.
+ */
+export const OBSTACLE_PUSH_LOWERS_RIFLE_READING = 'not-built' as 'not-built';
+/**
+ * R0004-MOVER (research 391 section 8.10; the main controller's ruling R2548 (4), 2026-12-14): `'held'` -- the obstacle
+ * slot's push is NOT applied to the frame's displacement. The rig's capture (a) of the original (r0004, M51's guardwall,
+ * the rifle up) shows the body already about 16 u from the face before a crouch can be asked, put there by the weapon
+ * line's wall push (`r0004:0x0054ebf0` then `r0004:0x0054e8d0`, D4:L455275-455281; LATER 1578, not built): behind it the
+ * slot is stored by the gate's caster and cleared by ResolveWallContact's limit each frame, nothing is pushed, and the
+ * crouch stays refused -- where the applied push shoved a body the port leaves at the wall from 6.2 to 11.07 u and
+ * crouched it. So the slot is still stored and cleared as r0004's gate has it (`Walker.obstacleNear`, `placeGate`,
+ * `retryStance`) and as ResolveWallContact's limit and spent push clear it once a frame (`Walker.obstaclePushed`, its
+ * push withheld: Codex C59 (3)), and nothing reads it to move the body. `'applied'` is row 1's build, kept
+ * for the rebuild behind LATER 1578 with its readers' findings (the bodies first, the rifle's lower, the one-sided face,
+ * the frame's share; research 391 section 8.10).
+ */
+export const OBSTACLE_PUSH_READING = 'held' as 'held' | 'applied';
+/**
+ * R0004-MOVER row 1 (research 391 section 8.3; reading, pending review): which refusals of the stance gate
+ * (`r0004:0x00558080`) leave the slot standing. r0004: a PRONE refused clears it (D4:L457674-457677; r0001 the same,
+ * D:L418935-418940); a CROUCH refused clears it only when the raise envelope's eased weight (`r0004:0x00287f10` on
+ * `+0x1160`) is exactly 0 -- the rifle fully down (D4:L457707-457714) -- and with the rifle up or on its way it stands
+ * (`'rifle-up'`), so the push runs and the gate is asked again each frame; the outer gate's refusal (a one-shot that is
+ * no stance transition on top) clears it every frame (D4:L457634-457636). r0001 kept it on every refused crouch
+ * (D:L418958-418966) and cleared nothing at the outer gate. The envelope is the walker's own (`FootPlant.raiseWeight`,
+ * `TURN_SLIDE_RIFLE_UP_READING`'s: fed the command's raise state, the rifle's times for every hand); its linear weight
+ * is 0 exactly when the eased one is. The request's own fate under a refusal (r0004 writes it back to the stance where
+ * the slot is cleared) is `STANCE_REFUSED_REQUEST_READING`'s (row 4).
+ */
+export const OBSTACLE_SLOT_CROUCH_KEEP_READING = 'rifle-up' as 'rifle-up';
+/**
+ * R0004-MOVER row 4 (research 391 section 10; reading, pending review): what the stance gate CanChangeStance
+ * (`r0004:0x00558080`, D4:L457618-457770) does to the request `actor+0x374` when its obstacle caster refuses the
+ * stance. r0004 writes it back to the stance held -- the request is DROPPED, never taken later -- for a refused PRONE
+ * (D4:L457673-457677) and for a refused CROUCH when the raise envelope's eased weight (`r0004:0x00287f10` on `+0x1160`)
+ * is exactly 0, the rifle fully down (D4:L457707-457713); a crouch refused with the rifle up or on its way returns 0
+ * before either write (D4:L457714), so the request stands with the obstacle slot (`OBSTACLE_SLOT_CROUCH_KEEP_READING`:
+ * one branch holds both), the wall push runs, and the applier's next ask (`r0004:0x00557f20`, D4:L457579) takes the
+ * crouch once the caster misses (D4:L457729-457731) -- or drops it once the envelope reads 0. r0001 wrote nothing back
+ * in either branch (`STANCE_REFUSED_REQUEST_R0001`). `Walker.placeGate` answers `reset` for the two drops and `kept`
+ * for the rifle-up crouch; the envelope is the walker's own (`FootPlant.raiseWeight`). The outer gate's refusal and a
+ * transition's own return 0 with the request untouched in both builds (D4:L457635-457664, D4:L457669-457672,
+ * D4:L457696-457699): `owned`. Measured against the capture R4P-201 (r0004, rifle down: a blocked prone and a blocked
+ * crouch stay unrequested for 7 s and after the body steps clear; unscored): `test/stanceRefusal.test.ts`.
+ */
+export const STANCE_REFUSED_REQUEST_READING = { prone: 'dropped', crouchRifleDown: 'dropped', crouchRifleUp: 'kept' } as const;
+/** r0001's rule (`FUN_00552ec0` D:L418936-418940, D:L418964-418967): every obstacle's refusal left the request. Superseded (OT.R97), read by no code. */
+export const STANCE_REFUSED_REQUEST_R0001 = 'kept';
+/**
+ * R0004-MOVER row 4 (research 391 section 10.4; reading, pending review): `'not-built'` -- r0004's two online
+ * refusals of a LOCAL body (the controller's vtable +0x34 answering 0). A prone the water refuses (`r0004:0x0058a240`:
+ * in water over 2 deep) from stand or crouch, and a crouch `r0004:0x0058ae10` refuses (the set's rows, or water over
+ * 8.5) from stand or prone, write the request back to the stance and return 1 in a network game (D4:L457683-457690,
+ * D4:L457721-457728), so the applier runs the handler of the stance the body already holds and raises the stance
+ * word's one-time bit (D4:L457581-457611); offline, and in r0001 (D:L418945-418947, D:L418973-418975), 0 is returned
+ * and the request left. The port does neither: `retryStance` first asks `TickDriver.stanceFor`, which rewrites a deep
+ * prone to crouch and a deep crouch to stand (a remote body's path through the handlers, LATER 492), and the page's
+ * own press never asks a deep request (`./stanceButton` `pressInWater`). Settled by naming vtable +0x34 (research 391
+ * section 2.2: not read) and a capture online of a stance asked as the water passes 2 and 8.5 deep.
+ */
+export const STANCE_WATER_REFUSAL_ONLINE_READING = 'not-built' as 'not-built';
+/**
+ * R0004-MOVER row 1 (research 391 section 8.5; a declared deviation of the 60 Hz tick, MISSION R8; reading, pending
+ * review): `'frame-share'` -- the original pushes once a game frame, on the frame's whole displacement. The port's
+ * frame is two 60 Hz ticks (three about once in 500, and the first after a placing): on the frame's first tick
+ * (`Walker.startsGameFrame`) the push is made from the feet as this tick's move, continued over the frame's ticks, would
+ * leave them, and each tick of the frame raises its own move to its share of it (one over the frame's ticks) -- the
+ * merge is homogeneous, so a steady frame's ticks sum to the original's one merge. A slot stored on a later tick of a
+ * frame first pushes on the next frame; a slot cleared mid-frame leaves that frame's push whole. A tick about a game
+ * frame long (`dt` over 1.5 ticks) is its own frame.
+ */
+export const OBSTACLE_PUSH_TICKS_READING = 'frame-share' as 'frame-share';
+/**
+ * R0004-MOVER row 1 (research 391 section 8.6; reading, pending review): `'ground'` -- the push is built on the ground
+ * paths (`slideOrMove`: the ground state, a hold's or an action's root, the landing's carry, the slope slide). The
+ * original's builder runs it for the airborne displacement too (`r0004:0x00552790` builds both); in the air the port's
+ * outer gate has already cleared the slot (the fall, the jump and the launch are one-shots on top), bar a tick whose
+ * body is airborne under no action -- not built there. A traversal that owns the tick (a climb, a ladder, the dive, a
+ * peek) runs neither the gate nor the push; the slot waits as it stood.
+ */
+export const OBSTACLE_PUSH_PATHS_READING = 'ground' as 'ground';
+/**
+ * LATER 1578 (research 391 section 11; simulation track, guarded: movement; reading, pending review): `'held'` -- THE
+ * WEAPON LINE'S WALL PUSH IS BUILT AND NOT APPLIED. The original's displacement builder, after the obstacle slot's push,
+ * casts the weapon line and adds the two functions' push to the frame's displacement (`r0004:0x00552790`
+ * D4:L455225-455284; `r0004:0x0054ebf0` then `r0004:0x0054e8d0`: `./weaponLinePush`, the law, held against the source
+ * and against frames logged from the original, PC 1's holds of 2026-12-14 among them). Its input is the two weapon
+ * points, a once-a-frame cache of the POSED weapon (`r0004:0x005e6c20`, D4:L456595), gait and aim twist and all; the
+ * walker holds no pose, so `./weaponCache` composes it (`WEAPON_CACHE_READING`): the pose table and the gait
+ * (`./weaponPoints`), the aim twist (`./aimTwist`) and its target from a cast along the look. WHAT HOLDS IT NOW
+ * (research 391 section 11.9): the twist's target at a wall TALLER than the look -- most walls -- is a reading no
+ * capture has scored for a body walking in (one line on file: the original stops 9.84 out with the rifle turned up),
+ * and the three other readers of the same cache are not switched with it (the head line's raised reach, which PC 2's
+ * yawed rests show at work; the look-ahead; `CROUCH_GATE_CACHE_READING` beside this one). At the one wall captured
+ * walking in -- M51's guardwall, lower than the look -- `test/weaponLinePushGuardwall.devdisc.test.ts` runs the mover
+ * through the seam beside the capture. Under `'held'` `Walker.weaponLinePushed` returns the displacement as it was
+ * handed: the build moves as its base. `'applied'` is for the head that has a tall wall's walk-in captured and scored
+ * and the head line switched. `OBSTACLE_PUSH_READING` stays held behind it.
+ */
+export const WEAPON_LINE_PUSH_READING = 'held' as 'held' | 'applied';
+/**
+ * LATER 1578 (research 391 section 11.5; a declared deviation of the 60 Hz tick, MISSION R8; reading, pending review):
+ * `'frame-share'` -- the original makes the push once a game frame, on the frame's whole displacement, from points
+ * cached at the END of the frame before. The port makes it on the frame's first 60 Hz tick (`Walker.startsGameFrame`)
+ * from the feet as that tick began and the frame's displacement (this tick's, continued over the frame's ticks), with
+ * the points kept from the frame before -- on that same tick it keeps this frame's for the next -- and each tick of the
+ * frame adds its share (one over the frame's ticks: the push is additive, D4:L454556, D4:L454417, so a frame's ticks
+ * sum to the original's one push). A share is added only on a tick of the frame that made it (the frame's number is
+ * kept with it: row 1's second reader's F5), and a tick about a game frame long (`dt` over 1.5 ticks) is its own
+ * frame. The raise envelope steps on the tick that ENDS the walker's game frame (`Walker.plantTick`, `./footPlant`
+ * `TURN_SLIDE_RIFLE_UP_READING`: research 391 section 11.13), the tick the cache is taken on, so the weight a frame's
+ * first tick reads is the one the frame before ended with -- as the points are.
+ */
+export const WEAPON_LINE_PUSH_TICKS_READING = 'frame-share' as 'frame-share';
+/**
+ * LATER 1578's caution (the v0.4.33 close review's finding 2; reading, pending review): `'no-push'` -- a body with a
+ * hand grenade up takes no weapon-line push (PC 2's L1578-PROBE-WEAPONS, r0004: held, not raised items take no muzzle
+ * push; the player report in LATER 1578: the lowered gun is what lets a body through a door frame). By the source the
+ * raise weight gives it -- neither function moves anything under half the weight (D4:L454534-454538,
+ * D4:L454387-454389), and a selected hand grenade holds the rifle down (`./weaponRaise` `GRENADE_LOWERS_OWNER`) --
+ * but the walker's envelope follows the COMMAND's raise state, which a page writes; so the push also reads
+ * `Walker.handGrenadeUp` itself, which the room answers from its own record of the hand (match `room.ts`
+ * `watchMoves`). The weapon line is still cast with a grenade up (LATER 1616): no push, not no line.
+ */
+export const WEAPON_LINE_PUSH_GRENADE_READING = 'no-push' as 'no-push';
+/**
+ * LATER 1578 (research 391 section 11.2; reading, pending review): which of the two functions' own gates the walker
+ * asks. `'looped-top'`: the top of the body's stack looped (D4:L454496-454498, D4:L454370-454374: the port's "no body
+ * owner and no one-shot on top", as `Walker.retryStance` reads the outer gate), beside the caller's (a body that casts
+ * the line at all, no slide speed: `Walker.weaponLine`) and the law's own (the weight, the face, the state). NOT asked,
+ * named: C1's `+0x178` at most 0 (D4:L454494: a pose cross-fade running refuses C1 alone; the walker keeps no such
+ * clock), the action at r4 0x40a0d8 that stands in for the looped top and the weight in C1 (D4:L454498, D4:L454535),
+ * the action at r4 0x409e28 under which C1 moves nothing (D4:L454526-454527), the states 4 and 5 (D4:L454501,
+ * D4:L454379: the walker has neither), the byte r4 0x66a980 (D4:L454506, D4:L454384) and r0004's owner test (no push
+ * off a SEAL's node, D4:L454478, D4:L454356: the port's line meets the hull alone). Nor is the order against the other
+ * bodies the builder's: it slides the displacement on them BEFORE this push (D4:L455169-455171), the port inside the
+ * move after it (row 1's second reader's F1, owed with the same fix).
+ */
+export const WEAPON_LINE_PUSH_GATES_READING = 'looped-top' as 'looped-top';
+/**
+ * LATER 1578 (research 391 sections 11.4 and 11.9; a declared deviation of the 60 Hz tick, MISSION R8; reading, pending
+ * review): how the walker keeps the two cached weapon points (`+0x14a0`, `+0x14b0`), on the page and in the room alike
+ * (`./weaponCache`). `'frame-end'`: stepped once a game frame, on the tick that ends it, after the move -- the
+ * original's order (the twist poses at the frame's start from the aim point the camera cast the frame before; the
+ * points are cached after the resolve, D4:L456595; the camera casts after that), so a frame's readers see the frame
+ * before's. What stands for what the walker does not hold: the GAIT is the cycle's mean at the walker's ramped stick
+ * (it keeps no locomotion clock: the original's hold swings 0.2 u about its mean through the cycle); the AIM'S CAST is
+ * the walker's own hull query over the movement's surfaces, met from the front, VOLUMETRIC and LIQUID left out (the
+ * camera's own filter is not transcribed; an invisible wall takes it, a body or a door does not); the look is the
+ * mover's yaw and the cache's own look (`WEAPON_CACHE_LOOK_ADAPTATION`). Kept only for a body that casts the weapon line (an AI's and an escortee's keep none),
+ * only while a reader of it is on (`WEAPON_LINE_PUSH_READING`, `CROUCH_GATE_CACHE_READING`) and only while the raise's
+ * weight is over 0 (neither reader wants it with the rifle fully down): with both held, or the rifle down, nothing is
+ * cast or kept, and a raise's first frame starts it from the untwisted pose. A frame the walker does not tick (the
+ * room's dropped backlog) leaves it a frame stale. The cache's LOOK (`WEAPON_CACHE_LOOK_ADAPTATION`) does step on every
+ * dropped command of a body on foot (match `room.ts` `dropStretch`; the blind reader's L2 on C112) -- but NAMED: a
+ * MOUNTED body's dropped commands step it on neither path (the room's mounted branch prepares none) while its page's
+ * ticks do, so after a drop on a turret the room's cache look can stand behind the page's until both reach the stated
+ * pitch.
+ */
+export const WEAPON_CACHE_READING = 'frame-end' as 'frame-end';
+/**
+ * LATER 1578 / research 391 section 11.9 (reading, pending review): whether the crouch gate's reach reads the CACHED
+ * firepoint. The original's caster reaches 1.2 x the level length of `+0x14b0` (`+0x14b0`, `+0x14b8`), or that + 0.5
+ * from prone (`r0004:0x00558080`, D4:L457701-457707; r0001 `FUN_00552ec0` D:L418958-418963), whatever the rifle is
+ * doing: with it up the reach is about 19 u for the M4A1 SD, not the rifle-down 10.84, so a crouch pressed rifle up
+ * within it waits for the rifle to come down -- PC 1's L1 (2026-12-14; unscored): refused for the 135 frames the rifle
+ * stays up 16.08 u from the guardwall, taken 7 frames into its lower. `'cached'`: while the raise's weight is over 0
+ * the reach is the cached firepoint's; with the rifle fully down it stays `CROUCH_GATE_REACH_READING` for every model
+ * -- the table's lowered rows put the M4A1 SD 0.4 u further and the other models elsewhere, which no capture on file
+ * tells apart (R4P-203 bounds the lowered reach between 6.5 and 10.3), so the rifle-down gate is left as it is and
+ * named. `'held'`: the rifle-down reach at every weight, as before 2026-12-15. A body that keeps no cache (an AI's)
+ * reads the rifle-down reach. NOT as before, with the rifle up: standing (10.84 becomes about 18.7 for the M4A1 SD,
+ * 16.0 for the plain M4A1, 11.2 to 11.7 for the MARK 23) AND PRONE asking a crouch -- the cached prone firepoint + 0.5
+ * is 16.84 for the M4A1 SD and 14.58 for the plain M4A1, where the rifle-down measure gave 15.09 for both
+ * (`test/weaponLinePushMover.test.ts`). A NAMED DEPARTURE: the port takes L1's kept crouch 8 game frames into the
+ * lower, the capture 7 -- one frame, the same phase as the raise's first frame (`WEAPON_LINE_PUSH_TICKS_READING`:
+ * the port's envelope steps at 60 Hz and the cache is the frame-end's); pinned, not fitted. ON by itself, the wall push still held: on M51's guardwall from the disc a rifle-up body
+ * standing where the original's stands is refused for as long as the rifle is up and takes the crouch 8 frames into
+ * the lower (`test/weaponLinePushGuardwall.devdisc.test.ts`; the capture: 7), and no capture on file contradicts it.
+ * What it inherits unscored: near a wall TALLER than the look the cached firepoint follows the aim twist's target
+ * (`./weaponCache`), whose two regimes there (the rifle turned up at the wall point, or held level) put the reach
+ * between about 12 and 16.5 u for the M4A1 -- the same unknown that holds `WEAPON_LINE_PUSH_READING`; inside 12 u and
+ * past 19 u the answer is the same either way.
+ */
+export const CROUCH_GATE_CACHE_READING = 'cached' as 'held' | 'cached';
+/**
+ * LATER 1578 (research 391 sections 7 and 11.10; the controller's ruling on C112's finding (5), 2026-12-16; simulation
+ * track, guarded: movement and the room's authority; an ADAPTATION, pending review): `'law'` -- the pitch the weapon
+ * cache's target is cast along is the cache's OWN look (`Walker.lookPitch`), stepped once a command by the look law's
+ * pitch step from its last value toward the pitch the command states, held to the stance's aim limits, with NO
+ * re-pitch branch (`./net/cacheLook` `cacheLookStep`). Both setters call it with the command as the wire carries it --
+ * `./net/moverSim` `MoverSim.prepare` (the room's mover and the page's replays) and the page's own tick (`./walk`
+ * `WalkMode`) -- from the same kept number (saved and restored with the walker's state, started afresh by a placing and
+ * a hand-back: `startAfresh`), so the room and the page's prediction hold ONE look whatever either look gate made of
+ * the command, and a stated pitch moves it only at the law's rate. A look started afresh (null: a new mover, a placing,
+ * a hand-back) takes the STATED pitch held to the limits on its first command -- the one number both sides hold there;
+ * not either mover's gated pitch, which at a reconnect is each gate's own: the resume tells no pitch, the room's gate
+ * steps from the last it heard and the page's from its camera, which the outage moved (the blind reader's F1 on
+ * 5e8a20650d: the two first steps 18.8 degrees apart after a 30-degree look in the outage; viewer
+ * `test/crouchReachLivePage.test.ts`; as first built the code started from the gated pitch, which this doc did not say). The original's input is the CAMERA's cast
+ * (D4:L505336), which the port's room cannot see: this is the port's stand-in for it, not the original's rule.
+ * *Was* `WEAPON_CACHE_LOOK_PITCH_READING`: 2026-12-15 `'command'` (the pitch the command STATES, held to the limits:
+ * one number on both, but a stated pitch skipped the law and shortened the ROOM's crouch reach at once -- the second
+ * reader's finding (5)); then 2026-12-16 `'accepted'` (1bd7b1c674: the pitch the look gate ACCEPTED -- the law kept,
+ * but a view switch's re-pitch, which the page trusts and the room judges against its own computation, parted the two:
+ * a crouch taken by the page's prediction on command 3 and by the room on 9). Both replaced by this.
+ * WHAT IT COSTS, stated: after a view switch -- an HONEST one included -- the cache's look lags the camera by the law's
+ * rate (1.874 degrees a command at the fastest honest stick: about ten commands for a 20-degree re-pitch, sixteen for
+ * 30; another test), on the page and in the room alike, and it costs a rifle-up crouch
+ * in BOTH directions (the blind reader's L3): at a wall the reach covers below a pitch and lets go above it (about 38
+ * degrees up at M51's tall wall, research 391 s11.11), a switch that re-pitches the camera UP past it lets the
+ * original take a crouch at once where the port's cache, still below, makes it WAIT those commands; one that
+ * re-pitches it DOWN into the covered range makes the original refuse at once where the port's cache, still above for
+ * about delta / 1.874 commands, TAKES a crouch the original refuses. The same lag on any stated jump past the law (a
+ * mouse flick a room's law holds). And ONE FREE STEP per placing or hand-back: the first command after one lays the
+ * stated pitch whole (held to the limits), however far it is from the look before. A walker nobody hands a command (a
+ * tool's, a test's) reads its own `state.pitch`.
+ */
+export const WEAPON_CACHE_LOOK_ADAPTATION = 'law' as 'law';
+/**
+ * LATER 1578 (research 391 sections 11.12 and 11.14; reading, pending review): THE HEAD LINE'S RAISE ARM, under the
+ * owner's switch's fourth value (`WALL_HEAD_LINE_OWNER` 'raised'; 'cast' ships, so this is OFF). The original's head
+ * segment ends on its muzzle arm -- along the facing by 1.1 x the firepoint's forward part (`gain`; r0001 `FUN_0054aa30`
+ * D:L415472, the float 0x3f8ccccd, and D:L415483-415485) -- when the frame is still or forward (D:L415471) and the top is
+ * looped with the raise envelope's LINEAR weight over 0 and the state not 5 (D:L415475-415478: `+0x458` of the `int *`
+ * is the byte `+0x1160`), or prone, or in a stance transition (D:L415479-415482); and the firepoint it reads is the
+ * CACHED one, copied as the pass begins (D:L415168-415170: `+0x14b0..+0x14b8`). r0004's twin `r0004:0x0054f700` has no
+ * body in the export: the readers' lane found the same in its machine words (the copy r4 0x54ff38-0x54ff48, the 1.1 at
+ * r4 0x5510a8, the linear weight's call at r4 0x5510f0; `origin/agent/r4-readers`), not re-read here. Scored on PC 1's
+ * capture of r0004 (a walk-in at a wall taller than the look, four legs; unscored, one machine):
+ * `test/weaponLinePushGuardwall.devdisc.test.ts`. What it reads of the port: the walker's cache (`./weaponCache`), the
+ * walker's own raise envelope, the looped top as `Walker.retryStance` reads it, and `Walker.handGrenadeUp` beside the
+ * weight (as `WEAPON_LINE_PUSH_GRENADE_READING`). NAMED, NOT BUILT: (1) a body that keeps no cache -- an AI's, an
+ * escortee's -- keeps the line as 'cast' has it (`aiBodies`), where the original's head line reads the cache of every
+ * body; settled by giving an AI's walker the cache (its twist takes the goal vector, research 391 section 14). (2) The
+ * hold STEPS with the gait at the run in the original (about 1.2 u a step) and stands still here: the cache is the
+ * cycle's mean (`WEAPON_CACHE_READING`); settled by a phase for the gait, scored on the rig's per-frame records. (3)
+ * PC 2's yawed rests are 0.5 to 2.5 u nearer than the port's with this arm and the push both on: unread. (4) The
+ * look-ahead reads the same cache and is not switched. (5) The prone and transition arms keep the lowered table
+ * (`SEGMENT_FIREPOINT_READING`), not the cache -- the original takes them on the same 1.1 x cached firepoint
+ * (D:L415472, D:L415483). The original's "state not 5" (the ladder) needs no test here: on a ladder the traversal has
+ * the tick and the segment pass is never cast. Both fields are read by `Walker.bodySegments`: `gain` on the cached
+ * arm (the same 1.1 as `SEGMENT_BODY_READING.centre`, the lowered arms'), `aiBodies` for which bodies take it.
+ */
+export const HEAD_LINE_RAISED_ARM_READING = { gain: 1.1, aiBodies: 'as-cast' } as const;
+
+/**
+ * RECONNECT-GHOST (OT.R59; a labelled adaptation -- the game has no reconnect; LATER 1578, research 391 section 11.13):
+ * what a seat handed back KEEPS of its mover (`Walker.handBack`), where its page's placing starts a body afresh
+ * (`Walker.reset`) -- by the name `reset` writes, with why. Everything else a placing writes is `Walker.startAfresh`,
+ * which the hand-back runs too. `test/weaponLinePushMover.test.ts` holds the two lists together: a name `reset` writes
+ * itself and this does not list fails there.
+ */
+export const HAND_BACK_KEEPS_ADAPTATION: Readonly<Record<string, string>> = Object.freeze({
+  seeded_: 'a seeded spawn\'s first frame: the room runs it at once, so none is open at a hand-back',
+  placement: 'the body has not been placed: no new serial for the room\'s hostages to re-path on',
+  state: 'the place (x, y, z) is the room\'s body\'s and is told to the page (`at`); the fall\'s speed (vy) is the fall\'s',
+  prev: 'the place, a tick before',
+  accumulator: 'the page\'s part-tick between two frames: nothing the room simulates',
+  restDrawn: 'the drawn height: the page\'s',
+  inAir: 'a fall is the room\'s body\'s: its landing is judged from where it began, and a dropped link must not end it',
+  landing_: 'the last landing, the room\'s body\'s',
+  diveFall_: 'a dive carried off an edge: the fall\'s',
+  knockHold_: 'a knocked body\'s held fall: the room laid it',
+  action_: 'a clip on the body (a transition, a landing, a get-up) is the room\'s: others see it and the rules read it',
+  overlay_: 'the overlay clip on the body: the room\'s',
+  hold_: 'a hold on the body (a throw, a still reload): the room\'s, with the room\'s own record of it',
+  coveredHold_: 'the hold a clip covers: the room\'s',
+  dance_: 'the victory dance: the room starts and stops it, and tells every page',
+  jumpLock: 'the jump and its landing: the room\'s body\'s',
+  jumpDelay: 'the jump and its landing: the room\'s body\'s',
+  jumping: 'the jump and its landing: the room\'s body\'s',
+  carried: 'the landing\'s carried speed: the room\'s body\'s',
+  landPending_: 'a landing owed: the room\'s body\'s',
+  fleFlag_: 'the fall\'s floor flags: the fall\'s',
+  fleArm_: 'the fall\'s floor flags: the fall\'s',
+  fleMissClear_: 'the fall\'s floor flags: the fall\'s',
+  launchPopped_: 'the launch popped this game frame, so the fall\'s push waits a frame: the jump\'s, the room\'s body\'s',
+  wedgeArmed: 'armed by a landing: the room\'s body\'s',
+  setFloorNormal: 'the floor under the place: the place\'s',
+  stopSlide: 'a slope slide under way is the room\'s body\'s: its speed, its clip, its Slide latch and its exit tick (`slidePushed_`, `slideTicked_`, LATER 2725), kept with it',
+  landedPop: 'this tick landed: the landing\'s',
+});
+
+/**
+ * RECONNECT-GHOST (OT.R59; the PORT's OWN NETCODE, a labelled adaptation -- a reconnect has no original, so this is no
+ * reading; the main controller's word, 2026-12-15; LATER 1578, research 391 section 11.13): a room body handed back
+ * mid-run STARTS ITS RUN AGAIN FROM REST. Its stick's ramp, its ground speed and its ground state start afresh with the
+ * rest of `Walker.startAfresh`, as its page's placed body always did. BEFORE: the room's body kept its speed while its
+ * page's restarted, and after a silent link the two stood 5.46 u apart in the open (a full-stick run) until the page's
+ * reconcile closed it. AFTER: 0 -- one place, command for command (`match/test/roomCrouchReachTwin.test.ts`). What the
+ * other pages see: the body never steps back; it stands where it was held, starts from rest and ends 5.46 u short of
+ * a run that never stopped. In the air the speed is the fall's and stays.
+ */
+export const HAND_BACK_RUN_RESTARTS_ADAPTATION = 'a body handed back mid-run starts its run again from rest, as its page\'s placed body does' as const;
+
+/** The obstacle slot (`actor+0x1120..+0x113c`): the stored hit's point and unit normal, the normal facing the body. */
+export interface ObstacleSlot { x: number; y: number; z: number; nx: number; ny: number; nz: number }
+
+/**
+ * SetObstacleHit `r0004:0x005b69e0` (D4:L508526-508548; R0004-MOVER row 1, reading, pending review): whether a hit is
+ * stored. r0004 clears the slot instead when the hit normal's y is over cos(`max_slope`) (the dynamics table's `+0x18`,
+ * r4 0x44f5f8, D4:L508535) -- a face flatter than 50 degrees is no obstacle to push off; equal is kept. r0001 stored
+ * every hit (`FUN_005b0bb0` D:L467297-467316).
+ */
+export function obstacleKept(normalY: number): boolean {
+  return !(MAX_SLOPE_COS < normalY);
+}
+
+/**
+ * ResolveWallContact `r0004:0x0054f0a0` (`OBSTACLE_SLOT_READING`) for the feet `moved` (the frame's displacement
+ * added): the push along the stored normal (x, y, z -- y made and counted in the spent test, applied to nothing), or
+ * null at `t` >= `limit`; and whether the slot is cleared after it. `limit` is r0004's unless given.
+ */
+export function obstaclePush(
+  slot: Readonly<ObstacleSlot>, moved: readonly [number, number, number], limit: number = OBSTACLE_SLOT_READING.limit,
+): { push: [number, number, number] | null; clear: boolean } {
+  const { lift, reach, gain, spent } = OBSTACLE_SLOT_READING;
+  // The plane's place on the segment: (n . hit - n . start) / (n . (end - start)), the end `reach` against the normal,
+  // level (D4:L454611-454621: the plane `r0004:0x002881b0`, r0001 `FUN_00286e20`; the parameter `r0004:0x00288140`,
+  // r0001 `FUN_00286db0`).
+  const along = -reach * (slot.nx * slot.nx + slot.nz * slot.nz);
+  // A normal with no level part is no kept face the gate's level segments can store (`stanceGateMeets`): cleared, unread.
+  if (along === 0) return { push: null, clear: true };
+  const t = (slot.nx * (slot.x - moved[0]) + slot.ny * (slot.y - (moved[1] + lift)) + slot.nz * (slot.z - moved[2])) / along;
+  if (!(t < limit)) return { push: null, clear: true };          // D4:L454622, D4:L454670
+  const k = (limit - t) * reach * gain;                          // D4:L454626
+  const push: [number, number, number] = [slot.nx * k, slot.ny * k, slot.nz * k];
+  return { push, clear: push[0] * push[0] + push[1] * push[1] + push[2] * push[2] < spent };   // D4:L454665
+}
+
+/**
+ * ResolveWallContact's merge of one axis (D4:L454628-454648): the displacement `d` raised to the push `p` by the
+ * push's sign -- at `p` >= 0 the greater, under 0 the lesser; a push of exactly 0 so raises a negative axis to 0 --
+ * and whether it changed.
+ */
+export function obstacleMerge(d: number, p: number): [number, boolean] {
+  if (p >= 0) return d < p ? [p, true] : [d, false];
+  return p < d ? [p, true] : [d, false];
+}
+
+/**
  * `FUN_00586c10`'s snap on one axis (D:L445017-445031 of D:L444957-445041): last tick's value past `at` (0.78 lateral, 0.9 forward) and
  * the wish moving faster than `rate` (7.8, 9) a second -- a full axis let go or thrown across. The axis takes the wish
  * at once, and the game snapshots the pose on screen and cross-fades from it over `STICK_SNAP_BLEND`
@@ -1286,8 +1920,12 @@ export function throttleRamp(prev: number, target: number, axis: 'forward' | 'ri
  * stateless in `n`, so two movers that number a tick alike end its frame alike (`Walker.throttleFrames`).
  */
 export function throttleFrameEnds(n: number): boolean {
-  const frame = (k: number): number => Math.floor((k * TICK + 1e-9) / GAME_FRAME_DT);
-  return frame(n) !== frame(n - 1);
+  return gameFrameOf(n) !== gameFrameOf(n - 1);
+}
+
+/** The game frame (`GAME_FRAME_DT`) the 60 Hz tick `k` stands in, counted from tick 0; `k` may be a part tick (a view's). */
+export function gameFrameOf(k: number): number {
+  return Math.floor((k * TICK + 1e-9) / GAME_FRAME_DT);
 }
 
 /**
@@ -1641,6 +2279,8 @@ export interface MoverState { airborne: boolean; crouched: boolean; stance: Stan
  */
 export interface PlaySnapshot {
   feet: [number, number, number];
+  /** CROUCH-IDLE-DRAW: the command number the crouch's idle is drawn from (`./animator` `MoverSnapshot.idleSeq`); absent: the animator's own draw. */
+  idleSeq?: number;
   /**
    * PRONE-TILT (`./rootTilt`, research 217 s7): the skeleton root's quaternion `FUN_00548090` wrote on the tick
    * (`Walker.rootTilt`), null when it wrote none (the clip's root stands). Absent: none (a remote body's snapshot off
@@ -1752,6 +2392,16 @@ export interface TickDriver {
    * `Traversal.pose`'s lean), null with no lean drawn -- the body `Walker.posture` answers then. Absent: none.
    */
   leanStance?(): Stance | null;
+  /**
+   * R4-LADDER head 2 (`./ladderRequest` `climbAsked`): the body's ladder request is pending (`+0x1334` at 1 or more) --
+   * r0004's jump (`FUN_00583490` D4:L481365) and dive to prone (`FUN_0058a100` D4:L484650) refused. False when absent.
+   */
+  climbAsked?(): boolean;
+  /**
+   * CORRECTION-BLOCKED-CONVERGES (`Walker.ownMotion`): whether a move holds the mover (a ladder, a climb, a hang) --
+   * `TraversalHooks.busy`, which every traversal has; a driver without it holds nothing. False when absent.
+   */
+  busy?(): boolean;
 }
 
 /**
@@ -1784,13 +2434,15 @@ export interface TraversalHooks extends TickDriver {
   canDive?(walker: Walker): boolean;
   /** OT.R67: a dive under way; absent, none. */
   inDive?(): boolean;
+  /** R4-LADDER head 2 (`Command.climbTake`): the room's grant taken on this command (`Traversal.ladderTake`); absent, none. */
+  ladderTake?(seq: number): boolean;
   /**
    * OT.R67 (`PRONE_POP_ADAPTATION`, `./stanceButton` `popStance`): the prone-pop out of the dive under way -- `'dive'`
    * stood, `'refused'` nothing changed, null no dive. Absent: none.
    */
   cancelDive?(walker: Walker): PopOutcome;
   /**
-   * A stance button while busy (hanging: stand climbs, crouch or prone let go) or peeking (PF-20: the peek ends, no
+   * A stance button while busy (a climb or a hang: the request kept, no move; HS-093) or peeking (PF-20: the peek ends, no
    * transition, the stance kept); true when it did something.
    */
   stanceButton(walker: Walker, stance: Stance): boolean;
@@ -1865,19 +2517,12 @@ export const LAND_STILL = 20;
  * D4:L508165; r0001 D:L466855), and the capture's clip step agrees (0.0178 a row before, 0.0534 after).]
  */
 export const KNOCK_LAND_GATE_READING = { limit: 4.0, cap: 20.0, rate: 3.0 } as const;
-/** `FUN_005817d0` / `FUN_00581c10`: a stance change at more than this (`speed^2 > 100`) runs on without a transition clip. */
-export const STANCE_MOVING = 10;
 /**
- * MOVE-2 C1a (B196; OT.R93, SEPARATE only; research 80 section 6g; reading, backed by a capture comparison): the speed
- * test `FUN_00581c10` (D:L442633-442637) and `FUN_005817d0` (D:L442495-442511) make on a stand <-> crouch press reads the
- * actor's `+0x2c`, the top clip's 3D root velocity -- its vertical part counts. Under a held stance transition the
- * port's root keys carry no y, so the test is taken as passed there: ac's r0004 capture of C1a
- * (eph-hunt-2026-11-01/rerun-sep-pop/RESULTS.md, C1a early and late) logs |+0x2c|^2 of 115-141 at the cancel, past the
- * 100, while the horizontal root speed is about 7 u/s, and the original cuts to the standing idle (type 2, the cut
- * clip's time copied) instead of playing 0x11 reversed. Owed: the clips' root y in the port's keys, to test it frame by
- * frame (the clip's first and last frames are not captured).
+ * `FUN_005817d0` / `FUN_00581c10`: a stance change at more than this (`speed^2 > 100`) runs on without a transition clip. The
+ * speed is `+0x2c..+0x34`, all three axes (r0004 `FUN_00587210` D4:L483293-483304, `FUN_00586d80` D4:L483156-483176): under
+ * a held stance clip that clip's own root velocity (`Walker.heldClipSpeed`; HS-064 part 3, research 80 section 6g).
  */
-export const STANCE_CANCEL_CLIP_SPEED_READING = 'clip root 3D over 10 under a held transition' as const;
+export const STANCE_MOVING = 10;
 
 /**
  * The running jump's impulse, units a second up: `actor+0x1364 = jump_factor x gravity x -0.4` (`FUN_0057e1b0`, decomp
@@ -2287,7 +2932,7 @@ export const LAUNCHER_RAISE_AIR_READING = 'refused' as 'refused' | 'started';
 
 /**
  * B-65 (MISSION OT.R151; OWNER-DECISIONS C2): an INTENTIONAL DIVERGENCE, the owner's [adaptation:
- * Craig, relayed by the main controller 2026-11-24, "B65: allow swapping equipment mid air. intentional divergence."; "this
+ * Scotho, relayed by the main controller 2026-11-24, "B65: allow swapping equipment mid air. intentional divergence."; "this
  * includes nade swapping"]. The original refuses a swap pressed in the air: `FUN_00594cf0`'s gate `FUN_005a8cb0`
  * (D:L463148-463190; the body free -- alive, not in the air: `+0x105e` bit 5, posture 6) and `FUN_005b4340(actor, 4)`
  * (D:L469305-469520: posture 6, `Jump launch` / `Jump fall`) -- research 201 §1, 211 §2. True, `Walker.swapRefused` takes
@@ -2557,15 +3202,22 @@ export interface VictoryMotion {
 }
 
 /**
- * `FUN_00552ec0`'s answer for a stance asked of the body now (`Walker.stanceGate`; D:L418916-419025):
+ * The stance gate's answer for a stance asked of the body now (`Walker.stanceGate`): CanChangeStance `r0004:0x00558080`
+ * (D4:L457618-457770; r0001 `FUN_00552ec0`, D:L418914-419016):
  * - `same`: the stance already (the function returns 0 and nothing is left to do);
  * - `owned`: a full-body one-shot owns the body (the outer gate, D:L418927-418930: neither a looped top nor a stance
  *   transition), or the transition on top refuses this target (0x11 refuses prone, D:L418932; 0x19 crouch,
- *   D:L418953; 0x13 stand, D:L418995) -- the request is KEPT and asked again each frame (`FUN_00552d60`);
- * - `kept`: an obstacle refuses it (prone, D:L418935-418940; crouch, D:L418958-418966) -- 0 returned, `actor+0x374`
- *   untouched, so the request is asked again;
- * - `reset`: no headroom (prone -> crouch, D:L418987-418991; to stand, D:L419007-419011) -- the request is written
- *   back to the stance (`actor+0x374 = actor+0x174`) and forgotten;
+ *   D:L418953; 0x13 stand, D:L418995) -- the request is KEPT and asked again each frame (`FUN_00552d60`). [r0004's
+ *   outer refusal also clears the obstacle slot (D4:L457636) and answers 1 for the prone peek under its two actions:
+ *   with the controller's vtable +0x34 answering 0, in water over 2 deep (`0x0058a240` answering 0, D4:L484689-484693),
+ *   it writes the request crouch (D4:L457646-457657); with +0x34 answering non-zero and the request not prone, it only
+ *   leaves the peek (D4:L457659-457662). Research 391 sections 2.2 and 10.1; not ported.]
+ * - `kept`: an obstacle refuses a CROUCH while the raise envelope's weight is not exactly 0 (D4:L457707-457714) -- 0
+ *   returned, `actor+0x374` and the obstacle slot untouched, so the wall push runs and the request is asked again
+ *   (`STANCE_REFUSED_REQUEST_READING`; r0001 kept every obstacle's refusal, D:L418935-418940, D:L418958-418966);
+ * - `reset`: the request is written back to the stance (`actor+0x374 = actor+0x174`) and forgotten -- no headroom
+ *   (prone -> crouch, D:L418987-418991; to stand, D:L419007-419011), and in r0004 an obstacle's refusal of a PRONE
+ *   (D4:L457673-457677) or of a CROUCH with the rifle fully down (D4:L457709-457713);
  * - `open`: taken.
  */
 export type StanceGate = 'same' | 'owned' | 'kept' | 'reset' | 'open';
@@ -2657,7 +3309,9 @@ export const CROUCH_RUN_RETURN_READING = 'stand-to-crouch' as 'stand-to-crouch' 
  * ac's r0004 capture (house-crouch, trials 2 and 3): the body held at 5.85 for 4 frames of 0x11, out to 10.85 in one
  * frame, then 12.88 -- the firepoint node moving through the clip, which the port does not pose. Neither the 4-frame
  * delay nor the 12.88 is read. Settled by the firepoint node (`actor+0x14b0`) read through 0x11 (RDRAM).
- * [reading, pending review]
+ * [reading, pending review] H110 (`WALL_HEAD_LINE_OWNER`): under 'dropped' no push -- the release plays 0x11 and the body
+ * stays where the crouch run left it, but for the clip's root; under 'stand-off-only' and 'cast' (shipped) the push as
+ * built, tick for tick (`test/headLineOwner.test.ts`).
  */
 export const CROUCH_RUN_RELEASE_PUSH_READING = 'first-tick' as const;
 
@@ -2747,9 +3401,14 @@ export type WalkerState = { readonly __walkerState: unique symbol };
 /**
  * PAR-37: the `Walker` fields a kept state leaves alone -- the grid (the constructor's), the wall caches and the revision
  * they were read at, the end listeners, the moves (`driver`, the page's own), the clips' root keys (shared, read only)
- * and the frame's part-tick (`accumulator`: real time, not the simulation's).
+ * and the frame's part-tick (`accumulator`: real time, not the simulation's); and the page's pending correction
+ * (`correctionAhead_`: the net client's, page-level, never a kept command's -- a replay runs under the one pending now)
+ * and the part of its rise the walk took itself (`riseTaken_`, handed to the client once; a replay's own is kept out);
+ * and the newest ack's decision on the floor contact (`floorContactAckJudged_`, mail 10559 (4): laid on a kept state
+ * saved before that ack was heard, `layAckJudgement`); and the drawn offset (`drawOffset`: what is seen now, not a
+ * command's state -- a knock's re-run laid an older one back and the drawing jumped).
  */
-const KEPT_SHARED: ReadonlySet<string> = new Set(['grid', 'wallsByCell', 'near', 'nearByCell', 'seenRevision', 'endListeners', 'driver', 'actionRoots', 'accumulator']);
+const KEPT_SHARED: ReadonlySet<string> = new Set(['grid', 'wallsByCell', 'near', 'nearByCell', 'seenRevision', 'endListeners', 'driver', 'actionRoots', 'accumulator', 'correctionAhead_', 'riseTaken_', 'floorContactAckJudged_', 'drawOffset', 'drawOffsetPrev']);
 /** PAR-37: the fields kept by reference: a new object each time they change, never mutated (`land`, `emitEnd`). */
 const KEPT_BY_REFERENCE: ReadonlySet<string> = new Set(['landing_', 'lastEnd_']);
 
@@ -2833,6 +3492,51 @@ export interface StoredContact {
 /** A segment's hit as the stored contact holds it (`FUN_005b0d30`'s copy). */
 function contactOfHit(h: SegmentHitOf): StoredContact {
   return { x: h.point[0], y: h.point[1], z: h.point[2], nx: h.normal[0], nz: h.normal[2], poly: h.poly };
+}
+
+/**
+ * R0004-MOVER row 7: the AI glide's record hit (`Walker.glideAi`), of `hits` nearest first, by `SEGMENT_HIT_PICK_READING`
+ * -- `'nearest-passing'` (r0004 `FUN_0054cf30` D4:L453605-453651): the nearest hit `passes` keeps, an equally near kept one
+ * replacing it, null when none passes; `'nearest-then-drop'` (r0001's pick, `FUN_002d4cc0` D:L175948-175952 and the drop
+ * D:L413426-413457, under r0004's fall bypass as `passes` carries it -- r0001's drop tests the slope with no fall check,
+ * D:L413430-413432): the nearest (an equally near one the later), null when it fails. The same rule as the player's
+ * records (`segmentHit`).
+ */
+/**
+ * LATER 1712 (reading, pending review -- atlas-parity's read `w-later1712-firstcrossing/reading.md` sha256 bd37009a...): of
+ * a type-2 record's crossings (`hits`, nearest first), what the collector records -- a collider whose node keeps `+0x80`
+ * bit 0 (every node but r0004's five on MP1, `CollisionOwner.stopAtFirstHit`) gives only its FIRST crossing in its own
+ * polygon order (r0004 `FUN_002eff40`: the bit read at D4:L195767, the loop run while nothing is recorded D4:L195786,
+ * stopped after the first record D4:L195863; the single query `FUN_002ef7a0` the same, D4:L195332, D4:L195381), a
+ * cleared one every crossing; the nearest-first order kept. The look-ahead's query (`Walker.lookAheadHit`) and the AI's
+ * centre line (`Walker.glideAi`, Codex C86 (1)) take it; the player's records do not yet (LATER 1712's remainder).
+ */
+function collectorRecords(hits: readonly SegmentHitOf[]): readonly SegmentHitOf[] {
+  const first = new Map<object, number>();
+  for (const h of hits) if (h.owner.stopAtFirstHit !== false && h.index !== undefined) first.set(h.owner, Math.min(first.get(h.owner) ?? Infinity, h.index));
+  return first.size === 0 ? hits : hits.filter((h) => h.owner.stopAtFirstHit === false || h.index === undefined || h.index === first.get(h.owner));
+}
+
+/**
+ * R0004-MOVER row 7 (Codex C86 (2)): the body's actions under which `FUN_0054cf30` puts the displacement out by each kept
+ * record's depth instead of projecting it (the flag at D4:L453705-453714): Jump launch and Jump fall (`FUN_0058d580`, ids
+ * 8 and 9, D4:L486308-486321; the port's `launch`, `fall`), Jump land and Jump land hard (`FUN_0058d540`, ids 10 and 11,
+ * D4:L486290-486303; `land`, `landHard`) and the knock's two falls (`FUN_0058d660`, D4:L486362-486373).
+ */
+const AI_PUT_OUT_ACTIONS: ReadonlySet<string> = new Set(['launch', 'fall', 'land', 'landHard', 'fallForward', 'fallBackwards']);
+
+function aiRecordHit(hits: readonly SegmentHitOf[], passes: (h: SegmentHitOf) => boolean): SegmentHitOf | null {
+  if (SEGMENT_HIT_PICK_READING === 'nearest-then-drop') {
+    let hit = hits[0];
+    for (let i = 1; hit && i < hits.length && hits[i]!.t === hit.t; i++) hit = hits[i];
+    return hit && passes(hit) ? hit : null;
+  }
+  let hit: SegmentHitOf | null = null;
+  for (const h of hits) {
+    if (hit && h.t !== hit.t) break;
+    if (passes(h)) hit = h;
+  }
+  return hit;
 }
 
 /** DOORS: `fresh` for a moving owner's polygon (`CollisionOwner.sweep`), whose normal turns with it: not the cached one. */
@@ -3099,13 +3803,25 @@ export class Walker {
   private landing_: Landing | null = null;
   /** LATER 1176 (`LANDING_FRAME_READING`): the feet put on the floor by a walk-off's contact frame, the landing the next frame's. */
   private landPending_ = false;
-  private landY_ = 0;
   /** FLE-1 (`FALL_FLAG_READING`): +0x1061 bit 1 -- the walk-off's fall under the flag. */
   private fleFlag_ = false;
   /** FLE-1: a walk-off waiting for its first air frame's end, and the pose step it takes then (`FALL_POSE_ROOT_READING`). */
   private fleArm_: number | null = null;
   /** FLE-1: a frame-end probe miss this tick, clearing the flag after this tick's floor test (`FUN_005b0420`). */
   private fleMissClear_ = false;
+  /**
+   * The launch popped in the air on this game frame (`runClocks`): the air push waits for the next frame, as the driver
+   * tests the push (`FUN_005af930`, D:L418169) before it ends the action (`FUN_00582540`, D:L418193). Cleared at the frame's end.
+   */
+  private launchPopped_ = false;
+  /**
+   * The air tick's walls run while this frame's air push is owed (`airPush`'s refusals all clear): set before the tick's
+   * walls and cleared after them, so the head line reads the fall the frame pushes (`headLine`). The driver pass pushes
+   * (`FUN_00550ef0` D:L418169; `FUN_0029f430`, D:L50925, D:L145103-145105) before the actor pass's walls (`FUN_0029f1a0`,
+   * D:L50929, D:L145064-145071; `FUN_005483d0` D:L417825); the port decides the push after the frame's floor test, which
+   * follows its walls (the cure's reader of 60a7739c28, 2026-12-16).
+   */
+  private airHeadPush_ = false;
   /** FLE-1 (`FALL_FLAG_GLIDE_READING`): a glided move under way -- its walk-off does not arm the flag. */
   private gliding_ = false;
   /** FLE-2 (the review's F2): the dive's carry is gliding -- the one glide the original holds on the BARE floor (D:L456503; bare at D:L456544-456559). */
@@ -3202,6 +3918,22 @@ export class Walker {
   readonly footPlant = new FootPlant();
   private plantStep_: [number, number] | null = null;
   private plantTicked_ = false;
+  /** CORRECTION-BLOCKED-CONVERGES: the last tick's plant step moved the feet (`ownMotion`); written where the step is taken. */
+  private plantMoved_ = false;
+  /**
+   * CORRECTION-BLOCKED-CONVERGES, the review of e036f3b903 (3): the last ground tick moved the body by a door's clip pushed
+   * on top (`pushedOnTop`, written where `step60` takes it), or the floor contact's push moved the feet (`slideOrMove`,
+   * where the push is laid) -- motions of the body's own under still commands, read by `ownMotion` alone.
+   */
+  private topPushMoved_ = false;
+  /**
+   * C112's fold #2 (research 391 s14.9, `CAN_PITCH_TOP_READING`): the door push's clip this tick's ground driver popped by
+   * the stick's cut (`step60`: `cuttable`, `cutAsked`, the stick past 0.1; `FUN_00550ef0` D:L418180-418185, the pop
+   * D:L418203), or null. Its owner closes the window only after the command ran, so CanPitch's top at this tick's frame
+   * end (`pitchTop`) skips it: the top that SURVIVED the cut. Cleared before each tick's step.
+   */
+  private pushCutClip_: string | null = null;
+  private floorPushMoved_ = false;
   private plantYaw_ = 0;
   /** The velocity carried through the air and a landing clip (`actor+0x1350` / `+0x1358`), world x and z. */
   private carried: [number, number] = [0, 0];
@@ -3238,6 +3970,110 @@ export class Walker {
    * (`storedContact`; `FUN_005b3ce0` reads `+0x10ac`, D:L469121-469127).
    */
   private contact_: StoredContact | null = null;
+  /**
+   * R0004-MOVER row 1 (`OBSTACLE_SLOT_READING`): the obstacle slot (`actor+0x1120`, set flag `+0x113c`) -- the face the
+   * stance gate's ahead segment met, stored by the applier alone (`obstacleNear`), or null. Plain numbers: a kept state
+   * (`saveState`) copies it.
+   */
+  private obstacle_: ObstacleSlot | null = null;
+  /**
+   * R0004-MOVER row 2 (e) (`PRONE_STEP_DOWN_READING`): the floor contact (`actor+0x1100`, set flag `+0x111c`) the
+   * walk-off probe stored at a prone step-down -- the face under the lip -- or null; this game frame's push off it with
+   * each tick's share, tied to its frame (the 60 Hz bridge, as `OBSTACLE_PUSH_TICKS_READING`'s); and the last frame
+   * end's floor pick's own height (no soil offset), which the take's margin reads (D4:L497331), or null. Plain numbers:
+   * a kept state (`saveState`) copies them.
+   */
+  private floorContact_: ObstacleSlot | null = null;
+  /**
+   * B4 (the third delta of 8abc30cf08; a browser adaptation, OT.R27: the page's corrections, no original): a floor
+   * contact a correction set aside -- the corrected feet stood behind its plane (`reconcileFloorContact`) -- kept so a
+   * later correction that stands them in front again lays it back (the room crossed after all). It pushes nothing while
+   * aside. Every write of the contact itself clears it (`setFloorContact`). Plain numbers: a kept state (`saveState`)
+   * copies it, so each kept command's replay judges its own (`../walk` `rerunFrom`).
+   */
+  private floorContactAside_: ObstacleSlot | null = null;
+  /**
+   * The blind reader of 00d4c01446 (the mirror of (1); OT.R27): the contact set aside is one an acknowledged command
+   * judged absent on the room (`judgeFloorContactAt`): the page's own feet do not lay it back (`reconcileFloorContact`),
+   * only a later acknowledged command with the room's feet in front of its plane too. Any walk write clears it.
+   */
+  private floorContactAckAside_ = false;
+  /**
+   * Mail 10559 (4) (OT.R27, the page's own; the room never judges, so it is null there): the newest acknowledged
+   * command's decision on the contact (`judgeFloorContactAt`) -- the contact judged, and whether the room had it there
+   * (`aside` false) or not. Page-level (`KEPT_SHARED`): a kept state saved before the ack was heard holds the contact as
+   * it stood then, and a rewind (`../walk` `rerunFrom`) lays the decision back on it (`layAckJudgement`). Any walk write
+   * of the contact ends it (`setFloorContact`).
+   */
+  private floorContactAckJudged_: { c: ObstacleSlot; aside: boolean } | null = null;
+  /**
+   * The third delta of 8abc30cf08 (a browser adaptation, OT.R27; the room never sets it, so it is zero there): the
+   * correction the net client has yet to lay on this body (`setPendingCorrection`, from `../walk`
+   * `WalkMode.correctionPending`, told by the client at every change: heard, each installment, merged, dropped). The
+   * walker never writes it itself, so it cannot outlive the client's. Left out of kept states (`KEPT_SHARED`).
+   */
+  private correctionAhead_: readonly [number, number, number] = [0, 0, 0];
+  /** B1: the last ground tick held the feet at their height for the pending correction's rise (`correctionHold`). */
+  heldForCorrection = false;
+  /**
+   * The third delta's reds at fc7629e346 (OT.R27; approved by part): the part of the pending correction's rise the walk
+   * laid ITSELF -- its own pick stood the feet on a floor above them (its own step, its walls taken at the held height)
+   * while a rise was pending -- not yet handed to the client (`takeCorrectionRise`), which then lays only the rest. Without
+   * it the client laid that rise again: an overshoot the walk took back, and with a late ack a lasting cycle of small
+   * height corrections. Page-level (`KEPT_SHARED`); zero in the room.
+   */
+  private riseTaken_ = 0;
+  private floorFrame_: { px: number; pz: number; share: number; from: number; ticks: number; last: number } | null = null;
+  private endFloorY_: number | null = null;
+  /**
+   * Row 2 (e): this tick's share of the floor contact's push (x, z: what the merge added to the walk's move), for
+   * `frameWalls`' prediction while the tick's move is made, else null.
+   */
+  private floorTickPush_: [number, number] | null = null;
+  /** `OBSTACLE_PUSH_TICKS_READING`: this game frame's push (x, z) and each tick's share of it, or null with none. */
+  private obstacleFrame_: { px: number; pz: number; share: number } | null = null;
+  /**
+   * Codex C67 (3) (reading, pending review): this game frame's resolve cleared the slot (`obstaclePushed`), so the
+   * applier's caster stores nothing until the next frame. The original asks the applier once a frame, in the SEAL's PreTick
+   * (vtable +0x14, `FUN_00551ec0` -> `FUN_00552d60` D:L418609; r0004 `0x00557080` D4:L457313), before the Tick whose
+   * +0x28 builder runs the resolve (D:L418458): the task list calls every +0x14 at priority 1.0 (D:L50922,
+   * D:L145122-145124) before every +0x18 at 4.6 (D:L50925, D:L145103-145105; r0004 the same priorities, D4:L55738,
+   * D4:L55741). The port asks the gate on every 60 Hz tick (`PENDING_STANCE_RETRY_READING`); its later ticks of a frame
+   * must not store what the original's frame never stores. Cleared at each frame's start and at a placing.
+   */
+  private obstacleResolved_ = false;
+  /**
+   * LATER 1578 (`WEAPON_CACHE_READING`): the cached weapon points and what makes the next (`./weaponCache`: `+0x14a0`,
+   * `+0x14b0`, the aim's target and its normal, last frame's target), as the frame before left them; or null -- none
+   * yet, none for the held model, or no reader of it on. Plain data: a kept state (`saveState`) copies it.
+   */
+  private weaponCache_: WeaponCacheState | null = null;
+  /**
+   * LATER 1578 (research 391 section 11.14, the firepoint node): the cache above was KEPT over a frame end whose mount
+   * had no aimpoint or firepoint node (`weaponCacheFrameEnd`), so the next frame end with both nodes starts it afresh.
+   */
+  private weaponCacheNodeless_ = false;
+  /** LATER 1578: this game frame's weapon-line push (x, z), each tick's share of it and the frame's number, or null. */
+  private weaponPushFrame_: { px: number; pz: number; share: number; frame: number } | null = null;
+  /**
+   * LATER 1578: THE HOLD'S SEAM -- `'applied'` runs the weapon line's push on this walker whatever
+   * `WEAPON_LINE_PUSH_READING` says; null (every walker the page and the room make): the constant decides. For the tests
+   * that hold the wiring while the push is held (`test/weaponLinePushMover.test.ts`, which also refuses any source that
+   * names it) and for a capture comparison; no setting, command or message reaches it.
+   */
+  wallPushHold: 'held' | 'applied' | null = null;
+  /** LATER 1578: the same seam for `CROUCH_GATE_CACHE_READING` (`'cached'` on this walker whatever the constant says). */
+  crouchReachHold: 'held' | 'cached' | null = null;
+  /**
+   * LATER 1578 (`WEAPON_CACHE_LOOK_ADAPTATION`): the weapon cache's own look, degrees -- stepped with each command by
+   * the look law's pitch step toward the pitch the command states (`./net/cacheLook` `cacheLookStep`), by the room's and
+   * the page's replays' `MoverSim.prepare` and by the page's own tick (`./walk` `WalkMode`, which clears it when no tap
+   * is attached); null until one is (a bare mover reads `state.pitch`), and again after a placing or a hand-back
+   * (`startAfresh`): a null look's first step lays the command's stated pitch held to the limits, the one number the
+   * room and the page both hold there, never either mover's gated pitch. Kept with the walker's state (`saveState`), so a replay steps it alike. Read
+   * by the weapon points' cache alone; nothing of the look or of a shot reads it.
+   */
+  lookPitch: number | null = null;
   /**
    * SEGMENT-BODY part 2 (`./weaponLine`): the models of the weapons in the hands, by `WEAP_GEO` name -- the rifle's
    * (`hand` 0, the hand byte `+0xf79` 1) and the pistol's (`hand` 1, the byte 2), the entries `FUN_0054e8f0` takes the
@@ -3329,8 +4165,26 @@ export class Walker {
   adopt(x: number, y: number, z: number): void {
     this.reset(x, y, z, [0, 1, 0]);
   }
-  /** `seal_slide` would play: speed at or over g/4, and no swap in progress. The clip is not on the action stack. */
+  /**
+   * `seal_slide` would play: PUSHED on a sliding tick the search did not stop, the speed strictly over g/4 and no swap in
+   * progress (D4:L455797-455801), and HELD until the exit pops it (D4:L455693-455698) or the air does (D4:L455680-455687;
+   * `stopSlide`) -- a stop or a restart under g/4 on the same face leaves it on (Codex C117 (2); *was* recomputed each
+   * sliding tick, so a restart under g/4 cleared it). The clip is not on the action stack.
+   */
   private slideClip_ = false;
+  /**
+   * LATER 2725 (research 391 s16.10): `Slide` pushed since the slide began. r0004 pushes it over g/4 (D4:L455797-455801)
+   * and it stays on top until the exit pops it (D4:L455693-455698) or the air does; while it is on top the plant's gate
+   * (a looped play on top, D4:L455524-455531) fails and no plant writes the vector's y. Set when the clip comes on,
+   * cleared by `stopSlide` (as `slideClip_` now is: the gate reads this latch, the two set and cleared together).
+   */
+  private slidePushed_ = false;
+  /**
+   * LATER 2725 (the review of 59e0f235cc, F1): the last tick slid (`slideOrMove`'s sliding branch), so the next tick
+   * that does not is the slide's EXIT -- the one tick whose plant step takes its lift and is taken as a position.
+   * Cleared by `stopSlide` (the exit itself, the air, a placing).
+   */
+  private slideTicked_ = false;
   /**
    * The floor under a slide step. A face steeper than 50° has `|n_y| < 0.7`, so ditype-3 ground is also a wall
    * (`isWallSurface`). The slide move must not be pushed out of the polygon it is standing on (research 230 §3).
@@ -3511,6 +4365,15 @@ export class Walker {
    */
   private diveFall_ = false;
   /**
+   * LATER 1816, the stale-landing finding on #1110's forward (reading, pending review): the last landing was the dive's
+   * AND that dive is still under way -- its slide on the floor after the landing (`Traversal.diveTick`), before it ends
+   * down and at rest (decomp 418158-418167) or is popped (`cancelDive`, `Traversal.reset`). Raised at that landing
+   * (`land`), dropped on the first tick the driver's dive is no longer current (`step60`). F-A's release exception
+   * (`setAirborne`) asks it, so a body whose dive ended long ago -- lying, crawling, dived again on the flat -- is
+   * released as any other. A placing or a take-off clears `landing_`, which F-A asks too, so neither writes this.
+   */
+  private diveLanding_ = false;
+  /**
    * R4P-104 (reading, pending review): this body is an AI-controlled one in a network game -- the original's
    * `CSealCtrlAi` online, whose landing r0004's `HandleFallingDamage` returns class 0 for (0x5b2168-0x5b21a4,
    * `AI_ONLINE_LANDING_CLASS`): the living body's clip over the hard rate is class 0's `Jump land hard` (D:L466676-466678),
@@ -3535,6 +4398,10 @@ export class Walker {
 
   set dead(on: boolean) {
     this.dead_ = on;
+    // FBL-2, B2: a death leaves the walk: its frame's height ends and so does the floor contact -- r0004's take clears the
+    // record for a stance word other than 2 (D4:L508340-508341) and a death writes 8 there (research 368 s0); the take
+    // clears a corpse's again (`stepDownProbe`). Whether r0004 pushes the death's own frame once more is unread (LATER 2633).
+    if (on) this.leaveWalkedGround();
     if (on && this.action_?.name === 'getUp') this.holdDeathLanding();
     else if (on && this.action_?.name === 'getUpBackwards') this.holdDeathLanding('landBackwards');   // BLAST KNOCK
   }
@@ -3588,7 +4455,8 @@ export class Walker {
    * `FUN_00552d60` asks it of `FUN_00552ec0`, D:L418867-418908). PAR-19 (research 251 section 2): the request is
    * written, then asked of the gate (`stanceGate`) -- a full-body one-shot owning the body keeps it pending, asked again
    * each tick (`retryStance`) until the body is free (the crouched reload, a full-body swap, a throw, the standing
-   * Jump); an obstacle keeps it pending too; no headroom forgets it. Taken, the stance is the new one at once, and on
+   * Jump); an obstacle drops it, bar a crouch asked with the rifle up, which waits on the wall push (R0004-MOVER row 4,
+   * `STANCE_REFUSED_REQUEST_READING`); no headroom forgets it. Taken, the stance is the new one at once, and on
    * the floor a transition clip holds the mover while it plays -- unless the SEAL is moving over `STANCE_MOVING` between
    * stand and crouch, which runs straight on (a change taken during a transition changes the word and plays no new
    * clip: the port's, research 251 section 6). The request is first taken as the game's would be
@@ -3606,9 +4474,48 @@ export class Walker {
    * written (`actor+0x374`), not asked of the gate now -- null, or the stance itself, leaves none pending. The climb's
    * push writes it crouch for a crouched SEAL (`FUN_00588bc0` D:L446244-446274) and its end keeps a press made under it
    * (the stance writer `stance` clears it), so `FUN_00552d60` asks it from the next tick on (D:L418867-418908).
+   * `skipThisTick`: written by the driver inside a tick it then hands to the walk (a climb cut by the stick): the walk's
+   * own ask of that tick is passed over, as the applier runs before the cut in the original's frame
+   * (`./traversal` `CLIMB_CROUCH_END_READING`).
    */
-  requestStance(stance: Stance | null): void {
+  requestStance(stance: Stance | null, skipThisTick = false): void {
     this.pending_ = stance === null || stance === this.stance_ ? null : stance;
+    this.askSkipped_ = skipThisTick && this.pending_ !== null;
+  }
+  /** `requestStance`'s `skipThisTick`: set and spent within one tick (`step60`), so no state is kept across ticks. */
+  private askSkipped_ = false;
+
+  /**
+   * HS-064 part 4 (research 179 s11.6; reading, pending review): a hit that cost health and did not kill writes the request
+   * whole (`actor+0x374`) from the flinch's row -- `FUN_005ab040` (D4:L502395-502448) calls `FUN_005a5d20` (the write,
+   * D4:L499802-499804) before it asks for the flinch, so a refused one writes too. In the first half of a stance change
+   * `row` is the stance being left (`./net/deaths` `flinchStance`): the body goes back. Else it is the word, and a request
+   * waiting is dropped. No clip gates it; the original skips the write in the stance words 7 to 10 alone, and the port has
+   * no living body in one. Not a blast's (cause 4) nor a fall's (cause 7) hit (D4:L502441). `flinched`: the flinch taken
+   * pops the stack (D4:L501055, L501078), a stance change's clip with it; the word stays, and the request is asked once the
+   * flinch is over (`retryStance`). True when it changed anything.
+   */
+  layHitStance(row: Stance, flinched: boolean): boolean {
+    const was = this.pending_, a = this.action_;
+    this.requestStance(row);
+    const ends = flinched && a !== null && ACTION_FAMILY[a.name] === 'transition';
+    if (ends) this.endBody('flinch');
+    return ends || this.pending_ !== was;
+  }
+
+  /**
+   * lane-stance PART 3 (`./walk` `POSTURE_RECONCILE_ADAPTATION`; a BROWSER ADAPTATION of the port's own netcode, labelled as
+   * one: the original predicts and corrects no own body): the room's posture laid on the page's own mover, as the room
+   * reported it after a command (`ownPosture`) -- the stance word and the request, at once, as `resume` lays a posture
+   * (the `stance` setter: no transition clip, no placing). The page's own stance transition on top comes off with it
+   * ('cancelled'): the page lays the room's posture only when the room reported no clip on its body
+   * (`WalkMode.reconcilePosture` waits while it does), so no clip the room still plays is ended. Any other action is left.
+   */
+  adoptPosture(stance: Stance, pending: Stance | null): void {
+    const a = this.action_;
+    if (a && (a.name === 'standToCrouch' || a.name === 'crouchToProne' || a.name === 'standToProne')) this.endBody('cancelled');
+    this.stance = stance;
+    this.pending_ = pending === null || pending === stance ? null : pending;
   }
 
   /**
@@ -3629,6 +4536,14 @@ export class Walker {
    * The page (`./walk` `attachMoves`) and the room (`room.ts` `watchMoves`) set it; null: never.
    */
   reloading: (() => boolean) | null = null;
+
+  /**
+   * HS-059 part 1 (`./traversal` `PEEK_HOLD_CONTINUES_READING`; r0004; reading, pending review): whether this tick starts
+   * with the kit's timer still above 0 (`FUN_005c98d0` D4:L519157-519163) and no reload's or pump's clip pushed yet -- the
+   * part of `reloading` under which a held peek ends. The page (`./walk` `setKitTimer`, `Fire.kitTimer`) and the room
+   * (`room.ts` `watchMoves`) set it; null: never.
+   */
+  kitTimer: (() => boolean) | null = null;
 
   /**
    * LATER 504 (research 215 §8.5; reading, pending review): whether the launcher's anim set (`DAT_0044d408`) is on the
@@ -3663,6 +4578,16 @@ export class Walker {
    */
   oneShotOnTop: (() => boolean) | null = null;
   /**
+   * C112's fold #1 (research 391 s14.9, `CAN_PITCH_TOP_READING`; reading, pending review): the CLIP of the one-shot its
+   * owner holds on top of the body's stack on the command run now, by name, or null -- the flinch's slot (the flinch's own
+   * clip, or a door's push over it) or the hand's still reload's or after-shot's clip on its life: the page's walk
+   * (`./walk` `oneShotTopClip`) and the room (`room.ts` `watchMoves`) from their own records, on the same command
+   * `oneShotOnTop` asks (a re-run's included). Read by CanPitch's top alone (`pitchTop`): the last node's motion flag
+   * (D4:L486133-486134), so WHICH clip, not whether one -- the pump and the guard hits are not flagged and twist. Null:
+   * none named (a mover nobody tells: the top falls to the walker's own, as before).
+   */
+  oneShotClip: (() => string | null) | null = null;
+  /**
    * The door-open body hold (research 92 section 2, "The body under the door clip"; reading, pending review): a door
    * program's push on top of the body's stack on the command the mover runs now, or null -- the window its owner keeps
    * (`room.ts` `watchMoves` from `doorMotion`; `./walk` `pushedTop` from `setFlinchPose`), the same slot `oneShotOnTop`
@@ -3686,11 +4611,37 @@ export class Walker {
   /** LATER 711: this body's controller is an AI's (`+0x30`; the room's CPU seats): two AI bodies slide on 0.65 of the radii. */
   bodyAi = false;
   /**
-   * LATER 504: a prone press under the launcher's set -- the crouch state's prone request (`FUN_00584c60`) and whether the
-   * set allows it are not read, so the port takes it as off the set (the stance gate's own answer). Settled by reading
-   * the crouch state's prone branch under `DAT_0044d408`, or a capture of a prone press with the launcher up.
+   * The delta review's G1 (R0004-GATES row 3; `./pushApart` `PUSH_APART_FLOOR_TICK_BRIDGE_READING`): how long the moves
+   * handed to this walker span, in seconds, for the body-push floor -- set by a caller that moves the body a whole game
+   * frame at a time outside `tick` (match `hostageFollow.ts`: its `step` and `physics` set their `dt`); null, the walker's
+   * own tick (`clocked`, its `tick`'s `dt`; `TICK` before the first).
    */
-  static readonly LAUNCHER_PRONE_PRESS_READING = "as off the set: a prone press under the launcher's set not read";
+  moveSpan: number | null = null;
+  /**
+   * C89-1 (research 426 s11.2c; reading, pending review): the door's push whose root supplies the move now -- set by
+   * `step60`'s door-hold branch around its `slideOrMove`, null otherwise. On top of whatever plays (`FUN_00588bc0`,
+   * D:L487256-487260; research 92 s2), so it is the action on top the body push reads (`pushApart`; r0004's flag tests
+   * the top's type, `FUN_00554730` D4:L456059-456064 through `FUN_0057d220` D4:L478058-478065), not the stance
+   * transition it covers.
+   */
+  private pushedMove_: PushedClip | null = null;
+  /**
+   * LATER 2451 (research 215 s8.5; reading, pending review; captured on r0004, MP51, 3 of 3): a prone press under the launcher's
+   * set never puts him prone. The request reads 2 and the posture stays 1; that set holds no prone row, which is our reading
+   * of why, not traced. The step that writes the request to crouch under the set is the standing one alone
+   * (`LAUNCHER_CROUCH_KEPT_READING`), so what becomes of the 2 in a crouched body is not read. Here the press is dropped at once.
+   */
+  static readonly LAUNCHER_PRONE_PRESS_READING = 'refused: the body stays crouched';
+  /**
+   * LATER 2451 (research 215 s8.5; reading, pending review): under the launcher's set the STANDING body's step writes the
+   * request to crouch on every frame it runs (r0004 `FUN_0058bba0` D4:L485515-485516, called for posture 0 alone,
+   * D4:L485827; r0001 D:L444853-444855), so a body left standing with the launcher up -- a get-up's end -- crouches as soon as
+   * nothing else owns it. Captured on r0004 after a knockdown (2 of 2): the request, then the posture one game frame later.
+   * Here it is the next command, up to a game frame early.
+   * NOT READ: a PRONE body under the set. Neither the prone step (`FUN_00589bc0`) nor the crouched one (`FUN_0058a290`) has
+   * that write, and no captured raise began prone; here he crouches as a standing one does, the port's choice.
+   */
+  static readonly LAUNCHER_CROUCH_KEPT_READING = 'crouched again when the body is free';
   /**
    * LATER 504's re-look (F3): under the set a stand press pops every clip above the base (`FUN_00581dc0` D:L442650) --
    * the raise or the still lower's clip, the launcher's reload -- and under a low ceiling `FUN_00552ec0` resets the
@@ -3713,7 +4664,11 @@ export class Walker {
    */
   private followLauncherSet(): void {
     const on = this.launcherSetOn?.() === true;
-    if (on === this.launcherSet_) return;
+    if (on === this.launcherSet_) {
+      // LAUNCHER_CROUCH_KEPT_READING.
+      if (on && this.stance_ !== 'crouch' && !this.dead_ && !this.inAir && !this.bodyRefuses('crouch') && this.oneShotOnTop?.() !== true && !this.diveCurrent()) this.stance = 'crouch';
+      return;
+    }
     this.launcherSet_ = on;
     if (this.dead_) return;
     if (on && this.raisingLauncher()) return;                      // R4P-247: kneels at the raise's pop (`endAction`)
@@ -3728,7 +4683,8 @@ export class Walker {
 
   /**
    * `FUN_00552d60` (D:L418867-418908): the pending stance asked of `FUN_00552ec0` -- taken (`applyStance`), kept (the
-   * body owned, an obstacle) or forgotten (no headroom). Never for a dead SEAL (`FUN_00551ec0` D:L418606-418611 skips
+   * body owned; a crouch an obstacle refuses with the rifle up) or forgotten (no headroom; any other refusal by an
+   * obstacle, `STANCE_REFUSED_REQUEST_READING`). Never for a dead SEAL (`FUN_00551ec0` D:L418606-418611 skips
    * it in state 8). The water's rewrite (`FUN_00581660` / `FUN_00581990` write `actor+0x374` to the stance they fall
    * back to, D:L442436-442560) is `TickDriver.stanceFor`'s, asked once the body is free.
    */
@@ -3762,19 +4718,32 @@ export class Walker {
 
   private retryStance(): void {
     const want = this.pending_;
-    if (want === null || this.dead_) return;
+    if (this.dead_) return;
+    // R0004-MOVER row 1 (`OBSTACLE_SLOT_CROUCH_KEEP_READING`): r0004's applier asks the gate every frame, pending or not
+    // (r0004:0x00557f20 D4:L457579), and the gate's outer refusal -- a top that is neither looped nor a stance
+    // transition -- clears the obstacle slot before anything else (D4:L457634-457636; r0001 returned 0 there).
+    if (this.obstacle_ !== null) {
+      const owner = this.bodyOwner();
+      if ((owner !== null && owner.family !== 'transition') || this.oneShotOnTop?.() === true) this.obstacle_ = null;
+    }
+    if (want === null) return;
     if (want === this.stance_) { this.pending_ = null; return; }
     // LATER 504: under the launcher's set a stand from crouch resolves no row (`FUN_00581c10`'s "Walk" / "Stand -> Crouch",
     // D:L442635-442640, absent from the set; `FUN_00588bc0` pushes nothing, D:L446078-446080): the crouch stays. The press's
     // pop of the clips above the base is not ported (`LAUNCHER_STAND_PRESS_POP_READING`).
-    if (want === 'stand' && this.launcherSet_ && this.launcherSetOn?.() === true) { this.pending_ = null; return; }
+    // A prone press moves him no more (`LAUNCHER_PRONE_PRESS_READING`).
+    if (want !== 'crouch' && this.launcherSet_ && this.launcherSetOn?.() === true) { this.pending_ = null; return; }
     if (this.bodyRefuses(want)) return;                          // FUN_00552ec0 D:L418927-418930: owned, kept
     if (this.oneShotOnTop?.() === true) return;                  // LATER 512c: the flinch's or a door's one-shot on top, kept
+    // LATER 1816: the dive's one-shot owns the body in the air too (its gate, D:L418927-418930; MOVE-2 S3), kept till it ends
+    // on the floor (`DIVE_AIR_END_READING`, `Traversal.diveTick`) -- on the floor the dive has the tick and this is not
+    // asked.
+    if (this.diveCurrent()) return;
     const stance = this.driver?.stanceFor?.(this, want) ?? want;
     if (stance === this.stance_) { this.pending_ = null; return; }
-    const gate = this.placeGate(this.stance_, stance);
-    if (gate === 'kept') return;                                 // an obstacle: actor+0x374 untouched, asked again
-    this.pending_ = null;                                        // taken, or no headroom (D:L418991, D:L419011)
+    const gate = this.placeGate(this.stance_, stance, true);     // the applier's ask: it writes the obstacle slot
+    if (gate === 'kept') return;                                 // a crouch refused, the rifle up: actor+0x374 untouched, asked again (D4:L457714)
+    this.pending_ = null;                                        // taken, or written back: no headroom (D:L418991, D:L419011), an obstacle (D4:L457675, D4:L457711)
     if (gate === 'open') this.applyStance(stance);
   }
 
@@ -3787,12 +4756,14 @@ export class Walker {
     // (`bodyRefuses`: the clip refuses only its one target, D:L418932, D:L418953, D:L418995) -- the handler pops the
     // stack (`FUN_00581dc0` / `FUN_00581660` / `FUN_00581990`) and picks from the old stance word (`+0x174`), as from a
     // free body: standToProne reversed from its end (C1b, S6), crouchToProne forward from 0 (C1c) -- and stand <-> crouch
-    // reads the held clip's 3D root speed as past 10 (`STANCE_CANCEL_CLIP_SPEED_READING`): no clip (C1a).
+    // by the held clip's 3D root speed at the press (`STANCE_MOVING`, `heldClipSpeed`; HS-064 part 3): over 10 no clip
+    // (C1a, the middle of the drop), else the whole `standToCrouch`, backwards from its end to stand.
     const held = this.action_;
     const cancel = this.stanceSeparate && !this.inAir && held !== null && ACTION_FAMILY[held.name] === 'transition';
+    const clipSpeed = cancel ? this.heldClipSpeed(held) : null;  // before the pop: the last tick's velocity
     if (cancel) this.endBody('replaced');
     if (this.inAir || (this.action_ && this.action_.name !== 'fall')) return;
-    const moving = cancel || Math.hypot(this.state.vx, this.state.vz) > STANCE_MOVING;
+    const moving = (cancel ? clipSpeed ?? Infinity : Math.hypot(this.state.vx, this.state.vz)) > STANCE_MOVING;
     const pair = (a: Stance, b: Stance): boolean => (from === a && stance === b) || (from === b && stance === a);
     let name: MoverActionName;
     if (pair('stand', 'crouch')) { if (moving) return; name = 'standToCrouch'; }
@@ -3805,6 +4776,17 @@ export class Walker {
     // of H392 (redotcom-67, 2026-11-14: a push's velocity is movement; the owner confirmed it, 2026-11-14T04:30Z); COMBINED and a bot's
     // mover zeroed it before. The clip's root carries the body from the next tick on (`step60`'s held branch) or the
     // cut's ground state does.
+  }
+
+  /**
+   * HS-064 part 3: the 3D speed of a held action's root, units a second, at the clock the last tick left -- the `+0x2c` that
+   * tick wrote (`rootVelocityAt`). Null without the clip's root keys (no clips loaded): not known, and the press cuts, the
+   * port's before it.
+   */
+  private heldClipSpeed(a: MoverAction): number | null {
+    const name = a.name as keyof typeof ACTION_CLIPS;
+    const v = this.rootVelocityAt(this.actionRoots?.get(SEAL_ANIMS[name]), ACTION_CLIPS[name], a.t, a.reversed, true);
+    return v && Math.hypot(v[0], v[1], v[2]);
   }
 
   /**
@@ -3861,15 +4843,30 @@ export class Walker {
   }
 
   /**
-   * The place's gates (`stanceRefused`'s, in `FUN_00552ec0`'s order) with what each does to the request: an obstacle
-   * keeps it (`kept`: prone D:L418935-418940, crouch D:L418958-418966 return 0 and leave `actor+0x374`), no headroom
-   * forgets it (`reset`: D:L418987-418991, D:L419007-419011 write it back to the stance).
+   * The place's gates (`stanceRefused`'s, in the gate's order: `r0004:0x00558080`, r0001 `FUN_00552ec0`) with what each
+   * does to the request. R0004-MOVER row 4 (`STANCE_REFUSED_REQUEST_READING`): an obstacle's refusal of a prone, and of
+   * a crouch with the rifle fully down, writes it back to the stance (`reset`: D4:L457673-457677, D4:L457709-457713;
+   * r0001 left it, D:L418935-418940, D:L418958-418966); a crouch refused with the rifle up leaves it (`kept`,
+   * D4:L457714); no headroom forgets it in both builds (`reset`: D:L418987-418991, D:L419007-419011).
    */
-  private placeGate(from: Stance, to: Stance): StanceGate {
+  private placeGate(from: Stance, to: Stance, applier = false): StanceGate {
     if (to === from) return 'same';
-    if (to === 'prone') return this.proneRefused() ? 'kept' : 'open';
+    if (to === 'prone') {
+      if (!this.proneRefused(applier)) return 'open';
+      // R0004-MOVER row 1: a prone refused clears the obstacle slot (r0004 D4:L457674-457677; r0001 D:L418935-418940);
+      // row 4: and the request is written back to the stance first (D4:L457675).
+      if (applier) this.obstacle_ = null;
+      return 'reset';
+    }
     if (to === 'crouch') {
-      if (this.crouchRefused(from)) return 'kept';
+      if (this.crouchRefused(from, applier)) {
+        // R0004-MOVER row 1 (`OBSTACLE_SLOT_CROUCH_KEEP_READING`): r0004 clears the slot when the raise envelope reads
+        // exactly 0, the rifle fully down (D4:L457707-457714); with the rifle up it stands, and the builder pushes off it.
+        // Row 4: the same branch writes the request back (D4:L457711); with the rifle up the request stands too.
+        if (this.footPlant.raiseWeight() !== 0) return 'kept';
+        if (applier) this.obstacle_ = null;
+        return 'reset';
+      }
       return from === 'prone' && !this.headroom('crouch') ? 'reset' : 'open';
     }
     return this.headroom('stand') ? 'open' : 'reset';
@@ -3979,7 +4976,7 @@ export class Walker {
   }
 
   /**
-   * `FUN_00552ec0`'s gates (D:L418914-419025; PF-15, research 217 §1), asked of a change from `from` to `to`: prone from
+   * `FUN_00552ec0`'s gates (D:L418914-419016; PF-15, research 217 §1), asked of a change from `from` to `to`: prone from
    * stand or crouch, an obstacle near (`proneRefused`, D:L418935-418940); crouch from stand or prone, an obstacle near
    * (`crouchRefused`, D:L418952-418966) and from prone no headroom to the feet + 12 (`FUN_0057efe0(actor, 1)`,
    * D:L418987); stand from crouch or prone, no headroom to the feet + 19 (`FUN_0057efe0(actor, 0)`, D:L419007). The
@@ -3993,34 +4990,406 @@ export class Walker {
   }
 
   /** `FUN_0054d620` for the prone gate (`PRONE_GATE_READING`): an obstacle 11.2 ahead or 8.0 behind at the feet + 3.25. */
-  proneRefused(): boolean {
+  proneRefused(store = false): boolean {
     const g = PRONE_GATE_READING;
-    return this.obstacleNear(g.ahead, g.behind, SEAL_TUNING.stepHeight * g.lift);
+    return this.obstacleNear(g.ahead, g.behind, SEAL_TUNING.stepHeight * g.lift, store);
   }
 
   /**
    * `FUN_0054d620` for the crouch gate (`CROUCH_GATE_READING`): an obstacle within the firepoint's reach x 1.2 ahead
    * (from prone, + 0.5) or 7.0 behind at the feet + 7.8. Nothing from crouch (the gate runs from stand or prone only).
    */
-  crouchRefused(from: Stance = this.stance_): boolean {
+  crouchRefused(from: Stance = this.stance_, store = false): boolean {
     if (from === 'crouch') return false;
     const g = CROUCH_GATE_READING;
-    const ahead = from === 'prone' ? CROUCH_GATE_REACH_READING.prone + g.pronePad : CROUCH_GATE_REACH_READING.stand * g.scale;
-    return this.obstacleNear(ahead, g.behind, SEAL_TUNING.stepHeight * g.lift);
+    // LATER 1578 (`CROUCH_GATE_CACHE_READING`): with the rifle up or on its way the reach is the CACHED firepoint's level
+    // length (`+0x14b0`, `+0x14b8`; D4:L457701-457707); fully down, or for a body that keeps no cache, the rifle-down measure.
+    const cache = (this.crouchReachHold ?? CROUCH_GATE_CACHE_READING) === 'cached' && this.weaponLineCast && this.footPlant.raiseWeight() > 0
+      ? this.weaponCacheNow() : null;
+    const reach = cache !== null ? Math.hypot(cache.fire[0], cache.fire[2]) : null;
+    const ahead = from === 'prone' ? (reach ?? CROUCH_GATE_REACH_READING.prone) + g.pronePad : (reach ?? CROUCH_GATE_REACH_READING.stand) * g.scale;
+    return this.obstacleNear(ahead, g.behind, SEAL_TUNING.stepHeight * g.lift, store);
   }
 
   /**
    * `FUN_0054d620(ahead, behind, lift)` (D:L416194-416363): two level segments from the feet + `lift`, `ahead` along the
    * facing (the actor matrix's row +0x20 negated) and `behind` against it, cast together by `FUN_005ab590` (D:L464473);
    * true when either meets a wall.
+   *
+   * R0004-MOVER row 1 (research 391 section 8.2; reading, pending review): `store` -- the applier's ask (`retryStance`;
+   * a query stores nothing). The caster hands the AHEAD segment's hit, or none, to SetObstacleHit (r0004:0x00552410
+   * D4:L454944-454945; r0001 D:L416351-416352): the obstacle slot takes its point and normal when the face is steeper
+   * than `max_slope` (`obstacleKept`), and is cleared by no hit or a flatter one. The answer is unchanged by that: a
+   * flatter face still refuses the stance (D4:L454946-454950).
+   *
+   * Both segments meet a face only from its front (Codex C59 (1), row 1's second reader's F4; reading, pending review):
+   * the cast's batched query (`r0004:0x002f0c00`) tests each collider through `r0004:0x002eff40`, which for a segment
+   * record (type 2, D4:L195737) sets the side word 0x20 on a collider whose `+0x80` bit 1 is clear -- every hull's --
+   * before the polygon test (D4:L195766-195774; the single query's `r0004:0x002ef7a0` the same, D4:L195322-195327), and
+   * under 0x20 only a segment that starts in front of the polygon's own normal and ends behind it hits (research 281
+   * s4.3, micro 288-333). So a face met from behind refuses nothing and is never stored, and the stored normal is the
+   * polygon's own, which faces the segment's start by that test: `segmentHits(.., true)`, the hull's one-sided crossing
+   * the walk's segment body and the overhead casts already ask. [The port's nearest front hit stands for the first
+   * passing hit of the original's list (`r0004:0x005b1220`, D4:L505538-505628, takes the first hit its material filter
+   * passes -- its "nearer" test compares a sum of squares with 0, D4:L505602, and never holds; the list's order is the hull query's,
+   * unread); a two-sided collider (`+0x80` bit 1: a SEAL's body, D:L419731) is not in the port's grid.]
    */
-  private obstacleNear(ahead: number, behind: number, lift: number): boolean {
+  private obstacleNear(ahead: number, behind: number, lift: number, store = false): boolean {
     const s = this.state;
     const yaw = (s.yaw * Math.PI) / 180, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     const p: [number, number, number] = [s.x, s.y + lift, s.z];
     const a: [number, number, number] = [p[0] + fx * ahead, p[1], p[2] + fz * ahead];
     const b: [number, number, number] = [p[0] - fx * behind, p[1], p[2] - fz * behind];
-    return segmentHit(this.grid, p, a, stanceGateMeets) !== null || segmentHit(this.grid, p, b, stanceGateMeets) !== null;
+    const front = segmentHits(this.grid, p, a, stanceGateMeets, ALL_LAYERS, true)[0] ?? null;
+    if (store && !this.obstacleResolved_) {                      // C67 (3): not again in a frame whose resolve cleared it
+      this.obstacle_ = null;
+      if (front !== null) {
+        const [hx, hy, hz] = front.point;
+        const [nx, ny, nz] = front.normal;
+        // `+ 0`: a signed zero stored as zero
+        if (obstacleKept(ny)) this.obstacle_ = { x: hx, y: hy, z: hz, nx: nx + 0, ny: ny + 0, nz: nz + 0 };
+      }
+    }
+    return front !== null || segmentHits(this.grid, p, b, stanceGateMeets, ALL_LAYERS, true).length > 0;
+  }
+
+  /**
+   * R0004-MOVER row 2 (e) (`PRONE_STEP_DOWN_READING`): the take at a walked frame's end -- `from` the frame's start (the
+   * feet the actor still holds at the take, the last take's snap; `+0x1c`, `+0x2e4`), `floorY` the floor the frame end
+   * took, its own height. A body that is not prone has its record cleared (D4:L508340-508341). Prone, with that floor
+   * more than `margin` under the frame's start (D4:L497327-497332): the walk-off probe's one segment, `lower` under the
+   * start, from the start plus the frame's move after the walls (`+0xf44`, D4:L453834-453836; made `still` long when its
+   * square is under `stillSquare`) to there plus `scale` x it (D4:L454758-454770), through GetIntersect's one hit
+   * (`walkOffHit`); a hit steeper than `max_slope` is the record, a flatter one clears it (D4:L508562), a miss leaves it
+   * (D4:L454778).
+   */
+  private stepDownProbe(from: readonly [number, number, number], floorY: number | null): void {
+    // The take clears the record for any stance word but prone (`r0004:0x005b6200` D4:L508340-508341, +0x174 != 2); a
+    // death writes 8 there (research 368 s0), so a corpse -- which keeps the port's prone stance -- is cleared too.
+    if (this.stance_ !== 'prone' || this.dead_) { this.setFloorContact(null); return; }
+    const s = this.state, R = PRONE_STEP_DOWN_READING;
+    if (floorY === null || !(floorY + R.margin < from[1])) return;
+    let vx = s.x - from[0], vz = s.z - from[2];
+    const square = vx * vx + vz * vz;
+    if (square < R.stillSquare) {
+      if (square === 0) return;                                  // a zero move stays zero (D4:L228423): nothing to cast
+      const length = Math.sqrt(square);
+      vx = (vx / length) * R.still; vz = (vz / length) * R.still;
+    }
+    const y = from[1] - R.lower;
+    const ax = from[0] + vx, az = from[2] + vz;
+    const hit = this.walkOffHit([ax, y, az], [ax + R.scale * vx, y, az + R.scale * vz]);
+    if (!hit) return;
+    const [nx, ny, nz] = hit.normal;
+    // `+ 0`: a signed zero stored as zero
+    this.setFloorContact(obstacleKept(ny) ? { x: hit.point[0], y: hit.point[1], z: hit.point[2], nx: nx + 0, ny: ny + 0, nz: nz + 0 } : null);
+  }
+
+  /**
+   * R0004-MOVER row 2 (e): the floor contact's push on a ground tick's displacement, as the builder makes it before
+   * the obstacle slot's (D4:L455172-455210): with the record set, the frame's push from the feet as the frame's
+   * displacement would leave them (D4:L455177) -- the distance `max(7, abs(8 x the back axis . n))` prone
+   * (D4:L455180-455201; the back axis taken level from the yaw, as the steep floor's push takes it), else 6
+   * (D4:L455208; `STEEP_FLOOR_CONTACT_PRONE_READING`, `STEEP_FLOOR_CONTACT_READING`) -- made on the frame's first tick,
+   * each tick of the frame raising its move to its share (`FLOOR_CONTACT_PUSH_TICKS_READING`). A share is spent on
+   * its own frame's ticks, in their order, once: a tick numbered outside the frame or out of turn finds it gone. The
+   * velocity is left alone: the push is a displacement (LATER 833).
+   */
+  private floorContactPushed(dx: number, dz: number, dt: number): [number, number] {
+    const n = this.commandSeq !== this.throttleSeq ? this.commandSeq : this.throttleTick + 1;   // `throttleFrames`'s number
+    if (dt > 1.5 * TICK || this.startsGameFrame()) {
+      this.floorFrame_ = null;
+      const c = this.floorContact_;
+      if (c !== null) {
+        let ticks = 1;                                           // the frame's ticks, this one the first
+        if (dt <= 1.5 * TICK) while (!throttleFrameEnds(n + ticks - 1) && ticks < 4) ticks++;
+        const s = this.state, yaw = (s.yaw * Math.PI) / 180;
+        const P = STEEP_FLOOR_CONTACT_PRONE_READING;
+        const distance = this.stance_ === 'prone'
+          ? Math.max(P.min, Math.abs(P.scale * (Math.sin(yaw) * c.nx + Math.cos(yaw) * c.nz)))
+          : STEEP_FLOOR_CONTACT_READING.distance;
+        const push = floorContactPush(c, [s.x + dx * ticks, s.y, s.z + dz * ticks], distance);
+        if (push !== null) this.floorFrame_ = { px: push[0], pz: push[1], share: 1 / ticks, from: n, ticks, last: n - 1 };
+      }
+    }
+    const f = this.floorFrame_;
+    if (f === null) return [dx, dz];
+    if (n !== f.last + 1 || n >= f.from + f.ticks) { this.floorFrame_ = null; return [dx, dz]; }
+    f.last = n;
+    return [obstacleMerge(dx, f.px * f.share)[0], obstacleMerge(dz, f.pz * f.share)[0]];
+  }
+
+  /**
+   * R0004-MOVER row 1 (`OBSTACLE_SLOT_READING`, `OBSTACLE_PUSH_TICKS_READING`): the obstacle slot's push on a ground
+   * tick's displacement (`dx`, `dz`), as the builder makes it after the walk's, the plant's and the floor contact's
+   * (r0004:0x00552790 D4:L455116-455118, D4:L455171-455210, then D4:L455211-455224). The frame's push is made on the
+   * frame's first tick from the feet as the frame's displacement would leave them; every tick of the frame raises its
+   * move to its share. The velocity is left alone: the push is a displacement (`+0xf44` / `+0xf4c`), as the floor
+   * contact's is (LATER 833). A push that changes the move drops the stored climb contact (D4:L454649-454651).
+   *
+   * Under the hold (`OBSTACLE_PUSH_READING` 'held'; Codex C59 (3), reading, pending review) the resolve still runs once a
+   * frame and only its push is withheld: ResolveWallContact clears the slot at `t` >= 1.2 (D4:L454669-454671) and after a
+   * push whose square is under 0.01 (D4:L454665-454667) whatever becomes of the displacement, so a face the feet are 12 u
+   * or more from (a prone body's crouch reaches 15.09) is not left stored while nothing reads it to move the body.
+   */
+  private obstaclePushed(dx: number, dz: number, dt: number): [number, number] {
+    if (dt > 1.5 * TICK || this.startsGameFrame()) {
+      this.obstacleFrame_ = null;
+      const o = this.obstacle_;
+      if (o !== null) {
+        let ticks = 1;                                           // the frame's ticks, this one the first
+        if (dt <= 1.5 * TICK) {
+          const n = this.commandSeq !== this.throttleSeq ? this.commandSeq : this.throttleTick + 1;   // `throttleFrames`'s number
+          while (!throttleFrameEnds(n + ticks - 1) && ticks < 4) ticks++;
+        }
+        const s = this.state;
+        const r = obstaclePush(o, [s.x + dx * ticks, s.y, s.z + dz * ticks]);
+        if (r.push !== null && OBSTACLE_PUSH_READING === 'applied') this.obstacleFrame_ = { px: r.push[0], pz: r.push[2], share: 1 / ticks };
+        if (r.clear) { this.obstacle_ = null; this.obstacleResolved_ = true; }   // C67 (3): clear to the frame's end
+      }
+    }
+    const f = this.obstacleFrame_;
+    if (f === null) return [dx, dz];
+    const [mx, cx] = obstacleMerge(dx, f.px * f.share), [mz, cz] = obstacleMerge(dz, f.pz * f.share);
+    if (cx || cz) this.contact_ = null;
+    return [mx, mz];
+  }
+
+  /**
+   * LATER 1578 (`WEAPON_LINE_PUSH_READING`, `WEAPON_LINE_PUSH_TICKS_READING`): the weapon line's wall push on a ground
+   * tick's displacement (`dx`, `dz`), as the builder makes it LAST, after the obstacle slot's (r0004:0x00552790
+   * D4:L455211-455224, then D4:L455225-455284). HELD: the displacement is returned as handed, and nothing is read, cast
+   * or kept. Applied (the seam, today): the frame's push is made on the frame's first tick and every tick of that frame
+   * adds its share. The push is a displacement, never a velocity (`+0xf44`, as LATER 833 has the floor contact's), and
+   * writes nothing else: neither function drops the stored contact (the obstacle slot's push does, D4:L454649-454651).
+   */
+  private weaponLinePushed(dx: number, dz: number, dt: number): [number, number] {
+    if ((this.wallPushHold ?? WEAPON_LINE_PUSH_READING) !== 'applied') return [dx, dz];
+    const whole = dt > 1.5 * TICK;
+    const n = this.commandSeq !== this.throttleSeq ? this.commandSeq : this.throttleTick + 1;   // `throttleFrames`'s number
+    const frame = whole ? -1 : gameFrameOf(n - 1);               // the same for every tick of one frame (the last ends it)
+    if (whole || this.startsGameFrame()) {
+      let ticks = 1;                                             // the frame's ticks, this one the first
+      if (!whole) while (!throttleFrameEnds(n + ticks - 1) && ticks < 4) ticks++;
+      const made = this.weaponLinePushOf([dx * ticks, 0, dz * ticks]);
+      this.weaponPushFrame_ = made === null ? null : { px: made[0], pz: made[1], share: 1 / ticks, frame };
+    }
+    const f = this.weaponPushFrame_;
+    if (f === null || f.frame !== frame) return [dx, dz];
+    return [dx + f.px * f.share, dz + f.pz * f.share];
+  }
+
+  /**
+   * LATER 1578: the frame's weapon-line push (x, z) on the frame's displacement `step`, or null with none -- the cast
+   * (`weaponLine`: a body that casts at all, no slide speed, the nearest front hit of the hull that is neither
+   * VOLUMETRIC nor LIQUID, D4:L455229-455270), the gates (`WEAPON_LINE_PUSH_GATES_READING`,
+   * `WEAPON_LINE_PUSH_GRENADE_READING`) and the law (`./weaponLinePush`) on the points kept from the frame before
+   * (`r0004:0x005e6c20` caches them after the resolve, D4:L456595); this frame's are kept for the next whatever the
+   * gates answer, as the original caches them every frame. The first frame after a placing has none kept and reads its
+   * own. The points are the pose's of the body's posture and its eased raise weight (`r0004:0x00287f10`), the law's
+   * state the stance word's (`+0x174`); the weight the functions test is this frame's (D4:L454534, D4:L454387).
+   */
+  private weaponLinePushOf(step: [number, number, number]): [number, number] | null {
+    if (!this.weaponLineCast) return null;                       // an AI's body, an escortee's: no line, no cache, no push
+    const s = this.state;
+    const nodes = this.weaponNodesNow();
+    if (!nodes.aim || !nodes.fire) return null;                  // the mount's aimpoint or firepoint node null (D4:L454489, D4:L454365)
+    const cache = this.weaponCacheNow();
+    if (cache === null) return null;
+    if (this.handGrenadeUp?.() === true) return null;            // `WEAPON_LINE_PUSH_GRENADE_READING`
+    if (this.bodyOwner() !== null || this.oneShotOnTop?.() === true) return null;   // `WEAPON_LINE_PUSH_GATES_READING`
+    const hit = this.weaponLine(step);
+    if (hit === null) return null;
+    const weight = easeF32(this.footPlant.raiseWeight());
+    const out = weaponLinePush(step, [s.x, s.y, s.z], cache.aim, cache.fire, { point: hit.point, normal: hit.normal }, weight, this.stance_, MAX_SLOPE_COS);
+    const px = out[0] - step[0], pz = out[2] - step[2];          // y made by the law, applied to nothing (the feet follow the floor)
+    return px !== 0 || pz !== 0 ? [px, pz] : null;
+  }
+
+  /**
+   * LATER 1578 (`WEAPON_CACHE_READING`): whether the cache is kept for this walker now -- a reader of it on, and the
+   * raise's weight over 0: both readers want the rifle up or on its way (the push half its weight, D4:L454534; the
+   * crouch gate's cached reach any of it), so with the rifle fully down nothing is cast and nothing kept.
+   */
+  private weaponCacheOn(): boolean {
+    return this.weaponLineCast && this.footPlant.raiseWeight() > 0
+      && ((this.wallPushHold ?? WEAPON_LINE_PUSH_READING) === 'applied' || (this.crouchReachHold ?? CROUCH_GATE_CACHE_READING) === 'cached'
+        || this.headLineOwner() === 'raised');
+  }
+
+  /**
+   * LATER 1578: what `./weaponCache` reads of the walker now -- the feet, the look (the command's yaw and pitch), the
+   * pose's stance and the state word, the raise's eased weight (`r0004:0x00287f10`), the hand and its model (the picked
+   * mount's, `weaponPointsModel`), the gait (the cycle's mean at the ramped stick) and the aim's cast
+   * (`WEAPON_CACHE_READING`); or null with no model in the hand.
+   */
+  private weaponCacheInput(): WeaponCacheInput | null {
+    const model = this.weaponPointsModel();
+    if (model === null) return null;
+    const s = this.state;
+    const launcher = this.launcherMountOn ? this.launcherMountOn() === true : this.launcherSet_;
+    return {
+      feet: [s.x, s.y, s.z], yawDeg: s.yaw, wallCos: MAX_SLOPE_COS,   // the slope the game runs with (Codex on C112, finding 3)
+      pitchDeg: this.lookPitch !== null ? Math.max(-90, Math.min(90, this.lookPitch)) : s.pitch,   // `WEAPON_CACHE_LOOK_ADAPTATION`
+      posture: this.posture, stanceWord: this.stance_ === 'prone' ? 2 : this.stance_ === 'crouch' ? 1 : 0,
+      weight: easeF32(this.footPlant.raiseWeight()),
+      hand: this.hand === 1 && !launcher ? 'pistol' : 'rifle', model, launcherSet: this.launcherSet_,
+      pitchAllowed: canPitchOf({                                 // CanPitch `r0004:0x0058d060` (`CAN_PITCH_STATE_READING`)
+        kind: (this.driver as (TickDriver & { state?(): { kind: string } }) | null)?.state?.()?.kind ?? 'none', dead: this.dead_,
+        stanceWord: this.stance_ === 'prone' ? 2 : this.stance_ === 'crouch' ? 1 : 0, top: this.pitchTop(),
+      }),
+      // The gait is the GROUND STATE's (Codex on C112, finding 2): a tick the mover decided IDLE started no walk
+      // (r0001 `FUN_00586570`, D:L444861-444869: both axes inside the band -- the raw stick is kept, the idle stands),
+      // so the pose is the still one whatever the kept stick's length; moving, the cycle's mean at the ramped stick.
+      gait: { stick: this.ground_.state === 'idle' ? 0 : Math.min(1, Math.hypot(s.stickForward, s.stickRight)), phase: null },
+      cast: (from, to) => {
+        const hits = segmentHits(this.grid, [from[0], from[1], from[2]], [to[0], to[1], to[2]], (p) => (surfaceWord(p) & (2 | (1 << 18))) === 2, ALL_LAYERS, true);
+        for (const h of hits) {
+          const material = surfaceMaterial(h.poly.material);
+          if (!material.volumetric && !material.liquid) return { point: [h.point[0], h.point[1], h.point[2]], normal: [h.normal[0], h.normal[1], h.normal[2]] };
+        }
+        return null;
+      },
+    };
+  }
+
+  /**
+   * LATER 1578: the cache as the frame before left it, or -- none kept yet, the raise's first frame -- the untwisted
+   * points of the pose as it stands, made on the spot and NOT kept (the original's cache is written at the body's
+   * making too, `r0004:0x005e6c20`'s second caller, so a frame's readers never find it empty). A read: nothing on the
+   * walker changes, so a query of the stance gate (the page asks, the room does not) cannot part the two.
+   * The cached POINTS only: whether the mount has its NODES now is `weaponNodesNow`, which the head line and the push
+   * ask first and the crouch gate does not (research 391 section 11.14, the firepoint node).
+   */
+  private weaponCacheNow(): WeaponCacheState | null {
+    if (this.weaponCache_ !== null) return this.weaponCache_;
+    const i = this.weaponCacheInput();
+    return i !== null ? seedWeaponCache(i) : null;
+  }
+
+  /**
+   * LATER 1578 (`CAN_PITCH_TOP_READING`, research 391 s14.9): the clip of the last node of the stack's top as CanPitch
+   * reads it (`FUN_0055a4a0(actor + 0x1c0)`, D4:L486117): the walk's action, the kit's hold, the one-shot its owner names
+   * (`oneShotClip`: the flinch, a door's push, the still reload's or after-shot's clip; C112 fold #1), a door's push the
+   * owner tells only as a hold (`pushedOnTop`), the dance, a traversal's clip, else the posture's ground play (`tiltTop`'s
+   * last two).
+   */
+  private pitchTop(): string {
+    if (this.action_) return actionClipOf(this.action_.name) ?? '';
+    if (this.hold_) return this.hold_.clip;
+    const cut = this.pushCutClip_;                               // C112 fold #2: the push this tick's cut popped is not the top
+    const named = this.oneShotClip?.() ?? null;                  // C112 fold #1: the flinch, a door's push, the still clip
+    if (named !== null && named !== cut) return named;
+    const pushed = this.pushedOnTop?.() ?? null;
+    if (pushed && pushed.clip !== cut) return pushed.clip;
+    if (this.dance_) return this.dance_.clip;
+    return this.tiltTop().clip;
+  }
+
+  /**
+   * LATER 1578 (research 391 section 11.14, the firepoint node; reading, pending review): whether the body's picked
+   * mount has its `aimpoint` and `firepoint` nodes NOW -- the original's `+0x14ac` / `+0x14bc`, looked up afresh at
+   * every mount switch (r0001 `FUN_005a60d0` D:L461842-461845, `FUN_005a64c0` D:L462012-462015, `FUN_005a6b70`
+   * D:L462087-462090, D:L462128-462131) -- apart from the cached points, which are written only through them: the
+   * picked mount's model (`weaponPointsModel`; none on the empty mount) naming each point in the points table
+   * (`./weaponPoints`; the RPG-7 names no firepoint). A read.
+   */
+  private weaponNodesNow(): { aim: boolean; fire: boolean } {
+    const model = this.weaponPointsModel();
+    const m = model !== null ? modelPointsOf(model) : null;
+    return { aim: m !== null && m.aim !== null, fire: m !== null && m.fire !== null };
+  }
+
+  /**
+   * LATER 1578 (`WEAPON_CACHE_READING`): the game frame's end -- this frame's pose, twisted, becomes the cache. With the
+   * mount's aimpoint or firepoint node null the original writes no point (r0001 `FUN_005df450` D:L493880-493889 through
+   * `FUN_005df930`, which writes nothing for a null node, D:L494057-494058; r0004 `FUN_005e6c20` D4:L536063-536072,
+   * `FUN_005e7100` D4:L536240-536241), so the points kept stay -- the previous weapon's, which the crouch gate reads with
+   * no node test (D:L418958-418963; D4:L457701-457707). Kept, not stepped; the next frame end whose mount has both nodes
+   * starts the cache afresh (`seedWeaponCache`), as it did when the cache was dropped there (named in research 391
+   * section 11.14: the original's own twist would step from the kept firepoint).
+   */
+  private weaponCacheFrameEnd(): void {
+    if (!this.weaponCacheOn()) { this.weaponCache_ = null; this.weaponCacheNodeless_ = false; return; }
+    const nodes = this.weaponNodesNow();
+    if (!nodes.aim || !nodes.fire) { this.weaponCacheNodeless_ = this.weaponCache_ !== null; return; }
+    const i = this.weaponCacheInput();
+    if (i === null) { this.weaponCache_ = null; this.weaponCacheNodeless_ = false; return; }
+    this.weaponCache_ = this.weaponCache_ !== null && !this.weaponCacheNodeless_ ? stepWeaponCache(this.weaponCache_, i) : seedWeaponCache(i);
+    this.weaponCacheNodeless_ = false;
+  }
+
+  /** LATER 1578: the cached weapon points' state as it stands (`./weaponCache`), or null with none kept. */
+  weaponCacheState(): Readonly<WeaponCacheState> | null {
+    return this.weaponCache_;
+  }
+  /**
+   * LATER 1578 (research 391 section 11.13; under RECONNECT-GHOST, OT.R59 -- a labelled adaptation, the game has no
+   * reconnect): the room hands this body's seat back to its page's newer connection (match `Room.handBack`). That page's
+   * resume PLACES its own mover where this body stands (`./walk` `WalkMode.resume`): a body started afresh, with only
+   * what the `resume` event tells laid on it -- the place, the facing, the posture, the firearm in the hand, the
+   * launcher held, a turret. It is told NO clip, NO waiting stance, no raise, no stick. So what a mover's commands
+   * write again starts afresh here too, by the placing's own list (`startAfresh`): both movers then read the stick,
+   * the raise and a stance press from nothing on the resumed page's first command. A press still waiting when the
+   * link dropped is FORGOTTEN on both sides alike.
+   *
+   * KEPT (`HAND_BACK_KEEPS_ADAPTATION`): the place, which the page is told; the fall and its landing, and any clip on
+   * the body, which are the room's authority and which the page is NOT told. Not a placing's to reset, so not this
+   * method's either: the posture (told), the firearm (`hand`, told) and the STANCE WORD -- which is the room's and is
+   * NOT told. The health is the room's own, not the mover's.
+   *
+   * NAMED, not cured here (research 391 section 11.13; the page would have to be told: the wire): where the room's
+   * body is in the air or under a clip at the hand-back, the page's placed body is not, and the two differ until the
+   * body lands or the clip ends; and in a CROUCH RUN the posture is standing while the word is crouched, so the page,
+   * told the posture, is laid standing and the two hold different stance words until the next stance press.
+   */
+  handBack(): void {
+    this.startAfresh();
+  }
+
+  /**
+   * LATER 1578: the model whose `aimpoint` and `firepoint` nodes the cached points are of -- the body's picked mount's,
+   * as the weapon line's length is (`weaponLineLength`, `WEAPON_LINE_ITEM_MODEL_READING`): none on the empty mount, the
+   * launcher's while it is the mount, else the firearm hand's, an item up or not.
+   */
+  private weaponPointsModel(): string | null {
+    if (this.weaponLineMountNone?.() === true) return null;
+    if (this.launcherMountOn ? this.launcherMountOn() === true : this.launcherSet_) return this.heldModels.launcher ?? null;
+    return this.hand === 1 ? this.heldModels.pistol : this.heldModels.rifle;
+  }
+
+  /** LATER 1578: this game frame's weapon-line push as made (x, z; the whole frame's), or null with none (or held). */
+  weaponLinePushFrame(): { x: number; z: number } | null {
+    const f = this.weaponPushFrame_;
+    return f === null ? null : { x: f.px, z: f.pz };
+  }
+
+  /**
+   * CORRECTION-BLOCKED-CONVERGES (a browser adaptation of the port's netcode, OT.R27; the page's alone -- `../walk`
+   * `WalkMode` records it with each kept command, the room's mover never asks): whether the last tick moved the body by a
+   * motion of its own -- in the air, an action playing (a knock, a fall, a landing, a stance transition), a slide, a foot
+   * plant's step, the moves driving a traversal -- rather than standing (where only its walls or a correction move it).
+   * The review of e036f3b903 (3): also any full-body one-shot on top (`bodyOwner`: the walk's action, the kit's hold, the
+   * victory dance, a traversal's own clip), a door's clip pushed on top and the floor contact's push -- each moves a body
+   * under still commands, and a whole lay judged during one pulled it back to where the room, not yet past the ack, had
+   * it. A read: nothing on the walker changes.
+   */
+  ownMotion(): boolean {
+    return this.inAir || this.bodyOwner() !== null || this.slideSpeed_ > 0.001 || this.plantMoved_ || this.topPushMoved_ || this.floorPushMoved_
+      || this.driver?.busy?.() === true;
+  }
+
+  /**
+   * HS-064 part 2 (`./net/blast` KNOCK_COVER_RELOAD_READING; reading, pending review): a reload just taken pops the knock's
+   * `Prone cover` -- a still body's reload clears the stack to its base before its clip goes on (`FUN_005ae000`
+   * D4:L503998-504001; still: the speed squared 400 or under, D4:L503894-503896). The page (`./walk` `reloadStarted`) and
+   * the room (`room.ts` `reload`) both call it once the command after the reload's own has run. True when it came off.
+   */
+  reloadPopsCover(): boolean {
+    const s = this.state;
+    if (this.action_?.name !== 'proneCover' || s.vx * s.vx + s.vz * s.vz + s.vy * s.vy > 400) return false;
+    this.endBody('replaced');
+    return true;
   }
 
   /** The action holding the mover (`MoverAction`), or null. */
@@ -4273,6 +5642,21 @@ export class Walker {
   }
 
   /**
+   * CAMERA-ROOT (`./net/cameraRoot`): the anim set the body's clips are drawn from after this tick, as the room's mover
+   * and the page's hold it alike -- what the page's kit hands its drawn body (`./kit` `Kit.begin`, `Kit.finish`;
+   * `./play` `setItem`, `frame`'s `launcherSet`). The firearm (`m_item`): the pistol from the start of a swap to it
+   * (`FUN_005a7260`: `m_item` 2 at once) and through the swap back, the rifle again only at that clip's end
+   * (`FUN_005a70f0`: `m_item` 1 at the end) -- the hand a swap took (`hand`, `swapWeapon`) or a swap clip still
+   * playing (`swapProgress`). The launcher's set: as this tick's `followLauncherSet` read it (`launcherSetOn`).
+   */
+  animSetInUse(): { item: 'rifle' | 'pistol'; launcher: boolean; raise: number } {
+    // `raise`: the raise envelope's eased weight (`FUN_00286b80`) after this tick -- the walker's own envelope, run on the
+    // command's `raised` bit alone on the page's walker and the room's alike (`footPlant` `raiseWeight`, ER-2), which the
+    // Fire versions are laid at (`./weaponPose` `fireWeight`; a raised rifle's Fire version moves the root).
+    return { item: this.hand === 1 || this.swapProgress() !== null ? 'pistol' : 'rifle', launcher: this.launcherSet_, raise: easeF32(this.footPlant.raiseWeight()) };
+  }
+
+  /**
    * PF-19 (`./net/blast` `applyKnock`; research 218 s3): a pending swap completed at once, as the knock's
    * `FUN_005a5da0` (D:L461653-461756) completes a pending weapon switch before the reaction: the swap's clip (the
    * standing, crouched or prone action, or the moving overlay) comes off the mover, so the kit's swap ends where it was
@@ -4296,6 +5680,7 @@ export class Walker {
    * hold and the overlay come off 'replaced'. The stance is stand at once, with no clip. Only `./net/blast` `mountPop` calls it.
    */
   mountTake(): void {
+    this.forgetFrameHeight();                                    // FBL-2: a mount leaves the walk; its frame's height ends
     this.completeSwap();
     this.endBody('replaced');
     this.endHold('replaced');
@@ -4454,6 +5839,17 @@ export class Walker {
     return [forward, right, crouchForward, crouchRight];
   }
 
+  /**
+   * BODY-SHADE (`./bodyShade` `BODY_SHADE_TICK_ORDER_READING`): whether the tick about to run -- its `commandSeq` laid --
+   * is the first of a game frame, the original's one actor tick: the tick before it ended one (`throttleFrameEnds` of
+   * the number `throttleFrames` will give it). Asked before `tick`, so the state is the frame's before its move. Reads
+   * the walker and changes none of it.
+   */
+  startsGameFrame(): boolean {
+    const n = this.commandSeq !== this.throttleSeq ? this.commandSeq : this.throttleTick + 1;   // `throttleFrames`'s number
+    return throttleFrameEnds(n - 1);
+  }
+
   private throttleFrames(): void {
     const seq = this.commandSeq;
     this.throttleTick = seq !== this.throttleSeq ? seq : this.throttleTick + 1;
@@ -4481,6 +5877,13 @@ export class Walker {
    * `./net/moverSim` `prepare` on the page and the room alike; the head line takes the Fire set's table when set.
    */
   raised = false;
+
+  /**
+   * H110's test-only seam (`WALL_HEAD_LINE_OWNER`): the head line's owner value for this walker, or null -- every walker
+   * the page and the room make -- the constant deciding. Set only by tests that run each value side by side
+   * (`test/headLineOwner.test.ts`, which refuses any source but this file that names it).
+   */
+  headLineHold: HeadLineOwner | null = null;
 
   /**
    * The draw `FUN_005af590` makes between its two hit clips (`FUN_00197740`), [0, 1): a test's override; null (the
@@ -4667,6 +6070,15 @@ export class Walker {
    * read (`./ephFrame`); nothing in the game reads it through here.
    */
   get turnMemory(): 'none' | 'turning' | 'walked' { return this.turnMemory_; }
+  /**
+   * HS-064 part 1 (`./net/deaths` `FLINCH_STEP_TOP_READING`): whether the ground state's play is the turn in place (0x10,
+   * 0x15, 0x1c) -- the last ground step a turning hold (`locomote`; a hold is at rest on the stick) and the turn itself past
+   * `TURN_IN_PLACE`, the animator's own gate. Both are asked: the memory alone outlives the turn where a crouch run is let
+   * go, and the turn alone comes a command before the ground step that plays it.
+   */
+  get turningInPlace(): boolean {
+    return this.turnMemory_ === 'turning' && Math.abs(this.turn / SEAL_TUNING.turnMaxRate) > TURN_IN_PLACE;
+  }
 
   /**
    * SEP-POP (OT.R93; the owner, 2026-10-31: SEPARATE "identical to the original"): whether the stick cuts this walker's
@@ -4718,16 +6130,23 @@ export class Walker {
   private clipVelocity(
     clip: string, c: { playback: number; frames: number; travel: readonly number[] }, seconds: number, t: number, reversed: boolean, suppliedKeys?: Float32Array,
   ): [number, number] {
+    const keyed = this.rootVelocityAt(suppliedKeys ?? this.actionRoots?.get(clip), c, t, reversed);
+    if (keyed) return [keyed[0], keyed[1]];
+    const v = (reversed ? -1 : 1) / seconds;
+    return [c.travel[0]! * v, c.travel[1]! * v];
+  }
+
+  /** The root's velocity `[x, z, y]` off its keys at a one-shot's clock (`actionVelocity`); y only when asked; null without them. */
+  private rootVelocityAt(
+    keys: Float32Array | undefined, c: { playback: number; frames: number }, t: number, reversed: boolean, y = false,
+  ): [number, number, number] | null {
     const n = c.frames, end = (n - 1) / n;
     const run = t / (c.playback * end);
     const phase = Math.min(end, Math.max(0, reversed ? end - run : run));
-    const step = rootKeyStep(suppliedKeys ?? this.actionRoots?.get(clip), n, Math.floor(phase * n + 1e-9));
-    if (!step) {
-      const v = (reversed ? -1 : 1) / seconds;
-      return [c.travel[0]! * v, c.travel[1]! * v];
-    }
+    const step = rootKeyStep(keys, n, Math.floor(phase * n + 1e-9), y);
+    if (!step) return null;
     const k = ((reversed ? -1 : 1) * n) / c.playback;
-    return [step[0] * k, step[1] * k];
+    return [step[0] * k, step[1] * k, step[2] * k];
   }
 
   /**
@@ -4771,6 +6190,20 @@ export class Walker {
   drawOffset: [number, number, number] = [0, 0, 0];
   /** `drawOffset` as the last tick began. */
   private drawOffsetPrev: [number, number, number] = [0, 0, 0];
+  /**
+   * JUMP-POP (`./walk` `JUMP_POP_EASE_TICKS_ADAPTATION`; drawn only): `by` added to the drawn offset between two ticks, at
+   * both of them -- a body moved by a re-run is drawn where it stood -- and `shrinkDrawn` after a tick, each axis toward
+   * nothing by at most `by`'s (an offset a placing cleared stays cleared).
+   */
+  holdDrawn(by: readonly number[]): void {
+    for (let a = 0; a < 3; a++) { this.drawOffset[a] = this.drawOffset[a]! + by[a]!; this.drawOffsetPrev[a] = this.drawOffsetPrev[a]! + by[a]!; }
+  }
+  /** The drawn offset as the last tick began, for a re-run (`./walk` `rerunFrom`), whose ticks move it, to lay back after. */
+  drawnFrom(): [number, number, number] { return [...this.drawOffsetPrev]; }
+  layDrawnFrom(at: readonly [number, number, number]): void { this.drawOffsetPrev = [...at]; }
+  shrinkDrawn(by: readonly number[]): void {
+    for (let a = 0; a < 3; a++) { const o = this.drawOffset[a]!; this.drawOffset[a] = Math.sign(o) * Math.max(0, Math.abs(o) - Math.abs(by[a]!)); }
+  }
   /*
    * MISSION R8 -- a known deviation, a browser adaptation with no original (the owner, 2026-10-04: "the speed is good,
    * but the feeling was wrong"; "yes to the interp fix"; "agreed on hybrid. make this a known deviation"; research 208
@@ -4856,7 +6289,48 @@ export class Walker {
 
   /** Normal grounded AI has one centerline, not the local player's standing disc.
    * AI vtable6693f0+2c ->00575c30 returns0; FUN_0054aa30 D:L415021-415030/416025-416044.
-   * The nearest segment hit is filtered before displacement projection (005483d0 D:L413409-413568).
+   * The segment's hit is picked before displacement projection (005483d0 D:L413409-413568).
+   *
+   * R0004-MOVER row 7 (`ResolveBodyProbeHits`, r0004 `FUN_0054cf30`; reading, pending review): ONE function resolves
+   * every body's probe records, the AI's and the player's alike -- the body's per-frame solve calls it under the same
+   * gate for any `CZSealBody` (r0004 `FUN_00555800` D4:L456513-456516; r0001 `FUN_005506a0` D:L417822-417825), a hostage is
+   * one (research 433), and its pick (D4:L453589-453693) reads the body and the hit only, never the controller: the AI
+   * differs in the records it is given (the centre line above) and after the pick (the stand-off asked of the controller's
+   * vtable +0x2c, D4:L453804-453822). So the AI's record takes the player's rule (`segmentHit`, `SEGMENT_HIT_PICK_READING`):
+   * the nearest hit that PASSES -- its material not flagged in bit 0 or 1 and, but in the knock's two falls
+   * (`FUN_0058d660` D4:L486362-486373, asked at D4:L453592), its normal's y at or under `max_slope` -- an equally near one
+   * replaced by the later (D4:L453605-453651, the compare `<=` at D4:L453621), none when none passes (D4:L453646-453648;
+   * a single hit by the same test in the drop pass, D4:L453662-453693). *Was* r0001's: the nearest, dropped when it failed
+   * (`FUN_002d4cc0` D:L175948-175952, then D:L413426-413457).
+   *
+   * The record's hits are the hull's ONE-SIDED crossings (the deep review's F-A; reading, pending review): every record the
+   * function resolves is a type-2 record (`FUN_00554360`, D4:L455887-455896; research 334 s9 for the image's words on
+   * r0004's PostPreTick), queued in the world's batch (`FUN_0033b3a0`) and drained through `FUN_002f0c00` (D4:L240998) ->
+   * `FUN_002eff40`, whose type-2 branch sets the side word 0x20 on a collider whose `+0x80` bit 1 is clear
+   * (D4:L195766-195773) -- the node constructor `FUN_003343d0` clears it (D4:L236899), and the export's three writers that
+   * set it are a particle node's, the CZSealBody's own node and a HUD structure's (research 334 s9; bounded as research 382
+   * s8 leaves instance copies and clutter untraced) -- under which only a segment starting in front of the polygon's own
+   * normal and ending behind it hits (research 281 s4.3; research 391 s8.2). So the line asks `segmentHits(.., true)`, as
+   * the player's records do; a node the r0004 patch adds by `AI_LINE_PATCH_NODE_SIDES_READING` (Codex C86 (3)). A hostage
+   * now walks off a raised floor's edge past an outward-only lip or wall it used to slide along -- the original's by the
+   * side rule as read, not captured (research 334 s9, "new walk-offs"). *Was* two-sided: under the new pick that kept a
+   * closed hull's far side (a boat, a trunk, a chair) met from inside after its floor-like deck, a face r0004 never lists.
+   *
+   * Of the crossings, what the collector RECORDS (Codex C86 (1)): a collider's first crossing in its polygon order
+   * (`collectorRecords`, `FUN_002eff40` D4:L195767, D4:L195786, D4:L195863), so a stair-like face first in a collider
+   * hides a wall later in the same collider. *Was* every crossing: the AI stopped at walls the original never collected.
+   *
+   * The response under the jump's four actions and the knock's falls (`AI_PUT_OUT_ACTIONS`, the flag at
+   * D4:L453705-453714; Codex C86 (2)): the displacement is put out by the record end's depth behind the face
+   * (D4:L453777-453790), not projected. The follower glides on the floor under Jump land and Jump land hard after every
+   * touchdown (`match/src/hostageFollow.ts` `step` -> `move` -> here; `shove`); since C86 the landing is clocked
+   * (`clockAi` from the follower's `physics`) and cut by the follower's command before its glide (`cutAi`, the fresh
+   * review of 520cb5dadd's F1), so the put-out lasts only while the landing is on top. *Was* (the first build): always
+   * projected, and the landing never clocked out; (3a1d8a496b) clocked but never cut. The knock's falls never reach the floor here (a thrown body is ticked, a shove refused), nor do Jump
+   * launch and Jump fall (airborne: `move` above). Not modelled: the whole pick runs only while `+0x1061` bit 3 is clear
+   * (D4:L453590; r0001 D:L413402), which the AI controller sets while its goal is type 0x12 (D4:L472742-472748,
+   * D4:L472805) and PreTick clears in its else arm (D4:L457229); the port has no such suspended state, so every glide
+   * picks.
    */
   glideAi(dx: number, dz: number, correct?: GroundCorrection, defaultMaterial = ''): void {
     this.seeded_ = false;                                       // L208 (the fresh review's F5): a glide is no seeded first frame
@@ -4875,24 +6349,41 @@ export class Walker {
       const nearZero = Math.abs(dx) < AI_HULL_READING.still && Math.abs(dz) < AI_HULL_READING.still;
       const yaw = s.yaw * Math.PI / 180;
       const fx = nearZero ? -Math.sin(yaw) : dx / length, fz = nearZero ? -Math.cos(yaw) : dz / length;
-      const hits = segmentHits(this.grid, [s.x, y, s.z], [x + fx * reach, y, z + fz * reach],
-        p => (surfaceWord(p) & (2 | (1 << 18))) === 2);
-      let hit = hits[0];
-      // FUN_002d4cc0 D:L175948-175952 replaces an equally near record with the later one.
-      for (let i = 1; hit && i < hits.length && hits[i]!.t === hit.t; i++) hit = hits[i];
+      // R0004-MOVER row 7 (F-A): the type-2 record's one-sided crossings (`FUN_002eff40` D4:L195766-195773, above); a
+      // node the r0004 patch adds by `AI_LINE_PATCH_NODE_SIDES_READING` (Codex C86 (3)).
+      const a: [number, number, number] = [s.x, y, s.z], b: [number, number, number] = [x + fx * reach, y, z + fz * reach];
+      const accept = (p: WorldPoly): boolean => (surfaceWord(p) & (2 | (1 << 18))) === 2;
+      let crossings = segmentHits(this.grid, a, b, accept, ALL_LAYERS, true);
+      if (AI_LINE_PATCH_NODE_SIDES_READING === 'two-sided') {
+        const back = segmentHits(this.grid, a, b, accept, ALL_LAYERS, false)
+          .filter((h) => isPatchNodePath(h.owner.path) && !crossings.some((f) => f.poly === h.poly));
+        if (back.length > 0) crossings = [...crossings, ...back].sort((p, q) => p.t - q.t);
+      }
+      // Codex C86 (1): what the collector records -- a collider's first crossing in its polygon order (`collectorRecords`).
+      const hits = collectorRecords(crossings);
+      // R0004-MOVER row 7: the record's hit, r0004's pick (above).
+      const fallOver = this.action_?.name === 'fallForward' || this.action_?.name === 'fallBackwards';   // FUN_0058d660
+      const hit = aiRecordHit(hits, (h) => {
+        const material = surfaceMaterial(h.poly.material, defaultMaterial);
+        return !material.volumetric && !material.liquid && (fallOver || h.normal[1] <= AI_HULL_READING.slope);
+      });
       if (hit) {
-        const material = surfaceMaterial(hit.poly.material, defaultMaterial);
-        if (hit.normal[1] <= AI_HULL_READING.slope && !material.volumetric && !material.liquid) {
-          let [nx, ny, nz] = hit.normal;
-          if (ny < AI_HULL_READING.slope) ny = 0;
-          const size = Math.hypot(nx, ny, nz);
-          if (size > 0) {
-            nx /= size; nz /= size;
-            const projection = nx * dx + nz * dz;
+        let [nx, ny, nz] = hit.normal;
+        if (ny < AI_HULL_READING.slope) ny = 0;                 // levelled under max_slope (D4:L453773-453775)
+        const size = Math.hypot(nx, ny, nz);
+        if (size > 0) {
+          nx /= size; ny /= size; nz /= size;                    // normalised (D4:L453776)
+          if (AI_PUT_OUT_ACTIONS.has(this.action_?.name ?? '')) {
+            // Codex C86 (2): put out by the record end's depth behind the face, `(end - hit) . n` under 0 added back
+            // along `n` (D4:L453777-453790); the floor decides the height, so its horizontal part.
+            const depth = (b[0] - hit.point[0]) * nx + (b[1] - hit.point[1]) * ny + (b[2] - hit.point[2]) * nz;
+            if (depth < 0) { x -= depth * nx; z -= depth * nz; }
+          } else {
+            const projection = nx * dx + nz * dz;                // the move's part along the face taken off (D4:L453791-453803)
             x -= nx * projection; z -= nz * projection;
           }
-          this.wallHits_.push({ poly: hit.poly, line: 0, x: hit.point[0], y: hit.point[1], z: hit.point[2] });
         }
+        this.wallHits_.push({ poly: hit.poly, line: 0, x: hit.point[0], y: hit.point[1], z: hit.point[2] });
       }
     }
     if (correct) { const at = correct([x, s.y, z]); x = at[0]; z = at[2]; }
@@ -4904,24 +6395,108 @@ export class Walker {
    * TRAVERSAL SEAM: puts the mover on the floor where it is (`on` false: `vy` zeroed, no landing recorded) or in the
    * air at `vy` (the `Jump fall` action) -- a climb takes it (a jump-grab ends the jump), a climb's end or a hang's
    * let-go hands it back. Either way the jump, the action and the carried velocity are dropped.
+   *
+   * LATER 1816, F1 of the review of record of #1110 (reading, pending review): a RELEASE -- `on` with no `vy` given
+   * (`releaseMove`: `Room.kill`'s death, the blast's knock; the page's `WalkMode.setDead`) -- of a body ALREADY in its
+   * own flight (the walker's fall carries it while a move is still current over it: a dive carried off an edge, the
+   * dive current in the air) keeps that flight; a `vy` given puts the body in the air afresh at that speed, flying or
+   * not (a placing: the hang's jump-down's hand-off, a test's). The release lets the move go and the action with it,
+   * and the body falls on: the kept velocity, the fall speed, the air clock, the last hit and the flight's flag as they
+   * stand. The original's death writes none of them (`FUN_005a2490` D:L459768-459817, with its pop `FUN_0058a4d0`
+   * D:L446751-446781 and the overlay completion `FUN_005a5da0` D:L461651-461758), and the airborne branch's gravity
+   * and floor test run for a corpse as for a living body (`FUN_0059b440` at D:L466808-466810, before the living guard
+   * at D:L466816). The death's pop takes the dive off the stack (D:L446762-446767), so the contact's dive test
+   * (D:L466887) finds none: the landing is not the dive's (`diveFall_` cleared). `Jump fall` is pushed as for any
+   * release (the port's corpse fall; a knock's `knock` replaces it). *Was:* `takeOff` again where the body died -- the
+   * fall speed and the air clock zeroed, the last hit moved into the air -- so a diver killed in the fall stopped in
+   * mid-air (the review's probe: -62.73 to 0 off an 80 u ledge).
+   *
+   * LATER 1816, F-A of the second reader on 462267b676 (reading, pending review): a release of a body lying where its
+   * DIVE'S LANDING put it -- prone, not in the air, its last landing the dive's (`Landing.dived`), the floor at its
+   * feet as the walk's own take-off test reads it (`groundEndpoint`: under the feet by less than the ground touch,
+   * D4:L497305) -- puts nothing in the air: no `takeOff` (N1: the slide stopped, the hold and the action ended, bar the landing's own clip).
+   * Since #1110 the dive goes on after its landing (it slides and ends at rest), so the room's kill of that body -- a
+   * fatal dive landing's own fall kill, a shot during the slide after it -- and the dying page's `WalkMode.setDead`
+   * (the page lands the dive alive; the room's fall kill comes during the slide) found the dive under way, released it,
+   * took the body off the floor afresh and landed it again a tick later in `land`, standing. The original's death
+   * writes neither the airborne bit nor the fall speed (`FUN_005a2490` D:L459768-459817; its pop `FUN_0058a4d0`
+   * D:L446751-446781 takes the dive off the top, D:L446762-446767), and the dive's own landing for a dead body pops the
+   * stack and pushes its death clip in place (`FUN_00580360` D:L441930-441946): the body never leaves the floor. Every
+   * other release -- a body a move holds off the floor (the rungs, a hang, a climb), a placing (`vy` given) -- goes
+   * into the air as before; so does the release of a dive that never left the floor (a death during an ordinary dive's
+   * slide, older than #1110: named, owed to the release's callers).
+   *
+   * LATER 1816, the stale-landing finding on #1110's forward (reading, pending review): F-A holds only while the dive
+   * that landing came from is still under way (`diveLanding_`: its slide, before it ends down and at rest). The last
+   * landing lives until the body next leaves the floor, so keyed on `Landing.dived` alone it also caught a body whose
+   * dive had long ended -- a death in a SECOND dive's slide on the flat, the traversal busy again -- and skipped the slide
+   * stop, the action's end and the hold's end the original's death makes (its pop `FUN_0058a4d0` D:L446762-446767; the
+   * overlay completion `FUN_005a5da0`, called at D:L459781), where the same dive by a body never landed from a dive is
+   * released as above. *Was:* keyed on `this.landing_?.dived` alone (76fd72df56).
    */
-  setAirborne(on: boolean, vy = 0): void {
+  setAirborne(on: boolean, vy?: number, flagged = FALL_FLAG_PLACED_READING === 'flagged'): void {
+    // F-A: a release of a body lying where its dive's landing put it, that dive still under way, leaves it there (above).
+    if (on && !this.inAir && vy === undefined && this.stance_ === 'prone' && this.landing_?.dived === true && this.diveLanding_) {
+      const s = this.state;
+      const floor = selectFloor(probeGround(this.grid, s.x, s.z, this.layers()), s.y + this.probeLift(), s.y);
+      if (floor && floor.y - s.y > -SEAL_TUNING.groundTouchDistance) {
+        // N1 (the fresh review of 911d5902db): released as the page's `Traversal.reset(w)` releases it -- the slide
+        // stopped, the hold and the action ended -- bar the landing's own death clip: the port's stand-in for
+        // `FUN_005a0950`'s pick (`DIVE_LAND_DEATH_CLIP_READING`), where the dive's dead landing pushes its clip after the
+        // death's pops (`FUN_00580360` D:L441930-441946) and the corpse lies in it.
+        this.stopSlide();
+        const own = this.landing_?.clip ?? null;
+        if (own === null || this.action_?.name !== own) this.endBody('replaced');
+        this.endHold('replaced');
+        // N1-a: and what the page's `setAirborne(false)` clears that the landing did not, in its order (below).
+        this.jumpDelay = 0; this.launchPopped_ = false;
+        this.forgetFrameHeight();
+        this.carried = [0, 0];
+        return;
+      }
+    }
     this.stopSlide();                                            // in the air the slide stops (research 201 §3)
     this.endBody('replaced');                                    // the action, the victory dance with it
     if (on) this.coverHold();                                    // PAR-79: the fall over a reload hold (`takeOff`)
     this.endHold('replaced');
-    this.jumping = false; this.jumpDelay = 0; this.landPending_ = false; this.fleFlag_ = false; this.fleArm_ = null; this.fleMissClear_ = false;
-    if (on) {
-      this.takeOff();
-      this.state.vy = vy;
+    if (on && this.inAir && vy === undefined) {                 // F1: a flight under way goes on (above)
+      this.diveFall_ = false;                                    // the dive popped with the move: the ordinary landing
       this.start('fall', null);                                  // FUN_0057e050: `Jump fall`
       return;
     }
+    this.jumping = false; this.jumpDelay = 0; this.landPending_ = false; this.fleFlag_ = false; this.fleArm_ = null; this.fleMissClear_ = false; this.launchPopped_ = false;
+    if (on) {
+      this.takeOff();
+      this.state.vy = vy ?? 0;
+      this.start('fall', null);                                  // FUN_0057e050: `Jump fall`
+      // [c] FALL_FLAG_PLACED_READING: the push sets the flag (D:L440726-440728); raised at the end of the first air
+      // frame, after its floor test, as the airborne branch orders them (D:L466809, D:L466969); its first-frame step the
+      // named FALL_PLACED_HOP_READING (0: the hop PC 1 measured is unread). `flagged`
+      // false: a hand-off the original makes with no airborne push (the hang's jump-down, FALL_FLAG_HANG_DROP_READING).
+      if (flagged) this.fleArm_ = FALL_PLACED_HOP_READING;
+      return;
+    }
+    this.forgetFrameHeight();                                    // FBL-2: a traversal hands the body back; its walked frame starts afresh
     this.inAir = false;
     this.diveFall_ = false;                                      // R4P-104 F3: the fall ends here, no landing is the dive's
     this.coveredHold_ = null;                                    // PAR-79: no landing hands it back
     this.state.vy = 0;
     this.carried = [0, 0];
+  }
+
+  /**
+   * TRAVERSAL SEAM: a pop that empties the top of a living body already in the air -- the flinch's pop of the hang's
+   * jump-down in its fall (`Traversal.flinchPop`) -- is followed by the airborne branch's push of `Jump fall` WITH the
+   * flag (D:L466816-466828, D:L466956-466970 -> D:L440726-440728), raised at this air frame's end as [b]'s and [c]'s are
+   * (which frame the original raises it on is unread: `FALL_FLINCH_POP_POSE_STEP_PLACEHOLDER`'s doc); its pose step the
+   * named `FALL_FLINCH_POP_POSE_STEP_PLACEHOLDER`. Under `FALL_FLAG_PLACED_READING`, the rule the flinch pops follow (its
+   * push-phase pop arms through `setAirborne`'s), so the one switch holds both phases. The fall's clip already plays
+   * here. Nothing for a body on the ground, a corpse, or a flag already up, queued or spent on a lift.
+   */
+  flagFall(): void {
+    if (FALL_FLAG_PLACED_READING !== 'flagged') return;
+    if (!this.inAir || this.dead_ || this.fleFlag_ || this.fleArm_ !== null || this.landPending_) return;
+    this.fleArm_ = FALL_FLINCH_POP_POSE_STEP_PLACEHOLDER;
   }
 
   /**
@@ -4932,6 +6507,22 @@ export class Walker {
    */
   shiftAirHit(dx: number, dz: number): void {
     this.airHit = [this.airHit[0] + dx, this.airHit[1] + dz];
+  }
+
+  /**
+   * CORRECTION-UNDER-FLOOR (a browser adaptation, OT.R27; the readers' finding on its seventh head): the same for the ground
+   * path's last hit (`groundHit_`, LATER 1148), with its height. `groundFrameMove` takes a new last hit only when the body's
+   * x or z changed since its last move, so a correction with dx and dz exactly 0 left the hit at the uncorrected height and
+   * a frame end over no floor put the body back there (`FUN_005b0420` D:L467091-467103) -- the correction undone, each time.
+   * With x or z moved the hit is taken afresh at the next ground move, as before; over a floor the frame end takes the
+   * floor, as before. Nothing else of the ground frame (its start, its held moves) is touched.
+   */
+  shiftGroundHit(dx: number, dy: number, dz: number): void {
+    const h = this.groundHit_;
+    if (h) this.groundHit_ = [h[0] + dx, h[1] + dy, h[2] + dz];
+    // B3, mail 10559 (5): the part of a LIFT that undoes the frame's own descent still standing AT THIS MOMENT (its snaps
+    // less what earlier lifts undid) -- the order kept: a snap after the lift is the body's own descent, never undone.
+    if (dy > 0) this.groundFrameUndone_ += Math.min(dy, Math.max(0, -this.groundFrameDrop_ - this.groundFrameUndone_));
   }
 
   /**
@@ -4974,19 +6565,60 @@ export class Walker {
     return true;
   }
 
-  /** The state a placing or a seed starts the body from, at (x, y, z) on a floor whose normal is `normal`. */
+  /**
+   * Row 2 (e), FBL-2 (the second delta of 183b433128): the body leaves the walk's ground path -- a take-off, a knock's
+   * flight, a mount, a death: the walked frame's own height (`groundFrameDrop_`) ends, and so does the floor contact and
+   * its frame's push (the record through a fall is not built, research 391 s9.5; r0004's landing clears it,
+   * D4:L497338-497347). r0004 rewrites the feet `+0x2e4` all through its air states and at the landing
+   * (D4:L497522-497583), so no reference outlives a flight.
+   */
+  private leaveWalkedGround(): void {
+    this.forgetFrameHeight();
+    this.setFloorContact(null); this.floorFrame_ = null;
+    this.heldForCorrection = false;                              // B1: no hold off the walked ground
+  }
+
+  /**
+   * C88b (2), B3: the walked frame's height ends -- its own snaps (`groundFrameDrop_`) and the part of them its
+   * corrections' lifts undid (`groundFrameUndone_`): at the frame's end, a placing, and wherever the body leaves the walk.
+   */
+  private forgetFrameHeight(): void {
+    this.groundFrameDrop_ = 0;
+    this.groundFrameUndone_ = 0;
+    this.plantLiftedFrame_ = false;                              // LATER 2725: the plant's lifted frame ends with it
+  }
+
+  /**
+   * B3 (the third delta of 8abc30cf08): the feet the walked frame's fall is measured from -- the body's feet less this
+   * frame's own snaps, and less the part of the LIFT this frame's corrections laid (`shiftGroundHit`) that undoes those
+   * snaps: a correction that lifts the feet back up a step the frame took is not read as the body's own descent (it would
+   * add to the fall; the room never stepped), while a lift beyond it is the room's real height (the other second reader
+   * of d2af430fb1, (A): a correction or a replay's shift standing the body on a top, then a walk off its far edge, must
+   * fall from there), and a lowering carries the frame start down with the body (else it would count as a descent).
+   * r0004 measures from the feet the last take wrote (`+0x2e4`, D4:L497305, :497331), ONE height written in its turn
+   * (D4:L497342), not a sum; the port's corrections have no original (OT.R27). Mail 10559 (5): the part undone is taken
+   * at each lift (`shiftGroundHit`, `groundFrameUndone_`), so the order holds -- totals of the lifts and the snaps lost
+   * it: a lift to 15 then the frame's own snap to 14 measured from 14, and a frame end 8 u under 15 missed its take-off.
+   * The room's mover is never corrected (the page's `../walk` alone calls `shiftGroundHit`): there both parts are zero
+   * and the start is the feet less the frame's own snaps, as before.
+   */
+  private frameStartY(): number {
+    return this.state.y - this.groundFrameDrop_ - this.groundFrameUndone_;
+  }
+
+  /**
+   * The state a placing or a seed starts the body from, at (x, y, z) on a floor whose normal is `normal`. In two parts,
+   * and the split is `handBack`'s: what is written HERE is the body itself, which a seat handed back keeps (each name
+   * with its reason in `HAND_BACK_KEEPS_ADAPTATION`); the rest is `startAfresh`, which a hand-back runs too. A new line
+   * goes in one or the other -- `test/weaponLinePushMover.test.ts` refuses one written here and not named.
+   */
   private reset(x: number, y: number, z: number, normal: readonly number[]): void {
     this.seeded_ = false;
-    this.floorRegion_ = null; this.pickRegion_ = null;          // LATER 1005: a placing zeroes the last hit (D4:L452671 / D4:L452716)
     this.placement = ++placementSerial;                          // LATER 960: a placing, told to the room's hostages
     this.knockHold_ = null;                                      // LATER 1691 review F3: a placing ends any held fall
-    Object.assign(this.state, { x, y, z, vx: 0, vz: 0, vy: 0, stickForward: 0, stickRight: 0 });
+    Object.assign(this.state, { x, y, z, vy: 0 });
     this.prev = { x, y, z };
     this.accumulator = 0;
-    this.tiltClock.reset();                                      // PRONE-TILT-2: the rule's frames start with the placing
-    this.throttleTick = 0;                                       // THROTTLE-FRAME (R8.1): an unnumbered tick counts from the placing
-    this.snapRef_ = [0, 0]; this.snapFollow = [false, false]; this.snapCounted = false;   // the stick at rest, as placed
-    this.idleHeld = null;                                        // IDLE-FRAME: no read before the placing is taken again
     this.restDrawn();
     this.inAir = false;
     this.landing_ = null;
@@ -4996,15 +6628,41 @@ export class Walker {
     this.hold_ = null;
     this.coveredHold_ = null;                                    // PAR-79
     this.dance_ = null;                                          // the victory dance too: no end is heard
-    this.pending_ = null;
-    this.jumpLock = 0; this.jumpDelay = 0; this.jumping = false; this.carried = [0, 0]; this.landPending_ = false; this.fleFlag_ = false; this.fleArm_ = null; this.fleMissClear_ = false;
-    this.contact_ = null;                                         // SEGMENT-BODY: no stored contact on a placing
-    this.bodyVelocity_ = null;                                   // LATER 676: no clip velocity kept from before it
+    this.jumpLock = 0; this.jumpDelay = 0; this.jumping = false; this.carried = [0, 0]; this.landPending_ = false; this.fleFlag_ = false; this.fleArm_ = null; this.fleMissClear_ = false; this.launchPopped_ = false;
     this.wedgeArmed = 0;                                         // HOTFIX BRIDGE-WEDGE: no landing yet
     this.setFloorNormal(normal);
     this.stopSlide();
-    this.ground_ = { state: 'idle', forward: 0, right: 0, cls: -1 };
     this.landedPop = false;
+    this.startAfresh();
+  }
+
+  /**
+   * What a placing starts afresh and a seat handed back starts afresh WITH it (`handBack`): everything a mover holds
+   * that its commands write again and no message carries -- the stick's ramp and its frames, the speed and the ground
+   * state the ramp gives a body on the ground, the waiting stance request (a press), the raise envelope and the plant,
+   * the weapon cache and the frame's push, the stored contact and the obstacle slot, the last floor hit, the prone
+   * tilt's clock. One list for both, so a line added for a placing cannot be forgotten at a hand-back. In the air the
+   * speed, the ramp and the ground state are the fall's and stay (a placing is never in the air: `reset` lands it first).
+   */
+  private startAfresh(): void {
+    this.floorRegion_ = null; this.pickRegion_ = null;          // LATER 1005: a placing zeroes the last hit (D4:L452671 / D4:L452716)
+    if (!this.inAir) {                                           // `HAND_BACK_RUN_RESTARTS_ADAPTATION`: the run from rest, at a hand-back too
+      Object.assign(this.state, { vx: 0, vz: 0, stickForward: 0, stickRight: 0 });
+      this.ground_ = { state: 'idle', forward: 0, right: 0, cls: -1 };
+    }
+    this.tiltClock.reset();                                      // PRONE-TILT-2: the rule's frames start with the placing
+    this.throttleTick = 0;                                       // THROTTLE-FRAME (R8.1): an unnumbered tick counts from the placing
+    this.snapRef_ = [0, 0]; this.snapFollow = [false, false]; this.snapCounted = false;   // the stick at rest, as placed
+    this.idleHeld = null;                                        // IDLE-FRAME: no read before the placing is taken again
+    this.pending_ = null;
+    this.contact_ = null;                                         // SEGMENT-BODY: no stored contact on a placing
+    this.obstacle_ = null; this.obstacleFrame_ = null; this.obstacleResolved_ = false;   // R0004-MOVER row 1: the body's making clears the slot (D4:L458549)
+    this.forgetFrameHeight();                                    // C88b (2): a placing starts the walked frame's height afresh
+    this.setFloorContact(null); this.floorFrame_ = null;          // row 2 (e): and the floor contact (D4:L458548)
+    this.heldForCorrection = false;                              // B1: a placing holds nothing
+    this.weaponCache_ = null; this.weaponCacheNodeless_ = false; this.weaponPushFrame_ = null;   // LATER 1578: no cache and no share kept from before a placing
+    this.lookPitch = null;                                       // LATER 1578 (`WEAPON_CACHE_LOOK_ADAPTATION`): the cache's look starts from the mover's
+    this.bodyVelocity_ = null;                                   // LATER 676: no clip velocity kept from before it
     this.cutStick_ = { forward: 0, right: 0 };                   // PAR-64: no stick before the first tick
     this.footPlant.reset(); this.plantStep_ = null; this.plantTicked_ = false; this.plantYaw_ = this.state.yaw;   // R4P-301: no half-step
   }
@@ -5017,11 +6675,12 @@ export class Walker {
   /**
    * AS-34 L78 (`./accuracy` `airBloomFeed`): the carried velocity (`carried`, world x and z; r0004 body `+0x1354` /
    * `+0x135c`) and whether this flight is a running jump's (`jumping` in the air: its start r0004 0x5838a0 zeroes the
-   * vector's y and the body's own velocity) -- what the kit's airborne bloom reads. `rise`: the standing jump's body
+   * vector's y and the body's own velocity) -- what the kit's airborne bloom reads. `falling`: in the air under the fall
+   * (action 9, `AIR_BODY_VELOCITY_READING`). `rise`: the standing jump's body
    * vertical `+0x30` (AS-34; `STANDING_JUMP_RISE_READING`), the `seal_jump` root's y velocity at the action's phase.
    */
-  get carriedAir(): { x: number; z: number; runningJump: boolean; rise: number } {
-    return { x: this.carried[0], z: this.carried[1], runningJump: this.inAir && this.jumping, rise: this.jumpRise() };
+  get carriedAir(): { x: number; z: number; runningJump: boolean; falling: boolean; rise: number } {
+    return { x: this.carried[0], z: this.carried[1], runningJump: this.inAir && this.jumping, falling: this.inAir && this.action_?.name === 'fall', rise: this.jumpRise() };
   }
 
   /**
@@ -5031,9 +6690,14 @@ export class Walker {
    */
   private jumpRise(): number {
     const a = this.action_;
-    if (!a || a.name !== 'jump') return 0;
+    return a && a.name === 'jump' ? this.jumpRiseAt(a.t) : 0;
+  }
+
+  /** `jumpRise` `t` seconds into a standing jump; 0 past its end (the room's cone after a flinch's pop: `room.ts` `poppedRise`). */
+  jumpRiseAt(t: number): number {
+    if (t >= ACTION_SECONDS.jump - 1e-9) return 0;
     const c = ACTION_CLIPS.jump, n = c.frames, keys = this.actionRoots?.get(SEAL_ANIMS.jump);
-    const end = (n - 1) / n, phase = Math.min(end, Math.max(0, a.t / (c.playback * end)));
+    const end = (n - 1) / n, phase = Math.min(end, Math.max(0, t / (c.playback * end)));
     const step = rootKeyStep(keys, n, Math.floor(phase * n + 1e-9), true);
     return step ? step[2] * n / c.playback : 0;
   }
@@ -5049,8 +6713,10 @@ export class Walker {
   }
 
   /**
-   * Whether `seal_slide` would be playing (speed at or over g/4, no swap). The clip is not pushed: its one-shot
-   * would replace this tick with root motion and stop the slide write (`FUN_0054edf0` runs under the clip).
+   * Whether `seal_slide` would be playing: pushed once, on a sliding tick the search did not stop, the speed strictly over
+   * g/4 and no swap in progress, then held until the exit or the air (`slideClip_`; Codex C117 (2)). The clip is not
+   * pushed: its one-shot would replace this tick with root motion and stop the slide write (`FUN_0054edf0` runs under the
+   * clip).
    */
   get slideClip(): boolean {
     return this.slideClip_;
@@ -5081,10 +6747,11 @@ export class Walker {
     }
     this.jumpDelay = 0;
     this.jumping = false;
-    this.landPending_ = false; this.fleFlag_ = false; this.fleArm_ = null; this.fleMissClear_ = false;
+    this.landPending_ = false; this.fleFlag_ = false; this.fleArm_ = null; this.fleMissClear_ = false; this.launchPopped_ = false;
     // AIR-PROBE: the last hit is where the knock left the floor -- only when it did. The original's knock writes no
     // `+0x400` (`FUN_0057e770` D:L440990-441080), so a knock in the air keeps the flight's last hit (review F2).
     if (!this.inAir) this.airHit = [s.x, s.z];
+    this.leaveWalkedGround();                                    // FBL-2: a knock's flight keeps no walked frame's height, no contact
     this.inAir = true;
     this.airTime = 0;
     this.airClock.reset();                                       // the flight's game frames start here
@@ -5111,6 +6778,9 @@ export class Walker {
    */
   jump(): boolean {
     if (this.inAir || this.jumpLock > 1e-9 || this.stance_ === 'prone') return false;
+    // R4-LADDER head 2 (research 391 s2.9; reading, pending review): r0004's TryJump refuses while a ladder request waits,
+    // online (`FUN_00583490` D4:L481365: `+0x1334` at 1 or more; `./ladderRequest` `climbAsked`).
+    if (this.driver?.climbAsked?.() === true) return false;
     // Every action the walk plays is a one-shot, the holds too, the victory dance (`looped(0)`: research 303 section 3,
     // `0x0057e300`-`0x0057e30c`, the looped test at D:L440810) and the peek's lean clip on top (state 3): PAR-19's body
     // owner (`bodyOwner`), the one answer the stance gate asks too.
@@ -5142,6 +6812,23 @@ export class Walker {
   }
 
   /**
+   * JUMP-POP (an unpublished note; the owner's choice of 2026-12-21, LATER 3071;
+   * reading, pending review): a flinch taken pops the standing jump. `FUN_005a2690` under a one-shot top (D:L460011;
+   * `Jump`'s motion is not looped, D:L440810) calls `FUN_0058a4d0(actor, 0)` (D:L460018), which pops while the top is
+   * not a stance's idle (D:L446762-446768), then pushes the flinch (D:L460019). The pop's end handler has no case for
+   * `Jump` (`FUN_00589aa0` D:L446538-446725): no landing clip, no move of the body -- its feet are on the floor -- and
+   * no jump lock (`+0x135c` is written by the running jump D:L440822 and a landing D:L466889 alone). The pop does
+   * not touch a stance request; the hit itself wrote it before (`layHitStance`, HS-064 part 4). A body off the floor is not this rule's:
+   * the fall covers its flinch (PAR-65). The room (`room.ts` `flinch`) and the page (`./walk` `setFlinchPose`, its
+   * re-runs) both ask it here. True when a jump came off.
+   */
+  flinchPopsJump(): boolean {
+    if (this.inAir || this.action_?.name !== 'jump') return false;
+    this.endBody('flinch');
+    return true;
+  }
+
+  /**
    * PAR-79 (`COVERED_HOLDS`): a reload hold the fall is pushed over is kept, covered, its clock standing from the cover's
    * tick, whose advance the original does not make (only the top advances, `FUN_0057a330` D:L438708) -- this tick's,
    * when its clocks ran before the body left the floor (`clocked`). PAR-82: not when the room or the page says the fall
@@ -5164,6 +6851,7 @@ export class Walker {
    * the cut's dot (D4:L453823-453824), which the port carries neither of. A `glideAi` walk-off takes the follower's velocity (`bodyVelocity_` cleared).
    */
   private takeOff(carry: readonly [number, number] = [this.state.vx, this.state.vz]): void {
+    this.leaveWalkedGround();                                    // C88b (2), row 2 (e): no frame height, no contact through a fall
     this.stopSlide();                                            // airborne: the slide stops (research 201 §3)
     this.coverHold();                                            // PAR-79
     this.endHold('replaced');                                    // off the floor, the fall's clip takes the stack
@@ -5173,6 +6861,7 @@ export class Walker {
     this.landing_ = null;
     this.airTime = 0;
     this.airClock.reset();                                       // the flight's game frames start here
+    this.launchPopped_ = false;                                  // a pop with the last landing is not this flight's
     this.airFrom_ = null;                                        // LATER 1713: the first air frame starts at the first air tick
     this.airHit = [this.state.x, this.state.z];                  // AIR-PROBE: the last ground probe's hit (`airHit`)
     this.state.vy = 0;
@@ -5270,11 +6959,13 @@ export class Walker {
     if (this.wedgeArmed > 0 && !this.inAir) this.wedgeArmed--;
     this.walkTick_ = true;                                       // LATER 1148: the moves of this tick are a game frame's ticks
     this.walkDt_ = dt;                                           // LATER 1194: a tick of a game frame's length is its own frame
+    this.pushCutClip_ = null;                                    // C112 fold #2: no push cut on this tick yet
     try { this.step60(input, dt); } finally { this.walkTick_ = false; }
     // R4P-301: a tick whose ground state did not run still runs the plant's clock and raise (its gates closed).
-    if (!this.plantTicked_) this.plantTick(false, dt);
+    if (!this.plantTicked_) this.plantTick(false, dt, true);
     this.plantTicked_ = false; this.plantYaw_ = this.state.yaw;
     this.throttleFrames();                                       // THROTTLE-FRAME (R8.1): a frame's end after its tick's stick
+    if (dt > 1.5 * TICK || throttleFrameEnds(this.throttleTick)) this.weaponCacheFrameEnd();   // LATER 1578 (`WEAPON_CACHE_READING`)
     for (let f = this.tiltClock.advance(dt); f > 0; f--) this.tiltTick();   // PRONE-TILT: FUN_00548090 once a game frame (D:L417863)
     // LATER 1005: the frame's pick becomes the next frame's mask at the frame's end, after every probe of the frame (the
     // tilt's too; D4:L456459-456462 before D4:L456517) -- the airborne frames' clock in the air (`fall`), the throttle's
@@ -5435,7 +7126,10 @@ export class Walker {
         } else if (a.name === 'landBackwards') {                  // BLAST KNOCK
           if (this.dead_) a.t = a.seconds ?? a.t;
           else this.startGetUp('getUpBackwards', 'complete');
-        } else this.endAction('complete');                        // a get-up's end stands the SEAL (m-1)
+        } else {
+          if (a.name === 'launch' && this.inAir) this.launchPopped_ = true;   // `fall`: no air push on this frame (D:L418169, D:L418193)
+          this.endAction('complete');                              // a get-up's end stands the SEAL (m-1)
+        }
       }
     }
     this.runHold(dt);
@@ -5443,6 +7137,46 @@ export class Walker {
     // off with the clocks, so the pending stance is asked after it as after every one-shot (PENDING_STANCE_RETRY_READING).
     const d = this.dance_;
     if (d && d.elapsed >= d.seconds) this.endVictory('complete');
+  }
+
+  /**
+   * R0004-MOVER row 7, Codex C86 (2) (reading, pending review): the clocks of an AI body the follower moves by `glideAi`
+   * on the floor (match `hostageFollow.ts` `physics`, each frame it is neither thrown nor in a traversal) -- the body's
+   * Tick advances its action stack every frame (r0004 `FUN_00556050` -> `FUN_0057f580` at D4:L457158; r0001
+   * `FUN_00550ef0` -> `FUN_0057a330` at D:L418454) for a body past its returns: `+0x105c` bit 6 clear (D4:L456765-456767),
+   * no controller (D4:L456775-456778), the controller's +0x10 answering 0 (D4:L456782-456785; `CSealCtrlAi`'s is r0001
+   * `FUN_0056fd00`, whose only return is 1, D:L433519) and the posture word 8, dead (D4:L456804-456806; the port never
+   * clocks a dead hostage here). `runClocks` alone, nothing moved; a still body's landing comes off at its clip's end. The
+   * command's cut is `cutAi`, asked by the follower's move (the fresh review's F1).
+   */
+  clockAi(dt: number): void {
+    this.runClocks(dt);
+  }
+
+  /**
+   * R0004-MOVER row 7, the fresh review's F1 (reading, pending review): the Tick's cut of an AI body's action by its
+   * command, asked by the follower's floor move with that frame's command (`forward`, `right` the controller's axes, the
+   * turn `this.turn` over `turn_maxrate`) before the glide. r0004's Tick reads the body's stick (`FUN_005b5660`, D4:L456861)
+   * and, while the top action is the one the frame began with and CanInterrupt allows (`FUN_0058d250`
+   * D4:L486176-486238; its AI branch, D4:L486197-486207, refuses only ids 100, 99, 0x19, 0x13, 0x11 and one run-time id,
+   * so Jump land and Jump land hard stay cuttable) or the action is 0x35, any axis past 0.1 cuts it (D4:L456866-456895),
+   * before the clock (D4:L457158); an AI body's stick is its controller's command (r0004 `FUN_00557080`
+   * D4:L457317-457319; r0001 `FUN_00551ec0` D:L418613-418615). The phase test is the player's (`pastNoInterrupt`, LATER
+   * 1710's reading of D4:L486211-486226), on the clock as this frame's `clockAi` left it: the port's follower clocks at the
+   * frame's start, where the original's clock of the frame before has run, and skips the landing frame's own clock (the
+   * thrown tick lands), so the phase each frame equals the original's at its cut. Jump land (NoInterrupt 0) is cut on the
+   * first frame after the touchdown, Jump land hard (0.35 of playback 1 x 19/20) once its clock passes 0.3325 s -- the
+   * tenth game frame. The knock's clips (`landDeath`, `landBackwards`) and the airborne ones are not asked (a thrown body
+   * is ticked). True when it cut.
+   */
+  cutAi(forward: number, right: number): boolean {
+    const a = this.action_;
+    if (this.inAir || !a || !(a.name in ACTION_CLIPS)) return false;
+    if (a.name === 'launch' || a.name === 'fall' || a.name === 'landDeath' || a.name === 'landBackwards') return false;
+    if (!this.pastNoInterrupt({ name: a.name as keyof typeof ACTION_CLIPS, t: a.t, reversed: a.reversed })) return false;
+    if (!this.stickCuts(forward, right)) return false;
+    this.endAction('cut');
+    return true;
   }
 
   /**
@@ -5460,6 +7194,7 @@ export class Walker {
   private step60(input: WalkInput, dt: number): void {
     const s = this.state;
     this.prev = { x: s.x, y: s.y, z: s.z };
+    if (dt > 1.5 * TICK || this.startsGameFrame()) this.obstacleResolved_ = false;   // C67 (3): a new frame's applier may store again
     this.landedPop = false;                                      // PAR-62: the cut asked again from this tick (`cutAsked`)
     if (this.scoped) {
       // FUN_005966a0 453818-453821: the pad's axes (each clamped, `./moveStick`) x 0.2 in the 9x view or a scope.
@@ -5472,10 +7207,12 @@ export class Walker {
     this.bodyVelocity_ = null;                                   // LATER 676: written again only by a ground move
     const owned = this.driver?.tick(this, input, dt) ?? false;   // TRAVERSAL SEAM: a ladder or a climb has the tick
     this.wallHits_ = [];                                         // PB-3b: the driver has read the last move's hits
-    if (owned) return;
+    if (this.diveLanding_ && !this.diveCurrent()) this.diveLanding_ = false;   // LATER 1816: the landing's dive ended
+    if (owned) { this.obstacleFrame_ = null; return; }            // R0004-MOVER row 1: no frame's push outlives a traversal's tick
     this.runClocks(dt, !this.inAir && this.stickCuts(cutStick.forward, cutStick.right));   // PAR-80: asked below
     this.clocked = dt;                                           // PAR-79: a cover on this tick stands from before it (`takeOff`)
-    this.retryStance();                                          // FUN_00552d60 each frame (PENDING_STANCE_RETRY_READING)
+    if (this.askSkipped_) this.askSkipped_ = false;              // a climb cut on this tick: its kept request is asked on the next
+    else this.retryStance();                                     // FUN_00552d60 each frame (PENDING_STANCE_RETRY_READING)
     // The pad reader clamps each axis to +-1 and never puts the pair in the unit disc (`./moveStick`): a full
     // diagonal is (1, 1), which the standing blend takes as min(1, |stick|) and prone as one axis at 1.
     let forward = Math.max(-1, Math.min(1, input.forward)), right = Math.max(-1, Math.min(1, input.right));
@@ -5483,7 +7220,7 @@ export class Walker {
     // Its crouch normalization also precedes slope/water scaling (research 86 section 5.3).
     const crouchForward = forward, crouchRight = right;
     if (!this.inAir && this.driver?.stickScale) [forward, right] = this.driver.stickScale(this, forward, right);   // TRAVERSAL SEAM: slope, water (stand, crouch; prone reads the saved pair, B-26)
-    if (this.inAir) { this.fall(dt, forward, right); return; }
+    if (this.inAir) { this.obstacleFrame_ = null; this.fall(dt, forward, right); return; }   // `OBSTACLE_PUSH_PATHS_READING`: no push in the air
     if (this.interrupted(cutStick.forward, cutStick.right, dt)) {   // FUN_00587c20: cut; the ground state takes over
       const cut = this.action_!;
       if (cut.name === 'landDeath') {
@@ -5526,7 +7263,11 @@ export class Walker {
     // window lets the cut (`cuttable`: past `NoInterrupt`, `FUN_00587c20` D:L445550-445556; D:L418180-418185) pops it
     // first, and the ground state runs on that command (`FUN_005870e0` D:L418203) -- the owner ends the window there.
     const pushed = this.pushedOnTop?.() ?? null;
-    if (pushed && !(pushed.cuttable && this.cutAsked && this.stickCuts(cutStick.forward, cutStick.right))) {
+    this.topPushMoved_ = false;
+    const pushCut = pushed !== null && pushed.cuttable && this.cutAsked && this.stickCuts(cutStick.forward, cutStick.right);
+    if (pushCut) this.pushCutClip_ = pushed.clip;                  // C112 fold #2: popped here, the window closed after
+    if (pushed && !pushCut) {
+      this.topPushMoved_ = true;                                  // CORRECTION-BLOCKED-CONVERGES (`ownMotion`): the clip's root moves it
       const c = PUSHED_CLIPS[pushed.clip];
       s.stickForward = forward; s.stickRight = right;
       this.clipRead(forward, right, crouchForward, crouchRight);     // LATER 1219: read, not obeyed
@@ -5535,7 +7276,9 @@ export class Walker {
       const yaw = (s.yaw * Math.PI) / 180, co = Math.cos(yaw), sn = Math.sin(yaw);
       s.vx = tx * co + tz * sn;
       s.vz = -tx * sn + tz * co;
+      this.pushedMove_ = pushed.clip;                            // C89-1: the push is the top the body push reads (`pushApart`)
       this.slideOrMove(forward, right, dt);
+      this.pushedMove_ = null;
       return;
     }
     const hold = this.hold_;
@@ -5608,13 +7351,21 @@ export class Walker {
     this.slideOrMove(forward, right, dt);
   }
 
-  /** R4P-301: one tick of the foot plant (`./footPlant` `FootPlant.tick`); its displacement, if any, for `slideOrMove`. */
-  private plantTick(standingStill: boolean, dt: number): void {
+  /**
+   * R4P-301: one tick of the foot plant (`./footPlant` `FootPlant.tick`); its displacement, if any, for `slideOrMove`.
+   * LATER 1578 (research 391 section 11.13): the raise envelope's game frame is this walker's own -- it steps on the
+   * tick that ends the frame (`throttleFrameEnds` of the number `throttleFrames` will give this tick, the tick the
+   * weapon cache is taken on; a tick about a game frame long is its own frame), so the page's mover and the room's
+   * step it on one command whatever each ran before. LATER 2725: `covered`, an action on top (the tick-end call).
+   */
+  private plantTick(standingStill: boolean, dt: number, covered = false): void {
     const s = this.state;
     this.plantTicked_ = true;
+    const n = this.commandSeq !== this.throttleSeq ? this.commandSeq : this.throttleTick + 1;   // `throttleFrames`'s number
     this.plantStep_ = this.footPlant.tick({
       standingStill, turn: this.turn, raised: this.raised, player: this.idleFrame,
-      yaw: s.yaw, prevYaw: this.plantYaw_, x: s.x, z: s.z, dt,
+      yaw: s.yaw, prevYaw: this.plantYaw_, x: s.x, y: s.y, z: s.z, dt, slide: this.slidePushed_, covered,
+      frames: dt > 1.5 * TICK || throttleFrameEnds(n) ? 1 : 0,
     });
   }
 
@@ -5622,7 +7373,10 @@ export class Walker {
    * The steep-ground slide on every body tick except `Climb over` (`FUN_0054edf0` D:L416558-416561 — the driver's
    * early return). The hold, the root-motion actions, the landing carry and the victory dance all come here, and the
    * frame displacement replaces that tick's root (`+0xf44` / `+0xf4c`; research 201 §3). Leaving onto ground that
-   * does not slide, still on the floor, faster than `land_fall_rate` is `FUN_005af590` (`land`'s slide-exit speed).
+   * does not slide, still on the floor, faster than `land_fall_rate` is `FUN_005af590` (`land`'s slide-exit speed) --
+   * which r0004's floor search mostly forestalls: a walkable floor found ahead zeroes the speed the frame before
+   * (`slideFloorSearch`; research 391 s16), so a slide onto walkable ground ends with no landing, and the exit lands only
+   * where the search met no walkable floor above its point (a short steep face, a lip the frame's distance cannot reach).
    * The port has no carry state, so the note's "not carrying" exception does not arise. In the air the slide just
    * stops (`stopSlide` from `takeOff` / `fall`): the fall's own contact classes that drop. The feet stay on the floor
    * by `move`'s snap, which stands in for `FUN_005b4f30`'s downward search (research 201 §27.3: about 90 probes).
@@ -5630,6 +7384,8 @@ export class Walker {
   private slideOrMove(forward: number, right: number, dt: number): void {
     const s = this.state;
     const planted = this.plantStep_;                             // R4P-301: this tick's plant step, taken on every path
+    this.plantMoved_ = planted !== null && (planted[0] !== 0 || planted[1] !== 0);
+    this.floorPushMoved_ = false;                                // CORRECTION-BLOCKED-CONVERGES (`ownMotion`): set where the push is laid
     this.plantStep_ = null;
     this.bodyVelocity_ = [s.vx, s.vz];                          // LATER 676: the clip's velocity, before the walls
     // L208: a seeded spawn's first frame stands on the record the seed wrote (normal up: no steep slide), not on a pick at
@@ -5644,9 +7400,34 @@ export class Walker {
       kind: SLIDE_DISC_SURFACE_KIND, g: JUMP_TABLE.gravity, maxSlope: MAX_SLOPE_COS,
     }) : null;
     if (frame?.sliding && floor) {
+      this.slideTicked_ = true;                                  // LATER 2725: the next non-sliding tick is the slide's exit
       const x0 = s.x, y0 = s.y, z0 = s.z;
-      this.slideSpeed_ = frame.speed;
-      this.slideClip_ = frame.clip && !this.swapping();
+      // R0004-MOVER HandleSliding (`r0004:0x00553be0`; research 391 s16; reading, pending review): the slide's floor
+      // search along the frame's own displacement (`slideFloorSearch`, `SLIDE_SEARCH_READING`). Its place, as the
+      // displacement builder `r0004:0x00552790` orders them: HandleSliding (D4:L455155), then the floor contact's push off
+      // `+0x1100` (`0x0054f3a0`, D4:L455201, D4:L455208), then the obstacle slot's resolve off `+0x1120` (`0x0054f0a0`,
+      // D4:L455223) -- here, the search, the contact push below, then `obstaclePushed` and its clears. A walkable floor found above the probe point zeroes the speed (D4:L455792-455795) after
+      // the displacement is written: this frame still moves, and the next frame's exit finds the speed 0 -- no landing.
+      // The clip's push is asked after the stop (D4:L455797-455801), so a stopped frame pushes no `Slide`: the clip stays
+      // as the last frame left it (the original pops it only at the exit, D4:L455693-455698, or in the air).
+      // Every layer: the search queries through the world's own record (`0x005bb370` D4:L511094-511107), whose mask is the
+      // constructor's all-ones (D4:L201046) -- not the body's region mask, which goes on its own down-probe record only.
+      // The vector's y it steps along (`SLIDE_SEARCH_READING.rise` 'plant'; LATER 2725): the plant writes the whole vector
+      // before the driver (D4:L455116-455118 -> D4:L455545-455547, D4:L455556-455558) and the driver rewrites only its x
+      // and z (D4:L455757-455758), so where the plant wrote this tick's step its y is the search's rise -- whole, a
+      // position offset (the anchor's height less the feet's), while the distance is the tick's -- unless `Slide` is on
+      // top (`slidePushed_`: the plant's gate fails). Else 0, the ground velocity's. The search's own: never the move's
+      // (the driver rewrites `+0xf48` from its hit before the move, D4:L455785).
+      const rise = planted && !this.slidePushed_ ? this.footPlant.rise ?? 0 : 0;
+      const stops = slideFloorSearch({
+        grid: this.grid, layers: ALL_LAYERS, defaultMaterial: this.grid.defaultMaterial ?? 0,
+        x: x0, y: y0, z: z0, dx: frame.dx, dz: frame.dz, distance: frame.speed * dt,
+        rise, maxSlope: MAX_SLOPE_COS,
+      }).stops;
+      this.slideSpeed_ = stops ? 0 : frame.speed;
+      // Codex C117 (2): pushed, never popped here -- only the exit or the air pops `Slide` (`stopSlide`; D4:L455680-455698).
+      if (!stops && frame.clip && !this.swapping()) this.slideClip_ = true;
+      if (this.slideClip_) this.slidePushed_ = true;
       let dx = frame.dx, dz = frame.dz;
       let pushed = false;
       // r0004 (`STEEP_FLOOR_CONTACT_READING`): a body facing into a near-vertical floor whose slide has not started is
@@ -5685,6 +7466,8 @@ export class Walker {
         s.vz = dt > 0 ? dz / dt : 0;
         if (JUMP_SPEED_SLIDE_READING === 'slide') this.bodyVelocity_ = [s.vx, s.vz];
       }
+      [dx, dz] = this.obstaclePushed(dx, dz, dt);                // R0004-MOVER row 1: after the floor contact's push (held: the clears only)
+      [dx, dz] = this.weaponLinePushed(dx, dz, dt);              // LATER 1578: the weapon line's push, last (held: as handed)
       this.slideFloorPoly_ = floor.poly;
       try { this.move(dx, dz); }
       finally { this.slideFloorPoly_ = null; }
@@ -5695,24 +7478,79 @@ export class Walker {
       const dy = s.y - y0;
       const stuck = Math.hypot(s.x - x0, s.z - z0) < 1e-6 && (dx !== 0 || dz !== 0);
       if (stuck) { s.x = x0; s.y = y0; s.z = z0; s.vx = 0; s.vz = 0; }
-      if (frame.speed > 0 && dy >= 0 && dy < 0.01) this.stopSlide();
+      // Codex C84 (2): the tail zeroes the SPEED only (r0004 `0x0054cf30` D4:L454150-454152); the `Slide` clip stays on
+      // until the driver's exit pops it (D4:L455693-455698) or the air does (`stopSlide`). *Was*: `stopSlide`, the clip too.
+      if (frame.speed > 0 && dy >= 0 && dy < 0.01) this.slideSpeed_ = 0;
       return;
     }
-    const was = this.slideSpeed_;
+    const was = this.slideSpeed_, pushed = this.slidePushed_, exit = this.slideTicked_;
     this.stopSlide();
+    // LATER 2725 (research 391 s16.10, parts 2 and 3): r0004's plant writes the frame's WHOLE vector before the driver
+    // (D4:L455116-455118, the driver at D4:L455155; D4:L455545-455547, D4:L455556-455558) and the exit writes none
+    // (D4:L455693-455703), so the body moves by the plant's vector, its y with it: the solve moves it there and the down-
+    // probe puts its feet on the floor under it (`move`'s `lift`). Only where the plant wrote: its gate fails while `Slide`
+    // is on top (D4:L455524-455531), and on the exit frame `Slide` is still on top when the plant runs, the exit popping it
+    // after -- so a slide that pushed `Slide` keeps the port's x and z step here (`FOOT_PLANT_SLIDE_READING`) with no lift.
+    // The lift is the slide's exit tick's, the draw-back SLIDE3-PC1 evidences.
+    const plantStep = planted && !pushed ? planted : null;
+    const lift = plantStep && exit ? this.footPlant.rise ?? 0 : 0;
+    const positional = plantStep !== null;
     // Still on a floor, and the slide we just left was past land_fall_rate (research 201 §3, §27.3).
     if (floor && was > JUMP_TABLE.land_fall_rate) {
       this.land(forward, right, was);
+      // The review of 9084104851, D3: the landing frame moves the body by the plant's vector too (the exit's landing,
+      // D4:L455699-455702, after the plant's write): a turning body is drawn back up the ramp on the frame it lands.
+      if (plantStep) {                                           // the walk's chain (row 2 (e)), the weapon line's push last
+        const [px, , pz] = this.pushApart([plantStep[0], 0, plantStep[1]]);
+        const [wx, wz] = this.floorContactPushed(px, pz, dt);
+        const [ox, oz] = this.obstaclePushed(wx, wz, dt);
+        const [mx, mz] = this.weaponLinePushed(ox, oz, dt);
+        this.floorTickPush_ = wx !== px || wz !== pz ? [wx - px, wz - pz] : null;
+        this.move(mx, mz, undefined, true, lift, positional);
+        this.floorTickPush_ = null;
+      }
+      // STEP_PUSH_AFTER_LANDING_READING; Codex C118 (2): the landing's push pops the Step to the base, which takes its phase
+      // (D4:L142875-142885) -- the play list's, whatever the plant's gate: with the rifle raised (D4:L455524-455531) the
+      // Step still plays and its phase is handed on. `landed` acts only while a Step plays. *Was* only where the plant wrote.
+      // The OTHER case it now reaches, an exit landing after `Slide` was pushed, is the PORT'S MODEL, not a reading: the
+      // phase held as any landing's (`FOOT_PLANT_SLIDE_READING`: the Step kept through the slide). Unread at the source
+      // (research 391 s16.3): whether the `Slide` push removes the Step beneath (U1) and whether its phase moves under
+      // `Slide` (U2); the pop hands a phase on only when both plays are looped (D4:L142875-142882), and `Slide` is a
+      // one-shot (`seal_slide`, research 201 s3). Pinned as the model in `slideExitPlant.test.ts`.
+      this.footPlant.landed();
       return;
     }
-    if (planted) this.move(planted[0], planted[1]);
-    else this.move(s.vx * dt, s.vz * dt);
+    // R0004-MOVER row 1 (`OBSTACLE_SLOT_READING`): the obstacle slot's push, on the displacement the walk or the plant
+    // wrote -- held (`OBSTACLE_PUSH_READING`): the displacement goes on as it was written, the resolve's clears still run.
+    // Row 2 (e), in the builder's ONLINE order (`r0004:0x00552790`): the walk's displacement slid against the other bodies
+    // first (`r0004:0x00554730`, D4:L455169-455170, only while `DAT_0045d481`, the network game's byte, is set; LATER 711's
+    // `pushApart`), then the floor contact's push raises it (D4:L455172-455210), then the obstacle slot's
+    // (D4:L455211-455224); `move` does not slide it again. Offline r0004 runs the body contact from the task
+    // `body_collide_tick` (`r0004:0x005544c0`, under `DAT_0045d481` clear, D4:L455912), registered at 4.65 after
+    // `entity_tick` at 4.6 (`FUN_001ec480`, D4:L55741-55742; the task D4:L455912-455934), so there the push comes first.
+    // The port takes the online order: right for the room and the page predicting it (network games; a reading -- that
+    // entity_tick reaches this builder is inferred, not traced); a disconnected page has no other bodies, so the order is
+    // moot there; an offline two-body run of this walker is NOT the original's order and claims no parity.
+    // LATER 2725: a lifted plant step carries its y into the move (`lift`), as a position (`planted`).
+    const [px, , pz] = this.pushApart([planted ? planted[0] : s.vx * dt, 0, planted ? planted[1] : s.vz * dt]);
+    const [wx, wz] = this.floorContactPushed(px, pz, dt);
+    const [ox, oz] = this.obstaclePushed(wx, wz, dt);
+    const [mx, mz] = this.weaponLinePushed(ox, oz, dt);          // LATER 1578: the weapon line's push, last (D4:L455225-455284; held: as handed)
+    this.floorTickPush_ = wx !== px || wz !== pz ? [wx - px, wz - pz] : null;
+    // The third reader of 171f8c9fce: the push is the body's own motion (`ownMotion`) only where the move it raised moved
+    // the feet -- a kept face pushing the body into a wall that holds it moves nothing, and marks nothing.
+    const laid = this.floorTickPush_ !== null, fx = s.x, fy = s.y, fz = s.z;
+    this.move(mx, mz, undefined, true, lift, positional);
+    this.floorPushMoved_ = laid && (s.x !== fx || s.y !== fy || s.z !== fz);
+    this.floorTickPush_ = null;
   }
 
   /** In the air the slide stops (`actor+0x105e` bit 5; research 201 §3). No exit landing on this path. */
   private stopSlide(): void {
     this.slideSpeed_ = 0;
     this.slideClip_ = false;
+    this.slidePushed_ = false;                                   // the exit's pop, the air's, a placing's
+    this.slideTicked_ = false;                                   // LATER 2725: no exit tick owed
   }
 
   /**
@@ -5854,12 +7692,33 @@ export class Walker {
   }
 
   /**
-   * The heights over the feet the walls are met at now: the low probe (`WALL_PROBE_READING`) and the head line at the
-   * posed head (`wallHeadLine`, `WALL_HEAD_LINE_READING`); in the air the action's clip at its key (AIR-HEAD-LINE).
+   * H110: the head line's owner value this walker runs (`WALL_HEAD_LINE_OWNER`, or the test-only seam `headLineHold`).
    */
-  private probeHeights(): readonly [number, number] {
-    const air = this.inAir ? this.action_ : null;
-    return [WALL_PROBE_READING[this.posture_].h, wallHeadLine(this.posture_, this.ground_, this.inAir || this.action_ !== null, air, this.raised)];
+  private headLineOwner(): HeadLineOwner {
+    return this.headLineHold ?? WALL_HEAD_LINE_OWNER;
+  }
+
+  /**
+   * The heights over the feet the port's disc paths meet the walls at now (`pushOut`'s `slide`, `penetration`,
+   * `crosses`): the low probe (`WALL_PROBE_READING`) and, under `WALL_HEAD_LINE_OWNER` 'cast' (shipped, the original's),
+   * the head line (`headLine`). Under 'dropped' and 'stand-off-only' the low probe alone (H110): the disc's head height
+   * is the travel arm's lintel check, which neither keeps; the muzzle arm is the segment pass's (`bodySegments`).
+   */
+  private probeHeights(): readonly number[] {
+    const low = WALL_PROBE_READING[this.posture_].h;
+    const owner = this.headLineOwner();
+    return owner === 'cast' || owner === 'raised' ? [low, this.headLine()] : [low];   // 'raised' is 'cast' with the raise arm
+  }
+
+  /**
+   * The head line's height over the feet: the posed head + 2 (`wallHeadLine`, `WALL_HEAD_LINE_READING`); in the air the
+   * action's clip at its key (AIR-HEAD-LINE). The jump's ray reads it less the lift (`jumpClear`) whether or not the line
+   * is cast (`WALL_HEAD_LINE_OWNER`).
+   */
+  private headLine(): number {
+    // `airHeadPush_`: the walls of a frame whose air push is owed read the fall it pushes, at its first key.
+    const air = this.inAir ? (this.airHeadPush_ ? AIR_PUSH_HEAD : this.action_) : null;
+    return wallHeadLine(this.posture_, this.ground_, this.inAir || this.action_ !== null, air, this.raised);
   }
 
   /**
@@ -5875,9 +7734,10 @@ export class Walker {
    */
   jumpClear(): boolean {
     const s = this.state;
-    // JUMP-POSED-HEAD (`JUMP_HEAD_READING` 'posed'; LATER 1364): the head as the head line has it (`probeHeights`,
-    // `wallHeadLine`), less the line's own lift. *Was*: the stance's idle head, a running jump's included.
-    const head = JUMP_HEAD_READING === 'posed' ? this.probeHeights()[1] - HEAD_LINE_LIFT : IDLE_HEAD.idle[this.stance_];
+    // JUMP-POSED-HEAD (`JUMP_HEAD_READING` 'posed'; LATER 1364): the head as the head line has it (`headLine`,
+    // `wallHeadLine`), less the line's own lift -- read whether or not the line is cast (H110, `WALL_HEAD_LINE_OWNER`).
+    // *Was*: the stance's idle head, a running jump's included.
+    const head = JUMP_HEAD_READING === 'posed' ? this.headLine() - HEAD_LINE_LIFT : IDLE_HEAD.idle[this.stance_];
     const foot = s.y + head + JUMP_RAY_FOOT;
     return cameraClassClear(this.grid, [s.x, foot, s.z], [s.x, foot + JUMP_RAY_LENGTH, s.z]);
   }
@@ -5885,7 +7745,9 @@ export class Walker {
   /**
    * SEGMENT-BODY: the body's segments for the displacement `d` from the feet as they are (`FUN_0054aa30`, the
    * controlled body's branch, D:L415341-415459 and the side lines D:L415549-415577 / D:L415789-415817, prone
-   * D:L415582-415621 / D:L415822-415861), in the list's order: the centre, the head line, then the side lines.
+   * D:L415582-415621 / D:L415822-415861), in the list's order: the centre, the head line, then the side lines -- the
+   * head line by `WALL_HEAD_LINE_OWNER` (H110): always under 'cast' (shipped, the original's), on its muzzle arm only
+   * under 'stand-off-only', never under 'dropped'.
    * `SEGMENT_BODY_READING`, `HEAD_LINE_MUZZLE_READING`; prone the ends lifted through the root's tilt as
    * `FUN_0054ecd0` lifts them (`PRONE_PROBE_TILT_READING`, D:L416972-417027: the travel in the body's frame turned by
    * the root, its y times the segment's length).
@@ -5925,17 +7787,38 @@ export class Walker {
       : { a: [s.x, s.y + h, s.z], b: [s.x + fx * k + d[0], s.y + fy * k + d[1] + h, s.z + fz * k + d[2]], line: 0 };
     if (prone) centre.b[1] += lift(centre.a, centre.b);
     out.push(centre);
-    const headY = s.y + this.probeHeights()[1];
+    // H110 (`WALL_HEAD_LINE_OWNER`): 'cast' (shipped) casts the head line whole, as the original; 'stand-off-only' only
+    // when its end takes the muzzle arm (the original's own test, D:L415471-415483); 'dropped' never.
+    const owner = this.headLineOwner();
     const forward = ux * Fx + uz * Fz > 0;
     const transition = this.action_?.name === 'standToCrouch' || this.action_?.name === 'crouchToProne' || this.action_?.name === 'standToProne';
     const envelope = HEAD_LINE_MUZZLE_READING === 'held' && this.bodyOwner() === null;   // FUN_00286c90(+0x458) over 0
-    const muzzle = HEAD_LINE_MUZZLE_READING !== 'none' && (still || forward) && (prone || transition || envelope);
-    const m = muzzle ? -SEGMENT_FIREPOINT_READING[posture][1] * B.centre : 0;
-    const head: BodySegment = muzzle
-      ? { a: [s.x, headY, s.z], b: [s.x + Fx * m + d[0], headY + d[1], s.z + Fz * m + d[2]], line: 1 }
-      : { a: [s.x, headY, s.z], b: [s.x + fx + d[0], headY + fy + d[1], s.z + fz + d[2]], line: 1 };
-    if (prone) head.b[1] += lift(head.a, head.b);
-    out.push(head);
+    // The head-raise cure's fold: the picked mount's firepoint NODE is tested before the stance and the raise
+    // (D:L415441: none, the travel, D:L415441-415456; the muzzle tests only behind it, D:L415457-415485), so neither
+    // muzzle arm -- this built one nor the raise arm below -- runs for a mount with none (the RPG-7).
+    const fireNode = this.weaponNodesNow().fire;
+    const lowered = HEAD_LINE_MUZZLE_READING !== 'none' && fireNode && (still || forward) && (prone || transition || envelope);
+    // LATER 1578 (`HEAD_LINE_RAISED_ARM_READING`; the switch's 'raised'): the original's raise arm -- the frame still or
+    // forward, the top looped, the raise's linear weight over 0 (D:L415471, D:L415475-415478) -- on the CACHED firepoint
+    // (D:L415168-415170), for a body that keeps the cache; where the built arm (prone, a transition) already takes the
+    // muzzle it stays as built. `aiBodies` 'as-cast': a body that keeps no cache (an AI's: it casts no weapon line)
+    // keeps the line as 'cast' has it. The mount's firepoint NODE is asked first, apart from the cached point (research
+    // 391 section 11.14): with none the line runs along the travel (D:L415441-415456), whatever the cache keeps.
+    const A = HEAD_LINE_RAISED_ARM_READING;
+    const cached = A.aiBodies === 'as-cast' ? this.weaponLineCast : true;
+    const cache = owner === 'raised' && !lowered && (still || forward) && cached && this.footPlant.raiseWeight() > 0
+      && this.bodyOwner() === null && this.oneShotOnTop?.() !== true && this.handGrenadeUp?.() !== true
+      && fireNode ? this.weaponCacheNow() : null;
+    const muzzle = lowered || cache !== null;
+    if (owner === 'cast' || owner === 'raised' || (owner === 'stand-off-only' && muzzle)) {
+      const headY = s.y + this.headLine();
+      const m = cache !== null ? A.gain * (cache.fire[0] * Fx + cache.fire[2] * Fz) : muzzle ? -SEGMENT_FIREPOINT_READING[posture][1] * B.centre : 0;
+      const head: BodySegment = muzzle
+        ? { a: [s.x, headY, s.z], b: [s.x + Fx * m + d[0], headY + d[1], s.z + Fz * m + d[2]], line: 1 }
+        : { a: [s.x, headY, s.z], b: [s.x + fx + d[0], headY + fy + d[1], s.z + fz + d[2]], line: 1 };
+      if (prone) head.b[1] += lift(head.a, head.b);
+      out.push(head);
+    }
     for (const sign of [1, -1]) {
       if (!prone) {
         out.push({
@@ -6005,6 +7888,162 @@ export class Walker {
     return this.contact_;
   }
 
+  /** R0004-MOVER row 2 (e): the floor contact a prone step-down keeps (`PRONE_STEP_DOWN_READING`), or null. */
+  floorContact(): Readonly<ObstacleSlot> | null {
+    return this.floorContact_;
+  }
+
+  /**
+   * The floor contact written by the walk itself (the walk-off probe, a stance word other than prone, a placing, leaving
+   * the walk): a contact a correction set aside (`floorContactAside_`) goes with any such write.
+   */
+  private setFloorContact(c: ObstacleSlot | null): void {
+    this.floorContact_ = c;
+    this.floorContactAside_ = null;
+    this.floorContactAckAside_ = false;
+    this.floorContactAckJudged_ = null;                          // mail 10559 (4): an ack's decision was on the old one
+  }
+
+  /**
+   * R0004-MOVER row 2 (e), Codex C88 (3), B4 (a browser adaptation, OT.R27: the room's correction of the page's
+   * prediction, the port's own netcode with no original; `../walk` `WalkMode.nudge` and its replay `rerunFrom` call it once
+   * the correction has moved the body). The floor contact and its frame's pending push are not on the wire, so after a
+   * correction the page keeps the contact in force only while the corrected feet stand in front of its plane (the
+   * normal's side) -- where every body that keeps one stands in r0004, the contact being stored as the body steps down
+   * past the face -- and sets it aside behind it (its frame's push dropped): the page predicted a lip crossing the room
+   * may not have made. A contact set aside is laid back when a later correction stands the feet in front again (B4: the
+   * room crossed after all). `ahead` (C88b (3)): the correction still to be laid -- by default the client's pending one
+   * (`pendingCorrection`) -- so the feet are judged where the whole correction will leave them and no installment's tick
+   * pushes the body out meanwhile. Whether the contact in force was set aside.
+   */
+  reconcileFloorContact(ahead: readonly [number, number, number] = this.correctionAhead_): boolean {
+    const c = this.floorContact_ ?? this.floorContactAside_;
+    if (c === null || this.floorContactAckAside_) return false;  // an ack's judgement stands until a later ack's (`judgeFloorContactAt`)
+    const s = this.state, x = s.x + ahead[0], y = s.y + ahead[1], z = s.z + ahead[2];
+    if (c.nx * (x - c.x) + c.ny * (y - c.y) + c.nz * (z - c.z) >= 0) {
+      if (this.floorContact_ === null) { this.floorContact_ = c; this.floorContactAside_ = null; }   // B4: laid back
+      return false;
+    }
+    if (this.floorContact_ === null) return false;               // already aside
+    this.floorContactAside_ = c;
+    this.floorContact_ = null; this.floorFrame_ = null;
+    return true;
+  }
+
+  /**
+   * The second reader of d2af430fb1, (1) (OT.R27; `../walk` `WalkMode.correctionRoomAt`): an acknowledged command judged
+   * like with like -- the page's prediction there in front of the floor contact's plane (it had crossed the lip by then)
+   * and the room's feet behind it (the room had not): the room's body had no such contact there, so the page's is set
+   * ASIDE, marked as the ack's (`floorContactAckAside_`), and pushes no more; `reconcileFloorContact` alone judges at the
+   * feet now plus the correction, which a delayed acknowledgement has moved on since (the push among it). Aside, not
+   * dropped (the blind reader of 00d4c01446, the mirror): the room may cross a few commands later and store its own,
+   * where the page, down on the lower floor already, would never store it again -- so a later acknowledged command with
+   * both in front lays it back (then judged at the feet as any, `reconcileFloorContact`); one with the room still behind
+   * leaves it aside. A page that crossed after the acknowledged command (the ordinary lag) keeps its contact. True when
+   * it set one aside. Mail 10559 (3): to LIFT an ack's mark the room must stand in front of the FACE (`faceBehind`), as
+   * the probe stores a contact only on a segment hit -- a room beyond the plane round a finite face's end had none, and
+   * the mark stays. A contact in force is kept with the room anywhere in front of the plane (the fix read of 3e88794938,
+   * A 1, B F1): the push works off the plane with no sideways limit, so a room that crossed the face and went on past
+   * its end still pushes.
+   */
+  judgeFloorContactAt(room: readonly [number, number, number], page: readonly [number, number, number]): boolean {
+    const c = this.floorContact_ ?? this.floorContactAside_;
+    if (c === null) return false;
+    const side = (p: readonly [number, number, number]): number => c.nx * (p[0] - c.x) + c.ny * (p[1] - c.y) + c.nz * (p[2] - c.z);
+    if (side(page) < 0) return false;                            // the page had not crossed there: nothing to judge
+    // The room had crossed too: a mark of an earlier ack is lifted. The fix read of 3e88794938 (A 1, B F1): the face test
+    // only for lifting a mark -- a contact in force stays in force while the room stands in front of its PLANE (the push
+    // is a plane's, `floorContactPush`, with no sideways limit: a room crawled on past a finite face's end still pushes).
+    if (side(room) >= 0 && (!this.floorContactAckAside_ || this.faceBehind(c, room))) {
+      this.floorContactAckJudged_ = { c, aside: false };         // mail 10559 (4): the decision, for a rewind's kept state
+      if (this.floorContactAckAside_) { this.floorContactAckAside_ = false; this.reconcileFloorContact(); }
+      return false;
+    }
+    this.floorContactAckJudged_ = { c, aside: true };
+    this.floorContactAside_ = c; this.floorContactAckAside_ = true;
+    this.floorContact_ = null; this.floorFrame_ = null;          // and the frame's push under way, as a set-aside's
+    return true;
+  }
+
+  /**
+   * Mail 10559 (4) (OT.R27, the page's own; `../walk` `rerunFrom`, after `restoreState` and the corrections' shift): a
+   * kept state saved before the newest ack was heard holds the contact as it stood then -- in force though the room had
+   * no such contact at that ack, or aside under an older ack's mark the newest one lifted. Its contact (the same face:
+   * every field equal, a kept copy) takes the newest ack's decision: set aside and marked, or the mark lifted (then
+   * judged at the feet as any, `reconcileFloorContact`, the rewind's next step). No decision, or another contact: nothing.
+   */
+  layAckJudgement(): void {
+    const j = this.floorContactAckJudged_, c = this.floorContact_ ?? this.floorContactAside_;
+    if (j === null || c === null) return;
+    if (c.x !== j.c.x || c.y !== j.c.y || c.z !== j.c.z || c.nx !== j.c.nx || c.ny !== j.c.ny || c.nz !== j.c.nz) return;
+    if (!j.aside) { this.floorContactAckAside_ = false; return; }
+    this.floorContactAside_ = c; this.floorContactAckAside_ = true;
+    this.floorContact_ = null; this.floorFrame_ = null;
+  }
+
+  /**
+   * Mail 10559 (3) (OT.R27, the page's own; `judgeFloorContactAt`): whether the FACE the contact was stored on stands
+   * behind the room's feet -- not only its plane. The walk-off probe stores a contact only on a segment hit
+   * (`r0004:0x0054f580` D4:L454775 the cast, D4:L454778-454779 the record written on a hit alone; `stepDownProbe`), so a
+   * room beyond the plane round the END of a finite face never met it and holds no such contact. The same cast
+   * (`walkOffHit`), at the contact's own height, from the room's feet level back against the normal to a unit behind the
+   * plane: the nearest face met is this one -- its normal, on its plane (a coplanar neighbour counts as the face).
+   */
+  private faceBehind(c: Readonly<ObstacleSlot>, room: readonly [number, number, number]): boolean {
+    const len = Math.hypot(c.nx, c.nz);
+    if (len === 0) return false;
+    const ux = c.nx / len, uz = c.nz / len;
+    const out = ux * (room[0] - c.x) + uz * (room[2] - c.z) + 1;
+    const hit = this.walkOffHit([room[0], c.y, room[2]], [room[0] - ux * out, c.y, room[2] - uz * out]);
+    if (!hit) return false;
+    const [nx, ny, nz] = hit.normal, [px, py, pz] = hit.point;
+    return Math.abs(nx - c.nx) < 1e-4 && Math.abs(ny - c.ny) < 1e-4 && Math.abs(nz - c.nz) < 1e-4
+      && Math.abs(c.nx * (px - c.x) + c.ny * (py - c.y) + c.nz * (pz - c.z)) < 1e-3;
+  }
+
+  /**
+   * The third delta of 8abc30cf08 (OT.R27; `../walk` `WalkMode.correctionPending`): the correction the net client has yet
+   * to lay -- the sum of its installments still to come, zero when none. The page's alone: the room never tells one.
+   */
+  setPendingCorrection(dx: number, dy: number, dz: number): void {
+    this.correctionAhead_ = [dx + 0, dy + 0, dz + 0];
+  }
+
+  /**
+   * The part of the pending rise the walk laid itself since last asked (`riseTaken_`), handed over once: `../walk`
+   * `WalkMode.correctionRiseTaken`, asked by the net client before it records each command's prediction (`absorbRise`).
+   */
+  takeCorrectionRise(): number {
+    const t = this.riseTaken_;
+    this.riseTaken_ = 0;
+    return t;
+  }
+
+  /** `../walk` `rerunFrom`: what was taken before a replay, laid back after it (the replay's own steps are not new). */
+  keepCorrectionRise(t: number): void {
+    this.riseTaken_ = t;
+  }
+
+  /**
+   * The walk's own pick raises the feet by `up` this tick: with a rise pending (less what was taken already), the part of
+   * it the walk took itself is counted (`riseTaken_`). Not for a corpse or a mounted body (no correction is walked there).
+   */
+  private noteRise(up: number): void {
+    if (!(up > 1e-9) || this.dead_ || this.turretSetOn?.() === true) return;
+    const py = this.correctionAhead_[1] - this.riseTaken_;
+    if (py > 1e-9) this.riseTaken_ += Math.min(up, py);
+  }
+
+  /** The correction the net client has yet to lay (`setPendingCorrection`), zero when none and always in the room. */
+  pendingCorrection(): readonly [number, number, number] {
+    return this.correctionAhead_;
+  }
+
+  /** R0004-MOVER row 1: the obstacle slot as it stands (`OBSTACLE_SLOT_READING`), or null. */
+  obstacleSlot(): Readonly<ObstacleSlot> | null {
+    return this.obstacle_;
+  }
+
   /**
    * SEGMENT-BODY part 2: `FUN_005b3890(actor, 0)` (D:L468957-469005) asked of the stored contact on any tick -- dropped
    * when the feet are more than 24 from it across the ground, behind its normal, or facing away from it (the matrix row
@@ -6022,6 +8061,14 @@ export class Walker {
     const s = this.state, ax = s.x - c.x, az = s.z - c.z;
     const yaw = (s.yaw * Math.PI) / 180, backX = Math.sin(yaw), backZ = Math.cos(yaw);   // the row +0x20: the facing negated
     if (ax * ax + az * az > 576 || ax * c.nx + az * c.nz <= 0 || backX * c.nx + backZ * c.nz <= 0) this.contact_ = null;
+  }
+
+  /**
+   * HS-153: the stored contact dropped whatever the body (`FUN_005b9ba0(actor, 1)`, r0004 D4:L510316, called at
+   * D4:L511063-511065): a climb refused from a peek (`./traversal` `refuseFromPeek`). The next hit stores one again.
+   */
+  dropContact(): void {
+    this.contact_ = null;
   }
 
   /**
@@ -6083,7 +8130,9 @@ export class Walker {
   /**
    * SEGMENT-BODY (`JUMP_CONTACT_PROVEN`): the stored contact `FUN_005483d0` keeps for the move.
    * - **A record hit** (D:L413823-413866, `FUN_005b0d30` D:L467392-467419): of the first two segments (the centre and the
-   *   head line), the hit nearest its segment's start is stored, its polygon's own normal. When it climbs (`FUN_0059d9f0`:
+   *   head line; by their lines, 0 and 1, so where the head line is not cast, H110's `WALL_HEAD_LINE_OWNER`, the
+   *   centre's alone and never a side line's), the hit nearest its segment's start is stored, its polygon's own normal.
+   *   When it climbs (`FUN_0059d9f0`:
    *   appflags 1, 3, 4, 5, D:L457424-457426), any other kept hit on another polygon (the slot's `+0xc`, D:L413884) whose
    *   horizontal normal dotted with the stored one's is under 0.9 (both levelled and normalised, D:L413869-413893; the
    *   literal `CORNER_DOT`, D:L413894) clears it (`FUN_005b0d30(actor, 0)` -> `FUN_005b3890(actor, 1)`, D:L413895,
@@ -6104,7 +8153,7 @@ export class Walker {
   ): void {
     let best: { seg: BodySegment; hit: SegmentHitOf } | null = null, bestD = Infinity;
     for (const k of kept) {
-      if (k.index > 1) continue;
+      if (k.seg.line > 1) continue;                               // the centre and the head line, not a side line
       const p = k.hit.point, a = k.seg.a;
       const dd = (p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2 + (p[2] - a[2]) ** 2;
       if (dd < bestD) { bestD = dd; best = k; }
@@ -6152,11 +8201,18 @@ export class Walker {
    * before the world collision takes it, as `FUN_0054f7e0` runs before `FUN_00549f30` (D:L416574-416687).
    */
   private pushApart(d: [number, number, number]): [number, number, number] {
+    // C89-2 (`./pushApart` `PUSH_APART_DEAD_CARRIED_READING`): a dead mover takes no body -- the page's own corpse as the
+    // room's dead seat and a dead hostage, which are offered none (D:L417295's skip of stance word 8).
+    if (this.dead_) return d;
     const others = this.bodies?.();
     if (!others || others.length === 0) return d;
     const s = this.state;
     const carried: [number, number] = [this.carried[0], this.carried[1]];
-    const out = contactSlide(s.x, s.y, s.z, this.stance, d, others, this.bodyAi, carried);
+    // R0004-GATES row 3, step A: the action on top (`OwnBody.onTop`: the entry floor, the climb gate, the prone actions) --
+    // C89-1: the door's push while it supplies the move (`pushedMove_`), else the walker's action -- and the move's own
+    // span (`OwnBody.span`, G1: `moveSpan`, else this tick's `dt`); the muzzle push (step B) not passed.
+    const onTop = this.pushedMove_ ?? this.action_?.name ?? null;
+    const out = contactSlide(s.x, s.y, s.z, this.stance, d, others, this.bodyAi, carried, { onTop, span: this.moveSpan ?? (this.clocked || TICK) });
     if (carried[0] !== this.carried[0] || carried[1] !== this.carried[1]) this.carried = carried;
     return out;
   }
@@ -6181,14 +8237,30 @@ export class Walker {
     // LATER 1712 (reading, pending review -- atlas-parity's read `w-later1712-firstcrossing/reading.md` sha256 bd37009a...):
     // the collector keeps a collider's FIRST crossing in its polygon order when its node's +0x80 bit 0 is set -- every
     // node but r0004's five on MP1 (`CollisionOwner.stopAtFirstHit`) -- then the nearest across colliders.
-    const first = new Map<object, number>();
-    for (const h of all) if (h.owner.stopAtFirstHit !== false && h.index !== undefined) first.set(h.owner, Math.min(first.get(h.owner) ?? Infinity, h.index));
-    const hits = first.size === 0 ? all : all.filter((h) => h.owner.stopAtFirstHit === false || h.index === undefined || h.index === first.get(h.owner));
+    const hits = collectorRecords(all);
     let hit = hits[0];
     for (let i = 1; hit && i < hits.length && hits[i]!.t === hit.t; i++) hit = hits[i];
     if (!hit) return null;
     const material = surfaceMaterial(hit.poly.material);
     return !material.volumetric && !material.liquid && hit.normal[1] <= AI_HULL_READING.slope ? hit : null;
+  }
+
+  /**
+   * R0004-MOVER row 2 (e): the walk-off probe's cast (`r0004:0x0054f580` D4:L454775): GetIntersect's one hit on the
+   * look-ahead's record (`DAT_0045f750`, as D4:L453966) -- the nearest crossing of the movement's surfaces met from the
+   * front, a collider's first crossing kept (LATER 1712), an equally near one replaced by the later -- as
+   * `lookAheadHit` takes it, before its slope and material tests: SetFloorContact makes its own (D4:L508562). No floor is
+   * left out (the take casts with only the body's own collision off, D4:L454774). A copy of `lookAheadHit`'s pick, so
+   * that function (another lane's part tonight) is not edited; LATER 2634 makes them one.
+   */
+  private walkOffHit(a: readonly [number, number, number], b: readonly [number, number, number]): SegmentHitOf | null {
+    const all = segmentHits(this.grid, a, b, (p) => (surfaceWord(p) & (2 | (1 << 18))) === 2, ALL_LAYERS, true);
+    const first = new Map<object, number>();
+    for (const h of all) if (h.owner.stopAtFirstHit !== false && h.index !== undefined) first.set(h.owner, Math.min(first.get(h.owner) ?? Infinity, h.index));
+    const hits = first.size === 0 ? all : all.filter((h) => h.owner.stopAtFirstHit === false || h.index === undefined || h.index === first.get(h.owner));
+    let hit = hits[0];
+    for (let i = 1; hit && i < hits.length && hits[i]!.t === hit.t; i++) hit = hits[i];
+    return hit ?? null;
   }
 
   private resolveSegments(d: [number, number, number]): [number, number, number] {
@@ -6284,7 +8356,7 @@ export class Walker {
    * refusal) -- is put once at the nearest free point -- the nearest ring first, each ring's headings in order
    * from +x -- within the deepest penetration plus the radius, its disc clear at both lines, reached from the tick's start
    * and from where it stands crossing no face from in front of its own normal, on a floor the walk takes
-   * (`groundEndpoint`) at the body's own level -- no lower than `ground_touch_distance` under the feet, so the push never
+   * (`groundEndpoint`) at the body's own level -- less than `ground_touch_distance` under the feet, so the push never
    * starts a fall. Nothing when the body is clear (the bound: a body with no penetration is never touched), in the
    * air, or when no point qualifies. Whether it moved.
    */
@@ -6305,7 +8377,7 @@ export class Walker {
         // On its own floor's level: never a push off an edge into a fall (MP51's window frame, the review of 1c594ffa4: a
         // push 4.8 off the floor at 62.83 dropped the body 106 to -43).
         const floor = selectFloor(probeGround(this.grid, x, z, this.layers()), s.y + this.probeLift(), s.y);
-        if (!floor || floor.y < s.y - SEAL_TUNING.groundTouchDistance) continue;
+        if (!floor || floor.y <= s.y - SEAL_TUNING.groundTouchDistance) continue;   // a take-off there (`groundEndpoint`'s `<=`)
         if (this.groundEndpoint(x, z)) return true;
       }
     }
@@ -6363,11 +8435,32 @@ export class Walker {
   private groundLastMove_: [number, number] | null = null;
   /** LATER 1194 (`GROUND_WALLS_PER_TICK_READING` 'per-frame'): where the frame began (x, y, z) -- the last frame end, or a placing. */
   private groundFrom_: [number, number, number] | null = null;
+  /**
+   * Codex C88 (2): how far the ticks between this frame's ends have moved the feet up or down (their snaps onto the floor
+   * under them), so the frame's end measures its fall from the feet the frame began on (`groundEndpoint`'s `fromY`).
+   * C88b (2): kept through a correction that moves the body (it moves the frame's start with it) and through the ground
+   * frame's own restart at a moved body; zeroed at the frame's end, a placing (`reset`) and a take-off.
+   */
+  private groundFrameDrop_ = 0;
+  /**
+   * B3, mail 10559 (5): the part of the lifts the corrections laid on this walked frame so far that undid its own descent
+   * standing at each lift (`shiftGroundHit`): no descent (`frameStartY`). A lift beyond it, and any lowering, move the
+   * frame's start with the body. Zero in the room (never corrected).
+   */
+  private groundFrameUndone_ = 0;
   /** LATER 1194: the frame's raw moves so far (every tick's, before its walls), x and z. */
   private groundRawX_ = 0;
   private groundRawZ_ = 0;
   /** LATER 1194: the last tick's raw move, to continue this tick's to the frame's end (the ramp's change); null after a placing. */
   private groundRawLast_: [number, number] | null = null;
+  /**
+   * LATER 2725: this walked frame took a LIFTED foot-plant step (`frameWalls`): its walls cast with the height it climbed
+   * to the frame's end. The plant's own, never a correction's: C112's `groundFrameUndone_` (a correction's rise) and
+   * `groundFrameDrop_` (the frame's own snaps, the plant's pull-back among them, so `frameStartY` measures the fall from
+   * the frame's start) are apart from it. Forgotten with the frame's height (`forgetFrameHeight`).
+   */
+  private plantLiftedFrame_ = false;
+  private groundPlantFrame_ = false;
   /** LATER 1194: the frame's ground ticks run so far (the share of the frame an in-between tick shows). */
   private groundFrameTicks_ = 0;
   /** LATER 1194B: the action the frame's first ground tick ran under (`GROUND_FRAME_ONE_ACTION_PLACEHOLDER`). */
@@ -6501,49 +8594,70 @@ export class Walker {
    * predicted) takes the frame's time share instead, so one put out by the depth (D:L413612-413614) is put out over the
    * frame's ticks, whole at its end, as the original's one resolution a frame. With no wall met it returns `held` + its
    * own move, as 'per-tick'. The segments see the body at the frame's start (`FUN_0054aa30` casts from the node as the
-   * frame began), so the stored contact and the walls met are the frame's.
+   * frame began), so the stored contact and the walls met are the frame's. Its third value: the plant's lift as the
+   * walls left it -- on a lifted frame (the plant's tick, or a later tick of its frame) the resolved move's height over the
+   * body (Codex C118 (1)); `lift` itself when no wall is kept; 0 off a lifted frame.
    */
-  private frameWalls(dx: number, dz: number, heldX: number, heldZ: number, ends: boolean, n: number): [number, number] {
+  private frameWalls(dx: number, dz: number, heldX: number, heldZ: number, ends: boolean, n: number, lift = 0, planted = false): [number, number, number] {
     const s = this.state, from = this.groundFrom_!;
+    const plantTry = planted || this.groundPlantFrame_;
+    if (planted || this.groundPlantFrame_) { this.groundRawX_ = s.x - from[0]; this.groundRawZ_ = s.z - from[2]; if (!planted) this.groundRawLast_ = null; }
+    this.groundPlantFrame_ = !ends && (planted || this.groundPlantFrame_);
     let rawX = this.groundRawX_ + dx, rawZ = this.groundRawZ_ + dz;
     const last = this.groundRawLast_;
     const run = ++this.groundFrameTicks_;                        // the frame's ticks so far, this one included
     // LATER 1194B (`GROUND_FRAME_ONE_ACTION_PLACEHOLDER`): a frame whose ticks ran under two actions is the last one's.
     const act = this.action?.name ?? null;
     if (run === 1) this.groundFrameAction_ = act;
-    else if (act !== this.groundFrameAction_ && GROUND_FRAME_ONE_ACTION_PLACEHOLDER === 'last-action') { rawX = dx * run; rawZ = dz * run; }
+    else if (act !== this.groundFrameAction_ && GROUND_FRAME_ONE_ACTION_PLACEHOLDER === 'last-action' && !planted) { rawX = dx * run; rawZ = dz * run; }   // a plant's step is a position, never scaled (LATER 2725)
     let left = 0;
-    this.groundRawLast_ = [dx, dz];
+    // R0004-MOVER row 2 (e): the floor contact's push is the frame's, one share a tick (`floorContactPushed`): the ramp's
+    // change is taken on the walk's own move, so the share is held level to the frame's end, not run on from the last
+    // frame's larger share (which turned the prediction back into the face just left).
+    const push = this.floorTickPush_;
+    const ownX = push ? dx - push[0] : dx, ownZ = push ? dz - push[1] : dz;
+    this.groundRawLast_ = planted ? null : [ownX, ownZ];
     let px = rawX, pz = rawZ;
     if (ends) { this.groundRawX_ = 0; this.groundRawZ_ = 0; this.groundFrameTicks_ = 0; }
     else {
       this.groundRawX_ = rawX; this.groundRawZ_ = rawZ;
-      const gx = last ? dx - last[0] : 0, gz = last ? dz - last[1] : 0;
-      for (let k = 1; ; k++) {                                   // ticks n+1 .. the frame's end
-        px += dx + k * gx; pz += dz + k * gz;
-        left = k;
+      const gx = last ? ownX - last[0] : 0, gz = last ? ownZ - last[1] : 0;
+      for (let k = 1; !planted; k++) {                           // ticks n+1 .. the frame's end (LATER 2725: none for a
+        px += dx + k * gx; pz += dz + k * gz;                    // lifted plant step, a position: the frame ends where it
+        left = k;                                                // puts the body)
         if (throttleFrameEnds(n + k)) break;
       }
     }
     const bx = s.x, by = s.y, bz = s.z;
     s.x = from[0]; s.y = from[1]; s.z = from[2];
-    const asked: [number, number, number] = [px, 0, pz];
+    // LATER 2725: the plant's vector's y with it, from the frame's start (`FUN_0054aa30` casts the segments along the whole
+    // displacement, its y included): lifted, they pass over the face the plant draws the body back up. A frame that took
+    // a lifted step keeps the height it climbed to its end (one vector a frame in r0004; the port's later tick of it
+    // casts the frame's whole move again).
+    const lifted = lift !== 0 || this.plantLiftedFrame_;
+    this.plantLiftedFrame_ = lifted && !ends;
+    const asked: [number, number, number] = [px, lifted ? lift + by - from[1] : 0, pz];
     // FUN_005483d0 stores or drops the contact once a game frame, over the frame's one hit table (D:L413823-413901; r0004
     // 0x54df00-0x54e204 the same; the second read of LATER 1334, 2026-11-21): the tick between two frame ends resolves the
     // predicted move for its own share and leaves the contact as the last frame end left it.
     this.frameBetween_ = !ends;
-    const met = this.resolveSegments(asked);
+    let met = this.resolveSegments(asked);
     this.frameBetween_ = false;
+    if (plantTry && met !== asked && met[0] * asked[0] + met[2] * asked[2] < 0) met = [0, met[1], 0];
     s.x = bx; s.y = by; s.z = bz;
-    if (met === asked) return [heldX + dx, heldZ + dz];          // no wall kept: the tick's own move, as 'per-tick'
-    let tx: number, tz: number;
-    if (ends) { tx = from[0] + met[0]; tz = from[2] + met[2]; }
+    if (met === asked) return [heldX + dx, heldZ + dz, lift];    // no wall kept: the tick's own move, as 'per-tick'
+    let tx: number, ty: number, tz: number;
+    if (ends) { tx = from[0] + met[0]; ty = from[1] + met[1]; tz = from[2] + met[2]; }
     else {
       const pp = px * px + pz * pz;
       const f = pp > 1e-12 ? Math.min(1, Math.max(0, (rawX * px + rawZ * pz) / pp)) : run / (run + left);
-      tx = from[0] + met[0] * f; tz = from[2] + met[2] * f;
+      tx = from[0] + met[0] * f; ty = from[1] + met[1] * f; tz = from[2] + met[2] * f;
     }
-    return [tx - bx, tz - bz];
+    // Codex C118 (1): the lifted feet are where the RESOLVED move puts them (the frame's start + its y), so a pull-back the
+    // walls stop lifts nothing (r0004 applies the resolved move before the down-probe, D:L413918, D:L417822-417826) -- on
+    // the plant's own tick and on a later tick of its lifted frame alike (`lifted`): there `lift` is 0 but the frame's
+    // move carries the climbed height, and a stop puts the feet back at the frame's start (the blind reader, 4e6e9fe6bd).
+    return [tx - bx, tz - bz, lifted ? ty - by : 0];
   }
 
   /**
@@ -6555,28 +8669,39 @@ export class Walker {
    * (`groundEndpoint`) and kept as the last hit, a miss put back at the last hit with the speed kept, and after
    * `GROUND_RETRY_REFUSALS_READING.refused` misses in a row one idle frame with the ramp back at rest.
    */
-  private groundFrameMove(dx: number, dz: number): void {
+  private groundFrameMove(dx: number, dz: number, lift = 0, planted = false): void {
     const s = this.state;
+    // LATER 2725: the plant's vector's y (`lift`, 0 off the plant) lifts the body for the floor's pick, as r0004's solve
+    // moves it by the whole vector before the ground's probe (D:L413918, D:L417822-417826): the pick and its drop rule
+    // from the lifted feet, the feet then put on the floor picked. `planted`: the tick's step is the plant's, a POSITION
+    // (the anchor less the foot less the feet), not a velocity -- the frame end's point is where it puts the body (the
+    // next tick's step from there is the turn's own), never a ramp extrapolated from it. Codex C118 (1): the pick's lift is
+    // the RESOLVED move's (`frameWalls`' third value), not the asked one: a pull-back the walls stop lifts nothing.
     const at = this.groundAt_;
     if (!this.groundHit_ || !at || at[0] !== s.x || at[1] !== s.z || !this.groundFrom_) {   // placed, landed or moved: a new last hit, nothing held
       this.groundHit_ = [s.x, s.y, s.z];
       this.groundHeldX_ = 0; this.groundHeldZ_ = 0;
       this.groundLastMove_ = null;
       this.groundFrom_ = [s.x, s.y, s.z];                        // LATER 1194: a new frame start, nothing raw
-      this.groundRawX_ = 0; this.groundRawZ_ = 0; this.groundRawLast_ = null; this.groundFrameTicks_ = 0;
+      // C88b (2): the frame's own snaps so far stay counted (`groundFrameDrop_`): a body moved by a correction keeps the
+      // frame start it walked from, carried with it; a placing (`reset`) and a take-off end it.
+      this.groundRawX_ = 0; this.groundRawZ_ = 0; this.groundRawLast_ = null; this.groundFrameTicks_ = 0; this.plantLiftedFrame_ = false; this.groundPlantFrame_ = false;
     }
     const idleFrame = this.groundIdle_;
     if (idleFrame) { this.groundHeldX_ = 0; this.groundHeldZ_ = 0; }
-    const heldX = this.groundHeldX_, heldZ = this.groundHeldZ_;
+    const heldX = planted ? 0 : this.groundHeldX_, heldZ = planted ? 0 : this.groundHeldZ_;
     const n = this.commandSeq !== this.throttleSeq ? this.commandSeq : this.throttleTick + 1;   // `throttleFrames`'s number
     if (throttleFrameEnds(n)) this.seeded_ = false;              // L208: the seed's record holds through its first frame
     // The walls on the frame's move so far as ONE move from the body -- the held moves and this tick's together
     // (`GROUND_WALLS_PER_TICK_READING`; FUN_005483d0 D:L413918): no tick takes the body further than the frame's
     // wall-shortened move. With nothing held this is the tick's own move, as on every other path. 'per-frame' (LATER
     // 1194): the frame's move from the frame's start (`frameWalls`).
-    let [mx, mz] = GROUND_WALLS_PER_TICK_READING === 'per-frame' && this.walkDt_ <= 1.5 * TICK
-      ? this.frameWalls(dx, dz, heldX, heldZ, throttleFrameEnds(n), n)
-      : ((m) => [m[0], m[2]] as [number, number])(this.resolveSegments([heldX + dx, 0, heldZ + dz]));
+    const walled = GROUND_WALLS_PER_TICK_READING === 'per-frame' && this.walkDt_ <= 1.5 * TICK
+      ? this.frameWalls(dx, dz, heldX, heldZ, throttleFrameEnds(n), n, lift, planted)
+      : ((m) => [m[0], m[2], lift !== 0 ? m[1] : 0] as [number, number, number])(this.resolveSegments([heldX + dx, lift, heldZ + dz]));
+    let [mx, mz] = walled;
+    const liftMet = walled[2];
+    const base = s.y + liftMet;
     if (idleFrame) {                                             // THE RETRY: one frame still, the ramp back at rest
       mx = 0; mz = 0;
       s.vx = 0; s.vz = 0; s.stickForward = 0; s.stickRight = 0;
@@ -6587,7 +8712,7 @@ export class Walker {
     this.groundLastMove_ = [ownX, ownZ];
     if (!throttleFrameEnds(n)) {
       if (mx === heldX && mz === heldZ) return;                  // still between two frame ends: nothing new to take
-      const floor = selectFloor(probeGround(this.grid, x, z, this.layers()), s.y + this.probeLift(), s.y);
+      const floor = selectFloor(probeGround(this.grid, x, z, this.layers()), base + this.probeLift(), base);
       // The frame end's probe point, as this tick's move would go on to it (`GROUND_FRAME_TICKS_READING`): its share of
       // the frame's move, changed each tick by as much as it changed since the last tick (the speed ramp), for each tick
       // left to the frame's end (one; two on a 3-tick frame's first). Over no floor the frame end would put the body
@@ -6595,35 +8720,60 @@ export class Walker {
       // 09:3xZ: no tick shows a position the frame end will not keep; FUN_005483d0 D:L413918).
       const gx = last ? ownX - last[0] : 0, gz = last ? ownZ - last[1] : 0;
       let ex = x, ez = z;
-      for (let k = 1; ; k++) {                                   // ticks n+1 .. the frame's end
+      for (let k = 1; !planted; k++) {                           // ticks n+1 .. the frame's end
         ex += ownX + k * gx; ez += ownZ + k * gz;
         if (throttleFrameEnds(n + k)) break;
       }
-      const endFloor = floor && selectFloor(probeGround(this.grid, ex, ez, this.layers()), s.y + this.probeLift(), s.y);
-      // LATER 1148's sill fault: a floor more than `groundTouchDistance` below -- here or at the frame end's point -- is a
+      const endFloor = floor && selectFloor(probeGround(this.grid, ex, ez, this.layers()), base + this.probeLift(), base);
+      // LATER 1148's sill fault: a floor `groundTouchDistance` or more below -- here or at the frame end's point -- is a
       // drop the frame end will decide (a take-off, or a gap it crosses whole), so this tick holds too: the original reads
       // its ground at the frame's start (`FUN_00550570` -> `FUN_005b0420`, D:L417768-417771) and makes one move a frame
       // (`FUN_005506a0`, D:L417804-417826), never standing at a mid-frame position past an edge (where a crouch run's
       // headroom would let it stand under no lintel: the r0004 sill rows keep a crouched body's stance word through the
       // fall, bugs/P10-sill-rows-read.md, unreviewed).
-      const drop = (f: { y: number }): boolean => f.y - s.y < -SEAL_TUNING.groundTouchDistance;
+      // LATER 2725: the fall is measured from the frame's start whatever the plant lifted the pick by (r0004's take compares
+      // the feet the last take wrote): a pull-back up a face is a rise, never a fall.
+      const fromY = this.frameStartY();                          // C88 (2), B3: measured from the frame's start, as the frame end is
+      const drop = (f: { y: number }): boolean => f.y - fromY <= -SEAL_TUNING.groundTouchDistance;   // the frame end's take-off test, `<=` (D4:L497305)
       // L208 (the fresh review's F1): a seeded spawn's first frame holds too, so its first pick is the frame end's, from the
       // moved position -- no stand at a part-moved column under a leaning face (`seed`).
+      const up = this.seeded_ ? null : this.correctionHold(x, z, floor);
+      this.heldForCorrection = up !== null;
+      if (up) {                                                  // B1: held at the feet's height for the pending rise (`correctionHold`)
+        this.groundHeldX_ = 0; this.groundHeldZ_ = 0;
+        s.x = x; s.z = z;
+        this.setFloorNormal(up.normal);
+        this.pickRegion_ = up.poly.region >>> 0;
+        this.groundAt_ = [s.x, s.z];
+        return;
+      }
       if (this.seeded_ || !floor || !endFloor || drop(floor) || drop(endFloor)) { this.groundHeldX_ = mx; this.groundHeldZ_ = mz; return; }   // held for the frame's end, the body stays
       this.groundHeldX_ = 0; this.groundHeldZ_ = 0;
       s.x = x; s.z = z;
+      const yWas = s.y;
+      this.noteRise(this.soilY(floor) - yWas);                   // the pending rise the walk takes itself, told to the client
       s.y = this.soilY(floor); this.setFloorNormal(floor.normal);   // FLE-2: the hold at the floor + its soil's offset
+      this.groundFrameDrop_ += s.y - yWas;                       // C88 (2): what this frame's own ticks did to the feet
       this.pickRegion_ = floor.poly.region >>> 0;                // LATER 1005: the frame's floor so far (the frame end decides)
     } else {
       this.groundHeldX_ = 0; this.groundHeldZ_ = 0;
       if (idleFrame) this.groundIdle_ = false;
-      if (this.groundEndpoint(x, z)) {
+      // Row 2 (e): the frame's start, for the walk-off probe; C88 (2): its feet are the body's less what this frame's ticks
+      // between its ends did to them (a writer outside the walk -- a correction, a lift -- moves the start with the body).
+      const startY = this.frameStartY();
+      this.forgetFrameHeight();
+      const frameFrom: [number, number, number] | null = this.groundFrom_ ? [this.groundFrom_[0], startY, this.groundFrom_[2]] : null;
+      if (this.groundEndpoint(x, z, startY, liftMet)) {          // C88 (2): the fall from the frame's start; C118 (1): the resolved lift
         this.groundRefusals_ = 0;
         this.groundHit_ = this.inAir ? null : [s.x, s.y, s.z];
+        if (!this.inAir && frameFrom) this.stepDownProbe(frameFrom, this.endFloorY_);   // row 2 (e): the take's clear and the prone step-down's probe
       } else {
         const hit = this.groundHit_!;
         s.x = hit[0]; s.y = hit[1]; s.z = hit[2];                // FUN_005b0420 D:L467091-467103: back at the last hit
         this.stopSlide();                                        // +0x1340 zeroed; the velocity and the ramp kept
+        // The floor contact goes with the miss: r0004's put-back branch (the switch 0x40a390 set, 1 running: IQ-120)
+        // zeroes +0x111c (`FUN_005b6200` D4:L508322), so no frame after pushes again (Codex's read, the fifth).
+        this.setFloorContact(null);
         if (++this.groundRefusals_ >= GROUND_RETRY_REFUSALS_READING.refused) { this.groundRefusals_ = 0; this.groundIdle_ = true; }
       }
       this.groundFrom_ = this.inAir ? null : [s.x, s.y, s.z];    // LATER 1194: the next frame starts where this one ended
@@ -6637,12 +8787,15 @@ export class Walker {
    * (`resolveSegments`, still or not: a still body casts along its facing, D:L415135-415161), then the floors along
    * what is left, sub-step by sub-step (`step`'s floor rules, the port's own: `FUN_005b0840` probes once at the new
    * position). LATER 1148: a ground move with no AI correction goes to `groundFrameMove` instead
-   * (`GROUND_FLOOR_PROBE_READING` 'frame-end'): the floor once a game frame, at its end.
+   * (`GROUND_FLOOR_PROBE_READING` 'frame-end'): the floor once a game frame, at its end. LATER 2725: `lift`, the plant's
+   * vector's y (a SLIDE's EXIT tick only: the draw-back SLIDE3-PC1 evidences), and `planted`, the move the plant's step,
+   * both taken by `groundFrameMove`
+   * (the walk's frame-end path); 0 and false everywhere else.
    */
-  private move(dx: number, dz: number, correct?: GroundCorrection): void {
-    [dx, , dz] = this.pushApart([dx, 0, dz]);
+  private move(dx: number, dz: number, correct?: GroundCorrection, parted = false, lift = 0, planted = false): void {
+    if (!parted) [dx, , dz] = this.pushApart([dx, 0, dz]);       // `parted`: the walk's tail slid it before its pushes (row 2 (e))
     if (WALL_BODY_READING === 'segments') {
-      if (GROUND_FLOOR_PROBE_READING === 'frame-end' && this.walkTick_ && !this.inAir && !correct) { this.groundFrameMove(dx, dz); return; }   // its walls there, with the held move
+      if (GROUND_FLOOR_PROBE_READING === 'frame-end' && this.walkTick_ && !this.inAir && !correct) { this.groundFrameMove(dx, dz, lift, planted); return; }   // its walls there, with the held move
       [dx, , dz] = this.resolveSegments([dx, 0, dz]);
       const distance = Math.hypot(dx, dz);
       if (distance === 0) { if (correct && !this.inAir) this.step(0, 0, correct); return; }
@@ -6674,22 +8827,45 @@ export class Walker {
    * by `land` (web research 86 section 6.3: before 2026-09-29 only a floor under the feet as they were was looked at,
    * so a slope rising over a jump's feet was never met and the SEAL fell through it). The stick reads 0 in the air (`FUN_005af930`
    * zeroes `actor+0x240..0x244`).
+   *
+   * A tick that ends two game frames or more (no live caller: the page and the room tick at 1/60, the hostage follower at
+   * one game frame) runs as one air tick a frame, each moving the body and testing its floor at its own resolved column,
+   * as the original's one tick a game frame does (`FUN_0059b440` D:L456496-456516 on the frame's move; the probe
+   * `FUN_005b0420` D:L467091-467103); the last carries the part-frame past the last frame's end, as a 60 Hz tick that
+   * ends a frame does; a backlog the frame clock would drop (`GAME_FRAME_MAX_STEPS`) is not run. A landing ends the tick.
+   * (The stricter reader's multi-frame finding on 51e748f689, 2026-12-16: *was* K + 1's floor tested at the column the
+   * tick started on, before its move, the frames stopped there -- a body carried off a lip kept one gravity step for two
+   * frames.)
    */
   private fall(dt: number, forward: number, right: number): void {
+    if (dt > GAME_FRAME_DT) {                                    // only a tick longer than a frame can end two
+      const clock = new GameFrameAccumulator(this.airClock.maxSteps);
+      clock.advance(this.airClock.remainder);                    // the flight's clock as it stands (ends no frame)
+      const frames = clock.advance(dt);
+      if (frames > 1) {
+        for (let i = 0; i < frames && this.inAir; i++) {
+          const toEnd = GAME_FRAME_DT - this.airClock.remainder;
+          this.airTick(i < frames - 1 ? toEnd : toEnd + clock.remainder, forward, right);
+        }
+        return;
+      }
+    }
+    this.airTick(dt, forward, right);
+  }
+
+  /** `fall`'s one air tick: it ends one game frame at most. */
+  private airTick(dt: number, forward: number, right: number): void {
     const s = this.state;
     this.stopSlide();                                            // airborne: the slide stops, no exit landing (research 201 §3)
     s.stickForward = 0; s.stickRight = 0;
     this.ground_ = { state: 'idle', forward: 0, right: 0, cls: -1 };
-    // FUN_005af930 (466729-467019), the airborne branch: with neither action 8 (`Jump launch`) nor 9 (`Jump fall`)
-    // current, FUN_0057e130 -> FUN_0057e050 pushes `Jump fall`. The launch is `NoInterrupt ()` and ends only with its
-    // play (FUN_00582540 on FUN_0028c6e0's end, 2.21 s) or the landing's pop, so a flat running jump (0.75 s) lands in
-    // the launch -- about its key 8 -- and `seal_runningjump_in_air` plays only on a walk-off or a flight outlasting
-    // the launch [reading: the game pushes the fall the tick after the launch's pop; here the same tick].
-    const held = this.action_?.name;
-    // R4P-R2 (L106): r0004's predicate refuses it on the turret set (`turretSetOn`, D4:L481315).
-    if (held !== 'fall' && held !== 'launch' && held !== 'fallForward' && held !== 'fallBackwards' && this.turretSetOn?.() !== true) this.start('fall', null);   // FUN_0057e050: `Jump fall`
     [s.vx, s.vz] = this.carried;
     this.airTime += dt;
+    // The cure's reader of 60a7739c28: the frame's push is the driver's (D:L418169), before the actor pass's walls
+    // (D:L417825); the port decides it after the floor test, after its walls -- so the walls of every tick of a frame
+    // whose push is owed read the fall it pushes (`headLine`), cleared once they have run. (`launchPopped_` is this
+    // frame's `popWaits` until the clock below clears it.)
+    this.airHeadPush_ = !this.airPushRefused(this.launchPopped_);
     const startX = s.x, startZ = s.z;                            // where the tick began (HOTFIX BRIDGE-WEDGE)
     const segments = WALL_BODY_READING === 'segments';
     if (!segments) this.move(s.vx * dt, s.vz * dt);
@@ -6701,14 +8877,26 @@ export class Walker {
     this.airTo = s.y;
     const frameEnds = this.airClock.advance(dt);                 // AIR-PROBE: this tick ends a game frame when > 0
     this.airFrameEnded_ = frameEnds > 0;                         // LATER 1005: the frame's pick is committed at its end (`tick`)
-    // LATER 1176 (`LANDING_FRAME_READING`): the frame after the contact adds g dt and lands -- no height step
-    // (D:L456496, D:L456515-456516, D:L456528); the feet stay where the contact frame put them.
-    let landNow = false;
-    for (let frames = frameEnds; frames > 0 && !landNow; frames--) {
+    const popWaits = this.launchPopped_;                         // the launch popped in this frame: no push at its end
+    if (frameEnds > 0) this.launchPopped_ = false;               // the pop's frame has ended: the next frame may push
+    let missed = false;                                          // this frame's probe missed (`airPush`'s queued flag)
+    for (let frames = frameEnds; frames > 0; frames--) {
       if (this.landPending_) {
+        // LATER 1176 (`LANDING_FRAME_READING`): the frame after the contact is an unflagged frame (the clamp cleared the
+        // flag on K, D:L456314-456323): `FUN_0059b440` adds g dt, moves the altitude by it (D:L456496-456498) and then tests
+        // it against the bare floor (the floor test below), handing the speed to the landing on or under it at a fall speed
+        // of 0 or more (D:L456513-456516; r0004 D4:L497520-497540) -- from the feet as K left them, or as a correction has
+        // moved them since (the second reader's (4) on C105: *was* a landing from the vertical speed alone, the feet put
+        // back at K's height). C3: lifted while RISING, the same frame rides the floor and lands later on contact.
         s.vy -= SEAL_TUNING.gravity * GAME_FRAME_DT;
-        landNow = true;
-        break;
+        this.landPending_ = false;
+        this.airFrom = s.y;
+        s.y += s.vy * GAME_FRAME_DT;
+        this.airTo = s.y;
+        // A tick of two frames or more runs one air tick a frame (`fall`), so K + 1's floor test below comes before any
+        // later frame steps, at K + 1's resolved column (the cure's reader of 970419aec1: *was* a K + 2 step first; the
+        // stricter reader of 51e748f689: *was* then an early stop tested at the column the tick started on).
+        continue;
       }
       this.airFrom = s.y;
       // FUN_005af930 (D:L466797-466803) counts actor+0x1360 down by the frame's dt, then FUN_0059b440 (D:L456496-456498)
@@ -6732,7 +8920,7 @@ export class Walker {
       // is left.
       const dy = s.y - from;
       s.y = from;
-      // AIR_SEGMENT_DIRECTION_READING (Craig's loose jump batch, 2026-11-08): the records lie along the tick's move with
+      // AIR_SEGMENT_DIRECTION_READING (Scotho's loose jump batch, 2026-11-08): the records lie along the tick's move with
       // the body's vertical speed in it on every tick, as the original's one tick a game frame always has (its frame's
       // displacement `+0xf44` carries the fall, `FUN_0054d9a0` D:L416501-416530, normalised in three axes for the
       // records, `FUN_0054aa30` D:L415134-415166). The height steps at 30 Hz, so half the 60 Hz ticks had a level `dy`
@@ -6756,7 +8944,9 @@ export class Walker {
           const airPick = selectFloor(probeGround(this.grid, s.x, s.z, this.layers()), s.y + this.probeLift(), s.y);
           this.pickRegion_ = airPick ? airPick.poly.region >>> 0 : null;
           if (airPick) this.airHit = [s.x, s.z];
-          else { [s.x, s.z] = this.airHit; this.stopSlide(); if (this.fleFlag_) this.fleMissClear_ = true; }   // FLE-1: D:L467096-467097
+          // FLE-1: the miss clears the flag (D:L467096-467097; D4:L508317-508318) -- one up, or one this frame's push queued:
+          // the probe read (the actor pass, slot +0x24, D:L145064-145071) follows the driver's push in the frame.
+          else { [s.x, s.z] = this.airHit; this.stopSlide(); missed = true; if (this.fleFlag_ || this.fleArm_ !== null) this.fleMissClear_ = true; }
         }
       } else {
         const distance = Math.hypot(rx, rz), parts = Math.ceil(distance / MAX_SUBSTEP);
@@ -6768,11 +8958,10 @@ export class Walker {
       this.airTo = s.y;
       [s.vx, s.vz] = this.carried;
     } else picked = this.airWalls(startX, startZ, from);
-    if (this.jumpDelay > 0) { this.airFrameEnd(frameEnds > 0); return; }   // the wind-up: the landing is off
-    if (landNow) {                                               // LATER 1176: the landing, a frame after the contact
-      s.y = this.airTo = Math.min(s.y, this.landY_);                // FLE-2: landY_ is the K lift's floor + soil offset
-      this.landPending_ = false;
-      this.land(forward, right);
+    this.airHeadPush_ = false;                                   // the walls have run: the head line reads the stack again
+    if (this.jumpDelay > 0) {                                    // the wind-up: the landing is off
+      if (frameEnds > 0) this.airPush(popWaits, missed);         // the branch still decides (the launch on top: no push)
+      this.airFrameEnd(frameEnds > 0);
       return;
     }
     // The floor is FUN_005b5d40's pick, as on the ground: the highest at or under the probe's origin + 1 (the feet as
@@ -6789,14 +8978,14 @@ export class Walker {
     if ((this.fleFlag_ || this.landPending_) && LANDING_FRAME_READING === 'next-frame') {
       // FLE-1 / LATER 1176: a flagged fall's floor test runs only on a tick that ends a game frame; between, the body is
       // left as the frame left it. Frame K is the first whose store is strictly UNDER the floor (D:L456314-456317):
-      // lifted to it, airborne, the speed kept; frame K+1 lands (above).
+      // lifted to it, airborne, the speed kept; frame K+1 steps on unflagged (above) and the floor test below lands it.
       if (this.fleFlag_ && frameEnds > 0 && floor && s.y < floor.y) {
         // FLE-2: tested against the BARE floor, lifted to the floor + its soil's offset on the same frame (FLE.R4) -- the
         // rig's frame tables reach the rest root 42.575 on frame K itself, never the bare 43.375 (fallLedge.test.ts).
         s.y = this.soilY(floor);
         this.setFloorNormal(floor.normal);
         this.fleFlag_ = false;
-        this.landPending_ = true; this.landY_ = s.y;
+        this.landPending_ = true;
         this.airFrom += s.y - this.airTo;
         this.airTo = s.y;
       }
@@ -6813,17 +9002,67 @@ export class Walker {
       this.airTo = s.y;
     }
     if (frameEnds > 0 && this.inAir) {
-      if (this.fleMissClear_) { this.fleFlag_ = false; this.fleMissClear_ = false; }   // FLE-1: the miss, from the next frame
+      this.airPush(popWaits, missed);                            // the frame's floor test has not landed it: the push
       if (this.fleArm_ !== null) {
         // FLE-1: the walk-off's first air frame ends -- the push and the flag after its floor test (D:L466967-466969,
-        // D:L440727), then the pose add (`FUN_0059b870`): the edge gait's root less the fall clip's.
-        this.fleFlag_ = true;
-        s.y += this.fleArm_;
-        this.airTo = s.y;
+        // D:L440727), then the pose add (`FUN_0059b870`): the edge gait's root less the fall clip's. C2: the branch runs
+        // only for a body alive at the frame's end (health > 0, D:L466816; r0004 D4:L508011) -- a corpse released by its
+        // death (`releaseMove`, the page's `setDead`) takes no flag and lands on its contact.
+        if (!this.dead_) {
+          this.fleFlag_ = true;
+          s.y += this.fleArm_;
+          this.airTo = s.y;
+        }
         this.fleArm_ = null;
       }
+      // FLE-1: the frame's probe miss, after the push and its pose add (the driver's, `FUN_0057a330` D:L418454 ->
+      // `FUN_0059b870`) -- so it clears a flag this frame's push raised, as it does an older one; from the next frame.
+      if (this.fleMissClear_) { this.fleFlag_ = false; this.fleMissClear_ = false; }
     }
     this.airFrameEnd(frameEnds > 0);
+  }
+
+  /**
+   * FUN_005af930 (466729-467019), the airborne branch: with neither action 8 (`Jump launch`) nor 9 (`Jump fall`) current,
+   * FUN_0057e130 -> FUN_0057e050 pushes `Jump fall`. The launch is `NoInterrupt ()` and ends only with its play
+   * (FUN_00582540 on FUN_0028c6e0's end, 2.21 s) or the landing's pop, so a flat running jump (0.75 s) lands in the launch
+   * -- about its key 8 -- and `seal_runningjump_in_air` plays only on a walk-off or a flight outlasting the launch. Run on
+   * the tick that ENDS an air frame, after that frame's floor test, for a body it left in the air: the branch tests the
+   * floor (`FUN_0059b440`, D:L466809) before it decides to push (the living body and the airborne bit, D:L466816-466817;
+   * the push, D:L466956-466969), so a frame whose floor test lands the body pushes nothing (the stricter reader's
+   * action timing on 51e748f689, 2026-12-16: *was* pushed at the top of the first tick after the last frame's end, before
+   * the frame clock and the floor test, so the page and the room's snapshot met one tick of `Jump fall` before a landing
+   * on that frame). The push waits for the game frame after the launch's pop (`popWaits`, `launchPopped_`): the driver tests
+   * it in `FUN_005af930` (D:L418169) before the action's end `FUN_00582540` (D:L418193) pops the launch, so on the pop's
+   * frame the launch is still on top (the second reader's (1) on C105).
+   */
+  private airPush(popWaits: boolean, missed: boolean): void {
+    if (this.airPushRefused(popWaits)) return;
+    this.start('fall', null);                                    // FUN_0057e050: `Jump fall`
+    // [b] FALL_FLAG_AIR_PUSH_READING: the push sets the flag (D:L440726-440728), raised at once after it, at this air
+    // frame's end (D:L466969); its pose step the named stand-in FALL_AIR_PUSH_POSE_STEP_PLACEHOLDER. A flag already up (a
+    // walk-off's, a placed body's) stays. B3: the branch runs for a living body only (health > 0, D:L466816; r0004
+    // D4:L508011), so a corpse's fall carries no flag. A probe miss on this frame (`missed`) clears the flag the push
+    // raised (the actor pass's probe follows the driver's push in the frame, D:L145064-145071, D:L467096-467097).
+    if (FALL_FLAG_AIR_PUSH_READING === 'flagged' && !this.dead_ && !this.fleFlag_ && this.fleArm_ === null) {
+      this.fleArm_ = FALL_AIR_PUSH_POSE_STEP_PLACEHOLDER;
+      if (missed) this.fleMissClear_ = true;
+    }
+  }
+
+  /**
+   * `airPush`'s refusals: the launch, the fall or a knock's fall on top, the turret set (R4P-R2, L106: r0004's predicate,
+   * `turretSetOn`, D4:L481315), or the launch popped on this frame (`popWaits`). Asked at the push and, before the tick's
+   * walls, for the head line they read (`airHeadPush_`).
+   */
+  private airPushRefused(popWaits: boolean): boolean {
+    const held = this.action_?.name;
+    // LATER 1816: nor over a dive carried off an edge -- the branch pushes no `Jump fall` while `dive_to_prone` is current
+    // (`PostCheckDIDown`, D:L466957-466958; the traversal's dive goes on in the air and its clip is drawn, to the floor:
+    // `DIVE_AIR_END_READING`), so neither the push's flag ([b]) is raised nor do the walls read the fall's head: the
+    // dive's fall stays unflagged.
+    return held === 'fall' || held === 'launch' || held === 'fallForward' || held === 'fallBackwards' || this.turretSetOn?.() === true || popWaits
+      || this.diveCurrent();
   }
 
   /**
@@ -6895,12 +9134,16 @@ export class Walker {
    * turn the request into stand -- not captured.
    */
   private landingStand(): void {
-    const moves = this.driver as (TickDriver & { inDive?(): boolean }) | null;   // as `aimProne` asks it
-    if (LANDING_STANCE_READING !== 'stand' || this.knockLanding_ || moves?.inDive?.() === true || this.stance_ === 'stand') return;
+    if (LANDING_STANCE_READING !== 'stand' || this.knockLanding_ || this.diveCurrent() || this.stance_ === 'stand') return;
     const held = this.pending_ ?? this.stance_;
     this.stance_ = 'stand';
     this.posture_ = 'stand';
     this.pending_ = held;                                        // `+0x374` kept: not `set stance`, which forgets it
+  }
+
+  /** Whether the traversal's dive is under way (`Traversal.inDive`), as `aimProne` asks it. */
+  private diveCurrent(): boolean {
+    return (this.driver as (TickDriver & { inDive?(): boolean }) | null)?.inDive?.() === true;
   }
 
   /** Whether the action on top is a knock's fall (`Fall forward` / `Fall backwards`). */
@@ -6975,6 +9218,20 @@ export class Walker {
       // BLAST KNOCK: on the ground in `Fall forward` / `Fall backwards`, `FUN_005805b0` (via L441960-441985) pushes
       // `Land forward` / `Land backwards`; its end pushes the get-up (L446653-446700).
       clip = knocked === 'fallForward' ? 'landDeath' : 'landBackwards';
+    } else if (dived) {
+      // LATER 1816 (R4P-104 review F4; research 151 s3.4; reading, pending review): the dive's landing is not the ordinary
+      // one -- the contact's dispatch (D:L466908-466914) sends a body with `dive_to_prone` current to `FUN_00580360`
+      // (r0004 0x585900), never to `FUN_005af590`, and the airborne branch pushes no `Jump fall` over the dive (`FUN_005af930`
+      // D:L466732-467017, the skip at D:L466957-466958; the atlas's matched tree, `CZSealBody::PostCheckDIDown`).
+      // Alive, it returns with nothing pushed (D:L441948): no clip, so no forced stand (`landingStand` follows a clip
+      // only) -- the stance stays prone. Dead, it pops the stack and pushes its clip (D:L441930-441946): the port's
+      // corpse landing, the port's stand-in for `FUN_005a0950`'s pick (`DIVE_LAND_DEATH_CLIP_READING`). A dive whose
+      // fall outlasts its clip (1.406 s from the press) lands here too: `DIVE_AIR_END_READING` (`Traversal.diveTick`) --
+      // whether the original ends it in the air first, its landing then the ordinary one, is unread. A body killed in
+      // the fall is not marked (`setAirborne`: the death pops the dive).
+      // Charged here, at the contact (R4P-104); the reading that charges it at the dive's pop instead (D:L418166) is
+      // recorded beside it in research 86 s6.1, not settled (parity clause 7).
+      clip = this.dead_ || this.fallKills?.(speed * DIVE_LANDING_SPEED_FACTOR) === true ? DIVE_LAND_DEATH_CLIP_READING : null;
     } else if (speed > JUMP_TABLE.land_hard_fall_rate) {
       // FUN_005af590 by FUN_005ac1f0's class: death `Land forward`, heavy one of the two hits, else `Jump land hard`.
       // R4P-104: an AI online is spared with class 0 (r0004 0x5b2168-0x5b21a4): the clip's class, never the sound's.
@@ -6987,9 +9244,13 @@ export class Walker {
       clip = corpse || cls === 3 ? 'landDeath' : cls === 2 ? (draw <= 0.5 ? 'hitStomach' : 'hit') : 'landHard';
     } else if (still) clip = 'land';
     this.landing_ = { kind: landingKind(speed, JUMP_TABLE), speed, airTime: this.airTime, clip, cls: landingClass(speed), knocked: this.knockLanding_, dived };
+    this.diveLanding_ = dived && this.diveCurrent();             // LATER 1816: F-A's scope, the dive still under way
     s.vy = 0;
     this.landPending_ = false; this.fleFlag_ = false; this.fleArm_ = null; this.fleMissClear_ = false;
     this.inAir = false;
+    // The second reader of d2af430fb1, (2): the walked frame's height starts afresh at a landing -- r0004 rewrites the feet
+    // the take measures from at a landing (+0x2e4, D4:L497338-497347) -- so no correction laid in flight is kept as its lift.
+    this.forgetFrameHeight();
     this.jumping = false;
     if (slideExit === undefined) this.jumpLock = JUMP_LOCK;
     this.wedgeArmed = WEDGE_PUSH_OUT_ADAPTATION.ticks;           // HOTFIX BRIDGE-WEDGE: a landing may have wedged it
@@ -7006,7 +9267,9 @@ export class Walker {
       // the SEAL left the floor in -- so the landing tick poses the locomotion, never a frame of the stand; the next
       // tick's ground state takes the stick on (FUN_005af930's no-clip branch, 0x248 = 0x244).
       this.endBody('complete');
-      this.ground_ = this.groundBefore;
+      // LATER 1816: not after a dive -- the dive owned the ground word from its press, so the take-off's is the run it was
+      // pressed from, a standing one; the fall's idle is kept and the prone ground state takes the stick on next tick.
+      if (!dived) this.ground_ = this.groundBefore;
       s.stickForward = forward; s.stickRight = right;
       // PAR-79: the reload hold the fall covered is handed back with its clip (`FUN_0028da00` D:L135104-135107), its
       // phase kept; the landing's tick advances it (the peek spends the fresh skip, D:L418293, before D:L418454) and asks
@@ -7110,7 +9373,7 @@ export class Walker {
    * at the new point (else the pick is that floor, as before). A climb onto a floor
    * steeper than `max_slope` is not refused (LATER 590, closed: the walk compares no rise, `FUN_005b5d40`
    * D:L470163-470290; a steep face stops the body where the segments at `step_height` meet it, `resolveSegments`); one
-   * more than `ground_touch_distance` under the feet takes the step and leaves
+   * `ground_touch_distance` or more under the feet (r0004 D4:L497305's `<=`) takes the step and leaves
    * the mover in the air. A refused step is tried again as its part along x and its part along z, so a mover pressed diagonally
    * against an edge runs along it rather than stopping dead; with no floor for either, it stays where it was.
    */
@@ -7137,23 +9400,67 @@ export class Walker {
     if (tried > 0 && crossed === tried) this.unwedge();
   }
 
-  private groundEndpoint(x: number, z: number): boolean {
-    const s = this.state, floor = selectFloor(probeGround(this.grid, x, z, this.layers()), s.y + this.probeLift(), s.y);
+  /**
+   * `fromY` (Codex C88 finding 2): the feet the fall is measured from -- a walked frame's end passes the frame's start
+   * (`groundFrom_`), the feet `+0x2e4` the last take wrote, which r0004's take compares (D4:L497305, D4:L497331), not
+   * where a tick between frame ends stood them; the sub-step paths, their own feet.
+   */
+  /**
+   * B1 (the third delta of 8abc30cf08; a browser adaptation, OT.R27: the page's correction of its prediction, the port's
+   * netcode with no original; the room's pending correction is always zero, so the room never holds): the floor the net
+   * client's pending correction (`pendingCorrection`) will stand the feet on -- picked at the correction's destination
+   * from the feet plus its rise -- when that floor lies above the feet and the walk's own pick (`floor`, from the feet
+   * here) would lower them or find none. The feet are then HELD at their height for this tick: moved across at it (its
+   * walls taken there), no step down, no take-off, no drop counted, no landing; grounded, on the room's floor's normal
+   * and polygon word. The installments carry them up to it; a rise with no floor above it (walked off its far edge)
+   * holds nothing. This replaces the walk taking a spread rise back at every frame end (the second delta's FBL-1 laid such
+   * a rise whole instead). Null: no hold.
+   */
+  private correctionHold(x: number, z: number, floor: { y: number; poly: { material: number } } | null): ReturnType<typeof selectFloor> {
+    const [px, ahead, pz] = this.correctionAhead_, py = ahead - this.riseTaken_;   // less what the walk took itself
+    if (!(py > 0) || this.dead_ || this.turretSetOn?.() === true) return null;   // a corpse, a mounted body: off the walked feet
+    const s = this.state;
+    if (floor && this.soilY(floor) >= s.y - 1e-6) return null;  // the walk keeps or raises the feet itself
+    const y = s.y + py;
+    const up = selectFloor(probeGround(this.grid, x + px, z + pz, this.layers()), y + this.probeLift(), y);
+    if (!up || !(this.soilY(up) > s.y + 1e-6)) return null;    // no floor above the feet for the rise to stand them on
+    return up;
+  }
+
+  private groundEndpoint(x: number, z: number, fromY?: number, lift = 0): boolean {
+    // LATER 2725: `lift`, the plant's vector's y (`groundFrameMove`): the pick from the lifted feet, the fall still from
+    // `fromY`; 0 everywhere else.
+    const s = this.state, base = s.y + lift, floor = selectFloor(probeGround(this.grid, x, z, this.layers()), base + this.probeLift(), base);
+    const up = this.correctionHold(x, z, floor);
+    this.heldForCorrection = up !== null;
+    if (up) {                                                    // B1: held at the feet's height for the pending rise
+      s.x = x; s.z = z;
+      this.pickRegion_ = up.poly.region >>> 0;
+      this.endFloorY_ = up.y;                                    // the room's pick: the take reads its floor (no step-down from below it)
+      this.setFloorNormal(up.normal);
+      return true;
+    }
     // LATER 1005: the pick's polygon word, kept whether the body stands on it or leaves the floor (`FUN_005b6200` copies a
     // hit's record whole, D4:L508344-508357); a miss -- the body put back at its last hit -- zeroes it (D4:L508289).
     this.pickRegion_ = floor ? floor.poly.region >>> 0 : null;
     if (!floor) return false;
-    const rise = floor.y - s.y;
+    const rise = floor.y - (fromY ?? s.y);
     s.x = x; s.z = z;
-    if (rise < -SEAL_TUNING.groundTouchDistance) {
+    this.endFloorY_ = floor.y;                                   // R0004-MOVER row 2 (e): the take's margin reads the floor's own height
+    if (rise <= -SEAL_TUNING.groundTouchDistance) {                // r0004: the floor + the ground touch AT or under the feet (D4:L497305)
+      s.y = base;                                                // leaving from the lifted feet (no-op off the plant)
       this.takeOff(this.bodyVelocity_ ?? [s.vx, s.vz]);         // LATER 690: the walk-off's carry, uncut
       // R4P-R2 (L106): on the turret set r0004's predicate answers 0 (`turretSetOn`, D4:L481315) -- no `Jump fall`
-      // pushed, so no flag (`FUN_0057e050` sets it, D:L440726-440728); the body still leaves the floor.
-      if (this.turretSetOn?.() !== true) {
+      // pushed, so no flag (`FUN_0057e050` sets it, D:L440726-440728); the body still leaves the floor. LATER 1816: nor
+      // over a dive carried off the edge (`PostCheckDIDown` pushes none while `dive_to_prone` is current; see `airPushRefused`).
+      if (this.turretSetOn?.() !== true && !this.diveCurrent()) {
         this.start('fall', null);
         if (FALL_FLAG_READING === 'walk-off' && !this.gliding_) this.fleArm_ = this.fallPoseStep();   // FLE-1: the flag at air frame 1's end
       }
-    } else { s.y = this.soilY(floor); this.setFloorNormal(floor.normal); }   // FLE-2: floor + the soil's offset
+    } else {
+      this.noteRise(this.soilY(floor) - s.y);                    // the pending rise the walk takes itself, told to the client
+      s.y = this.soilY(floor); this.setFloorNormal(floor.normal);   // FLE-2: floor + the soil's offset
+    }
     return true;
   }
 

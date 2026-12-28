@@ -2,8 +2,8 @@ import { SLIDE_FLAGS_MASK, slideFlagsOf, slideKindOfFlags } from '../../steepSli
 import type { GroundData } from '../../mover';
 import { commonGroundSurface, FLOOR_NORMAL_Y_MIN, isGroundWords, packCollision, wallWordsOf, type CollisionMesh, type HullPoly, type Surface } from './collision';
 import { addCorner, addFace, addVert, emptyMesh, facePoints, liveFaces, polygonNormal, type EditMesh, type Vec3 } from './editMesh';
-import { transformVerts } from './ops';
-import { appendOwnedPolys, buildHullMesh, GEOMETRY_OWNER_MODEL, type GeoObject, type WorldGeometry } from './world';
+import { deleteFaces, transformVerts } from './ops';
+import { appendOwnedPolys, buildHullMesh, GEOMETRY_OWNER_MODEL, markReshaped, objectFaces, ownerOff, removeObject, type GeoObject, type WorldGeometry } from './world';
 
 /**
  * Collision editing (the Forge's owner (crispy, OT.R112), 2026-11-15: "a collision edit toggle in geometry mode ... it should be like I was just
@@ -58,9 +58,13 @@ export function hullObjectsOf(g: WorldGeometry, c: CollisionMesh): GeoObject[] {
     const l = byNode.get(n);
     if (l) l.push(p); else byNode.set(n, [p]);
   }
+  // Each node's geometry object: the first object of that group, found in one pass (reader 4's H2: every object was
+  // searched again for each node).
+  const firstOfGroup = new Map<number, GeoObject>();
+  for (const o of g.objects) { const group = o.group; if (group !== undefined && !firstOfGroup.has(group)) firstOfGroup.set(group, o); }
   const out: GeoObject[] = [];
   for (const [n, polys] of [...byNode].sort((a, b) => a[0] - b[0])) {
-    const geoObj = g.objects.find((o) => o.group === n);
+    const geoObj = firstOfGroup.get(n);
     const name = geoObj?.name ?? (n < 0 ? 'World root' : `Node ${n}`);
     // A face keeps its owner when it is one read off the disc (its index the same at every Build); an owner Build added
     // (a reshaped node's) is numbered anew each Build, so its faces go back under owners of their own.
@@ -88,6 +92,8 @@ export function hullObjectsOf(g: WorldGeometry, c: CollisionMesh): GeoObject[] {
 /** A solid object's owners in the hull Build makes (`buildHullMesh`): `forge/<id>#<n>`, a polygon each (`appendOwnedPolys`). */
 const SOLID_PREFIX = 'forge/';
 const solidIdOf = (path: string): string => path.slice(SOLID_PREFIX.length).replace(/#.*$/, '');
+/** The world model's own collision owners (a section's own polygons; a prop standing in it has its model's name). */
+const WORLD_OWNER_MODEL = 'worldmodel';
 /** A hull object made in collision editing: of no node and no solid object. */
 const madeHere = (o: GeoObject): boolean => o.hullNode === undefined && o.hullOf === undefined;
 
@@ -156,8 +162,9 @@ export function polysOfHullObject(o: GeoObject, fallback: Surface | null): (Omit
 export function applyHullEdits(g: WorldGeometry, c: CollisionMesh, hull: WorldGeometry, fallback: Surface | null): void {
   // A solid object's own collision goes with it (the Forge's owner (crispy, OT.R112), 2026-11-17: "if I delete a ladder geometry, it's collision
   // geometry is still there in game, but I don't see it in the collision layer"): a hull object standing for an object
-  // no longer drawn as solid (deleted) is no collision -- as the Collision layer already leaves it out (`hullGeometryOf`).
-  const solidIds = new Set(g.objects.filter((o) => o.solid).map((o) => o.id));
+  // no longer drawn as solid (deleted, or hidden) is no collision -- a deleted one the Collision layer already leaves out
+  // (`hullGeometryOf`), a hidden one's edits it keeps, so they are back once it is shown.
+  const solidIds = new Set(g.objects.filter((o) => o.solid && !o.hidden).map((o) => o.id));
   hull = { ...hull, objects: hull.objects.filter((o) => o.hullOf === undefined || solidIds.has(o.hullOf)) };
   const replaced = new Set<number>(hull.clearedNodes ?? []);
   for (const o of hull.objects) if (o.manual && o.hullNode !== undefined) replaced.add(o.hullNode);
@@ -192,12 +199,14 @@ export function applyHullEdits(g: WorldGeometry, c: CollisionMesh, hull: WorldGe
     if (polys.length) fresh.push({ o, polys });
   }
   for (const run of byOwner.values()) c.polys.push(...run);
+  // Without the load's tags every owner is the root's, so no node's collision can be told apart and none goes off.
+  const hiddenNodes = new Set(!g.ownerNodes ? [] : g.objects.flatMap((o) => (o.hidden && o.group !== undefined ? [o.group] : [])));
   for (const { o, polys } of fresh) {
     const t = o.hullNode !== undefined ? templates.get(o.hullNode) : undefined;
     const template = t !== undefined ? { ...c.owners[t]!, path: `${c.owners[t]!.path}#collision` }
       : o.hullOf !== undefined ? { modelName: GEOMETRY_OWNER_MODEL, path: `${SOLID_PREFIX}${o.hullOf}#collision`, first: 0, count: 0 }
       : { modelName: GEOMETRY_OWNER_MODEL, path: `forge/collision/${o.id}`, first: 0, count: 0 };
-    appendOwnedPolys(c, polys, template);
+    appendOwnedPolys(c, polys, o.hullNode !== undefined && hiddenNodes.has(o.hullNode) ? ownerOff(template) : template);
   }
 }
 
@@ -378,6 +387,69 @@ export function twinIndexOf(hull: WorldGeometry): (o: GeoObject, f: number) => {
   }
   return (o, f) => byKey.get(cornersKey(o, f)) ?? [{ o, f }];
 }
+
+/**
+ * A drawn object deleted WHOLE on the Geometry layer (rows 28 and 31 of the Forge review of 2026-12-22; GUARDED: what
+ * the room makes solid; a browser adaptation, the editor's own delete): a made one taken out, a map section's faces
+ * taken away, as before -- and, with a map section, the faces of its OWN collision taken out of every collision
+ * object edited by hand (`manual`). Build dropped the section's own collision and then put the edited copy back whole
+ * (`applyHullEdits`), so a building deleted after one painted collision face was gone from view while its walls and
+ * floors still blocked players and shots. A section whose collision was never edited already went with it.
+ *
+ * The edited OBJECT stays, still `manual`, so its node stays replaced and nothing of the disc's comes back (the two
+ * readers' findings on the first cure, which took the object out by its node number: a blocker the maker had removed
+ * by hand was solid again, a prop standing in the section lost its hand edits, and where two sections' collision had
+ * been merged by hand, deleting one made the other walk-through). A face is the section's own where the owner it was
+ * read from -- or, for a piece cut from a read face, the owner THAT face was read from (`Face.origin`) -- is the world
+ * model's and under the section's node; a face with neither (made by hand) goes with the object it was made in, the
+ * section's. What stays: a face read from a prop's owner (the prop is still drawn), one
+ * under another node, and a face made by hand in another node's object.
+ *
+ * `hull`: the collision objects beside the drawn ones, or null where there are none or where `geo` IS the collision
+ * layer (a collision object deleted there is the player's own edit of the collision, `clearedNodes`).
+ * Returns how many faces it took out of collision objects edited by hand (0: none; the Forge then says nothing).
+ * LIMITS, as before this cure: the faces under no node (the root, `group` -1) are left alone -- on a map loaded without
+ * owner tags every polygon is under it, and a section's part cannot be told; and collision copied, cut and pasted,
+ * mirrored, separated or duplicated on the Collision layer came from no owner (`./world` `objectCopy`, `facesCopy`):
+ * the maker put it there by hand, so it stays (it shows there and can be deleted). One more, the other way: a face
+ * added to a PROP's collision that is really new (an extruded wall, a bevel's strip, a bridge, a fill, a thickened
+ * side, an extended edge) has no origin, so in the section's own object it goes with the section while the prop is
+ * still drawn.
+ * And a copy made BEFORE copies dropped their source (a layout saved by an earlier version) still names the section's
+ * owner in its file, so it goes with the section it was copied from: not cured, since an old copy cannot be told from
+ * the section's own faces (the main controller's word, 2026-12-22; LATER 3373). One undo brings it back.
+ */
+export function deleteWholeObject(geo: WorldGeometry, hull: WorldGeometry | null, o: GeoObject): number {
+  if (o.group === undefined) { removeObject(geo, o.id); return 0; }
+  const node = o.group;
+  // The owners as Build numbers them now (the faces' `owner`), read BEFORE the section's faces go.
+  const c = hull && hull !== geo && node >= 0 && hull.objects.some((h) => h.manual) ? buildHullMesh(geo) : null;
+  deleteFaces(o.mesh, objectFaces(o));
+  markReshaped(o);                                             // Build makes its hull from its faces: none
+  if (!c || !hull) return 0;
+  let taken = 0;
+  for (const h of hull.objects) {
+    if (!h.manual) continue;
+    const own = liveFaces(h.mesh).filter((f) => {
+      // Where the face came from: the owner it was read under, or the one the face it was cut from was (`Face.origin`).
+      const owner = h.mesh.faces[f]!.owner ?? h.mesh.faces[f]!.origin;
+      const read = owner !== undefined ? c.owners[owner] : undefined;
+      if (!read) return h.hullNode === node;                   // made by hand: with the object it was made in
+      return read.modelName === WORLD_OWNER_MODEL && nodeOfOwnerIn(geo, c, owner!) === node;
+    });
+    if (own.length) { deleteFaces(h.mesh, own); taken += own.length; }
+  }
+  return taken;
+}
+
+/**
+ * What the Forge says, in its ordinary message line, when a delete on the Geometry layer took collision faces out of
+ * an object edited by hand (`deleteWholeObject`'s count above 0): nothing a maker did by hand goes unsaid (the main
+ * controller's ruling and wording, 2026-12-22). It covers a wall copied by an earlier version and already saved, which
+ * still goes with the building it was copied from (LATER 3373: not cured). Never said where only the section's own,
+ * never-edited collision goes.
+ */
+export const HAND_COLLISION_WENT = 'Collision you edited by hand went with it. Undo brings it back.';
 
 /**
  * C1 (the Forge's owner (crispy, OT.R112), 2026-11-15: "moving a cube after editing its collision leaves its edited collision where it was"): the

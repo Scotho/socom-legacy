@@ -13,6 +13,8 @@ import { FIRE_VERSIONS } from '../../../viewer/src/weaponPose';
 import { THROW_CLIPS } from '../../../viewer/src/throwPose';
 import { ALL_RELOAD_CLIPS } from '../../../viewer/src/reloadClip';
 import { FLINCH_CLIPS } from '../../../viewer/src/net/deaths';
+import { CameraRoot } from '../../../viewer/src/net/cameraRoot';
+import { animSetOf } from '../../../viewer/src/locomotion';
 import type { SimSkeleton } from '../../../viewer/src/simMap';
 import { Room, type Conn } from '../../src/room';
 import type { RoomRecorder } from '../../src/replay/recorder';
@@ -86,7 +88,7 @@ export function hitPoseRoom(seal: SimSkeleton, clips: ReturnType<typeof clipsFro
   let seed = 1;
   const random = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   // BONE-BOXES (`../boneBoxes.test.ts`): a kit table and the combat report, when asked; neither changes what the room does.
-  // FIRE-LAYER FL-2 (`../replayRewindRecord.test.ts`): a replay recorder, when asked (an instrument: it changes nothing judged)
+  // FIRE-LAYER FL-2 (another test): a replay recorder, when asked (an instrument: it changes nothing judged)
   const room = new Room(map(), null, { now: () => 0, random, ...(extra.combatReport ? { combatReport: true } : {}), ...(extra.recorder ? { recorder: extra.recorder } : {}) },
     { seal: [seal], terrorist: [seal] }, extra.kits ?? null);
   const clients = [0, 1].map((i) => {
@@ -95,6 +97,13 @@ export function hitPoseRoom(seal: SimSkeleton, clips: ReturnType<typeof clipsFro
     return c;
   });
   let page: { sim: unknown; skeleton: Skeleton; anim: Animator } | null = null;
+  /**
+   * CAMERA-ROOT (`JUMP_AIM_ROOT_CLOCK_READING` 'command'): B's camera root as its page poses it -- a `CameraRoot` on the
+   * room's hit body (the skeleton, its motion, B's side's anim set), made anew for each of B's lives (`sim`), stepped once
+   * for each command B's mover ran in a room step, on the mover's own body after it (`MoverSim.body`). Each `run` tick
+   * runs one command of B's, so the step's end is that command's body.
+   */
+  let cam: { sim: unknown; root: CameraRoot; seq: number } | null = null;
   const snap = (): MoverSnapshot => {
     const p = room.player(2)!;
     const origin = (room as unknown as { feetOrigin: [number, number, number] }).feetOrigin;
@@ -103,7 +112,9 @@ export function hitPoseRoom(seal: SimSkeleton, clips: ReturnType<typeof clipsFro
   };
   const after = (): void => {
     const p = room.player(2)!;
-    if (!p.alive) { page = null; return; }
+    if (!p.alive) { page = null; cam = null; return; }
+    if (seal.motion && (!cam || cam.sim !== p.sim)) cam = { sim: p.sim, root: new CameraRoot(seal.skeleton, seal.motion.clips, seal.motion.table, animSetOf(p.team)), seq: p.sim.seq };
+    if (cam && p.sim.seq > cam.seq) { cam.root.step(p.sim.body(), p.sim.walker.commandSeq, p.sim.walker.animSetInUse()); cam.seq = p.sim.seq; }
     // The copy steps when the room's own poser did this step (its `sim` the seat's: a spawn late in a step makes the
     // room's at the next), so both start on the same tick; a room without posers (before HIT-POSE), on the seat's `sim`.
     const roomPoser = (p as unknown as { poser?: { sim: unknown } | null }).poser;
@@ -136,6 +147,10 @@ export function hitPoseRoom(seal: SimSkeleton, clips: ReturnType<typeof clipsFro
   };
   room.player(2)!.sim.allowSnap();
   run(30);
+  // A spawned looking the other way and still does here: his next command lays his held look at once, as B's was. Without it
+  // he turned half round on the spot at the look gate's rate, and with the turn-step clips loaded (every live server,
+  // `plantStates.ts`) that turn walks his feet about a planted foot, up to 2.9 u off the origin this rig stands him on.
+  room.player(1)!.sim.allowSnap();
   const stick = (forward: number): void => { held.set(2, { ...held.get(2), forward }); };
   /** JUMP-AIM-ROOT: B's held look (or any command field but the stick's), kept beside the stick until changed. */
   const hold = (c: Partial<Command>): void => { held.set(2, { ...held.get(2), ...c }); };
@@ -178,7 +193,9 @@ export function hitPoseRoom(seal: SimSkeleton, clips: ReturnType<typeof clipsFro
   const pageSkeleton = (): Skeleton | null => page?.skeleton ?? null;
   /** JUMP-AIM-ROOT: B's copy's posed root over the feet as the page's `Animator` left it (`Animator.rootY`), or null. */
   const pageRoot = (): number | null => page?.anim.rootY() ?? null;
-  return { room, run, stick, hold, press, drawn, part, clip, pageSkeleton, pageRoot, snap, shoot, events };
+  /** CAMERA-ROOT: B's camera root for B's last command (the command's own pose, `cam` above), or null. */
+  const commandRoot = (): number | null => cam?.root.rootY() ?? null;
+  return { room, run, stick, hold, press, drawn, part, clip, pageSkeleton, pageRoot, commandRoot, snap, shoot, events };
 }
 
 /**

@@ -190,6 +190,7 @@ re-derives the pin, decodes all 26 animations, reads the captions' message names
 | `R0004_SPACE_SCRIPT_READING` | r0001's `save_and_leave` order | which r0004 `.rdr` asks `IsSpaceForSaveGameFile` (row id 0x39, a table word only, `r0004:0x00408a40`) is not read; `mcReplay.ts`'s lists follow r0001's `UIMemCardAnim.rdr` `save_and_leave` (R4P-249) | the r0004 disc's `UIMemCardAnim.rdr` decoded against the pin |
 | `SAVE_SPACE_NO_PATCH_KB` | 1 | read at `r0004:0x0027c5ac`: the sum starts at 1 KB when neither `PATCHFILE.DAT` nor `APACHE00.ZDB` is in the folder; a value at its address, but why one KB is not read anywhere (R4P-249) | -- (the value is read; its reason only from a design source) |
 | `CARD_PATHS.patchArchive`, `CARD_PATHS.patchGlob` | `APACHE00.ZDB`; `*.ZDB` | read at `r0004:0x0041a280` / `0x00427cc8` and `r0004:0x00427ca0` (r0001's glob 0x3fbd40 is `*.zdb`) (R4P-249) | -- (read off the r0004 ELF; reading, pending review) |
+| `CARD_SAVE_STORED_ONCE_ADAPTATION` | SaveConfig's commands run on a memory copy of the card and stored as one write; a refused one posts `MEMCARD_ERROR` | no original: the browser's store has a size limit the console's card has not (§5, "A full browser store"; HS-213) | nothing to settle: a labelled adaptation of the storage |
 
 ## 5. What is not done, and where the sources disagree
 
@@ -206,6 +207,9 @@ re-derives the pin, decodes all 26 animations, reads the captions' message names
   trace and wire (R143.8); until it is, `DisplayErrorSaving` and `DisplayErrorLoading` cannot be reached, and
   without a `CardConfigFile` handed in SaveConfig writes the virgin 4,784 B with no data and LoadConfig restores
   nothing (`CONFIG_FILE_PLACEHOLDER`): ONL-02's account list read from the card stays empty until OPT-01.
+  > Superseded for the save by 2026-12-22 (HS-213): on the page's own options host a posted `MEMCARD_ERROR` runs the
+  > disc's `handle_memcard_error`, and `DisplayErrorSaving` shows #840 (`packages/viewer/test/nativeOptionsFastExit.test.ts`,
+  > in a round and in the front end). `DisplayErrorLoading` was not tried there.
 - **No flow test.** The acceptance is the decode, the rows and the captions' ids; running `save_and_leave` through the
   runtime to the frame is ONL-07's score (`A_42`), and the slot select ONL-01's (`A_30`). Neither frame is scored here.
 - **The proven level** -- the libmc command sequence of a save against the recomp's trace (PLAT-36, OPT-01's
@@ -230,3 +234,10 @@ re-derives the pin, decodes all 26 animations, reads the captions' message names
   > wins. The original's flow (`@s2u/ui`) is unchanged.
   > Reading, pending review; `packages/viewer/test/modern/cardSave.test.ts` and
   > `packages/card/test/cardSlotsStage.test.ts` hold it.
+- **A full browser store** (HS-213, 2026-12-22; `CARD_SAVE_STORED_ONCE_ADAPTATION`, a browser adaptation). The card is a
+  record in the browser's storage, and each libmc command stored it anew: `CSaveManager::Save` deletes the file first, so
+  a Write the browser then refused for want of room left an empty save file, every profile and option in it lost, and
+  nothing said. SaveConfig's commands, unchanged and in the original's order, now run on a memory copy (`Libmc.atOnce` over
+  `CardSlots.stage`) and are stored as one write. Refused, or with another tab's save between the first command and that write, the stored card stays as
+  it was, byte for byte, and `MEMCARD_ERROR` is posted, so #840 tells the player. The virtual card's own answers keep
+  R143.8: a full virtual card's save is still silent, as the item above says.

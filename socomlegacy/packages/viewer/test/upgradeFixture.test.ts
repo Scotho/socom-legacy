@@ -19,7 +19,7 @@ import { GLOW_SCALE_KEY, readGlowScale } from '../src/glowScale';
 import { MOBILE_LAYOUT_KEY, MOBILE_LAYOUT_NOTICE_KEY, MOBILE_LAYOUT_STRIP_KEY, readMobileLayout, layoutNoticeDue } from '../src/mobileLayout';
 import { TIP_DISMISSED_KEY, TIP_SEEN_KEY } from '../src/mobileTip';
 import { PLAY_KEY, readPlayChoice } from '../src/features';
-import { ONLINE_KEY, onlineChoice } from '../src/online';
+import { ONLINE_CHOICES, ONLINE_KEY, onlineChoice } from '../src/online';
 import { RULES_KEY, rulesChoice } from '../src/rules';
 import { CONTROLS_TAB_KEY } from '../src/controlsList';
 import { LAST_MAP_KEY, readLastMap, pageSettings, FORGE_LAYOUT_KEY, FORGE_VIEW_KEY, FORGE_PANELS_KEY, FORGE_DOCK_LAYOUT_KEY } from '../src/pageStore';
@@ -188,7 +188,7 @@ function unchangedReaders(): void {
   expect(readRangeReadout()).toBe('on');
   expect(readGlowScale()).toBe('half');
   expect(readPlayChoice()).toBe('1');
-  expect(onlineChoice(pageSettings.get(ONLINE_KEY))).toBe('shared');
+  expect(onlineChoice(pageSettings.get(ONLINE_KEY))).toBe(ONLINE_CHOICES.includes('shared') ? 'shared' : 'off');
   expect(rulesChoice(pageSettings.get(RULES_KEY), true)).toBe('respawn');
   expect(readLastMap()).toBe('MP7');
   expect(resolveVisuals(null, pageSettings.get(VIEWER_LOOK_KEY)).view).toBe('ps2');

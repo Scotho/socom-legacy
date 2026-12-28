@@ -3,9 +3,10 @@ import { handAnim, PLACE_CLAYMORE_ANIM, type ThrowAnim } from '@s2u/scene';
 import type { ActionPrompt, CompassMark } from './hud';
 import type { MapAction } from './mapActions';
 import { isHoldClip, type HoldPass, type Stance } from './mover';
-import { BOMB_STATE, canDrop, HOLD_TICKS, holdKind, plantAimAt, plantReachFrom, plantSite, type BombWire, type PlantPick } from './net/objective';
+import { BOMB_STATE, canDrop, HOLD_TICKS, holdKind, plantAimAt, plantClockOpen, plantReachFrom, plantSite, type BombHold, type BombWire, type PlantPick } from './net/objective';
 import { TICK_HZ, type ServerEvent, type Team } from './net/protocol';
 import { bombPulses, type BombCueKind, type BombPulses } from './roundCues';
+import { asKept, replayingKept } from './net/keptEvents';
 import type { WorldState } from './worldState';
 
 /**
@@ -117,13 +118,22 @@ export const BOMB_MODEL_READING = { item: 154, model: 'Satchel', node: 'MPFootBo
  * type 3 (D:L473696-473700), and held as the viewer's base mark (D:L473701): the
  * mark's `type`, its colour `./hud` `BASE_MARK_TYPE_RGB_READING`, pulsing as types 1-13 do (`FUN_00211510`
  * D:L68125-68130). *Was* `'carrier-side'`: the carrier's side alone, in the nav marks' green. A drop takes it away
- * (`FUN_0059dab0` D:L457531-457532); after a plant the original's base mark is not traced, so the port keeps its own
- * (none: the mark is drawn in the carried state only). A side-less viewer: `BASE_MARK_SPECTATOR_PLACEHOLDER`.
- * `ret_bomb` marks the bomb for everyone where it lies (states 1 and 3). The carried bomb is marked on nobody's compass
- * (OT.R99, as amended 2026-11-02 to match the original; research 214 s3 "The compass while carried"): the pickup frees
+ * (`FUN_0059dab0` D:L457531-457532). A side-less viewer: `BASE_MARK_SPECTATOR_PLACEHOLDER`.
+ *
+ * After a plant (C-2 #10, 2026-12-22; r0004, `D4:` its export's lines; reading, pending review): the base mark stands and
+ * the bomb has none. The base slot (`+0xec4`) is written by the pickup alone (`FUN_005c2a40` D4:515364 the bomb's mark
+ * away, D4:515371-515383 the base's made) and by `FUN_005a3530`, which makes the bomb's mark and takes the base's away
+ * only when called with 0, the ground (D4:498530-498549); the plant (`FUN_005c2d90`) calls it with 1 (D4:515406), which
+ * does neither. The one other end is the actor's own (`FUN_00558700` D4:457930-457931). A console that joins after the
+ * plant hears state 3 alone (`FUN_002c38a0` D4:172699-172707) and here has neither mark (`BombPage` `plantedBase`). Open:
+ * a state heard before the mission is up is kept and run later with 0 (D4:498499-498505, D4:456768-456770), which would
+ * make a joiner the bomb's mark; which comes first is not read (research 214 s3 "The compass after a plant"). The marks
+ * go as the bomb decides the round (`BombPage.hudFrame`: the page's `playing`).
+ *
+ * `ret_bomb` marks the bomb for everyone where it lies on the ground (state 1). The carried bomb is marked on nobody's
+ * compass (OT.R99, as amended 2026-11-02 to match the original; research 214 s3 "The compass while carried"): the pickup frees
  * the viewer's `BOMB_GROUND` mark (`FUN_005bbf10` D:L473680-473685); the one type-1 (`ret_bomb`) maker is the ground's
- * (`FUN_0059dab0` D:L457516-457526). Still open: the planted bomb's mark (none in the original, D:L457516) and the base
- * mark after a plant. Settles: capture B (an enemy's compass while carried; one planted).
+ * (`FUN_0059dab0` D:L457516-457526). Settles: capture B (an enemy's compass while carried; one planted).
  */
 export const COMPASS_BASE_MARK_READING = 'both-sides-by-type' as const;
 
@@ -188,6 +198,17 @@ export const PLANT_SOUND_READING = 'script-only' as const;
  * (D:L473662-473664). `.FOOTBOMB` is in the walk banks (`golden/walk-sounds.json`: group 2, range 100-600).
  */
 export const PICKUP_SOUND = '.FOOTBOMB';
+
+/**
+ * The bomb's transients -- the blast (`base_explosion1`) and the pickup's `.FOOTBOMB` -- are not played for a kept event
+ * (`./net/keptEvents` `JOINER_KEPT_PRESENTATION_READING`, R2749: the adoption is the welcome). The original starts no
+ * animation mid-way (its start, `FUN_0026ae20` D:L115457-115509, takes the player and the animation only: no elapsed
+ * time), so a blast still running at the join is not one the joiner could take up part-way. What stands is the after-state
+ * as adopted: the bomb gone (`FUN_002c1c30` hides its node after the blast), the base swapped by the room's world
+ * (`whats_left`, laid with the environment), and no scorch (a joiner's page holds none from before its join, RV-7).
+ * Settled by: a console joining during a blast. A door that hands kept events to a bomb's view outside a kept replay (an
+ * adopter on the constructor's door that emits them afterwards: none in production) would get them back (the review's L5).
+ */
 
 /**
  * PB-1 re-review (option B): the wire's reason for a drop the carrier made himself (`BombWire.dropWhy`, set by the room's
@@ -300,6 +321,11 @@ export interface BombPageDeps {
   look(): { forward: number; right: number; pitch: number } | null;
   /** The room's tick as the page reckons it now (`NetClient.serverTick`). */
   serverTick(): number;
+  /**
+   * PLANT-CLOCK (`./net/objective` `plantClockOpen`): the round clock's seconds left as the page draws it, unrounded; null
+   * with none running. No plant prompt and no hold bar at 0:00, as the room's. Absent: no clock test.
+   */
+  timeLeft?(): number | null;
   /** XR-06: a player's side (`RemotePlayers.teamOf`, the page's own for its id); null when unknown. */
   teamOf?(id: number): Team | null;
   /** XR-06: a player's body's feet (`RemotePlayers.feet`): where the pickup's sound plays; null when not drawn. */
@@ -445,7 +471,21 @@ export class BombPage {
   private held = 0;
   private heldKind: 'plant' | 'defuse' | null = null;
   private since = 0;
+  /** BUG-B81: whether the page's last command held Action (`tick`): none held, no bar (`holdBar`). */
+  private actionDown = false;
+  /**
+   * BUG-B81: the room's hold for this page's player ended (gone from the wire, or another) while the page's guess still
+   * runs: that guess draws no bar until it ends or begins again (`holdBar`).
+   */
+  private roomHoldEnded = false;
+  /** BUG-B81: the `sinceTick` of the hold on the wire when Action was let go, or null: that hold is over for the bar (`ownRoomHold`). */
+  private letGo: number | null = null;
   private readonly off: () => void;
+  /**
+   * C-2 #10 (`COMPASS_BASE_MARK_READING`): the side whose base stays marked while the bomb is planted -- the last
+   * carrier's, of a bomb this page saw carried -- or null (off the planted state, at a round's start, at every welcome).
+   */
+  private plantedBase: Team | null = null;
   /** XR-06: the bomb live -- the round in play or in its decided hold (LATER 145; the phase gate). */
   private playing = false;
   /**
@@ -484,7 +524,7 @@ export class BombPage {
   private fuseShown = 0;
 
   constructor(events: BombEvents, private readonly deps: BombPageDeps, private readonly view: BombPageView = {}) {
-    this.off = events.on((ev) => this.event(ev));
+    this.off = events.on((ev) => asKept(ev, () => this.event(ev)));   // JOINER_KEPT_PRESENTATION_READING: a kept event's, inside the replay
   }
 
   /** XR-06: whether the bomb is live -- the round in play or its decided hold (LATER 145; the gate of `tick`, `holdProgress` and `prompt`). */
@@ -518,11 +558,13 @@ export class BombPage {
   tick(actionHeld: boolean): void {
     const pick = this.carrying() ? this.deps.pick?.() ?? null : null;
     this.aimed(pick);
+    if (this.actionDown && !actionHeld) this.letGo = this.bomb?.hold?.sinceTick ?? null;
+    this.actionDown = actionHeld;
     // LATER 220's second head, its review's F1: the bar needs the bomb's prompt heading the list (research 214, flag bit 4,
     // D:L74302-74307, D:L74429), built past the prompts' common gate (research 369 §2): under it, no hold, as the room's.
     const kind = actionHeld && this.playing && this.deps.alive() && !(this.deps.gateShut?.() ?? false) ? this.eligible(pick) : null;
     if (!kind) { this.held = 0; this.heldKind = null; return; }
-    if (kind !== this.heldKind) { this.held = 0; this.heldKind = kind; this.since = this.deps.serverTick(); }
+    if (kind !== this.heldKind) { this.held = 0; this.heldKind = kind; this.since = this.deps.serverTick(); this.roomHoldEnded = false; }
     this.count();
   }
 
@@ -544,12 +586,47 @@ export class BombPage {
    * (`HOLD_BAR_DIRECTION_READING`); the plant's ends at its commit (`HOLD_BAR_PLACEMENT_READING`). The share is the
    * room's ticks the hold has run as the page reckons them (`tick`, PAR-34), where the original's timer takes the frame's
    * dt (`FUN_005920c0` D:L451498-451505): real time either way, at any frame rate (ACT.R8).
+   *
+   * BUG-B81 -- the port's adaptation (browser and network; no new value): in the original one timer on one machine draws
+   * the bar and commits the plant (r0004 `FUN_005978f0` D4:L492347, the bar `FUN_00220350` D4:L80483-80500, both on the
+   * controller's `+0x160`). The port's room counts the hold (`match/src/bomb.ts` `command`, `step`) and publishes it
+   * (`BombWire.hold`), and the page's guess can disagree with it: the page's pick off the tent for a command the room
+   * never judged, the page's gate shut while the room's is open (either way the guess back at 0 while the plant works),
+   * or the page's count begun before the room's (the bar cut before the commit). So the bar draws the room's hold for this
+   * page's player once its event is in: its ticks counted as `step` counts them (the first tick its `sinceTick`, the
+   * commit on the `HOLD_TICKS`th), on the page's reckoning of the room's tick. The page's guess covers only the gap before
+   * the room's event, and nothing once the room's hold has ended (`roomHoldEnded`) until a new press.
+   *
+   * The page's own word ends the bar in two cases, the room's end of the hold not yet in: its player dead, as the guess's
+   * own gate; and Action let go (`actionDown`), as the original clears the hold bit and puts the timer back to 5.0 on that
+   * frame (twin `0x0059a6e0`, D4:L494199-494202) -- so a new press never draws the hold let go (`letGo`).
+   *
+   * Its limits: the room pauses a stalled hold -- no command within `HOLD_LIVE_TICKS_PLACEHOLDER` ticks (`step`) -- and
+   * the wire carries only `sinceTick`, so on a page under about 4 fps, or across as long a gap, this bar can end before the
+   * room's commit (the guess's F-a too, `tick`). The wire carries one hold (`bomb.ts` `hold()`, the oldest): of two
+   * players defusing at once the second's page draws its guess, and a hold he begins again after an earlier one of his
+   * ended on the wire (`roomHoldEnded`) can draw no bar until he lets go and presses again. A let-go the room never ran
+   * leaves its old hold counting: the page draws its guess for it, as before.
    */
   holdBar(): number | null {
+    if (!this.actionDown || !this.deps.alive()) return null;
+    const room = this.ownRoomHold();
+    if (room) {
+      const ticks = Math.min(HOLD_TICKS, Math.max(0, Math.floor(this.deps.serverTick() - room.sinceTick + 1e-9) + 1));
+      if (room.kind === 'plant') return ticks >= HOLD_TICKS ? null : ticks / HOLD_TICKS;
+      return 1 - ticks / HOLD_TICKS;
+    }
+    if (this.roomHoldEnded) return null;
     const progress = this.holdProgress();
     if (progress === null) return null;
     if (this.heldKind === 'plant') return this.held >= HOLD_TICKS ? null : progress;
     return 1 - progress;
+  }
+
+  /** BUG-B81: the room's plant or defuse hold for this page's player on `b` (the last wire), or null; none out of play, nor the one let go. */
+  private ownRoomHold(b: BombWire | null = this.bomb): { kind: BombHold['kind']; sinceTick: number } | null {
+    const h = b?.hold, id = this.deps.id();
+    return this.playing && h && id !== null && h.by === id && h.kind !== 'place' && h.sinceTick !== this.letGo ? h : null;
   }
 
   /**
@@ -602,19 +679,35 @@ export class BombPage {
     hud.setBombCarrier?.(this.playing && b && b.state === BOMB_STATE.carried ? b.carrier : null);
   }
 
-  /** The compass's objective marks now. */
-  private marks(): CompassMark[] {
-    const b = this.bomb, team = this.deps.team();
+  /**
+   * POV_HUD_ADAPTATION (`./povHud`; a browser adaptation, a replay's player's view alone): what `hudFrame` shows, for the
+   * seat being watched -- the marks as his side has them and his own hold's bar, from the room's own word of who holds and
+   * since which tick (`BombHold`), by `holdBar`'s rule. `tick`: the picture's.
+   */
+  watchedFrame(hud: Pick<BombHud, 'setExtraMarks' | 'setHoldBar'>, seat: { id: number; team: Team | null }, tick: number): void {
+    if (!this.playing) return;
+    hud.setExtraMarks(this.marks(seat.team));
+    const h = this.bomb?.hold;
+    if (!h || h.by !== seat.id || h.kind === 'place') return;
+    const held = Math.min(HOLD_TICKS, Math.floor(tick - h.sinceTick + 1e-9) + 1);
+    if (held > 0 && !(h.kind === 'plant' && held >= HOLD_TICKS)) hud.setHoldBar(h.kind === 'plant' ? held / HOLD_TICKS : 1 - held / HOLD_TICKS);
+  }
+
+  /** The compass's objective marks now, as `team` has them. */
+  private marks(team: Team | null = this.deps.team()): CompassMark[] {
+    const b = this.bomb;
     if (!b) return [];
     const out: CompassMark[] = [];
     // OT.R99: no ret_bomb while carried, for any viewer (FUN_005bbf10 D:L473680-473685 frees BOMB_GROUND at the pickup).
     // Type 1 (FUN_0059dab0 D:L457521-457523): in its type's yellow (`OBJECTIVE_MARK_RGB_READING`) and pulsing, as types
-    // 1-13 do (FUN_00211510 D:L68125-68130). The planted bomb's mark is the port's (the original makes none once planted,
-    // D:L457516; research 214 s3 holds it open): still drawn, now in the same yellow and pulsing, as the one mark it is.
-    if (b.state === BOMB_STATE.ground || b.state === BOMB_STATE.planted) out.push({ bitmap: 'ret_bomb.tif', x: b.pos[0]!, z: b.pos[2]!, pulse: true });
+    // 1-13 do (FUN_00211510 D:L68125-68130). C-2 #10: on the ground alone, none once planted (FUN_005c2d90 calls
+    // FUN_005a3530 with 1, D4:515406; the maker runs with 0, D4:498530-498545).
+    if (b.state === BOMB_STATE.ground) out.push({ bitmap: 'ret_bomb.tif', x: b.pos[0]!, z: b.pos[2]!, pulse: true });
     // BOMB-MARKS (COMPASS_BASE_MARK_READING): the carrier's side's site for every side, type 2 for his side, 3 for the
-    // other (FUN_005bbf10 D:L473686-473700); none for a side-less viewer (BASE_MARK_SPECTATOR_PLACEHOLDER).
-    const carrierTeam = b.state === BOMB_STATE.carried && b.carrier !== null ? this.teamOf(b.carrier) : null;
+    // other (FUN_005bbf10 D:L473686-473700); none for a side-less viewer (BASE_MARK_SPECTATOR_PLACEHOLDER). Planted, the
+    // pickup's mark stands (`plantedBase`).
+    const carrierTeam = b.state === BOMB_STATE.planted ? this.plantedBase
+      : b.state === BOMB_STATE.carried && b.carrier !== null ? this.teamOf(b.carrier) : null;
     if (carrierTeam && team) {
       const site = plantSite(carrierTeam, this.deps.actions());
       if (site) out.push({ bitmap: 'ret_base.tif', x: site.at[0], z: site.at[2], type: carrierTeam === team ? 2 : 3, pulse: true });
@@ -628,7 +721,8 @@ export class BombPage {
 
   /**
    * The hold this page's player may count now (`holdKind`, the room's rule). PLANT-AIM: the plant on the action button's
-   * pick (`pick`, the deps' when not given), as the room judges the one the page names (`aimed`).
+   * pick (`pick`, the deps' when not given), as the room judges the one the page names (`aimed`). PLANT-CLOCK: no plant once
+   * the round clock reads 0:00 (`plantClockOpen`), by the room's rule; the defuse has no clock test.
    */
   private eligible(pick: ReturnType<NonNullable<BombPageDeps['pick']>> | undefined = undefined): 'plant' | 'defuse' | null {
     const b = this.bomb, id = this.deps.id(), team = this.deps.team(), feet = this.deps.feet();
@@ -636,7 +730,8 @@ export class BombPage {
     const state = { state: b.state, carrier: b.carrier, placing: b.hold?.kind === 'place', plantingTeam: b.plantingTeam, pos: b.pos };
     const p = pick !== undefined ? pick : this.carrying() ? this.deps.pick?.() ?? null : null;
     const actions = this.deps.actions();
-    return holdKind(state, { id, team, feet, pick: p, from: this.reachFrom(feet) }, plantSite(team, actions), actions);
+    const kind = holdKind(state, { id, team, feet, pick: p, from: this.reachFrom(feet) }, plantSite(team, actions), actions);
+    return kind === 'plant' && !plantClockOpen(this.deps.timeLeft?.() ?? null) ? null : kind;
   }
 
   /** PLANT-AIM: the plant's reach point (`plantReachFrom`) from the body the page lends, else the feet. */
@@ -677,6 +772,9 @@ export class BombPage {
     if (ev.type === 'welcome') {
       this.bomb = ev.objective ?? null;
       this.fuseAt = null;                                               // FUSE-MONOTONE: a join or a replay seek starts afresh
+      this.roomHoldEnded = false;                                       // BUG-B81: a new room's hold is its own
+      this.letGo = null;
+      this.plantedBase = null;                                          // C-2 #10: a joiner after the plant has no base mark
       this.aimSent = null;                                            // PLANT-AIM: a new room holds no pick of this page's
       // ONL-18b (web research 221; XR-06's join reading retired): the room's own state, the welcome's
       // `phase` -- live in `play` and, since LATER 145 (`DECIDED_HOLD_BOMB_READING`), in a decided hold -- and not decided
@@ -692,8 +790,14 @@ export class BombPage {
       this.view.valve?.('mp_bomb', this.bomb?.state ?? 0);
     } else if (ev.type === 'bomb') {
       const { type: _type, ...wire } = ev;
+      // BUG-B81: the room's hold for this page ended (or became another's): the page's running guess draws no bar after it.
+      if (this.ownRoomHold(wire)) this.roomHoldEnded = false;
+      else if (this.ownRoomHold(was)) this.roomHoldEnded = true;
       this.bomb = wire;
       if (wire.state !== BOMB_STATE.planted) this.fuseAt = null;        // FUSE-MONOTONE: off the planted state, cleared
+      // C-2 #10: planted off a carry, the carrier's base stays marked; the same plant told again keeps it; else none.
+      if (wire.state !== BOMB_STATE.planted) this.plantedBase = null;
+      else if (was?.state === BOMB_STATE.carried) this.plantedBase = (was.carrier !== null ? this.teamOf(was.carrier) : null) ?? wire.plantingTeam;
       this.view.valve?.('mp_bomb', wire.state);
       this.draw(was, wire);
       this.pulse(was, wire);
@@ -704,6 +808,7 @@ export class BombPage {
     } else if (ev.type === 'roundStart') {
       this.playing = true;
       this.decidedRound = null;
+      this.plantedBase = null;
     } else if (ev.type === 'score') {
       // The room's clock: null between rounds and in the expired and over phases (`Room.timeLeft`); a counting clock
       // changes nothing (the decided hold counts too: the welcome's `phase` told it).
@@ -736,12 +841,13 @@ export class BombPage {
     }
     // PB-1: the pickup's `.FOOTBOMB` at the carrier (`FUN_005bbf10` D:L473662-473664): a live change into carried only --
     // not a welcome, nor a takeover's rekey (carried to carried).
-    if (was && was.state !== BOMB_STATE.carried && carrier !== null) {
+    const kept = replayingKept();                                  // JOINER_KEPT_PRESENTATION_READING: a kept event's
+    if (was && was.state !== BOMB_STATE.carried && carrier !== null && !kept) {
       const at = carrier === this.deps.id() ? this.deps.feet() : this.deps.bodyAt?.(carrier);
       const p = at ?? now!.pos;
       v.sound?.play(PICKUP_SOUND, [p[0]!, p[1]!, p[2]!]);
     }
-    if (was?.state === BOMB_STATE.planted && now?.state === BOMB_STATE.detonated) {
+    if (was?.state === BOMB_STATE.planted && now?.state === BOMB_STATE.detonated && !kept) {
       // FUN_002c1c30 D:L163926 passes type 3: FIRE_WEAPON resolves NODE_CALLER, not a type-5 point.
       // Keep the point for the existing view contract; the command has no atContext flag, so it is not added twice.
       const position: [number, number, number] = [now.pos[0]!, now.pos[1]!, now.pos[2]!];
@@ -785,6 +891,10 @@ export class BombPage {
     const since = this.ownPlacement(now);
     if (since === null || since === this.plantClip) return;
     this.plantClip = since;
+    // JOINER_KEPT_PRESENTATION_READING (`./net/keptEvents`; the controller's addition to C85c): a kept placement (heard by
+    // the lobby's connection before this page came: a rejoin through the lobby) is recorded as a welcome records one under
+    // way -- no clip, no mover's hold; its state is the bomb's wire above.
+    if (replayingKept()) return;
     this.startOwnClip(PLANT_PUSH_PASS);
   }
 
@@ -804,6 +914,7 @@ export class BombPage {
     const id = this.deps.id();
     if (!this.playing || id === null || was?.state !== BOMB_STATE.carried || was.carrier !== id) return;
     if (now.state !== BOMB_STATE.ground || now.dropWhy !== DROP_WHY_MANUAL) return;
+    if (replayingKept()) return;                       // JOINER_KEPT_PRESENTATION_READING: a kept drop's clip and hold are history
     this.startOwnClip(BOMB_DROP_PUSH_PASS_READING);
   }
 

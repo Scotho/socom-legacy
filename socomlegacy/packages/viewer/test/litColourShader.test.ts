@@ -100,6 +100,31 @@ function tinyBody(): { body: LoadedBody; map: Parameters<typeof buildBody>[1] } 
   return { body, map };
 }
 
+/** The material samples a texture: its `map`, or a texture node anywhere in its colour graph. */
+function samplesTexture(material: MeshBasicNodeMaterial): boolean {
+  if (material.map) return true;
+  let found = false;
+  (material.colorNode as unknown as { traverse?(f: (n: { isTextureNode?: boolean }) => void): void } | null)?.traverse?.((n) => { if (n.isTextureNode) found = true; });
+  return found;
+}
+
+/** The distinct textures the material's colour graph samples. */
+function textureNodes(material: MeshBasicNodeMaterial): number {
+  const seen = new Set<unknown>();
+  (material.colorNode as unknown as { traverse?(f: (n: { isTextureNode?: boolean; value?: unknown }) => void): void } | null)?.traverse?.((n) => { if (n.isTextureNode) seen.add(n.value); });
+  return seen.size;
+}
+
+/** P-1b: a body of `n` textured sub-meshes in a row, which the body merge folds into ONE draw selecting each piece's texture by its slot. */
+function texturedBody(n: number): { body: LoadedBody; map: Parameters<typeof buildBody>[1] } {
+  const { body, map } = tinyBody();
+  const names = Array.from({ length: n }, (_, i) => `tex${i}`);
+  const sub = (body as unknown as { subMeshes: Record<string, unknown>[] }).subMeshes[1]!;
+  (body as unknown as { subMeshes: Record<string, unknown>[] }).subMeshes = names.map((textureName) => ({ ...sub, textureName }));
+  const rgba = (v: number) => ({ width: 1, height: 1, data: new Uint8ClampedArray([v, v, v, 255]) });
+  return { body, map: { textures: Object.fromEntries(names.map((t, i) => [t, rgba(60 + 40 * i)])), textureFlags: {} } as never };
+}
+
 const BUILDERS: [string, Builder][] = [['GLSL (WebGL2)', GLSLNodeBuilder], ['WGSL (WebGPU)', WGSLNodeBuilder]];
 
 describe('the lit colour\'s shader reads no temporary it did not assign (the black SEAL, 2026-10-04)', () => {
@@ -118,12 +143,30 @@ describe('the lit colour\'s shader reads no temporary it did not assign (the bla
       view.group.traverse((o) => { if ((o as Mesh).isMesh) meshes.push(o as Mesh); });
       expect(meshes.length).toBe(2);
       // WGSL's texture binding asks an initialised device; the textured material's lit colour is the same graph, which
-      // the GLSL build covers, so WGSL builds the untextured one.
-      for (const mesh of B === WGSLNodeBuilder ? meshes.filter((m) => !(m.material as MeshBasicNodeMaterial).map) : meshes) {
+      // the GLSL build covers, so WGSL builds the untextured one. P-1b (J48): "textured" is a material that samples a
+      // texture -- its `map`, or a texture node in its colour graph (the merged material's slot select, `bodyView`
+      // `mergedDraw`) -- not only one with a `map`.
+      for (const mesh of B === WGSLNodeBuilder ? meshes.filter((m) => !samplesTexture(m.material as MeshBasicNodeMaterial)) : meshes) {
         const material = mesh.material as Material;
         expect(unassignedReads(fragmentOf(mesh, B)), material.name).toEqual([]);
       }
       view.dispose();
+    });
+
+    it(`P-1b (J48): the MERGED body material -- one draw, the slot's texture selected over 2 and 3 maps -- reads no temporary it did not assign, ${name}`, () => {
+      for (const n of [2, 3]) {
+        const { body, map } = texturedBody(n);
+        const view = buildBody(body, map as never, DEFAULT_LIGHTING);
+        const meshes: Mesh[] = [];
+        view.group.traverse((o) => { if ((o as Mesh).isMesh) meshes.push(o as Mesh); });
+        expect(meshes.length, `${n} textured pieces merge to one draw`).toBe(1);
+        const material = meshes[0]!.material as MeshBasicNodeMaterial;
+        expect(samplesTexture(material) && !material.map, 'the merged material samples its maps through its colour graph').toBe(true);
+        expect(textureNodes(material), 'one distinct texture a piece, selected by its slot').toBe(n);
+        // WGSL's texture binding asks an initialised device (above): the merged graph's WGSL is not built here, the GLSL is
+        if (B === GLSLNodeBuilder) expect(unassignedReads(fragmentOf(meshes[0]!, B)), material.name).toEqual([]);
+        view.dispose();
+      }
     });
 
     it(`nightLit over any lit colour three keeps in a temporary, rows 0 and 2, ${name}`, () => {

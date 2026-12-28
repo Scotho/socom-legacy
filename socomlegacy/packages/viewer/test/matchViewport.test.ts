@@ -7,7 +7,7 @@ import {
 } from '../src/matchViewport';
 import {
   DISPLAY_INTERVAL_FRAMES_ADAPTATION, DISPLAY_INTERVAL_MAX_SHARE_ADAPTATION, DISPLAY_INTERVAL_MIN_MS_ADAPTATION, KEEP_UP_MARGIN_ADAPTATION,
-  PIXELS_RETEST_MAX_MS_ADAPTATION, PIXELS_RETEST_MS_ADAPTATION, PROBE_TRIAL_MS_ADAPTATION, RENDER_SCALE_READOUT_NO_MATCH, renderingAtWords,
+  PIXELS_RETEST_MAX_MS_ADAPTATION, PIXELS_RETEST_MS_ADAPTATION, PROBE_TRIAL_MS_ADAPTATION, RAISED_CAP_PIXELS_ADAPTATION, RENDER_SCALE_READOUT_NO_MATCH, renderingAtWords,
   SPIKE_GRACE_MS_ADAPTATION, type RatioSnapshot,
 } from '../src/matchViewport';
 import { ratioTargetOf, type MatchRenderer } from '../src/matchRenderer';
@@ -821,15 +821,17 @@ describe('CPS-4a (CPS.R7, a browser adaptation): AdaptiveRatio.setCap -- the ren
     expect(ratios(t).every((r) => r <= 2)).toBe(true);
   });
 
-  it("a raised cap: a ratio standing at the old cap follows it up at the next tick; one the frames had lowered climbs back by the new cap's steps", () => {
+  it("a raised cap: a ratio standing at the old cap follows it up from the next tick, at most twice the pixels at once (LATER 917); one the frames had lowered climbs back by the new cap's steps", () => {
     const a = new AdaptiveRatio(1), t = target();
     a.start(t);
     a.setCap(1.5);
     run(a, t, 13, 16);                                               // in the band
-    expect(ratios(t)).toEqual([1, 1.5]);
-    run(a, t, 14, 50);                                               // a panic: two steps of 0.075
-    expect(ratios(t)).toHaveLength(3);
-    expect(ratios(t)[2]).toBeCloseTo(1.35, 9);
+    expect(ratios(t)).toEqual([1, Math.SQRT2]);
+    run(a, t, 150, 16);                                              // LATER 917: the rest 2 s on
+    expect(ratios(t)).toEqual([1, Math.SQRT2, 1.5]);
+    run(a, t, 10, 50);                                               // a panic: two steps of 0.075
+    expect(ratios(t)).toHaveLength(4);
+    expect(ratios(t)[3]).toBeCloseTo(1.35, 9);
     t.set.length = 0;
     a.setCap(2);
     run(a, t, 13, 16);                                               // below the old cap: no jump
@@ -848,12 +850,12 @@ describe('CPS-4a (CPS.R7, a browser adaptation): AdaptiveRatio.setCap -- the ren
     a.start(t);
     run(a, t, 13, 16);
     a.setCap(cap(2));                                                // the viewport watcher's fit, on the new display
-    run(a, t, 13, 16);
-    expect(ratios(t)).toEqual([0.75, 1.5]);
+    run(a, t, 150, 16);
+    expect(ratios(t)).toEqual([0.75, 0.75 * Math.SQRT2, 1.5]);       // LATER 917: four times the pixels, in two changes
     expect(ratios(t).at(-1)! / pixelRatioCap(2, false)).toBe(0.75);  // still 75 % of the device's cap
     a.setCap(cap(1));
     run(a, t, 13, 16);
-    expect(ratios(t)).toEqual([0.75, 1.5, 0.75]);
+    expect(ratios(t)).toEqual([0.75, 0.75 * Math.SQRT2, 1.5, 0.75]);
   });
 
   it('a cap below the old floor (a tall screen under Balanced) trades down to half of it; not a positive number is not a cap', () => {
@@ -865,6 +867,199 @@ describe('CPS-4a (CPS.R7, a browser adaptation): AdaptiveRatio.setCap -- the ren
     a.setCap(0);                                                     // not a cap: ignored
     a.setCap(Number.NaN);
     expect(a.ratioCap()).toBe(2 / 3);
+  });
+});
+
+// LATER 917 (a browser adaptation, product track; no original): a cap raised in a match took the picture up in one jump --
+// a ratio at the old cap to the new one (0.75 -> 1.5: four times the pixels), a climb from under the new floor to it.
+describe('LATER 917 (a browser adaptation): an upward move after a raised cap at most doubles the pixels at once', () => {
+  const sim = (a: AdaptiveRatio, t: ReturnType<typeof target>, forMs: number, frameMs: number | ((r: number) => number), hold = false): void => {
+    const until = t.at + forMs;
+    while (t.at < until) { const ms = typeof frameMs === 'number' ? frameMs : frameMs(t.pixelRatio()); t.at += ms; a.frame(ms / 1000, t.at, t, hold); }
+  };
+  const ratios = (t: ReturnType<typeof target>): number[] => t.set.map(([, r]) => r);
+  const started = (cap: number, opts = ADAPTIVE_V2_ADAPTATION) => { const a = new AdaptiveRatio(cap, opts), t = target(); a.start(t); sim(a, t, 5000, 16); return { a, t }; };
+  /** Every upward change from the `n`th on: at most the bound, and 2 s or more after the upward one before it. */
+  const bounded = (t: ReturnType<typeof target>, n = 1): void => {
+    let last = -Infinity;
+    for (let i = n; i < t.set.length; i++) {
+      const [at, r] = t.set[i]!, was = t.set[i - 1]![1];
+      if (r <= was) continue;
+      expect((r / was) ** 2, `${was} -> ${r}`).toBeLessThanOrEqual(2 + 1e-9);
+      expect(at - last, `${was} -> ${r} at ${at}`).toBeGreaterThanOrEqual(ADAPT_EVERY_MS_ADAPTATION);
+      last = at;
+    }
+  };
+
+  it('the bound: twice the pixels', () => { expect(RAISED_CAP_PIXELS_ADAPTATION).toBe(2); });
+
+  it.each([
+    ['0.75 -> 1.5', 0.75, 1.5, [0.75, 0.75 * Math.SQRT2, 1.5]],
+    ['0.5 -> 2', 0.5, 2, [0.5, 0.5 * Math.SQRT2, 1, Math.SQRT2, 2]],
+    ['a small raise in one change (1 -> 1.4)', 1, 1.4, [1, 1.4]],
+    ['a raise of the bound itself in one change', 1, Math.SQRT2, [1, Math.SQRT2]],
+  ] as const)('a ratio at the old cap follows a raised one: %s', (_what, from, to, want) => {
+    const { a, t } = started(from);
+    a.setCap(to);
+    sim(a, t, 250, 16);
+    expect(t.set).toHaveLength(2);                                        // the first at the next tick
+    sim(a, t, 20_000, 16);
+    expect(ratios(t)).toHaveLength(want.length);
+    want.forEach((r, i) => { expect(ratios(t)[i]).toBeCloseTo(r, 9); });
+    expect(t.pixelRatio()).toBe(to);                                      // the cap itself, no float short of it
+    expect(a.snapshot().lastStep!.cause).toBe('cap');
+    bounded(t);
+  });
+
+  it('a second raise inside the gap waits it out too', () => {
+    const { a, t } = started(0.75);
+    a.setCap(1);
+    sim(a, t, 250, 16);
+    a.setCap(2);
+    sim(a, t, 1500, 16);
+    expect(ratios(t)).toEqual([0.75, 1]);
+    sim(a, t, 10_000, 16);
+    expect(t.pixelRatio()).toBe(2);
+    bounded(t);
+  });
+
+  it('frames over the step down\'s edge end the follow; a page the pixels bind trades from where it got to', () => {
+    const { a, t } = started(0.75);
+    a.setCap(1.5);
+    sim(a, t, 30_000, (r) => (r > 0.9 ? 30 : 16));                        // slow at the first move already
+    expect(Math.max(...ratios(t))).toBeCloseTo(0.75 * Math.SQRT2, 9);
+    expect(t.pixelRatio()).toBeLessThan(1);
+    bounded(t);
+  });
+
+  it('a panic ends the follow: fast frames after it climb by the steps, never by the follow', () => {
+    const { a, t } = started(0.75);
+    a.setCap(1.5);
+    sim(a, t, 250, 16);
+    sim(a, t, 400, 50);
+    expect(a.snapshot().lastStep!.cause).toBe('panic');
+    const n = t.set.length;
+    sim(a, t, 60_000, 16);
+    expect(t.pixelRatio()).toBe(1.5);
+    for (let i = n; i < t.set.length; i++) expect(t.set[i]![1] - t.set[i - 1]![1]).toBeLessThanOrEqual(0.075 * 2);
+  });
+
+  it.each([
+    ['0.75 -> 1.5 at 30 ms', 0.75, 1.5, 30],
+    ['0.75 -> 1.5 at 45 ms, over the panic\'s edge', 0.75, 1.5, 45],
+    ['0.5 -> 2 at 30 ms, its first move under the new floor', 0.5, 2, 30],
+  ] as const)('a page its pixels do not bind still gets the raised cap, by the same bounded moves: %s', (_what, from, to, ms) => {
+    const { a, t } = started(from);
+    a.setCap(to);
+    sim(a, t, 250, 16);
+    sim(a, t, 55_000, ms);
+    expect(a.bound()).toBe('not-pixels');
+    expect(ratios(t)).toContain(to / 2);                                  // the new floor, judged
+    expect(t.pixelRatio()).toBe(to);
+    bounded(t);
+  });
+
+  it('slow frames never leave the ratio under the new floor: a page the pixels bind goes on past it, and trades back down to it', () => {
+    const { a, t } = started(0.5);
+    a.setCap(2);
+    sim(a, t, 60_000, (r) => (r > 1.1 ? 45 : r > 0.6 ? 28 : 16));
+    expect(a.bound()).toBe('pixels');
+    expect(t.pixelRatio()).toBe(1);
+    expect(Math.max(...ratios(t))).toBeCloseTo(Math.SQRT2, 9);
+    bounded(t);
+  });
+
+  it('a page the pixels bind only higher up: each further size is judged against the floor, and the first that costs goes back down', () => {
+    const { a, t } = started(0.75);
+    a.setCap(1.5);
+    sim(a, t, 250, 16);
+    sim(a, t, 70_000, (r) => (r > 1.1 ? 60 : 30));
+    expect(ratios(t)).toContain(1.5);
+    expect(a.bound()).toBe('pixels');
+    expect(t.pixelRatio()).toBe(0.75);
+    bounded(t);
+  });
+
+  it('a second raise while the first is not met yet follows on from where the ratio stands', () => {
+    const { a, t } = started(0.75);
+    a.setCap(1.5);
+    sim(a, t, 250, 16);
+    sim(a, t, 3000, 30);                                                  // the follow ended, the descent begun
+    a.setCap(3);
+    sim(a, t, 70_000, 30);
+    expect(t.pixelRatio()).toBe(3);
+    bounded(t);
+  });
+
+  it('the page held: a raised cap is met in one change, and so is the rest of a follow under way', () => {
+    const { a, t } = started(0.75);
+    a.setCap(1.5);
+    sim(a, t, 250, 16, true);
+    expect(ratios(t)).toEqual([0.75, 1.5]);
+    a.setCap(3);
+    sim(a, t, 250, 16);
+    const n = t.set.length;
+    a.setCap(6);
+    sim(a, t, 250, 16, true);
+    expect(ratios(t).slice(n)).toEqual([6]);
+  });
+
+  it('a return hold (the page shown again) pauses a follow: its slow first frames neither move nor end it', () => {
+    const { a, t } = started(0.75);
+    a.setCap(1.5);
+    sim(a, t, 250, 16);
+    a.pageShown();
+    sim(a, t, 1900, 50);
+    expect(t.set).toHaveLength(2);
+    sim(a, t, 1000, 16);
+    expect(t.pixelRatio()).toBe(1.5);
+    bounded(t);
+  });
+
+  it('a cap lowered during a follow comes down at once, held or not, and ends it', () => {
+    for (const hold of [false, true]) {
+      const { a, t } = started(0.5);
+      a.setCap(2);
+      sim(a, t, 250, 16);
+      a.setCap(0.6);
+      sim(a, t, 250, 16, hold);
+      sim(a, t, 20_000, 16);
+      expect(ratios(t)).toEqual([0.5, 0.5 * Math.SQRT2, 0.6]);
+    }
+  });
+
+  it('a raise soon after a lowered cap was met begins its own follow: at the next tick, bounded', () => {
+    const { a, t } = started(1);
+    for (const cap of [1.4, 0.75, 1, 0.5, 2]) { a.setCap(cap); sim(a, t, 250, 16); }
+    expect(ratios(t)).toEqual([1, 1.4, 0.75, 1, 0.5, 0.5 * Math.SQRT2]);
+  });
+
+  it('the switch Off holds the cap in one change: a raise, and a follow under way', () => {
+    const { a, t } = started(0.5);
+    a.setCap(2);
+    sim(a, t, 250, 16);
+    a.setDynamic(false);
+    sim(a, t, 250, 16);
+    expect(ratios(t)).toEqual([0.5, 0.5 * Math.SQRT2, 2]);
+    a.setCap(6);
+    sim(a, t, 250, 16);
+    expect(t.pixelRatio()).toBe(6);
+    expect(t.set).toHaveLength(4);
+  });
+
+  it('a climb from under the raised cap\'s floor lands on it in bounded moves (0.375 under 0.75 -> 1.5)', () => {
+    const { a, t } = started(0.75, { ...ADAPTIVE_V2_ADAPTATION, sideTest: false });
+    sim(a, t, 60_000, 40);
+    expect(t.pixelRatio()).toBeCloseTo(0.375, 9);
+    const n = t.set.length;
+    a.setCap(1.5);
+    sim(a, t, 120_000, 16);
+    const up = ratios(t).slice(n);
+    expect(up[0]).toBeCloseTo(0.375 * Math.SQRT2, 9);
+    expect(up[1]).toBeCloseTo(0.75, 9);                                   // the floor
+    expect(up[2]).toBeCloseTo(0.825, 9);                                  // and on by the ordinary step
+    expect(t.pixelRatio()).toBe(1.5);
+    bounded(t, n);
   });
 });
 
@@ -1404,6 +1599,10 @@ describe('RENDER-SCALE-CLIMB (a browser adaptation): the Dynamic resolution swit
     expect(t.pixelRatio()).toBe(0.8);
     sim(a, t, 60_000, () => 50);
     expect(t.pixelRatio()).toBe(0.8);
+    const n = t.set.length;
+    a.setCap(1.6);                                                         // LATER 917: raised, met in one change as before
+    sim(a, t, t.at + 300, () => 50);
+    expect(t.set.slice(n).map(([, r]) => r)).toEqual([1.6]);
   });
 
   const snap = (o: Partial<RatioSnapshot>): RatioSnapshot => ({ ratio: 1, cap: 1, floor: 0.5, lastStep: null, side: 'unknown', startedAt: 0, now: 0, shownAt: null, holdUntil: null, dynamic: true, ...o });

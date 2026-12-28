@@ -52,6 +52,13 @@ function joinPage(issuer: string): string {
   const mcp = `${issuer}/mcp`.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>Connect your agent</title><style>${CONSENT_STYLE}</style></head><body><main><p class="kicker">Connect your agent</p><h1>This is a SOCOM 2 Legacy connect link</h1><p>Paste it into your AI agent. Then approve it on your Forge or test room page.</p><p class="hint">For the agent: call agent_pair with this link on the socom2legacy MCP server. The permissions default to all; the player can turn any off before pressing Allow. Call agent_guide first if you have not yet.</p><p class="hint">MCP endpoint</p><code>${mcp}</code><p class="hint">The link works once and expires after a few minutes.</p></main></body></html>`;
 }
+/**
+ * Browser adaptation (gateway policy, no original): the page connections one client address may hold at once -- a
+ * quarter of the gateway's 128, so no address keeps the others out.
+ */
+const SIGNAL_PER_ADDRESS_ADAPTATION = 32;
+/** Browser adaptation (gateway policy): how long a refused page connection has to answer its close before it is ended. */
+const SIGNAL_REFUSED_END_MS_ADAPTATION = 1000;
 export function createGateway(config: GatewayConfig) {
   const issuer = new URL(config.issuer);
   if (
@@ -354,7 +361,10 @@ export function createGateway(config: GatewayConfig) {
       protocols.has("s2u-agent-v1") ? "s2u-agent-v1" : false,
   });
   const alive = new Map<WebSocket, boolean>();
+  /** The open page connections by client address, a refused one counted until it has ended. */
+  const signalling = new Map<string, number>();
   server.on("upgrade", (req, socket, head) => {
+    socket.on("error", () => socket.destroy());
     const origin = req.headers.origin,
       protocols =
         req.headers["sec-websocket-protocol"]
@@ -375,13 +385,26 @@ export function createGateway(config: GatewayConfig) {
       socket.destroy();
       return;
     }
+    const address = clientAddress(req);
+    if ((signalling.get(address) ?? 0) >= SIGNAL_PER_ADDRESS_ADAPTATION) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
     // Browser adaptation (gateway policy): a signaling upgrade spends the same per-address and global tokens as HTTP.
-    if (!admit(clientAddress(req))) {
+    if (!admit(address)) {
       socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.on("error", () => ws.close());
+      signalling.set(address, (signalling.get(address) ?? 0) + 1);
+      ws.once("close", () => {
+        const left = (signalling.get(address) ?? 1) - 1;
+        if (left > 0) signalling.set(address, left);
+        else signalling.delete(address);
+      });
       let attached: { targetId: string; detach: () => void };
       try {
         attached = state.attach(
@@ -398,6 +421,8 @@ export function createGateway(config: GatewayConfig) {
         );
       } catch {
         ws.close(4003, "PAGE_AUTH_DENIED");
+        const end = setTimeout(() => ws.terminate(), SIGNAL_REFUSED_END_MS_ADAPTATION);
+        ws.once("close", () => clearTimeout(end));
         return;
       }
       alive.set(ws, true);
@@ -445,7 +470,6 @@ export function createGateway(config: GatewayConfig) {
         alive.delete(ws);
         attached.detach();
       });
-      ws.on("error", () => ws.close());
     });
   });
   const sweep = setInterval(() => {

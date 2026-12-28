@@ -44,8 +44,7 @@ and the map's missionlist TYPE, which central holds for the 22 maps (`central/sr
 read through `missionTypeOf`; the same types `viewer/test/rules.test.ts` reads off the disc's `READERC.ZAR`). So
 respawn holds on SUPPRESSION -- the only missions the original's CREATE GAME offers with respawn on
 (`FUN_00274940`, D:L121528-121530) -- and on a map off the list (type 0, `RESPAWN_TYPE0_KEEPS_CHOICE_ADAPTATION`),
-and a forged respawn bit on another type plays classic on its host and takes classic's 11 x 360 s, as the bridge's
-room does. `PlacementOptions.roundDefaults`, when given, applies to every game; no production caller passes it
+as the bridge's room does. `PlacementOptions.roundDefaults`, when given, applies to every game; no production caller passes it
 (`main.ts`'s `ROUND_SECONDS` / `MAX_ROUNDS` reach the in-process rooms only), so only a test's does. Held by
 `central/test/placement.test.ts`'s four P32 cases. An original client never sends the 0: CREATE GAME writes the
 valves (20 / 1 with respawn on); the FF lobby writes its own (FF.R13, 1 x 10 min).
@@ -67,9 +66,7 @@ and then turns a 0 into 300 s and 9 rounds, each on its own -- the two checks ne
 before. The port's session master is central, so both its paths take it: placement's record (`central/src/placement.ts` `record`,
 `ORIGINAL_ZERO_VALVE_ROUNDS`) and the bridge's room (`central/src/bridge.ts` `roomOptions`, and `liveReport`'s count),
 superseding the seat's ruling 10 (classic 11 x 360 s) and P32 (respawn 1 x 1200 s) for the 0. Nothing on the wire
-changes: no byte an original client sends or is sent is read or written differently -- only what central plays for a
-0 it already accepted, which an original client never sends (CREATE GAME writes the valves); a forged or system game
-meets it (the FF lobby writes its own, FF.R13). **Not read** (the review of 5d0716b0c7, F2): whether the joiners' consoles take the master's 9 / 300 -- through the valve's
+changes: no byte an original client sends or is sent is read or written differently . **Not read** (the review of 5d0716b0c7, F2): whether the joiners' consoles take the master's 9 / 300 -- through the valve's
 change notice (`FUN_003519f0`) or the sync after it (`FUN_002c00f0`); the port's mapping (central the session master, every
 page taking its rounds from the room's welcome) holds if they do. The capture row 660 names still settles it: an original
 joiner in a game whose GameStats bytes 1 and 2 are 0. Held by `central/test/placement.test.ts`'s four LATER 660 cases and

@@ -21,7 +21,7 @@
 |---|---|---|
 | The range a LOD band sees under zoom | the range squared over the magnification on screen, once: `range² / m` (at 9x the bands act 3x closer) | `FUN_00290aa0` D:L137045; `FUN_0029b2f0` D:L142693, D:L142705; 188 U1 |
 | Which ranges | the LOD, the detail gate (`DAT_004b4a98`) and the alpha pass's sort key | `FUN_003374c0` D:L235405-235418, D:L235458-235469; 188 U1, U2 |
-| The view range | +200 in night vision (state 3) and the binoculars (state 4), +300 in every scope (states 5-12), 0 otherwise; restored on every state change | `FUN_001f0750` D:L52939, D:L53049, D:L53075, D:L53159; 188 U3 |
+| The view range | +200 in night vision (state 3) and the binoculars (state 4), +300 in every scope (states 5-12) but a thermal one, which ends at the map's own range (§2, "The thermal scope"), 0 otherwise; restored on every state change | `FUN_001f0750` D:L52939, D:L53049, D:L53075, D:L53159; 188 U3 |
 | What it moves | the fog's far (`cam+0x128`), the far clip (`+0xf0` / `+0x2ec`), the mid (`+0xec`); the near not | `FUN_001f1470` D:L53202-53255; 188 U3 |
 | The aim's reach (AD-1) | the eye's aim ray is `min(max(range, 600), cam+0xec)` long: the held item's range floored at 600, capped at the map record's MID (0x2C) plus the state's extension | `FUN_005aa6e0` D:L464097-464114; §8 |
 | The last LOD copy | the game culls it at `[4]` like every copy; the port keeps it, by the owner's word | `FUN_003b7b90` D:L308899+; 188 U5; HUMAN_TASKS H92 |
@@ -74,8 +74,37 @@ title screen already (V4 #31) -- hence a reading." `FUN_001f1470` (D:L53202-5325
 fog far (`cam+0x128`), the far clip (`+0xf0` / `+0x2ec`) and the mid (`+0xec` via `FUN_00291180`), then rebuilds the
 fog (`FUN_00294070`); with 0 it restores them and the fog colour. The near is untouched: the ramp lengthens.
 
-**As built.** `viewRangeExtra(state)` (`zoom.ts`): 200 in 3 and 4, 300 in 5-12, else 0; `Zoom.renderView()` carries it
-beside the magnification. The extra follows the state at once (the game calls `FUN_001f1470` on the change), the
+**The thermal scope keeps none of it** *(added 2026-12-22, B343; r0004, reading, pending review)*. `D4:L<n>` is
+`socom2_game_r0004.elf.decomp.c`.
+
+- **The order in the tick.** `FUN_001f0750` restores (D4:L57905), asks the thermal gate `FUN_00547e50` in states 5-12
+  (D4:L58051), starts the thermal lens's animation (D4:L58118), then gives every scope, the thermal one too, the 300
+  (D4:L58125; `FUN_002d2060` D4:L181912-181919). Each view-state change stops the animation and starts it again, so a
+  step between the scope's levels goes the same way.
+- **The animation runs after the 300.** A start (`FUN_002743c0`) runs only the special activation sequence
+  (`FUN_0026e780`, D4:L127364) and hands the rest to the scheduler as a task (`FUN_0036bd60`, D4:L127375); the exact
+  r0001 source says the same (`zanim_anim.cpp` `CZAnim::Activate`: `ExecuteSpecialSequence`, then `AddTask`).
+- **It puts the map's range back.** `to_thermal_lens_fx`'s sequence `restore_lensfx` holds CAMERA_PARAMS (command 69)
+  with flag 2 and no run time, after a `VALVE` alone, in an activation-1 sequence, and the animation has no special
+  sequence: read by the repository's reader on all 34 map archives of the disc (`lensRestoreDisc.devdisc.test.ts`; first
+  decoded on the 22 multiplayer maps, research 202 §3.7). Its handler ends in `FUN_00292980`
+  (D4:L145688), which writes the saved MID (D4:L145328), far clip (D4:L145335-145336), fog near (D4:L145360) and fog
+  far (D4:L145361) over the extended ones; r0001 `FUN_002915f0`. The saved copy is the map's own (`init_lens_fx`,
+  command 69 with flag 1).
+- **No other scope lens does.** `to_scope_lens_fx`, `to_starlight_scope_lens_fx` and `to_binocs_lens_fx` hold no
+  command 69 on any of the 34 (the same test): a plain scope keeps its 300, the binoculars their 200.
+- **Not built:** the frame or so in which the original shows the 300 before the animation's first tick.
+- **Not measured:** no capture through a thermal scope is known. Owed: the world camera's `+0x128`, `+0xf0`, `+0xec` and
+  `+0xd0` on r0004 through a thermal scope beside a plain one from the same spot. The goggles' fog colour of capture
+  Q-234 does not settle the order: the 300's write touches no colour.
+- **Open, not built: the goggles.** `to_nvg_lens_fx` holds the same command 69, so by the same reading night vision's
+  200 is undone too. The page keeps it; it needs its own decision and the same capture in state 3.
+- The thermal view's black fog colour (CAMERA, research 202 §3.7) is separate work and is not part of this change.
+
+**As built.** `viewRangeExtra(state, thermal)` (`zoom.ts`): 200 in 3 and 4, 300 in 5-12 (0 there when the lens is the
+thermal's), else 0; `Zoom.renderView(thermal)` carries it beside the magnification. `thermal` is the lens's own gate
+(`sights.ts` `thermalLensFitted`): the page's body for its view and its aim's cap (`matchFirearm.ts` `thermalLens`), a
+watched player's kit and hand for his (`PovLens`). The extra follows the state at once (the game calls `FUN_001f1470` on the change), the
 magnification runs. In `WorldView.frame`:
 
 - `extendFog(scene, extra)` (`fog.ts`) recomputes the fog's uniforms from the settings the last `applyFog` stored, with
@@ -99,7 +128,11 @@ magnification runs. In `WorldView.frame`:
 scope, 0 again on exit (VIEW_RANGE_EXTRA_READING); renderView carries the magnification on screen";
 `packages/viewer/test/fog.test.ts` "the fog's far and the camera's far clip are pushed out by the view's extra and
 restored: Frostfire 200..640 becomes 200..940 in a scope and 200..840 in the binoculars, the near unchanged, the colour
-kept (FUN_001f1470: cam+0x128, +0xf0/+0x2ec, +0xec)" (the mutation 300 -> 200 fails it).
+kept (FUN_001f1470: cam+0x128, +0xf0/+0x2ec, +0xec)" (the mutation 300 -> 200 fails it; since B343 it holds the thermal
+scope's 640 too). The thermal scope: `zoom.test.ts` "a THERMAL scope keeps no extension, ...", `povLens.test.ts` "a
+watched player's THERMAL scope ...", and on the page's own path `thermalSniperPage.test.ts` "B343: ..." (the range and
+the aim's cap). The disc's side, which lens animations restore: `lensRestoreDisc.devdisc.test.ts` (dev disc), which also
+holds `viewRangeExtra` to it in every scope state.
 
 ## 3. The last LOD copy (PF-29, `LOD_LAST_KEPT_RULING`)
 
@@ -418,7 +451,7 @@ diff --git a/socomlegacy/packages/viewer/src/netPage.ts b/socomlegacy/packages/v
    /**
 @@ -503,6 +502,11 @@ export class NetPage {
    constructor(private readonly deps: NetPageDeps, private readonly url: string, private readonly map: string, private name: string, private readonly simulate?: Simulate, private readonly watch = false, rules: Rules = 'respawn') {
-     // HARD-SEAT (the review's (4)): a socket that carries the ticket opens the pinned URL only (research 169 measure 7).
+     // HARD-SEAT (the review's (4)): a socket that carries the ticket opens the pinned URL only (an unpublished note).
      if (deps.game && !isPinnedSocket(deps.game.pinned)) throw new TypeError('a game socket needs its pinned URL (pinnedMatchSocket)');
 +    this.spectator = new SpectatorView({
 +      bodies: () => this.client.bodies(), spectate: (pose) => this.deps.spectate(pose), views: () => this.deps.scenicViews?.() ?? [],
@@ -666,7 +699,7 @@ the render block beside the scoreboard read, as the brief places it; a headless 
 | name | where | status |
 |---|---|---|
 | `LOD_SCALE_READING` | scene `lod.ts` | `'range² / magnification'`: `FUN_00290aa0` D:L137045, `+0x2c8 = +0x2cc / m` by `FUN_0029b2f0` D:L142705, `+0x2cc` 1.0 live (188 U1). Owed: review; a capture of Frostfire's railings at 500 u through the binoculars |
-| `VIEW_RANGE_EXTRA_READING` | viewer `zoom.ts` | `{ nightvision: 200, binoculars: 200, scope: 300 }`: `FUN_001f0750` D:L53049 (`.data` 200.0), D:L53075 / D:L53159 (`.bss`: `CMission` +0x18c / +0x190, 200.0 / 300.0 by its constructor `FUN_002adbc0` D:L152890-152891; the optional `SEEFARTHER_BINOCS` / `SEEFARTHER_WEAPZOOM` keys, `FUN_002aab20` D:L151383-151384, absent on all 34 retail scripts; §2). Owed: a capture of the cells and `cam+0xec` across the view's states (§8.5). Was: "Owed: the `.bss` floats' writer" |
+| `VIEW_RANGE_EXTRA_READING` | viewer `zoom.ts` | `{ nightvision: 200, binoculars: 200, scope: 300 }`: `FUN_001f0750` D:L53049 (`.data` 200.0), D:L53075 / D:L53159 (`.bss`: `CMission` +0x18c / +0x190, 200.0 / 300.0 by its constructor `FUN_002adbc0` D:L152890-152891; the optional `SEEFARTHER_BINOCS` / `SEEFARTHER_WEAPZOOM` keys, `FUN_002aab20` D:L151383-151384, absent on all 34 retail scripts; §2). The scope's 300 is not kept under the thermal lens (B343: r0004 `FUN_00292980` D4:L145289, §2; reading, pending review). Owed: a capture of the cells and `cam+0xec` across the view's states (§8.5). Was: "Owed: the `.bss` floats' writer" |
 | `ALPHA_PASS_SCALE_READING` | -- | *note only*: the alpha pass's sort key is the scaled range² (`FUN_00290aa0`); one positive factor leaves the order as it is, so the port sorts by the plain range (`world.ts` `reorderAlphaPass`'s comment). No constant, no test |
 | `DETAIL_SWITCH_READING` | viewer `materialSpec.ts` (`world.ts`) | `'whole visual, no fade'`: the pass on while the centroid's scaled range² is `<=` the visual's range, off beyond (`FUN_003374c0` D:L235405-235418; 188 U2, V4 #33); the W1.6 fade retired (§4). Owed: a capture at the range's edge (Desert Glory's ground walked out past 450 u) |
 | `DETAIL_BIT14_READING` | scene `sceneGraph.ts` (viewer `world.ts`) | `'vparams word 0 bit 14'` (`VISUAL_FLAG_DETAIL`): `FUN_003b6e10` D:L308392 (188 U2); ten disc visuals carry a `detail_buff` without it. Owed: a capture of MP64's `jungletree01_roots` close up |
@@ -751,7 +784,8 @@ chunk 14 for the constructor and the setters); the port's transcription **pendin
   (public), the held item and the round mode as the shot takes them (AD-1's review, F1; was
   `ORDER_PICK_REACH_READING`'s 600).
 - **Wired** in the page's one `Fire` source (`viewer/src/matchFirearm.ts`, the line cleared by the controller):
-  `aimCap: () => cameraAimCap(d.map()?.camera?.mid, zoom.renderView().farExtra)` -- the loaded map's record and the
+  `aimCap: () => cameraAimCap(d.map()?.camera?.mid, zoom.renderView(thermalLens()).farExtra)` (the thermal scope's bare
+  MID since B343, §2) -- the loaded map's record and the
   zoom's state at each cast; both pages mount it (`matchMount.test.ts` pins the line once). The registry's
   `weapons.aim.reach` is a reading (was drift); research 84's `AIM_RAY_READING` is resolved.
 - The room: it casts no eye ray of its own for a round (`ShotCone.check`'s `bound` takes the page's eye and aim with no

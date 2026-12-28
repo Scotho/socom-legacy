@@ -5,6 +5,7 @@ import type { FireEvent } from './fire';
 import type { PlayEvent } from './play';
 import type { Stance } from './walk';
 import { cameraFloor } from './floorPick';
+import { snowAtFloor } from './snowFootsteps';
 
 /**
  * The walk's events turned into `GameAudio`'s (socomlegacy/docs/research/81 §4-§6): the body's (`Play.onEvent`: the game's
@@ -111,10 +112,21 @@ export class WalkSounds {
 
   constructor(private readonly audio: GameAudio, private readonly walk: WalkSignals) {}
 
+  private snow?: ReturnType<typeof snowAtFloor>;
+  setSnowFootsteps(triangles?: Float32Array): void {
+    this.snow = triangles?.length ? snowAtFloor(triangles) : undefined;
+  }
+
+  private floorSound(grid: Grid | null, at: Vec3): number {
+    const floor = grid && probeFloor(grid, at[0], at[1], at[2]);
+    if (!floor) return 0;
+    // READERC.ZAR materials.rdr, SOILS order + 2 (research 86 §5.1): SNOW is byte 17.
+    return this.snow?.(floor) ? 17 : floor.poly.material;
+  }
+
   /** The material under a point: the floor the ground probe picks there (`probeFloor`), its polygon's byte. */
   material(at: Vec3): number {
-    const grid = this.walk.grid();
-    return (grid && probeFloor(grid, at[0], at[1], at[2])?.poly.material) ?? 0;
+    return this.floorSound(this.walk.grid(), at);
   }
 
   /**
@@ -128,8 +140,7 @@ export class WalkSounds {
    * (`playEvent`) keep `material`.
    */
   materialAt(at: Vec3): number {
-    const grid = this.walk.sceneGrid?.() ?? this.walk.grid();
-    return (grid && probeFloor(grid, at[0], at[1], at[2])?.poly.material) ?? 0;
+    return this.floorSound(this.walk.sceneGrid?.() ?? this.walk.grid(), at);
   }
 
   /**

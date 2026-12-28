@@ -6,7 +6,7 @@ import {
 } from '../../src/console/wheelTabs';
 
 /**
- * LATER 335 (Craig's ask, 2026-10-22: "scroll wheel anywhere on the core launcher ui should go between tabs at a graceful
+ * LATER 335 (Scotho's ask, 2026-10-22: "scroll wheel anywhere on the core launcher ui should go between tabs at a graceful
  * pace (slightly debounced tick ...) - except for when scrolling scrollable regions that have overflowed content ..., and
  * for areas like settings or any submenus like replays etc."): the wheel's accumulator, its exclusions and its gate, pure
  * (`../../src/console/wheelTabs`). A notch is one L1 / R1 press, entered through `console/input.ts` (the forge seat 02's

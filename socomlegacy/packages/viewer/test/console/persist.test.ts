@@ -45,6 +45,10 @@ function fakeFetch(answers: Partial<Record<string, Answer[]>>): { fetch: typeof 
   return { fetch: fn, calls };
 }
 const NO_TIMERS = { every: () => () => {}, after: () => () => {} };
+function acceptAgreement(ctl: ConsolePage['ctl']): void {
+  if (ctl.S.ag.notice === 'Continue') ctl.press('cross');
+  if (ctl.S.overlay === 'agreement') ctl.press('cross');
+}
 const POLICY: UsagePolicyService = { policy: async () => [{ status: 0, policy: 'PLAY FAIR.', endOfText: true }] };
 const flush = async (): Promise<void> => { for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0)); };
 const success = (): Answer => ({ body: { status: MEDIUS_STATUS.Success, ticket: gen('t') } });
@@ -101,6 +105,27 @@ describe('PERSONA-PERSIST (a): "Remember me" on the console\'s sign-in (OT.R61 (
     expect([...document.querySelectorAll('#legend .cx-prompts li')].map((p) => p.textContent!.trim())).toContain('L1Remember me');
   });
 
+  it('does not write a cancelled sign-in to the card or read policy for its replacement after a slow server lookup', async () => {
+    const first = gen('old'), second = gen('new');
+    seedPersona(first);
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const { ctl, modern } = boot({ '/account/login': [success(), success()] }, 'page', async () => { await held; return HERE; });
+    const policy = vi.spyOn(POLICY, 'policy');
+    const account = ctl.A.session;
+    const cancelled = account.signIn(first, gen('pw'), true);
+    await flush();
+    expect(modern.state()).toBe('agreement');
+    await account.signOut();
+    const replacement = account.signIn(second, gen('pw'), false);
+    await flush();
+    expect(modern.account()?.name).toBe(second);
+    release();
+    await Promise.all([cancelled, replacement]);
+    expect(recordOf(first)?.SAVEPASSWORD).toBe(0);
+    expect(policy.mock.calls.filter(([q]) => q.type === 1)).toHaveLength(1);
+  });
+
   it('a ticked sign-in posts { name, password, savePassword: true } with the credentials included, and files SAVE PASSWORD: YES with the length alone', async () => {
     const name = gen('n');
     const pw = gen('pw');
@@ -111,7 +136,7 @@ describe('PERSONA-PERSIST (a): "Remember me" on the console\'s sign-in (OT.R61 (
     ctl.S.si.text = pw;
     ctl.siSubmit();
     await flush();
-    expect(logins(f.calls)).toEqual([{ path: '/account/login', credentials: INCLUDE, body: { name, password: pw, savePassword: true } }]);
+    expect(logins(f.calls)).toEqual([{ path: '/account/login', credentials: INCLUDE, body: { name, password: pw, savePassword: true, rolling: true } }]);
     const r = recordOf(name)!;
     expect([r.SAVEPASSWORD, r.PASSWORD]).toEqual([1, { length: pw.length }]);
     // No password is stored anywhere: not the card's record, not localStorage, not sessionStorage.
@@ -120,7 +145,7 @@ describe('PERSONA-PERSIST (a): "Remember me" on the console\'s sign-in (OT.R61 (
     expect(ctl.S.overlay).toBe('agreement');
   });
 
-  it("an unticked sign-in posts savePassword false with the credentials omitted, and files NO (the cookie never shown: the chain kept)", async () => {
+  it("an unticked sign-in posts savePassword false and `rolling`, and files NO (a remember cookie shown is not read: the chain kept)", async () => {
     const name = gen('n');
     const pw = gen('pw');
     seedPersona(name, true, 6);
@@ -131,7 +156,7 @@ describe('PERSONA-PERSIST (a): "Remember me" on the console\'s sign-in (OT.R61 (
     ctl.S.si.text = pw;
     ctl.siSubmit();
     await flush();
-    expect(logins(f.calls).at(-1)).toEqual({ path: '/account/login', credentials: 'omit', body: { name, password: pw, savePassword: false } });
+    expect(logins(f.calls).at(-1)).toEqual({ path: '/account/login', credentials: INCLUDE, body: { name, password: pw, savePassword: false, rolling: true } });
     const r = recordOf(name)!;
     expect([r.SAVEPASSWORD, r.PASSWORD]).toEqual([0, { length: 0 }]);
     expect(stored()).not.toContain(pw);
@@ -145,7 +170,7 @@ describe('PERSONA-PERSIST (a): the quick sign-in at the launcher\'s load (OT.R61
     seedPersona(name, true, 7);
     const { f, ctl, modern } = boot({ '/account/login': [success()] });
     await flush();
-    expect(logins(f.calls)).toEqual([{ path: '/account/login', credentials: INCLUDE, body: { name, savePassword: true } }]);
+    expect(logins(f.calls)).toEqual([{ path: '/account/login', credentials: INCLUDE, body: { name, savePassword: true, rolling: true } }]);
     expect(ctl.S.overlay).toBe('agreement');
     expect(modern.state()).toBe('agreement');
     const r = recordOf(name)!;
@@ -210,7 +235,7 @@ describe('PERSONA-PERSIST (a): Sign out keeps the token; "Forget this device" dr
     seedPersona(name, true, 5);
     const b = boot({ '/account/login': [success()] });
     await flush();                                                   // the quick sign-in
-    b.ctl.press('cross');                                            // Accept
+    acceptAgreement(b.ctl);
     expect(b.modern.state()).toBe('signed-in');
     return { ...b, name };
   }
@@ -271,7 +296,7 @@ describe('PERSONA-PERSIST (a): the page never reads the cookie (HttpOnly; the br
     seedPersona(name, true, 5);
     const { ctl } = boot({ '/account/login': [success(), success()] });
     await flush();
-    ctl.press('cross');                                              // Accept
+    acceptAgreement(ctl);
     ctl.doAct('signout'); ctl.S.confirmRow = 1; ctl.press('cross');
     await flush();
     ctl.openSignIn(); ctl.S.si.text = gen('pw'); ctl.siSubmit();
@@ -302,7 +327,7 @@ describe('PERSONA-PERSIST (a), fold A: a remembered sign-in of a persona the car
     await flush();
     addNew(first.ctl, name, pw);
     await flush();
-    expect(logins(first.f.calls).at(-1)).toEqual({ path: '/account/login', credentials: INCLUDE, body: { name, password: pw, savePassword: true } });
+    expect(logins(first.f.calls).at(-1)).toEqual({ path: '/account/login', credentials: INCLUDE, body: { name, password: pw, savePassword: true, rolling: true } });
     const r = recordOf(name)!;
     expect(r).toBeDefined();
     expect([r.SAVEPASSWORD, r.PASSWORD, r.GENDER, r.TOWN, r.HOST, r.PORT]).toEqual([1, { length: pw.length }, 0, PERSONA_TOWN_READING, HERE.host, HERE.port]);
@@ -312,7 +337,7 @@ describe('PERSONA-PERSIST (a), fold A: a remembered sign-in of a persona the car
     mountShell(document);
     const next = boot({ '/account/login': [success()] });            // a reload
     await flush();
-    expect(logins(next.f.calls)).toEqual([{ path: '/account/login', credentials: INCLUDE, body: { name, savePassword: true } }]);
+    expect(logins(next.f.calls)).toEqual([{ path: '/account/login', credentials: INCLUDE, body: { name, savePassword: true, rolling: true } }]);
     expect(next.ctl.S.overlay).toBe('agreement');
   });
 
@@ -338,7 +363,7 @@ describe('PERSONA-PERSIST (a), fold A: a remembered sign-in of a persona the car
     addNew(ctl, name, gen('pw'));
     await flush();
     expect(recordOf(name)).toBeUndefined();
-    expect(ctl.S.toast).toMatch(new RegExp(`not remembered.*${PERSONA_LIST_ROWS} personas`, 'i'));
+    expect(ctl.S.toast).toBe(`Not remembered on this card: ${PERSONA_LIST_ROWS} profiles saved for this server on this card.`);
     expect(ctl.S.toast).not.toContain('\n');
     expect(ctl.S.overlay).toBe('agreement');                         // the sign-in itself stands
   });
@@ -360,7 +385,12 @@ describe('PERSONA-PERSIST (a), fold B: the quick sign-in\'s answer arriving whil
     expect(ctl.S.overlay).toBe('news');                              // not taken from the player
     ctl.press('circle');                                             // closed: the one pending step shows
     expect(ctl.S.overlay).toBe('agreement');
-    ctl.press('cross');                                              // Accept
+    expect(ctl.S.ag.notice).toBe('Continue');
+    ctl.press('cross');
+    expect(modern.state()).toBe('agreement');                       // Continue only acknowledges the notice
+    await flush();                                                  // the deferred agreement must have its text
+    expect(ctl.S.ag.text).toBe('PLAY FAIR.');
+    ctl.press('cross');
     expect(modern.state()).toBe('signed-in');
     expect(ctl.S.overlay).toBeNull();
     ctl.render();
@@ -459,7 +489,7 @@ describe('LATER 2047: a signed-in session the next load cannot restore holds the
     ctl.S.si.text = gen('pw');
     ctl.siSubmit();
     await flush();
-    ctl.press('cross');                                              // Accept
+    acceptAgreement(ctl);
   }
   async function signOut(ctl: ConsolePage['ctl']): Promise<void> {
     ctl.doAct('signout');
@@ -492,7 +522,7 @@ describe('LATER 2047: a signed-in session the next load cannot restore holds the
   /** LATER 2057 (e): the next load's player reaches signed-in as `name` (the agreement accepted if asked). */
   async function nextLoadSignedInAs(name: string): Promise<void> {
     const n = nextLoad!;
-    if (n.modern.state() === 'agreement') { n.ctl.press('cross'); await flush(); }
+    if (n.modern.state() === 'agreement') { acceptAgreement(n.ctl); await flush(); }
     expect(n.modern.state()).toBe('signed-in');
     expect(n.modern.account()?.name).toBe(name);
   }
@@ -502,7 +532,7 @@ describe('LATER 2047: a signed-in session the next load cannot restore holds the
     seedPersona(name, true, 5);
     const { ctl, modern, f } = kept(boot({ '/account/login': [success(), success()] }));
     await flush();
-    ctl.press('cross');                                              // Accept
+    acceptAgreement(ctl);
     expect(modern.state()).toBe('signed-in');
     modern.close();                                                  // the page's pagehide (`../../src/modern/session` pageSession)
     expect(modern.state()).toBe('signed-out');
@@ -518,7 +548,7 @@ describe('LATER 2047: a signed-in session the next load cannot restore holds the
     await flush();
     expect(logins(f.calls)).toHaveLength(2);
     expect(String(logins(f.calls)[1]!.body!['name'])).toBe(name);
-    if (modern.state() === 'agreement') { ctl.press('cross'); await flush(); }
+    if (modern.state() === 'agreement') { acceptAgreement(ctl); await flush(); }
     expect(modern.state()).toBe('signed-in');
     expect(modern.account()?.name).toBe(name);
   });
@@ -539,7 +569,7 @@ describe('LATER 2047: a signed-in session the next load cannot restore holds the
     // the load's attempt, and the return's when that one ended signed out -- never skipped, never more than one more
     expect(logins(f.calls).length).toBeGreaterThanOrEqual(1);
     expect(logins(f.calls).length).toBeLessThanOrEqual(2);
-    if (modern.state() === 'agreement') { ctl.press('cross'); await flush(); }
+    if (modern.state() === 'agreement') { acceptAgreement(ctl); await flush(); }
     expect(modern.state()).toBe('signed-in');
     expect(modern.account()?.name).toBe(name);
   });
@@ -549,7 +579,7 @@ describe('LATER 2047: a signed-in session the next load cannot restore holds the
     seedPersona(name, true, 5);
     const { ctl, modern } = kept(boot({ '/account/login': [success()] }, 'page', async () => HERE, false, true));
     await flush();
-    ctl.press('cross');                                              // Accept
+    acceptAgreement(ctl);
     expect(modern.state()).toBe('signed-in');
     expect(ctl.A.session.restores?.()).toBe(false);
     expect(pageHold(ctl.S, ctl.A)).toBe('session');
@@ -561,7 +591,7 @@ describe('LATER 2047: a signed-in session the next load cannot restore holds the
     seedPersona(name, true, 5);
     const { ctl, modern } = kept(boot({ '/account/login': [success()] }));
     await flush();
-    ctl.press('cross');                                              // Accept
+    acceptAgreement(ctl);
     expect(modern.state()).toBe('signed-in');
     expect(ctl.A.session.restores?.()).toBe(true);
     expect(pageHold(ctl.S, ctl.A)).toBeNull();
@@ -603,7 +633,7 @@ describe('LATER 2047: a signed-in session the next load cannot restore holds the
     seedPersona(other);
     const { ctl, modern } = kept(boot({ '/account/login': [success(), success(), success()] }));
     await flush();
-    ctl.press('cross');                                              // the quick sign-in's agreement: Accept
+    acceptAgreement(ctl);
     await signOut(ctl);
     await signInAs(ctl, 1, true);                                    // `other`, ticked: filed YES, but not the one tried
     expect([modern.state(), modern.account()?.name, recordOf(other)!.SAVEPASSWORD]).toEqual(['signed-in', other, 1]);
@@ -623,7 +653,7 @@ describe('LATER 2047: a signed-in session the next load cannot restore holds the
     ctl.S.si.text = gen('pw');
     ctl.siSubmit();
     await flush();
-    ctl.press('cross');
+    acceptAgreement(ctl);
     expect(modern.state()).toBe('signed-in');
     expect(ctl.A.session.restores?.()).toBe(false);
     expect(pageHold(ctl.S, ctl.A)).toBe('session');

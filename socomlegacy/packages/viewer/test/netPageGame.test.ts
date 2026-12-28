@@ -13,7 +13,7 @@ import type { RemotePlayers } from '../src/remotePlayers';
 import type { WalkMode } from '../src/walk';
 
 /**
- * HARD-SEAT (research 169 measure 1 and the bridge review's N-1; research 157 §6): a game's socket on the page. Its
+ * HARD-SEAT (an unpublished note and the bridge review's N-1; research 157 §6): a game's socket on the page. Its
  * hello carries the game and the login's ticket; connect's lobby is told the socket holds the session at the accepted
  * hello (`socketHolds(true)`) and no longer at every close; a close that ends the game's seat for good -- the account's
  * other tab taking it (4006), the game ended (4007), the seat freed (4008), the room failed (1011) -- is the end, never
@@ -60,7 +60,7 @@ function page(game: boolean, extra: Partial<NetPageDeps> = {}) {
   /** Frames over `ms` of the page's clock: the retry's wait runs out within it. */
   const run = (ms: number): void => { for (let i = 0; i < 20; i++) { t += ms / 20; net.frame(1 / 60, camera, false); } };
   socket().onopen?.({} as Event);
-  return { net, socket, server, sockets, holds, ended, run, urls };
+  return { net, socket, server, sockets, holds, ended, run, urls, walk };
 }
 
 const welcome: ServerEvent = {
@@ -83,7 +83,7 @@ describe('NET-DRAIN: a game page refused while the server drains', () => {
     // the retries are the reached match's fast ones (1.5 s, then 10 s) and a resume attempt's wait is 3 s, so the test
     // steps a frame at a time until each retry's socket is made, rather than a fixed step past the old 30 s wait.
     let t = 0;
-    const next = (): void => { const n = p.sockets.length; while (p.sockets.length === n && t < 4 * SERVER_CLOSING_RETRY_MS) { p.run(100); t += 100; } };
+    const next = (): void => { const n = p.sockets.length; while (p.sockets.length === n && p.ended.length === 0 && t < 4 * SERVER_CLOSING_RETRY_MS) { p.run(100); t += 100; } };
     next();
     refused();                                                        // the first refusal: the drain's bound starts
     const start = t;
@@ -95,7 +95,11 @@ describe('NET-DRAIN: a game page refused while the server drains', () => {
       refused();
       expect(p.ended).toEqual([]);
     }
-    while (p.ended.length === 0 && t - start < 2 * SERVER_CLOSING_RETRY_MS) { next(); p.socket().onopen?.({} as Event); refused(); p.run(100); t += 100; }
+    while (p.ended.length === 0 && t - start < 2 * SERVER_CLOSING_RETRY_MS) {
+      next();
+      if (p.ended.length > 0) break;                                  // HS-143: the bound ends the seat between two sockets too
+      p.socket().onopen?.({} as Event); refused(); p.run(100); t += 100;
+    }
     expect(t - start).toBeGreaterThanOrEqual(SERVER_CLOSING_RETRY_MS);
     expect(t - start).toBeLessThan(SERVER_CLOSING_RETRY_MS + 11_000);   // the re-review's N4: within one 10 s step of the bound
     expect(p.ended).toEqual([GAME_SOCKET_CLOSED_DIALOG_READING]);
@@ -238,9 +242,10 @@ describe('PF-18: the own flinch undoes a reload the room dropped', () => {
     expect(undone).toBe(1);                                    // another player's flinch: never the page's reload
   });
 
-  // PF-19 (research 218 §3): a nonlethal blast lays `Prone cover` on a prone SEAL's mover after command `after`; the room
-  // drops a reload named past it 'proneCover' (room.ts `reload`). One sent before the blast event arrived is undone.
-  it('PF-19: a reload sent past the blast\'s `after`, then the own blast with knock proneCover: undoReload once; at or before it: none', () => {
+  // HS-064 part 2 (research 218 §3.2): a nonlethal blast lays `Prone cover` on a prone SEAL's mover after command `after`;
+  // the room takes a reload named past it (r0004 `FUN_005ba680` code 3 D4:L510829-510902), so the page's stands. Was
+  // (PF-19): undone, the room having dropped it 'proneCover'.
+  it('HS-064 part 2: a reload sent past the blast\'s `after`, then the own blast with knock proneCover: it stands (no undoReload)', () => {
     let undone = 0;
     const p = page(false, { undoReload: () => { undone++; } } as Partial<NetPageDeps>);
     p.server(welcome);
@@ -253,7 +258,24 @@ describe('PF-18: the own flinch undoes a reload the room dropped', () => {
     p.server(blast(n - 1, 'fallForward'));
     expect(undone).toBe(0);                                    // a standing knock refuses no reload (the room's neither)
     p.server(blast(n - 1, 'proneCover'));
-    expect(undone).toBe(1);                                    // past the knock: dropped 'proneCover', undone here
+    expect(undone).toBe(0);                                    // past the knock: the room took it inside the cover
+  });
+
+  it('HS-064 part 2: the walk hears of a reload the room refused, dropped in a flinch or answered stale, by its command', () => {
+    const refused: number[] = [];
+    const p = page(false, { undoReload: () => undefined, staleReload: () => undefined } as Partial<NetPageDeps>);
+    (p.walk as unknown as { reloadRefused(seq: number): void }).reloadRefused = (seq) => { refused.push(seq); };
+    p.server(welcome);
+    p.net.fireEvent(reload);
+    const n = reloadSent(p);
+    p.server({ type: 'flinch', id: 1, clip: 'seal_flinch_rarm', from: n + 1, until: n + 4 } as ServerEvent);
+    expect(refused, 'outside the window: taken').toEqual([]);
+    p.server({ type: 'flinch', id: 1, clip: 'seal_flinch_rarm', from: n, until: n + 3 } as ServerEvent);
+    expect(refused).toEqual([n]);
+    p.server({ type: 'stale', request: 'fire', seq: n } as ServerEvent);
+    expect(refused).toEqual([n]);
+    p.server({ type: 'stale', request: 'reload', seq: n } as ServerEvent);
+    expect(refused).toEqual([n, n]);
   });
 
   // P2 (the online-parity sweep's TB-1; research 85 s9.5, s12): online the white-out is the room's -- the level its gated

@@ -1,4 +1,5 @@
 import { Matrix4, Vector3 } from 'three';
+import { PIECE_POLY_BUDGET } from './ground';
 import {
   BUILTIN_MATERIALS, castRay, isGroundSurface, isWallSurface, probeFloor, probeGround, SOILS, type WorldPoly,
 } from '@s2u/scene';
@@ -10,6 +11,7 @@ import { HOSTAGE_SLOTS } from '../../../match/src/extraction';
 import type { AiMaps } from '@s2u/scene';
 import { FORGE_PLACED_MAX_ADAPTATION, placedKindsPast } from '@s2u/creator-contracts';
 import { placedHostageFit } from './hostages';
+import { breachReady } from './objectives';
 import { SPAWN_FLOOR_SLACK, spawnOnFloor, stepOfYaw } from './matchMap';
 
 /**
@@ -47,14 +49,16 @@ export const PIECE_THIN = PIECE_FLOOR_GAP;
  * Facing ignores it. Open bars are the same byte (research 199) and are not a wall in the face either.
  */
 export const INVISIBLE_DI_BYTE = BUILTIN_MATERIALS.length + SOILS.findIndex((s) => s.name === 'INVISIBLE_DI');
-/** The server's piece polygon cap (`forgeSimMap.ts` `FORGE_PIECE_POLYS_MAX`). A test holds them equal. */
-export const PIECE_POLY_BUDGET = 20_000;
+/** The server's piece polygon cap (`./ground`). */
+export { PIECE_POLY_BUDGET };
+/** LATER 3289: the most rows Check gives the open trees, each with its Jump; the row before them names every one. */
+const OPEN_TREE_ROWS = 20;
 /** Two matrices within this, element by element, are the same place. An adaptation. */
 const SAME_PLACE = 0.01;
 
 export type MapIssueKind =
   | 'spawn-floor' | 'spawn-inside' | 'spawn-facing' | 'spawn-reach' | 'spawn-count' | 'spawn-none'
-  | 'piece-float' | 'piece-buried' | 'piece-overlap' | 'missing' | 'budget' | 'bomb-missing' | 'extraction-missing' | 'escort-missing'
+  | 'piece-float' | 'piece-buried' | 'piece-overlap' | 'missing' | 'budget' | 'tree-open' | 'bomb-missing' | 'extraction-missing' | 'escort-missing'
   | 'objective-unused' | 'hostage-bound' | 'door-bound' | 'placed-bound';
 
 /**
@@ -105,6 +109,17 @@ export interface CheckedPiece {
   polys: readonly WorldPoly[] | null;
   /** Its owner path in `ground` when the hull was composed in, so its own top is not the floor under it. */
   owner: string;
+  /** Its collision off (`Piece.collision`): the room counts none of its polygons. */
+  noCollision?: true;
+  /** LATER 3289: a lent tree (`./ground` `PieceHull.lentTree`), solid in the hull or left open past its limits. */
+  tree?: 'solid' | 'open';
+}
+
+/** Numbers in rising order as the author reads them: `4, 29-30`. */
+function numberRuns(ns: readonly number[]): string {
+  const runs: [number, number][] = [];
+  for (const n of ns) { const last = runs[runs.length - 1]; if (last && n === last[1] + 1) last[1] = n; else runs.push([n, n]); }
+  return runs.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(', ');
 }
 
 /** Start points one side should have: half the room up to the original cap, the server's spread target above it. */
@@ -173,16 +188,18 @@ function walked(grid: ReturnType<typeof groundGrid>, from: readonly [number, num
  * Whether `at` is on a floor a disc slot can walk to. 'far' when every slot is past `REACH_MAX_PACES` (the walk is
  * skipped, as the side-to-side walk is). Disc roofs are ordinary floors (ditype bit 0), so a cap that is not a floor
  * is a different finding; this is the one that catches a floor the slots cannot reach.
+ * 'partly' (row 49 of the Forge review of 2026-12-22): the slots near enough were walked from and none reached it, but
+ * others were too far to walk from at all -- so not every slot was tried, and the check says less.
  */
-function fromDisc(grid: ReturnType<typeof groundGrid>, at: readonly [number, number, number], disc: readonly DiscSpawn[]): 'ok' | 'no' | 'far' {
-  let near = false;
+function fromDisc(grid: ReturnType<typeof groundGrid>, at: readonly [number, number, number], disc: readonly DiscSpawn[]): 'ok' | 'no' | 'partly' | 'far' {
+  let near = false, skipped = false;
   for (const d of disc) {
     const w = walked(grid, d.at, at[0], at[2]);
-    if (w === 'far') continue;
+    if (w === 'far') { skipped = true; continue; }
     near = true;
     if (typeof w === 'number' && Math.abs(w - at[1]) <= SPAWN_FLOOR_SLACK) return 'ok';
   }
-  return near ? 'no' : 'far';
+  return !near ? 'far' : skipped ? 'partly' : 'no';
 }
 
 /** A vertex this close to the lowest is on the bottom, and is probed. */
@@ -230,13 +247,17 @@ function extentOf(polys: readonly WorldPoly[], m: readonly number[]): PieceExten
   return { minY, samples, slight: thinEdge || !polys.some((p) => isGroundSurface(p)) };
 }
 
-/** How `minY` sits on the floors under one sample. A floor within `PIECE_FLOOR_GAP` above the bottom is still support. */
-function seatAt(ys: readonly number[], minY: number): 'ok' | 'float' | 'buried' {
-  const support = ys.filter((y) => y <= minY + 0.5).sort((a, b) => b - a)[0];
-  if (support !== undefined) return minY > support + PIECE_FLOOR_GAP ? 'float' : 'ok';
-  const above = ys.filter((y) => y > minY).sort((a, b) => a - b)[0];
-  if (above === undefined) return 'float';
-  return minY < above - PIECE_FLOOR_GAP ? 'buried' : 'ok';
+/**
+ * How `minY` sits on the floors under one sample (`ys`, every floor's height there). A floor within `PIECE_FLOOR_GAP`
+ * above OR below the bottom is support, whichever floor it is (row 48 of the Forge review of 2026-12-22: the nearest
+ * floor below was taken and the rest never looked at, so a crate sunk 2 units into a platform 20 units up was judged
+ * against the ground and called floating). With none that near: floating where a floor lies below (one hanging under a
+ * roof has a floor above too, and is floating), buried where floors lie only above. Pure; exported for its test.
+ */
+export function seatAt(ys: readonly number[], minY: number): 'ok' | 'float' | 'buried' {
+  if (ys.some((y) => Math.abs(y - minY) <= PIECE_FLOOR_GAP)) return 'ok';
+  if (ys.some((y) => y < minY)) return 'float';
+  return ys.length ? 'buried' : 'float';
 }
 
 function samePlace(a: readonly number[], b: readonly number[]): boolean {
@@ -273,7 +294,11 @@ export function checkMap(
     if (!spawnOnFloor(grid, ground, at)) issues.push({ kind: 'spawn-floor', text: `${name} is not on a floor.`, at });
     else if (discSpawns && discSpawns.length > 0) {
       const reached = fromDisc(grid, at, discSpawns);
-      if (reached === 'no') issues.push({ kind: 'spawn-floor', text: `${name} stands where no disc spawn can walk.`, at });
+      // The words say what was tried (row 49): a straight line from each disc spawn, never a way around -- "stands where
+      // no disc spawn can walk" claimed more, before every Play, of a good spawn behind a building. A note, not a
+      // problem, where some disc spawn was too far to walk from at all.
+      if (reached === 'no') issues.push({ kind: 'spawn-floor', text: `A straight walk from the disc's spawns did not reach ${name}; a way around was not tried.`, at });
+      else if (reached === 'partly') notes.push(`A straight walk from the disc's nearer spawns did not reach ${name}; a way around was not tried, and the spawns further off were not walked from.`);
       else if (reached === 'far') discFar = true;
     }
     const inside = insideWall(grid, at[0], at[1], at[2]);
@@ -328,13 +353,28 @@ export function checkMap(
     }
   }
 
+  // Breach (game type 1) plays on a bomb start and the SEALs' site (`./objectives` `breachReady`): the layout's own pair,
+  // or the base map's own pair (`baseExtraction.bomb`) -- never the base's start with a placed site, which Play does not
+  // take (`forgeTypeUnplayable`). A browser adaptation's warning, each part missing named. Row 46 of the Forge review of
+  // 2026-12-22: the check had no rule for it, said "No problems", and Play then ran the base's own mode with no card.
+  if (layout.objectives?.gameType === 1) {
+    const bomb = layout.objectives.bomb;
+    const base = baseExtraction.bomb;
+    if (!breachReady(bomb) && !(base?.start && base.seal)) {
+      if (!bomb?.start) issues.push({ kind: 'bomb-missing', text: 'Breach has no bomb start: place one with the Bomb tool.', at: null });
+      if (!bomb?.sites.some((s) => s.team === 0)) issues.push({ kind: 'bomb-missing', text: 'Breach has no SEAL site: place one with the Site SEAL tool.', at: null });
+    }
+  }
+
   // Demolition (game type 2) plays the layout's bomb only whole: a start and one site for each planting team
   // (`./objectives` `bombReady`, the room's rule). A browser adaptation's warning, each part missing named.
   // With no bomb start of its own the layout plays the base map's (`./objectives` `applyForgeObjectives`): its StartBomb
   // and its tents (`baseExtraction.bomb`, those the layout has not deleted) count -- a disc Demolition map plays as is.
   if (layout.objectives?.gameType === 2) {
     const bomb = layout.objectives.bomb;
-    const own = bomb?.start ? null : baseExtraction.bomb ?? null;
+    // The base's parts count only where the base HAS a start (row 47 of the Forge review of 2026-12-22): the page passes
+    // a record for every map base, all false on one with no bomb, and that record was read in place of the placed sites.
+    const own = !bomb?.start && baseExtraction.bomb?.start ? baseExtraction.bomb : null;
     if (!bomb?.start && !own?.start) issues.push({ kind: 'bomb-missing', text: 'Demolition has no bomb start: place one with the Bomb tool.', at: null });
     if (own ? !own.seal : !bomb?.sites.some((s) => s.team === 0)) issues.push({ kind: 'bomb-missing', text: 'Demolition has no SEAL site: place one with the Site SEAL tool.', at: null });
     if (own ? !own.terrorist : !bomb?.sites.some((s) => s.team === 1)) issues.push({ kind: 'bomb-missing', text: 'Demolition has no Terrorist site: place one with the Site Terrorist tool.', at: null });
@@ -433,7 +473,19 @@ export function checkMap(
     }
   }
 
-  const total = polyCount ?? pieces.reduce((n, p) => n + (p.polys?.length ?? 0), 0);
+  // LATER 3289: the lent trees past their limits (`./ground` `openLentTrees`; trees, and barrels, desks and poles too): how many, which, and a Jump to the first of them.
+  const open = pieces.filter((p) => p.tree === 'open');
+  if (open.length > 0) {
+    const one = open.length === 1;
+    issues.push({
+      kind: 'tree-open', at: null,
+      text: `${open.length} piece${one ? ' is' : 's are'} drawn but not solid: too many props that are only scenery on their own map stand close together, or the map is past its collision limit. Players and shots pass through piece${one ? '' : 's'} ${numberRuns(open.map((p) => p.index + 1))}.`,
+    });
+    for (const p of open.slice(0, OPEN_TREE_ROWS)) issues.push({ kind: 'tree-open', text: `Piece ${p.index + 1} (${p.asset}) is drawn but not solid.`, at: atOf(p.m) });
+  }
+
+  // Neither a lent tree nor a piece with its collision off is in the sum a lobby refuses by, as in the room's.
+  const total = polyCount ?? pieces.reduce((n, p) => n + (p.tree || p.noCollision ? 0 : p.polys?.length ?? 0), 0);
   if (total > PIECE_POLY_BUDGET) {
     issues.push({
       kind: 'budget',

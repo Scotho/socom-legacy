@@ -72,6 +72,109 @@ describe.skipIf(!MP72)(`Crossroads' switches on the page (XR-04)${MP72 ? '' : ` 
     expect(page.target()?.action).toBe(index);
   });
 
+  it('lane SJ R3 and R9: a tcm press sends nothing and asks for the menu; a picked row sends THAT row record with the press surface; the mask greys and refuses with no ask', () => {
+    // Crossroads two levers given the Sujo radios fields (radio_call_1/2: team 0, tcm, action_helo.tif, their descriptors;
+    // research 174 section 4) and the map root name, CALL AIRSTRIKE (mission.rdr Tcm NODEACTION_ROOTNAME).
+    const radios = (team: 'seal' | 'terrorist' | null) => {
+      const map = simMapFromBytes(MP72!, 'RUN/MP72.ZDB');
+      const whiskey = map.meta!.actions.findIndex((x) => x.node === 'seal_callstrike_1');
+      const foxtrot = map.meta!.actions.findIndex((x) => x.node === 'terrorist_callstrike_1');
+      const fields = (descriptor: string) => ({ team: 0, teams: [0], tcm: true, bitmap: 'action_helo.tif', descriptor });
+      const actions = map.meta!.actions.map((x, i) => (i === whiskey ? { ...x, ...fields('AIRSTRIKE ON WHISKEY') } : i === foxtrot ? { ...x, ...fields('AIRSTRIKE ON FOXTROT') } : x));
+      const world = new WorldState({ ...map.meta!, actions, tcmName: 'CALL AIRSTRIKE' }, map.ground, map.grid, {});
+      world.applyInitial();
+      const feet: V3 = [1089.5, 90.3, 1851.6], sent: ClientEvent[] = [];
+      const aim = () => {
+        const eye: V3 = [feet[0], feet[1] + EYE_HEIGHT, feet[2]];
+        const d = FACE.map((v, k) => v - eye[k]!), l = Math.hypot(...d);
+        return { eye, far: eye.map((v, k) => v + (d[k]! / l) * 200) };
+      };
+      const page = new ActionPage({ world: () => world, feet: () => feet, aim, net: () => ({ role: 'player', send: (ev) => sent.push(ev), lastSeq: () => 7 }), team: () => team });
+      return { page, world, sent, whiskey, foxtrot };
+    };
+    const own = radios('seal');
+    expect(own.page.prompt()).toBe('helo');
+    expect(own.page.shownCaption()).toBe('CALL AIRSTRIKE');                  // the root name, never the descriptor
+    expect(own.page.shownAllowed()).toBe(true);
+    expect(own.page.action()).toBe(true);                                    // the button taken
+    expect(own.sent).toEqual([]);                                            // FUN_00592d50 D:L452013-452014: nothing run, nothing sent
+    expect(own.world.busy).toBe(false);
+    expect([own.page.takeNodeActionAsk(), own.page.takeNodeActionAsk()]).toEqual([true, false]);
+    const menu = own.page.nodeAction()!;
+    expect(menu.root).toBe('CALL AIRSTRIKE');
+    expect(menu.rows.map((r) => [r.label, r.enabled])).toEqual([['AIRSTRIKE ON WHISKEY', true], ['AIRSTRIKE ON FOXTROT', true]]);
+    menu.rows[1]!.pick();                                                    // FOXTROT, picked at the WHISKEY radio
+    expect(own.sent).toMatchObject([{ type: 'action', seq: 7, action: own.foxtrot, surface: { path: 'worldmodel/seal_callstrike_1' } }]);
+    // The other team: greyed (UNAVAILABLE), its press taken and nothing asked or sent; its rows all disabled.
+    const other = radios('terrorist');
+    expect(other.page.prompt()).toBe('helo');
+    expect(other.page.shownAllowed()).toBe(false);
+    expect(other.page.action()).toBe(true);
+    expect([other.sent, other.page.takeNodeActionAsk()]).toEqual([[], false]);
+    expect(other.page.nodeAction()!.rows.map((r) => r.enabled)).toEqual([false, false]);
+    // A map without tcm records offers no node-action menu.
+    expect(setUp().page.nodeAction()).toBeNull();
+  });
+
+  /** Crossroads' two levers as Sujo's radios on a page of the SEALs', the reticle at `state.at` from `state.feet`. */
+  const radiosPage = () => {
+    const map = simMapFromBytes(MP72!, 'RUN/MP72.ZDB');
+    const whiskey = map.meta!.actions.findIndex((x) => x.node === 'seal_callstrike_1');
+    const foxtrot = map.meta!.actions.findIndex((x) => x.node === 'terrorist_callstrike_1');
+    const fields = (descriptor: string) => ({ team: 0, teams: [0], tcm: true, bitmap: 'action_helo.tif', descriptor });
+    const actions = map.meta!.actions.map((x, i) => (i === whiskey ? { ...x, ...fields('AIRSTRIKE ON WHISKEY') } : i === foxtrot ? { ...x, ...fields('AIRSTRIKE ON FOXTROT') } : x));
+    const world = new WorldState({ ...map.meta!, actions, tcmName: 'CALL AIRSTRIKE' }, map.ground, map.grid, {});
+    world.applyInitial();
+    const state: { feet: V3; at: readonly number[] } = { feet: [1089.5, 90.3, 1851.6], at: FACE };
+    const sent: ClientEvent[] = [];
+    const aim = () => {
+      const eye: V3 = [state.feet[0], state.feet[1] + EYE_HEIGHT, state.feet[2]];
+      const d = state.at.map((v, k) => v - eye[k]!), l = Math.hypot(...d);
+      return { eye, far: eye.map((v, k) => v + (d[k]! / l) * 200) };
+    };
+    const make = (): ActionPage => new ActionPage({ world: () => world, feet: () => state.feet, aim, net: () => ({ role: 'player', send: (ev) => sent.push(ev), lastSeq: () => 7 }), team: () => 'seal' });
+    return { state, sent, foxtrot, make };
+  };
+
+  it('lane SJ review S2: the radio is resolved at the pick -- off the plate or behind it a pick sends nothing; the menu opened with no press at a radio, a pick sends the row record with the current surface', () => {
+    const { state, sent, foxtrot, make } = radiosPage();
+    const page = make();
+    // Pressed at radio 1, the menu asked; then the reticle leaves the radio before the pick.
+    expect(page.action()).toBe(true);
+    expect(page.takeNodeActionAsk()).toBe(true);
+    const held = page.nodeAction()!;
+    expect(held.rows.map((r) => r.enabled)).toEqual([true, true]);
+    state.at = [FACE[0]!, FACE[1]! + 60, FACE[2]!];
+    // No tcm record named now: FUN_0022ef10 enables no row, and a pick of a row drawn before sends nothing.
+    expect(page.nodeAction()!.rows.map((r) => r.enabled)).toEqual([false, false]);
+    held.rows[1]!.pick();
+    // The same from behind it: the face is met from its back, which the action query never names.
+    state.at = FACE; state.feet = [1089.5, 90.3, 1831.6 - 20];
+    expect(page.nodeAction()!.rows.map((r) => r.enabled)).toEqual([false, false]);
+    held.rows[1]!.pick();
+    expect(sent).toEqual([]);
+    // Back at the radio with no press (the command menu opened by its own key, the root enabled): a pick sends the row
+    // record with the surface the player names now.
+    state.feet = [1089.5, 90.3, 1851.6];
+    const fresh = make();                                                    // never pressed: no radio press behind it
+    const surface = fresh.target()!.surface;
+    const open = fresh.nodeAction()!;
+    expect(open.rows.map((r) => r.enabled)).toEqual([true, true]);
+    open.rows[1]!.pick();
+    expect(sent).toMatchObject([{ type: 'action', seq: 7, action: foxtrot, surface }]);
+  });
+
+  it('RADIO_ROW_NO_REACH_READING: past the radio\'s reach there is no prompt and no press, but the menu\'s rows are enabled and a pick is sent', () => {
+    // 31 u off the face, past its 30 u reach: no prompt and nothing for the action button (`FUN_00592d50` asks the
+    // reach), but the rows stand enabled and a pick is sent (`FUN_0022ef10` D:L81192 does not).
+    const { state, sent, foxtrot, make } = radiosPage(), page = make();
+    state.feet = [1089.5, 90.3, 1831.6 + 31];
+    expect([page.prompt(), page.target(), page.action(), page.takeNodeActionAsk()]).toEqual([null, null, false, false]);
+    expect(page.nodeAction()!.rows.map((r) => r.enabled)).toEqual([true, true]);
+    page.nodeAction()!.rows[1]!.pick();
+    expect(sent).toMatchObject([{ type: 'action', seq: 7, action: foxtrot, surface: { path: 'worldmodel/seal_callstrike_1' } }]);
+  });
+
   // P8 (SWITCH_PREDICT_ADAPTATION): was "and never runs the world itself" -- the press is now presented here at once, as
   // the room's `action` event's presentation run (no node or valve changed), and the room's word settles it.
   it("the action sends {type:'action'} with the struck path and point and presents it here at once, changing no node (P8)", () => {

@@ -17,7 +17,7 @@ import { Button, REWIND_CEILING_MS_ADAPTATION, TICK_HZ, type BodyState, type Com
 import { ShotCone, type AimMover } from '../src/net/shotCone';
 import { NetPage, type NetPageDeps } from '../src/netPage';
 import { POV_LEAD_CAP_TICKS, POV_LEAD_SLEW_ADAPTATION, PovLead, PovLens, povLeadAt } from '../src/povLens';
-import type { RemotePlayers } from '../src/remotePlayers';
+import type { BodyTicks, RemotePlayers } from '../src/remotePlayers';
 import { asNetClient, ReplayClient, type LoadedSegment } from '../src/replay/replayClient';
 import type { WalkMode } from '../src/walk';
 import { body, header } from './replayFixture';
@@ -222,6 +222,7 @@ async function watch(
   let now = 0;
   const replay = new ReplayClient(Promise.resolve(segment(shot, o.more, o.extra)), { name: 'Watcher', map: 'MP2', now: () => now });
   const drawn: { bodies: BodyState[]; at: number; tick: number | null | undefined; subject?: { id: number; drawnTick: number | null | undefined } }[] = [];
+  const shade: { ticks: BodyTicks | null } = { ticks: null };
   const effects: unknown[][] = [];
   const hud = new Hud();
   hud.postMessage = (() => undefined) as typeof hud.postMessage;
@@ -232,6 +233,7 @@ async function watch(
   const remote = {
     setTeam: () => undefined, setType: () => undefined, setKit: () => undefined, forget: () => undefined, died: () => undefined,
     clear: () => undefined, bodies: () => [], flinch: () => undefined, setEscortee: () => undefined, setOpacity: () => undefined,
+    setBodyTicks: (t: BodyTicks | null) => { shade.ticks = t; },
     frame: (_dt: number, bodies: readonly BodyState[], _c: unknown, _r: unknown, tick?: number | null, subject?: { id: number; drawnTick: number | null | undefined }) => {
       drawn.push({ bodies: bodies.map((b) => ({ ...b })), at: now, tick, ...(subject ? { subject } : {}) });
     },
@@ -262,19 +264,48 @@ async function watch(
     step({}, 0.05);
     expect(net.spectator.povShown).toBe(true);
   }
-  return { replay, net, drawn, effects, step, now: () => now };
+  return { replay, net, drawn, effects, step, shade, now: () => now };
 }
 
 /** Bravo's x in each frame drawn from `from` on, against the replay tick then. */
 const bravo = (d: { bodies: BodyState[] }): number => d.bodies.find((b) => b.id === 5)!.feet[0];
 
 describe('LATER 1709 (b1): the Player\'s View draws the others at the watched player\'s lead', () => {
+  it('keeps a recorded camera adjustment at Out out of the final picture until Resume', async () => {
+    const r = await watch({ viewTick: SHOT_TICK - 10 }, true);
+    try {
+      r.replay.beginPlayback({ start: SHOT_TICK - 5, end: SHOT_TICK, once: true });
+      r.step({}, 0.25);
+      expect(r.replay.serverTick()).toBe(SHOT_TICK);
+      expect(r.net.spectator.povShown).toBe(true);
+      expect(bravo(r.drawn.at(-1)!)).toBe(SHOT_TICK - 2); // final included snapshot
+      r.replay.play();
+      r.step({}, 0.05);
+      expect(bravo(r.drawn.at(-1)!)).toBeCloseTo(r.replay.serverTick() - 10, 6);
+    } finally { r.net.close(); }
+  });
+
   it('after his round judged 10 ticks back, every frame in the view draws Bravo 10 ticks behind the replay\'s tick', async () => {
     const r = await watch({ viewTick: SHOT_TICK - 10, cone: 20 }, true);
     while (r.replay.serverTick() < SHOT_TICK + 1) r.step({}, 0.05);
     r.drawn.length = 0;
     for (let i = 0; i < 10; i++) r.step({}, 0.05);
     for (const d of r.drawn) expect(bravo(d)).toBeCloseTo(r.replay.serverTick(d.at) - 10, 6);
+    r.net.close();
+  });
+
+  it('BODY-SHADE: the tick each body is shaded at is the one it is drawn at -- a replay\'s own, Bravo\'s 10 behind, Alpha\'s not', async () => {
+    const r = await watch({ viewTick: SHOT_TICK - 10, cone: 20 }, true);
+    while (r.replay.serverTick() < SHOT_TICK + 1) r.step({}, 0.05);
+    for (let i = 0; i < 5; i++) {
+      r.step({}, 0.05);
+      const d = r.drawn.at(-1)!, at = r.replay.serverTick(d.at), ticks = r.shade.ticks!;
+      expect(d.tick ?? null, 'the events\' clock stays inert in a replay').toBeNull();
+      expect(ticks.tickOf(3)).toBeCloseTo(at, 6);
+      expect(ticks.tickOf(5)).toBeCloseTo(at - 10, 6);
+      expect(ticks.placeAt(5, ticks.tickOf(5)!)![0]).toBeCloseTo(bravo(d), 6);
+      expect(ticks.placeAt(5, 100)![0]).toBeCloseTo(100, 6);
+    }
     r.net.close();
   });
 

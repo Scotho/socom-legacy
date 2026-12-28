@@ -4,14 +4,14 @@ import { padInput } from '../src/gamepad';
 import { BodyFlag, type ServerEvent } from '../src/net/protocol';
 import { walkingMatch, type WalkingMatchDeps } from '../src/xboxPrototype/walkingMatch';
 
-function setup(rules: 'classic' | 'respawn' = 'classic') {
+function setup(rules: 'classic' | 'respawn' = 'classic', alpha = 1) {
   let roomSeconds = 0, expired = false, now = 0;
   const bodies = [
     { id: 7, feet: [0, 0, 0], yaw: 0, flags: 0 },
     { id: 8, feet: [10, 0, 0], yaw: 0, flags: BodyFlag.Alive },
     { id: 9, feet: [20, 0, 0], yaw: 0, flags: BodyFlag.Alive },
   ];
-  const client = { id: 7, role: 'player', team: 'seal', state: 'open', bodies: () => bodies, roomSecondsDead: () => roomSeconds,
+  const client = { id: 7, role: 'player', team: 'seal', state: 'open', bodies: () => bodies, roomSecondsDead: () => roomSeconds, deathAlpha: () => alpha,
     healthOf: vi.fn((): number | null => null) };
   const walk = { mode: () => 'walk', isDead: () => true, setMode: vi.fn(), resumeBody: vi.fn(), setDead: vi.fn(),
     gridOfGround: () => null, queueRespawnAction: vi.fn(() => true), setDeathKiller: vi.fn(), setDeathPose: vi.fn(), setFlinchPose: vi.fn(), pushHeard: vi.fn() };
@@ -50,6 +50,23 @@ it('waits for the real corpse expiry and the room clock, then queues respawn on 
   match.input(idle, false); match.input({ ...idle, action: true }, false);
   match.input({ ...idle, action: true }, false);
   expect(walk.queueRespawnAction).toHaveBeenCalledOnce();
+});
+
+// LATER 1843 (atlas LEADS L204; reading, pending review; research 91 §4.1): the room's gate, past 5 s and the fade from
+// the alpha the body died with (`deathFadeS`: 10 x alpha), read on the room's ticks as heard and the client's `deathAlpha`.
+it('LATER 1843: a body killed at alpha 0.2 is ready only past 5 s, one at alpha 0.8 not at 7.5 s and at 8 s', () => {
+  const low = setup('respawn', 0.2);
+  low.match.event({ type: 'kill', victim: 7, killer: null } as ServerEvent, 0);
+  low.expire();
+  low.time(6000, 2); expect(low.match.respawnReady(), 'alpha 0.2, the room at 2 s: its fade run out, not 5 s').toBe(false);
+  low.time(6000, 5); expect(low.match.respawnReady(), 'alpha 0.2, the room at 5 s: strictly past only').toBe(false);
+  low.time(6000, 5 + 1 / 60); expect(low.match.respawnReady(), 'alpha 0.2, one tick past 5 s').toBe(true);
+  const high = setup('respawn', 0.8);
+  high.match.event({ type: 'kill', victim: 7, killer: null } as ServerEvent, 0);
+  high.expire();
+  high.time(9000, 7.5); expect(high.match.respawnReady(), 'alpha 0.8, the room at 7.5 s').toBe(false);
+  high.time(9000, 8 - 1 / 60); expect(high.match.respawnReady(), 'alpha 0.8, one tick short of 8 s').toBe(false);
+  high.time(9000, 8); expect(high.match.respawnReady(), 'alpha 0.8, the room at 8 s: its fade run out').toBe(true);
 });
 
 it('does not let a held Action released under an overlay become a respawn after it closes', () => {
@@ -99,3 +116,16 @@ it('uses only server-provided teammate health', () => {
   match.frame(0);
   expect(hud.setSpectator).toHaveBeenLastCalledWith(expect.objectContaining({ followed: { name: 'Ally', health: 1 } }));
 });
+
+// OT.R282 (the full page: `../src/netPage`'s objective lines): an owner's respawn match shows nothing of the map's own mission.
+it.each([['MP1', 'respawn', 0], ['MP1', 'classic', 1], ['MP61', 'respawn', 0], ['MP52', 'respawn', 0], ['MP6', 'respawn', 0], ['MP2', 'respawn', 1]] as const)(
+  '%s, %s: the banner names the map\'s objective %i time(s), at a join and at a round\'s start', (map, rules, lines) => {
+    const { match, hud } = setup(rules);
+    const roundAudio = { roundStart: vi.fn(), markDecided: vi.fn() };
+    match.setSound({ screen: vi.fn(), roundAudio, audio: { roundCues: () => ({ objective: { 0: [{ text: 'THE MISSION', scale: 1, waitBefore: 0 }] } }) } } as never);
+    match.event({ type: 'welcome', map: `RUN/${map}.ZDB`, id: 7, role: 'player', team: 'seal', rules, round: 1, rounds: 1, phase: 'play', players: [] } as unknown as ServerEvent, 0);
+    expect(hud.startRound.mock.lastCall![0].objective).toHaveLength(lines);
+    match.event({ type: 'roundStart', round: 1, rounds: 1 } as ServerEvent, 0);
+    expect(hud.startRound.mock.lastCall![0].objective).toHaveLength(lines);
+    expect(match.missionSilent()).toBe(lines === 0);
+  });

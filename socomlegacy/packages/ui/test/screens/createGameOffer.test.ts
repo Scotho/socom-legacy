@@ -1,8 +1,10 @@
+import { CROSSROADS_XMAS_OPEN, mapVariant, variantName } from '@s2u/archive/mapNames';
+import { ownerRespawnMap } from '@s2u/archive/respawnMaps';
 import { describe, expect, it } from 'vitest';
 import { UiVarManager } from '../../src/uiVars';
 import { ValveStore } from '../../src/valves';
 import type { ZAnimUiCommand } from '../../src/zanimRuntime';
-import { CreateGameCommands, playListNumbers, type MissionRecord } from '../../src/screens/createGameCommands';
+import { availableMissionRows, CreateGameCommands, playListNumbers, playListVariants, type MissionRecord } from '../../src/screens/createGameCommands';
 import { createGameRig, HAVE, WORLD } from './createGameRig';
 
 /**
@@ -25,7 +27,13 @@ import { createGameRig, HAVE, WORLD } from './createGameRig';
  * SUPPRESSION (`missionlist.rdr` TYPE 5), the 10th record, after SANDSTORM and before GUIDANCE; listed with RESPAWN on and
  * off, as RAT'S NEST. DT (lane DT; the owner's word of 2026-12-09: "Let's bite off death trap and sujo, death trap planned
  * for thursday and sujo planned for sunday"): sixteen -- DEATH TRAP (MP11) joins, EXTRACTION (`missionlist.rdr` TYPE 4),
- * the 21st record, after BLOOD LAKE and before THE RUINS; classic only, as FISH HOOK.
+ * the 21st record, after BLOOD LAKE and before THE RUINS; classic only, as FISH HOOK. SJ (the owner's word of 2026-12-09,
+ * above, and of 2026-12-13 in the main controller's seat: "we are going to build and have sujos list entry ready for
+ * release, assuming it is ready"): seventeen -- SUJO (MP61) joins, BREACH (`missionlist.rdr` TYPE 1), the 4th record,
+ * after FOXHUNT and before ENOWAPI; classic only (not SUPPRESSION), as DEATH TRAP. SS (lane MAPS piece 10; the owner's
+ * word of 2026-12-19 in the main controller's seat: "Would like sandstorm next"; held out of every release host's MAPS line,
+ * the offer his own step): eighteen -- SANDSTORM (MP73) joins the list, BREACH (`missionlist.rdr` TYPE 1), the 9th record,
+ * after CROSSROADS and before CHAIN REACTION; classic only, as SUJO.
  * DAY-4 (DAY.R5, DAY.R7; DAY-R1 accepted MP5 day): ABANDONED (DAY)'s row, [5, 'ABANDONED (DAY)'], follows ABANDONED's
  * wherever ABANDONED is listed, so its number 5 shows twice in these lists; OT.R158 (the owner accepted Rat's Nest (Day),
  * 2026-11-25): RAT'S NEST (DAY)'s row follows RAT'S NEST's the same way, so 8 shows twice.
@@ -35,8 +43,10 @@ const cmd = (fn: string, arg = 'NA'): ZAnimUiCommand => ({ anim: 'init_cg_screen
 
 const MISSIONS: MissionRecord[] = [
   { number: 51, name: 'VIGILANCE', type: 5, multiplayer: true }, { number: 52, name: 'THE MIXER', type: 3, multiplayer: true },
-  { number: 53, name: 'FOXHUNT', type: 3, multiplayer: true }, { number: 64, name: 'SHADOW FALLS', type: 5, multiplayer: true }, { number: 71, name: 'FISH HOOK', type: 4, multiplayer: true },
-  { number: 72, name: 'CROSSROADS', type: 2, multiplayer: true }, { number: 81, name: 'CHAIN REACTION', type: 5, multiplayer: true },
+  { number: 53, name: 'FOXHUNT', type: 3, multiplayer: true }, { number: 61, name: 'SUJO', type: 1, multiplayer: true },
+  { number: 62, name: 'ENOWAPI', type: 1, multiplayer: true }, { number: 64, name: 'SHADOW FALLS', type: 5, multiplayer: true }, { number: 71, name: 'FISH HOOK', type: 4, multiplayer: true },
+  { number: 72, name: 'CROSSROADS', type: 2, multiplayer: true }, { number: 73, name: 'SANDSTORM', type: 1, multiplayer: true },
+  { number: 81, name: 'CHAIN REACTION', type: 5, multiplayer: true },
   { number: 82, name: 'GUIDANCE', type: 3, multiplayer: true },
   { number: 83, name: 'REQUIEM', type: 2, multiplayer: true }, { number: 1, name: 'BLIZZARD', type: 2, multiplayer: true },
   { number: 2, name: 'FROSTFIRE', type: 5, multiplayer: true }, { number: 5, name: 'ABANDONED', type: 5, multiplayer: true },
@@ -57,44 +67,48 @@ function rows(offered?: () => readonly number[] | null, o: { present?: (n: numbe
   return playListNumbers(uiVars.find('ROWS')?.value);
 }
 
-describe("CREATE GAME lists the sixteen maps in eighteen rows (V13-2, V13-3, DF-14, B5, RN-1, R41, OT.R193, R993, DT; DAY-4's ABANDONED (DAY) and OT.R158's RAT'S NEST (DAY) after their maps), narrowed by the server's offer when it names one, never widened (OT.R58)", () => {
-  it("no offer handed in, or the server naming none (null): the eighteen rows, in missionlist.rdr's order -- the release unchanged", () => {
-    expect(rows()).toEqual([51, 52, 53, 64, 71, 72, 81, 83, 1, 2, 5, 5, 6, 7, 8, 8, 11, 12]);
-    expect(rows(() => null)).toEqual([51, 52, 53, 64, 71, 72, 81, 83, 1, 2, 5, 5, 6, 7, 8, 8, 11, 12]);
+const crossroadsRows = CROSSROADS_XMAS_OPEN ? [72, 72] : [72];
+
+describe("CREATE GAME lists the eighteen maps with the optional seasonal row (V13-2, V13-3, DF-14, B5, RN-1, R41, OT.R193, R993, DT, SJ, SS; DAY-4's ABANDONED (DAY) and OT.R158's RAT'S NEST (DAY) after their maps), narrowed by the server's offer when it names one, never widened (OT.R58)", () => {
+  it("no offer handed in, or the server naming none (null): the twenty rows, twenty-one with the seasonal row while it is open (OT.R251, 16c7521984), in missionlist.rdr's order -- the release unchanged", () => {
+    expect(rows()).toEqual([51, 52, 53, 61, 64, 71, ...crossroadsRows, 73, 81, 83, 1, 2, 5, 5, 6, 7, 8, 8, 11, 12]);
+    expect(rows(() => null)).toEqual([51, 52, 53, 61, 64, 71, ...crossroadsRows, 73, 81, 83, 1, 2, 5, 5, 6, 7, 8, 8, 11, 12]);
   });
 
-  it('the server\'s offer: the sixteen among it, in missionlist.rdr\'s order (not the answer\'s); a map outside the sixteen (MP10, MP82) never listed', () => {
-    expect(rows(() => [72, 2, 10])).toEqual([72, 2]);
-    expect(rows(() => [10, 82, 51, 72, 2, 7])).toEqual([51, 72, 2, 7]);
+  it('the server\'s offer: the eighteen among it, in missionlist.rdr\'s order (not the answer\'s); a map outside the eighteen (MP10, MP82, MP62) never listed', () => {
+    expect(rows(() => [72, 2, 10])).toEqual([...crossroadsRows, 2]);
+    expect(rows(() => [10, 82, 51, 72, 2, 7])).toEqual([51, ...crossroadsRows, 2, 7]);
     expect(rows(() => [12, 10, 1, 82])).toEqual([1, 12]);             // V13-2, V13-3: BLIZZARD and THE RUINS served are listed
     expect(rows(() => [6, 10, 71, 82])).toEqual([71, 6]);             // DF-14: FISH HOOK and DESERT GLORY served are listed
     expect(rows(() => [5, 10, 64, 82])).toEqual([64, 5, 5]);          // B5: SHADOW FALLS and ABANDONED served are listed (DAY-4: and ABANDONED (DAY))
     expect(rows(() => [8, 10, 82])).toEqual([8, 8]);                  // RN-1: RAT'S NEST served is listed (OT.R158: and RAT'S NEST (DAY))
     expect(rows(() => [53, 10, 82, 52])).toEqual([52, 53]);           // R41: THE MIXER and FOXHUNT served are listed; GUIDANCE (ESCORT too) is not
-    expect(rows(() => [1, 83, 10, 82, 72])).toEqual([72, 83, 1]);     // OT.R193: REQUIEM served is listed, after CROSSROADS and before BLIZZARD
-    expect(rows(() => [83, 82, 81, 10, 72])).toEqual([72, 81, 83]);   // R993: CHAIN REACTION served is listed, after CROSSROADS and before REQUIEM; GUIDANCE is not
+    expect(rows(() => [1, 83, 10, 82, 72])).toEqual([...crossroadsRows, 83, 1]);     // OT.R193: REQUIEM served is listed, after CROSSROADS and before BLIZZARD
+    expect(rows(() => [83, 82, 81, 10, 72])).toEqual([...crossroadsRows, 81, 83]);   // R993: CHAIN REACTION served is listed, after CROSSROADS and before REQUIEM; GUIDANCE is not
     expect(rows(() => [12, 11, 10, 82])).toEqual([11, 12]);           // DT: DEATH TRAP served is listed, after BLOOD LAKE (not offered) and before THE RUINS
+    expect(rows(() => [64, 62, 61, 53, 82])).toEqual([53, 61, 64]);   // SJ: SUJO served is listed, after FOXHUNT and before SHADOW FALLS; ENOWAPI (BREACH too) is not
+    expect(rows(() => [81, 73, 62, 72, 10])).toEqual([...crossroadsRows, 73, 81]);   // SS: SANDSTORM served is listed, after CROSSROADS and before CHAIN REACTION; ENOWAPI is not
   });
 
   it('an offer of none, or of none of the four, lists none; Medley and Random are never listed; a mission whose archive is absent stays out', () => {
     expect(rows(() => [])).toEqual([]);
     expect(rows(() => [10, 82])).toEqual([]);
     expect(rows(() => [254, 255, 10, 2])).toEqual([2]);
-    expect(rows(() => [72, 2, 10], { present: (n) => n !== 2 })).toEqual([72]);
+    expect(rows(() => [72, 2, 10], { present: (n) => n !== 2 })).toEqual([...crossroadsRows]);
   });
 
   it('the offer is read at each GetAvailableMPMissions: an answer that lands later is the one listed', () => {
     let offer: readonly number[] | null = null;
-    expect(rows(() => offer)).toEqual([51, 52, 53, 64, 71, 72, 81, 83, 1, 2, 5, 5, 6, 7, 8, 8, 11, 12]);
+    expect(rows(() => offer)).toEqual([51, 52, 53, 61, 64, 71, ...crossroadsRows, 73, 81, 83, 1, 2, 5, 5, 6, 7, 8, 8, 11, 12]);
     offer = [7, 10];
     expect(rows(() => offer)).toEqual([7]);
   });
 
   it('BAM.R4 / P537 (an adaptation: a developer\'s test server): only the server\'s CREATE_GAME_ALL_MAPS word (allMaps true) lists its whole offer; false or absent, the four as above', () => {
-    expect(rows(() => [72, 2, 10], { allMaps: () => true })).toEqual([72, 2, 10]);
+    expect(rows(() => [72, 2, 10], { allMaps: () => true })).toEqual([...crossroadsRows, 2, 10]);
     expect(rows(() => [10, 82], { allMaps: () => true })).toEqual([82, 10]);
-    expect(rows(() => [72, 2, 10], { allMaps: () => false })).toEqual([72, 2]);
-    expect(rows(() => null, { allMaps: () => true })).toEqual([51, 52, 53, 64, 71, 72, 81, 83, 1, 2, 5, 5, 6, 7, 8, 8, 11, 12]);
+    expect(rows(() => [72, 2, 10], { allMaps: () => false })).toEqual([...crossroadsRows, 2]);
+    expect(rows(() => null, { allMaps: () => true })).toEqual([51, 52, 53, 61, 64, 71, ...crossroadsRows, 73, 81, 83, 1, 2, 5, 5, 6, 7, 8, 8, 11, 12]);
   });
 });
 
@@ -162,3 +176,32 @@ describe.skipIf(!HAVE)(`an offer of no map (no host up): the screen copes${HAVE 
   });
 });
 
+
+describe('The Crossroads Christmas slot in CREATE GAME', () => {
+  const respawnAlso = (n: number, type: number, variant?: string) => ownerRespawnMap(`MP${n}`, type, variant);
+  const mp72 = MISSIONS.filter((m) => m.number === 72);
+  const offer = (respawn: boolean) => availableMissionRows(mp72, { respawn, respawnAlso, variantOffered: () => true });
+
+  it('lists both its versions with respawn off and on (OT.R282), and the prune keeps repeated positions', () => {
+    const both = offer(false);
+    expect(playListNumbers({ type: 'array', value: both })).toEqual([72, 72]);
+    const event = offer(true);
+    expect(event).toEqual(both);
+    expect(playListVariants({ type: 'array', value: event })).toEqual([1]);
+    expect(JSON.stringify(event)).toContain(variantName(72, 'xmas'));
+    const uiVars = new UiVarManager(), valves = new ValveStore();
+    const c = new CreateGameCommands({
+      uiVars, valves: () => valves, event: () => undefined, row: () => undefined, missions: () => mp72, respawnAlso,
+    });
+    uiVars.set(uiVars.add('SELECTED', null, 2), { type: 'array', value: [...both, ...both] });
+    c.RemoveNonSuppressionMaps(cmd('RemoveNonSuppressionMaps', 'SELECTED'), null as never, undefined);
+    const selected = uiVars.find('SELECTED')!.value;
+    expect(playListNumbers(selected)).toEqual([72, 72, 72, 72]);
+    expect(playListVariants(selected)).toEqual([1, 3]);
+  });
+
+  it('requires packaged data even when the server offers all development maps', () => {
+    const accepted = mapVariant(72, 'xmas')!.accepted;
+    expect(rows(() => [72], { allMaps: () => true })).toEqual(accepted ? [72, 72] : [72]);
+  });
+});

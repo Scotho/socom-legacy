@@ -74,15 +74,16 @@ describe('FORGE lobby: the ARMORY in the window', () => {
   it('a change goes to the room (the source\'s send) and is held for the next opening; nothing is written to the browser\'s storage', async () => {
     const { a, f, sent } = setup();
     await a.open();
-    f.deps().change(exit(2), 'terrorist');
-    expect(sent).toEqual([exit(2)]);
+    const change: ArmoryExit = { ...exit(2), picks: [{ slot: 4, id: 5 }] };
+    f.deps().change(change, 'terrorist');
+    expect(sent).toEqual([change]);
     // The screen's own store (Square's save) is the session's: the browser's storage is never written (FG.R21).
     f.deps().store!.set('s2u.armory.v1.MP2.terrorist', '{"charSet":6,"items":[1,2,3,4,5],"valid":true}');
     expect(f.deps().store!.get('s2u.armory.v1.MP2.terrorist')).toContain('charSet');
     expect(localStorage.length).toBe(0);
     f.shut();
     await a.open();
-    expect(f.st.opened.at(-1)).toEqual({ type: 2, kit: KIT });
+    expect(f.st.opened.at(-1)).toEqual({ type: 2, kit: KIT, picks: [{ slot: 4, id: 5 }] });
   });
 
   it('its close returns to the lobby view', async () => {

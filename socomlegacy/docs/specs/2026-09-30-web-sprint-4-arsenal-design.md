@@ -9,7 +9,7 @@
 
 ## 1. What was asked, and how it is read
 
-The owner (Craig), 2026-09-30, verbatim in substance:
+The owner (Scotho), 2026-09-30, verbatim in substance:
 
 - **Build out the full in-game weapon-select menu** — "the original game's UI that opens a weapon-selection menu to
   swap weapons and equipment".

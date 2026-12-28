@@ -12,7 +12,7 @@ direction of the project's owner. The owner sets the goals and the priorities, p
 where a question is not settled by evidence. Since 2026-10-02 a second developer, Chris, works in the same repository
 through OpenAI Codex sessions (the online lane); the two kinds of session share one set of rules -- the root
 `AGENTS.md` (imported by `CLAUDE.md`) -- and one way of handing work over and reviewing it
-([`COLLABORATION.md`](COLLABORATION.md)). The agents do the research, write the code and the tests, review each
+(`COLLABORATION.md`). The agents do the research, write the code and the tests, review each
 other's work, and keep the notes. Agent-written commits carry a `Co-Authored-By` trailer naming the model. Nothing here
 was merged because an agent said it was right: the rule is [the parity rule](MISSION.md#the-parity-rule), and a test,
 a measurement or a console frame.
@@ -27,8 +27,7 @@ a measurement or a console frame.
 | Unit tests | Vitest (with jsdom where a DOM is needed) | fast, per package (`packages/*/vitest.config.ts`, `tools/vitest.config.ts`) |
 | Browser tests | Playwright (`packages/viewer/e2e/`), against real maps from your own disc | the picture, the HUD, the walk and multiplayer checked in a real browser |
 | Server | Node, `ws` (WebSocket), bundled with esbuild | one authoritative process, one room per map |
-| Deploy | a Docker image (non-root, health-checked), Compose with Caddy for HTTPS/WSS, a systemd unit for hosts without Docker, `deploy.sh` | [`../deploy/README.md`](../deploy/README.md) |
-| The gate | `bash workflow/gate.sh`, run locally: the typecheck, the three suites, the build, the guards' tests, the staged leak (central's release staged and leak-checked, LATER 386), the leak check and gitleaks, with a record a pull request quotes; there is no CI (OT.R15) | `--no-data` reproduces a host without game data, where the fixture-backed tests that need the whole disc skip. `--e2e-per-file` runs the browser specs one file to a Playwright run and browser (about 4-4.5 GB a run, issue #117) in place of `--e2e`'s one run. Every step has a hard limit (`STEP_LIMIT_S`, overridden per host by `S2U_GATE_STEP_LIMIT_S=<name>=<seconds>,...`), past which its process tree is stopped and the step is recorded as a red `TIMEOUT` |
+| The gate | `bash workflow/gate.sh`, run locally: the typecheck, the three suites, the build, the page leak (the built page leak-checked as the hosts do, LATER 2969), the guards' tests, the staged leak (central's release staged and leak-checked, LATER 386), the leak check and gitleaks, with a record a pull request quotes; there is no CI (OT.R15) | `--no-data` reproduces a host without game data, where the fixture-backed tests that need the whole disc skip. `--e2e-per-file` runs the browser specs one file to a Playwright run and browser (about 4-4.5 GB a run, issue #117) in place of `--e2e`'s one run. Every step has a hard limit (`STEP_LIMIT_S`, overridden per host by `S2U_GATE_STEP_LIMIT_S=<name>=<seconds>,...`), past which its process tree is stopped and the step is recorded as a red `TIMEOUT` |
 
 ## Ground truth
 
@@ -54,8 +53,7 @@ searched. A reading that has not been measured on a console is called a reading,
 
 ## Confidence, and the test that holds each level
 
-Every behaviour, value and screen sits at one of three levels; its research note says which, and the
-[corpus](corpus/llms.txt) carries it. ([`DATA_SOURCES.md`](DATA_SOURCES.md) "Confidence" is the same definition from
+Every behaviour, value and screen sits at one of three levels; its research note says which. ([`DATA_SOURCES.md`](DATA_SOURCES.md) "Confidence" is the same definition from
 the data's side.) The definition, word for word the same there, in MISSION and in the root `AGENTS.md`
 (`tools/test/conventions.test.ts` compares the four):
 
@@ -92,14 +90,14 @@ What each level takes and the test that pins it:
 - **Where parity is established, a test holds it.** A reading or proven behaviour without a regression test that
   fails on drift is owed one; a change that turns such a test red is a change away from the original and is refused
   unless the evidence moved (MISSION, "Validation is our confidence measure"). How such a test is written, in which
-  tier, and how the parity registry names it: [`TESTING.md`](TESTING.md).
+  tier, and how the parity registry names it: `TESTING.md`.
 - **The evidence ledger.** A report says what kind of evidence it has, and keeps the kinds apart: a **physical
   playtest** (a person, a device, a build named), a **rendered browser run** (Playwright, which backend, automated
   input), a **unit test** run (the command and the counts), a **capture comparison**, a **source inspection** (read,
   not run). They are never merged into one "pass"; evidence from another build is not evidence for this one; a
   skipped, filtered or incomplete run is recorded as such with its counts ("79 skipped" is not "79 passed"). The habit
   is Chris's (`chris/browser-beta-integration` d578f347, `integrations/browser-beta-v5/INTEGRATION-HANDOFF.md`,
-  "Evidence ledger"); every handoff carries it ([`COLLABORATION.md`](COLLABORATION.md), "The handoff").
+  "Evidence ledger"); every handoff carries it (`COLLABORATION.md`, "The handoff").
 
 **A practice of the controller's, for the owner to confirm (2026-12-04, HUMAN_TASKS H517).** A behaviour change on the
 simulation track that rests on a code reading alone is not offered as a release candidate until a capture of the
@@ -109,23 +107,22 @@ the port already did, and the branch written on the reading was stopped unmerged
 
 ## Research notes as evidence
 
-Every non-obvious behaviour has a numbered note in [`research/`](research/) (71-460 for the web project, 160-167, 220 and 221 on `agent/online` until it lands; 300 records the Weapon Exchange audit, 301 the original taunts audit, 302 the original Options and the Chat menu's other branches, 303 the original victory dances and 304 the original gameplay audio, in Chris's range (300+); the PC project's
+Every non-obvious behaviour has a numbered note in [`research/`](research/) (71-463 for the web project, 160-167, 220 and 221 on `agent/online` until it lands; 300 records the Weapon Exchange audit, 301 the original taunts audit, 302 the original Options and the Chat menu's other branches, 303 the original victory dances and 304 the original gameplay audio, in Chris's range (300+); the PC project's
 notes are in `desktop@be557831:docs/research/`, the `ref/desktop` submodule). A note opens with its answers, then shows the work: the
 file offsets, the counts over all 22 maps, the functions and lines read, what is settled, what is not and what would
 settle it, and the placeholders by name. Code comments cite the note and section (`research 84 §3`) and the function
-(`FUN_005c2670`), so a reader can go from a line of code to the evidence and back. The
-[corpus](corpus/llms.txt) indexes every section of every note and the files that cite it.
+(`FUN_005c2670`), so a reader can go from a line of code to the evidence and back.
 
 ## Specs, plans and rulings
 
-Web sprints 1 to 4 each had a design spec and a plan (under [`specs/`](specs/) and [`plans/`](plans/)), sprint 5 a plan
+Web sprints 1 to 4 each had a design spec and a plan (under [`specs/`](specs/) and `plans/`), sprint 5 a plan
 alone: sprint 1, the engine's world (the maps as the engine drew them); sprint 2, the SEAL in the world (the player:
 camera, speeds, clips, weapons, HUD, sound, effects); sprint 3, the round (respawn multiplayer on a central server);
 sprint 4, the arsenal; sprint 5, the ARMORY. Since the mission (web sprint 6) the spec is the [roadmap](roadmap/README.md) -- each task's block in its
 segment file, the order in [`roadmap/SPRINTS.md`](roadmap/SPRINTS.md) -- and a plan orders, assigns and records;
-[`plans/README.md`](plans/README.md) indexes them. A plan's `## Log` is its live record. Decisions are numbered rulings
+`plans/README.md` indexes them. A plan's `## Log` is its live record. Decisions are numbered rulings
 (`W3.R1` ...), dated and reasoned, and the owner can overturn any by number. What only the owner can do or decide is a
-row in [`HUMAN_TASKS.md`](HUMAN_TASKS.md), with its source and what waits on it.
+row in `HUMAN_TASKS.md`, with its source and what waits on it.
 
 ## Play-tests become rulings and research
 
@@ -162,10 +159,6 @@ compare the port with the game:
 
 ## Before anything is public
 
-The repository is private (the owner, 2026-10-02). The leak check (`python -m workflow.release.leakcheck`) runs in
-the commit and push hooks and in the gate and refuses key material, tokens, private addresses, home directories and
-files the `.gitignore` refuses; it is never skipped.
-What of the disc the private repository may hold is RS.R8 ([`MISSION.md`](MISSION.md), "Game data in git"): decoded
-data in notes and tests, and -- once a later task sets the size policy -- fixtures and goldens under named
-directories. This repository is not deployed (OT.R31), and a build hosts no game data but the owner's named exceptions (OT.R34). Before the repository could ever be made public, those
-fixtures, goldens and their history are purged ([`HUMAN_TASKS.md`](HUMAN_TASKS.md) H60).
+Never commit key material, tokens, private addresses, home directories or files the `.gitignore` refuses.
+The public copy holds data decoded from the disc in notes and tests, and no disc files; its one exception is the picture
+data of two day maps (`packages/viewer/src/variants/data/`).

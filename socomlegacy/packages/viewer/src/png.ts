@@ -111,15 +111,21 @@ export interface InflateOptions {
   slice?: number;
   /** Counted as the run goes: the input bytes fed, the output bytes read. */
   stats?: { fed: number; out: number };
+  /**
+   * LATER 3152: count the output and drop it -- the answer to "how large is this once unpacked" without holding it
+   * (`./forge/geometry/geometryFile` `unpackedSize`). The result is then empty; `stats.out` is the size.
+   */
+  drop?: boolean;
 }
 /**
- * Inflates `data` (`format` 'deflate' is zlib, 'deflate-raw' a zip member's) by the browser's `DecompressionStream`,
+ * Inflates `data` (`format` 'deflate' is zlib, 'deflate-raw' a zip member's, 'gzip' a Forge geometry asset's: LATER
+ * 3152) by the browser's `DecompressionStream`,
  * fed a slice at a time and stopping as soon as the output passes `limit` bytes: returns the bytes, 'over' past the
  * limit, or 'bad' for a stream that does not inflate -- bytes after the stream's end included (the browser refuses
  * them; node's `inflateSync`, the generator's, ignores them: a named difference, conventions §10).
  */
-export async function inflateBounded(data: Uint8Array, format: 'deflate' | 'deflate-raw', limit: number, options: InflateOptions = {}): Promise<Uint8Array | 'over' | 'bad'> {
-  const { prefix } = options, slice = Math.max(1, options.slice ?? INFLATE_SLICE_BYTES), stats = options.stats;
+export async function inflateBounded(data: Uint8Array, format: 'deflate' | 'deflate-raw' | 'gzip', limit: number, options: InflateOptions = {}): Promise<Uint8Array | 'over' | 'bad'> {
+  const { prefix, drop } = options, slice = Math.max(1, options.slice ?? INFLATE_SLICE_BYTES), stats = options.stats;
   let stream: { writable: WritableStream<Uint8Array>; readable: ReadableStream<Uint8Array> };
   try { stream = new DecompressionStream(format) as unknown as typeof stream; } catch { return 'bad'; }
   // The writes are gated here, not by the stream's backpressure (node's adapter drains its input whatever is unread):
@@ -142,7 +148,7 @@ export async function inflateBounded(data: Uint8Array, format: 'deflate' | 'defl
     if (x.r.done) { ended = true; return true; }
     length += x.r.value.byteLength;
     if (stats) stats.out += x.r.value.byteLength;
-    chunks.push(x.r.value);
+    if (!drop) chunks.push(x.r.value);
     if (stop()) return true;
     pending = next();
     arm();
@@ -175,6 +181,7 @@ export async function inflateBounded(data: Uint8Array, format: 'deflate' | 'defl
   writer.releaseLock();
   reader.releaseLock();
   const joined = (): Uint8Array => {
+    if (drop) return new Uint8Array(0);
     const out = new Uint8Array(length);
     let o = 0;
     for (const c of chunks) { out.set(c, o); o += c.length; }

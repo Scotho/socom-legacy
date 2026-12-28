@@ -47,8 +47,8 @@ function firstByName(models: SceneNode[], lower = false): Map<string, number[]> 
 }
 
 /** The same matrix, or the node absent from both (Vigilance's `pipe`: `soundData.ts` `emitterPosition`). */
-const same = (a: readonly number[] | undefined, b: readonly number[] | undefined): boolean =>
-  a === undefined || b === undefined ? a === b : a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+const same = (a: ArrayLike<number> | undefined, b: ArrayLike<number> | undefined): boolean =>
+  a === undefined || b === undefined ? a === b : a.length === b.length && Array.from(a).every((v, i) => Object.is(v, b[i]));
 
 describe.skipIf(LEVELS.length === 0)(`LATER 707: the page's other graph readers take r0004's edits${LEVELS.length ? '' : ' (SOCOM_DISC absent: skipped)'}`, () => {
   it(`effectData: every ambient effect's node at its patched place (${LEVELS.length} levels)`, async () => {

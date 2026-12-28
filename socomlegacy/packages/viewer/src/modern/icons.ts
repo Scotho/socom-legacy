@@ -54,6 +54,7 @@ const SHAPES = {
   swords: [['path', 'M4 4l10 10M4 4v4M4 4h4'], ['path', 'M20 4L10 14M20 4v4M20 4h-4'], ['path', 'M7 17l-3 3M17 17l3 3M8 13l3 3M16 13l-3 3']],
   /** An eye: spectators (MU-3). */
   eye: [['path', 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z'], ['circle', 12, 12, 3]],
+  'eye-off': [['path', 'M3 3l18 18M10 5.2Q11 5 12 5c6.5 0 10 7 10 7s-1 2-3.1 3.9M6 6.7C3.4 8.5 2 12 2 12s3.5 7 10 7q2.5 0 4.6-1.2M10 10a3 3 0 0 0 4 4']],
   /** Two chasing arrows: refresh, retry (MU-3). */
   refresh: [['path', 'M20 11a8 8 0 0 0-14.3-4.9L4 8'], ['path', 'M4 3v5h5'], ['path', 'M4 13a8 8 0 0 0 14.3 4.9L20 16'], ['path', 'M20 21v-5h-5']],
   /** A broken link to the server: not reachable (MU-3). */
@@ -92,11 +93,51 @@ const SHAPES = {
   armory: [['circle', 12, 12, 7], ['path', 'M12 2v5M12 17v5M2 12h5M17 12h5'], ['circle', 12, 12, 1]],
   /** An "i" in a ring: the shell's adaptation badge (MU-8c). */
   info: [['circle', 12, 12, 9], ['path', 'M12 11v5M12 8h.01']],
+  /** Three connected nodes for sharing a replay. */
+  share: [['circle', 5, 12, 3], ['circle', 18, 5, 3], ['circle', 18, 19, 3], ['path', 'M7.7 10.6l7.6-4.2M7.7 13.4l7.6 4.2']],
+  /** A question mark inside the same ring for controls and help. */
+  help: [['circle', 12, 12, 9], ['path', 'M9.5 9a2.6 2.6 0 1 1 4 2.2Q12 12.2 12 13.5M12 17h.01']],
   // MU2-8, the select-backed roller (`./roller`, the design system's `.cx-roller`).
   /** A chevron left: a roller's step back (the console's own `left`, `src/console/icons.ts`). */
   'chevron-left': [['path', 'M15 5l-7 7 7 7']],
   /** A chevron right: a roller's step on (the console's own `right`). */
   'chevron-right': [['path', 'M9 5l7 7-7 7']],
+  // REPLAY-CLIPS, the replay viewer's clip line (`./replays/clips`).
+  /** A camera: clip mode, a stretch of the replay saved as a video. */
+  video: [['rect', 3, 6, 12, 12, 2], ['path', 'M15 10.5l6-3.5v10l-6-3.5']],
+  /** Media controls. A numbered jump, a repeat, the clip editor and list tools. */
+  'skip-back': [['path', 'M4 10a9 9 0 1 1 1 8M4 4v6h6']],
+  'skip-ahead': [['path', 'M20 10a9 9 0 1 0-1 8M20 4v6h-6']],
+  repeat: [['path', 'M3 11V9a3 3 0 0 1 3-3h14l-3-3M20 6l-3 3M21 13v2a3 3 0 0 1-3 3H4l3 3M4 18l3-3']],
+  link: [['path', 'M10 14l4-4M8 11l-3 3a4 4 0 0 0 6 6l3-3M16 13l3-3a4 4 0 0 0-6-6l-3 3']],
+  clapperboard: [['rect', 3, 9, 18, 12, 2], ['path', 'M3 11L2 5l17-3 1 6M6 5l3 4M12 4l3 4']],
+  /** Replay roster: the state of a player at the current tick. */
+  skull: [['path', 'M8 21v-4C1 14 3 3 12 3s11 11 4 14v4zM12 18v3'], ['circle', 9, 11, 1.4], ['circle', 15, 11, 1.4]],
+  'event-list': [['path', 'M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13']],
+  'filter-list': [['path', 'M3 5h18M6 12h12M9 19h6']],
+  /** Scissors for trimming either end of a clip. */
+  scissors: [['circle', 6, 6, 3], ['circle', 6, 18, 3], ['path', 'M8.2 8.2L20 20M8.2 15.8L20 4']],
+  /** An opening bracket and a line on from it: the clip starts here. */
+  'clip-in': [['path', 'M9 5H5v14h4'], ['path', 'M10 12h9']],
+  /** A line up to a closing bracket: the clip ends here. */
+  'clip-out': [['path', 'M15 5h4v14h-4'], ['path', 'M5 12h9']],
+  /** An arrow down into a tray: save the clip as a file. */
+  download: [['path', 'M12 4v11'], ['path', 'M7 11l5 5 5-5'], ['path', 'M5 20h14']],
+  /** A square: stop the recording. */
+  stop: [['rect', 6, 6, 12, 12, 2]],
+  /** A ring round a dot: record the clip. */
+  record: [['circle', 12, 12, 8], ['circle', 12, 12, 3.5]],
+  /** A bin with its lid: delete the clip. */
+  trash: [['path', 'M4 7h16'], ['path', 'M9.5 7V4.5h5V7'], ['path', 'M6.5 7l1 13h9l1-13'], ['path', 'M10.5 11v5.5M13.5 11v5.5']],
+  /** A ring with four ticks: the kills of the recording, to clip one. */
+  target: [['circle', 12, 12, 6], ['path', 'M12 3v4M12 17v4M3 12h4M17 12h4']],
+  // REPLAY-FULLSCREEN and REPLAY-STATS, the replay viewer's two tools (`./replays/fullScreen`, `./replays/statsSwitch`).
+  /** Four corners outward: full screen (REPLAY-FULLSCREEN). */
+  fullscreen: [['path', 'M4 9V4h5'], ['path', 'M15 4h5v5'], ['path', 'M20 15v5h-5'], ['path', 'M9 20H4v-5']],
+  /** Four corners inward: leave full screen (REPLAY-FULLSCREEN). */
+  'fullscreen-exit': [['path', 'M9 4v5H4'], ['path', 'M20 9h-5V4'], ['path', 'M15 20v-5h5'], ['path', 'M4 15h5v5']],
+  /** Three bars of a tally: the watched player's stats over a replay, shown or hidden (REPLAY-STATS). */
+  stats: [['path', 'M5 20v-7'], ['path', 'M12 20V5'], ['path', 'M19 20v-11']],
 } as const satisfies Record<string, readonly Shape[]>;
 
 export type IconName = keyof typeof SHAPES;

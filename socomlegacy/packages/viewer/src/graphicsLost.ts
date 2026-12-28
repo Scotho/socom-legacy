@@ -47,6 +47,7 @@
  * uploaded -- and the match's loop and every user of the renderer (the menus' GPU frame, the glow, the post passes)
  * handed the new one. Until that exists the reload (keeping the seat, `./seatKeep`) is the way back.
  */
+import { XBOX_AGENT_TOKEN_ADAPTATION } from './deviceClass';
 import { tabSettings } from './pageStore';
 export interface GraphicsLostInfo { api: string; message: string; reason?: string | null }
 
@@ -190,6 +191,9 @@ function notice(doc: Document, mark: string, role: string, text: string): HTMLEl
   return el;
 }
 
+/** On an Xbox a pad reaches a page's buttons only through the browser's own pointer. */
+export const XBOX_NOTICE_BUTTONS_LINE = 'To use these buttons, hold the Menu button and choose Use browsing controls.';
+
 /** One notice on the page, over everything, replacing an earlier one. */
 export function showGraphicsLost(doc: Document, info: GraphicsLostInfo, at: Date = new Date()): HTMLElement {
   const el = notice(doc, 'data-graphics-lost', 'alert', graphicsLostText(info, at));
@@ -210,6 +214,12 @@ export function showGraphicsLost(doc: Document, info: GraphicsLostInfo, at: Date
       });
       made.push(button);
       el.append(' ', button);
+    }
+    // No button is focused: on a PC the next Space or Enter would reload the page in the middle of a match.
+    if (made.length && XBOX_AGENT_TOKEN_ADAPTATION.test(doc.defaultView?.navigator.userAgent ?? '')) {
+      const p = doc.createElement('p');
+      p.textContent = XBOX_NOTICE_BUTTONS_LINE;
+      el.append(p);
     }
   }
   return el;

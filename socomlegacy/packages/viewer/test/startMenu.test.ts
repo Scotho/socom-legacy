@@ -882,7 +882,7 @@ describe('MATCH-01: one wiring -- both matches mount the menu (OT.R43), the fron
       expect(s, f).toContain('runAndTalk: () => startMenu.runAndTalk(),');
       expect(s, f).toContain('runAndTalk: startMenu.runAndTalk() }');
       expect(s, f).toContain('voiceMask: (on) => { taunts.headset.setVoiceMask(on); },');
-      expect(s, f).toContain('opened: () => { taunts.reset(); },');
+      expect(s, f).toContain(`opened: () => { taunts.reset(); ${f === 'main.ts' ? '' : 'throws.'}grenade.cancelMenuHold(); },`);   // START-PIN: a held wind-up is not thrown
     }
     expect(src('matchMount.ts')).toContain('startMenu.dispose();');
     expect(src('matchMount.ts')).toContain('startMenuOptions?: StartMenuOptions;');

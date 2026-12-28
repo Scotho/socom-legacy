@@ -22,7 +22,7 @@ const mem = memInfoMb(meminfo);
 const heap = pageBuildHeapMb(process.env.NODE_OPTIONS, usableMb, defaultMb, mem);
 console.error(heap === null
   ? `page build: Node's heap as it is (${/--max[-_]old[-_]space[-_]size/.test(process.env.NODE_OPTIONS ?? '') ? 'NODE_OPTIONS sets it' : `default ${defaultMb} MB`}; usable ${usableMb} MB)`
-  : `page build: Node's heap ${heap} MB (default ${defaultMb} MB; usable ${usableMb} MB${mem ? `; available ${mem.availableMb} MB, swap free ${mem.swapFreeMb} MB` : ''}; LATER 1158, 1210)`);
+  : `page build: Node's heap ${heap} MB (default ${defaultMb} MB; usable ${usableMb} MB${mem ? `; available ${mem.availableMb} MB, swap free ${mem.swapFreeMb} MB` : ''})`);
 const run = spawnSync(process.execPath, [...(heap === null ? [] : [`--max-old-space-size=${heap}`]), vite, 'build', ...process.argv.slice(2)], { stdio: 'inherit' });
 if (run.error) { console.error(`page build: ${run.error.message}`); process.exit(1); }
 // LATER 1210: a kill is named (FIREHUGE2's OOM kill printed only `build failed`) and still exits 1, never 128 + its number:

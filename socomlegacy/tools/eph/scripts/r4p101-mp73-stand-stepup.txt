@@ -1,0 +1,9 @@
+# EPH script (tools/eph/script.ts grammar: <t_ms> <input> <pressure>). R4P-101 (climbs: the crouched step-up 1.0 further; AS-11, L17/L82/L91), case r4p101-mp73-stand-stepup: the STANDING control.
+# Rig: the online rig (eph-run-online, two r0004 consoles on our Horizon, online_match --phase match --map MP73 --keep), played on console B (the host) by the shadow1 rig tools (PostMessage keys; the prepared macros 6/7/8 in the rig Pad1) after a SET-UP placement of B by PINE writes on B's own console (feet x5 copies + y +0x2e4 + the model position, yaw quaternion; logged, never health or the round), actor pointer 0x435618 checked live first. A gets no input.
+# The spot: MP73 Sandstorm worldmodel/g5789/climb2: appflags 4, a vertical face 7.5 u tall (y 63.0..70.5; the step band, over 5 to 10: FUN_005b3ce0 class 4 climbs at once with no press, D:L469266-469276; r0004 0x005b7cc0 AlignForClimb lines the step up), facing +x at x 1086.2, z 807.6..839.3.
+# Logged every frame (PINE): the frame word 0x4a7cd0; B posture +0x174, action +0x534, feet +0x1c.
+# Set-up: B placed ~20 u east of the face at z 823, facing -x (yaw 90), standing (light-Triangle taps until posture 0).
+# Tests: a standing walk (lup 0.5) into the face: the step-up's start, its line-up (feet y and x per frame through Step up) and its end on the top.
+# Look: the action sequence (Step up's id), the feet's x at the line-up and at the end, y over 63 -> 70.5; three trials.
+1000 lup 0.5
+5000 lup 0

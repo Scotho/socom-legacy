@@ -1,10 +1,10 @@
 /**
- * The lines a round's start is measured on (SVC-23b, research 169 §7 measure 5 (b)): the room's refusal of a start a
+ * The lines a round's start is measured on (SVC-23b, an unpublished note): the room's refusal of a start a
  * wall stands before (`room.ts` `startRefused`) and the page's own test of its muzzle before a round leaves it
  * (`../fire` `ray`, LATER 366), one source for both (OT.R80).
  *
  * A check the port added, with no original: the console fires from the posed muzzle wherever it stands, a barrel poked
- * past a post's edge included. OT.R80 (Craig's option 1, 2026-10-23) retires that round, an intended divergence by the
+ * past a post's edge included. OT.R80 (Scotho's option 1, 2026-10-23) retires that round, an intended divergence by the
  * owner's ruling: a muzzle these lines meet a wall on sends its round from the head, so the page and the room agree and
  * a round cannot pass the wall the barrel poked through.
  */
@@ -63,19 +63,11 @@ export function startWalled(grid: Grid, b: StartBody, to: readonly number[], adm
 }
 
 /**
- * DG-JAIL-DOORWAY [adaptation: an intentional divergence approved by the owner, OT.R170 (2026-11-29); a player's request
- * of 2026-11-28, "desert glory where you can lean in the c4 wall and throw nades ... its been a glitch since og s2 but we
- * should patch it"]. The collision owners that shut Desert Glory's jail at its C4 doorway (research 256 section 5.5;
- * research 175 section 5.1): the C4 wall's two intact faces (`access1/good_parts`, 6 u apart), the jail's front wall
- * either side of it, and the partition that meets them. Each wall is a hollow pair of faces wound outward, and a hand
- * throw's checks and flight start at the hand and meet a hull face from its front only (`../throwCommit` `throwClear`,
- * `handOpenCast`; `@s2u/scene` `GRENADE_FLIGHT_ONE_SIDED_READING`), so a body pressed to one puts its hand inside it --
- * the release point stands up to 10.5 u out from the feet (`THROW_ANIMS`) -- and the grenade leaves by the far face: 466
- * of the 6,678 standing throws those checks let go from the spots a body reaches here end across the wall
- * (`viewer/test/dgJailDoorwayThrow.test.ts`, the MP6 fixture). By `CollisionOwner.path`; all seven are MP6's and no
- * other archive's on the disc, the campaign's included (`viewer/test/dgJailDoorway.disc.test.ts`). The walls are named,
- * not every wall: the same release through any other thin wall is the general start rule's (LANE-KILL B-06's ruling
- * "D", research 256 section 5.2), left as it is.
+ * DG-JAIL-DOORWAY [adaptation: an intentional divergence approved by the owner, OT.R170 (2026-11-29)]. The collision
+ * owners that shut Desert Glory's jail at its C4 doorway (research 256 section 5.5; research 175 section 5.1): the C4
+ * wall's two intact faces (`access1/good_parts`, 6 u apart), the jail's front wall either side of it, and the partition
+ * that meets them. By `CollisionOwner.path`; all seven are MP6's and no other archive's on the disc, the campaign's
+ * included (`viewer/test/dgJailDoorway.disc.test.ts`).
  */
 export const DG_JAIL_DOORWAY_OWNERS_ADAPTATION: readonly string[] = [
   'worldmodel/access1/good_parts/di_good', 'worldmodel/access1/good_parts/di_otherside',
@@ -85,9 +77,7 @@ export const DG_JAIL_DOORWAY_OWNERS_ADAPTATION: readonly string[] = [
 /**
  * DG-JAIL-DOORWAY [adaptation, as `DG_JAIL_DOORWAY_OWNERS_ADAPTATION`]: the part of those owners the rule reads, world
  * units -- the jail's front wall from 19 u left of the C4 wall to 24 u right of it (x), floor to lintel (y), and 19 u
- * either side of its faces (z), so the partition counts where a hand inside it can still send a grenade past the front
- * wall. The owners run far beyond it (`di_stairwall` 85 u up the room, `di_jail_1` the jail's whole left room); outside
- * the box they are walls like any other.
+ * either side of its faces (z).
  */
 export const DG_JAIL_DOORWAY_BOX_ADAPTATION: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] } = {
   min: [1604, 50, 1238], max: [1684, 87.5, 1282],
@@ -100,13 +90,12 @@ const inDoorwayBox = (point: readonly number[]): boolean => {
 };
 
 /**
- * DG-JAIL-DOORWAY [adaptation, as `DG_JAIL_DOORWAY_OWNERS_ADAPTATION`; OT.R80's lines, which a hand throw has not been
- * asked since LANE-KILL B-06]: whether a hand throw's start `to` has one of the doorway's wall faces between it and the
+ * DG-JAIL-DOORWAY [adaptation, as `DG_JAIL_DOORWAY_OWNERS_ADAPTATION`; OT.R80's lines]: whether a hand throw's start `to` has one of the doorway's wall faces between it and the
  * body -- on the kept head's line or the axis's (`startLines`), from either side, the crossing inside the box. The hand is
  * then in the wall or through it, and the grenade is not thrown: the page skips the launch as its hand-open cast does
  * (`../grenadeCore` `letGo`: nothing spent, the item still up) and the room refuses the same start (`room.ts`
  * `throwGrenade`, `hand through wall`), one function for both. A wall no longer standing (the C4 wall blown: its owner
- * off the model gate) is no wall; no other owner, no point outside the box and no other map is read.
+ * off the model gate) is no wall.
  */
 export function throwStartWalled(grid: Grid, b: StartBody, to: readonly number[]): boolean {
   const { head, axis } = startLines(grid, b);

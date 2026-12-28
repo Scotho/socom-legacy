@@ -148,6 +148,10 @@ memory does not exist here: the stub's DeniedPermit for a buffer or table addres
 - **The stub's sizes come from its host** (a file's bytes); here they are the nominal sizes PLAT-25 keeps, and a Write
   that carries no `data` keeps the file's JSON -- R7's split between the original's sizes and our contents.
 - Left to PLAT-26: the five commands above and the proven level's replay of a recorded MC op sequence.
+- **The card's timing (H20, the owner's ruling, 2026-12-13, R2503: "memory card timing: the recomp's instant answers").**
+  The stub models no busy state and neither does this layer: every command is answered at the next Sync, never 0
+  ("still running"), whatever its size -- the owner's choice over PCSX2's emulated card timing (OPT-06), so no latency
+  model is built and a card dialog lasts as long as its script's own waits. Pinned by `test/libmc.test.ts` ("H20 ...").
 - **For the streams that build on this** (the review of 2026-10-02): (1) no composition root builds a `Libmc` over
   `() => localStorage` with a log sink yet -- the integrating stream's; (2) ~~Format is refused (above), and the
   card-management screen and OPT-05's "format?" prompt (D:L295821) need it~~ *(corrected 2026-10-09, PLAT-26: Format

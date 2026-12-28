@@ -19,5 +19,7 @@ export function rootFontPx(w: number, h: number, ui: number): number {
 
 /** Sets `doc`'s root font-size from `win`'s viewport. */
 export function fit(doc: Document, win: Pick<Window, 'innerWidth' | 'innerHeight'>, ui: number): void {
+  // The replay controls already fit the picture. Share just the user's multiplier with them.
+  doc.documentElement.style.setProperty('--cx-ui-scale', String(UI_SCALES[ui] ?? 1));
   doc.documentElement.style.fontSize = rootFontPx(win.innerWidth, win.innerHeight, ui).toFixed(2) + 'px';
 }

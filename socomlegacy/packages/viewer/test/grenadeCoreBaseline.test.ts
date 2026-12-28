@@ -21,9 +21,18 @@ const GRENADE_BASELINE = {
   // With THROW_POWER_DEAD_FRAMES_READING set to 0, or with 727a7dcfe0's projectile.ts and grenadeCore.ts, the trace gives
   // cc24d612... again, so the move is that alone.
   hold: '0fe78712811af251b83e81abe7f11ce9b9ce2ed4425392204ed9afd993e5dbfe',
-  fallback: '1f8d6d41473c9aab17c6012d17eae914e5f3b6a9a04085ce92d072e703347e09',
-  effects: 'f558e80f4c37e1c954a82be6d75e0ca8fff9b1cbf11762c69a34411177405cec',
-  'effect-fallback': '4275db9a341f602f328ee58b53375ad861a3f6f677dd4d1847a0c0163b44586d',
+  // HS-049 re-pin of the three below (were 1f8d6d41..., f558e80f..., 4275db9a...): the script lays four rounds at tick 0 and all
+  // four burst on its floor; one number of one round moves. In the original a burst smoke stands two game frames, its removal
+  // timer with it (states 3 -> 4 -> 5 -> 6: r0004 `FUN_003ec740` D4:L346216-346226, `FUN_003ec150` D4:L345899-345913;
+  // BURST_STILL_FRAMES_READING). With `fliesOnAfterBurst` false for every round (scene `projectile.ts`) the traces give the three
+  // old values again, so the move is that alone; the calls, the events and every other state are equal, the smoke being at rest
+  // before it bursts. A smoke that falls after its burst is `smokeFalls.test.ts`'s, not this script's.
+  // fallback: the AN-M8, burst at tick 181, keeps `removal` 36.9969 from tick 183 (was 36.9636), then runs two frames later.
+  fallback: '2b91b9e012a3716cd9fab62bb60ba950c83f1e95c85530f21dcc5df16d544677',
+  // effects: the same AN-M8, the same `removal` from tick 183; its effect is played at the same call and place.
+  effects: '6fbc4e5586a37502093321b73e99b5e8b260624a31e4ceb8b33fc82f3b4978fe',
+  // effect-fallback: the same AN-M8, the same `removal` from tick 183; the refused effect and its stand-in puffs are unmoved.
+  'effect-fallback': 'dc3a14a433be1a77d6c84a267a8b75eecb61fa87e93a63575611e051109ca52f',
   // XBOX-INTEGRATE re-pin: was 961459b5..., #835's base. agent/next's own C4 and blast rules moved since (LATER 1139's hip
   // gate, C4-GLASS, LATER 1087 (b) and 1252's one-sided scene blast line): with the base's sceneHealth.ts and equipment.ts
   // the trace gives 961459b5... again, so the change is theirs, not the extraction's.

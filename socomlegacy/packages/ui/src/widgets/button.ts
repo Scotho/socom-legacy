@@ -34,6 +34,33 @@ import { PAD, STICK, padByte, type WidgetPad } from './pad';
 /** The run-time entries' event: `ONACTIVATE` (`ParseButtonAnim`, code 2). */
 const ON_ACTIVATE = DIALOG_EVENTS.ONACTIVATE!;
 
+/**
+ * BUTTON_RESPAWN_GUARD_READING: r0004's C2DButton::HandlePad (`r0004:0x00395530`, D4:L294532-294539), before it starts
+ * a matching binding, compares the binding's animation name with `set_respawn_valve` (string 0x4251a0, a
+ * case-sensitive compare) and, when what `create_game` (0x4251b8) looks up to in the script library runs (the lookup's
+ * result is tested as it stands, no null test: D4:L294535-294536), returns 1 (handled) without starting it; otherwise it starts the binding as before. r0001, superseded by r0004 (OT.R97):
+ * `FUN_00377040` (D:L271915-271926) starts the first matching binding with no such test. Atlas lead L374.
+ * [reading, pending review]
+ */
+export const BUTTON_RESPAWN_GUARD_READING = { binding: 'set_respawn_valve', whileRunning: 'create_game' } as const;
+
+/**
+ * BUTTON_RESPAWN_RUNNING_READING: what "create_game is running" means, and where the port's answer differs. r0004's
+ * test (`r0004:0x00271d50`, D4:L125708-125744) answers running when the animation's state byte (+3) is 2, 3 or 4
+ * (`r0004:0x0026a8e0`, D4:L121320) and, failing that, while any of its slot records at +0x4c (count +0x38) has byte 0
+ * or byte 300 set (D4:L125722-125735); its end routine `r0004:0x00270e20` (D4:L125124 on; r0001 `FUN_0026ff20`,
+ * D:L118551-118565) calls `0x003470c0` on each such slot, which sets its byte 300 (D4:L247936-247941; r0001
+ * `FUN_00329ab0`, D:L226754), so for a while after create_game ends r0004 still answers running. It tests the one definition its lookup finds (`0x0026ae20` in the script library, the current set first;
+ * D4:L294535). The port answers `ZAnimRuntime.isRunning`: any live instance of that name -- the definition or a copy on
+ * its `next` chain, in the same set or another. So the port errs both ways: it lets RESPAWN start in the tail after
+ * create_game ends, before its slots clear, where r0004 swallows it (how long the tail lasts is not read or
+ * timed); and it swallows while only a COPY of create_game is live, in
+ * the same set or another, where r0004 asks only the one record its lookup returns. Not the same answer.
+ * [reading, pending review]
+ */
+export const BUTTON_RESPAWN_RUNNING_READING =
+  'any live instance in any set; r0004 also counts the slots\' tail and asks one definition' as const;
+
 /** The `Valve` command's text when the name at +8 is empty: the 16-byte buffer at 0x3e03f0, `"0"` (read in the ELF). */
 export const VALVE_COMMAND_EMPTY_TEXT = '0';
 
@@ -183,6 +210,9 @@ export class ButtonWidget implements Widget {
     for (const b of this.spec.bindings) {
       if (b.kind === 'event') continue;
       if (b.state === padByte(pad, b.code) || stickFires(b, pad.stick)) {
+        // r0004 0x00395530 (D4:L294532-294539): swallowed while create_game runs (BUTTON_RESPAWN_GUARD_READING).
+        const g = BUTTON_RESPAWN_GUARD_READING;
+        if (b.animation === g.binding && host.animationRunning?.(g.whileRunning) === true) return true;
         startBinding(host, b);
         return true;
       }

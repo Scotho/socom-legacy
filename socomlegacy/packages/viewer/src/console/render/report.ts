@@ -1,4 +1,5 @@
-import { mapVariantLabel } from '@s2u/archive/mapNames';
+import { sideRounds } from '../../../../match/src/stats/sideRounds';
+import { mapVariantLabel, type MapVariant } from '@s2u/archive/mapNames';
 import { drawnGameName } from '@s2u/ui';
 import { durationText } from '../../modern/replays/data';
 import { ico } from '../icons';
@@ -26,6 +27,8 @@ export interface MatchReportPlayer {
   /** The record's sides: 0 SEALs, 1 Terrorists; null none (a spectator, or a side the record does not name). */
   side: 0 | 1 | null;
   kills: number; deaths: number; score: number; headShots: number; hits: number; shots: number; assists: number;
+  /** HS-041: the seat's own rounds; absent from an older answer, and then the stored rounds alone decide. */
+  roundsWon?: number; roundsLost?: number;
 }
 
 /** A stored match (`/api/stats/match/<id>`), the fields the report draws (`../adapters/matchReport` `reportDataOf`). */
@@ -33,8 +36,8 @@ export interface MatchReportData {
   id: string;
   /** The map stem (`MP2`) and central's own name for it; either may be null. */
   map: string | null; mapName: string | null;
-  /** DAY-VARIANT-STATS: the match's variant, only `day` or `night`. */
-  variant?: 'day' | 'night';
+  /** DAY-VARIANT-STATS: the match's variant. */
+  variant?: MapVariant;
   mode: string | null; counted: boolean; reason: string | null;
   startedAt: number; endedAt: number | null;
   /** The room's name as stored (`settings.lobbyName`), uncut: the report cuts it at "$~" (`drawnGameName`). */
@@ -102,12 +105,14 @@ export function reportRowCount(s: ConsoleState, a: Adapters): number {
 /**
  * Each side's total -- the rounds it won, or a respawn match's points summed from its players' signed scores -- and the
  * winner (null a draw): the match page's own rule (`../../matchPage` `resultOf`, not imported: the launcher loads none
- * of that page, LCM-18d), held equal to its `matchTitle` case by case by `test/console/matchReport.test.ts`.
+ * of that page, LCM-18d; the rounds' rule is the one small file both load, `sideRounds`, HS-041, an open match its ended
+ * rounds alone), held equal to its `matchTitle` case by case by `test/console/matchReport.test.ts`.
  */
 function resultOf(d: MatchReportData): { seal: number; terrorist: number; winner: 0 | 1 | null } {
+  const seats = d.live || d.open ? [] : d.players;
   const total = (side: 0 | 1): number => (d.respawn
     ? d.players.filter((p) => p.side === side).reduce((n, p) => n + p.score, 0)
-    : d.rounds.filter((r) => r.winner === side).length);
+    : sideRounds(side, d.rounds.map((r) => r.winner), seats).won);
   const seal = total(0), terrorist = total(1);
   return { seal, terrorist, winner: seal > terrorist ? 0 : terrorist > seal ? 1 : null };
 }

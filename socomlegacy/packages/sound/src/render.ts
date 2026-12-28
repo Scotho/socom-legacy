@@ -182,6 +182,9 @@ export interface RenderedSound {
   peak: number;
 }
 
+/** What `renderSound` answers: its tones always listed (HS-084: a caller that drops them does not compile where they are asked for). */
+export type TonedSound = RenderedSound & { tones: RenderedTone[] };
+
 /** One voice of a render (`RenderedSound.tones`). */
 export interface RenderedTone { priority: number; flags: number; volume: number; group: number; start: number; end: number }
 export type MixOutput = Pick<RenderedSound, 'left' | 'right' | 'sendLeft' | 'sendRight'>;
@@ -497,13 +500,13 @@ export function soundSampleOffsets(bank: SoundBank, index: number): Set<number> 
  * Renders sound `index` of `bank` from its first grain until its grains and voices are done. The buffers are the
  * console's mix of that sound alone, as floats of full scale.
  */
-export function renderSound(bank: SoundBank, index: number, samples: SampleCache, options: RenderOptions = {}): RenderedSound {
+export function renderSound(bank: SoundBank, index: number, samples: SampleCache, options: RenderOptions = {}): TonedSound {
   return renderSoundCore(bank, index, samples, options);
 }
 
 interface LoopFold { frames: number; fadeFrames: number }
 
-function renderSoundCore(bank: SoundBank, index: number, samples: SampleCache, options: RenderOptions, fold?: LoopFold): RenderedSound {
+function renderSoundCore(bank: SoundBank, index: number, samples: SampleCache, options: RenderOptions, fold?: LoopFold): TonedSound {
   const random = options.random ?? Math.random;
   const rand = (): number => Math.floor(random() * 0x8000);   // rand(): 0..RAND_MAX, RAND_MAX 0x7fff
   const state = options.state ?? new Map<string, number>();
@@ -708,12 +711,12 @@ function renderSoundCore(bank: SoundBank, index: number, samples: SampleCache, o
 
   if (fold) return compactLoopMix(bank, voices, cap, fold, started);
 
-  const mix = (allocate: (frames: number) => Float32Array): RenderedSound => mixVoices(bank, voices, cap, options, started, allocate);
+  const mix = (allocate: (frames: number) => Float32Array): TonedSound => mixVoices(bank, voices, cap, options, started, allocate);
   return options.scratch ? options.scratch.use(mix) : mix(frames => new Float32Array(frames));
 }
 
 /** Scratch remains leased through final mixing and the caller's output allocator, including reentry. */
-function mixVoices(bank: SoundBank, voices: Voice[], cap: number, options: RenderOptions, started: number[], allocate: (frames: number) => Float32Array): RenderedSound {
+function mixVoices(bank: SoundBank, voices: Voice[], cap: number, options: RenderOptions, started: number[], allocate: (frames: number) => Float32Array): TonedSound {
 
   // The voices, sample by sample: the envelope, the linear interpolation, the pair.
   let length = options.loop ? cap : 0;
@@ -783,7 +786,7 @@ function mixVoices(bank: SoundBank, voices: Voice[], cap: number, options: Rende
 /** Browser storage adaptation: a loop's length is known before mixing. Keep its compact head and fade tail,
  * round every voice sample as the former Float32 scratch did, then mix in the same voice order. No per-voice
  * PCM or second full-loop copy is retained. The tail is dropped after the unchanged crossfade. */
-function compactLoopMix(bank: SoundBank, voices: Voice[], frames: number, fold: LoopFold, started: number[]): RenderedSound {
+function compactLoopMix(bank: SoundBank, voices: Voice[], frames: number, fold: LoopFold, started: number[]): TonedSound {
   const anySend = voices.some(v => v.reverb), headFrames = Math.min(frames, fold.frames);
   const channels = (length: number): MixOutput => ({ left: new Float32Array(length), right: new Float32Array(length),
     sendLeft: anySend ? new Float32Array(length) : null, sendRight: anySend ? new Float32Array(length) : null });
@@ -851,6 +854,63 @@ export function renderLoop(bank: SoundBank, index: number, samples: SampleCache,
     return y;
   };
   return { ...r, left: fold(r.left)!, right: fold(r.right)!, sendLeft: fold(r.sendLeft), sendRight: fold(r.sendRight) };
+}
+
+/**
+ * One turn of a sound that only loops its tones -- LOOP_START, tones and waits, LOOP_END -- in ticks of `TICK_HZ`; null for
+ * any other, and for one whose wait is random (a RAND_DELAY of 0 adds nothing: `rand() % 1`).
+ */
+export function loopCycleTicks(sound: BankSound): number | null {
+  const end = sound.grains.findIndex((g) => g.type === GRAIN.LOOP_END);
+  if (sound.grains[0]?.type !== GRAIN.LOOP_START || end < 0) return null;
+  const turn = sound.grains.slice(0, end + 1);
+  const fixed = turn.slice(1, -1).every((g) => g.type === GRAIN.TONE || g.type === GRAIN.TONE2 || (g.type === GRAIN.RAND_DELAY && (g.arg & 0xffffff) === 0));
+  const ticks = turn.reduce((sum, g) => sum + g.delay, 0);
+  return fixed && ticks > 0 ? ticks : null;
+}
+
+/**
+ * Seconds from `elapsed` seconds into such a loop until its grains key their next tone (one due at `elapsed` has begun);
+ * null when the turn is not fixed (`loopCycleTicks`) or keys none.
+ */
+export function loopNextTone(sound: BankSound, elapsed: number): number | null {
+  const turn = loopCycleTicks(sound);
+  if (turn === null) return null;
+  const starts: number[] = [];
+  let at = 0;
+  for (const g of sound.grains) {
+    at += g.delay;
+    if (g.type === GRAIN.TONE || g.type === GRAIN.TONE2) starts.push(at);
+    if (g.type === GRAIN.LOOP_END) break;
+  }
+  if (starts.length === 0) return null;
+  const phase = (Math.max(0, elapsed) * TICK_HZ) % turn;
+  return ((starts.find((s) => s > phase + 1e-6) ?? starts[0]! + turn) - phase) / TICK_HZ;
+}
+
+/** A release that must be silent by `seconds`: its curve as far as that, its last point 0; a shorter one as it is. */
+export function cutRelease(release: ReleaseCurve, seconds: number): ReleaseCurve {
+  if (seconds >= release.seconds) return release;
+  const points = Math.max(2, Math.ceil(seconds * RELEASE_CURVE_HZ) + 1), curve = new Float32Array(points);
+  for (let i = 0; i < points - 1; i++) {
+    const x = ((i / (points - 1)) * seconds / release.seconds) * (release.curve.length - 1), i0 = Math.floor(x);
+    curve[i] = release.curve[i0]! + ((release.curve[i0 + 1] ?? 0) - release.curve[i0]!) * (x - i0);
+  }
+  return { seconds, curve };
+}
+
+/**
+ * Such a loop as exactly one turn of its grains (the third, so what rings over from the turn before is in it): repeated,
+ * it is the grains running on, sample for sample. `renderLoop`'s fixed length would break the beat at its seam. Null when
+ * the turn is not fixed (`loopCycleTicks`).
+ */
+export function renderLoopCycle(bank: SoundBank, index: number, samples: SampleCache, options: RenderOptions = {}): RenderedSound | null {
+  const sound = bank.sounds[index], ticks = sound ? loopCycleTicks(sound) : null;
+  if (ticks === null) return null;
+  const frames = ticks * (OUTPUT_RATE / TICK_HZ);
+  const r = renderSound(bank, index, samples, { ...options, vol: options.vol ?? 0x400, pan: options.pan ?? 0, loop: true, maxSeconds: (3 * frames) / OUTPUT_RATE });
+  const third = (x: Float32Array | null): Float32Array | null => x && x.slice(2 * frames, 3 * frames);
+  return { ...r, left: third(r.left)!, right: third(r.right)!, sendLeft: third(r.sendLeft), sendRight: third(r.sendRight) };
 }
 
 /**

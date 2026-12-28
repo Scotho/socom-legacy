@@ -191,6 +191,15 @@ describe('PovLens follows the owner\'s Zoom from the wire\'s states', () => {
     expect(viewRangeExtra(3)).toBeGreaterThan(0);
   });
 
+  it('a watched player\'s THERMAL scope has the owner\'s range: no extension; his plain scope +300 (B343, research 232 s2)', () => {
+    const p = new PovLens();
+    const seen = [true, false, true].map((thermal) => {
+      p.tick({ ...still, view: 5, record: sniper, coneRecord: sniper, mapNight: false, alive: true, thermal });
+      return p.renderView().farExtra;
+    });
+    expect(seen).toEqual([0, 300, 0]);
+  });
+
   it('the lens and the reticle\'s set, mode and tube come from the state and the weapon as the owner\'s page asks them', () => {
     const p = new PovLens();
     p.tick({ ...still, view: 5, record: sniper, coneRecord: sniper, mapNight: true, alive: true, thermal: true });

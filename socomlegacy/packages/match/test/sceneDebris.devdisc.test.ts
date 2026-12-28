@@ -36,7 +36,7 @@ async function roomOn(stem: string) {
   const map: SimMap = { ...await loadSimMap(source, `RUN/${stem}.ZDB`, await loadKitSource(source)), gameType: 2 };
   let now = 0;
   const kits = { table: readKitTable(readFileSync(join(DISC!, 'RUN/ZWEAPON.ZAR'))), map: null };
-  const room = new Room(map, null, { now: () => now, random: () => 0.5, launchCountdownS: 0 }, null, kits);
+  const room = new Room(map, null, { now: () => now, random: () => 0.5, launchCountdownS: 0, rules: 'classic' }, null, kits);
   const client = new Client();
   room.hello(1, client, { type: 'hello', version: PROTOCOL_VERSION, name: 'p1', map: stem }, '192.0.2.1');
   let seq = 0;

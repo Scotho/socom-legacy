@@ -14,7 +14,7 @@ import { DISC_HANDLE_SLOT, pageRecords, pageReport, type RecordStore } from './p
  *
  * A **browser adaptation** (DA.R2) with no original: the original reads its own disc. Nothing here changes what the
  * game reads: a remembered handle gives the same `DiscRequest` a pick gives (`discRequestFromHandle`), read by the same
- * readers (`./discSource`). Nothing leaves the player's machine (DA.R3).
+ * readers (`./discSource`). No file of the disc leaves the player's machine (DA.R3).
  *
  * **User activation.** `requestDisc` asks the browser's permission prompt, which a browser shows only inside a user
  * activation -- a click, a key or a touch (HTML's activation-triggering events). **A pad press is not one** (research

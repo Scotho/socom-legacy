@@ -1,3 +1,5 @@
+import { MAP_TABLE, mapLabel } from '@s2u/archive/mapNames';
+import { ownerRespawnMap } from '@s2u/archive/respawnMaps';
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import * as ui from '@s2u/ui';
@@ -11,7 +13,7 @@ import { channelListOf } from '../../../src/worldOfSocomHost';
 import { gameListOf } from '../../../src/briefingRoomHost';
 import {
   CUSTOM_MATCHES_PATH, LobbyLoadError, MU_CUSTOM_MATCHES_OPTIONAL_ADAPTATION, MU_LOBBY_WORLD_ACTIVE, customMatchAddress, customMatchMap, customMatchesOf,
-  fetchCustomMatchSource, fetchLobbySource, lobbyGameDetails, lobbyViewOf, membersOf, publicRoomsOf,
+  fetchCustomMatchSource, fetchLobbySource, gameMapName, lobbyGameDetails, lobbyViewOf, membersOf, publicRoomsOf,
 } from '../../../src/modern/lobbies/data';
 import { BASE, NO_GAMES, NO_ROOMS, PUBLIC_ROOMS, TICKET, XSS_NAME, fakeFetch, game, lobbyFixture, room, signedInRoutes, type Answer } from './fixtures';
 
@@ -196,8 +198,15 @@ describe('GAME DETAILS\' data (MU-13d)', () => {
     const entries = gameListOf(f.games);
     const g = lobbyViewOf(channelListOf(f.channels), entries, membersOf(f.members)).games[0]!;
     expect(lobbyGameDetails(g, null)).toEqual(ui.gameDetails(entries[0]!, null));
-    expect(lobbyGameDetails(g, MISSIONS_D)).toEqual(ui.gameDetails(entries[0]!, MISSIONS_D));
-    expect(lobbyGameDetails(g, MISSIONS_D)).toMatchObject({ rounds: 11, roundMinutes: 6, friendlyFire: true, respawn: true, equipment: 1, mission: { typeWord: 'MEDLEY' } });
+    // OT.R282: the same reader given the owner's respawn rule, as the original-style lobby gives it (`briefingRoomHost.ts` `respawnAlso`).
+    const respawnAlso = (n: number, type: number, variant?: string): boolean => ownerRespawnMap(`MP${n}`, type, variant);
+    expect(lobbyGameDetails(g, MISSIONS_D)).toEqual(ui.gameDetails(entries[0]!, MISSIONS_D, respawnAlso));
+    expect(lobbyGameDetails(g, MISSIONS_D)).toMatchObject({ rounds: 11, roundMinutes: 6, friendlyFire: true, respawn: true, equipment: 1, mission: { typeWord: 'SUPPRESSION' } });
+    // OT.R282: with respawn on (`rulesSet` 3) every map of the list plays SUPPRESSION; *was* MEDLEY, map 72 keeping its own type.
+    // The same list with respawn off (1) is a medley still.
+    f.games = { entries: [{ ...game(600, 'set$~Channel 1', 100, 1, { level: 2, list: [72], rounds: 11, minutes: 6, eq: 1, rulesSet: 1 }), endOfList: true }] };
+    const classic = lobbyViewOf(channelListOf(f.channels), gameListOf(f.games), membersOf(f.members)).games[0]!;
+    expect(lobbyGameDetails(classic, MISSIONS_D)).toMatchObject({ respawn: false, mission: { typeWord: 'MEDLEY' } });
   });
 
   it('the disc\'s mission table through the image\'s readers (`readMissions`), read once', async () => {
@@ -347,5 +356,42 @@ describe('Custom matches: the data (FG-46)', () => {
     expect(customMatchesOf({ lobbies: [forgeLobby('L1', 'Locked', 'MP72', 1, 16, { locked: true }), forgeLobby('L2', 'Open', 'MP72', 1, 16, { locked: false })] }).map((m) => m.locked)).toEqual([true, false]);
     expect(customMatchesOf({ lobbies: [forgeLobby('L3', 'Old', 'MP72', 1, 16)] })[0]!.locked).toBe(false);
     for (const bad of ['yes', 1, null]) expect(() => customMatchesOf({ lobbies: [{ ...forgeLobby('L1', 'x', 'MP2', 1, 16), locked: bad }] }), JSON.stringify(bad)).toThrow();
+  });
+});
+
+// The owner, 2026-12-20: no rank word added beside a lobby's map; every map's name as at b16d48870a.
+it.each(MAP_TABLE.map((m) => m.stem))('a lobby on %s is named by its map alone', (stem) => {
+  expect(gameMapName({ map: stem }, mapLabel(stem))).toBe(mapLabel(stem));
+});
+
+describe('Two ranked maps sharing MP72', () => {
+  const names = ['Crossroads', 'Frostroads'];
+  const listed = (mapAt: number, variants: unknown) => gameListOf({ entries: [{
+    ...game(31, 'December', 12, 4, { level: 72, list: [72] }), maps: names, mapAt, variants,
+  }] });
+  it('uses the rotation slot even when members are absent, with no change to the actual game name', () => {
+    const current = (i: number) => lobbyViewOf([], listed(i, [1]), null).games[0]!;
+    expect(gameMapName(current(0), 'Crossroads')).toBe('Crossroads');
+    expect(current(1)).toMatchObject({ name: 'December', variant: 'xmas' });
+    expect(gameMapName(current(1), 'Crossroads')).toBe(names[1]);
+    expect(gameMapName({ map: 'MP5', variant: 'day' }, 'Abandoned')).toBe('Abandoned (Day)');
+    expect(gameMapName({ map: 'MP8', variant: 'day' }, "Rat's Nest")).toBe("Rat's Nest (Day)");
+  });
+  it('reports SUPPRESSION for a respawn game on either version (OT.R282; *was* the Christmas one alone), and Crossroads\' own type with respawn off', () => {
+    const missions = [{ number: 72, name: 'CROSSROADS', type: 2, multiplayer: true }];
+    const details = (variants: number[], rulesSet = 2) => lobbyGameDetails(lobbyViewOf([], [{
+      ...game(31, 'December', 12, 4, { level: 72, rulesSet }), variants, mapAt: 0, maps: [names[variants.length]!],
+    }], null).games[0]!, missions).mission;
+    expect(details([0])).toMatchObject({ typeWord: 'SUPPRESSION', mapName: 'FROSTROADS' });
+    expect(details([0])?.text).not.toContain('UNRANKED');
+    expect(details([])).toMatchObject({ typeWord: 'SUPPRESSION', mapName: 'CROSSROADS' });
+    expect(details([], 0)).toMatchObject({ typeWord: 'DEMOLITION', mapName: 'CROSSROADS' });
+    expect(details([0], 0)).toMatchObject({ typeWord: 'DEMOLITION', mapName: 'FROSTROADS' });
+    expect(details([])?.text).not.toContain('UNRANKED');
+  });
+  it('accepts the new members word and discards invalid slot indices', () => {
+    const answer = membersOf({ rooms: [], games: [{ mediusWorldId: 31, name: 'December', players: [], variant: 'xmas' }] });
+    expect(answer.games[0]?.variant).toBe('xmas');
+    for (const bad of [[-1], [1, 2], ['1'], [0.5], [1, 1]]) expect(listed(1, bad)[0]?.variants).toBeUndefined();
   });
 });

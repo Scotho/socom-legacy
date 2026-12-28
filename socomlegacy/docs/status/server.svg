@@ -62,12 +62,12 @@
 <text x="736" y="208" font-size="12" fill="#a3a39c" text-anchor="end">8/8 · 100%</text>
 <circle cx="259" cy="204" r="5" fill="#0ca30c"><title>SVC-23 Moderation, its deviations listed — done</title></circle>
 <circle cx="274" cy="204" r="5" fill="#0ca30c"><title>SVC-23a The ladder's limits and the void — done</title></circle>
-<circle cx="289" cy="204" r="5" fill="#0ca30c"><title>SVC-23b Cheat signals and flags — done</title></circle>
+<circle cx="289" cy="204" r="5" fill="#0ca30c"><title>SVC-23b The round's signals — done</title></circle>
 <circle cx="304" cy="204" r="5" fill="#0ca30c"><title>SVC-23c Flood limits — done</title></circle>
 <circle cx="319" cy="204" r="5" fill="#0ca30c"><title>SVC-23d The team's vote kick, at the deciding vote (r0004, R4B-08) — done</title></circle>
 <circle cx="334" cy="204" r="5" fill="#0ca30c"><title>SVC-23e The -972 rejoin refusal; spectators' VOTE ALL — done</title></circle>
-<circle cx="349" cy="204" r="5" fill="#0ca30c"><title>SVC-23f..h VOTE ALL's page half, the void past a restore, the bots' hit share — done</title></circle>
-<circle cx="364" cy="204" r="5" fill="#0ca30c"><title>HARD-SEAT, HARD-ROUND, the last resort, the origin gate, file modes — done</title></circle>
+<circle cx="349" cy="204" r="5" fill="#0ca30c"><title>SVC-23f..h VOTE ALL's page half, the void past a restore, a measurement with the bots — done</title></circle>
+<circle cx="364" cy="204" r="5" fill="#0ca30c"><title>The server's own tests — done</title></circle>
 <text x="24" y="225" font-size="13" fill="#f2f2ee">Match hosting</text>
 <text x="736" y="225" font-size="12" fill="#a3a39c" text-anchor="end">4.5/5 · 90%</text>
 <circle cx="259" cy="221" r="5" fill="#0ca30c"><title>The authoritative room: damage, hits, scoring, round flow, victory — done</title></circle>

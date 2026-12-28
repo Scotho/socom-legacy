@@ -1,0 +1,12 @@
+# EPH script (tools/eph/script.ts grammar). CAM-R0004 VALIDATION of the r0004 camera holder 0x004429b0 (a reading from socom2_addresses.h:229): does +0x2c (the eye) move with the camera, sit behind the body, and +0x38 track a target?
+# Starts from the EPH bench state 5 on r0004 (M51 insertion, standing, rifle down, Help OFF; facing +z). PCSX2 alone (probe.ts) with tools/camPoll.ts polling PINE beside it.
+# Phases: still 0-2000; TURN left (right stick left) 2000-3000; still; LOOK UP (rup) 3500-4300; LOOK DOWN (rdown) 4800-6000; still; WALK forward 6500-8000; still to the end.
+# Expect if the address holds: the eye stays ~a fixed distance behind and above the feet; it swings round the body on the turn (its bearing from the feet follows the turn); its height and its distance change on the look up/down; it translates with the walk; the target sits ahead of the body near head height.
+2000 rleft 1
+3000 rleft 0
+3500 rup 1
+4300 rup 0
+4800 rdown 1
+6000 rdown 0
+6500 lup 1
+8000 lup 0

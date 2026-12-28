@@ -238,6 +238,20 @@ describe('XBOX-INTEGRATE: the PS2 shortcut gated to the Xbox class, its rows giv
     expect(localStorage.getItem(PS2_PROFILE_PRIOR_KEY) ?? '').toBe('');
   });
 
+  // XBOX-PICK-WRONG: the pick dropped while PS2 is on -- Automatic's kept rows were the Xbox class's, not the player's.
+  it('from Automatic with the Xbox pick, the pick dropped since: Modern gives this device its own Automatic', () => {
+    const own = (() => { videoSettingsKeeperV2().restoreDefaults(); return videoSettingsKeeperV2().get(); })();
+    setPs2ProfileClassForTest(() => 'xbox');
+    localStorage.setItem(GRAPHICS_BACKEND_KEY, 'xbox');
+    expect(videoSettingsKeeperV2().get()).toMatchObject({ preset: 'auto', frameCap: 30 });
+    pagePicture().set('ps2');
+    videoSettingsKeeperV2().set({ graphics: 'auto' });
+    setPs2ProfileClassForTest(null);
+    pagePicture().set('modern');
+    expect(videoSettingsKeeperV2().get()).toEqual(own);
+    expect(own.frameCap).not.toBe(30);
+  });
+
   // The review's F2: a keep made before the pick holds a renderer; the Modern after the pick is saved does not write it over.
   it('a pick saved between the PS2 press and the Modern is kept', () => {
     setPs2ProfileClassForTest(() => 'xbox');

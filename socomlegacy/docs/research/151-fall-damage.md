@@ -9,7 +9,7 @@ project as [research 80](80-the-jump.md) and `packages/viewer/src/physics.ts` ca
 6.2 / 9.1 / 12 metres, the world's x 10, at gravity 235); reCOM for the names (`research/recom/src/gamez/zCharacter/
 char_dyn.cpp:21-35`, `zSeal/zseal.h:448-452`). It stands on [research 80](80-the-jump.md) (the landing, `FUN_005af590`),
 [81 §6 and §9](81-sounds.md) (the landing's sounds), [85 §12](85-grenades.md) (the blast knock), [91 §5, §6, §21](91-the-round.md)
-(the round's damage), [127](127-the-combat-report.md) (the combat report). **Confidence: reading, pending review** -- every
+(the round's damage). **Confidence: reading, pending review** -- every
 value below is transcribed from the decompilation and the table and held by unit tests; none is measured against the
 original running (§7 says what would).
 
@@ -62,8 +62,7 @@ class, `landingSounds` the material's `LANDSOUND` / `.BONE_BRK_1`, and `landingH
 character's `CHRSND_DAMAGE` (`.SEAL_DAMAGE`) -- the "fall damage sound" the owner heard. The room (`packages/match/src/
 room.ts`, `run`) read the same mover's landing on the same commands and called `applyFall(p.health, landing.speed)`
 (the health lowered, a death killed) -- and that was all: no `hurt` to the victim's page, whose HUD bar moves only on
-`hurt` (`netPage.ts`: `case 'hurt': hud.setHealth(...)`), no combat report (research 127 §6 listed the fall under "not
-reported"). So the bar stayed full until the next bullet, which then showed a health already lowered.
+`hurt` (`netPage.ts`: `case 'hurt': hud.setHealth(...)`), no combat report. So the bar stayed full until the next bullet, which then showed a health already lowered.
 
 Two smaller faults found on the way: `damage.ts` held the two speeds as rounded literals (170.7 and 237.5) while the
 sound used the exact `g x sqrt(2h / g)` (170.7044..., 237.4868...), so a landing between 170.7000 and 170.7044 took a
@@ -173,8 +172,7 @@ the weapon name "falling damage", a suicide's -2 (research 91 §5, §8, §10).
 Unchanged: the room runs every player's `Walker` on the commands the page sends (`MoverSim`), and the walker's `land`
 (`mover.ts`) records the landing -- `speed = max(0, -vy)` at contact, the class by `landingClass`, the clip -- the
 same tick the page's own mover does on the same commands (research 91 §15, `netcode.test.ts`'s heavy landing: one clip
-on both ends). The page sends nothing for a fall; there is nothing it could forge beyond the commands the room already
-trusts. The room reads each landing once (`Player.lastLanding`, typed `Landing | null` now).
+on both ends).  The room reads each landing once (`Player.lastLanding`, typed `Landing | null` now).
 
 ### 3.2 The damage and the `hurt` (`room.ts` `fallDamage`)
 
@@ -186,26 +184,29 @@ before ("%s falls to their death", -2, the body held in `Land forward`: `Walker.
 (`hurt` existed, every field as before; `CombatReport.request` is a string): no bump, nothing additive. An older page
 receives a `hurt` it already understood.
 
-### 3.3 The combat report (research 127)
+### 3.3 The combat report
 
 When the room's `combatReport` option is on: one `applied` report to the faller alone, `request: 'fall'`, `part: 3`,
 `attacker` = `target` = the player (`selfDamage: true`; the game sets a fall's killer to the player, §2.5),
 `rawDamage` the loop's take before the clamp (`sum(max x f)`; no armour, so it equals `damageApplied` while every part
-stays over 0), `point` the feet, `distance` null, `weapon` null. Research 127 §6's "not reported" line is retired.
+stays over 0), `point` the feet, `distance` null, `weapon` null. 
 
 ### 3.4 The dive's x 1.2 (R4P-104, 2026-11-24; was "the knock's x 1.2")
 
-`Landing.dived` (`mover.ts`): true for the landing of a dive carried off an edge -- the traversal's dive ends with the
-walker in the air (`traversal.ts`, the dive's end) and marks it (`Walker.markDiveFall`); the walker's next landing, if
-not a knock's, is the dive's, the mark cleared at every landing, placing and knock. `DIVE_LANDING_SPEED_FACTOR` = 1.2
-(`damage.ts`): the room reads a dived landing at `speed x 1.2` (`room.ts` `fallDamage`), and the walker asks its
-`fallKills` at the same scaled speed (the room's closure unchanged). A knock's landing (`Landing.knocked`) is read at its
-plain speed. The class, the clip and the sound stay the mover's own at the contact speed (the game's `FUN_005ac1f0` call
-with x 1.2 would also pick the sound by the scaled speed, which the page does not do: §6). The port's dive landing goes
-through the walker's ordinary landing (its clip by class), where the original's 0x585900 pushes the dive's end; that
-clip difference is not this row's (§6). `KNOCK_LANDING_SPEED_FACTOR` is removed. (The second read's C1, checked against
-the code at this fold: R4P-104 adds no clip to a living body's dive landing -- `Landing.dived` changes only the speed
-the room's damage and the walker's `fallKills` ask read; a body that ask kills is the dead branch's.)
+`Landing.dived` (`mover.ts`): true for the landing of a dive carried off an edge -- the traversal's dive goes on in the
+air (LATER 1816: current to the floor, research 86 s6.1, `DIVE_AIR_END_READING`) and marks the walker's fall
+(`Walker.markDiveFall`); the walker's next landing, if not a knock's, is the dive's, the mark cleared at every landing,
+placing and knock, and at a death in the fall (the death pops the dive: `Walker.setAirborne`, research 86 s6.1).
+`DIVE_LANDING_SPEED_FACTOR` = 1.2 (`damage.ts`): the room reads a dived landing at `speed x 1.2` (`room.ts`
+`fallDamage`), and the walker asks its `fallKills` at the same scaled speed (the room's closure unchanged). A knock's
+landing (`Landing.knocked`) is read at its plain speed. The class, the clip and the sound stay the mover's own at the
+contact speed (the game's `FUN_005ac1f0` call with x 1.2 would also pick the sound by the scaled speed, which the page
+does not do: §6). The port's dive landing is the dive's own since LATER 1816 (2026-12-18, reading, pending review):
+alive, no clip and the stance kept prone (0x585900 / `FUN_00580360` pushes nothing, D:L441948); dead, `Land forward`
+(its dead branch, D:L441930-441946). *Was:* the walker's ordinary landing, its clip by class, then the stand (§6).
+`KNOCK_LANDING_SPEED_FACTOR` is removed. (The second read's C1, checked against the code at this fold: R4P-104 adds no
+clip to a living body's dive landing -- `Landing.dived` changes only the speed the room's damage and the walker's
+`fallKills` ask read; a body that ask kills is the dead branch's.)
 
 **Online AI bodies (R4P-104; research 391 §2.11).** r0004's `FUN_005ac1f0` twin (0x5b1e80) returns class 0 after the
 landing's sounds for an AI-controlled body in a network game (0x5b2168-0x5b21a4): no damage, and the ordinary landing
@@ -296,11 +297,16 @@ None added by the 2026-10-03 task, one reading by FALL-DEATH-LAND (2026-11-11), 
 | `DIVE_LANDING_BIT3_READING` (`packages/viewer/src/net/damage.ts`; R4P-104, reading, pending review) | `'ignored'`: every dive's landing the walker marks (`Landing.dived`) is read at x 1.2 | body `+0x105c` bit 3 set skips the dive's landing whole (r0004 0x585938-0x585948; D:L441923). It has more than one setter (the second read's C2; §2.6): `FUN_005594b0` (r0004 0x55e7d0, its store at 0x55e870-0x55e884), `CAiSRescued`'s event 0 in a network game, on an AI state's body (D:L422305-422314; research 179 s8.13, 180 U13); `CMission::LoadVehicle` (r0001 `FUN_002b28d0`, the store at 0x2b2c94, D:L155873-155876; r0004 0x2b46b4) on a non-AI body loaded as the first `vehicles.rdr` entry under mission flags `+0x140` & 0x1000; and in r0004 `CRemoteCtrl::SetAiNetState` (0x5749e4), a once-only latch when a remote AI copy is rescued. "A player's dive never carries it" is **not established**: the first entry looks like the local player's SEAL (inferred), and which missions set 0x1000 is untraced. `'ignored'` reads every marked dive at x 1.2, which holds for a player's dive only where no setter reaches it (research 84 §8 reads bit 2 of the same byte as the aim-point flag) | which missions' flags `+0x140` hold 0x1000 and whether an online player loads through `LoadVehicle`'s first entry; the setters re-read at r0004 (the register-masked writers of `+0x105c` included); a trace of `+0x105c` on a player's body in such a mission |
 | `DIVE_KEPT_SPEED_READING` (`packages/viewer/src/net/damage.ts`; R4P-104, reading, pending review) | `'contact'`: the dive's landing reads the walker's contact speed | the dive's landing has a second caller, the body's tick with the dive's clip on top and the velocity zero, reading the kept `+0x1368` (r0004 0x556490-0x55649c; r0001 `+0x1364`, D:L418158-418166); the walker keeps no separate speed | a trace of `+0x1368` beside the contact speed on a dive off an edge (r0004), or capture Q-104 / IQ-073 (d), §6 |
 | `MATCH_BOT_FALL_ADAPTATION` (`packages/viewer/src/net/damage.ts`; R4P-104, a browser adaptation: switches nothing) | the port's CPU seats take fall damage as players do | the original has no match bots online; r0004's online spare (0x5b2168-0x5b21a4) keys on the controller's class (`CSealCtrlAi`), which the port gives the escortees alone (`Walker.onlineAi`); the owner's AS-09 note keeps the bots' fall damage | the owner's word, if he rules the CPU seats r0004's AI for this rule |
-| `LANDING_FRAME_READING` (`packages/viewer/src/mover.ts`; LATER 1176) | `'next-frame'`: a fall under the flag (`FALL_FLAG_READING`, a walk-off) that reaches the floor on a game frame -- its store strictly under it -- has its feet put there, still airborne; the next frame adds g dt and lands (section 8.6; FLE-1) | `FUN_0057e050`'s bit 0x02 (D:L440727-440728) keeps `FUN_0059b440` off its strict landing until `FUN_0059ad30`'s clamp clears it (D:L456314-456323, D:L456496, D:L456515-456528); the capture and the r0004 trace fit it exactly (sections 8.1, 8.4, 8.5) | a fresh review re-reading the source; the r0004 twins of the two routines re-read; a capture of a jump whose launch has popped |
+| `LANDING_FRAME_READING` (`packages/viewer/src/mover.ts`; LATER 1176) | `'next-frame'`: a fall under the flag (`FALL_FLAG_READING`, a walk-off) that reaches the floor on a game frame -- its store strictly under it -- has its feet put there, still airborne; the next frame adds g dt and lands (section 8.6; FLE-1) -- falling: a body lifted while RISING is not landed, that frame's strict test needing a fall speed of 0 or more after its g dt (D:L456513-456514, D:L456524-456528): it rides on and lands on its later contact (C3, 2026-12-15, s10.6) | `FUN_0057e050`'s bit 0x02 (D:L440727-440728) keeps `FUN_0059b440` off its strict landing until `FUN_0059ad30`'s clamp clears it (D:L456314-456323, D:L456496, D:L456515-456528); the capture and the r0004 trace fit it exactly (sections 8.1, 8.4, 8.5) | a fresh review re-reading the source; the r0004 twins of the two routines re-read; a capture of a jump whose launch has popped |
 | `FALL_FLAG_READING` (`packages/viewer/src/mover.ts`; FLE-1) | `'walk-off'`: the walk-off's fall under +0x1061 bit 1, set on the tick ending its first air frame after that tick's floor test; under it the floor test, the lift and the hand-off only on frame-end ticks; a frame-end probe miss clears it (lands at K) | `FUN_0057e050` D:L440726-440728 from `FUN_005af930` D:L466967-466969; `FUN_0059b440` D:L456505-456510; `FUN_0059ad30` D:L456314-456321; `FUN_005b0420` D:L467096-467097 (section 9.4; the plan's item 2-4) | a reading, pending review; the write-watch measured the order (section 9.5) |
 | `FALL_POSE_ROOT_READING` (`packages/viewer/src/mover.ts`; FLE-1) | `seal_run` 10.3047, `seal_crouchwalk` 9.3281, the fall clip 10.5977: air frame 1's pose step -0.2930 (the crouched full-stick run) and -1.2695 (the crouched settled walk) | `FUN_0059b870` D:L439111-439116, D:L456611-456612; the disc's `MOTION_P.ZAR` (every key: `fallRootsDisc.test.ts`) | a reading; the rig measured -0.2929 and -1.2695 (section 9.5) |
 | `FALL_ROOT_BLENDED_GAITS_READING` (`packages/viewer/src/mover.ts`; FLE-1) | `'no step'`: every other gait at the edge takes no pose step (the standing walk measured +0.4200) | the page animator's `bandPick`, unread for the room | FLE-1B: `bandPick` read against `motion.rdr`, the combination rule, the writer of `+0x14c4` |
-| `FALL_FLAG_PLACED_READING` (`packages/viewer/src/mover.ts`; FLE-1) | `'not flagged'`: a placing, a let-go, a seat (`setAirborne`) lands at K, as before | parity clause 7: (a) the branch's condition predicts the flag; (b) the placed 56 u row measured no loss | the plan's open row 1: a write-watch of a placed drop |
+| `FALL_FLAG_PLACED_READING` (`packages/viewer/src/mover.ts`; FLE-1, LATER 1240 / 2652) | `'flagged'` (2026-12-15, [c]): a body put in the air by `setAirborne` -- a climb popped by a flinch, the death's release (unflagged by C2), a test's placing -- falls under the flag and lands a game frame after contact | MEASURED for a placed standing body (PC 1, r0004, MP8, 2026-12-15, s10.9): the flag from the first fall frame to contact; the steady 54/56/58 u drops land a frame after contact (156.826 -> 0, 164.667 -> 0.0270), as the port does from rest (`fallFlagEntries.test.ts`, `fallDrop.test.ts`); the hang's jump-down excluded (`FALL_FLAG_HANG_DROP_READING`; HANGDROP-PC1) | open: the steady 60 u drop's +0.625 u first-frame rise (`FALL_PLACED_HOP_READING`, 0; its `it.fails`) |
+| `FALL_PLACED_HOP_READING` (`packages/viewer/src/mover.ts`, the arm of `setAirborne`; a constant since 2026-12-16 on C113's stricter reader, s10.10; before it, prose only and the arm's literal 0) | `0`: [c]'s first-frame height step -- the port's placed body falls from rest; the flinch's pop in the jump-down's PUSH arms through it too (bounded in `FALL_FLINCH_POP_POSE_STEP_PLACEHOLDER`'s row) | PC 1's steady placed drops (s10.9) rise +0.625 u on the first air frame (0x9 at f2), taking 60 u to frame 22 (172.508 -> 0.1444) where the port gives 164.67 -> 0.02702 (`fallFlagEntries.test.ts`, an `it.fails`); not the standing pose step (0.887); source unread | SETTLED BY: the fall push's pose step for a standing body at rest read (D:L456611-456612) and a placement logged per vsync with the stack's phase |
+| `FALL_FLINCH_POP_POSE_STEP_PLACEHOLDER` (`packages/viewer/src/mover.ts`, `Walker.flagFall`, called by `Traversal.flinchPop`; the blind reader of 970419aec1, F1-F3, 2026-12-16) | `0`: the flagged push after a flinch pops the hang's jump-down (0x24) in its FALL adds no pose step | under the flag `FUN_0059b870` adds the last frame's posed root less this frame's on the push's own frame (D:L456611-456612): the jump-down's root at the pop less the fall clip's 10.5977. Once the jump-down's play PHASE (the play's `+0x1c`) is past 0.2 -- the original compares the phase with 0.2, not seconds (`FUN_0059afd0` D:L456390-456394; r0004 `FUN_005a0af0` D4:L497414-497418; corrected 2026-12-16 on the stricter reader of 51e748f689, s10.11; *was* "the first 0.2 s") -- `FUN_0059afd0` writes no root (`HANG_DROP_ROOT_READING`), so the posed root is the clip's own: the disc's `seal_hang_jumpdown` (`MOTION_P.ZAR` through `clipsFromPack`, 37 keys over 1.233 s) 21.297 at its key time 0.24 s, down to 6.793 at 0.72 s, 11.398 on its held last key (the clip's own key times: when they fall in play depends on its playback) -- the step between -3.80 and +10.70 u, largest for a pop just after the hand-off (a body raised by it lands later and faster than the port charges). The PUSH-phase pop (`setAirborne`, `FALL_PLACED_HOP_READING`'s 0) is bounded by the 11.487 cap the root takes there (D:L456438-456461): at most +0.889 (the clip's own root 18.82-20.68 in that window, capped). UNREAD too: which frame the flag rises on -- the port raises it at the current air frame's end, right only if the hit's pop runs before the victim's driver in the frame. `traversal.test.ts` pins the raising frame's step to the name; `flagFall` is gated by `FALL_FLAG_PLACED_READING` with the push phase's arm | SETTLED BY: an r0004 capture of a seat shot during the hang drop's fall (and one during its push) logging `+0x14c4`, `+0x2e4`, the `+0x1061` byte and the stack's top per frame around the hit; or the top after the pop, the posed root and the hit's order against the driver read at the source |
+| `FALL_FLAG_HANG_DROP_READING` (`packages/viewer/src/mover.ts`, read by `Traversal.hangDown`; C4) | `'not flagged'`: the hang's jump-down (0x24) falls without the flag, as on the base | reading, pending review, supported by a capture: HANGDROP-PC1 (PC 1, r0004, MP8 `climb08`, 2026-12-16; a capture of the original, one machine, three trials, not scored by the harness): the `+0x1061` byte 0x04 on every frame f0-f40 (bit 1 never set), the fall speed growing 7.841 a frame f10-f19; `viewer/test/hangDropPc1.devdisc.test.ts` compares the port's flag (no frame-K lift) and per-frame step with those values within the capture's spread (0.001) -- the level that comparison gives under PROCESS's confidence rule is the reviewer's to decide. The two readings first weighed are withdrawn (s10.8): (i)'s mechanism false by the capture, (ii) true for the speed, not the flag | open, NOT this constant's: the drop's own motion (HANG-DROP-FALL) and the entry (HANG-ENTRY), s10.8 |
+| `FALL_FLAG_AIR_PUSH_READING` (`packages/viewer/src/mover.ts`; LATER 2652) | `'flagged'`: the air tick's push of `Jump fall` -- a body in the air with neither the launch nor the fall on top, i.e. a flight outlasting the launch's 2.21 s -- carries the flag and lands a game frame after its contact (s10) | reading, pending review: the airborne branch's push (D:L466956-466970, D:L440726-440728; r0004 D4:L508175-508188, D4:L481281), whose flag the r0004 trace shows on a walk-off (s8.4); no measurement of such a flight. Player-visible (s10.6, s10.10 (5); corrected 2026-12-16 on the stricter reader of 51e748f689, s10.11; *was* "only flights longer than 2.21 s"): on the page, only flights longer than 2.21 s -- about 350 u under the take-off, lethal anyway -- land a frame later; in the ROOM also an ordinary running jump whose seat's commands were dropped mid-flight -- the dropped stretch runs the launch's clock with the body held (`Walker.elapse`), so its 2.21 s can run out mid-flight, even mid-rise, and the next movement ticks push the flagged fall -- lands a frame after contact, 7.84 u/s faster: on flat ground under the light speed (no damage), off a ledge or a drop able to cross it or move the loss (`roomFall.test.ts` (5)) | SETTLED BY: a capture of a running jump off a drop longer than the launch, the flag and the fall speed logged per frame |
+| `FALL_AIR_PUSH_POSE_STEP_PLACEHOLDER` (`packages/viewer/src/mover.ts`; the second reader's (3) on C105, 2026-12-16, s10.10) | `0`: [b]'s flagged air push adds no pose step (the port before, now named) | under the flag `FUN_0059b870` adds the last frame's posed root height less this frame's (D:L456611-456612; saved at D:L439111-439116 by `FUN_0057a330`, run by the driver at D:L418454 after the push at D:L418169), so the push's own frame takes a step; the frame before it is the launch's pop frame (D:L418193; the push waits a frame, s10.10 (1)), whose posed root -- what tops the stack once the launch pops in the air -- is unread. The disc's roots bound it: the launch's 10.5742 (`seal_runningjump_launch`; `RUNNING_JUMP_ROOT` rounds it to 10.57) gives -0.0234 against the fall clip's 10.5977 (both through the repository's reader, `parseMotionZar` on `RUN/MOTION_P.ZAR`, pinned by `fallRootsDisc.test.ts`; *was* -0.028 from the rounded constant, s10.11), the standing idle's 11.4844 +0.887, the crouched run's 10.3047 -0.293; the fall clip's root is constant on its keys, so later frames add nothing (`fallFlagEntries.test.ts` pins the push frame's step to the name). The ticks between the launch's pop and the push (two or three: the rest of the pop's frame and the next frame's until its end, s10.11 (1)) draw the bare ground play mid-air (`ground:idle`; the room's snapshot carries no action for it): what the original draws there is unread | SETTLED BY: the stack's top after `FUN_00582540` pops the launch in the air, read with its play's root at that phase; or an r0004 capture of a running jump off a drop longer than the launch logging `+0x14c4`, `+0x2e4` and the stack's top per frame around the pop and the push |
 | `FALL_ROOT_CROUCH_BAND_READING` (`packages/viewer/src/mover.ts`; FLE-1) | the crouch walk's step on the forward, settled case, level or downhill, dry | `FUN_00584c60` D:L444159-444169 | FLE-1B; a rig walk-off on a slope |
 | `FALL_FLAG_OTHER_PATHS_READING` (`packages/viewer/src/mover.ts`; FLE-1; the plan's two names for the peek states and the other writers, as one constant) | `'not followed'`: the peek states' walk-off (`FUN_0057df20`) and the two other clears of bit 1 keep today's behaviour | D:L440678-440679, D:L418164-418165, D:L419830-419831 | reading those functions and r4 0x5a0954 (the plan's open row 5) |
 | `FALL_FLAG_GLIDE_READING` (`packages/viewer/src/mover.ts`; FLE-1, the fresh review's F1) | `'not armed'`: a glided move's walk-off (the dive's carry; the navigation probe; the hostage follower) does not arm the flag | the push skipped while the dive (`DAT_003def08`, "dive_to_prone", research 80) is current, D:L466957; the other glides not read | the hostage: two readings (parity clause 7) -- the source predicts its walk-off flagged (`FUN_00550ef0` -> `FUN_005af930` D:L418169; research 334, 433), the AI controller's terms of `FUN_0057e130` / `FUN_00589900` unread; kept unchanged. Settles it: that read, or a rig walk-off of a hostage |
@@ -333,7 +339,9 @@ Named stand-ins this rule touches, owned elsewhere: `LANDING_HIT_DRAW_READING` a
   by the scaled speed too (§2.6); the page plays the dive's landing at its contact speed (the room sends no landing). A
   difference only when the scaling crosses a class boundary: scaled, 142.3-172.3 a second plain is class 1 (class 0 under
   170.7 plain), 172.3-197.9 class 2 (plain class 1) and over 197.9 class 3 (plain class 1 or 2).
-- **The dive's landing clip** (R4P-104; corrected at the second read's fold, C1): the original's 0x585900 pops the stack
+- **The dive's landing clip** -- RESOLVED by LATER 1816 (2026-12-18; reading, pending review; §3.4, research 86 s6.1):
+  a living body's dive landing now pushes no clip and keeps the stance prone; a dive whose fall outlasts its clip is
+  `DIVE_AIR_END_READING`. *Was* (R4P-104; corrected at the second read's fold, C1): the original's 0x585900 pops the stack
   and pushes its clip (`FUN_005a0950(actor, 3, 2)`) on its **dead** branch alone (D:L441930-441946); a living body
   returns 1 with nothing pushed (D:L441948), and the dispatcher does not then run the ordinary landing (D:L466910 /
   D:L466914). The port's dive carried off an edge lands through the walker's ordinary landing (its clip by class: `land`,
@@ -492,8 +500,9 @@ up). `+0x2e4` = y at the step-off and the landing.
   "FLE-1, what is built"): the walk-off alone falls under the flag (`FALL_FLAG_READING`); frame K -- the first store
   strictly under the floor -- lifts the body, airborne, the speed kept; K+1 adds g dt and lands; a frame-end probe miss
   clears the flag (lands at K); the pose step (`FALL_POSE_ROOT_READING`) on air frame 1 for the two single-clip crouched
-  gaits. A placed body and a let-go are NOT flagged (`FALL_FLAG_PLACED_READING`): they land at K as before (agent/later-1176's
-  first build delayed every `Jump fall`; reverted).
+  gaits. *Was* (FLE-1): a placed body and a let-go NOT flagged (`FALL_FLAG_PLACED_READING`), landing at K (agent/later-1176's
+  first build delayed every `Jump fall`; reverted). Since 2026-12-15 ([c], s10.8-s10.9): 'flagged', measured by PC 1's
+  placed drops; the hang's jump-down excepted (`FALL_FLAG_HANG_DROP_READING`; HANGDROP-PC1, s10.8).
 - Held by `viewer/test/fallPoseStep.test.ts` (the plan's tests 1-6, the strict lift and the glide pin), `match/test/fallLedgeRoom.test.ts` (test 7, the room: 63.48 / 69.64 u green, 99.61 u red until FLE-2), `fallRootsDisc.test.ts` (test 0, every key),
   `landingFrame.test.ts` (MP51's run-z540 172.51 class 1, run-z510 164.67 class 0, dev disc), `fallLedge.test.ts`'s 63.48 u
   and 69.64 u rows (green with FLE-1), and the re-pinned walk-offs of `jump.parity.test.ts` / `walk.test.ts`.
@@ -506,8 +515,8 @@ up). `+0x2e4` = y at the step-off and the landing.
 - FLE-2 (the soil's `FOOT_STEP_OFFSET`, LATER 1095): its step 0 (the box diff of a scratch standing offset) and its rig row
   (`l-fle2-soil`, MP12's soils, PC 3) are queued; FLE-1 and FLE-2 go to the merge seat together (the plan's gate).
 - FLE-1J (the running jump under the flag) and FLE-1B (the blended gaits): their own reads first.
-- Not modelled: a flagged body that rises into ground (the clamp clears the bit there in the original); the r0004 twins
-  of `FUN_0059b440` / `FUN_0059ad30` not re-read.
+- *Was* not modelled, built 2026-12-15 (C3, s10.6): a flagged body that rises into ground (the clamp clears the bit
+  there in the original). Still owed: the r0004 twins of `FUN_0059b440` / `FUN_0059ad30` re-read.
 - Reviews: reviews/later1176-landing-review.md (the reading); the fix's first review (PASS WITH FINDINGS) on
   agent/later-1176n, its findings carried; FLE-1's own fresh review owed.
 
@@ -562,7 +571,21 @@ rig row of `+0x2e4` against the floor y standing on a known soil.
 
 ### 9.2 The health bar's loss trail (LATER 1096)
 
-**Level: reading, reviewed PASS WITH FINDINGS (the same read and review as §9.1, part B); the units inferred.** In the
+**Built 2026-12-22 (reading, pending review; `packages/viewer/src/healthBarLoss.ts`, the info box's bar).** What was open
+here is settled:
+- *The code and its data are r0004's too*: `FUN_00241cc0`, `FUN_00242050` and the constructor `FUN_002423d0` have no
+  changed word (atlas twins, `OVL1-0x001e7040.jsonl`), and the served r0004 image holds 0.6 at `0x408078`, 0.5405405
+  (1 / 1.85) at `0x408080`, 128 (the lost part's alpha) at `0x408068`, 78.6 (the other two's) at `0x408058`/`0x408060`.
+- *The units are seconds*: the r0004 capture L392-PC4 (unreviewed) shows 19 full frames and the shrink on the 20th, a
+  later hit not starting the hold again; the rule in single precision at 1/30 s a step gives the same.
+- *The colours* are the initialiser `FUN_0042c1c0`'s (D4:L362787): the lost part (128, 128, 64), a yellow, over the
+  remainder's (128, 64, 64), a red -- the reporter's "yellow to red".
+- *A browser adaptation*: a delay of exactly 0 counts as run out. The original's tests (`< 0` shrinks, `> 0` counts) would
+  hold the part for good there; its own frame does not land on 0, a browser's coarse clock can.
+- *Not built*: the teammate's bar under the reticle (`packages/viewer/src/reticle.ts`), the same class, placed anew each
+  frame, which needs its own reading.
+
+The text as first filed, its placeholder name retired: **Level: reading, reviewed PASS WITH FINDINGS (the same read and review as §9.1, part B); the units inferred.** In the
 original the bar's fill steps to the new health at once (`FUN_00241cc0` D:L89996-90008); on a drop a third quad is laid
 over the span just lost (D:L90009-90015; a further drop widens it, D:L90016-90026), held 0.6, then drained toward the
 new edge at 0.54054 bar widths per unit of the step it is ticked with until it is gone (`FUN_00242050`
@@ -855,3 +878,351 @@ pending review; the byte checks by a kept script, `evidence/bug-reports-review-2
   (the package's source; the decrypt run's commit).
 - The dump's 124 differing words are NOT all the "pnach contamination" R4B.R4 lists (its 0x2cc670 / 0x2cc674 do not
   differ here; 0x1e70cc does): most look like run-time data of a running image. Not read further.
+
+## 10. FALL-DAMAGE-LANDING-FRAME (LATER 2652; 2026-12-15; reading, pending review; [b], B3 and C3 built on `agent/fall-air-push`, [c] built on `agent/fall-landing-frame` (C4: the hang's jump-down unflagged), [a] built and reverted; the second reader's five findings on C105 cured on `agent/fall-cure`, s10.10)
+
+The row was opened on the MP8 capture of research 391 s13.5 (PC 1, r0004, three trials; that section is not in this
+tree's research 391, which ends at s12.4: it is at `92deef25e6`, on the pushed branch `agent/r4-slide`,
+`socomlegacy/docs/research/391-r0004-movement-and-stance.md:1451-1454`, the speed and the health below): a fall charged at 215.64
+u/s (health 1.0 -> 0.327) where the last logged fall speed was 207.8, one g dt more. LATER 2652 as filed ("the port
+charges a fall's damage on the speed before the landing frame's gravity") is WRONG: the port already charges the
+landing frame's speed wherever the fall is flagged (since LATER 1176), and the MP8 capture agrees with it there
+(10.3). What is open is WHICH entries carry the flag.
+
+### 10.1 The damage's speed, and the frame's order
+The damage reads ONE word in both builds, and so does the landing's clip: `FUN_005af930` takes the frame's starting
+fall speed (`+0x133c`; r0004 `+0x1340`) into a local (D:L466790), hands its address to `FUN_0059b440` (D:L466809), then
+to `FUN_005af590` (D:L466910), which classes the landing on it against `land_hard_fall_rate` (`DAT_0044c260`,
+D:L466661) and calls `FUN_005ac1f0` with it (D:L466656), whose fraction is section 2's. Per game frame:
+1. `FUN_0059b440` adds g dt to the fall speed and moves the altitude by it (D:L456496-456498);
+2. unless `+0x1061` bit 1 (the flag) is set it tests the floor strictly and -- on or under it with a fall speed of 0 or
+   more -- lands: writes the speed into the local, zeroes the stored one (D:L456513-456516) and clears the airborne bit
+   (D:L456528);
+3. `FUN_005af930`'s airborne branch: a LIVING (health `+0x1044` > 0, D:L466816; r0004 D4:L508011) airborne body with
+   none of the listed actions on top (the launch 8, the fall 9, the knock's falls, the landings, D:L466816-466828) gets
+   the fall pushed by `FUN_0057e050` WITH the flag (D:L466956-466970, D:L440726-440728); r0004 the same (`FUN_005b5660`
+   D4:L508175-508188 -> `FUN_005832c0`, the flag D4:L481281);
+4. under the flag, with the jump delay `+0x1360` <= 0, `FUN_0059ad30` lifts the feet to the frame-end floor if they are
+   under it -- falling OR RISING, no sign test -- and clears the bit, leaving the speed and the airborne bit
+   (D:L456314-456323; r0004 D4:L497338-497345);
+5. the next frame adds g dt and, falling, lands: the damage reads the contact frame's speed + g dt (section 8); rising,
+   step 2's sign test refuses the landing and the body rides on, landing on a later contact.
+
+### 10.2 Who writes the flag (corrected 2026-12-15 on the fresh review; *was* "r0001 the airborne push only, r0004 adds three")
+The flag is set the same way (bit 1 set, bit 2 cleared) by THIRTEEN functions in EACH build -- re-read at the lines:
+- the airborne branch's two pushes: `FUN_0057e050` (D:L440727-440728) and the flag-only `FUN_0057df20` (D:L440678-440679)
+  for the peek states 9/10/3 (D:L466960-466964);
+- the RUNNING JUMP: `FUN_0057e1b0`, its speed >= 15 branch (D:L440824-440825); the standing branch does not set it;
+- the DIVE: `FUN_0057e540` (D:L440909-440910), and `FUN_0059ad30` (D:L456276-456278) and `FUN_0059b440` (D:L456547);
+- the BLAST KNOCK and the knock falls: `FUN_0057e770` (D:L441065-441066), `FUN_005807d0` (D:L442131-442132),
+  `FUN_0057ee00` (D:L441179-441180), `FUN_005a21b0` (D:L459724-459725);
+- the LADDER SLIDE: `FUN_00582540` (D:L442967-442968), `FUN_00589aa0` (D:L446578-446579);
+- the network replay of these: `FUN_005880e0` (D:L445779-445880).
+r0004 has the same thirteen (D4:L481222, 481281, 481401, 481470, 481694, 481810, 482788, 483629, 486443/486515/486529,
+487228, 497301, 497571, 500760; the fresh review's list, the jump's, the dive's and the knock's re-read). So the running
+jump, the dive and the knock are flagged in BOTH builds; the port's have been unflagged against r0001's code too.
+Clearers: r0001 D:L418164, D:L419830, the clamp D:L456319, the probe miss D:L467096; r0004 the same four plus two with
+no r0001 counterpart found, both UNREAD: `FUN_005acbb0` (D4:L503253) and `FUN_005b7cc0` (D4:L509296).
+The port flags the walk-off (`FALL_FLAG_READING` 'walk-off') and, here, the air tick's push ([b], 10.6).
+
+### 10.3 What the MP8 capture says, and what it does not
+The MP8 fall began at a slide's take-off, the fall action (0x9) pushed two frames after (the airborne branch). In the
+port that take-off is a walk-off and is ALREADY flagged: its landing there is 180.3 u/s = 23 x 7.841, the flagged
+k + 1 for a 63.9 u drop (unflagged, 172.5). So the capture shows the original's late landing where the port already
+has it (a capture comparison at one height, the values transcribed from the rig's summary; the damage curve holds at
+215.64, section 2). It says nothing of a PLACED body. Pinned since 2026-12-15 by `fallFlagEntries.test.ts` (unit tests
+over synthetic geometry, not the capture's trajectory, which the port does not follow -- research 391 s13.5 at
+`92deef25e6`, above): a flagged
+walk-off from rest down 63.9 u lands on frame 23 at 23 g dt = 180.35 u/s, about 0.856 left; the capture's charge is
+its last logged fall speed + one g dt (207.8 + 7.841 = 215.64) and the curve there leaves 0.327.
+
+### 10.4 The placed body (LATER 1240, `FALL_FLAG_PLACED_READING`): two readings, settled by PC 1's drops (10.9)
+By step 3 a placed living airborne body is flagged. R145 (relay-1, MP12, 2026-11-14) placed bodies "in the air at rest
+over flat ground" by a set-up write, logged the placement and read the six healths from memory each row, printed to a
+tenth: 50 u and 56 u no loss (56 u in the second batch, no numbers printed), 62 u x 0.857, 75 u x 0.619, 90 u x 0.386,
+120 u dead. Flagged, the 62-120 u rows fit exactly (k + 1 frames); unflagged they miss by 0.117 of every maximum (9 to
+58 print steps). But the stated height's DATUM is given nowhere: with all six rows the unflagged port fits if each drop
+was 4.196-4.439 u longer than stated, and the flagged one if 1.06-1.56 u shorter (the fresh review of 2026-12-15) -- so
+the rows need one more g dt from SOME cause, and the 56 u row contradicts the flag at its stated height. Held:
+SETTLED BY placed standing bodies dropped 54, 56, 58 and 60 u at rest onto MP8's flat `land01` (floor y 139.956 at
+(1755.90, 1049.94), nothing within 70 u overhead), logging THE FEET'S HEIGHT AT RELEASE and per frame the feet, the
+altitude `+0x2e4`, the fall speed, the flag, the airborne bit, the stack top and the healths, and which words the
+placement writes. From rest, 54 u reaches the floor on frame 20 (no loss either way); 56, 58 and 60 u on frame 21
+(164.66 u/s): unflagged no loss, flagged 172.5 u/s and x 0.973. Built on `agent/fall-landing-frame` ([c]); PC 1's captures of 2026-12-15 settle it flagged (10.9).
+
+### 10.5 An ordinary jump, with the extra frame
+Both builds flag the running jump (10.2), so by the code it lands a frame late. Its launch writes 0.85 x 235 x 0.4 =
+79.9 u/s up (`+0x1368`, D4:L481400); on flat ground it comes down at most one g dt past that at contact and one more at
+the late landing: 95.6 u/s at most, under the damage's light speed 170.70 (`FUN_005ac1f0` D:L464890-464897; the table's
+FALLING_DAMAGE_LIGHT, `FUN_0059ba80` D:L456671-456682) and under `land_hard_fall_rate` 115. No health and no class
+change; the landing comes 525/15734 s later.
+
+### 10.6 What is built, and what waits (2026-12-15, the controller's word)
+- **[b] the air tick's push** (`FALL_FLAG_AIR_PUSH_READING` 'flagged'; `agent/fall-air-push`, re-cut onto next
+  ccfd3af369 without [c]): the port's air tick pushes `Jump fall` for a body in the air with neither the launch nor the
+  fall on top -- its one live entry a running jump whose launch's 2.21 s runs out in the air -- and now raises the flag
+  with it (step 3). Player-visible: on the PAGE, only flights longer than 2.21 s -- about 350 u under the take-off, landing
+  near 416 u/s, far past the deadly speed 237.49, lethal flagged or not -- land a game frame later; in the ROOM also the
+  ordinary jump below (s5's row and `FALL_FLAG_AIR_PUSH_READING`'s comment say the same, s10.11). It moves no measured row.
+  *Qualified 2026-12-16 (s10.10 (5)):* in the ROOM a second entry is live -- a dropped stretch of a seat's commands runs
+  the launch's clock with the body held (`Walker.elapse`), so an ORDINARY running jump can have its launch run out
+  mid-flight, even mid-rise, and take the flagged push on its next movement ticks: it lands a frame after contact,
+  +7.84 u/s, under the light speed on the flat (s10.5's 95.6 at most): no damage, no class change.
+  **B3**: the flag only for a living body (D:L466816; D4:L508011): a SEAL killed in such a flight falls unflagged. The
+  push's predicate is otherwise narrower than D:L466816-466828 (no exclusion of Land forward, Climb over, the ladder
+  slides, the m203 reload or the dive; no `FUN_0057e130` / `FUN_00589900` test; the corpse's push itself) -- none
+  reachable found; a LATER text for seat-merge.
+- **C3 the rising guard** (built here): a flagged body lifted while rising is not landed on the next frame; it rides
+  on and lands on its later contact (step 5; *was* LATER 1176's named F2). Its test is the original's exactly: the
+  fall speed after its g dt, 0 or more, non-strict (D:L456496, D:L456513-456514, D:L456524-456528). NO live fall reaches
+  it at this head, because nothing gives a FLAGGED body upward speed: `setAirborne` and the knock clear the flag before
+  they write a speed, a walk-off starts at vy 0 and only loses speed, and [b] arms past the apex (*qualified 2026-12-16,
+  s10.10 (5): on the page; in the room a dropped stretch mid-jump can run the launch out before the apex, and [b] then
+  arms a RISING body -- `roomFall.test.ts` holds it; C3 is live on that path*) (every write of the
+  vertical speed in the `Walker` audited by the fresh review of d194aa7625). The same review's dev-disc sweep (MP51, MP2
+  and MP8; 24 starts a map from the AIMAPS slots and respawns, 8 headings, 8 s with and without a running jump; 1,152
+  runs, ccfd3af369's mover against d194aa7625's): 568 landings identical in tick, speed, class and clip, every end
+  position identical, C3's branch fired 0 times, no lift with vy > 0. It is the flagged path's missing guard for any
+  future upward hand-off and for [a].
+- **[c] the placed body**: built on `agent/fall-landing-frame`, settled by PC 1's drops (10.8, 10.9); the hang's jump-down left unflagged (C4, 10.8; HANGDROP-PC1).
+- **[a] the running jump, the dive and the blast knock** (built 4e4c4a113a, reverted a879c17901 on
+  `agent/fall-landing-frame`; here three `it.todo`): both builds flag their pushes (10.2), yet the two MEASURED running
+  jumps -- both flights INTO A FACE (ac, 2026-11-04) -- pass without the flag and failed with it. With C3's guards (a
+  scratch run, not committed: [a]'s running-jump arm on top of this branch; hub unit and dev-disc runs): the M51
+  guardwall 17.43 case now PASSES with the flag (its failure was the missing guards); the M51 ditch jump still lands at
+  z 829.51 (the capture 830.15; unflagged 830.057) -- a real disagreement for that flight; walk.test's running jumps up
+  a slope dip under the slope by 0.50-1.08 u (cause not traced; the flagged path tests the floor on frame-end ticks
+  only); the flat jump lands on tick 47 (was 45); gameFrameHybrid's drawn height and bridgeWedge's MP2 hash move;
+  weaponLine's walking sweep (iii) timed out at 5 s (not an assertion). The captures say nothing of a FLAT running jump:
+  [a] may be right there and wrong only as built. UNRESOLVED, named, not built: r0004's two unread clearers (10.2).
+  Settled by the ditch record (ditch-capture-2's per-frame rows) or PC 1's flat running jump with the flag logged.
+  What [a] would move (the port's sweep, flagged against unflagged): a running jump off a 10/20/30/40/50/60 u ledge
+  lands at 108.3/131.8/147.5/163.2/178.9/194.6 u/s (each 7.84 more), the damage at 50 u 0.005 -> 0.122 and at 60 u
+  0.240 -> 0.357, no class change.
+
+### 10.7 Page and room
+One implementation: the flag lives on the `Walker` (`fleArm_` raised into `fleFlag_` at an air frame's end), which the
+page and the room both run through `MoverSim`, so the same fall is flagged on the same tick in both. The entry paths: a
+correction or a rewind across the flagged frame -- `saveState` / `restoreState` copy every own field but `KEPT_SHARED`'s
+(the grid and its caches, the listeners, the driver, the clips' roots, the accumulator), the flag's fields with them,
+so the replay flags it again; a respawn -- `place` / `seed` reset the body, clearing the flag, the landing pending and
+the miss; a knock on a remote body -- the room's `Walker` of that player takes it, the page draws a remote body from
+the room's snapshots (`remotePlayers.ts`, `snapshotOf`), not flown; a bot's fall -- a CPU seat is a room player with
+`sim.ai`, the same `Walker`; a hostage's -- its own `Walker` (`hostageFollow.ts`). The page predicts no damage (the room
+charges it, `diedOfFall`). One window (B3; the fresh review's R5): the page learns a death only when the room's kill
+arrives, so in that window the living guard can arm on the page and not in the room -- only in a flight past the
+launch's 2.21 s; the page predicts no damage there and is corrected by the room.
+
+### 10.8 [c] the placed body, as built (`agent/fall-landing-frame`, on top of 10.6)
+`FALL_FLAG_PLACED_READING` 'flagged' (red `a9c62d39ca`, green `7cd94422a5`; the room tests `ecf1fdd01d`): `setAirborne(true)`
+arms the flag at its push. PC 1's placed drops settle it (10.9); it lands for the placed body and the flinch pops of a climb, and the hang's jump-down stays unflagged, as HANGDROP-PC1 shows (C4 below).
+- **What it moves**: a placed drop lands a game frame late, +7.841 u/s -- the smallest damaging drop from rest 61 -> 55 u,
+  the lethal one 122 -> 114 u (the port's sweep, 1-400 u; the 60 Hz and the 30 Hz grain identical: the fall steps per
+  game frame). No spawn on any map: the room places a respawn with `Walker.place` / `seed`, which stand the body on its
+  floor and clear the flag. Its live entries: a climb popped by a flinch (`traversal.ts` `flinchPop`): flagged, +1 frame,
+  +7.84 u/s, the clip, the 40-115 band and the damage class unchanged; the hang's jump-down: NOT flagged (C4 below,
+  HANGDROP-PC1), landing on its contact frame at 69.42 u/s off a 30 u wall as on the base (flagged it was 77.26 a frame
+  later); a blast on a body mid-traversal (`net/blast.ts`): the knock clears it in the same call, none.
+- **The moved tests, by the source of their numbers**: `fallDrop.test.ts`'s rows are R145's measurements (62/75/90/120 u
+  green), its 56 u row PC 1's steady drop (164.667 -> 0.0270, green; R145's 56 u kept in its MEASURED table, s10.9);
+  `round.parity.test.ts`'s "under 62 units hurts nothing" (2026-10-02, before R145) took its 62 from the disc's light
+  height through the continuous fall and pinned the port's 55 u output -- retired for PC 1's measured 54 u (no loss,
+  three of three), its 91 u half its own case; `roomFall.test.ts`'s two 85 u drops pinned the port's own output and are
+  re-pinned, 196.03 -> 203.87 u/s, f 0.379 -> 0.497.
+- **C2, the corpse (built)**: `Room.kill` and the page's `setDead` release a held move (`releaseMove` -> `setAirborne`)
+  and mark the body dead on the same tick; the original's airborne branch runs only for health > 0 (D:L466816; r0004
+  D4:L508011) and no flag writer is in the release path. The arm is raised only for a body alive at the frame's end: a
+  SEAL killed on a ladder or a hang falls unflagged and lands on its contact frame (`fallFlagEntries.test.ts`).
+- **C4, the hang's jump-down (read 2026-12-15; CAPTURED 2026-12-16)**. The let-go pushes "Hang jump down" (0x24, a
+  one-shot, `seal_hang_jumpdown` 1.5 s) from the hang's state 4 (`FUN_00581c10` D:L442618-442623). Two readings were
+  weighed at the source: (i) the state word stays 4 through the one-shot (research 86's rule for its one writer), so
+  `FUN_005af930` skips the whole airborne step (D:L466782; r0004 D4:L507977) -- no gravity step, no push, no flag, the
+  altitude the floor record's; (ii) the state leaves 4, the airborne step runs and its push, past the gate `FUN_0057e130`
+  -> `FUN_00589900` (D:L440745-440770, D:L446423-446473; r0004 `FUN_00583400` -> `FUN_0058eea0` D4:L487073-487127),
+  carries the flag. The controller chose (i) on 2026-12-15 (each step a read line; (ii) needing a state write no line
+  shows) and C113 was built on it: `FALL_FLAG_HANG_DROP_READING` 'not flagged' (`Traversal.hangDown` hands off with
+  `setAirborne`'s `flagged` false).
+  **HANGDROP-PC1** (PC 1, r0004 on the online pair, MP8's `climb08` face, h 28.94, 2026-12-16; a capture of the original,
+  one machine, three trials, not scored by the harness; per game frame from the let-go, f0 the last "Hang" frame): 0x24
+  on top from f1 to f35, the state word `+0x174` 0 FROM f1 (not 4), the `+0x1061` byte 0x04 on EVERY frame f0-f40 (the
+  fall flag never set), `+0x105e` bit 5 clear throughout; the feet rise f1-f8 (the clip's root), snap to the altitude at
+  f9, and the fall speed `+0x1340` grows exactly 7.841 a frame f10-f19 (f11-f19 in t3) to 78.413 (70.572), reading 0 at
+  f20, the landing; `+0x2e4` and `+0x404` part from f1. So READING (i)'s MECHANISM IS FALSE (the state is not 4, the
+  airborne step runs, the altitude is not the floor record's), and READING (ii) holds for the speed but NOT for the flag
+  (the push that would carry it never sets it). C113's src is right on this path -- no flag, and the landing on its
+  contact frame (its late-landing rule does not fire) -- and is unmoved; the two readings are withdrawn. Held by
+  `viewer/test/hangDropPc1.devdisc.test.ts` (the port at `climb08` on the disc's MP8 with the disc's clips: no frame-K lift,
+  every falling frame's step 7.841 within the capture's 0.001 spread, the landing at the last falling frame's speed plus
+  one g dt), with `traversal.test.ts` and `roomFall.test.ts` (the synthetic 30 u wall, through the traversal and the room).
+  **What differs and is NOT cured here** (the base's too, not C113's): the drop's own motion (HANG-DROP-FALL) -- the port
+  hands off to its fall at its frame 8 and lands at frame 14 at 53.74 u/s; the original's speed grows only from f10,
+  after its altitude snaps at f9, and lands at f20 at 78.41: six frames later and 24.7 u/s faster; no damage either way
+  (both under 170.70), the landing's class the same; and the entry (HANG-ENTRY) -- the original offered the hang 12 u
+  out with no wall contact (`+0xed4` 4 from the sixth vsync) on Cross's release; the port offers it on the wall's
+  contact (research 86's entry is r0001's reading).
+- **Stale records**: research 101's row and `fallDrop.test.ts`'s header are brought up to date here; LATER 1240's row and
+  LATER 2652's (which has no row) are seat-merge's.
+
+### 10.9 PC 1's captures of 2026-12-15 (r0004 PINE PCSX2, lockstep every vsync, MP8 `land01`, standing; captures of the original, relayed whole by seat-shadow-plopp, unscored by the rig; the record FALL-PC1.zip, sha256 5c0307d0..., not yet on this host)
+- **The placed drops (10 valid at h = 54/56/58/60 u, idle)**: A PLACED BODY'S FALL IS FLAGGED -- `+0x1061` bit 1 from the
+  first 0x9 frame to the frame before contact; contact keeps the fall speed; the next frame puts 0xb on top and applies
+  the loss, subtracted from the health: contact 156.8 and 160.75 -> 0; 164.67 -> 0.0270; 168.60 -> 0.0858; 172.51 ->
+  0.1444 -- the curve at the contact speed + one g dt, every row (`fallFlagEntries.test.ts`, the five pairs, 0.0005).
+  So **[c] STANDS in its rule** (the flag and the K + 1 charge are measured). It **CHANGES** at the fall's start: the
+  capture shows two start paths and the port has neither -- 0x9 at f2 with a +0.625 u hop (6 drops), or 0xa at f2 then
+  0x9 at f3 (4 drops; the relay said 7 and 3, FALL-PC1's rows say 6 and 4) -- and the same h gives different contact speeds (the half-g-dt contacts 160.75 and 168.60
+  are unreachable from rest in the port, whose contacts are whole multiples of g dt). The hop is not the standing pose
+  step (the disc's `seal_stand` root 11.4844 over the fall clip's 10.5977: 0.887): unread. R145's 56 u row (no loss) is
+  what a slower start or a one-vsync frame gives -- settled from FALL-PC1's own rows below.
+- **The running jump (flat, 4 identical, 65 u/s)**: Square at f20; 0x8 (the launch) at f21 with the flag and the airborne
+  bit SET; the impulse at f23 (fall speed -72.06 = -(79.9 - g dt)); apex 151.17; contact f41 (69.08), 0xa on top at f42,
+  no loss. The FLAT running jump is flagged at its own push and lands one frame after its contact: [a]'s settler for a
+  flat jump is met, and [a] holds there (10.6); the face-contact ditch flight still disagrees, and r0004's two unread
+  clearers stay named.
+- **The dive (3 identical)**: Triangle held while running; 0x140 over 0x1a over 0x1 at f21, `+0x174` = 6; the flag SET
+  f21-f25 while y stays on the floor; bit 2 at f26; the fall speed reset to 7.84, then +3.27 a frame to f35; a ground
+  slide decelerating 5 u/s a frame; prone at f49. Not scored here (the port's dive is [a]'s, held).
+- **FALL-PC1's rows, read as data (2026-12-15, the record on the hub)**: the start path is set by the set-up WRITE's
+  phase in the game frame, not the height -- 0xa at f2 then 0x9 at f3 (y -0.118) in all four drops whose f0 lasted ONE
+  vsync, 0x9 at f2 with a +0.625 u hop in all six whose f0 lasted two (h58 took both: t1 the hop, t3 0xa); and the
+  half-g-dt contacts (160.754, 168.595) fall exactly where a game frame mid-fall took one vsync (half its dt: a 3.92 step
+  of the fall speed). Both are the rig's pacing. The steady drops (no one-vsync frame between the first air frame and
+  contact): h54 t2/t3 156.826 -> 0; h56 t3 164.667 -> 0.0270; h58 t1/t3 164.667 -> 0.0270; h60 t1 172.508 -> 0.1444
+  (each loss from the drop's own health before and after). The port's placed drop from rest, flagged, matches h54, h56
+  and h58 exactly (`fallFlagEntries.test.ts`). **R145's "56 u: no loss" is best read as PC 1's h56-t1 shows it**: a
+  one-vsync frame (f14) put that contact at 160.754 and the loss at 0 (R145's own pacing is unrecorded, and an error in its
+  stated height is not ruled out): the 56 u row comes GREEN on the steady drop (`fallDrop.test.ts`, no src
+  change), and round.parity's held 55 u row is retired for PC 1's measured 54 u (no loss, three of three). h60: the
+  steady drop's first air frame rises +0.625 u, which takes 60 u past frame 21's reach (60.44) to frame 22 (172.51,
+  0.1444); the port starts from rest (164.67, 0.02702) -- held (`it.fails`) and NAMED `FALL_PLACED_HOP_READING` (a
+  constant, 0, since s10.10): not the standing pose step (the disc's `seal_stand` root 11.4844 over the fall clip's 10.5977 is 0.887), its
+  source unread; settled by the fall push's pose step for a standing body at rest (`FUN_0059b870`, D:L456611-456612)
+  read with the stand play's root at that phase, and a placement logged per vsync with the stack's phase. Whether a
+  placed body in play (a let-go, a corpse; never a set-up write) meets the hop at all is part of that read.
+- **Owed**: the blast knock (no blast source on the rig). The hang drop's rig leg (C4, asked of PC 1 2026-12-15) is IN: HANGDROP-PC1, s10.8; what it leaves open is the drop's entry (HANG-ENTRY) and its fall motion (HANG-DROP-FALL), not the flag (corrected 2026-12-16 on C113's stricter reader; *was* listed as owed here).
+
+### 10.10 The second reader's five findings on C105, cured (`agent/fall-cure` from C113 a54292a876, 2026-12-16; reading, pending review)
+The second reader of C105 (6a606ee91f; source inspection only) failed it on five findings. C113 cured none of them (its
+[c] arm, `setAirborne`, takes (2) and (4) the same way). Each re-read at the lines here; each RED through the real tick
+(the room's too where it charges the landing); synthetic geometry, the port's mover, no measurement.
+- **(1) The push waits a frame past the launch's pop.** The frame's driver `FUN_00550ef0` calls `FUN_005af930` -- the
+  airborne branch's floor test (D:L466809) and then its push of `Jump fall` with the flag (D:L466956-466970 ->
+  D:L440726-440728) -- at D:L418169, before the action's end `FUN_00582540` (D:L418193) pops a one-shot whose clip ran
+  out. On the pop's frame the launch is still on top at the push's test; the push and its flag come on the next frame,
+  after that frame's own floor test. The port pushed and armed on the pop's tick (its comment said so: "here the same
+  tick"). Built: `runClocks` marks a launch popped in the air (`launchPopped_`), `fall()` makes no push until that frame
+  has ended (cleared at an air frame's end and at every flight's start). Tests: `fallFlagEntries.test.ts` and
+  `roomFall.test.ts` (a running jump lifted so its contact falls on the frame after the pop: landed on that frame at its
+  contact speed, never lifted). Moves: only a flight outlasting the launch whose contact falls on the frame right after
+  the pop -- deadly either way (about 430 u/s) -- lands and is killed a frame (33 ms) earlier at 7.84 u/s less; no damage
+  number moves. Drawn: the pop's tick shows the bare ground play (the mover has no action between the pop and the push:
+  one tick when the pop ends a frame, as at 2.21 s from a take-off; `walk.test.ts` re-pinned: launch, ground:idle, fall);
+  what the original poses on that frame is what tops its stack under the launch, unread ((3)). In the room a pop inside a dropped stretch ((5)) holds the push to the first movement tick after the next
+  air frame's end (the drop runs no air frame). *Moved by s10.11 (1):* the push now comes on the tick that ENDS the
+  next frame, after its floor test -- the bare ground play shows two ticks at 2.21 s (`walk.test.ts`: ground:idle at the
+  pop's tick and the next), and in the room the push waits for the movement tick ending the second air frame after the drop.
+- **(2) A probe miss on the push's own frame clears that push's flag.** The frame runs the driver pass (`FUN_0029f430`,
+  priority 4.6: every body's slot +0x18, `FUN_00550ef0`, D:L145103-145105) before the actor pass (`FUN_0029f1a0`, priority
+  6.0: slot +0x20 `FUN_005506a0`, then +0x24 `FUN_00550570`, D:L145064-145071; the order of registration D:L50925-50929),
+  whose `FUN_005b0420` (D:L417771) reads the frame's probe and on a miss clears bit 1 (D:L467096-467097; r0004
+  D4:L508317-508318). The port cleared only a flag already up, so a pending arm survived a miss on its own frame. Built:
+  the miss takes a pending arm too, and the frame's end applies the miss after the arm's raise and pose add (the pose add
+  is the driver's, `FUN_0057a330` D:L418454 -> `FUN_0059b870`, before the probe read). Tests: a placed body with 60 u/s
+  carried whose first air frame's probe (three port ticks: x 3) falls in a 1 u seam, later frames' on the floor (x 2, 4,
+  ...): walker 26 u, landing on K = 14 at 14 g dt; room 85 u, 196.03 u/s, f 0.379. Moves: a fall whose FIRST air frame's
+  probe misses (a seam or hole under that frame's end column: a walk-off, a placed or flinch-popped body, the air push)
+  lands on its contact frame, 7.84 u/s slower than it did: an 85 u drop 203.87 -> 196.03 u/s, each part's loss 0.497 ->
+  0.379; from rest such a drop's smallest damaging height is 61 u and its lethal 122 u (the unflagged numbers). A fall
+  with no first-frame miss is unchanged.
+- **(3) The air push's pose step: named, not established.** Under the flag `FUN_0059b870` adds the last frame's posed
+  root height less this frame's (D:L456611-456612; saved at D:L439111-439116), on the push's own frame too; the frame
+  before the push is the launch's pop frame ((1)), and what tops the stack once the launch pops in the air is unread.
+  Zero stays, NAMED `FALL_AIR_PUSH_POSE_STEP_PLACEHOLDER` (s5's row: the disc's bounds -0.0234 (*was* -0.028, s10.11) / +0.887 / -0.293 and the
+  read or capture that settles it); `fallFlagEntries.test.ts` pins the push frame's step to the name. Moves nothing.
+- **(4) The K + 1 landing steps the height and tests the floor first.** `FUN_0059b440` adds g dt, moves the altitude by
+  it (D:L456496-456498) and only then, unflagged, tests it against the bare floor and hands the speed over on or under it
+  (D:L456513-456516; r0004 `FUN_005a0f60` D4:L497520-497540). The port landed frame K + 1 from the vertical speed alone
+  and put the feet back at K's height. Built: frame K + 1 is an unflagged frame -- g dt, the height step from where the
+  feet are, then the ordinary floor test lands it (one path with C3's rising case; `landNow` and `landY_` gone; `land()`
+  unchanged). Test: `fallLandingCorrection.test.ts`, through a real `WalkMode` and `NetClient`: a snapped server
+  correction raises the page's feet 30 u after the K lift; K + 1 does not land and the body lands on its later contact.
+  Moves: an unmoved K + 1 lands as before (same frame, same speed; the feet at that frame's column's floor + soil, K's on
+  flat ground); a page correction between K and K + 1 no longer snaps the feet back down and lands them (the page's own
+  landing frame, clip and sound; the room charges its own walker, which no correction moves: no damage number for this
+  case); a K + 1 whose floor falls away under a carried move (a steep slope; a flagged body carried past a ledge's lip on
+  K + 1) no longer lands at K's height at K + 1's speed: it falls on and lands on its later contact, lower and faster --
+  in the ROOM too, so there the charged damage moves by that extra fall (corrected 2026-12-16 on the blind reader of
+  970419aec1, F5; *was* stated as no damage number anywhere).
+- **(5) The room's reachability (this note's claim).** s10.6's "[b] arms past the apex" and "ONLY flights longer than
+  2.21 s" held for the page only: the room lays a dropped stretch of a seat's commands as clock ticks with the body held
+  (`Walker.elapse` -> `runClocks`; `room.ts` `dropStretch`), so a stall just after a running jump's
+  take-off can run the launch's 2.21 s out mid-rise; the next movement ticks push the flagged fall while the body rises
+  and it lands a frame after contact, +7.84 u/s: on flat ground under the light speed, so no damage and no class change;
+  a jump that comes down off a ledge or a drop lands 7.84 u/s faster there, which can cross the light speed or move the
+  loss as any flagged landing does (corrected 2026-12-16, F5; *was* "no damage" without the flat ground's limit). Qualified
+  in s10.6; held by `roomFall.test.ts` (5). The
+  port's netcode, not the original's (no dropped commands there); the rule applied to the state the drop leaves is the
+  original's. The page ran those ticks and lands the same jump in the launch, on contact; the snapshots correct the frame.
+- **The thresholds after the cures** (the port's sweep, a placed body from rest over flat ground, 1-400 u, the 60 Hz
+  tick): the smallest damaging drop 55 u (172.51 u/s, f 0.0270) and the lethal 114 u (243.08 u/s), as s10.8 -- unmoved;
+  with a first-frame probe miss ((2)) 61 u and 122 u. The pinned rows (`fallDrop.test.ts`, `fallFlagEntries.test.ts`,
+  `roomFall.test.ts`'s 85 u at 203.87, round.parity's 54 u and 91 u) are unmoved.
+- **The reader's later item, done here**: s10's citation of research 391 s13.5 is pinned to `92deef25e6` (above).
+- **C113's second reader's later item (the flinch in the hang drop's fall), cured here**: `flinchPop` flagged the pop of
+  the jump-down in its push (`setAirborne`, [c]) and not in its fall. 0x24 stays on top through the drop (HANGDROP-PC1:
+  f1-f35), so a hit popping it in either phase leaves nothing listed on top of a living body in the air, and the airborne
+  branch pushes `Jump fall` with the flag (D:L466816-466828, D:L466956-466970 -> D:L440726-440728). Built: the fall's pop
+  arms the flag too (`Walker.flagFall`: raised at the air frame's end, no pose step, nothing for a corpse or a flag up,
+  queued or spent); `traversal.test.ts` holds both phases. Moves: a SEAL flinched during the drop's fall lands a frame
+  after contact, +7.84 u/s (off the 30 u wall with the disc's clips 69.42 -> about 77.3): no damage, no class change. The
+  unpopped jump-down stays unflagged (C4).
+
+### 10.11 The stricter reader's three findings on the fall cure, cured (`agent/cx-fall` from `agent/mover-cures` 6ec47cb140, 2026-12-16; reading, pending review)
+The stricter reader of `agent/fall-cure` 51e748f689 (source and disc-data inspection only) closed C105/1-4 and C113/1-2
+and left three fix-before-landing. Each re-read at the lines here; (1) and (2) RED through the real tick
+(`fallFlagEntries.test.ts`, `walk.test.ts`); synthetic geometry, the port's mover, no measurement.
+- **(1) The air push is decided after its frame's floor test.** `FUN_005af930`'s airborne branch tests the floor
+  (`FUN_0059b440`, D:L466809) before it decides to push `Jump fall` (the living body and the airborne bit,
+  D:L466816-466817; the push, D:L466956-466969): a frame whose floor test lands the body pushes nothing. The port pushed
+  at the top of the first tick after the last frame's end, before the frame clock and the floor test, so with a contact
+  on the frame after the launch's pop the page's pose and the room's snapshot met one 60 Hz tick of `Jump fall` (the fall
+  clip, `seal_runningjump_in_air`) before the landing. Built: `Walker.airPush`, run on the tick that ENDS an air frame,
+  after its floor test, for a body still in the air; the launch's pop still holds it a frame (`launchPopped_`, (1) of
+  s10.10); a probe miss on that frame still clears the flag the push raises ((2) of s10.10). Moves (page, room, bots and
+  hostages alike: every body the `Walker` ticks in the air): the push and its clip come one tick later, on the frame's
+  last tick; the flag rises on the same frame as before, so no landing frame, speed or damage moves; a contact on the
+  frame after the pop shows the bare ground play (the state the pop's frame left) up to the landing, never the fall clip.
+  The room's `jumpBlend` (FISHHOOK-TRAIL) and the step-up's refusal (R4P-243, `traversal.ts`) read the action, so they now
+  read none on ONE MORE tick than before -- the first tick of the push's frame, on every flight outlasting the launch
+  (corrected on the cure's reader of 60a7739c28; *was* "that tick") -- as they already did on the ticks after the pop.
+  *Corrected on the cure's reader of 60a7739c28 (2026-12-16): "only the push's tick moves" was not so.* The walls of the
+  push's frame run BEFORE its floor test, so moving the push after the test left them reading no action and the standing
+  idle head (19.394 over the feet) where they had read the fall clip's (17.83): 1.56 u higher, for that frame, on the
+  frame after a long flight's launch pops (a lintel or overhang whose underside sits 17.9 to 19.3 over the feet -- MP72's
+  warehouse lintel at 18.23 -- would hold or slide the body there, page and room alike). The original pushes in its
+  driver pass (`FUN_0029f430`, registered at D:L50925; slot +0x18, D:L145103-145105; the push in `FUN_00550ef0` at
+  D:L418169), before the actor pass (`FUN_0029f1a0`, D:L50929; slots +0x20 then +0x24, D:L145064-145071) runs
+  `FUN_005506a0`'s walls (`FUN_005483d0`, D:L417825) and then its floor probe (D:L417826). Built: on every tick of a frame
+  whose push is owed (`airPushRefused` clear: no launch, fall or knock's fall on top, not the turret set, not the pop's
+  frame) the walls' head line reads the fall at its first key (`airHeadPush_`, the fall row's key 0: 15.830 + 2); the push
+  itself stays after the floor test. The fall's keys are 0.332 s apart, so its first key is what the old push's walls read
+  on both ticks (t 0 and 1/60). As the push, the prediction serves a corpse too (the port's push, not the original's living
+  branch, D:L466816: B3's LATER). A walk-off is not this path: it pushes the fall itself on its leaving tick, so its first
+  air frame's walls read the fall as before. `fallFlagEntries.test.ts` (1b) samples the head the walls read on both. Not
+  built: a lintel case (the head sample stands for it).
+- **(2) A tick of two game frames or more runs one frame at a time.** The K + 1 frame's early stop ((4) of s10.10's
+  reader) tested the floor at the column the tick STARTED on, before the tick's horizontal move: a body carried off a lip
+  broke out on the old floor and met no floor at its resolved column, the clock having consumed both frames and gravity
+  run once. Built: `Walker.fall` splits a tick that ends two frames or more into one air tick a frame, each moving the
+  body and testing its floor at its own column (the original's one tick a frame); the last carries the part-frame, a
+  backlog the frame clock drops is not run, a landing ends the tick; the early stop is gone. No live caller: the page and
+  the room tick at 1/60, the hostage follower at one game frame -- their path is unchanged.
+- **(3) The record.** s5's `FALL_FLAG_AIR_PUSH_READING` row and the constant's comment said only flights longer than the
+  launch meet the push; s10.6 had qualified it for the room. All three now say the same: on the page only such flights;
+  in the room also an ordinary running jump after dropped commands (s10.10 (5), `roomFall.test.ts` (5)).
+- **The reader's precision items.** The hang drop's root cutoff compares the jump-down's play PHASE (`+0x1c`) with 0.2,
+  not 0.2 s (`FUN_0059afd0` D:L456390-456394; r0004 `FUN_005a0af0` D4:L497414-497418): s5's
+  `FALL_FLINCH_POP_POSE_STEP_PLACEHOLDER` row and its comment say so; the clip's root extrema stand, at its own key times.
+  The launch's root through the repository's reader is 10.5742 (`seal_runningjump_launch`, its one key), the fall clip's
+  10.5977: -0.0234 (was -0.028 from the rounded `RUNNING_JUMP_ROOT` 10.57); `fallRootsDisc.test.ts` pins both. The two
+  runtime steps stay the named zero placeholders.

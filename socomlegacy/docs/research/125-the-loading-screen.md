@@ -193,7 +193,7 @@ After those lanes finish it uses existing `LOAD_STATE_FADE_SECONDS` (0.5), from 
 before cutting to the prepared scene/Armory. This timing is reading, pending independent review; no new authored
 delay or spin curve is introduced. Chris requested approximately 5–7 seconds. The original waits on actual loading;
 the available Vigilance capture interval is about 12 seconds (research 91), not a Frostfire timing measurement.
-That preference is H88, pending Craig. A deliberate minimum is not applied.
+That preference is H88, pending Scotho. A deliberate minimum is not applied.
 
 Full local retail ISO inspection through `IsoAssetSource`/`loadingFromDisc`, using read-only ranged reads, resolves
 `RUN/MP2.ZDB`, `READERM.ZAR/mission.rdr` -> `OM02_TXR.ZED` / `OM02_PAL.ZED` -> `ld_mp2_prog.tif` (512x256),
@@ -247,9 +247,9 @@ multi-map run. Existing original-capture and physical-controller gaps remain as 
   The production build ships no disc files (`copyPublicDir: false`), only application code and shared web fonts.
 - Separate unfinished audio-unlock work remains in its named local stash on `chris/armory-audio-unlock`;
   existing playable V5 ZIPs/folders are unchanged. No dependency on that patch is introduced here.
-- Craig/fresh-session review requested through the draft PR: re-read layout/spin/timing citations and decide H88;
+- Scotho/fresh-session review requested through the draft PR: re-read layout/spin/timing citations and decide H88;
   no merge or publish is performed by this task.
 
 CI follow-up (2026-10-05): GitHub Actions were removed from this repository on 2026-10-04 by the owner's ruling
 (OT.R15), so the pull-request metadata check this note waited on no longer exists and its row was dropped at the merge
-into Craig's lane; the gate is local (the pre-commit and pre-push leak check, and the suites run before a merge).
+into Scotho's lane; the gate is local (the pre-commit and pre-push leak check, and the suites run before a merge).

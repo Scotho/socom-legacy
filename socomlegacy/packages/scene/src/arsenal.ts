@@ -462,6 +462,9 @@ export function readArsenal(zweapon: Uint8Array): Arsenal {
  */
 export interface KitTable {
   arsenal: Arsenal;
+  /** FIRE_WEAPON's independently named weapon/ammunition source (research 174 s11). Plain parsed data: this table
+   * crosses the viewer and Forge workers by structured clone; callable resolvers must stay outside it. */
+  sceneSource?: RdrNode;
   /** Every firearm's record by item id; an item with no readable firearm record (below) is absent. */
   records: ReadonlyMap<number, WeaponRecord>;
   /**
@@ -583,7 +586,38 @@ export function kitTableOf(zweapon: RdrNode): KitTable {
       records.set(item.id, weaponRecord(zweapon, item.name, { carrier: GRENADE_CARRIERS.has(item.id) }));
     } catch { /* no firearm record: see above */ }
   }
-  return { arsenal, records, rounds, throwables, turretRecords, turret2Records, itemReticles };
+  return { arsenal, records, rounds, throwables, turretRecords, turret2Records, itemReticles, sceneSource: zweapon };
+}
+
+/** Browser transport adaptation: derived indices and decoded pairs stay local to each table's lifetime, never on
+ * its structured-cloned data. A worker's copied table lazily builds its own cache from the same parsed source. */
+const sceneTables = new WeakMap<KitTable, {
+  weapons: string[]; ammo: Map<string, RdrNode[]>; pairs: Map<string, KitThrowable | null>;
+}>();
+
+/** FIRE_WEAPON resolves the two names independently (FUN_0025ccb0 D:L107197-107203; research 174 s11), including a
+ * pair absent from every player's kit. An unknown/refused pair stays null; it never falls back to the weapon's ammo. */
+export function sceneRoundOf(table: KitTable, weapon: string, ammunition: string): KitThrowable | null {
+  const source = table.sceneSource;
+  if (source === undefined) return null;
+  let cached = sceneTables.get(table);
+  if (!cached) {
+    cached = {
+      weapons: [...new Set(list(source, 'ZWEAPON').map((r) => str(rdrGet(r, 'InternalName')) ?? ''))],
+      ammo: new Map(list(source, 'ZAMMO').map((r) => [str(rdrGet(r, 'InternalName')) ?? '', r] as const)),
+      pairs: new Map(),
+    };
+    sceneTables.set(table, cached);
+  }
+  const name = cached.weapons.find((n) => n.toLowerCase() === weapon.toLowerCase());
+  const ammoName = [...cached.ammo.keys()].find((n) => n.toLowerCase() === ammunition.toLowerCase());
+  if (!name || !ammoName) return null;
+  const key = `${name}\0${ammoName}`;
+  if (!cached.pairs.has(key)) {
+    try { cached.pairs.set(key, { record: throwableRecord(source, name, ammoName), piercing: num(cached.ammo.get(ammoName)!, 'Piercing', 0) }); }
+    catch { cached.pairs.set(key, null); }
+  }
+  return cached.pairs.get(key)!;
 }
 
 /** `ZWEAPON.ZAR` -> the kit's tables. */
@@ -656,8 +690,11 @@ export function slotLocked(valves: ReadonlyMap<string, number>, side: Side, load
   return false;
 }
 
-/** The ids a launcher primary brings, by slot (`FUN_0023fef0` L89205-89320). */
-function launcherFill(primary: number): readonly (readonly [number, number])[] {
+/**
+ * The ids a launcher primary brings, by slot (`FUN_0023fef0` L89205-89320; the M203 rifles' two at D:L89307-89313, r0004
+ * `FUN_00240010` D4:L95703-95709): `pick`'s, and the room bans' swap of a type's banned primary (`viewer/src/roomBans.ts`).
+ */
+export function launcherFill(primary: number): readonly (readonly [number, number])[] {
   if (primary === ITEM.M16_203 || primary === ITEM.M4_203) return [[2, ITEM.M203], [3, ITEM.M203_FRAG]];
   if (primary === ITEM.M79) return [[2, ITEM.GL_FRAG]];
   if (primary === ITEM.MGL) return [[2, ITEM.M203_FRAG]];
@@ -665,8 +702,13 @@ function launcherFill(primary: number): readonly (readonly [number, number])[] {
   return [];
 }
 
-/** Whether an item is something a launcher or a cost-2 item brought (refilled when its source leaves). */
-function dependentOf(id: number, source: number): boolean {
+/**
+ * Whether an item is something a launcher or a cost-2 item brought (refilled when its source leaves). `FULL_SLOT` is
+ * the Satchel's alone: `FUN_0023eca0` looks for it only when the leaving item's SlotCost is 2 (D:L89082-89083) and is
+ * neither the LAW nor the RPG-7, and the Satchel is the only other item of that cost (research 94 A5.4). A slot the
+ * room's restriction locked is no item's.
+ */
+export function dependentOf(id: number, source: number): boolean {
   const c = itemClass(id);
   if (source === ITEM.M16_203 || source === ITEM.M4_203 || source === ITEM.MGL) return id === ITEM.M203 || (c === 'launcherRound' && id >= 171 && id <= 175);
   if (source === ITEM.M79) return c === 'launcherRound' && id >= 176 && id <= 180;
@@ -674,7 +716,7 @@ function dependentOf(id: number, source: number): boolean {
   if (source === ITEM.LAW) return id === ITEM.LAW_HEAT;
   if (source === ITEM.RPG7) return id === ITEM.RPG_ROUND;
   if (itemClass(source) === 'sniper') return id === ITEM.THERMAL;
-  return id === FULL_SLOT;
+  return source === ITEM.SATCHEL && id === FULL_SLOT;
 }
 
 /**

@@ -28,6 +28,13 @@ export interface WidgetHost {
   animation(name: string | null, argument: string | null): boolean;
   /** `FUN_0026a250(0x414bb0, name, 0)` alone: whether the named animation is found (nothing started). */
   hasAnimation(name: string | null): boolean;
+  /**
+   * Whether the named animation is running, for `BUTTON_RESPAWN_GUARD_READING` (`r0004:0x00395530` D4:L294535-294536).
+   * Not r0004's answer: the dialog's host answers `ZAnimRuntime.isRunning` (a live instance in any set), where r0004's
+   * `0x00271d50` asks the one definition its lookup finds and also counts its slot records' tail after the end --
+   * `BUTTON_RESPAWN_RUNNING_READING` names the difference. Absent: none is running.
+   */
+  animationRunning?(name: string): boolean;
   sound(name: WidgetSound): void;
   /** `FUN_00367810(screen, code, 0)` (D:L263359-263397): every screen-level `EVENT` binding of `code`. */
   screenEvent(code: number): void;

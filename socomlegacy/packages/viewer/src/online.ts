@@ -5,8 +5,7 @@ import { pageSettings } from './pageStore';
 import type { Simulate } from './net/client';
 
 /**
- * The panel's **Online** setting (owner, 2026-09-29): Off (the single page, as before), Shared (this site's own match
- * service, `sharedServer`: TRS-1/TRS-2) or Local (the static server `npm start -w @s2u/central` runs on this machine). Remembered in this browser (`ONLINE_KEY`).
+ * The panel's **Online** setting (owner, 2026-09-29): Off (the single page, as before) or Local (the static server `npm start -w @s2u/central` runs on this machine). Remembered in this browser (`ONLINE_KEY`).
  * Local is a developer's: offered only on a page served from this machine (`isLocalHost`; owner, 2026-09-29: "Make sure
  * the localhost option is only visible locally, never on the deployed site"). Elsewhere the option is not rendered, and
  * an `online=local` link or a remembered Local reads as Off (the page then writes Off into its address).
@@ -18,7 +17,7 @@ import type { Simulate } from './net/client';
  */
 
 export type OnlineChoice = 'off' | 'shared' | 'local';
-export const ONLINE_CHOICES: readonly OnlineChoice[] = ['off', 'shared', 'local'];
+export const ONLINE_CHOICES: readonly OnlineChoice[] = ['off', 'local'];
 
 /**
  * TRS-1 (the test room's SHARED, `docs/plans/2026-10-18-test-room-shared.md`; TRS.R1, the owner, 2026-10-18: "Fix the
@@ -121,7 +120,7 @@ export function onlineChoices(local: boolean): readonly OnlineChoice[] {
 
 /** A stored or linked value, read back: one of the choices offered (`local`: whether Local is), or Off. */
 export function onlineChoice(stored: string | null, local = true): OnlineChoice {
-  return stored === 'shared' || (stored === 'local' && local) ? stored : 'off';
+  return onlineChoices(local).find((c) => c === stored) ?? 'off';
 }
 
 export interface OnlineTarget {

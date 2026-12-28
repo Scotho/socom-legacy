@@ -47,17 +47,10 @@ are built past the prompts' common gate (LATER 220), so a shut gate offers neith
 beside an offered mount; nothing else changes (C4, a door, a pickup beside the drop keep it). Test:
 `packages/viewer/test/r4bBombDropOffer.test.ts`.
 
-**The room** keeps accepting a drop by its own terms (`BombAuthority.manualDrop`: carrying, no placement, the cooldown,
-`canDrop` on the last command). It does not re-judge the mount's offer, and is not made to: the original's drop request
+The original's drop request
 reaches the host's bomb state with no test of the offer (`FUN_0059dd30` D:L457558 -> `FUN_002c2090`; the host's
 `FUN_002c1f10`, D:L164008-164043, calls only `FUN_002bd4d0` and `FUN_002c20c0`: research 214's
-`DECIDED_HOLD_BOMB_READING`), so the offer is each console's own -- as the page's is here; and a room-side mount-offer
-test would read the turret's occupant as the room knows it while the page reads it as last told, so a turret the page
-still saw taken (an honest page offered the drop) could be judged free by the room and an honest drop refused. An
-honest page never sends a drop beside an offered mount, so page and room agree on every drop a page sends; a modified
-page could drop there, as a modified console could in the original. Recorded for the controller: the one-sided guard
-class (`tools/test/refusalMirrors.test.ts`, P34) lists a page refusal the room trusts only by hand; this one is not
-listed there (outside this task's files).
+`DECIDED_HOLD_BOMB_READING`), so the offer is each console's own.
 
 r0001's order (the drop inline, then the mount, both offered) is **r0001, superseded by r0004 (OT.R97)** (R4B.R6).
 
@@ -70,8 +63,7 @@ reads it, D:L462983). The builder's head already returns for a held turret (§1)
 
 **In the port:** a seat holding a turret is offered the turret alone (`actionInputs`: `mounted()` -> `{ turret: true }`),
 where `mounted()` is `TurretPage.mounted()` -- set by the page's own take (`takeOwn`, on the room's reservation word;
-A1, LATER 525) -- or its predicted release on its way (LATER 104); the room refuses a mounted seat's drop at its command (`room.ts` `decide`, `mountedAt`
--> 'mounted'). So in every phase the port models a turret as held, no drop is offered or taken. Nothing is changed; the
+A1, LATER 525) -- or its predicted release on its way (LATER 104). So in every phase the port models a turret as held, no drop is offered or taken. Nothing is changed; the
 pin is the last case of `r4bBombDropOffer.test.ts`. Gap: whether the original's `+0xeb8` stays set in a phase the port
 counts as free (after the release's end, before `+0xeb8` is cleared) is unread -- settled by `+0x22c`'s and
 `+0xeb8`'s writers traced, or a PCSX2 r0004 write watch on both across a mount and a release.
@@ -117,12 +109,30 @@ else 1. Types 4 (the bomb's plant through r4 0x599e70, `FUN_00594480`), 5 and 6 
 
 **Not ported, and why:** the ladder half needs `FUN_0054f6e0`'s port (§3's gap), and the climb lock is R4B-14's. Beyond
 that, which of the port's contexts are type-0 action objects -- the cluster says the caller turns a type-0 answer into
-bit 13 (0x2000), which the port's `door` and `switch` share -- is the cluster's reading, not re-read here; and the room's
-door and switch handlers (`room.ts` `useDoor`, `useAction`) would need the same refusal at the ask's command, where the
-room reads its present mover, not the command's (`decide`'s `mountedAt` is the only per-command history kept). Settles:
-§3's `FUN_00588bc0` read, the caller of `FUN_00594350` / r4 0x599b40 read to the bit it sets for type 0, and a per-command
-traversal record in the room (or a ruling that the page's offer suffices, as §1's does). `TYPE0_USE_LADDER_R0004_READING`
+bit 13 (0x2000), which the port's `door` and `switch` share -- is the cluster's reading, not re-read here. Settles:
+§3's `FUN_00588bc0` read, the caller of `FUN_00594350` / r4 0x599b40 read to the bit it sets for type 0. `TYPE0_USE_LADDER_R0004_READING`
 (*note only*) names it.
+
+**The ladder half, ported (2026-12-15, R4-LADDER head 1, lane-action; reading, pending review; unit tests, no capture).**
+*Type 0 is a DOOR*: the action object's `+0x24` is the loader's name switch on `actions.rdr`'s `type` (viewer
+`mapActions.ts` `ACTION_TYPE_CODES`: 0 DOOR, 2 SWITCH, 4 MPBOMB, 6 SATCHEL), so the case refuses a door and nothing else.
+*The offer*: r4 0x599050 asks r4 0x599b40 (`FUN_00599b40`, D4:L493559-493614; its type-0 case D4:L493572-493580) on the action object in reach before it posts any action's offer bit -- 7 for a
+type 4, 0x11 for a type 6, 0xd for the rest (D4:L493288-493297); 0x554630(actor, 1, 1, 1) (D4:L455944-455974) answers for
+the ladder's state 5, a posture-5 top, or the blends `Climb off ladder`, `Ladderslide`, `Ladderslide land`, `Ladder ->
+slide`. *The port*: the ladder's phases are `Traversal`'s ladder kinds (viewer `traversal.ts` `LADDER_KINDS`, `onLadder`;
+research 86 s2.8: state 5 from the mount's push to the end of the climb-off or the step-off). The page does not offer the
+door then (`actionWiring.ts` `pageSources`' door, so the d-pad's list holds no door on a ladder). Held by `match/test/roomLadderDoor.test.ts`. *The online half* (`actor+0x1334 > 0`: the ladder
+request's countdown) BUILT by R4-LADDER head 2 (2026-12-15; reading, pending review; research 391 s2.9): the page's door
+source refuses while `Traversal.climbAsked`, pinned by viewer `ladderRequest.test.ts` (e). *Found beside it, not built* (`ACTION_GATE_POSTURE_READING`, §8, *note
+only*): in both builds the prompts' common gate (`FUN_005a7de0` D:L462611-462612: the posture word `+0x174` 0, 1, 2, 3 or
+6 only) shuts EVERY offer -- a switch's, a pickup's, the bomb's, a hostage's orders -- in the ladder's posture 5 AND in
+the hang's 4 (and 7, idle; 8-10 dying and carried); the port's gate (`viewer/src/net/actionGate.ts`) does not ask the
+posture, so those are still offered on a ladder's phases other than the rungs' (where the traversal's own context is the
+list's head) and on a hang -- a gap of r0001's. *State 5 reconciled (head 1's review F3, 2026-12-15; source inspection,
+pending review)*: `+0x174`'s 5 is the ladder's (research 86 s8; the foot's mount pushes its clips at posture 5,
+`FUN_0057f880` D:L441559-441561, laid on `+0x174` by the record tick, D:L445115-445147; research 369 §1's slide offer reads
+it so, D:L452305-452307). Research 369 §0 called it the command menu's after research 170 §C5, whose "state 5" is the
+menu record's own byte `+0x750` (D:L84280) -- a different field; §0 and `actionGate.ts`'s doc are corrected.
 
 ## 5. One ground bomb -- already r0004's outcome in the port (pinned)
 
@@ -161,12 +171,13 @@ id, and none more while it is carried).
 
 ## 8. The ledger
 
-No constant is added to the code. Two names are the note's own (research 101, group R4B-16):
+No constant is added to the code. Three names are the note's own (research 101, group R4B-16; the third, 2026-12-15):
 
 | name | what it holds | settled by |
 |---|---|---|
 | `BOMB_DROP_LADDER_R0004_READING` (*note only*) | `'not ported'`: r4 0x599cd0's online refusals on `actor+0x1062` != 0xFFFF (0x599dc0-0x599dfc) and on r4 0x554630 = `FUN_0054f6e0`(a, 1, 1, 1) (0x599e0c-0x599e20); the field unread, the state map to the port's traversal kinds unsettled, "online" unruled (§3) | `+0x1062`'s writers traced; `FUN_00588bc0`'s third argument read to `+0x174` / `+0x2b`; a ruling on the online byte in the port's matches; or a PCSX2 r0004 drop asked on a ladder |
-| `TYPE0_USE_LADDER_R0004_READING` (*note only*) | `'not ported'`: r4 0x599b40's type-0 case answers 0 on r4 0x554630 (0x599c5c-0x599c70, every console) and, online, on `actor+0x1334 > 0` (0x599c78-0x599c98) (§4) | §3's read; the type-0 caller's bit read; the room's per-command traversal record or a ruling; R4B-14 for the lock |
+| `TYPE0_USE_LADDER_R0004_READING` (*note only*) | the LADDER HALF PORTED 2026-12-15 (R4-LADDER head 1, lane-action; reading, pending review): the type-0 object is a DOOR (`actions.rdr`'s code 0, viewer `mapActions.ts` `ACTION_TYPE_CODES`), refused while the body is in a ladder phase (viewer `traversal.ts` `LADDER_KINDS`, r4 0x554630's port) -- the page's offer (`actionWiring.ts` `pageSources`' door) -- `match/test/roomLadderDoor.test.ts`; the online half `'not ported'` (head 2: the ladder request): r4 0x599b40's type-0 case answers 0 on r4 0x554630 (0x599c5c-0x599c70, every console) and, online, on `actor+0x1334 > 0` (0x599c78-0x599c98) (§4) | §3's read; the type-0 caller's bit read;  R4B-14 for the lock |
+| `ACTION_GATE_POSTURE_READING` (*note only*) | `'not ported'` (2026-12-15, head 1's review F3): the prompts' common gate's term 1 (`FUN_005a7de0` D:L462611-462612; r0004's twin unchanged in kind) passes only postures 0, 1, 2, 3 and 6 of `+0x174`, so every offer -- a switch's, a pickup's, the bomb's, a hostage's orders -- is shut on a ladder (5) and a hang (4) (and 7, 8-10); the port's gate (`viewer/src/net/actionGate.ts`) asks no posture: those are offered on the ladder's phases off the rungs and on a hang. The door's ladder half is built (`TYPE0_USE_LADDER_R0004_READING`) | a PCSX2 `--build r0004` capture: a switch and a dropped weapon in reach of a ladder's foot and of a hang ledge -- the action list on the mount, the rungs, the step-off and the hang (whether any offer shows); then the port's gate asks the posture, page and room alike |
 
 The `+0x1334` refusals of §3 and §4 wait on R4B-14 (G5), which names the lock.
 
@@ -179,3 +190,35 @@ The `+0x1334` refusals of §3 and §4 wait on R4B-14 (G5), which names the lock.
   after).
 - **Not done**: no dev-disc test, no browser run, no physical playtest, no capture (a PCSX2 `--build r0004` run of a bomb
   drop beside a turret is the plan's "to proven").
+
+## 10. Readings and placeholders: the charge offer over a launcher (R0004-GATES, 2026-12-14)
+
+The owner's second batch (R2488): the r0004 parity ledger's section 6 item 18 (PerformProximityActions
+`r0004:0x00599050`, CanOfferBombDrop `r0004:0x00599cd0`, both PARTIAL; lead L60). Both read whole on the r0004 export
+(`FUN_00599050` D4:L493189-493344, `FUN_00599cd0` D4:L493621-493653) against r0001's `FUN_005937c0` (D:L452315-452479)
+by the lane's builder. **Reading, pending review.**
+
+- **The charge offer (action 0x12, the port's `c4` context).** r0004 keeps r0001's terms -- the kit's CanFire with
+  (1, 1), C4 (0x97) in the kit, the target's range under 396 and the pick's own test (D4:L493257-493266,
+  D4:L493268-493285; r0001 D:L452383-452409) -- and adds one: the hand word `+0xf79` must not be 4 (D4:L493267), the word
+  a launcher's raise sets (`FUN_005a6d30` D:L462119) and its lower rewrites at its start (`FUN_005a6b70` D:L462086).
+  r0001's gate at D:L452393 has no such test: it offered C4 over a raised launcher. **Built:** viewer `actionWiring.ts`
+  `actionInputs` refuses the `c4` context while `ActionSources.launcherUp` answers (`CHARGE_OFFER_LAUNCHER_READING`);
+  both mounts lend it the launcher in the hand, `RocketLauncher.up()`, raised at the raise and down at the lower's start
+  and a spawn's kit (`./main`, `./matchMount`, through `./matchActions`; Codex's review C62, 2026-12-14). Was: the
+  launcher's animation set (`WalkMode.launcherSetOn`), which outlasts the hand through a still lower -- C62's finding, and
+  the retired `CHARGE_OFFER_LAUNCHER_WINDOW_PLACEHOLDER`.  Held by `viewer/test/chargeOfferLauncher.test.ts` (unit: the sources, a real launcher through the mounted actions, and the two mounts' binding lines pinned).
+- **The drop's online refusals, re-checked: still not ported, for s3's reasons.** CanOfferBombDrop is r0001's inline test
+  with three refusals added (D4:L493631-493647): a held turret (`+0xeb8`; already the port's outcome, s2); online, a
+  pending climb ask (`+0x1334` of 1 or more; the port has no climb ask, R4B-14, so the port's answer is r0004's for
+  "none pending"); online, `+0x1062` other than 65535.0 or the ladder test `FUN_00554630(actor, 1, 1, 1)` true. s3's
+  unreads stand: `+0x1062`'s meaning, the ladder test's map to the port's traversal kinds, and which of the port's matches
+  answer the online byte. `BOMB_DROP_LADDER_R0004_READING` stays note only (research 101). Nothing about the drop changes.
+- **Settles to proven** (a capture on r0004): a SEAL with a LAW raised, C4 in the kit, facing a C4 target -- no C4 prompt;
+  the LAW lowered -- the prompt back, and whether it is back during the lower's clip (the window); and the bomb carried
+  onto a ladder online, asked to drop (s3).
+
+| Name | What | Status | What settles it |
+|---|---|---|---|
+| `CHARGE_OFFER_LAUNCHER_READING` | The charge placement (0x12, `c4`) not offered with a launcher in the hand: the hand word `+0xf79` at 4 (D4:L493267); r0001 none (D:L452393) | reading, pending review; built (viewer `actionWiring.ts` `actionInputs`) | the capture above |
+| `CHARGE_OFFER_LAUNCHER_WINDOW_PLACEHOLDER` (retired 2026-12-14, C62: the mounts lend `RocketLauncher.up()`) | *was* the port's stand-in for the word at 4: the launcher's set, raise to the lower's end, where the word is rewritten at the lower's start (D:L462119, D:L462086); the lower's clip refuses where the original offers | placeholder | the page lending `RocketLauncher.up()` (a dep through `./main` and `./matchMount`), or the capture's lower window |

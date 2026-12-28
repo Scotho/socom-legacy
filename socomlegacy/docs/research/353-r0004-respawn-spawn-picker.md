@@ -155,3 +155,20 @@ comparison was performed. The release restriction is untouched.
 There is no new placeholder name. The existing missing-data and custom-map fallbacks are retained expressly rather
 than claimed to be original behaviour. The eligible original maps' start counts re-read above are 24/25, so their
 width is one and the native RNG-stream gap does not choose their starting record.
+
+## 5. The Mixer's respawn places (MISSION OT.R282; 2026-12-23)
+
+- **The disc** [reading]: MP52's 48 respawn records all carry the Terrorists' side bit (research 75); the SEALs have none. 24 of
+  them stand within 20 units of the SEALs' starts and 24 within 20 of the Terrorists'. Every other one of the 22 maps has at
+  least 24 records for each side. Held by `match/test/respawnPlaces.test.ts` (dev-disc).
+- **The original** [reading, pending review; not measured running]: an empty group has a count of 0 (`FUN_0052fe60`
+  D:L398402), the pick fails on it (`FUN_0052b5c0` D:L395742; r0004 `FUN_0052e6e0` D4:L434010) and the caller writes no place
+  (`FUN_002b8100` D:L158722; r0004 `FUN_002b9c90` D4:L167472). Its own caller loads the body's position first
+  (D:L455083-455085), so a SEAL would stand up where he lies: an inference from that order. The original plays no
+  respawn on this map, so nobody has seen it.
+- **What we do**: `SIDE_WITHOUT_RESPAWNS_ADAPTATION` (`match/src/respawnPlaces.ts`), an adaptation with no original. Each record
+  goes to the side whose start is nearest, 24 and 24; a side with none at its end uses its starts. No place is invented.
+  As the disc marks them, Terrorists numbered 9 to 19 would have both their records in the SEALs' base.
+- **Where**: the server's rooms and the offline test room, in a respawn match only. A Forge layout is not touched: its places are
+  its own (`placedRespawns`).
+- **What would settle it**: nothing in the original; the owner may choose otherwise.

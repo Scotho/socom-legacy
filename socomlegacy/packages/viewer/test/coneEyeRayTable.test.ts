@@ -17,7 +17,7 @@ import { WalkMode } from '../src/walk';
 
 /**
  * LATER 2021 (R510 / R515), the cone refusals: the room refused a run of `fire: cone: cone` when the page's `at` stood on a
- * see-through face (on the replays' eight faces INVISIBLE_DI: match `coneRefusalFaces.devdisc.test.ts`) that the room's eye
+ * see-through face (on the replays' eight faces INVISIBLE_DI: another test) that the room's eye
  * query looks through -- the room moves the aim point to its own hull hit (`ShotCone.aimPoint`) and judges the round about
  * a line tens of degrees off. The page's eye ray took its material table from the map's effects answer alone, so it kept
  * those faces when the answer was null (`./matchFirearm` `setEffects` returned early, after `clearMap` had dropped the

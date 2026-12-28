@@ -54,6 +54,20 @@ describe('the tracker (his diagnostics.test.mjs)', () => {
     expect(r.summary.frameMs!.count).toBe(2);
   });
 
+  // lane-stance (the review of record of 8eb8652866, finding 7): the room's posture reports the page adopted, and those the
+  // cap held (`NetClient.postureCorrections`), counted across a replaced client as the corrections are -- how often the
+  // player's own body snapped to the room's posture in a playtest.
+  it('counts the posture adoptions and the capped ones across a replaced client', () => {
+    const t = createTracker();
+    const n = (adopted: number, capped: number) => ({ ...net(), postureCorrections: { adopted, capped } });
+    t.record({ elapsedMs: 1000, online, net: n(1, 0) });
+    expect(t.record({ elapsedMs: 2000, online, net: n(3, 1) }).postureCorrections).toEqual({ adopted: 3, capped: 1 });
+    t.record({ elapsedMs: 3000, online: { state: 'retrying', players: 0 } });
+    t.record({ elapsedMs: 4000, online, net: n(2, 0) });
+    expect(t.report().summary.postureCorrections).toEqual({ adopted: 5, capped: 1 });
+    expect(t.record({ elapsedMs: 5000, online, net: net() }).postureCorrections, 'a client without the counter adds none').toEqual({ adopted: 5, capped: 1 });
+  });
+
   it('is bounded, and no field outside its list enters the report', () => {
     const t = createTracker();
     for (let i = 0; i < PLAYTEST_SAMPLE_LIMIT + 2; i++) {

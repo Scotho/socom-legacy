@@ -10,7 +10,10 @@
  * - **When.** The exit state's leave (`FUN_002232a0`) calls `FUN_002253c0` with respawn off (game +0xdc) and
  *   `ComeFromLan` 0 (D:L75798), and writes a result above 0 into the record's +0x04 and posts it (D:L75801-75804): every
  *   round's end, the game over included (research 261 §3; research 155 §4.1 for the order beside the career fold).
- *   Deciding that is the caller's; this module computes the round.
+ *   Deciding that is the caller's; this module computes the round. LATER 1781 (research 261 s8.7; R305 / R307): the
+ *   server posts every round's result through `ratingsPosted`, which adds r0004's ante, floor and cap to it (r0004 itself
+ *   posts the calculator only at the match's end; the per-round posting with the ante is ours, `RATING_ANTE_PER_ROUND_OWNER`);
+ *   `ratingsAfterRound` stays r0001's calculator.
  * - **The calculator** (`FUN_002253c0` D:L76661-76768): nothing for a local spectator (D:L76690-76691); two sides, the
  *   SEALs (id 0) with game +0x120's round wins and the Terrorists (id 8) with +0x124's, the winner flag "game +0x128 is 0"
  *   on the SEALs and its opposite on the Terrorists (D:L76699-76704) -- so a round with no winner is scored as a
@@ -105,6 +108,11 @@ export interface RoundResult {
   terroristRoundWins: number;
   /** Game +0x128: the round's winner -- 0 the SEALs, 8 the Terrorists, any other value none (research 91 §9). */
   winner: Side | null;
+  /**
+   * LATER 1781 (4), ours: the round a leave emptied, or one that never began (`RoomRoundResult.emptied`); absent, not emptied.
+   * No calculator, the ante alone.
+   */
+  emptied?: boolean;
   /** Every player of the game's list, in its order (the order of the float sums, D:L76713-76746). */
   seats: readonly RatingSeat[];
 }
@@ -280,7 +288,8 @@ function rate(round: RoundResult): SeatRating[] {
   });
 
   const inCalculator = new Map<number, Entry>();
-  if (seal.entries.length > 0 && terrorist.entries.length > 0) {
+  // Ours: an emptied round is nobody's to win. It can name both sides: a seat its player gave up on one side and came back from on the other.
+  if (round.emptied !== true && seal.entries.length > 0 && terrorist.entries.length > 0) {
     const [winners, losers] = terrorist.winner ? [terrorist, seal] : [seal, terrorist];
     const N = seal.entries.length + terrorist.entries.length;
     const pot = f32(F_HALF * i2f(N));
@@ -306,5 +315,245 @@ function rate(round: RoundResult): SeatRating[] {
       result,
       rating: result > 0 ? result : seat.rating,
     };
+  });
+}
+
+// ---- LATER 1781: r0004's ante, floor and cap on the per-round posting (research 261 s8.7; R305 / R307) ----
+
+/**
+ * RATING_ANTE_PER_ROUND_OWNER (the owner's choice; ruling
+ * R305; research 261 s6): A DEPARTURE, OURS -- neither r0001's nor r0004's rule. r0001 posts the calculator's result every
+ * round with no ante (`FUN_002253c0`, D:L75801-75804); r0004 posts it only at the match's end, with the ante, the floor and
+ * the cap (`FUN_002d4790`'s gate, 0x2d47c0-0x2d4818). The port keeps r0001's per-round posting and adds r0004's ante, floor and cap to it: `ratingsPosted` without r0004's gate.
+ */
+export const RATING_ANTE_PER_ROUND_OWNER = 'per round, with the ante' as const;
+
+/**
+ * The ante (research 261 s8.7; r0004 `FUN_002d4690`, its argument -15 at 0x2d4304 in the delay slot of the jal at 0x2d4300,
+ * D4:L182942; returned as is at 0x2d473c / 0x2d4750, negated at 0x2d4764, D4:L183076): an INTEGER, -15 at a seat's first
+ * round end of the match and +15 at the match's end -- no win or loss term, no float.
+ */
+export const RATING_ANTE = 15;
+/** The floor of a non-zero posted rating when the ante is 0 or -15 (r0004 `FUN_002d4280` 0x2d4614 `slti` 85, 0x2d4624; D4:L183029-183031). */
+export const RATING_POST_FLOOR = 85;
+/** The floor of a non-zero posted rating when the ante is +15 (r0004 0x2d462c `slti` 100, 0x2d4638; D4:L183034-183035). */
+export const RATING_POST_FLOOR_ANTE_PAID = 100;
+/** The cap of a posted rating: at or above 1,000,000,000 it is 0x3b9ac9ff (r0004 0x2d4640-0x2d4654; D4:L183037-183038). */
+export const RATING_CAP = 999_999_999;
+
+/**
+ * RATING_MATCH_OVER_STATE_READING (research 261 s8.7, s6): which leave of the exit state is the match's end. r0004 opens
+ * the gate (`FUN_002d4790` 0x2d47cc-0x2d4818, D4:L183094-183113) and sets the ante's match-over flag (0x2d42b8-0x2d42f8,
+ * D4:L182933-182941) when game +0x117 is 6, or 1 with the local actor not a ghost; the exit state's tick leaves on 1 and on
+ * 3 / 5 (`FUN_00223680` D4:L82036-82060), so the ordinary leave is read as 3 / 5 and the match-over leave as 1 -- state 1's
+ * meaning taken from its setters (D4:L132653, D4:L168057) and r0001's research (159, 203, 315), not traced. The port takes
+ * its own match end (`Room.endRound`'s `matchOver`, not a round a leave emptied) as that leave: the round whose posting
+ * takes the +15 (the per-round posting has no gate, `RATING_ANTE_PER_ROUND_OWNER`). Settled by a trace of game +0x117 at
+ * 0x2232f0 across a match on the local stack, or an r0004 match's per-round posts (ONL-32): -15 after round 1, nothing
+ * between, one move at the end.
+ */
+export const RATING_MATCH_OVER_STATE_READING = 'the room\'s match end' as const;
+
+/**
+ * RATING_LEAVE_COUNTERS_READING (research 261 s8.7, s6): game +0x120 / +0x124 / +0x128 (the rounds played and the sides'
+ * round wins) and each actor's +0x580 (the match score) still hold the match's totals at the match-over leave. The resets
+ * read (D4:L157733-157736, D4:L159384-159387) zero +0x120 with state 0, not 1; the state-1 setter `FUN_0027dc00`'s callees
+ * are not walked. The port hands the chain its match's totals at its match end (`Room.handOverOf`: `this.round`,
+ * `this.wins`, each seat's `score` since `resetMatch`). If the counters were zero at the leave a non-joiner's +15 would be
+ * lost (-1 == rounds - 1) and the key would be 0. Settled by the same trace as `RATING_MATCH_OVER_STATE_READING`.
+ */
+export const RATING_LEAVE_COUNTERS_READING = 'the match\'s totals' as const;
+
+/**
+ * RATING_DEATH_CAUSE6_READING (research 261 s8.7, s6): `FUN_002d4690` pays no ante to a local actor whose death cause byte
+ * (+0xfb0, research 91's vocabulary) is 6 (0x2d46d0-0x2d46d8, D4:L183060); what cause 6 is, and whether it survives to the
+ * leave, is not read (research 322 and 368 cite the byte, neither names 6). The port's rooms keep no such cause, so no seat
+ * is held out of the ante on it (`'never set'`). Settled by a read of +0xfb0's writers for 6 in D4 (leads: D4:L499680,
+ * D4:L481158, D4:L90037, the review of the read).
+ */
+export const RATING_DEATH_CAUSE6_READING = 'never set' as const;
+
+/** Whether the join mark survives to the match-over leave (`'kept'`) or is -1 there (`'reset'`): `RATING_JOIN_MARK_READING`. */
+export type JoinMarkAtEnd = 'kept' | 'reset';
+
+/**
+ * RATING_JOIN_MARK_READING (research 261 s8.7, s6; the review of the read, F1): the join mark's VALUE at the leave, which
+ * both the ante (mark == rounds - 1) and the half (mark != -1) read (`FUN_002c4a30`, the persona's +0x43 `lb` at 0x2c4a74,
+ * -1 at 0x2c4a78 / 0x2c4a88). Its writer `FUN_002c2290` (D4:L171953-171958) writes the rounds played when game +0xd1 is set,
+ * else -1; but `FUN_0027dc00` ("SetMenuState") writes it -1 (D4:L132646) seven lines before it writes state 1 on the
+ * session's master (D4:L132653), so on the master the mark is -1 at a state-1 leave -- the half skipped and the +15 paid
+ * even for a last-round joiner. On a client the order of its own SetMenuState against its leave is not read. The server
+ * computes every seat as a client of it, so the default keeps the seat's mark (`'kept'`); `'reset'` is the master's order.
+ * The room's mark is the rounds completed when it seated the seat in progress (`roomResults.ts` `joinMarkOf`). Settled by
+ * the trace that settles `RATING_MATCH_OVER_STATE_READING` (the mark byte at 0x2232f0), or a joiner's posts in ONL-32.
+ */
+export const RATING_JOIN_MARK_READING: JoinMarkAtEnd = 'kept';
+
+/** Whether the -15 is repaid at the room's abandon of an emptied match (`'repaid'`, ours) or kept (`'kept'`, r0004's). */
+export type AnteOnAbandon = 'repaid' | 'kept';
+
+/**
+ * ANTE_REPAID_ON_ABANDON_OWNER (LATER 1781 (4); the controller's ruling R305 (4), on the owner's choice; research 261 s6): A DEPARTURE, OURS -- not r0004's. When the room abandons a match a leave emptied
+ * (its emptied round, `Room.reportEmptied`, reported before the abandon), each seat still present that paid the -15 is
+ * repaid +15, and a seat whose first round is the emptied one pays and is repaid at once (0): the ante of an emptied round
+ * is r0004's not-over ante plus 15 for a seat in it (not a ghost, not a spectator, as r0004's ante). r0004 keeps the -15
+ * (`FUN_002d4690` reads no abandon; `'kept'`). The floor and the cap follow as for any ante. A side emptied BETWEEN rounds,
+ * or after a round's decision, is reported at the next round's start -- at the last leave when nobody is left -- as a round
+ * that never began (`Room.reportNotBegun`, LATER 3320, 2026-12-22), naming who was there when the side emptied, so the same
+ * row repays it there. Its own commit, so it can be dropped.
+ */
+export const ANTE_REPAID_ON_ABANDON_OWNER: AnteOnAbandon = 'repaid';
+
+/**
+ * ANTE_RETURN_PAID_ONLY_OWNER (LATER 1781; the controller's rulings R309, R314; research 261 s6): whether the +15 at the
+ * match's end goes ONLY to a seat that paid the -15 in that match (`true`, A DEPARTURE, OURS) or to every seat
+ * `matchAdjustment` gives it (`false`, r0004's rule as read: `FUN_002d4690` 0x2d4758-0x2d4764 reads no payment, so a seat
+ * that never paid still takes the +15 at the end, and a one-round match pays +15 with no -15). `true` by THE OWNER's word,
+ * 2026-12-01T04:39:24Z (R314), verbatim: "only for players who paid the -15 in that match (recommended)". Who paid is
+ * central's (the account's `anteOpen`, `stats/results.ts`), handed to the chain as each seat's final ante
+ * (`PostingRound.anteOverride`); `false` is the tested off case, which removes only the paid requirement.
+ */
+export const ANTE_RETURN_PAID_ONLY_OWNER: boolean = true;
+
+/** A seat of the posting chain: `RatingSeat` and its join mark -- the rounds played when it joined in progress, -1 otherwise. */
+export interface PostingSeat extends RatingSeat {
+  joinMark: number;
+}
+
+/** A seat's posted rating: the calculator's `SeatRating`, its posted `result` / `rating`, and the ante it took (0 for none). */
+export interface PostedRating extends SeatRating {
+  ante: number;
+}
+
+/** What the posting chain reads: the round, its seats with their marks, and whether the match is over (`RATING_MATCH_OVER_STATE_READING`). */
+export interface PostingRound extends Omit<RoundResult, 'seats'> {
+  matchOver: boolean;
+  /**
+   * LATER 1781 (the Fable review's F3, R309): per seat, whether it paid the -15 earlier in the match and has not had it
+   * back; absent, every seat is taken as having paid. Central passes none since LATER 1781's design v3.2: it decides each
+   * seat's final ante itself (`anteOverride`).
+   */
+  paidBefore?: readonly boolean[];
+  /**
+   * LATER 1781 (design v3.2 s3, F2; ours): per seat, central's decision of the seat's FINAL ante (-15, 0 or +15), which
+   * REPLACES `matchAdjustment`, the paid-only veto and the emptied repay for that seat; an entry undefined, or the field
+   * absent, leaves the chain exactly as reviewed. The floor, the cap, the half and r0004's order are unchanged.
+   */
+  anteOverride?: readonly (number | undefined)[];
+  seats: readonly PostingSeat[];
+}
+
+/**
+ * The ante (`FUN_002d4690` D4:L183045-183081; research 261 s8.7): 0 for a spectator (0x2d46c0-0x2d46c8) or a ghost of the
+ * round (0x2d4710-0x2d4714) -- respawn and LAN are the caller's, as before; cause 6 is `RATING_DEATH_CAUSE6_READING`.
+ * Match not over: -15 when the mark is -1 and the rounds played are 1 (0x2d4720-0x2d473c), or the mark is rounds - 1
+ * (0x2d4740-0x2d4750); match over: +15 unless the mark is rounds - 1 (0x2d4758-0x2d4764). 32-bit equality compares only.
+ */
+export function matchAdjustment(seat: Pick<PostingSeat, 'joinMark' | 'spectator' | 'ghost'>, roundsPlayed: number, matchOver: boolean): number {
+  if (seat.spectator || seat.ghost) return 0;
+  const mark = seat.joinMark | 0, rounds = roundsPlayed | 0, last = (rounds - 1) | 0;
+  if (!matchOver) {
+    if (mark === -1) return rounds === 1 ? -RATING_ANTE : 0;
+    return mark === last ? -RATING_ANTE : 0;
+  }
+  return mark === last ? 0 : RATING_ANTE;
+}
+
+/**
+ * The chain's ante before any of ours (LATER 1781, design v3.2 F7: one helper, read by `ratingsPosted` and by central's
+ * `ResultsWorker`): `matchAdjustment` with the join mark -1 at a match-over leave under `'reset'`
+ * (`RATING_JOIN_MARK_READING`), the seat's own mark otherwise.
+ */
+export function anteAdjustment(round: Pick<PostingRound, 'roundsPlayed' | 'matchOver'>, seat: Pick<PostingSeat, 'joinMark' | 'spectator' | 'ghost'>,
+  markAtEnd: JoinMarkAtEnd = RATING_JOIN_MARK_READING): number {
+  return matchAdjustment({ ...seat, joinMark: round.matchOver && markAtEnd === 'reset' ? -1 : seat.joinMark | 0 }, round.roundsPlayed, round.matchOver);
+}
+
+/**
+ * Every seat's posted rating at a round's end: r0001's per-round result with r0004's ante, floor and cap, in r0004's
+ * `FUN_002d4280` order (research 261 s8.7; D4:L182899-183042) less its match-only gate (`RATING_ANTE_PER_ROUND_OWNER`):
+ *
+ * 1. the ante (`matchAdjustment`; the mark -1 at a match-over leave under `'reset'`, `RATING_JOIN_MARK_READING`; + 15 in an
+ *    emptied round, ours, `ANTE_REPAID_ON_ABANDON_OWNER`) -- or, for a seat central decided, its `anteOverride` whole;
+ * 2. a spectator: 0, nothing more (0x2d4310-0x2d4318 -> 0x2d4608);
+ * 3. the calculator (`ratingsAfterRound`'s, r0001's rule unchanged, the 200.0 floor inside), its result taken EVERY round
+ *    (r0004 takes it only when the match is over, `FUN_002d4790` 0x2d47c0-0x2d4818 -- not ported): `(int)(0.5 + new)`
+ *    (0x2d4528-0x2d4540), halved toward the record for a mark not -1 (0x2d454c-0x2d45c8, `localRating`); 0 for a seat out
+ *    of the calculator;
+ * 4. a non-zero ante: a zero result takes the record's rating as an integer (0x2d45e8-0x2d45f8), then + the ante (`addu`
+ *    0x2d4600);
+ * 5. a non-zero result: floored (strict) at 100 when the ante is above 0, else at 85 (0x2d4608-0x2d463c); then capped at
+ *    999,999,999 when at or above 1,000,000,000 (0x2d4640-0x2d4654);
+ * 6. posted when above 0 (the caller `FUN_002232a0` D4:L81921-81927): `rating` is the result above 0, else the rating before.
+ *
+ * `share` and `computed` are the calculator's (run whenever both sides hold a seat, 0x2d44e0 / 0x2d44e8). With no ante
+ * and a result of 200 or more (the calculator's floor) the floor and the cap change nothing: a mid round posts the
+ * calculator's result exactly.
+ */
+export function ratingsPosted(round: PostingRound, mode: RatingRounding = RATING_ROUNDING_READING, markAtEnd: JoinMarkAtEnd = RATING_JOIN_MARK_READING,
+  onAbandon: AnteOnAbandon = ANTE_REPAID_ON_ABANDON_OWNER, returnPaidOnly: boolean = ANTE_RETURN_PAID_ONLY_OWNER): PostedRating[] {
+  const markOf = (s: PostingSeat): number => (round.matchOver && markAtEnd === 'reset' ? -1 : s.joinMark | 0);
+  const calc = ratingsAfterRound({ ...round, seats: round.seats.map((s) => ({ ...s, joinedInProgress: markOf(s) !== -1 })) }, mode);
+  // LATER 1781 (the Fable review's F3, R309): whether the seat paid the -15 earlier in the match -- the caller's `paidBefore`
+  // (absent, every seat is taken as having paid: the chain alone keeps no memory)
+  const paidBefore = (i: number): boolean => (round.paidBefore ? round.paidBefore[i] === true : true);
+  return round.seats.map((seat, i) => {
+    const c = calc[i]!;
+    // LATER 1781 (design v3.2 F2): central's decision is the seat's final ante -- nothing of the chain's own is added
+    const given = round.anteOverride?.[i];
+    if (given !== undefined) {
+      const result = seat.spectator ? 0 : postedResult(c.result, seat.rating, given);
+      return { ...c, result, rating: result > 0 ? result : seat.rating, ante: given };
+    }
+    let due = anteAdjustment(round, seat, markAtEnd);
+    // R309, ours behind its constant: the +15 at the match's end only to a seat that paid (ANTE_RETURN_PAID_ONLY_OWNER)
+    if (round.matchOver && due > 0 && returnPaidOnly && !paidBefore(i)) due = 0;
+    // LATER 1781 (4), ours: an emptied round repays the -15 to a seat in it that paid it -- earlier, or in this round
+    // (ANTE_REPAID_ON_ABANDON_OWNER; the Fable review's F3: never to a seat that did not pay)
+    const repay = round.emptied === true && !round.matchOver && onAbandon === 'repaid' && !seat.spectator && !seat.ghost && (due < 0 || paidBefore(i));
+    const ante = repay ? due + RATING_ANTE : due;
+    // every round: no gate (RATING_ANTE_PER_ROUND_OWNER)
+    const result = seat.spectator ? 0 : postedResult(c.result, seat.rating, ante);
+    return { ...c, result, rating: result > 0 ? result : seat.rating, ante };
+  });
+}
+
+/**
+ * `ratingsPosted`'s steps 4 and 5 for one seat not a spectator (r0004 `FUN_002d4280` 0x2d45e8-0x2d4654; research 261 s8.7):
+ * a non-zero ante on a zero result takes the record's rating as an integer, then adds the ante; a non-zero result is
+ * floored (100 when the ante is above 0, else 85) and capped at 999,999,999.
+ */
+export function postedResult(calculated: number, recordRating: number, ante: number): number {
+  let result = calculated;
+  if (ante !== 0) {
+    if (result === 0) result = recordRating | 0;                               // the record's word, `lw` (0x2d45f8)
+    result = (result + ante) | 0;                                              // `addu` (0x2d4600)
+  }
+  if (result !== 0) {
+    if (ante > 0) { if (result < RATING_POST_FLOOR_ANTE_PAID) result = RATING_POST_FLOOR_ANTE_PAID; }
+    else if (result < RATING_POST_FLOOR) result = RATING_POST_FLOOR;
+    if (result >= RATING_CAP + 1) result = RATING_CAP;                         // `slt` against 1,000,000,000 (0x2d4648)
+  }
+  return result;
+}
+
+/**
+ * LATER 1781 (R307, Codex's review F1; `RATING_HISTORY_ABSENT_ADAPTATION`): a report that lacks the ante's members in a
+ * match whose ante is on closes it -- its round rated as live (`ratingsAfterRound`, r0001's calculator), and each seat
+ * `repaid(i)` names (one that paid the -15 and has not had it back, in the round, not a spectator or a ghost, as
+ * `matchAdjustment` reads them) takes +15 through the same floor and cap (`postedResult`), so no seat keeps a -15 because
+ * of a host's build. Ours, not r0004's: r0004 reads no host build. LATER 1781 (design v3.2 N2, row A): a seat's
+ * `anteOverride` entry is its ante whole, a ghost's or a spectator's too (central repays every payer present).
+ */
+export function ratingsRepaid(round: RoundResult & Pick<PostingRound, 'anteOverride'>, repaid: (index: number) => boolean,
+  mode: RatingRounding = RATING_ROUNDING_READING): PostedRating[] {
+  const calc = ratingsAfterRound(round, mode);
+  return round.seats.map((seat, i) => {
+    const c = calc[i]!;
+    const given = round.anteOverride?.[i];
+    const ante = given !== undefined ? given : !seat.spectator && !seat.ghost && repaid(i) ? RATING_ANTE : 0;
+    if (ante === 0) return { ...c, ante };
+    const result = postedResult(c.result, seat.rating, ante);
+    return { ...c, result, rating: result > 0 ? result : seat.rating, ante };
   });
 }

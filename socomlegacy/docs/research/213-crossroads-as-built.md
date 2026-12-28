@@ -138,12 +138,12 @@ the console's own SEAL (D:L107285-107300), written to the round's `+0xac`; at a 
 as his (D:L458059-458147: a kill of the other side, a team kill of his own side, a suicide if he is the victim). A
 peer's copy of the press (D:L160543) calls `FUN_002b44e0` with the presser the message names, so every console's
 round is the presser's -- as Q14's two feeds read. Every caller of `FUN_002b44e0` passes the actor who used the
-action (D:L81236, D:L451513, D:L452018, D:L452207, D:L502654). Not carried further: a `CALL_ANIMATION`'s callee gets a
-context of the command's own entries (`FUN_0025d5c0`, D:L107755-107768). And a destructible's death has no presser:
+action (D:L81236, D:L451513, D:L452018, D:L452207, D:L502654). Carried further only by a `CALL_ANIMATION` whose
+flag bit 0 copies the context (`FUN_0025d5c0` D:L107577-107593; LATER 3178, research 174 10.15; was read here as never). And a destructible's death has no presser:
 its five calls (`FUN_00273a50`, D:L121010-121060) end in a register or `sd zero, 0(sp)` (0x273dcc-0x273e8c), no type
 9 -- its round stays each console's own SEAL's (`SCENE_ROUND_OWNER_READING`). **Built** (LATER 1038,
 `agent/later-1038-scene-owner`): the room's press passes its presser to the run (`viewer/src/worldState.ts`,
-`WorldRunContext.by`; a `CALL_ANIMATION`'s callee is not given him), the `fire` hook hands him to `Room.sceneRound`,
+`WorldRunContext.by`; a `CALL_ANIMATION`'s callee is given him with flag bit 0 alone, LATER 3178), the `fire` hook hands him to `Room.sceneRound`,
 which resolves him when the command runs (as `FUN_0025ccb0` does, D:L107287-107297) and holds the player, never the
 id; `fireSceneRounds` makes him the owner at every victim (`SCENE_ROUND_PRESSER_READING`, `match/src/room.ts`; test
 `match/test/sceneRoundPresser.test.ts`). A victim of the other side is the presser's kill (`enemy`; proven for the
@@ -152,10 +152,9 @@ n = 1) and Q18-b2 (on, n = 2), below** (`teammate` `'presser'`). *Was (the main 
 of 077e8ec19c; reading, pending Q18 (b)):* a teammate of the presser under the arch meets the friendly-fire gate as
 the presser's round -- spared with friendly fire off (the room's default), and with it on killed as the presser's
 team kill (`FUN_00545c10`, D:L458112-458113). The presser under his own arch dies his own death either way (killer and
-victim one, D:L458084-458085). A presser who leaves between the command and the blast (`departed` `'orphan'`): the
-original's death still carries the round's `+0xac` id (`FUN_005a0e70` passes it on whether or not the lookup finds a
-player, D:L459286-459300), and what it makes of a gone id is unread; the room takes the projectile's rule for a
-departed thrower -- no one present credited or charged, his name kept in the line. Owed, both and the counters:
+victim one, D:L458084-458085). A presser who leaves between the command and the blast (`departed` `'freed'`; reading, pending review,
+2026-12-22): the original frees his rounds as he goes, with no blast (`FUN_005998b0` D:L455516-455519; research 174
+section 10.15). *Was `'orphan'`: the blast no one's, his name kept in the line.* Owed, both and the counters:
 the rig's Q18 (the next rig session, date not set) -- each console's round block (actor `+0x58c`: kills `+0x598`, deaths `+0x59e`, suicides `+0x5a0`,
 team kills `+0x5a2`, score `+0x5c8`; research 155 §1.2, 91 §8) before the press and after the death, with (a) the
 other side, (b) a teammate and (c) the presser himself under `seal_demo_1`'s arch. *(Taken 2026-11-15 for (a) and (b),
@@ -511,16 +510,11 @@ gate -- and the common effects it called are not taken back. Tests: `viewer/test
 `LoopbackMatch`'s `delayMs` on the fixture, and by hand for the gate and the crane). Was: "runs nothing itself" -- the
 page now presents the press, the room still decides it.
 
-**The room's checks** (`match/src/room.ts` `useAction`), each refusal tallied by why (`dropped('action', why)`):
-`not alive` (dead, or the round over); `no switch` (an index that is no SWITCH record: a door goes by `door`, the
-tents are XR-05's); `no action` (the struck node is not the record's or under it); `reach` (`actionAtPick([record])`
-from the struck point: the record's own strict reach); `walled` / `missed` (the head's line to the point, `c4Line` as
-PF-13's C4 uses it); `busy` / `used` (`WorldState.actionRefusal`, `FUN_002b46f0`: busy while the action's program runs,
-`FUN_002b44e0` D:L156787; used only for a `one_shot` record after a completed run, or a used Forge switch -- LATER 976,
-2026-11-20: there is no once-a-round use of a disc switch; `actionUsed` is the score's once, `+0x3f` bit 1). A malformed event (a
-non-whole index, a surface whose path is not a string or whose point is not three finite numbers) is ignored before
-any of these. On success the room marks the use, broadcasts `{ type: 'action', action, by }`, and calls `scored`, the
-hook PF-14 fills (the record's `points` 2, `FUN_00545530`).
+The original's action is busy while its program runs (`FUN_002b46f0`; `FUN_002b44e0` D:L156787), and used only for a
+`one_shot` record after a completed run: there is no once-a-round use of a disc switch, and `+0x3f` bit 1 is the score's
+once. The record's `points` are 2 (`FUN_00545530`).
+
+This part isn't published.
 
 **The build (OT.R97; the LATER 976 delta review, 2026-11-22, a decode of r0004's ELF by its reviewer; reading, pending
 review).** The citations above are r0001's. In r0004 `FUN_002b46f0` is 0x2b6160 (the same rule; the offsets `+0x3f` /

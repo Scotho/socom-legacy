@@ -57,6 +57,7 @@ const step = (down: number[] = []): void => {
 describe('OVERLAY-CONSOLE: the console in the overlay\'s frame', () => {
   it('the markup is the console page\'s own body regions (index.html), ids and classes alike', () => {
     const page = new DOMParser().parseFromString(readFileSync(resolve(VIEWER, 'index.html'), 'utf8'), 'text/html').body;
+    page.querySelector('#first-load-veil')?.remove();                     // the page's own first load (LATER 3151), no region of the console's
     const ours = new DOMParser().parseFromString(`<body>${OVERLAY_CONSOLE_BODY}</body>`, 'text/html').body;
     const shape = (b: HTMLElement): string[] => [...b.querySelectorAll('*')].filter((e) => e.tagName !== 'SCRIPT').map((e) => `${e.tagName}#${e.id}.${e.className}`);
     expect(shape(ours)).toEqual(shape(page));

@@ -798,7 +798,11 @@ describe('buildWorld draws the GLB and leaves the rest of the map', () => {
     expect(crate?.userData.modelPack).toBeUndefined();
     expect(view.triangles).toBe(2);
     const weapon = view.held('m4Acarbine')!;
-    expect(weapon.children.filter((child) => (child as Mesh).isMesh)).toHaveLength(2);
+    // XBOX-PERF piece 1: the weapon's two packets, counted as the pieces its meshes draw (`userData.heldPieces`: one
+    // merged mesh with the held arm on, two meshes with it off).
+    const meshes = weapon.children.filter((child) => (child as Mesh).isMesh);
+    expect(meshes.every((child) => child.userData.modelPack !== true)).toBe(true);
+    expect(meshes.reduce((n, child) => n + ((child.userData.heldPieces as number | undefined) ?? 1), 0)).toBe(2);
   });
 
   it('with a pack on the test room, the mapped prop and weapon are the GLB and the other prop is not', async () => {

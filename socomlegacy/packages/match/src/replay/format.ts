@@ -1,3 +1,4 @@
+import { CROSSROADS_XMAS, CROSSROADS_XMAS_REVISION, isMapVariant, type MapVariant } from '@s2u/archive/mapNames';
 import {
   decodeCommands, decodeCommandsV10, decodeCommandsV15, decodeSnapshot, decodeSnapshotV10, decodeSnapshotV15, decodeSnapshotV16, encodeCommands,
   encodeSnapshot,
@@ -49,6 +50,13 @@ import {
  * to 4 as `refusal`'s did, so a file that may hold one says so in its header; this build reads 1 to 4, and a format-3 file
  * (which never holds tag 10) reads exactly as before.
  *
+ * REPLAY-HEALTH (2026-12-09; REPLAY_ADAPTATION, no original): the room records what a live spectator
+ * is told of part health -- the wire's own `health` event (`RoomRecorder.health`), each body's six part bytes whenever
+ * they change and at each file's open -- so a replay's spectator HUD fills the followed player's bar. No new kind: an
+ * `event` record a format-4 reader would decode as any other. The version moved to 5 all the same, so a file that may
+ * hold one says so in its header; a file of 1 to 4 (which holds none) plays exactly as
+ * before, its bars empty (`ReplayClient.healthOf` null).
+ *
  * SEEK_SNAPSHOT_RULE_ADAPTATION (the design's seek rule, spec 4.1): a seek lands on the nearest `snap` at or before
  * the target tick; the events between that snapshot and the target are skipped, never replayed (a tracer or a
  * grenade's arc is transient; the next event draws itself). A `cmd` stream is for investigators, never for playback.
@@ -60,12 +68,15 @@ export const SEEK_SNAPSHOT_RULE_ADAPTATION =
   'SEEK_SNAPSHOT_RULE_ADAPTATION: a seek lands on the nearest snap at or before the target tick; the events between ' +
   'are skipped, never replayed (spec 4.1, research 240 §3)';
 
-export const REPLAY_FORMAT_VERSION = 4;
+export const REPLAY_FORMAT_VERSION = 5;
+/** Product adaptation. An older reader ignores a new variant and would display stock geometry.
+ * Only full-layout recordings require format 6. Existing maps keep their byte-compatible format. */
+export const REPLAY_REVISION_FORMAT = 6;
 /**
- * The formats this build reads, oldest first: 1 (no `hostages` record), 2 (RE-2), 3 (SIMDROP-INSTR's `refusal`) and 4
- * (FIRE-LAYER FL-2's `rewind`). A writer writes `REPLAY_FORMAT_VERSION`.
+ * The formats this build reads, oldest first: 1 (no `hostages` record), 2 (RE-2), 3 (SIMDROP-INSTR's `refusal`), 4
+ * (FIRE-LAYER FL-2's `rewind`) 5 (REPLAY-HEALTH's `health` events) and 6 (an authored map revision).
  */
-export const REPLAY_FORMATS: readonly number[] = [1, 2, 3, 4];
+export const REPLAY_FORMATS: readonly number[] = [1, 2, 3, 4, 5, REPLAY_REVISION_FORMAT];
 /** The first format whose reader skips a record of a kind it does not know (RE-2, W38.R2). */
 const SKIPS_UNKNOWN_FROM = 2;
 export const REPLAY_EXTENSION = '.s2r';
@@ -82,20 +93,41 @@ export interface ReplayHeader {
   /**
    * DAY-VARIANT-REPLAYS (product track, an adaptation; the owner's yes logged 17:16:59Z: additive, no format bump): the
    * room's map variant (`RoomOptions.variant`, DAY-7b; `@s2u/archive` `MAP_VARIANTS`), written only when the room has one;
-   * `map` stays the night stem. A reader keeps it only when it is exactly 'day' or 'night' (`headerVariantOf`).
+   * `map` stays the original stem. A format-6 room also identifies its exact layout and geometry.
    */
-  variant?: 'day' | 'night';
+  variant?: MapVariant;
+  mapRevision?: string;
 }
-/** DAY-VARIANT-REPLAYS: a header's or a sidecar's `variant` when it is exactly 'day' or 'night', else undefined (ignored). */
-export function headerVariantOf(v: unknown): 'day' | 'night' | undefined {
-  return v === 'day' || v === 'night' ? v : undefined;
+/** An unknown optional time-of-day word on legacy recordings is ignored. */
+export function headerVariantOf(v: unknown): MapVariant | undefined {
+  return isMapVariant(v) ? v : undefined;
+}
+
+type ReplayMap = Pick<ReplayHeader, 'format' | 'map' | 'variant' | 'mapRevision'>;
+
+function checkRevision(h: ReplayMap): void {
+  if (h.format !== REPLAY_REVISION_FORMAT && h.variant !== 'xmas') return;
+  if (h.format !== REPLAY_REVISION_FORMAT || h.map !== CROSSROADS_XMAS.stem || h.variant !== 'xmas'
+    || typeof h.mapRevision !== 'string' || !/^[a-f0-9]{64}$/.test(h.mapRevision)) {
+    throw new Error('invalid replay map revision');
+  }
+}
+
+/** The package pin survives closing the event to new rooms. Playback verifies the bytes against the recorded pin. */
+export function replayMapHeader(map: string, variant?: MapVariant, revision = CROSSROADS_XMAS_REVISION): ReplayMap {
+  if (variant !== 'xmas') return { format: REPLAY_FORMAT_VERSION, map, ...(variant ? { variant } : {}) };
+  const h: ReplayMap = { format: REPLAY_REVISION_FORMAT, map, variant, mapRevision: revision };
+  checkRevision(h);
+  return h;
 }
 /**
  * SIMDROP-INSTR: a `fire: cone: *` refusal as the room judged it (`Room.fireAt`): the seat, the command the round named
  * (`seq`), the refusal's key (`why`), the claim's eye and aim, the point of the room's eye locus nearest the claimed eye
  * at the command's blend and the distance between them (`ShotCone.eyeLocus`; null when the command is no longer held),
  * whether the look was through the lens (the head's eye), and the body at that command: its feet, its saved floor normal's
- * y (`groundNormalY`, 1 when absent), airborne, and its stance.
+ * y (`groundNormalY`, 1 when absent), airborne, and its stance. On a traded round (`why`'s `fire: trade: ` prefix),
+ * from LATER 3163's build `locus` and `distance` describe the body the round was judged on (the copy its own commands
+ * stepped); in a file written before it, the death's body -- so a count across builds mixes two meanings.
  */
 export interface ReplayRefusal {
   seat: number; seq: number; why: string;
@@ -200,6 +232,21 @@ const DECODERS: ReadonlyMap<number, WireDecoders> = new Map<number, WireDecoders
   // set for hits, no frame's layout moved: a 20 recording never holds code 25, and its bytes read exactly as a 21 one's
   // (match `test/replayFormat.test.ts`, the protocol-20 case).
   [20, { snapshot: decodeSnapshot, commands: decodeCommands }],
+  // Protocol 21: 22 (lane SJ, research 174 section 10) changed what a page's action naming a tcm record means, a request
+  // no recording replays; no frame's layout moved, and a 21 recording's bytes read exactly as a 22 one's (match
+  // `test/replayFormat.test.ts`, the protocol-21 case).
+  [21, { snapshot: decodeSnapshot, commands: decodeCommands }],
+  // Protocol 22: 23 (the movement batch) changed the mover's rules a
+  // page predicts and the room runs, which a recording does not re-run (it holds the room's snapshots); no frame's
+  // layout moved, and a 22 recording's bytes read exactly as a 23 one's (match `test/replayFormat.test.ts`, the
+  // protocol-22 case).
+  [22, { snapshot: decodeSnapshot, commands: decodeCommands }],
+  // Protocol 23: 24 (lane MAPS, MP73 Sandstorm's helicopter strike, research 174 section 11) added the flying scene
+  // round's `sceneProjectile` event and the join envelope's `sceneProjectiles`, JSON alone; no frame's layout moved, and
+  // a 23 recording's bytes read exactly as a 24 one's (match `test/replayFormat.test.ts`, the protocol-23 case). The
+  // replay FORMAT stays 5: the new event is an `event` record, which every reader since format 2 decodes as any other
+  // and a reader that does not know its type passes over (`../../../viewer/src/replay/fold.ts` `foldEvent`).
+  [23, { snapshot: decodeSnapshot, commands: decodeCommands }],
   [PROTOCOL_VERSION, { snapshot: decodeSnapshot, commands: decodeCommands }],
 ]);
 /** The protocols whose recordings this build plays, oldest first. */
@@ -271,7 +318,7 @@ function decodePayload(kind: Kind, payload: Uint8Array, wire: WireDecoders = DEC
         if (h && typeof h === 'object' && 'variant' in h && headerVariantOf((h as { variant?: unknown }).variant) === undefined) {
           const { variant: _odd, ...rest } = h as Record<string, unknown>;
           // through `unknown`, as the plain return below does in effect: the body is untyped JSON; dropping one key leaves
-          // it exactly as validated as a header with no variant (TS2352 otherwise, box/dvm2-22d49a40e)
+          // it exactly as validated as a header with no variant (TS2352 otherwise)
           return { ...(body as object), header: rest, kind } as unknown as ReplayRecord;
         }
       }
@@ -324,6 +371,7 @@ export function decodeRecords(bytes: Uint8Array, options: DecodeRecordsOptions =
   if (!REPLAY_FORMATS.includes(header.format)) {
     throw new Error(`unsupported replay format ${String(header.format)} (this build reads ${REPLAY_FORMATS.join(', ')})`);
   }
+  checkRevision(header);
   const skips = header.format >= SKIPS_UNKNOWN_FROM;
   // `allowProtocols` names what a caller would accept; only a protocol with a decoder passes.
   const decodable: number[] = (options.allowProtocols ?? [...REPLAY_PROTOCOLS]).filter((p) => DECODERS.has(p));

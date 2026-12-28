@@ -4,6 +4,9 @@ import type { HudBitmaps } from '../src/hudAssets';
 import { WHITE, type HudQuad, type HudTri } from '../src/hudLayout';
 import { PayloadBudget } from '../src/xboxPrototype/budget';
 import { RawHud } from '../src/xboxPrototype/rawHud';
+import { FONT_SPECIAL_01, FONT_TEXT_01 } from '../src/hudFont';
+import { Hud } from '../src/hud';
+import { defaultHudPreferences, writeHudPreferences } from '../src/hudPreferences';
 
 /**
  * LW-ALLOC (a browser adaptation, `../src/xboxPrototype/rawHud` `RawHud.render`): the lightweight HUD's lists by layer
@@ -33,7 +36,59 @@ const quad = (texture: string, layer?: number): HudQuad => ({ element: 'test' as
   x: 10, y: 10, w: 4, h: 4, turn: 0, u0: 0, v0: 0, u1: 1, v1: 1, rgba: [1, 1, 1, 1], ...(layer === undefined ? {} : { layer }) });
 const tri = (layer?: number): HudTri => ({ p: [0, 0, 4, 0, 0, 4], rgba: [1, 1, 1, 1], ...(layer === undefined ? {} : { layer }) } as HudTri);
 
+it('compares the same compass in both renderers even with a saved or changing match layout', () => {
+  const defaults = defaultHudPreferences();
+  const moved = { ...defaults, groups: { compass: { x: 1, y: 0, s: 1.5 } } };
+  writeHudPreferences(moved);
+  const raw = new RawHud(fakeGl(new Map()).gl, new PayloadBudget(1 << 20)), reference = new Hud();
+  const compass = (hud: RawHud | Hud) => hud.layoutFrame({ width: 640, height: 448 }, 1).quads.find(q => q.element === 'compass');
+  try {
+    for (const hud of [raw, reference]) {
+      hud.setBitmaps({ 'compass_lo.tif': image() });
+      hud.setVisible(true);
+    }
+    expect(compass(reference)).toBeDefined();
+    expect(compass(raw)).toEqual(compass(reference));
+    for (const hud of [raw, reference]) hud.customize(defaults);
+    writeHudPreferences({ ...moved, percent: 125, enabled: true });
+    expect(compass(raw)).toEqual(compass(reference));
+  } finally {
+    raw.dispose(); reference.dispose(); writeHudPreferences(defaults);
+  }
+});
+
 describe('the lightweight HUD\'s kept lists', () => {
+  it('switches smoothing live for text and pad glyphs while leaving artwork alone', () => {
+    const text = FONT_TEXT_01.texture, pad = FONT_SPECIAL_01.texture, art = 'other.tif';
+    const { gl, draws } = fakeGl(new Map());
+    const marks: number[] = [];
+    let mode = -1;
+    const draw = gl.drawArrays;
+    const selector = {} as WebGLUniformLocation;
+    gl.getUniformLocation = (_, name) => name === 'crispGlyph' ? selector : {};
+    gl.uniform1i = (location, value) => { if (location === selector) mode = value; };
+    gl.drawArrays = (...args) => { marks.push(mode); draw(...args); };
+    const hud = new RawHud(gl, new PayloadBudget(1 << 20));
+    try {
+      const textures = { [text]: image(), [pad]: image(), [art]: image() };
+      hud.setBitmaps(textures);
+      const frame = { quads: [quad(text), quad(pad), quad(art, 1)], tris: [] };
+      vi.spyOn(hud, 'layoutFrame').mockReturnValue(frame as never);
+      hud.render(640, 448, 0);
+      expect(draws).toHaveLength(3);
+      expect(marks.slice(0, 2).sort()).toEqual([1, 2]);
+      expect(marks[2]).toBe(0);
+      writeHudPreferences({ ...defaultHudPreferences(), smoothing: false });
+      hud.customize(defaultHudPreferences());  // The comparison resets layout independently of sampling.
+      hud.render(640, 448, 0);
+      expect(marks.slice(3)).toEqual([0, 0, 0]);
+      writeHudPreferences(defaultHudPreferences());
+      hud.render(640, 448, 0);
+      expect(marks.slice(6)).toEqual(marks.slice(0, 3));
+      expect(hud.stats.programs).toBe(1);
+    } finally { hud.dispose(); writeHudPreferences(defaultHudPreferences()); }
+  });
+
   it('draw nothing of a bitmap absent from the next frame, nor a layer-2 quad or a triangle with no layer', () => {
     const bitmaps: HudBitmaps = { 'one.tif': image(), 'two.tif': image() };
     const names = new Map(Object.entries(bitmaps).map(([name, rgba]) => [rgba.data, name] as const));

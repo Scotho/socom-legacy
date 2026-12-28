@@ -6,8 +6,7 @@ plain files (`output: 'export'`, `trailingSlash: true`), so any static host serv
 
 This folder is **its own npm package, outside the repository's workspace**: the root `package.json` lists `shared`
 itself as a workspace, not `shared/*`, so Next.js, React and Fumadocs never enter the game's install, the gate's
-`npm ci`, its typecheck, its tests or its build. `workflow/tests/test_modding_wiki.py` (in the gate's guard tests)
-holds that line.
+`npm ci`, its typecheck, its tests or its build.
 
 ## Run, build, check
 
@@ -57,8 +56,7 @@ Every page's frontmatter names one `status` -- `Works`, `Test room only`, `Forge
 `Planned` -- and a `source`: the repository path (or a list of paths) that owns that status, a line or range after
 `:`. The build refuses a page without both; `socomlegacy/tools/test/moddingWikiStatus.test.ts` (in the repository's
 tools suite) refuses a source that does not exist, and a shipped-sounding phrase ("now supports", "available in
-game", ...) on a `Planned` or `Format only` page; `workflow/tests/test_modding_wiki.py` refuses a source the public
-export leaves out, so the status test itself reads no excluded file and ships in the public tree. The reference pages' frontmatter is
+game", ...) on a `Planned` or `Format only` page. The reference pages' frontmatter is
 written by their generator (`socomlegacy/tools/moddingWikiReference.ts`). zod is declared for the schema; it is the
 version fumadocs-mdx already installed.
 

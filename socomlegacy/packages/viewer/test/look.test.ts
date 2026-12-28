@@ -405,7 +405,7 @@ describe("LATER 476's review: the scope's level the command does not carry, and 
     const here = dirname(fileURLToPath(import.meta.url));
     const page = readFileSync(resolvePath(here, '../src/matchFirearm.ts'), 'utf8');
     const room = readFileSync(resolvePath(here, '../../match/src/room.ts'), 'utf8');
-    expect(page).toContain('pitch: pitchStickInView(pitchRate, zoom)');
+    expect(page).toContain('pitch: pitchStickInView(pitchRate, zoom, mountRates())');
     expect(room).toContain('lookScale: lookScaleOf(cmd.buttons, p.sim.lookContext?.(w) ?? OPEN_LOOK_CONTEXT)');
   });
 });

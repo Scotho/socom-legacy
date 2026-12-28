@@ -151,6 +151,18 @@ describe('CLAN_INVITE_LIVE_ADAPTATION (CLAN-INVITES, a browser adaptation): the 
     expect(r.var()).toEqual({ type: 'array', value: [row('7', 'Clan X invites you to join.', 'Undecided'), row('8', 'Clan Y invites you to join.', 'Undecided')] });
   });
 
+  it('HS-214: only the newest ask\'s replies count: a refresh sent before a respond\'s own ask does not bring the answered invitation back', async () => {
+    const r = rig([NONE]);
+    let land = (_: ClanInvitationReply[]): void => {};
+    let told = false;
+    void r.list.refresh({ check: () => new Promise((yes) => { land = yes; }) }).then(() => { told = true; });
+    r.c.CheckMyInvites(...call(cmd('CheckMyInvites')));
+    await flush();
+    land([invite()]);
+    await flush();
+    expect([r.list.count, told]).toEqual([0, false]);
+  });
+
   it('a refresh answered with none (a revoke, a disband) empties the list and the row reads No Invitations; one never answered changes nothing', async () => {
     const r = rig([invite()]);
     r.c.CheckMyInvites(...call(cmd('CheckMyInvites')));

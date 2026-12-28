@@ -1,3 +1,4 @@
+import { hasBans } from './roomBans';
 import type { Loadout, Side } from '@s2u/scene';
 import { Armory, ARMORY_PAD, armoryNames, parseProfile, profileKey, type ArmoryWorld } from './armory';
 import type { ArmoryData } from './armoryData';
@@ -45,7 +46,7 @@ export interface MatchArmoryDeps {
   /** The page's side in the match (`./matchCore` `matchSide`). */
   side(): Side;
   /** The runtime kit (`./loadout`): the type and the kit it opens on, and S2's seam a change goes through. */
-  loadouts: Pick<PlayerLoadout, 'type' | 'pending' | 'base' | 'setType' | 'setPicks' | 'setLoadout'> & Partial<Pick<PlayerLoadout, 'equipmentLimit'>>;
+  loadouts: Pick<PlayerLoadout, 'type' | 'pending' | 'base' | 'setType' | 'setPicks' | 'setLoadout'> & Partial<Pick<PlayerLoadout, 'equipmentLimit' | 'roomBans' | 'picks'>>;
   /** WEAPON EXCHANGE's rows shown the kit a change made (`./matchExchange` `answer`, main.ts:406). */
   answer(kit: Loadout): void;
   /** Whether the page opens the ARMORY at all (`/testroom`: `!NO_ARMORY && playOn`; the front end: always). */
@@ -139,7 +140,9 @@ export function mountArmory(d: MatchArmoryDeps): MatchArmory {
     const m = d.map(), a = m?.arsenal;
     if (!a || !m) return null;
     const stem = m.path.replace(/^.*\//, '').replace(/\.ZDB$/i, '').toUpperCase();
-    return { arsenal: a.table.arsenal, valves: a.map?.valves ?? NO_VALVES, side: d.side(), map: stem, archive: m.archive, eqLimit: d.loadouts.equipmentLimit?.() ?? 0 };
+    const bans = d.loadouts.roomBans?.();                          // ROOM-BANS: the page's, as the room's welcome named them
+    return { arsenal: a.table.arsenal, valves: a.map?.valves ?? NO_VALVES, side: d.side(), map: stem, archive: m.archive, eqLimit: d.loadouts.equipmentLimit?.() ?? 0,
+      ...(bans && hasBans(bans) ? { bans } : {}) };
   };
   // main.ts:396-402: S2's seam -- the side's type and picks, the kit the next spawn takes, the room told (protocol 9).
   const apply = (exit: ArmoryExit, side: Side): void => {
@@ -186,7 +189,7 @@ export function mountArmory(d: MatchArmoryDeps): MatchArmory {
     if (!d.playing()) return false;
     armory.setWorld(world());
     const side = d.side();
-    const opened = armory.open({ type: d.loadouts.type(side), kit: d.loadouts.pending(side) ?? d.loadouts.base(side) });
+    const opened = armory.open({ type: d.loadouts.type(side), kit: d.loadouts.pending(side) ?? d.loadouts.base(side), ...(d.loadouts.picks ? { picks: d.loadouts.picks(side) } : {}) });
     if (opened) d.opened?.();
     return opened;
   };

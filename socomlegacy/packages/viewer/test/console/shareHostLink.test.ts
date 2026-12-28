@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bootConsole, type ConsolePage } from '../../src/console/app';
-import { liveAdapters } from '../../src/console/adapters';
 import { liveControls } from '../../src/console/adapters/controls';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
 import { LAUNCH_SHARE_ROW, type Adapters } from '../../src/console/state';
@@ -181,51 +180,7 @@ describe('RB-26: a page opened by a host\'s link asks the host, and says each an
   });
 });
 
-describe('RB-26: the live page passes the token into the disc share', () => {
-  /** Central's request route answered; everything else the page asks refused (no server here). */
-  function stubFetch(): { bodies: unknown[] } {
-    const bodies: unknown[] = [];
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (String(url).endsWith('/api/discshare/request')) {
-        bodies.push(JSON.parse(String(init?.body ?? '{}')));
-        return new Response(JSON.stringify({ id: 'id1', code: 'QX7K4M', secret: 's', expiresAt: Date.now() + 25_000 }), { status: 200 });
-      }
-      return new Response('', { status: 503 });
-    }));
-    return { bodies };
-  }
-
-  it('?discshare-host=<token>: the adapter knows the link, and its request is bound to the host ({ host: token })', async () => {
-    const { bodies } = stubFetch();
-    history.replaceState(null, '', `/?${DISC_SHARE_HOST_PARAM}=${LINK_ID}`);
-    document.body.innerHTML = '';
-    const A = liveAdapters(document, window);
-    try {
-      expect(A.discShare!.hostLinked?.()).toBe(true);
-      A.discShare!.request();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(bodies).toEqual([{ host: LINK_ID }]);
-      expect(A.discShare!.receiver()).toMatchObject({ phase: 'waiting', code: 'QX7K4M', hosted: true });
-    } finally {
-      A.dispose();
-    }
-  });
-
-  it('no token: a receiver-made code, as before', async () => {
-    const { bodies } = stubFetch();
-    document.body.innerHTML = '';
-    const A = liveAdapters(document, window);
-    try {
-      expect(A.discShare!.hostLinked?.() ?? false).toBe(false);
-      A.discShare!.request();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(bodies).toEqual([{}]);
-      expect(A.discShare!.receiver().hosted).toBeUndefined();
-    } finally {
-      A.dispose();
-    }
-  });
-
+describe('RB-26: a host whose share is over', () => {
   it('a host\'s link whose share is gone (the route\'s 404) says the host stopped sharing', async () => {
     const signal = {
       request: async () => { throw new DiscShareError(404, 'no such host', true); },

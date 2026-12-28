@@ -17,9 +17,9 @@ import { StoredDiscSource } from '../../../src/discStored';
 import type { FrontEndMount } from '../../../src/frontEnd';
 import { openedDiscImage, publishDiscImage } from '../../../src/modern/discImage';
 import { publishDisc, readDisc } from '../../../src/modern/discStore';
-import type { ModernSession } from '../../../src/modern/session';
 import { DISC_EXTRACT_SLOT, type RecordStore } from '../../../src/pageStore';
 import { FakeOpfs, FakeStorage } from '../../discExtractFakes';
+import { fakeSession } from '../../modern/lobbies/fixtures';
 import { discStep } from '../discStep';
 import { mountShell } from '../shell';
 
@@ -100,7 +100,7 @@ async function rig(o: { state?: ExtractionState; kept?: DiscExtractRecord | null
   const done = (r: Run, rec: DiscExtractRecord): void => { state = 'whole'; records.map.set(DISC_EXTRACT_SLOT, rec); r.resolve(rec); };
   (fake.runs as unknown as { done: typeof done }).done = done;
   const mount = vi.fn(() => ({ canvas: document.createElement('canvas'), status: '', session: Promise.resolve(null), stop: () => {} }) as FrontEndMount);
-  const session = { signOut: async () => {}, end: () => {} } as unknown as ModernSession;
+  const session = fakeSession();
   const launch = liveLaunch(document, { session, mount: mount as never, sheets: [], loadSheet: async () => {}, overlay: async () => ({ mountPageOverlay: () => {} }), ...(disc.start ? { start: disc.start } : {}) });
   const options = liveOptions(notify, { signedIn: () => false, kept: { info: () => disc.kept(), forget: () => disc.forgetKept() }, store: undefined });
   owned.push(disc, options);

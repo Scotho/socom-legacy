@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { AudioGate, setAudioGate } from '../src/audioGate';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +13,7 @@ import { decodeVoiceUp, type VoiceDown } from '../src/net/voiceWire';
 import { TalkInput, type TalkOptions } from '../src/voice/talkInput';
 import { VOICE_CAPTURE_PROCESSOR, VOICE_FRAME_SAMPLES_READING, type WebCodecs } from '../src/voice/voiceCodec';
 import { mountVoice, nextVoiceSeq, VOICE_MIC_HOLD_ADAPTATION, VOICE_TALK_WATCHDOG_ADAPTATION, type MatchVoiceDeps } from '../src/voice/voiceClient';
+import { VOICE_MIC_HOLD_BLUETOOTH_ADAPTATION } from '../src/voice/voiceHearHold';
 import { VOICE_JITTER_MS_PLACEHOLDER, VOICE_PLAYBACK_GAIN_OWNER, VOICE_SEQ_AHEAD_FRAMES_PLACEHOLDER, VoiceJitter } from '../src/voice/voicePlayback';
 import { createHeadsetPage, mountHeadset, VOICE_MIC_NOTICE_PLACEHOLDER } from '../src/voice/headset';
 import type { VoiceSessionDiag } from '../src/voice/voiceDiag';
@@ -119,6 +121,8 @@ interface RigOptions {
   hearWithoutHeadset?: boolean;
   /** OT.R188: the microphone track's settings (`getSettings`: its rate and device group); absent, none told. */
   trackSettings?: () => { sampleRate?: number; groupId?: string };
+  /** BT-MIC-HOLD: the microphone track's name (`MediaStreamTrack.label`); absent, none told. */
+  trackLabel?: () => string;
   /** OT.R188: the page's devices (`enumerateDevices`); absent, none. */
   devices?: () => { kind: string; deviceId: string; groupId: string }[];
   /** OT.R188 (Codex): the devices' answer held until the test lets it go (`enumerate`); absent, at once. */
@@ -154,6 +158,9 @@ interface RigOptions {
   output?: EventTarget & { state: string };
   /** The review's F1: the microphone's answer at each call (a device busy at a reopen); absent, `mic`'s. */
   micAnswer?: () => 'stream' | 'null';
+  /** A browser device error; distinct from the permission refusal's null. */
+  micError?: () => string | null;
+  talkOptions?: Partial<TalkOptions>;
   /** The review's F1: the capture will not open while this answers true (`createMediaStreamSource` throws). */
   failCapture?: () => boolean;
   /** The review's F1: the permission as asked at each call; absent, `permission`'s. */
@@ -162,6 +169,8 @@ interface RigOptions {
   permissionHang?: () => boolean;
   /** The review's F2: the posted counters' reporter (`MatchVoiceDeps.report`). */
   report?: MatchVoiceDeps['report'];
+  /** AUDIO-CONSTRUCT-GATE: no `audioContext` seam -- the page's own default (`../src/audioGate` `newContext`). */
+  defaultContext?: boolean;
 }
 
 /** TALK-CUE-PCM: a synthetic 2,000-byte table (byte i = i mod 256) -- no byte of the game's table in this file. */
@@ -173,7 +182,7 @@ const NO_OPUS = { AudioEncoder: NoOpus, AudioDecoder: NoOpus, AudioData: class {
 
 function rig(o: RigOptions = {}) {
   const sent: ClientEvent[] = [], frames: Uint8Array[] = [], contexts: FakeContext[] = [], nodes: FakeNode[] = [];
-  const track = { stopped: 0, stop() { track.stopped++; }, getSettings: () => (o.trackSettings ? o.trackSettings() : {}) };
+  const track = { stopped: 0, stop() { track.stopped++; }, getSettings: () => (o.trackSettings ? o.trackSettings() : {}), get label(): string { return o.trackLabel ? o.trackLabel() : ''; } };
   const stream = { getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream;
   let micCalls = 0, clockMs = 0;
   /** VOICE-SOUND-LOSS (1): the client's timers, run by hand (`timers.run`); none fires by itself. */
@@ -195,6 +204,8 @@ function rig(o: RigOptions = {}) {
     microphone: async () => {
       micCalls++;
       if (typeof o.slowMic === 'function' ? o.slowMic() : o.slowMic) await new Promise<void>((r) => { openMics.push(r); });
+      const error = o.micError?.();
+      if (error) throw new DOMException('Device unavailable', error);
       return (o.micAnswer ? o.micAnswer() : o.mic) === 'null' ? null : stream;
     },
     microphoneOn: () => (o.micOn ? o.micOn() : o.microphoneOn ?? true),
@@ -203,7 +214,7 @@ function rig(o: RigOptions = {}) {
     diag: o.diag ?? ((): void => undefined),
     ...(o.place ? { place: o.place } : {}),
     ...(o.friendOrClan ? { friendOrClan: o.friendOrClan } : {}),
-    audioContext: (options) => {
+    ...(o.defaultContext ? {} : { audioContext: (options: AudioContextOptions | undefined) => {
       const c = new FakeContext(options);
       if (o.suspended && options?.sampleRate === 8000) {
         c.state = 'suspended';
@@ -213,7 +224,7 @@ function rig(o: RigOptions = {}) {
       if (o.failCapture) { const real = c.createMediaStreamSource.bind(c); c.createMediaStreamSource = (st: unknown) => { if (o.failCapture!()) throw new Error('NotReadableError'); return real(st); }; }
       contexts.push(c);
       return c as never;
-    },
+    } }),
     ...(o.permission !== undefined ? { permission: async () => o.permission ?? null } : {}),
     ...(o.permissionNow ? { permission: async () => o.permissionNow!() } : {}),
     ...(o.permissionHang ? { permission: () => (o.permissionHang!() ? new Promise<PermissionState | null>(() => undefined) : Promise.resolve('granted' as PermissionState)) } : {}),
@@ -239,7 +250,7 @@ function rig(o: RigOptions = {}) {
   };
   const voice = mountVoice(deps);
   const talk = new TalkInput({ send: () => {}, custom: () => [], sound: () => {}, unsupported: () => {} });
-  const opts: TalkOptions = { phase: 'round', preset: 'Default', runAndTalk: false, menuAllowed: true, talkAllowed: true, lateJoiner: false, padPresent: true, focused: true };
+  const opts: TalkOptions = { phase: 'round', preset: 'Default', runAndTalk: false, menuAllowed: true, talkAllowed: true, lateJoiner: false, padPresent: true, focused: true, ...o.talkOptions };
   let now = 0;
   /** One pad frame at `held`, the clock on by `dt`: the talk input's flag fed to the part. */
   const pad = (held: PadButton[], dt = 0.05): boolean => { now += dt; clockMs = now * 1000; const f = talk.frame(now, new Set(held), opts); voice.pad(f.talk); return f.talk; };
@@ -267,6 +278,83 @@ function rig(o: RigOptions = {}) {
     timers, mediaDevices, outputResumes,
   };
 }
+
+describe('XBM: transient device errors at the first talk press (browser adaptation)', () => {
+  for (const route of [{ phase: 'lobby' as const, runAndTalk: false, button: 'Circle' as const }, { phase: 'round' as const, runAndTalk: true, button: 'L2' as const }]) {
+    it(`${route.phase}/${route.button}: the original cap/cooldown's next talk request can retry the recovered device`, async () => {
+      let unavailable = true;
+      const r = rig({ talkOptions: route, micError: () => unavailable ? 'NotReadableError' : null });
+      try {
+        r.pad([route.button]); r.pad([route.button]); await settle();
+        expect(r.micCalls()).toBe(1);
+        unavailable = false;
+        r.pad([route.button], 10.1); await settle();
+        expect(r.micCalls(), 'no retry while the original talk flag is off').toBe(1);
+        r.pad([route.button], 10.1); await settle();
+        expect(r.micCalls()).toBe(2);
+        r.floor(OWN); r.block(); r.block(); await settle();
+        expect(r.frames.length).toBeGreaterThan(0);
+      } finally { r.voice.dispose(); }
+    });
+  }
+  for (const error of ['NotFoundError', 'NotReadableError', 'AbortError']) {
+    it(`${error}: no automatic retry, then a new press captures and sends when the device recovers`, async () => {
+      let unavailable = true;
+      const lines: string[] = [];
+      const headset = mountHeadset({ line: text => lines.push(text), win: null, doc: null, pads: null, page: createHeadsetPage() });
+      const r = rig({ micError: () => unavailable ? error : null, headset });
+      try {
+        r.hold(); await settle();
+        r.pad(['Circle']); await settle();
+        expect(r.micCalls(), 'holding does not retry or prompt repeatedly').toBe(1);
+        expect(r.talks()).toEqual([]);
+        expect(lines).toEqual([VOICE_MIC_NOTICE_PLACEHOLDER.ask, VOICE_MIC_NOTICE_PLACEHOLDER.micRetry]);
+        r.letGo(); unavailable = false;
+        r.hold(); await settle(); r.floor(OWN); r.block(); r.block(); await settle();
+        expect(r.micCalls()).toBe(2);
+        expect(r.frames.length, 'encoded audio, not just the icon').toBeGreaterThan(0);
+      } finally { r.voice.dispose(); headset.dispose(); }
+    });
+  }
+
+  it('release during the recovery permission wait sends no late talk; the next press uses that capture', async () => {
+    let unavailable = true;
+    const r = rig({ micError: () => unavailable ? 'NotReadableError' : null, slowMic: () => !unavailable });
+    try {
+      r.hold(); await settle(); r.letGo(); unavailable = false;
+      r.hold(); await settle(); r.letGo();
+      expect(r.micCalls()).toBe(2);
+      r.openMic(); await settle();
+      expect(r.talks()).toEqual([]);
+      r.hold(); await settle(); r.floor(OWN); r.block(); r.block(); await settle();
+      expect(r.micCalls()).toBe(2);
+      expect(r.frames.length).toBeGreaterThan(0);
+    } finally { r.voice.dispose(); }
+  });
+
+  it('dispose during the recovery wait stops the late stream without capturing or sending', async () => {
+    let unavailable = true;
+    const r = rig({ micError: () => unavailable ? 'NotFoundError' : null, slowMic: () => !unavailable });
+    r.hold(); await settle(); r.letGo(); unavailable = false;
+    r.hold(); await settle();
+    expect(r.micCalls()).toBe(2);
+    r.voice.dispose(); r.openMic(); await settle();
+    expect(r.track.stopped).toBe(1);
+    expect(r.capture()).toBeUndefined();
+    expect(r.talks()).toEqual([]);
+    expect(r.frames).toEqual([]);
+  });
+
+  it('an actual permission denial still blocks further microphone requests', async () => {
+    const r = rig({ micError: () => 'NotAllowedError' });
+    try {
+      r.hold(); await settle(); r.letGo(); r.hold(); await settle();
+      expect(r.micCalls()).toBe(1);
+      expect(r.voice.state().headset).toBe(false);
+      expect(r.frames).toEqual([]);
+    } finally { r.voice.dispose(); }
+  });
+});
 
 describe("R145 VOICE-MIC-HOLD (a browser adaptation; the hold is the owner's taste): the microphone held per a policy", () => {
   it("RED: 'match' -- no release is ever scheduled after a talk; the next press finds the microphone open; dispose lets it go", async () => {
@@ -1086,14 +1174,14 @@ describe('playback (W20.R10; R170.12)', () => {
   it('5. a frame from speaker 7 decoded and scheduled; speaker 7 until the entry no longer names 7; the gain the HEADSET tuner (0.75) times the owner gain VOICE_PLAYBACK_GAIN_OWNER (VOICE-2, OT.R44), following a change', async () => {
     const r = rig();
     r.floor(7);
-    r.down(7, 1, 0.5);
+    r.down(7, 1, 0.1);                                                  // at the levelling's target: played as decoded (voiceLevel.test.ts has the rest)
     await settle();
     const pb = r.playback()!;
     expect(pb.sources).toHaveLength(1);
     expect(pb.sources[0]!.at).not.toBeNull();
-    expect([...pb.sources[0]!.buffer!.getChannelData(0)].every((s) => Math.abs(s - 0.5) < 1e-6)).toBe(true);
+    expect([...pb.sources[0]!.buffer!.getChannelData(0)].every((s) => Math.abs(s - 0.1) < 1e-6)).toBe(true);
     expect(r.voice.state()).toMatchObject({ speaker: 7, holder: 7, heard: 1 });
-    expect(r.voice.state().toneLevel).toBeCloseTo(0.5, 5);
+    expect(r.voice.state().toneLevel).toBeCloseTo(0.1, 5);
     expect(pb.gains).toHaveLength(1);
     expect(pb.gains[0]!.gain.value).toBeCloseTo(0.75 * VOICE_PLAYBACK_GAIN_OWNER, 12);   // HEADSET_VOLUME_DEFAULT (`FUN_0038a7a0` D:L282458)
     r.vars.set('HEADSET_CONTROLLER', { value: { type: 'real', value: 0.4 } });
@@ -1460,11 +1548,11 @@ describe('one wiring (PF, constraint 1): the capability on both switches, its ho
       expect(s, f).toMatch(/firearm\.feedHud\(walking[^]*?hud\.setVoice\([^\n]*\n\s+hud\.setTalkMarks\([^\n]*\n(?:\s+hud\.set\w+\([^\n]*\n)*(?:\s+\/\/ LATER 415[^\n]*\n\s+const tagGrid = walk\.grid\(\);\n\s+hud\.setTeamTags\([^\n]*\n)?\s+\}\n\s+hud\.setHostageMarks\(/);   // LATER 415: the tags read the region gate (LATER 489: framed before the render, no longer here)
     }
   });
-  it('the microphone is taken only through getGameMicrophone, inside the first press\'s path (never at a module\'s load)', () => {
+  it('the microphone uses the saved-device adapter inside the first press\'s path (never at module load)', () => {
     const s = src('voice/voiceClient.ts');
     expect(s).toContain("from '../gameMicrophone'");
     expect(s).not.toContain('getUserMedia');
-    expect(s).not.toMatch(/^(?:const|let|void)[^\n]*getGameMicrophone\(/m);
+    expect(s).not.toMatch(/^(?:const|let|void)[^\n]*(?:get|request)GameMicrophone\(/m);
   });
 });
 
@@ -1777,6 +1865,77 @@ describe('OT.R188: the microphone held for the match, except a Bluetooth call-pr
   });
 });
 
+/**
+ * BT-MIC-HOLD (2026-12-21; product track, a browser adaptation): the measured headset (`voiceHearHold.test.ts`) -- the
+ * browser tells 48 kHz for it and a group of its own, so the client held it for the match and the player lost the game's
+ * sound for the match (or, where the group matched, for 60 s after every talk). Its name says Bluetooth: let go 3 s after.
+ */
+describe('BT-MIC-HOLD: a microphone named as Bluetooth is let go 3 s after the talk, not held for the match or 60 s', () => {
+  const OUT = [{ kind: 'audiooutput', deviceId: 'default', groupId: 'spk' }];
+  const BEATS = 'Default - Headset (Beats Solo 4 Hands-Free AG Audio) (Bluetooth)';
+
+  it('RED: the measured headset (48 kHz told, its own group): a 3 s release, and the timer lets the track go', async () => {
+    const r = rig({ trackLabel: () => BEATS, trackSettings: () => ({ sampleRate: 48_000, groupId: 'bt' }), devices: () => OUT });
+    r.hold(); await settle(); r.letGo(); await settle();
+    expect(r.timers.pending.map((t) => t.ms), 'was []: held for the match').toEqual([VOICE_MIC_HOLD_BLUETOOTH_ADAPTATION]);
+    expect(r.track.stopped).toBe(0);
+    r.timers.run();
+    expect(r.track.stopped, 'let go by the 3 s timer').toBe(1);
+    r.voice.dispose();
+  });
+
+  it("RED: the same headset where it shares the output's group, or tells no rate: 3 s, not the 60 s", async () => {
+    const same = rig({ trackLabel: () => BEATS, trackSettings: () => ({ sampleRate: 48_000, groupId: 'spk' }), devices: () => OUT });
+    same.hold(); await settle(); same.letGo(); await settle();
+    expect(same.timers.pending.map((t) => t.ms)).toEqual([VOICE_MIC_HOLD_BLUETOOTH_ADAPTATION]);
+    same.voice.dispose();
+    const untold = rig({ trackLabel: () => BEATS, devices: () => OUT });
+    untold.hold(); await settle(); untold.letGo(); await settle();
+    expect(untold.timers.pending.map((t) => t.ms)).toEqual([VOICE_MIC_HOLD_BLUETOOTH_ADAPTATION]);
+    untold.voice.dispose();
+  });
+
+  it('a press inside the 3 s keeps it open (no reopen), and the release starts again at that talk\'s end', async () => {
+    const r = rig({ trackLabel: () => BEATS, trackSettings: () => ({ sampleRate: 48_000, groupId: 'bt' }), devices: () => OUT });
+    r.hold(); await settle(); r.letGo(); await settle();
+    r.hold(); await settle();
+    expect(r.timers.pending, 'the press cancels the release').toEqual([]);
+    expect(r.track.stopped, 'the same microphone, still open').toBe(0);
+    r.letGo(); await settle();
+    expect(r.timers.pending.map((t) => t.ms)).toEqual([VOICE_MIC_HOLD_BLUETOOTH_ADAPTATION]);
+    r.voice.dispose();
+  });
+
+  it('a mic with another name is held as before: the match for a wideband one of its own, the 60 s for a call-profile one', async () => {
+    const usb = rig({ trackLabel: () => 'Microphone (Blue Yeti) (046d:0ab7)', trackSettings: () => ({ sampleRate: 48_000, groupId: 'usb' }), devices: () => OUT });
+    usb.hold(); await settle(); usb.letGo(); await settle();
+    expect(usb.timers.pending, 'the match').toEqual([]);
+    usb.voice.dispose();
+    const low = rig({ trackLabel: () => 'Microphone (USB Audio)', trackSettings: () => ({ sampleRate: 16_000, groupId: 'usb' }), devices: () => OUT });
+    low.hold(); await settle(); low.letGo(); await settle();
+    expect(low.timers.pending.map((t) => t.ms)).toEqual([VOICE_MIC_HOLD_ADAPTATION]);
+    low.voice.dispose();
+  });
+
+  it('a hold given by the page (micHold) still wins', async () => {
+    const r = rig({ micHold: 'match', trackLabel: () => BEATS, trackSettings: () => ({ sampleRate: 48_000, groupId: 'bt' }), devices: () => OUT });
+    r.hold(); await settle(); r.letGo(); await settle();
+    expect(r.timers.pending).toEqual([]);
+    r.voice.dispose();
+  });
+
+  it('a devicechange that swaps the held wideband mic for a Bluetooth one starts the 3 s release', async () => {
+    let label = 'Microphone (Blue Yeti) (046d:0ab7)';
+    const r = rig({ trackLabel: () => label, trackSettings: () => ({ sampleRate: 48_000, groupId: 'usb' }), devices: () => OUT });
+    r.hold(); await settle(); r.letGo(); await settle();
+    expect(r.timers.pending).toEqual([]);
+    label = BEATS;
+    r.mediaDevices.dispatchEvent(new Event('devicechange')); await settle();
+    expect(r.timers.pending.map((t) => t.ms)).toEqual([VOICE_MIC_HOLD_BLUETOOTH_ADAPTATION]);
+    r.voice.dispose();
+  });
+});
+
 describe('OT.R188, the fresh review F1: a hold read for one mic never carries to the next', () => {
   it('a wideband mic let go (My voice off), then a call-profile mic pressed and let go while it opens: the 60 s, never the stale match', async () => {
     let rate = 48_000, on = true, slow = false;
@@ -1823,5 +1982,36 @@ describe("OT.R188, Codex's review of fc0b6a2074: the release re-planned whenever
     d.answer(); await settle();
     expect(r.timers.pending.map((t) => t.ms), 'a call-profile mic now: the 60 s').toEqual([VOICE_MIC_HOLD_ADAPTATION]);
     r.voice.dispose();
+  });
+});
+
+
+describe('AUDIO-CONSTRUCT-GATE (LATER 2388): the microphone capture asks the gate before each context', () => {
+  it('RED: the device not answering -- a talk press makes no capture context (the constructor never called), says the gate\'s line, latches no refusal; the answer then lets the next press open it', async () => {
+    let elements = 0, answer: (() => void) | null = null, forbid = true, made = 0;
+    const gate = new AudioGate({
+      active: () => true,
+      element: () => { elements++; return { play: () => new Promise<void>((ok) => { answer = ok; }) }; },
+      setTimeout: () => 0, clearTimeout: () => undefined, line: () => undefined,
+    });
+    const was = setAudioGate(gate);
+    const g = globalThis as unknown as { AudioContext?: unknown }, wasCtx = g.AudioContext;
+    const waiting: string[] = [];
+    const r = rig({ defaultContext: true, headset: { microphone: (ask: () => Promise<MediaStream | null>) => ask(), modulate: (x: Float32Array) => x, noHeadset: () => { waiting.push('noHeadset'); }, audioWaiting: () => { waiting.push('audioWaiting'); } } as never });
+    g.AudioContext = class extends FakeContext { constructor(options?: { sampleRate?: number }) { if (forbid) throw new Error('the AudioContext constructor was called while the device had not answered'); super(options); made++; r.contexts.push(this); } };
+    try {
+      r.hold(); await settle();
+      expect(made, 'no capture context').toBe(0);
+      expect(waiting, 'the gate\'s line, no no-headset').toEqual(['audioWaiting']);
+      expect(r.track.stopped, 'the microphone let go').toBe(1);
+      expect(elements, 'the device asked once').toBe(1);
+      r.letGo();
+      forbid = false;
+      (answer as (() => void) | null)?.(); await settle();
+      r.hold(); await settle();
+      expect(r.capture(), 'the next press opens the capture').toBeDefined();
+      expect(made, 'one capture context (the 8 kHz ask)').toBe(1);
+      r.voice.dispose();
+    } finally { setAudioGate(was); g.AudioContext = wasCtx; }
   });
 });

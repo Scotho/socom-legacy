@@ -1,5 +1,8 @@
-import { MAP_VARIANTS, mapVariant, type MapVariant } from '@s2u/archive';
+import { CROSSROADS_XMAS, MAP_VARIANTS, mapVariant, type MapVariant } from '@s2u/archive';
+import { crossroadsXmasFiles } from './crossroadsXmasFiles';
+import { CROSSROADS_XMAS_RETAINED, isRetainedCrossroadsXmas, retainedCrossroadsXmasFiles, retainedCrossroadsXmasName } from './crossroadsXmasRetained';
 import type { VariantProfile } from './profile';
+import { FROSTROADS_POSTER } from './frostroadsPoster';
 
 /**
  * The variant profiles (DAY-3; DAY.R2: a variant is the pair stem and time). Each a browser adaptation with its own data
@@ -33,10 +36,34 @@ const VARIANT_DATA: boolean = import.meta.env.DEV || import.meta.env.VITE_S2U_VA
  * accepted rows (DAY-R1b). The release glob in `dataUrls` names each literally (a bundler glob is a literal); a test
  * holds the two equal, so accepting a variant means adding its directory to that glob, and one not accepted is never named.
  */
-export const ACCEPTED_VARIANT_DATA_DIRS: readonly string[] = MAP_VARIANTS.filter((v) => v.accepted).map((v) => `${v.stem}-${v.variant}`);
+export const ACCEPTED_VARIANT_DATA_DIRS: readonly string[] = MAP_VARIANTS.filter((v) => v.accepted && v.variant !== 'xmas').map((v) => `${v.stem}-${v.variant}`);
 
-/** Whether a data file's name under `./data/` (`MP5-day/pack.rgb8`) is an accepted variant's: its first segment, exactly. */
+/**
+ * OT.R251, a browser adaptation. A full Forge map is separate from a time-of-day profile.
+ * This descriptor does not advertise a room until the authoritative host supports the same package.
+ */
+export { CROSSROADS_XMAS };
+
+type Urls = Record<string, () => Promise<string>>;
+
+/** The private map pair must be complete before its optional spawn poster can appear, and each retained pair complete to be named. */
+export function christmasAssetUrls(files: Urls): Urls {
+  const { layout, geometry } = CROSSROADS_XMAS;
+  const a = files['./data/' + layout], b = files['./data/' + geometry];
+  if (!a || !b) return {};
+  const print = files['./data/' + FROSTROADS_POSTER];
+  const out: Urls = { [layout]: a, [geometry]: b, ...(print ? { [FROSTROADS_POSTER]: print } : {}) };
+  for (const revision of CROSSROADS_XMAS_RETAINED) {
+    const names = retainedCrossroadsXmasFiles(revision), kept = names.map((name) => files['./data/' + name]);
+    if (kept[0] && kept[1]) names.forEach((name, i) => { out[name] = kept[i]!; });
+  }
+  return out;
+}
+
+/** Day directories and the individually named fan-map files (never a whole fan-map directory). */
 export function isAcceptedVariantData(name: string): boolean {
+  if (name === CROSSROADS_XMAS.layout || name === CROSSROADS_XMAS.geometry || name === FROSTROADS_POSTER) return true;
+  if (CROSSROADS_XMAS_RETAINED.some((revision) => retainedCrossroadsXmasFiles(revision).includes(name))) return true;
   const parts = name.split('/');
   return parts.length > 1 && ACCEPTED_VARIANT_DATA_DIRS.includes(parts[0]!) && !parts.some((p) => p === '..' || p === '.' || p === '');
 }
@@ -62,12 +89,15 @@ const BUILT: readonly { stem: string; variant: MapVariant; load: (read: VariantD
 /**
  * The data files a page can fetch, by their name under `./data/` -> a loader of the file's URL. In every build: the
  * accepted variants' files (the release globs name `MP5-day` and `MP8-day` literally, and each name is checked against
- * `ACCEPTED_VARIANT_DATA_DIRS`). With the development switch on as well: every file under `./data/` (that glob is never
- * reached with it off, and folded away at build, so no directory not accepted is emitted -- reasoned from how the
- * bundler folds the replaced constants, not measured on a build). Empty where `./data/` is absent.
+ * `ACCEPTED_VARIANT_DATA_DIRS`), plus the private MP72 pair when present. The broad dev glob excludes MP72 and is never
+ * reached with the switch off. Unaccepted directories are folded away at build (reasoned from how the
+ * bundler folds the replaced constants, not measured on a build). The MP72 pair is in a build only where
+ * `CROSSROADS_XMAS_BUNDLED` is true and the source holds it (`../../crossroadsXmasBuild.ts`, measured on two builds). Empty where `./data/` is absent.
  */
 function dataUrls(devSwitch: boolean = VARIANT_DATA): Record<string, () => Promise<string>> {
-  const out: Record<string, () => Promise<string>> = {};
+  // No files in the public export. The private pair and poster remain lazy, and are in a build only where the pair is
+  // bundled (`./crossroadsXmasFiles`, OT.R251).
+  const out = christmasAssetUrls(crossroadsXmasFiles);
   const name = (path: string) => path.replace(/^\.\/data\//, '');
   // one literal glob an accepted directory (a bundler glob is a literal): MP5-day (DAY-R1b), MP8-day (OT.R158)
   const accepted = {
@@ -76,7 +106,7 @@ function dataUrls(devSwitch: boolean = VARIANT_DATA): Record<string, () => Promi
   };
   for (const [path, url] of Object.entries(accepted)) if (isAcceptedVariantData(name(path))) out[name(path)] = url;
   if (VARIANT_DATA && devSwitch) {
-    const found = import.meta.glob<string>('./data/**/*', { query: '?url', import: 'default' });
+    const found = import.meta.glob<string>(['./data/**/*', '!./data/MP72-xmas/**/*'], { query: '?url', import: 'default' });
     for (const [path, url] of Object.entries(found)) out[name(path)] = url;
   }
   return out;
@@ -91,10 +121,29 @@ export function variantDataFiles(devSwitch: boolean = VARIANT_DATA): string[] {
 const fetchReader: VariantDataReader = async (name) => {
   const url = dataUrls()[name];
   if (!url) return undefined;
-  const res = await fetch(await url());
+  // Give up on optional artwork promptly on a stalled connection.
+  const res = await fetch(await url(), name === FROSTROADS_POSTER ? { signal: AbortSignal.timeout(4000) } : undefined);
   if (!res.ok) return undefined;
   return new Uint8Array(await res.arrayBuffer());
 };
+
+export const readFrostroadsPoster = () => fetchReader(FROSTROADS_POSTER);
+/**
+ * LATER 3152 (product track): one of the fan map's two pair files as the page fetches it, for the Forge's Fan Maps row
+ * (`../forge/fanMapBase`); undefined for any other name, and where this build carries no pair.
+ */
+export const readCrossroadsXmasFile: VariantDataReader = async (name) =>
+  (name === CROSSROADS_XMAS.layout || name === CROSSROADS_XMAS.geometry ? fetchReader(name) : undefined);
+
+/**
+ * Load only on an explicit event request. The revision binds the layout including its geometry reference.
+ * Reject a mismatch before reading the mesh. There is no fallback to the unedited MP72 world.
+ * A retained revision (a recording's: `./crossroadsXmasRetained`) reads its own two files, under the same checks.
+ */
+export async function loadCrossroadsXmas(expectedRevision: string, read: VariantDataReader = fetchReader) {
+  const own: VariantDataReader = isRetainedCrossroadsXmas(expectedRevision) ? (name) => read(retainedCrossroadsXmasName(expectedRevision, name)) : read;
+  return (await import('./crossroadsXmasData')).readCrossroadsXmasPair(expectedRevision, own);
+}
 
 export interface VariantRegistryOptions {
   /** The development switch (`VARIANT_DATA` for the page's own registry); an accepted pair is on without it (DAY-R1b). */

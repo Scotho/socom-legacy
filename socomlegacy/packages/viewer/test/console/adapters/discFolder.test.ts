@@ -12,8 +12,8 @@ import type { DiscDirectoryHandle, DiscHandle, PickerScope } from '../../../src/
 import type { FrontEndMount } from '../../../src/frontEnd';
 import { openedDiscImage, publishDiscImage } from '../../../src/modern/discImage';
 import { publishDisc, readDisc } from '../../../src/modern/discStore';
-import type { ModernSession } from '../../../src/modern/session';
 import type { SourceRequest } from '../../../src/worker';
+import { fakeSession } from '../../modern/lobbies/fixtures';
 import { discStep, onDiscCheck } from '../discStep';
 import { mountShell } from '../shell';
 
@@ -234,7 +234,7 @@ describe('CX-10a: the folder chooser in the Disc place (since CX-16, the folder 
   it('START hands the folder chosen here to the front end as its dir request, with the source opened over it', async () => {
     window.history.replaceState(null, '', '/console?menuflow=x');
     const mount = vi.fn((): FrontEndMount => ({ canvas: document.createElement('canvas'), status: '', session: Promise.resolve(null), stop: () => {} }));
-    const session = { signOut: async () => {}, end: () => {} } as unknown as ModernSession;
+    const session = fakeSession();
     const launch = liveLaunch(document, { session, mount: mount as never, base: '/', sheets: [], loadSheet: async () => {} });
     const showDirectoryPicker = vi.fn(async () => discHandle('SOCOM2'));
     boot({ scope: { showDirectoryPicker } }, { launch });

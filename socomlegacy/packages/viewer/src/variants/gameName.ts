@@ -1,4 +1,4 @@
-import { variantName } from '@s2u/archive';
+import { isMapVariant, mapVariant, variantName } from '@s2u/archive';
 
 /**
  * DAY-NAME (product track: a browser adaptation, display only; DAY.R1): the name a game's line shows -- the variant's
@@ -7,6 +7,9 @@ import { variantName } from '@s2u/archive';
  * room's switch mark); the mode lookup (`../mapOrder` `rankOf`) is never given this name, it keeps the parent's.
  */
 export function variantGameName(name: string, stem: string, variant: string | null | undefined): string {
-  if (variant !== 'day' && variant !== 'night') return name;
+  if (!isMapVariant(variant)) return name;
+  // OT.R251: the fan map's credited title is wider than the line (154 of 118 at the board's scale); its compact word
+  // (`FROSTROADS`, the short form GAME DETAILS' two columns print) is the line's name. The lists keep the credit.
+  if (variant === 'xmas') return mapVariant(stem, variant)?.word ?? name;
   return variantName(stem, variant) ?? name;
 }

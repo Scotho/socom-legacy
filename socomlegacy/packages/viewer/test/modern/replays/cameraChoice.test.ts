@@ -11,7 +11,7 @@ import { SPECTATOR_START_READING } from '../../../src/spectatorView';
 /**
  * RV2-06 (RV2.R1, the owner's word "make the default camera type be player"; the replay viewer redesign plan,
  * docs/plans/2026-11-02-replay-viewer-redesign.md): the replay viewer's camera choice, kept in this browser under one
- * key. Nothing kept, a storage that throws, or a value that names no mode reads as `follow` (PLAYER); a camera button's
+ * key. Nothing kept, a storage that throws, or a value that names no mode reads as `pov` (Player's View); a camera button's
  * press is kept and read back. A browser adaptation (REPLAY_ADAPTATION; product track, OT.R53): the live spectator's
  * start (SPECTATOR_START_READING, `FUN_00295260`) is the original's and is not touched -- the pin below holds it.
  */
@@ -28,33 +28,33 @@ describe('RV2-06: the replay viewer\'s camera choice (cameraChoice)', () => {
   beforeEach(() => { localStorage.clear(); });
   afterEach(() => { localStorage.clear(); });
 
-  it('the key and the default: s2u.replay.camera.v1, follow (PLAYER, RV2.R1)', () => {
+  it('the key and the default: s2u.replay.camera.v1, pov', () => {
     expect(REPLAY_CAMERA_KEY).toBe('s2u.replay.camera.v1');
-    expect(REPLAY_CAMERA_DEFAULT).toBe('follow');
+    expect(REPLAY_CAMERA_DEFAULT).toBe('pov');
   });
 
-  it('reads follow with nothing stored', () => {
-    expect(readCameraChoice(settingsOn(memory()))).toBe('follow');
-    expect(readCameraChoice()).toBe('follow');                       // the page's own settings, nothing kept
+  it('reads pov with nothing stored', () => {
+    expect(readCameraChoice(settingsOn(memory()))).toBe('pov');
+    expect(readCameraChoice()).toBe('pov');                       // the page's own settings, nothing kept
   });
 
-  it('reads follow from a storage that throws, or none at all', () => {
+  it('reads pov from a storage that throws, or none at all', () => {
     const throwing: SettingsStorage = {
       getItem: () => { throw new DOMException('denied', 'SecurityError'); },
       setItem: () => { throw new DOMException('denied', 'SecurityError'); },
       removeItem: () => { throw new DOMException('denied', 'SecurityError'); },
     };
-    expect(readCameraChoice(settingsOn(throwing))).toBe('follow');
-    expect(readCameraChoice(settingsOn(null))).toBe('follow');
+    expect(readCameraChoice(settingsOn(throwing))).toBe('pov');
+    expect(readCameraChoice(settingsOn(null))).toBe('pov');
     const raw: CameraChoiceStore = { get: () => { throw new Error('gone'); }, set: () => { throw new Error('gone'); } };
-    expect(readCameraChoice(raw)).toBe('follow');
+    expect(readCameraChoice(raw)).toBe('pov');
     expect(() => keepCameraChoice('free', raw)).not.toThrow();
     expect(() => keepCameraChoice('free', settingsOn(throwing))).not.toThrow();
   });
 
-  it('reads follow from a value that names no mode', () => {
+  it('reads pov from a value that names no mode', () => {
     for (const garbage of ['', 'orbit', 'FOLLOW', ' free', '{"mode":"free"}', 'null']) {
-      expect(readCameraChoice(settingsOn(memory({ [REPLAY_CAMERA_KEY]: garbage }))), garbage).toBe('follow');
+      expect(readCameraChoice(settingsOn(memory({ [REPLAY_CAMERA_KEY]: garbage }))), garbage).toBe('pov');
     }
   });
 
@@ -70,19 +70,17 @@ describe('RV2-06: the replay viewer\'s camera choice (cameraChoice)', () => {
     expect([...s.data.keys()]).toEqual([REPLAY_CAMERA_KEY]);
   });
 
-  it("PV-8: the strip's fourth camera, 'pov', is kept and read as the others are; the default with nothing kept stays follow", () => {
+  it("PV-8: the strip's fourth camera, 'pov', is kept and read as the others are", () => {
     const s = memory();
     const store = settingsOn(s);
     keepCameraChoice('pov', store);
     expect(readCameraChoice(store)).toBe('pov');
     expect(s.data.get(REPLAY_CAMERA_KEY)).toBe('pov');
-    expect(readCameraChoice(settingsOn(memory()))).toBe('follow');
-    expect(REPLAY_CAMERA_DEFAULT).toBe('follow');
   });
 
-  it('PV-8: a value naming no camera still reads as follow', () => {
+  it('PV-8: a value naming no camera still reads as pov', () => {
     for (const garbage of ['POV', ' pov', 'pov ', "player's view", 'playersView', 'view']) {
-      expect(readCameraChoice(settingsOn(memory({ [REPLAY_CAMERA_KEY]: garbage }))), garbage).toBe('follow');
+      expect(readCameraChoice(settingsOn(memory({ [REPLAY_CAMERA_KEY]: garbage }))), garbage).toBe('pov');
     }
   });
 

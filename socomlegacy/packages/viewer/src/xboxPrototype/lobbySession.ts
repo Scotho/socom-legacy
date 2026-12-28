@@ -1,11 +1,14 @@
-import { MEDIUS_STATUS, shownBanOf } from '@s2u/ui';
+import { MEDIUS_STATUS, moderationMessagesOf, shownBanOf, type ModerationMessage } from '@s2u/ui';
 import { gameListOf } from '../briefingRoomHost';
-import { isGameToken, pinnedGameDoor } from '../connectHost';
+import { REGISTRATION_CLOSED_LINE, isGameToken, pinnedGameDoor, registrationClosed, RENEW_EVERY_MS_ADAPTATION } from '../connectHost';
 import { signInRefusalWords } from '../modern/session';
 import type { NetOptions } from '../net/client';
+import { retryAfterS, tooManyTriesWords } from '../tooManyTries';
 
 /** Experiment transport adaptation. Uses the normal account/lobby protocol, but
  * never creates a game, persists credentials, or replaces the production lobby.
+ * Sign-in moderation messages shown as the main page shows them: red 7de77e7263, fix b933721663 (re-cuts 2dcd4e9a73/63d8ba21c4, true subjects).
+ * Its queue kept only within one sign-in (the account fold): red 9b2ab4ec0d, fix a0ff76fead.
  */
 export interface PrototypeLobbyGame { id: number; name: string; map: string; players: number }
 export interface PrototypeLobbyConnection {
@@ -17,6 +20,12 @@ export interface PrototypeLobbySessionOptions {
   /** Test instrumentation bounds, not game timing. */
   requestTimeoutMs?: number;
   keepAliveMs?: number;
+  /**
+   * MODERATION-CORE (a browser adaptation): told a successful sign-in's moderation messages (central's `messages`, read by
+   * `@s2u/ui`'s `moderationMessagesOf`), once, when there are any -- as the main page's `connectHost`
+   * `AccountRequestOptions.modMessages`; the Lite page shows them through `./modMessages`.
+   */
+  modMessages?: (list: ModerationMessage[]) => void;
 }
 class RequestFailure extends Error {
   constructor(message: string, readonly status?: number) { super(message); }
@@ -45,18 +54,19 @@ export function createPrototypeLobbySession(base: string, options: PrototypeLobb
     tail = next.then(() => {}, () => {});
     return next;
   }
-  async function post(path: string, body: object, authenticated = true, keepalive = false, refusal = false): Promise<Record<string, unknown>> {
+  async function post(path: string, body: object, authenticated = true, keepalive = false, refusal = false, cookies = false): Promise<Record<string, unknown>> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const response = await fetchFn(`${origin}${path}`, {
-        method: 'POST', credentials: 'omit', cache: 'no-store', signal: controller.signal,
+        method: 'POST', credentials: cookies ? 'include' : 'omit', cache: 'no-store', signal: controller.signal,
         ...(keepalive ? { keepalive: true } : {}),
         headers: { 'content-type': 'application/json', ...(authenticated && ticket ? { authorization: `Bearer ${ticket}` } : {}) },
         body: JSON.stringify(body),
       });
+      if (response.status === 429 && path.startsWith('/account/')) throw new RequestFailure(tooManyTriesWords(retryAfterS(response)), 429);
       if (!response.ok && refusal) {
-        // LATER 2061 (Codex's FAIL): a refused sign-in (a 429 when rate limited, a 403, a 5xx) reads as the modern panel
+        // LATER 2061 (Codex's FAIL): a refused sign-in (a 403, a 5xx; a 429 is said above) reads as the modern panel
         // reads it (`../connectHost` ACCOUNT_HTTP_REFUSAL_ADAPTATION): the body's Medius status when it carries one, else
         // MediusFail -- never the HTTP code on screen. Only the status and the ban are kept from the body.
         let b: unknown = null;
@@ -106,10 +116,12 @@ export function createPrototypeLobbySession(base: string, options: PrototypeLobb
         if (ticket) throw new Error('Already signed in');
         if (!playerName.trim() || !password) throw new Error('Enter a player name and password');
         if (register) {
-          success('/account/create', await post('/account/create', { name: playerName, password }, false));
+          const made = await post('/account/create', { name: playerName, password }, false);
+          if (made.status !== 0 && registrationClosed(made)) throw new Error(REGISTRATION_CLOSED_LINE);
+          success('/account/create', made);
           active();
         }
-        const result = await post('/account/login', { name: playerName, password, savePassword: false }, false, false, true);
+        const result = await post('/account/login', { name: playerName, password, savePassword: false, rolling: true }, false, false, true, true);   // ROLLING-SIGN-IN: the main page's own body
         // LATER 2061: a refusal reads as the sign-in panel's words (a ban's sentence, its public reason and the ticket
         // line; 'Wrong password'; ...), never the bare status.
         if (!Number.isSafeInteger(result.status)) throw new Error('/account/login: invalid status');
@@ -117,9 +129,20 @@ export function createPrototypeLobbySession(base: string, options: PrototypeLobb
         if (typeof result.ticket !== 'string' || !result.ticket) throw new Error('/account/login: missing ticket');
         // Keep the answer before checking Stop, so close() can log it out.
         ticket = result.ticket; name = playerName;
+        // MODERATION-CORE: central marked these told as it answered, so they are handed on before Stop is checked.
+        const told = moderationMessagesOf(result.messages);
+        if (told.length > 0) options.modMessages?.(told);
         active();
+        let renewedAt = Date.now();
         heartbeat = setInterval(() => {
-          void queued(async () => { signedIn(); await post('/lobby/update-user-state', { userAction: 1 }); })
+          void queued(async () => {
+            signedIn();
+            await post('/lobby/update-user-state', { userAction: 1 });
+            // ROLLING-SIGN-IN: the sign-in renewed once an hour, as the main page's; its answer never ends the session
+            if (Date.now() - renewedAt < RENEW_EVERY_MS_ADAPTATION) return;
+            try { await post('/account/renew', { ticket }, false, false, false, true); renewedAt = Date.now(); }
+            catch (error) { if (error instanceof RequestFailure && (error.status ?? 500) < 500) renewedAt = Date.now(); }
+          })
             .catch((error: unknown) => {
               // Same loss rule as connectHost.keepAliveAnswer: transient network,
               // timeout and 5xx answers are unknown, retried next period.

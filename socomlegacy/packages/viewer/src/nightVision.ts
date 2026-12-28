@@ -19,8 +19,8 @@ import { setParticleLens } from './particleTint';
  *   `ACC = row * c.x; ACC += row * c.y; ACC += row * c.z; c.xyz = ACC + row * row.w`
  *
  * i.e. `c' = row.rgb * (R + G + B + row.a)`, alpha kept, in the lane's 0..255 units (128 the GS's unity) -- a lens-green
- * monochrome of the lit colour at about its brightness, which the textures then modulate. The fog's colour becomes the
- * lens's times its own (`cam+0xd0`). Leaving, `FUN_003b78d0(0.25, (1, 1, 1, 0))` sets the neutral rows, which drop the
+ * monochrome of the lit colour at about its brightness, which the textures then modulate. The fog's colour is
+ * the goggles' animation's own, (0, 0.02, 0) (`cam+0xd0`; research 456 s5; the lens's times its own is a path not seen to run). Leaving, `FUN_003b78d0(0.25, (1, 1, 1, 0))` sets the neutral rows, which drop the
  * flag (`FUN_003b7170`, once a frame: every row `(0.33, 0.33, 0.33, 0)`).
  *
  * **Which row a draw takes** (`FUN_003b6870` L308209-308249): its node's byte `+0x5a & 3` -- 0 for the world, 2 for a

@@ -1,0 +1,9 @@
+# EPH script (tools/eph/script.ts grammar: <t_ms> <input> <pressure>). R4P-101 (climbs: the crouched step-up 1.0 further; AS-11, L17/L82/L91), case r4p101-mp6-stand-stepup: the STANDING control.
+# The spot: MP6 Desert Glory worldmodel/pal3x_1 (m6_palette_3high parts_good/diclimb): appflags 4, vertical faces 6.2 u tall (y 0.0..6.2; the step band, over 5 to 10: FUN_005b3ce0 class 4 climbs at once with no press, D:L469266-469276; r0004 0x005b7cc0 AlignForClimb lines the step up), west face x 1351, z 1583..1603.
+# Rig: the online rig (eph-run-online, two r0004 consoles on our Horizon, online_match --phase match --map MP6 --keep), played on console A by the shadow1 rig driver (PostMessage keys, the prepared macros 6/7/8 present in the rig's Pad1) after a SET-UP placement by PINE writes (feet x7 copies + y +0x2e4, yaw quaternion; logged, never health or the round), actor pointer 0x435618 checked live first.
+# Logged every frame (PINE): the frame word 0x4a7cd0; A and B posture +0x174, stance request +0x374, action +0x534, feet +0x1c; A's rifle word +0xf74 at the set-up.
+# Set-up: A placed at (1331, 0, 1593) yaw -90 (facing +x, square to the west face, 20 u out), standing; B away (not placed).
+# Tests: a standing walk (lup 0.5) into the face: the step-up's start, its line-up (the feet's y and x per frame through Step up) and where it ends on the top.
+# Look: the action sequence (Step up's id), the feet's x at the line-up and at the end, y over 0.0 -> 6.2; three trials.
+1000 lup 0.5
+4000 lup 0

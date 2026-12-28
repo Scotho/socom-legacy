@@ -299,6 +299,19 @@ export function followThrottle(goalDistance: number, leaderSpeed: number, leader
 }
 
 /** Dedicated-room CAiSFollow: no host-local CSealCtrl exists, so its rear-probe/turn (sub 5) and WAIT_UP gates never run. */
+/**
+ * R0004-MOVER row 7, the fresh review's F1 (reading, pending review; research 334 s3): the stick an escorted hostage's body
+ * ticks with in the air -- what the landing's still test reads. The original copies the controller's command into the
+ * body's stick each frame in PreTick (r0004 `FUN_00557080` D4:L457317-457319) before the Tick; `FUN_005b5660` zeroes it
+ * while the body stays in the air (D4:L508006-508009) but not on the frame its probe finds the floor, where the landing
+ * (`FUN_005b52b0`, D4:L508117) tests it -- so a follower landing while it commands a move pushes no Jump land.
+ * `'last command'` (built): the follower's `steering` axes, the command its last frame decided -- one game frame stale,
+ * as the follower decides its command after the body's physics (`step`: `physics`, then `controlTick`); `'none'`: the
+ * zero stick of 7a8b171cef. [reading: settled by an r0004 capture -- a hostage following a moving leader off a low step
+ * (Jump land pushed or not on its touchdown, the body's +0x240 / +0x244 on that frame)]
+ */
+export const AI_LANDING_STICK_READING = 'last command' as 'last command' | 'none';
+
 export class HostageFollow {
   /**
    * LATER 957 (`FOLLOW_FALLBACK_PULLBACK_READING`): the last acceptable cell on the walk from the centre of the leader's
@@ -522,13 +535,23 @@ export class HostageFollow {
 
   /** Body physics runs even when route planning fails, an AI location is absent, or FOLLOW has ended. */
   physics(dt: number): boolean {
+    this.walker.moveSpan = dt;                                   // G1: its moves span the frame (`Walker.moveSpan`)
     const before = this.feet;
     this.traversalReleased = false;
     if (this.traversal?.state().kind === 'hang') this.steering.hang();
     this.walker.turn = HOSTAGE_CLIMB_READING.noTurn.includes(this.traversalPose?.clip ?? '') ? 0 : this.steering.turn * SEAL_TUNING.turnMaxRate;
     if (this.traversal?.active) this.traversalReleased = !this.traversal.tickAi(this.walker, { forward: this.steering.forward, right: this.steering.side, boost: false }, dt);
     // LATER 354: a knock's clips play on the floor too (Land, get-up): the body's own, no command (`thrown`).
-    if (this.thrown && (!this.traversal?.active || this.traversalReleased)) this.walker.tick({ forward: 0, right: 0, boost: false }, dt);
+    // R0004-MOVER row 7 (F1; `AI_LANDING_STICK_READING`): in the air the stick the body ticks with is the controller's
+    // command -- it reaches only the landing's still test (`FUN_005b5660` keeps it on the frame its probe finds the floor,
+    // D4:L508006-508009, before the landing `FUN_005b52b0` D4:L508117); a knock's clips on the floor tick with none, as before.
+    if (this.thrown && (!this.traversal?.active || this.traversalReleased)) {
+      const air = this.walker.airborne && AI_LANDING_STICK_READING === 'last command';
+      this.walker.tick({ forward: air ? this.steering.forward : 0, right: air ? this.steering.side : 0, boost: false }, dt);
+    }
+    // R0004-MOVER row 7, Codex C86 (2): on the floor the body's Tick still advances its action stack each frame (r0004
+    // `FUN_00556050` -> `FUN_0057f580` D4:L457158), so a landing comes off at its clip's end (`Walker.clockAi`).
+    else if (!this.thrown && !this.traversal?.active) this.walker.clockAi(dt);
     this.recordVelocity(before, dt);
     return this.velocity.some(v => v !== 0);
   }
@@ -602,6 +625,7 @@ export class HostageFollow {
   }
 
   step(dt: number, leader: FollowLeader, trail: FollowTrail, slot: number): void {
+    this.walker.moveSpan = dt;                                   // G1: its moves span the frame (`Walker.moveSpan`)
     const before = this.feet, falling = this.thrown || this.traversal?.active === true;   // LATER 354: a knock owns it
     this.controlVelocity = this.bodyVelocity;
     this.bodyCommand = null;
@@ -1063,6 +1087,9 @@ export class HostageFollow {
   }
   private move(dt: number, forward: number, side: number, raw: AiLoc | null, here: AiLoc, resumed = false): void {
     if (!resumed && !this.recovery && this.traversal?.tickAi(this.walker, { forward, right: this.steering.side, boost: false }, dt)) return;
+    // R0004-MOVER row 7 (the fresh review's F1): the Tick's cut of the body's action by this frame's command, before the
+    // glide (`Walker.cutAi`: `FUN_00556050` D4:L456861-456895), so a landing a moving follower meets is cut as the original's.
+    this.walker.cutAi(forward, this.steering.side);
     const old = this.feet;
     // No_weapon anim set direction-specific bands (research199 section 3; FUN_005e0450).
     const top = forward < 0 ? HOSTAGE_TOP_SPEED_READING.back : HOSTAGE_TOP_SPEED_READING.forward;

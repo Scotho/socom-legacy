@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { RAIL_ORDER } from './launcherRail';
 
 /**
- * LATER 335 (Craig's ask, 2026-10-22: "scroll wheel anywhere on the core launcher ui should go between tabs at a graceful
+ * LATER 335 (Scotho's ask, 2026-10-22: "scroll wheel anywhere on the core launcher ui should go between tabs at a graceful
  * pace ... except for when scrolling scrollable regions that have overflowed content ..., and for areas like settings or
  * any submenus like replays etc."), rendered: the console launcher's wheel (`src/console/wheelTabs.ts`, attached by
  * `src/console/input.ts`) with a real mouse wheel (`page.mouse.wheel`), on the live page (`/`; no disc, no server: the

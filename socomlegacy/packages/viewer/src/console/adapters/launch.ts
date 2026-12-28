@@ -3,16 +3,19 @@ import { addressOf, heldInviteAddress, strippedAddress } from '../../inviteAddre
 import { openedDiscRequest } from '../../discPrompt';
 import { assetSourceFor, discName, type DiscRequest } from '../../discSource';
 import { KEPT_DISC_TITLE } from './disc';
+import { dropFirstLoadVeil } from '../../firstLoadVeil';
 import { mountFrontEnd, type FrontEndMount, type FrontEndMountOptions } from '../../frontEnd';
 import { openedDiscImage } from '../../modern/discImage';
 import { publishDisc, readDisc } from '../../modern/discStore';
 import { beforeLaunch } from '../../modern/launchGate';
+import { stageLaunchProfile } from '../../launchProfile';
 import { pageSession, type ModernSession } from '../../modern/session';
 import type { OverlayPage } from '../../modern/overlay';
 import type { StartMenuLauncher } from '../../startMenuLauncher';
 import type { SourceRequest } from '../../worker';
 import type { Adapters, LaunchPage, LaunchResult } from '../state';
-import { skipMenuEntry, skipMenuOn } from '../skipMenu';
+import { ownMenuEntry } from '../../menuRoutes';
+import { directOnline, leftBehind, skipMenuEntry, skipMenuOn } from '../skipMenu';
 // The game page's own stylesheets, as `setup/index.html` links them beside the design system's (the build emits each as an
 // asset: neither has an import or a url() to rewrite).
 import STYLES_HREF from '../../styles.css?url';
@@ -25,7 +28,8 @@ export const GAME_SHEETS: readonly string[] = [STYLES_HREF, STARTUP_HREF];
  * The console launcher's hand-over (slice 3, CX-6): START gives the window to the original's front end, in the current
  * launcher's order and with its arguments -- nothing of the game's own flow changes:
  *
- * 1. the session's sign-out, awaited (as the retired modern Launch's `launch()` did, CX-25; H179: the original's LOGIN must find the
+ * 1. For a signed-in Skip menu launch, the game takes the session once and revalidates it with central.
+ *    For all other launches, the session's sign-out, awaited (as the retired modern Launch's `launch()` did, CX-25; H179: the original's LOGIN must find the
  *    account free; `signOut` ends the session here whatever the answer, bounded by LOGOUT_TIMEOUT_MS);
  * 2. the START boundary's hooks (`../../modern/launchGate` `beforeLaunch`, as `../../pageEntry` `offerDisc`'s launch runs
  *    them: whatever the page registered, awaited, bounded; the console registers no session there -- its sign-out is
@@ -131,6 +135,11 @@ export const waitSheet = (link: HTMLLinkElement): Promise<void> => new Promise((
  * SKIP-MENU (LR.R33, a browser adaptation): with `skipMenu`, a path that would be replaced by the base is LOGIN's route
  * instead (`../skipMenu` `SKIP_MENU_SEGMENTS`, `/main/online`), so the router replays the original's stack to LOGIN
  * TO SOCOM II ONLINE and builds it; a kept menu path (a link, an invite) still wins.
+ * S2U-322: a menu path this browser's own page left behind is no link (`../skipMenu` `leftBehind`): with `skipMenu` it is
+ * replaced the same way, its entry's state kept (the entries behind it are still the browser's).
+ * FIRST-LOAD-VEIL (LATER 3151, a browser adaptation): (2)'s sheets load without applying (`media`), and all of (2) and (3)
+ * is applied at once when they are in (`ready`), with the mount in the same turn: the launcher -- its DEPLOYING panel is
+ * what stands there meanwhile -- keeps its own rules and scale until then, where it had stood bare for as long as they took.
  */
 export function gamePage(doc: Document, base: string, hrefs: readonly string[], load: (l: HTMLLinkElement) => Promise<void>, skipMenu = false): { search: string; ready: Promise<void>; undo(): void } {
   const win = doc.defaultView!;
@@ -143,27 +152,39 @@ export function gamePage(doc: Document, base: string, hrefs: readonly string[], 
   const search = isoSearch(at.search);
   // A kept path keeps the entry's state (the router's saved trail: Back after a reload at a menu route, N1); a replaced
   // one -- the console's own alias, an unknown path -- starts the game page's entry afresh, as before.
-  const path = skipMenuEntry(at.pathname, base, skipMenu);
+  const left = skipMenu && leftBehind(win, base);
+  const path = skipMenuEntry(at.pathname, base, skipMenu, left);
+  // LOGIN's route written by "Skip menu" says it is the page's own, so a reload never reads it as a link (S2U-322).
+  const fresh = left || (skipMenu && path !== at.pathname) ? ownMenuEntry() : null;
+  const state = left || path === at.pathname ? prior.state ?? fresh : fresh;
   const written = heldInviteAddress() ? strippedAddress({ pathname: path, search }, base) : `${path}${search}`;
-  win.history.replaceState(path === at.pathname ? prior.state : null, '', `${written}${win.location.hash}`);
-  // The console's own rules off: they apply only under its mark (`../console.css`); no sheet is told apart by address
-  // (a build's are hashed assets), so the design system's is never at risk.
+  win.history.replaceState(state, '', `${written}${win.location.hash}`);
   const marked = html.hasAttribute('data-console');
-  html.removeAttribute('data-console');
   const added = hrefs.map((href) => {
     const l = doc.createElement('link');
     l.rel = 'stylesheet';
     l.href = href;
+    l.media = 'not all';
     doc.head.append(l);
     return l;
   });
-  html.removeAttribute('style');
-  html.removeAttribute('data-input');
-  doc.body.className = GAME_BODY;
+  let undone = false;
+  const apply = (): void => {
+    if (undone) return;
+    for (const l of added) l.media = 'all';
+    // The console's own rules off: they apply only under its mark (`../console.css`); no sheet is told apart by address
+    // (a build's are hashed assets), so the design system's is never at risk.
+    html.removeAttribute('data-console');
+    html.removeAttribute('style');
+    html.removeAttribute('data-input');
+    doc.body.className = GAME_BODY;
+    dropFirstLoadVeil(doc);
+  };
   return {
     search,
-    ready: Promise.all(added.map(load)).then(() => undefined),
+    ready: Promise.all(added.map(load)).then(apply),
     undo(): void {
+      undone = true;
       win.history.replaceState(prior.state, '', prior.url);
       for (const l of added) l.remove();
       if (marked) html.setAttribute('data-console', '');
@@ -189,8 +210,15 @@ export function liveLaunch(doc: Document, deps: LaunchDeps = {}): LiveLaunch {
   return {
     async run(page: LaunchPage): Promise<LaunchResult> {
       const mine = ++run;
+      const profile = session.state() === 'signed-in' ? session.account() : null;
       const live = (): boolean => mine === run;
-      try { await session.signOut(); } catch { /* ended here whatever the answer (launch.ts) */ }
+      const base = deps.base ?? String((import.meta.env as Record<string, unknown> | undefined)?.['BASE_URL'] ?? '/');
+      const skip = (deps.skipMenu ?? skipMenuOn)();
+      const win = doc.defaultView!;
+      const direct = profile && session.takeOnline && directOnline(addressOf(win.location), base, skip, leftBehind(win, base));
+      if (!direct) {
+        try { await session.signOut(); } catch { /* ended here whatever the answer (launch.ts) */ }
+      }
       if (!live()) return { ok: false, cancelled: true };
       const wait = beforeLaunch(doc);
       if (wait) await wait;
@@ -209,14 +237,19 @@ export function liveLaunch(doc: Document, deps: LaunchDeps = {}): LiveLaunch {
       if (readDisc(doc).state !== 'ready' || !opened) return { ok: false, error: 'The disc image is no longer open: choose it again' };
       const filename = opened.request.kind === 'stored' ? KEPT_DISC_TITLE : opened.request.kind === 'http' ? null : discName(opened.request);
       page.suspend();
-      const game = gamePage(doc, deps.base ?? String((import.meta.env as Record<string, unknown> | undefined)?.['BASE_URL'] ?? '/'), deps.sheets ?? GAME_SHEETS, deps.loadSheet ?? waitSheet, (deps.skipMenu ?? skipMenuOn)());
+      const game = gamePage(doc, base, deps.sheets ?? GAME_SHEETS, deps.loadSheet ?? waitSheet, skip);
       await game.ready;
+      if (!live()) { game.undo(); page.resume(); return { ok: false, cancelled: true }; }
+      const online = direct ? session.takeOnline?.(profile) : null;
       publishDisc(doc, { state: 'in-game', filename });
       let m: FrontEndMount | null = null;
       let why = '';
-      try { m = mount(game.search, opened.request, doc, { assets: opened.assets }); }
+      stageLaunchProfile(direct && !online ? null : profile);
+      try { m = mount(game.search, opened.request, doc, { assets: opened.assets, ...(online ? { online } : {}) }); }
       catch (e) { why = e instanceof Error ? e.message : String(e); }
       if (!m) {
+        online?.cancel();
+        stageLaunchProfile(null);
         game.undo();
         publishDisc(doc, { state: 'ready', filename });
         page.resume();

@@ -35,7 +35,8 @@ export async function roomOn(disc: string, stem: string, random: () => number = 
   const map: SimMap = { ...await loadSimMap(new FsAssetSource(disc), `RUN/${stem}.ZDB`), gameType: 2 };
   const kits = { table: readKitTable(readFileSync(join(disc, 'RUN/ZWEAPON.ZAR'))), map: null };
   let now = 0;
-  const room = new Room(map, null, { now: () => now, random, launchCountdownS: 0 }, null, kits);
+  // Classic by name: since OT.R282 the room's default (respawn) stands on a DEMOLITION map too, and has no bomb.
+  const room = new Room(map, null, { now: () => now, random, launchCountdownS: 0, rules: 'classic' }, null, kits);
   const clients = new Map<number, Client>();
   for (const id of [1, 2]) {
     const c = new Client();

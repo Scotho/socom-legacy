@@ -7,7 +7,11 @@ const clockMonth = () => {
   const p = chicagoCalendar.formatToParts(Date.now());
   return `${p.find((v) => v.type === 'year')!.value}-${p.find((v) => v.type === 'month')!.value}`;
 };
-const money = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: cents % 100 === 0 ? 0 : 2 }).format(cents / 100);
+/** Both bounds are given: an older engine keeps the dollar's own minimum of 2, and throws at a maximum of 0 below it. */
+const money = (cents: number) => {
+  const digits = cents % 100 === 0 ? 0 : 2;
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits }).format(cents / 100);
+};
 type Progress = { available: true; goalCents: number; raisedCents: number; currency: 'USD'; month: string; timezone: 'America/Chicago' };
 function parseProgress(raw: unknown): Progress | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -42,19 +46,35 @@ export function mountDonations(doc: Document, win: Window, options: Options = {}
   let disposed = false, active = true, timer: ReturnType<typeof setTimeout> | undefined;
   let abort: AbortController | null = null, pending: Promise<void> | null = null;
   let dialog: HTMLDialogElement | null = null;
-  const visible = () => active && !disposed && doc.visibilityState !== 'hidden';
+  /** An error in the box's own drawing: from then on it stays hidden, for this visit. */
+  let failed = false;
+  const visible = () => active && !disposed && !failed && doc.visibilityState !== 'hidden';
+  const showBoxes = (on: boolean) => {
+    for (const box of doc.querySelectorAll<HTMLElement>('[data-donations]')) {
+      box.hidden = !on;
+      box.toggleAttribute('inert', !on);
+      if (on) box.removeAttribute('aria-hidden'); else box.setAttribute('aria-hidden', 'true');
+    }
+  };
+  const report = (e: unknown) => { setTimeout(() => { throw e; }, 0); };
+  /** The console's redraw calls this in its middle, so nothing in the box may throw out of it. The error is thrown again
+   *  on its own, once, where the page's error listener reports it (`../clientErrorBeacon`). */
   const render = () => {
+    if (failed) { showBoxes(false); return; }
+    try { paint(); } catch (e) {
+      failed = true; clearTimeout(timer); report(e);
+      // The close tells the console, whose own redraw runs in it: an error there stays inside too.
+      try { abort?.abort(); showBoxes(false); close(); } catch (more) { report(more); }
+    }
+  };
+  const paint = () => {
     // A fresh server reply owns its accounting month (the device clock can be wrong). A cached reply cannot
     // survive a local Chicago month change or be described as current after a failed refresh in another month.
     const month = clockMonth();
     if (current && (acceptedClockMonth !== month || (state !== 'ready' && current.month !== month))) {
       current = null; acceptedClockMonth = null; state = 'unavailable';
     }
-    for (const box of doc.querySelectorAll<HTMLElement>('[data-donations]')) {
-      box.hidden = !shown;
-      box.toggleAttribute('inert', !shown);
-      if (shown) box.removeAttribute('aria-hidden'); else box.setAttribute('aria-hidden', 'true');
-    }
+    showBoxes(shown);
     if (!shown && dialog) { close(); return; }
     const boxes = doc.querySelectorAll<HTMLElement>('[data-donations], .cx-donation-dialog');
     for (const box of boxes) {
@@ -118,6 +138,7 @@ export function mountDonations(doc: Document, win: Window, options: Options = {}
     d.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
     d.addEventListener('close', close);
     doc.body.append(d); options.onDialogChange?.(true); render();
+    if (dialog !== d) return;                                            // its own drawing failed and took it away
     if (typeof d.showModal === 'function') d.showModal(); else d.setAttribute('open', '');
     d.querySelector<HTMLButtonElement>('button')?.focus();
   };

@@ -337,7 +337,7 @@ may place the two actors by writing their position and yaw (the patched PINE bui
 the breakpoints the hit counts need; GR-1's tool reads only). The controller's words, verbatim:
 
 > yes, the LIMB-TRUNK rig may WRITE the two actors' position and yaw with PINE. Conditions:
-> 1. Our own local Medius only. Craig's standing word allows our server and two clients with no permission (H437 / OT.R103). Any PSRewired or other non-ours server is his to approve, so not on one.
+> 1. Our own local Medius only. Scotho's standing word allows our server and two clients with no permission (H437 / OT.R103). Any PSRewired or other non-ours server is his to approve, so not on one.
 > 2. Setup only: write before each shot, never during the shot or its resolution.
 > 3. Every write logged with address, value, the tick or time, and the actor.
 > 4. Record and file it as a SET-UP capture of the original. It proves what the hit path does from that state (which functions run, the part argument, the counts), not that a natural player reaches the pose.
@@ -448,7 +448,7 @@ about half the phases, and the NEAR arm (`lbicep`, LARM) then BODY at the rest -
 three phases (S2c - on `seal_E_scuba` and `seal_D_scuba` has two phases, 1 and 10, whose line's solve misses (`hB`,
 `lat`) by 8.1e-3, the first box `lshoulder_wgt`: pinned as unsolved, bounded under 1e-2, and counted in the BODY-only
 set): the hanging left upper arm stands in front of the trunk's flank at chest height at those phases, as
-bellyBandReplay's L13.10 at 2-8. The original applied BODY only on all three rounds, so the port disagrees with it at
+another test's L13.10 at 2-8. The original applied BODY only on all three rounds, so the port disagrees with it at
 those phases: pinned in the test's `SHOT2_KNOWN`, measured and not tuned (the suspects LATER 969 names: the idle's phase
 at the shot not logged, the room's hit pose without its aim layer). C0a: `lforearm` (LARM) then `spinehi` (BODY) at all
 24 phases, both signs, all three models -- the original's outcome.

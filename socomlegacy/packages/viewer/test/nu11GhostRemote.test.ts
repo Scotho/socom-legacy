@@ -25,7 +25,7 @@ const output = vi.hoisted(() => ({ snapshots: [] as PlaySnapshot[] }));
 vi.mock('../src/bodyView', () => ({ buildBody: () => ({ group: new Group(), dispose: () => {}, setGearVisible: () => false, stats: { fittingNames: [] } }) }));
 vi.mock('../src/play', () => ({ Play: class {
   stopVictory() {}
-  setBody() {} setFlyToggle() {} setClips() {} setWeaponInput() {} setItem() {} setMounts() {} setAnimSet() {}
+  setBody() {} setShadeMap() {} setFlyToggle() {} setClips() {} setWeaponInput() {} setItem() {} setMounts() {} setAnimSet() {}
   setWeapon() {} setSidearm() {} addPoseLayer() {} motionSource() { return null; } onEvent() {} animStats() { return null; }
   frame(_dt: number, walk: { snapshot(): PlaySnapshot }) { output.snapshots.push(walk.snapshot()); }
 } }));

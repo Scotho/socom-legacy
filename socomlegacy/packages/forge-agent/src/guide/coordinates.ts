@@ -38,6 +38,8 @@ export function coordinatesTopic(): string {
       "player's), every ref you hold is void: read `forge.read` {section: \"refs\"} again before naming one.",
     // viewer/src/forge/page.ts placementIds: "<kind>:<index>" (piece, spawn, respawn, npc, bomb, flare, hostage, point, view, turret, door, gate, barrier, xzone)
     "- A ref reads <kind>:<index>, e.g. piece:3, spawn:0, npc:1; deleting renumbers the rest of that kind.",
+    // page.ts placementIds (`xzone:<i>`) and outlineIds (the file's `zone:<i>`; the contracts' TREE_REF)
+    "- An extraction zone's ref is xzone:N; the same zone in a layout's own tree and order is zone:N.",
     // editorFacade.ts agentSnapshot refs: {ref, revision, scope, asset, team, npc, bomb, locked, at, yaw}
     "- Each ref row: {ref, revision, scope: \"revision\", asset, team, npc, bomb, locked, at, yaw}.",
     // viewer/src/forge/layout.ts: a base map placement key `model@x,y,z` in whole game units

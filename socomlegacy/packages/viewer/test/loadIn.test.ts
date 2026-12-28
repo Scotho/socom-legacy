@@ -23,6 +23,18 @@ const here = dirname(fileURLToPath(import.meta.url));
 afterEach(() => { document.getElementById(LOBBY_LINK_COVER_ID)?.remove(); vi.useRealTimers(); });
 
 describe('the stages, off the hidden path\'s screen', () => {
+  it('Skip menu carries the ONLINE destination through the cover without promising a lobby join', () => {
+    const cover = showLobbyLinkCover(document, true);
+    const panel = document.getElementById(LOBBY_LINK_COVER_ID)!;
+    expect(panel.getAttribute('aria-label')).toMatch(/online/i);
+    cover.stage('dlgNetConnect.rdr');
+    expect(panel.textContent).not.toMatch(/link|lobby/i);
+    cover.stage('dlgWorldOfSOCOM.rdr');
+    expect(panel.querySelector('.dp__step.is-now')?.textContent).toMatch(/online/i);
+    expect(panel.textContent).not.toMatch(/link|lobby/i);
+    cover.hide();
+  });
+
   it('four stages in order: Disc, Load, Connect, Lobby; the adaptation named', () => {
     expect(LOAD_IN_COVER_ADAPTATION).toMatch(/lobby link/);
     expect(LOAD_IN_STAGES.map((s) => s.label)).toEqual(['Disc', 'Load', 'Connect', 'Lobby']);

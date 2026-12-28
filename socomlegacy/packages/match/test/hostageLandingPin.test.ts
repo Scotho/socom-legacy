@@ -33,7 +33,7 @@ import { sampleFixtureLeader } from './helpers/hostageLeaderSample';
  * standing account and s32.7, s33), no stronger.
  *
  * What it asserts is what LATER 933 records: on Fish Hook (MP71) a hostage following a leader up the east stair is, in
- * our port (the owner's own game, replay 537448d10119d441, v0.4.19), "held on the top landing while the leader stays on
+ * our port (the owner's own game, a replay, v0.4.19), "held on the top landing while the leader stays on
  * the upper floor", at (2139-2144.6, 220.8, 661.8); the row asks how "the original keeps a body out of that state" and
  * for "a dev-disc RED ... followers located on tophost within a bounded time" (socomlegacy/docs/LATER.md, row 933). So: the
  * follower does not stay held at the top of that flight of stairs; it is located on tophost (#1) within the run and is

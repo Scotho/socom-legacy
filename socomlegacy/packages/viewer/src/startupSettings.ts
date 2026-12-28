@@ -143,12 +143,12 @@ export const STANCE_MODE_WORDS: Readonly<Record<StanceMode, string>> = { pop: 'C
  * STANCE-HELP-DS3 (the owner, 2026-11-25: players don't find how DS3 pressure is turned on; a browser adaptation, OT.R28,
  * product track): where pressure is turned on, in the Stance mode row's own about. The requirements and the path are the
  * Connect row's and its failure lines' (`./console/render/remap` `PRESSURE_HELP`, `PRESSURE_ABSENT_WRAPPED`, the
- * `pressureConnect` row; the row lives in Button mapping, `./console/adapters/options` REMAP_ROW). It names SEPARATE
- * without a colon, so the about still splits into its two mode lines at 'SEPARATE:'. DS3-SXS (2026-11-29): no longer "no
+ * `pressureConnect` row; the row lives in Button mapping, `./console/adapters/options` REMAP_ROW). It names no
+ * mode, so the about still splits into its two mode lines at 'SEPARATE:'. DS3-SXS (2026-11-29): no longer "no
  * driver wrapper" -- on Windows the pad is read through DsHidMini's SXS mode (research 373).
  */
-export const STANCE_MODE_PRESSURE_NOTE = 'Light or firm Triangle pressure needs a USB DualShock 3 in Chrome or Edge (on Windows, with DsHidMini in SXS mode): '
-  + 'turn it on in Button mapping > Pressure controller, then choose SEPARATE.';
+export const STANCE_MODE_PRESSURE_NOTE = 'USB DualShock 3 in Chrome or Edge (on Windows, with DsHidMini in SXS mode): press lightly to crouch, firmly to go prone, '
+  + 'in both modes. Turn it on in Button mapping > Pressure controller.';
 /**
  * STM.R1 ("There should be tooltips explaining these two modes concicesly"): the Stance mode row's tooltip, one line per
  * mode -- the row's `about`, which the console shows in its side panel (it has no hover): Options > Controller's row and

@@ -1,8 +1,7 @@
 # 236 -- The shotgun guard, the stance window and the wading rules (web sprint 30, PF-37)
 
 - Date: 2026-10-06 (web sprint 30). PF-37, three small rows under one task (ruling PF.R57; PF.R58: it lands without
-  the parked PF-23): the shotgun's hit guard kept on the victim and reset once a victim update (§1); the server's
-  stance-change tolerance per transition, 37 / 51 / 57 ticks (§2); the rocket launcher's take-up refused wading deeper
+  the parked PF-23): the shotgun's hit guard kept on the victim and reset once a victim update (§1); the stance change's clips (§2); the rocket launcher's take-up refused wading deeper
   than 8.5 (but for the set `DAT_0044d408`, §3), and the water's stance fallbacks already built given their citations (§3).
 - Status: **reading, pending review** (§2, §3); the shotgun guard (§1) is **reading (reviewed at r0004, W5 B1 2026-11-28)**: the class-'Q' guard is the victim's `+0x1048` in `HandleDamageNonExplosive` `FUN_005b1850` (r0004 D4:L505761-505800), cleared per `CZSealBody::Tick` (D4:L456765-456774) and in the constructor (D4:L458566); the 2-tick window holds (the r0001 cites below stand). Every value below is a read of the decompilation (`D:L<n>` of
   `socom2_game.elf.decomp.c` r0001), re-read at the decomp by this task's implementer, or disc data through a read
@@ -23,8 +22,7 @@
   (`LAUNCHER_BODY_READING` re-valued, `SlotContext.wadingDepth`, `slotSelectable`); `packages/viewer/src/rocket.ts`
   (`RocketSource.wadingDepth`, `RocketLauncher.wadingDepth`, `selectSlot`'s gate); `packages/viewer/src/traversal.ts`
   (the water constants' citations, no code).
-- Tests: `packages/match/test/roomShotgunGuard.test.ts` (new; not `roomShotgun.test.ts`, PF-23's),
-  `packages/viewer/test/shotCone.test.ts`, `packages/viewer/test/equipment.test.ts`,
+- Tests: `packages/match/test/roomShotgunGuard.test.ts` (new; not `roomShotgun.test.ts`, PF-23's), `packages/viewer/test/equipment.test.ts`,
   `packages/match/test/roomEquipment.test.ts`, `packages/viewer/test/equipmentPage.test.ts`;
   `packages/viewer/test/traversal.test.ts` unchanged (its water tests
   hold the built fallbacks).
@@ -35,10 +33,7 @@
    victim's remembered projectile is also 'Q'; `CZSealBody`'s update clears the memory. The port keeps the victim's
    tick of its last landed volley (`qHitAt`) and refuses a second volley inside one game frame (`SHOTGUN_GUARD_TICKS`
    2 at 60 Hz) as a `'guard'` miss; a volley two ticks later lands; the shooter's once-a-victim set (M4) stays.
-2. **The stance window is the transition's clip:** 37 ticks stand<->crouch, 51 crouch<->prone, 57 stand<->prone, in
-   place of the flat 60 (**reading (reviewed at r0004, W5 B5 2026-11-28)**: recomputed from the disc's clips through P x ((n-1)/n)^2, the length function r0004 `FUN_0028d880`, unchanged: 37 / 51 / 57 ticks; the stance pushes at D4:L483067-483307, the same clips both ways. These are UPPER bounds: the stick may cut two of the clips (NoInterrupt 0 / 0 / 0.9), and the pistol's stand<->crouch is 35). Getting up is the same clip reversed, the same length. No honest round is refused at a
-   transition's tail (the honest-rounds test), so the per-transition bounds stand; the fallback to one bound of 57 was
-   not needed.
+2. **The stance change's clips:** 37 ticks stand<->crouch, 51 crouch<->prone, 57 stand<->prone (**reading (reviewed at r0004, W5 B5 2026-11-28)**: recomputed from the disc's clips through P x ((n-1)/n)^2, the length function r0004 `FUN_0028d880`, unchanged: 37 / 51 / 57 ticks; the stance pushes at D4:L483067-483307, the same clips both ways. The stick may cut two of the clips (NoInterrupt 0 / 0 / 0.9), and the pistol's stand<->crouch is 35). Getting up is the same clip reversed, the same length. 
 3. **The rocket launcher is not taken up wading deeper than 8.5 units**, page and room (`FUN_005857e0`, the crouch
    entry's test) -- unless the body's anim set is `DAT_0044d408`, for which both tests pass at any depth (D:L444340,
    D:L442539; s3) *(corrected 2026-11-24, NC-3 r26)*. The water's stance fallbacks (2 / 8.5 / 1.5) were built (research 86 s5.2); they now cite their lines.
@@ -99,14 +94,8 @@ by design; the merge controller's check at H92, PF.R58).
 
 ## 2. The stance window per transition
 
-`ShotCone` (the room's copy of the page's aim) lets the posed root stand anywhere between the two stances' roots for
-a while after a posture change: the page's camera stands on the transition clip's posed root, the room has only the
-stance's (`ROOT_POSE_SLACK_PLACEHOLDER` plus the change's span). The while was a flat 60 ticks
-(`STANCE_CHANGE_TICKS_PLACEHOLDER`, research 91 s16: "the change clips' lengths are not read into the server").
-
-Now `stanceChangeTicks(from, to)` = `ceil(ACTION_SECONDS[clip] x TICK_HZ)`, the clip `mover.ts`'s `ACTION_CLIPS`
-names for the pair (motion.rdr `playback`, MOTION_P.ZAR keys, pinned against the disc by
-`movementTables.parity.test.ts`), its length `oneShotSeconds` (`FUN_0028c4f0`: playback x ((n-1)/n)^2):
+The three stance clips (motion.rdr `playback`, MOTION_P.ZAR keys, pinned against the disc by
+`movementTables.parity.test.ts`), each one's length `oneShotSeconds` (`FUN_0028c4f0`: playback x ((n-1)/n)^2):
 
 | transition | clip | playback, keys | seconds | ticks (ceil) |
 |---|---|---|---|---|
@@ -117,19 +106,7 @@ names for the pair (motion.rdr `playback`, MOTION_P.ZAR keys, pinned against the
 (179 L701-708.) Getting up plays the same clip backwards (`Walker.changeStance`'s reversed hold, the same
 `ACTION_SECONDS`): `STANCE_REVERSE_TICKS_READING = 'same as forward'` (179: "assumed the same length").
 
-**The boundary.** A frame's own slack holds the span through the window's last tick (+37 / +51 / +57) and not past
-it (+38 / +52 / +58: refused); `shotCone.test.ts` pins both directions of all three. The check reads a round's frame
-and the one before it (the page draws between the two), so a round's eye at the midpoint of stand's and prone's roots
-is taken through +58 and refused from +59 -- the test says so, in its title too (the frame-before slack is the
-port's honest reading of the page drawing between two commands, so the check is not tightened to the frame's own).
-The brief's "58 refused" holds for the frame's own slack, not for the round's check.
-
-**The honest-rounds check.** `shotCone.test.ts`'s "the page's own frames at 144 and 30 Hz ..." gains an honest SEAL
-changing stance (stand -> crouch -> prone -> crouch -> stand -> prone -> stand, the page's `WalkMode` and the room's
-mover side by side, the round down the cone's centre every other page frame, tails included): none refused at 144 or
-30 Hz. As a margin probe (not in the test) the windows scaled by 0.8 still refuse none, by 0.5 refuse 8, by 0 refuse
-50 -- so the test bites and the per-transition bounds are not at the edge. The fallback PF.R57 allows (one bound of 57)
-was not taken.
+This part isn't published.
 
 ## 3. The launcher's wading and the built fallbacks
 

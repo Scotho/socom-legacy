@@ -11,8 +11,7 @@ import type { SceneFrame } from '../src/xboxPrototype/sceneFrame';
 
 /** Synthetic facade comparison against the existing turn, not a console capture. */
 export async function probeXboxFacing() {
-  const canvas = document.createElement('canvas'), rawCanvas = document.createElement('canvas');
-  rawCanvas.width = 640; rawCanvas.height = 448; document.body.append(canvas, rawCanvas);
+  const canvas = document.createElement('canvas'); document.body.append(canvas);
   const app = await createRenderer(canvas, { graphics: 'xbox', antialias: false });
   app.setPixelRatio(1); app.setPresentation('native'); app.resize(640, 448);
   const scene = new Scene(); scene.background = new Color(0, 0, 0);
@@ -39,6 +38,9 @@ export async function probeXboxFacing() {
         fog: false, cull: true, lit, order: 1, alternate: false, scroll: null }],
         matrices: Float32Array.from(initial.elements), facade, lod: null, order: 1, alternate: false }],
         textures: {}, textureFlags: {}, camera: null, lightRig: lighting.rig, origin: [0, 0, 0] } as unknown as LoadedMap;
+      // Each raw renderer loses its context at disposal, as a real match launch does.
+      const rawCanvas = document.createElement('canvas');
+      rawCanvas.width = 640; rawCanvas.height = 448; document.body.append(rawCanvas);
       const renderer = await rawPrototype(rawCanvas, map, body, 1024 * 1024);
       try {
         for (const eye of [[0, 0, 100], [100, 0, 0], [50, 35, 80], [0, 100, 0], [0, 0, 100]]) {
@@ -57,8 +59,8 @@ export async function probeXboxFacing() {
           for (let i = 0; i < actual.length; i++) if (i % 4 !== 3) { if (actual[i] !== expected[i]) differences++; if (actual[i]! > 0) nonzero++; }
           results.push({ facade, eye, differences, lit: nonzero, lighting: lit, withNormals, stats: { ...renderer.stats } });
         }
-      } finally { renderer.dispose(); }
+      } finally { renderer.dispose(); rawCanvas.remove(); }
     }
     return results;
-  } finally { geometry.dispose(); material.dispose(); await app.renderer.dispose(); canvas.remove(); rawCanvas.remove(); }
+  } finally { geometry.dispose(); material.dispose(); await app.renderer.dispose(); canvas.remove(); }
 }

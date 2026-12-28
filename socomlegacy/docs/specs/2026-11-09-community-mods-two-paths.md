@@ -292,7 +292,7 @@ open questions are H447.
   CM-13, and the review of CM-14 and CM-15. A row touching `packages/central`, `packages/match`, `packages/host` or the
   wire takes the normal path: a fresh review, the gate, the owner's controller's merge (AGENTS.md "Boundaries"). (Corrected
   2026-11-10: this spec first gave those rows to "Chris's online seat"; the owner: "no chris owning the online side, it's
-  just wrong" -- the online work has been Craig's lanes since OT.R40, 2026-10-07, `plans/2026-10-02-online-path-target.md`.)
+  just wrong" -- the online work has been Scotho's lanes since OT.R40, 2026-10-07, `plans/2026-10-02-online-path-target.md`.)
 - **AX**: CM-12.
 - **Fuse**: CM-7, CM-9 (with ab), CM-10, CM-13, CM-14, CM-15, CM-17; of step 1 and CM-16, what his steps need (CM-1,
   CM-2, CM-16 as far as they serve his servers). CM-3 stays ours unless his steps need it. CM-4 is his or
@@ -390,7 +390,7 @@ the label, stays ours unless his steps need it. He has authority to improve and 
 **Our parity process does not bind this batch.** It is a labelled, non-original mode on his community-server class
 (OT.R118): no per-value citations, no research notes or ledger rows, no per-task review chain.
 
-**Craig's two conditions:**
+**Scotho's two conditions:**
 1. **Docs and wiki.** Every change is reflected in our documents (the spec or plan it touches; this spec's rows) and
    in the modding wiki (`shared/modding-wiki/content/docs/`; e.g. `kinds/index.mdx:57` still says the Forge is paused).
 2. **Compatible, or extended.** The work fits the existing systems -- the pack framework, the mods loader, the rules
@@ -417,10 +417,10 @@ releases and deploys; player-side code (CM-H1).
 **How it is handed over and how questions go** (the owner, in seat 99, verbatim: "instruct fuse to open a pr for this
 work and to reach out to you should it run into any blockers or questions, which you may respond to with my authority
 where confidence is high based on insturction given so far."):
-- The handoff is **a GitHub issue opened from our seat** (section 11 is its text), not a message Craig sends.
+- The handoff is **a GitHub issue opened from our seat** (section 11 is its text), not a message Scotho sends.
 - Fuse **opens a pull request** for the batch.
 - He raises **blockers and questions on that issue or on his pull request**. The Forge lane's seat answers there with
-  the owner's authority where the instructions so far settle it with high confidence; anything else goes to Craig.
+  the owner's authority where the instructions so far settle it with high confidence; anything else goes to Scotho.
 
 ### 10.2 The starter task: CM-7
 
@@ -493,7 +493,7 @@ state.
 > is already there or planned: one pack format, the events and actions creators use, the Forge map bundle, MODS, the
 > modding wiki.
 >
-> **Craig's decisions.**
+> **Scotho's decisions.**
 > - You'll run a separate class of community servers, with fewer restrictions than our live ones. Our live servers
 >   keep their current rules.
 > - Plugin code runs on your servers, and its design is yours.
@@ -518,7 +518,7 @@ state.
 > **One boundary.** You can extend the engine (events, actions, the pack check, the loader), but not change how a
 > standard SOCOM II match plays: with every pack off, a standard match plays exactly as before. If something would
 > change that, ask first. What lands in our shared code still passes the leak check, keeps our existing tests green,
-> and is merged by Craig's controller. Our live servers, `main`, releases, deploys and player-side code stay with us.
+> and is merged by Scotho's controller. Our live servers, `main`, releases, deploys and player-side code stay with us.
 >
 > **The order.**
 > 1. The pack check on join, the "Modded" label and keeping modded matches out of the rankings -- mostly us;
@@ -535,8 +535,8 @@ state.
 > a general action. For step 3, a short design of the plugin kind and its runtime before code would help.
 >
 > **How we work together.** Open a pull request for the work. If you hit a blocker or a question, post it here or on
-> your pull request. The Forge seat answers with Craig's authority where his instructions already settle it; anything
-> else goes to Craig.
+> your pull request. The Forge seat answers with Scotho's authority where his instructions already settle it; anything
+> else goes to Scotho.
 >
 > The full scoping, with every file and row: `socomlegacy/docs/specs/2026-11-09-community-mods-two-paths.md`.
 

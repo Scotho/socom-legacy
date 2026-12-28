@@ -163,6 +163,12 @@ export interface ForgeAgentEditor {
   named(): readonly NamedSave[];
   /** The saves' generation the named copy was read at. */
   namedAt(): number;
+  /** `l` as a save writes it: the geometry edited here written first, and named (`Layout.geometry`). */
+  withGeometry<L extends Layout>(l: L): Promise<L>;
+  /** Why the open layout may not replace the save called `name` (it opened half in), or null. */
+  saveRefusal?(name: string): string | null;
+  /** Asked before the open layout is written; called with the save's name once it is (`../page` `ownSave`). */
+  ownSave?(): (name: string) => void;
   history: Pick<History<string>, 'canUndo' | 'canRedo' | 'peekUndo' | 'peekRedo' | 'undo' | 'redo'>;
   inMatch(): boolean;
   matchOfLobby(): boolean;
@@ -191,7 +197,13 @@ export interface ForgeAgentEditor {
   installedRules?(): readonly InstalledRulesPack[];
   // ---- actions
   /** Stage a layout's real pieces (and its base) without touching the scene; `strict` refuses an absent asset. */
-  prepareLayout(l: Layout, strict?: boolean): Promise<{ missing: number; commit(): void; dispose(): void }>;
+  /**
+   * `geometry`: what the staged layout does with the edited geometry -- `own`, its own put back or none (another layout
+   * takes the place of this one); `base`, kept unless the base changes. Omitted, left to the caller (`restoreGeometry`).
+   */
+  prepareLayout(l: Layout, strict?: boolean, geometry?: 'own' | 'base'): Promise<{ missing: number; commit(): void; dispose(): void }>;
+  /** The edited geometry of the history step landed on put back (`HistoryStep.geo`), the base changed under it or not. */
+  restoreGeometry(geo: number, baseChanged: boolean): void;
   applyPicked(ids: readonly string[]): void;
   changed(): void;
   refreshUndo(): void;
@@ -345,9 +357,9 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
     if (!allowLocked && editor.lockedOf(r)) throw new ForgeAgentError('LOCKED', `${ref} is locked`);
     return r;
   };
-  const agentStage = async (l: Layout, guard: () => void, picked: readonly string[] = [], step: OperationStep | null = null): Promise<ForgeAgentPrepared> => {
+  const agentStage = async (l: Layout, guard: () => void, picked: readonly string[] = [], step: OperationStep | null = null, geometry: 'own' | 'base' = 'base'): Promise<ForgeAgentPrepared> => {
     const before = editor.selectionIds();
-    const prepared = await editor.prepareLayout(l, true);
+    const prepared = await editor.prepareLayout(l, true, geometry);
     return { dispose: prepared.dispose, commit: () => {
       guard(); prepared.commit();
       editor.applyPicked(picked.filter((ref) => editor.placementIds().has(ref)));
@@ -441,7 +453,7 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
         return noop(preview);
       }
       if (!preview.record || preview.diagnostics.length) throw new ForgeAgentError('REQUIREMENTS_UNMET', preview.diagnostics.map((d) => d.message).join('; ').slice(0, 2048));
-      return agentStage(importedLayout(preview.record), guard, [], step);
+      return agentStage(importedLayout(preview.record), guard, [], step, 'own');
     }
     if (operation === 'assets.query') {
       const { cursor, ...query } = args;
@@ -478,15 +490,18 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
       const step = decodeHistoryStep(raw);
       const prepared = await editor.prepareLayout(parseForgeLayout(step.text));
       return { dispose: prepared.dispose, commit: () => {
-        guard(); prepared.commit();
+        guard();
+        const baseWas = JSON.stringify(editor.base());
+        prepared.commit();
         if (operation === 'undo') editor.history.undo(); else editor.history.redo();
+        editor.restoreGeometry(step.geo ?? 0, JSON.stringify(editor.base()) !== baseWas);
         editor.applyPicked(step.picked); editor.changed(); editor.refreshUndo(); revisions.issues = null; revisions.changed();
       } };
     }
     if (operation === 'saves.load') {
       const saved = editor.named().find((s) => s.id === args['id']);
       if (!saved) throw new ForgeAgentError('NOT_FOUND', 'No saved layout with that ID');
-      return agentStage(layoutOfAuthoring(saved), guard, [], step);
+      return agentStage(layoutOfAuthoring(saved), guard, [], step, 'own');
     }
     if (FORGE_LAYOUT_OPERATIONS.has(operation)) {
       const l = current();
@@ -519,7 +534,7 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
         ...next.spawns.slice(l.spawns.length).map((_, i) => `spawn:${l.spawns.length + i}`),
         ...(next.npcs ?? []).slice(l.npcs?.length ?? 0).map((_, i) => `npc:${(l.npcs?.length ?? 0) + i}`),
       ];
-      return agentStage(next, guard, picked, step);
+      return agentStage(next, guard, picked, step, operation === 'layout.new' || operation === 'layout.import' ? 'own' : 'base');
     }
     if (operation === 'selection.set') {
       const ids = args['refs'] as string[]; ids.forEach((id) => agentRef(id));
@@ -586,17 +601,23 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
       if (!editor.palette().some((e) => e.asset === asset) && !editor.favourites().has(asset)) throw new ForgeAgentError('ABSENT_ASSET', 'Choose an asset present in the palette or favourites');
     }
     if (operation.startsWith('saves.')) {
+      // As File > Save does: the geometry's own write first, so the list below is read after it, not before.
+      const toSave = operation === 'saves.save' ? await editor.withGeometry(current()) : null;
       const named = editor.named();
       if ((operation === 'saves.rename' || operation === 'saves.delete') && !named.some((s) => s.id === args['id'])) throw new ForgeAgentError('NOT_FOUND', 'No save with that ID');
       const name = args['name'] as string;
-      const result = operation === 'saves.save' ? saveNamedRules(named, name, recordOfLayout(current(), name), current().rules)
+      const refused = toSave ? editor.saveRefusal?.(name) ?? null : null;
+      if (refused) throw new ForgeAgentError('SAVE_REFUSED', refused);
+      const result = toSave ? saveNamedRules(named, name, recordOfLayout(toSave, name), toSave.rules)
         : operation === 'saves.rename' ? renameNamed(named, args['id'] as string, name)
           : { error: null, saves: deleteNamed(named, args['id'] as string) };
       if (result.error) throw new ForgeAgentError('SAVE_REFUSED', result.error);
       const at = editor.namedAt();                              // the copy `result` was built from
+      const noteSaved = toSave ? editor.ownSave?.() : undefined;
       return immediate(async () => {
         const out = await editor.persistNamed(result.saves, at);
         if (out !== 'written') throw new ForgeAgentError('SAVE_REFUSED', out === 'conflict' ? editor.savedElsewhereWords : 'Browser storage refused the save');
+        noteSaved?.(name);
         revisions.changed();
         return editor.named().map(({ id, name }) => ({ id, name }));
       });

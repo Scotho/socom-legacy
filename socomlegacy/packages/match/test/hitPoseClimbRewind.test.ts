@@ -143,8 +143,10 @@ describe.skipIf(noData)(`WM-CLIMB-RED (R149, LATER 891): a climber's drawn chest
     let seed = 1;
     const random = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     const room = new Room(ladderMap(), simClipsFromBytes(PACK!, READERC), { now: () => 0, random }, { seal: [s], terrorist: [s] });
+    const conns = new Map<number, Client>();
     for (const i of [1, 2]) {
-      room.hello(i, new Client(), { type: 'hello', version: PROTOCOL_VERSION, name: `P${i}`, map: 'MP99', session: tok(i) }, `10.0.0.${i}`);
+      const c = new Client(); conns.set(i, c);
+      room.hello(i, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i}`, map: 'MP99', session: tok(i) }, `10.0.0.${i}`);
     }
     room.step();
     room.player(1)!.sim.walker.place(0, 20, 400);
@@ -176,13 +178,19 @@ describe.skipIf(noData)(`WM-CLIMB-RED (R149, LATER 891): a climber's drawn chest
       anim.step(1 / TICK_HZ, { ...snapshotOf(body), rootTilt: q.sim.walker.rootTilt.q });
       last = { T, t, drawn, body };
     };
+    // R4-LADDER head 2: the climber's ladder ask waits for the room's grant (`climbOk`), taken on its next command
+    // (`Command.climbTake`), as its page takes it.
+    let oks = 0, take = false;
     const tick = (forward: number): void => {
       for (const id of [1, 2]) {
         const p = room.player(id)!;
-        const cmd: Command = { seq: p.sim.seq + 1, forward: id === 2 ? forward : 0, right: 0, yaw: 0, pitch: 0, turn: 0, buttons: 0, stance: 0, weapon: 0 };
+        const cmd: Command = { seq: p.sim.seq + 1, forward: id === 2 ? forward : 0, right: 0, yaw: 0, pitch: 0, turn: 0, buttons: 0, stance: 0, weapon: 0,
+          ...(id === 2 && take ? { climbTake: true as const } : {}) };
         room.binary(id, encodeCommands({ viewTick: room.tick, commands: [cmd] }));
       }
       room.step();
+      const heard = conns.get(2)!.events.filter((e) => e.type === 'climbOk').length;
+      take = heard > oks; oks = heard;
       observe();
     };
     const chestBone = sk.part('spinehi').index;
@@ -225,6 +233,11 @@ describe.skipIf(noData)(`WM-CLIMB-RED (R149, LATER 891): a climber's drawn chest
     expect(r.room.player(2)!.alive, 'the climber lives').toBe(true);
     for (let i = 0; i < 400 && r.moves().climbPrompt()?.kind !== 'ladder'; i++) tick(1);
     expect(r.moves().climbPrompt()?.kind, 'the CLIMB offer at the ladder').toBe('ladder');
+    // R4-LADDER head 2: the press asks the room and the mount lands on the command that takes its grant, one later than
+    // before; one more command at the foot first keeps the climb on the snapshots' phase these samples were taken on
+    // (an odd shift moves "moving up the ladder"'s worst drawn-against-judged chest from within 0.25 u to 0.45 u: filed
+    // as a finding of its own, not this head's).
+    tick(1);
     r.moves().action();
     tick(1);
     for (let i = 0; i < 400 && r.moves().state().kind !== 'ladder'; i++) tick(1);
@@ -237,6 +250,39 @@ describe.skipIf(noData)(`WM-CLIMB-RED (R149, LATER 891): a climber's drawn chest
     return true;
   };
   const fmt = (v: V3): string => v.map((x) => x.toFixed(2)).join(',');
+
+  // CAMERA-ROOT, the traversal's precedence (the main controller's choice between readings, 2026-12-19; reading, pending
+  // review): the page's camera stands on the posed root first and a move's own root only with no pose on hand (`walk.ts`
+  // `cameraTick`), as the original's camera reads the posed root whatever the body does (`FUN_0029a950` through
+  // `FUN_002869d0`); the room's frame took the move's own root first (`aimRoot`). Measured here before the change: the
+  // two roots 0.066 u apart at most in the mount, 0.035 u on the rungs, 0.336 u in the top-out. The room's side only: no
+  // real page `WalkMode` climbs here (the page's order is read from its source).
+  it('CAMERA-ROOT: through the mount, the climb and the top-out the room\'s camera frame stands on the seat\'s posed root (the page camera\'s order), not on the move\'s own', () => {
+    const r = climbRoom(), kinds = new Map<number, string>();
+    type Seat = { cameraRoot: { root: { rootY(): number | null } } | null; cone: { frame(seq: number): { moveRoot: number | null } | undefined } };
+    const rows: { T: number; kind: string; move: number; posed: number; frame: number | null }[] = [];
+    const note = (): void => {
+      const q = r.room.player(2)!, seat = q as unknown as Seat;
+      const move = r.moves().rootY(), posed = seat.cameraRoot?.root.rootY() ?? null;
+      if (move !== null && posed !== null) rows.push({ T: r.room.tick, kind: r.moves().state().kind, move, posed, frame: seat.cone.frame(q.sim.seq)?.moveRoot ?? null });
+    };
+    const tick = (f: number): void => { r.tick(f); kinds.set(r.room.tick, r.moves().state().kind); note(); };
+    for (let i = 0; i < 30; i++) tick(0);
+    for (let i = 0; i < 400 && r.moves().climbPrompt()?.kind !== 'ladder'; i++) tick(1);
+    tick(1); r.moves().action(); tick(1);
+    for (let i = 0; i < 1600 && r.room.player(2)!.sim.walker.state.y < 39.5; i++) tick(1);
+    for (let i = 0; i < 240; i++) tick(1);                                    // the top-out and the walk off it
+    const by = new Map<string, { n: number; worst: number; at: number }>();
+    for (const q of rows) {
+      const d = Math.abs(q.move - q.posed), e = by.get(q.kind) ?? { n: 0, worst: 0, at: 0 };
+      by.set(q.kind, { n: e.n + 1, worst: Math.max(e.worst, d), at: d > e.worst ? q.T : e.at });
+    }
+    console.log(`  Tests (camera-root climb) ${rows.length} commands with a move's root; by the move's kind: ${[...by].map(([k, e]) => `${k} ${e.n} (posed against the move's ${e.worst.toFixed(4)} u at most, tick ${e.at})`).join('; ')}`);
+    expect(rows.length).toBeGreaterThan(100);
+    expect([...by.keys()].sort()).toEqual(['ladder', 'ladderMount', 'ladderOffTop']);
+    expect(Math.max(...[...by.values()].map((e) => e.worst)), 'the two roots do part on a ladder (else this test says nothing)').toBeGreaterThan(0.03);
+    for (const q of rows) expect(q.frame, `tick ${q.T} (${q.kind}): the frame's root is the posed one (${q.posed}), the move's own ${q.move}`).toBe(q.posed);
+  }, 300_000);
 
   it('moving up the ladder: the page\'s drawn chest is the room\'s rewound chest, and a ray at it records the same bone (LATER 891)', () => {
     const r = climbRoom(), kinds = new Map<number, string>();

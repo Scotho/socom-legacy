@@ -71,7 +71,7 @@ export function botGatesAdmit(stem: string, respawn: boolean, clan: boolean, all
 /**
  * P537-L3 (an adaptation's switches, no original: the game had no bots): PR #537's other-map bot behaviours, Fuse's
  * (origin/agent/bots-all-maps), each behind its own switch so each can be measured and enabled alone (6d's plan,
- * evidence/p537/LAND-PLAN.md, "Update: Craig on L3"):
+ * evidence/p537/LAND-PLAN.md, "Update: Scotho on L3"):
  * - `pursuit`: floor-aware pursuit and team commitments (7a2b34909);
  * - `ladders`: the disc's ladders as navigation links and the ladder drive (86d8be1b5);
  * - `climbs`: discovered climbs as navigation links and the climb drive (e7d271abb);

@@ -13,15 +13,16 @@ export class RoundAudioHost {
   readonly round: RoundAudio;
   private cues: RoundCues | null = null;
 
-  constructor(private readonly audio: Pick<GameAudio, 'playMusic' | 'playStream' | 'stopMusic' | 'roundCues'> & Partial<Pick<GameAudio,'stopTransient' | 'dropSceneSlots'>>,
+  constructor(private readonly audio: Pick<GameAudio, 'playMusic' | 'playStream' | 'stopMusic' | 'roundCues'> & Partial<Pick<GameAudio,'stopTransient' | 'dropSceneSlots' | 'playResultLine'>>,
               private readonly clock: () => number = () => performance.now() / 1000) {
-    this.round = new RoundAudio({ music: (n) => audio.playMusic(n), voice: (n) => audio.playStream(n), stopMusic: () => audio.stopMusic() });
+    this.round = new RoundAudio({ music: (n) => audio.playMusic(n), voice: (n) => audio.playStream(n), stopMusic: () => audio.stopMusic(),
+      ...(audio.playResultLine ? { resultVoice: (n: string) => audio.playResultLine!(n) } : {}) });   // H48: the result line's level and duck
   }
 
   /** The map's cues, taken up when `GameAudio`'s data changes (after a `roundStart`, too: that round's intro follows). */
   private sync(): void {
     const c = this.audio.roundCues();
-    if (c !== this.cues) { this.cues = c; this.round.setCues(c, this.clock()); }
+    if (c !== this.cues) { this.cues = c; this.round.setCues(c, this.clock()); this.round.setPerimeter(c ? c.perimeter ?? [] : null, this.clock()); }   // LATER 2303 (C85 (3): null, no data yet)
   }
 
   /**
@@ -31,7 +32,8 @@ export class RoundAudioHost {
   dataChanged(): void { this.sync(); }
   /** `roundStart`: the local seat's side (null for a spectator) and whether the room respawns. */
   // R617 (1): the held slots stay (`GameAudio.stopTransient(true)`): the world's reset restarted them just before.
-  roundStart(team: Team | null, respawn: boolean): void { this.audio.stopTransient?.(true); this.sync(); this.round.roundStart(team, respawn, this.clock()); }
+  // `keptAge`: `RoundAudio.roundStart`'s (a launch's own kept start; read inside a kept replay alone).
+  roundStart(team: Team | null, respawn: boolean, variant?: string, keptAge: number | null = null): void { this.audio.stopTransient?.(true); this.sync(); this.round.roundStart(team, respawn, this.clock(), variant, keptAge); }
   /** `eliminated` (classic): the winner, and the local seat's side (null for a spectator). */
   eliminated(winner: Team, team: Team | null): void { this.sync(); this.round.eliminated(winner, team, this.clock()); }
   /** `timeExpired` (respawn). */
@@ -63,6 +65,20 @@ export class RoundAudioHost {
     this.sync();
     this.round.escort(kind, vip, team, this.clock(), post);
   }
+  /**
+   * LATER 2303 (`./perimeterCues`): `valve` (a barrier's `set_accessN`) made non-zero by a death the room told -- its
+   * watcher's voice, music and line (`post`), once a round, none once decided (`RoundAudio.perimeter`).
+   */
+  perimeter(valve: string, post?: (text: string, scale: number) => void, tick?: number): void {
+    this.sync();
+    this.round.perimeter(valve, this.clock(), post, tick);
+  }
+  /** Codex C85 (4): a welcome's bomb hold, for the watchers' window left (`RoundAudio.perimeterHold`). */
+  perimeterHold(result: { kind: 'defused' | 'detonated'; owner: Team; team: Team | null; tick: number | null }): void { this.sync(); this.round.perimeterHold(result); }
+  /** Codex C85 (1): the room's tick a decision is reflected in, for the watchers' stop (`RoundAudio.setPerimeterClock`). */
+  setPerimeterClock(clock: ((what: 'bomb' | 'decision') => number | null) | null): void { this.round.setPerimeterClock(clock); }
+  /** LATER 2303, the review's F1: a welcome -- the watchers open for the round it names (`RoundAudio.perimeterWelcome`). */
+  perimeterWelcome(): void { this.sync(); this.round.perimeterWelcome(); }
   /** LATER 155: a welcome into a decided hold (its `decided`): the round marked decided by it, nothing played. */
   markDecided(decided: DecidedWire, team: Team | null): void { this.sync(); this.round.markDecided(decidedReason(decided), team); }
   /** `roundOver`: the round closed; nothing of its own plays. */

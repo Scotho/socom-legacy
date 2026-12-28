@@ -3,7 +3,8 @@ import type { DialogDesign } from '../../src/dialog';
 import { buildDialogScreen } from '../../src/compositor/index';
 import type { GameListEntry } from '../../src/screens/briefingRoomCommands';
 import {
-  CREATE_GAME_INPUT_PAUSE_S_READING, GameLobbyCommands, type GameLobbyLobby, type GameSocketPort,
+  CREATE_GAME_INPUT_PAUSE_S_READING, GameLobbyCommands, PLAYER_GAME_PASSWORD_VAR, SEAL_LIST_VAR, SPECTATOR_GAME_PASSWORD_VAR, SPECTATOR_LIST_VAR, TERRORIST_LIST_VAR,
+  type GameLobbyLobby, type GameSocketPort,
 } from '../../src/screens/gameLobbyCommands';
 import { MenuQueue } from '../../src/screens/menuQueue';
 import { MenuShell, type MenuShellHost } from '../../src/screens/menuShell';
@@ -90,6 +91,69 @@ describe('L72: a listed join sets MaxPlayersValve to the total less the spectato
   });
   it('CREATE GAME\'s success still leaves MaxPlayersValve as the screen set it (LATER 232)', () => {
     expect(max(16, 4, true)).toBe(99);
+  });
+});
+
+/**
+ * LATER 1539's valve half (reading (r0004), pending review; research 265 §2.7): r0004's random join (`FUN_00316220`)
+ * writes the nine valves through the listed join's own writer (`FUN_00316450`, D4:L218325; the listed join's call
+ * D4:L217928) once the pick is final, then holds the world id, the name and the count and empties PlayerGamePassword
+ * (D4:L218326-218331) -- no SpectatorGamePassword, no side lists, no JoinAsSpectator gate.
+ */
+describe('L72 / LATER 1539: a random join writes the nine valves as a listed join does (FUN_00316450 at D4:L218325)', () => {
+  const NINE = ['mp_game_sort_order', 'MaxPlayersValve', 'MaxSpectatorsValve', 'mp_friendly_fire', 'mp_allow_respawn', 'EQlimit', 'mp_max_rounds', 'mp_max_round_time', 'mp_rank_restrictions'];
+  /**
+   * 'D': rounds 3, minutes 7, 9 watching now (read by no valve), the spectator slots `spectators`, EQlimit `eq`, sort
+   * order 11 (no other byte of the record holds it: the readers' F3), the rank bits 5, mission 6; the total 16; RulesSet
+   * `rules` (1: friendly fire on, respawn off; 2: the reverse).
+   */
+  const record = (spectators: number, eq: number, rules = 1): GameListEntry => ({
+    ...listed(16, spectators), rulesSet: rules, gameStats: ['44', '03', '07', '09', hex(spectators), hex(eq), '0b', '05', '06'].join('').padEnd(80, '0'),
+  });
+  /** A lobby whose valves and variables a limited room left: EQlimit 1, the other eight stale, the passwords and side lists set. */
+  const stale = () => {
+    const valves = new ValveStore();
+    const uiVars = new UiVarManager();
+    const set = (n: string, v: number): void => { valves.acquire(n, VALVE_TYPE.PERM); valves.set(n, v, VALVE_TYPE.PERM); };
+    for (const [n, v] of [['mp_game_sort_order', 9], ['MaxPlayersValve', 99], ['MaxSpectatorsValve', 9], ['mp_friendly_fire', 0], ['mp_allow_respawn', 0], ['EQlimit', 1], ['mp_max_rounds', 11], ['mp_max_round_time', 600], ['mp_rank_restrictions', 15], ['JoinAsSpectator', 1]] as const) set(n, v);
+    const str = (n: string, s: string): void => { uiVars.set(uiVars.add(n, null, 2), { type: 'string', value: s }); };
+    str(PLAYER_GAME_PASSWORD_VAR, 'old'); str(SPECTATOR_GAME_PASSWORD_VAR, 'watch');
+    for (const n of [SEAL_LIST_VAR, TERRORIST_LIST_VAR, SPECTATOR_LIST_VAR]) uiVars.set(uiVars.add(n, null, 2), { type: 'array', value: [{ type: 'string', value: 'left over' }] });
+    const c = new GameLobbyCommands({ uiVars, valves: () => valves, games: () => [] });
+    const nine = (): number[] => NINE.map((n) => valves.acquire(n, VALVE_TYPE.PERM).value);
+    return { c, uiVars, nine };
+  };
+
+  it('over stale valves: the nine exactly as enterGameLobby writes them; 16 with 4 spectators gives 12 and 4; EQlimit 1 to 0', () => {
+    const r = stale(), l = stale();
+    r.c.randomGameFound(record(4, 0));
+    l.c.enterGameLobby(record(4, 0));
+    expect(r.nine()).toEqual(l.nine());
+    expect(r.nine()).toEqual([11, 12, 4, 1, 0, 0, 3, 420, 5]);               // a plain room after a limited one
+  });
+
+  it('each of the nine from a byte or bit no other valve shares: sort order \'D\'[6] not the mission \'D\'[8], friendly fire not respawn', () => {
+    const r = stale(), l = stale();
+    r.c.randomGameFound(record(4, 2));                                       // 'D' 44 03 07 09 04 02 0b 05 06, total 16, RulesSet 1
+    l.c.enterGameLobby(record(4, 2));
+    expect(r.nine()).toEqual([11, 12, 4, 1, 0, 2, 3, 420, 5]);               // nine values, no two alike
+    expect(new Set(r.nine()).size).toBe(9);
+    expect(r.nine()).toEqual(l.nine());
+  });
+
+  it('PlayerGamePassword emptied; SpectatorGamePassword and the three side lists untouched', () => {
+    const r = stale();
+    r.c.randomGameFound(record(4, 0));
+    const v = (n: string): unknown => r.uiVars.find(n)?.value;
+    expect(r.nine()[5]).toBe(0);                                             // written
+    expect([v(PLAYER_GAME_PASSWORD_VAR), v(SPECTATOR_GAME_PASSWORD_VAR)]).toEqual([{ type: 'string', value: '' }, { type: 'string', value: 'watch' }]);
+    for (const n of [SEAL_LIST_VAR, TERRORIST_LIST_VAR, SPECTATOR_LIST_VAR]) expect(v(n), n).toEqual({ type: 'array', value: [{ type: 'string', value: 'left over' }] });
+  });
+
+  it('the writes stand with JoinAsSpectator 1 and \'D\'[4] 0: the random path has no watcher gate', () => {
+    const r = stale();
+    r.c.randomGameFound(record(0, 4, 2));                                    // NO BOMBS; respawn on, friendly fire off
+    expect(r.nine()).toEqual([11, 16, 0, 0, 1, 4, 3, 420, 5]);
   });
 });
 

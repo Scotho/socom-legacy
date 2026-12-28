@@ -8,6 +8,13 @@ import { Reticle, RETICLE_SETS } from '../src/reticle';
 import { reticleDrawSet, reticleQuads, reticleTextures } from '../src/xboxPrototype/reticleFrame';
 import type { ReticleBitmaps } from '../src/hudBitmaps';
 
+/** Hud.render normally samples wall time; this fixture renders the same zero-delta
+ * frame supplied to RawHud. Reset only the fixture's render clock, retaining the
+ * shared action-list state, initial alpha and layout rules. */
+class FixedFrameHud extends Hud {
+  override render(renderer: Parameters<Hud['render']>[0]): void { this.last = -1; super.render(renderer); }
+}
+
 /** Synthetic texture fixture compares two backends consuming identical original
  * layout/timing. Not a disc/console screenshot or a claim of full match parity. */
 export async function compareXboxHud() {
@@ -16,7 +23,7 @@ export async function compareXboxHud() {
   const app = await createRenderer(canvas, { graphics: 'xbox', antialias: false });
   app.setPixelRatio(1); app.setPresentation('native'); app.resize(640, 448); app.setClearColor([0, 0, 0]);
   const gl = rawCanvas.getContext('webgl2', { alpha: false, antialias: false })!;
-  const budget = new PayloadBudget(32 * 1024 * 1024), raw = new RawHud(gl, budget), current = new Hud();
+  const budget = new PayloadBudget(32 * 1024 * 1024), raw = new RawHud(gl, budget), current = new FixedFrameHud();
   try {
     const bitmaps: HudBitmaps = {};
     for (const name of Object.values(HUD_LIBRARIES).flat()) {
@@ -25,17 +32,21 @@ export async function compareXboxHud() {
       for (let i = 0; i < data.length; i += 4) data.set([30 + (i / 4 % 137), 80 + (Math.floor(i / 4 / width) % 111), 170, 180 + (i / 4 % 76)], i);
       bitmaps[name] = { width, height, data };
     }
-    const results: { phase: string; differences: number; maximum: number; lit: number }[] = [];
+    const results: { phase: string; differences: number; maximum: number; lit: number; icons: string[]; sameQuads: boolean }[] = [];
     const read = (context: WebGL2RenderingContext) => {
       const pixels = new Uint8Array(640 * 448 * 4);
       context.readPixels(0, 0, 640, 448, context.RGBA, context.UNSIGNED_BYTE, pixels); return pixels;
     };
-    for (const phase of ['walking', 'scoreboard', 'spectator'] as const) {
+    for (const phase of ['walking', 'scoreboard', 'spectator', 'pickup', 'pickup2'] as const) {
       for (const hud of [raw, current]) {
         hud.setBitmaps(bitmaps); hud.setVisible(true);
         hud.patch({ settled: true, frozen: true, yaw: 37, health: 0.43, timer: 125, name: 'TEST PLAYER', rounds: 17, spare: 3, action: 'climb' });
         hud.setScoreboard(phase === 'scoreboard');
         hud.setSpectator(phase === 'spectator' ? { path: 'spectator', followed: null, stats: null } : null);
+        // walkingObjectives gives the shared list ownership of the prompt.
+        if (phase === 'pickup' || phase === 'pickup2') hud.setAction(null);
+        hud.setNearbyAction(phase === 'pickup' ? [{ prompt: 'pickup', name: 'M16A2' }, { prompt: 'pickup2', name: 'M9' }]
+          : phase === 'pickup2' ? [{ prompt: 'pickup2', name: 'M9' }] : null);
         hud.setOverlay(() => ({ quads: [{ element: 'tacmap', texture: 'white', layer: 1, x: 240, y: 190, w: 100, h: 20,
           turn: 0.24, u0: 0, v0: 0, u1: 1, v1: 1, rgba: [0.2, 0.6, 1, 0.7], alphaRight: 0.2 }],
           tris: [{ layer: 1, p: [300, 180, 340, 180, 320, 220], rgba: [1, 0.2, 0.1, 0.7] }] }));
@@ -49,7 +60,10 @@ export async function compareXboxHud() {
         const delta = Math.abs(actual[i]! - expected[i]!); if (delta) differences++; maximum = Math.max(maximum, delta);
         if (actual[i]! > 10) lit++;
       }
-      results.push({ phase, differences, maximum, lit });
+      const quads = raw.layoutFrame({ width: 640, height: 448 }, 0).quads;
+      results.push({ phase, differences, maximum, lit,
+        icons: quads.map(q => q.texture).filter(name => name.startsWith('action_pickup_')),
+        sameQuads: JSON.stringify(quads) === JSON.stringify(current.layoutFrame({ width: 640, height: 448 }, 0).quads) });
     }
     const stats = { ...raw.stats }; raw.dispose();
     return { results, stats, remainingPayload: budget.current };

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { Rgba } from '@s2u/gs';
 import type { UiDrawItem, UiModelTriangle, UiModelVertex } from '@s2u/ui';
 import { rasterizeUiDrawList, type UiBitmap, type UiTextures } from '../src/uiCompositorView';
@@ -14,6 +14,11 @@ import {
   UI_RASTER_CASES, UI_RASTER_CASE_MODES, UI_RASTER_CASE_SCALES, UI_RASTER_SOFTWARE_SHA256, UI_SEAM_CLEAR, UI_SEAM_TEXEL, caseRasterInputs, caseRunKey,
   seamPixels, seamSquares, type UiRasterCase, type UiRasterMode, type UiRasterScale,
 } from './uiRasterCases';
+import { turn } from './support/equalInTurns';
+
+// These tests run back to back and hold their worker; vitest gives up on a worker silent for 60 s (issue #1108, LATER
+// 3111 and 3000). One turn of the event loop before each test: nothing a test reads or asserts changes.
+beforeEach(() => turn());
 
 // GM-08 (plan 2026-11-01-gpu-menus, GM-08's row; GM.R4, GM.R5, GM.R7; research 380 §1, §2): the f32 twin of the GPU
 // drawer (`uiGpuTwin.ts`). It runs a `UiFramePlan` as the shaders and the fixed-function blender will -- every operation

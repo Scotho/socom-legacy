@@ -18,22 +18,23 @@ import type { SoundData } from './soundData';
  *   takes it. The name is gated upstream by the exact hash (`UiSoundTable`), so `GameAudio`'s own blank-trimming
  *   fallback is never reached: `".SLIDE\t"` stays silent. The pan is -1 on every menu play (the sound's own, 0 for all
  *   24) and the pitch 0 (no menu command carries 0x40), which is what `GameAudio.play` does without a place.
- * - **a stream** of the `MUS` class (SMUS's music) goes to `music`, the page's streamer (`./menuMusic`, MENU-MUSIC,
- *   research 152), when the page has one; any other stream (UIVOICE's voice) to `stream` when the page has one; else
- *   each is counted.
+ * - **a stream** goes to `music`, the page's streamer (`./menuMusic`, MENU-MUSIC, research 152), when the page has one:
+ *   the `MUS` class (SMUS's music) and UIVOICE's voice alike (LATER 1452), the voice to `stream` instead where one is
+ *   given; else each is counted.
  * - **the headset queue** (`HEADSET_ROUTE_READING`, PF-32: research 233 §2): an `HS` line goes through `HeadsetQueue`
  *   (`FUN_0034b6c0`'s 20 records, `FUN_0034afd0`'s drain) to `stream` as an ordinary stream of its class's group (2,
- *   DIALOG's master: `FUN_00342240` D:L241878-241890), one line at a time -- the next when `stream`'s `ended` is called.
- *   Without a `stream` the line is counted and dropped, as a stream is.
+ *   DIALOG's master: `FUN_00342240` D:L241878-241890), one line at a time -- the next when its `ended` is called.
+ *   Without either, or refused by the streamer, the line is counted and dropped, as a stream is.
  * - `StopAllSounds` stops the music slot (`GameAudio.stopMusic`) and every stream of the streamer; the one-shots already
  *   started play out (owed: `GameAudio` keeps no handle to a one-shot's voice, and `audio.ts` is not this task's file;
  *   research 122 §12). `FadeAllSounds` fades the streamer's streams (the handle voices; the one-shots are not in the
  *   list, D:L244212-244239). `VagStreaming` reaches the streamer (ON allows its plays, OFF stops them).
  */
 
-/** The page's streamer for the front end's music (`./menuMusic`'s `MenuMusic`), as the output uses it. */
+/** The page's streamer for the front end's streams (`./menuMusic`'s `MenuMusic`), as the output uses it. */
 export interface UiMusicSink {
-  play(p: Extract<UiSoundPlay, { kind: 'stream' }>): boolean;
+  /** True when the play was taken; `ended`, given for a headset line, is then called once when it has finished or stopped. */
+  play(p: Extract<UiSoundPlay, { kind: 'stream' }>, ended?: () => void): boolean;
   streaming(on: boolean): void;
   stopAll(): void;
   fadeAll(): void;
@@ -44,7 +45,7 @@ export interface UiMusicSink {
 }
 
 /** What of `GameAudio` the host uses. */
-export interface UiSoundAudio {
+export interface UiSoundAudio extends Partial<Pick<GameAudio, 'webOutput' | 'getTuners'>> {
   play(name: string, position: Vec3 | null, event: AudioEvent, volume: number): boolean;
   stopMusic(): void;
 }
@@ -63,11 +64,11 @@ export interface UiSoundHostStats {
 
 export interface UiSoundHostOptions {
   /**
-   * A stream's play (the page's streamer), when it has one; else streams are counted only. `ended`, given for a headset
+   * A voice stream's play, taken before `music` would have it; with neither, streams are counted only. `ended`, given for a headset
    * line, is to be called once when it has finished or stopped: the queue's next line starts then (`HeadsetQueue`).
    */
   stream?: (p: Extract<UiSoundPlay, { kind: 'stream' }>, ended?: () => void) => void;
-  /** The front end's music (`MUS` class streams, `VagStreaming`, the stop and the fade): `./menuMusic`'s `MenuMusic`. */
+  /** The front end's streams, music and voice, with `VagStreaming`, the stop and the fade: `./menuMusic`'s `MenuMusic`. */
   music?: UiMusicSink;
 }
 
@@ -77,8 +78,9 @@ export function uiSoundOutput(audio: UiSoundAudio, opts: UiSoundHostOptions = {}
   // PF-32 (b): the HS lines on the TV, each as the ordinary stream FUN_00342240 plays (no name slot, the caller's pan).
   type HeadsetPlay = Extract<UiSoundPlay, { kind: 'headset' }>;
   const headset = new HeadsetQueue<HeadsetPlay>((p, ended) => {
-    if (!opts.stream) return false;
-    opts.stream({ kind: 'stream', source: p.source, resolution: { kind: 'stream', name: p.resolution.name, object: p.resolution.object }, vol: p.vol, pan: -1, slot: null }, ended);
+    const line: Extract<UiSoundPlay, { kind: 'stream' }> = { kind: 'stream', source: p.source, resolution: { kind: 'stream', name: p.resolution.name, object: p.resolution.object }, vol: p.vol, pan: -1, slot: null };
+    if (!opts.stream) return opts.music?.play(line, ended) ?? false;
+    opts.stream(line, ended);
     return true;
   });
   return {
@@ -89,13 +91,13 @@ export function uiSoundOutput(audio: UiSoundAudio, opts: UiSoundHostOptions = {}
         else s.refused++;
       } else if (p.kind === 'stream') {
         s.streams++;
-        if (p.resolution.object.music && opts.music) opts.music.play(p);
+        if (opts.music && (p.resolution.object.music || !opts.stream)) opts.music.play(p);
         else opts.stream?.(p);
       } else { s.headset++; headset.push(p); }
     },
     stopAll() { s.stopAll++; audio.stopMusic(); opts.music?.stopAll(); },
-    // PF-32 (research 233 §3): a 0x200 slot's stream at its instance's end; the music's slots are the menus' MUS_ plays
-    // (a `stream` sink's voice lines hold no slot the page can reach: they play out).
+    // PF-32 (research 233 §3): a 0x200 slot's stream at its instance's end, music or voice (a `stream`
+    // sink's voice lines hold no slot the page can reach: they play out).
     stop(slot) { opts.music?.stopSlot?.(slot); },
     fade(slot, seconds) { opts.music?.fadeSlot?.(slot, seconds); },
     release(slot) { opts.music?.releaseSlot?.(slot); },

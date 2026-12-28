@@ -109,7 +109,9 @@ from the escort scripts yet.
 | `FOLLOW_PULLBACK_REFUSED_CLASSES` | reading, pending review | LATER 957: the classes the pull-back's walk refuses, 0 / 8 / 9 / 10 (IsCommandCellUsable; the overlay bit 0x20 tested apart). |
 | `HOSTAGE_STEERING_READING` | reading; independently source-reviewed | Normal calm-alert heading cap, forward braking, command slew, lateral perturbation and point passage transcribed in §5; targeted unit tests, no runtime comparison. |
 | `HOSTAGE_AVOIDANCE_READING` | reading, independently source-reviewed | Persistent hull/AI obstacle records and traversable-cell recovery in section6; HF-SPECIAL lifecycle/reentry additions below are independently source-reviewed readings. Unit-transcribed, no original runtime comparison. |
-| `AI_HULL_READING` | reading, independently source-reviewed | Grounded AI centerline reach and retained-normal threshold, section9; synthetic hinge/wall/material tests. |
+| `AI_HULL_READING` | reading, independently source-reviewed | Grounded AI centerline reach and retained-normal threshold, section9; synthetic hinge/wall/material tests. Its hit pick is r0004's since R0004-MOVER row 7 (2026-12-14; reading, pending review): the nearest PASSING hit with the knock falls' slope bypass, the player's records' rule (`SEGMENT_HIT_PICK_READING`; section9, "The pick, r0004's"), over the hull's one-sided crossings since the deep review's F-A (`FUN_002eff40` D4:L195766-195773). |
+| `AI_LINE_PATCH_NODE_SIDES_READING` | reading, pending review | R0004-MOVER row 7, Codex C86 (3), 2026-12-15 (viewer `mover.ts`, `Walker.glideAi`): the sides the AI's centre line meets a polygon of a node the r0004 map patch ADDS. `'one-sided'` (built): the 76 export functions that add the 105 nodes hold exactly 105 calls of the node constructor `FUN_003343d0`, which clears `+0x80` bit 1 (D4:L236898-236899; MP82's `r0004@0x2e7850` at D4:L190741, MP6's `r0004@0x2db800` at D4:L185794), and none of the patch's eleven stores to `+0x80` sets it (five bit-0 clears, MP1, D4:L186515-186531; four whole-byte copies between level nodes, MP51, D4:L183837-183945; MP62's di2 from di3, `FUN_002db3d0` D4:L185700; g14_5's byte onto itself, D4:L185495), so `FUN_002eff40` gives the node the side word 0x20 (D4:L195766-195773); the node vtable's +0x40 (`FUN_003357d0`) and +0x18 `AddChild` (`FUN_003334e0`, MP82's D4:L190790-190791) and their callees store nothing to `+0x80`, read three calls deep (the fresh review of 520cb5dadd), and patch nodes are never instanced (research 382 s8's instance copy is the level reader's). `'two-sided'` the alternative only a bit-1 writer not of the `& 0xfd | 2` form would leave open. *Was* (dd89f353eb): "77 routines", "ten stores", the vtable calls "not traced". The grenade departs to two-sided for the same nodes (`GRENADE_PATCH_NODE_SIDES_READING`, its own ruling); the round takes one-sided (`BULLET_LINE_ONE_SIDED_READING`, the controller's ruling (a)). Settles it: an r0004 capture -- the MP82 VIP walked into `r0004@0x2e7850` from (2066, 27.54, 1370) heading -z (held: two-sided; drops about 32 u: one-sided), or a RAM read of that node's `+0x80` byte after the load. |
+| `AI_LANDING_STICK_READING` | reading, pending review | R0004-MOVER row 7, the fresh review of 520cb5dadd's F1, 2026-12-15 (match `hostageFollow.ts` `physics`): the stick an escorted hostage's body ticks with in the air -- what the landing's still test reads. The original copies the controller's command into the body's stick each frame in PreTick (r0004 `FUN_00557080` D4:L457317-457319), and `FUN_005b5660` zeroes it while the body stays in the air (D4:L508006-508009) but not on the frame its probe finds the floor, where the landing (`FUN_005b52b0`, D4:L508117) tests it. `'last command'` (built): the follower's `steering` axes, the command its last frame decided -- a game frame stale, as the follower decides its command after the body's physics (`step`: `physics`, then `controlTick`); `'none'`: the zero stick of 7a8b171cef-3a1d8a496b, which pushed Jump land on every soft landing. A knock's clips on the floor still tick with none. Settles it: an r0004 capture of a hostage following a moving leader off a low step -- Jump land pushed or not on its touchdown, and the body's +0x240 / +0x244 on that frame. |
 | `HOSTAGE_CLIMB_READING` | reading; independently source-reviewed | Six prerequisite motion types and NoTurn clip membership; contact-climb section below. |
 | `ESCORT_COUNTDOWN_READING` | reading, pending review | SEALcheck's WAIT on each ESCORT map: 30 s on MP52 (@5644, @6060) and MP53 (@5676, @6092), 20 s on MP82 (@5184, @5472); `objectives` read with `tools/probe-npc-maps.ts --section commands`. Settles: a fresh reviewer's re-read of the three scripts; a capture of the countdown on one map. |
 | `ESCORT_ZONES_READING` | reading, pending review | The zones by name each step tests (§2): stage MP52 @3764 / MP53 @3796 Safety or Safety2, MP82 @3696 Safety; promote both on all three (MP52 @5656/@5676, MP53 @5688/@5708, MP82 @5196/@5216); extract MP52 @4400 / MP53 @4432 Safety or Safety2, MP82 @4224 Safety. The script names each zone by its corner's location word; `escort.test.ts` holds on the disc that the named zones sit there. Settles: a reviewer's re-read; a capture of a Guidance VIP in Safety2 after the wait. |
@@ -343,13 +345,228 @@ and its displacement projection subtracted (D:L413527-413568). The AI skips the 
 stand-off adjustment (virtual+0x2c at D:L413569-413587). AI-map correction and the floor decision still
 follow this hull result in their original order. The ordinary player mover retains its existing path.
 
+**The pick, r0004's (R0004-MOVER row 7, 2026-12-14; reading, pending review; lane-mover-6, `agent/r4-glideai`).** The
+pick in the paragraph above is r0001's. r0004's `ResolveBodyProbeHits` (`FUN_0054cf30`, r0001 `FUN_005483d0`) changed it,
+and the change reaches the AI: ONE function resolves every body's records. The body's per-frame solve calls it under
+the same gate for any `CZSealBody` (r0004 `FUN_00555800` D4:L456513-456516; r0001 `FUN_005506a0` D:L417822-417825), a
+hostage is one (research 433), and the pick (D4:L453589-453693) reads only the body and the hit, never the controller;
+the AI differs in the records it is given (this section's centre line) and after the pick (the stand-off asked of the
+controller's vtable +0x2c, D4:L453804-453822). r0004's pick, inline where r0001 called `FUN_002d4cc0`: of a record's
+several hits, the nearest (the squared distance from the record's start) that PASSES -- its material not flagged in bit
+0 or 1 (`FUN_002f91c0`, the twin of `FUN_002dc1d0`, D4:L453623-453636) and, unless `FUN_0058d660` holds (the knock's
+two falls, `Fall forward` and `Fall backwards`: D4:L486362-486373, asked at D4:L453592), its normalY at or under
+`max_slope` (D4:L453622) -- an equally near passing one replacing it (the compare `<=`, D4:L453621), the record dropped
+when none passes (D4:L453646-453648); a record's single hit is kept and then dropped by the same test, the fall's bypass
+included, in the pass that follows (D4:L453662-453693). So a floor-like face or a bush's face nearer on the centre line
+no longer hides a wall behind it, and a coincident later volumetric copy no longer replaces the wall listed before it.
+**The record's hits are one-sided (the deep review's F-A, 2026-12-14; reading, pending review; re-read by the fresh
+review of 239ba0f84e, reads/review-r4-glideai-239ba0f84e.md s1).** Every record `FUN_0054cf30` resolves is a type-2
+record: `FUN_00554360` writes the type and queues the record (D4:L455887-455896), and nothing else in the export writes
+the record table. The export cannot show all of its callers -- r0004's PostPreTick, `FUN_0054f700`, is a decompile
+failure there -- so the fresh review read the image's own words: that function's 11,448 bytes hold 31 `jal 0x554360`
+and no `lui`-formed address of the table 0x409b10 or of its counter 0x44e308 (r0001: `FUN_0054f410` is the table's one
+writer, D:L417263-417266, and takes the AI's line, D:L416024, D:L416044). The records go into the world's batch
+(`FUN_0033b3a0`) and are drained through `FUN_002f0c00` (D4:L240998) -> `FUN_002eff40`, whose type-2 branch sets the
+side word 0x20 on a collider whose `+0x80` bit 1 is clear, 0x30 when it is set (D4:L195766-195773). Under 0x20 only a
+segment starting in front of the polygon's own normal and ending behind it hits (research 281 s4.3, micro 288-333,
+re-decoded by LATER 250's review; the microprogram and the EE polygon routine occur byte for byte in the r0004 ELF, the
+fresh review's comparison; research 391 s8.2 for r0004's type-2 branch). The node constructor `FUN_003343d0` sets bit 0
+and clears bit 1 (D4:L236898-236899). THREE writers in the r0004 export set bit 1 (the form `& 0xfd | 2`), none a level
+collider by what is read: `FUN_00348330` (D4:L248795-248796), a six-polygon node it names "PARTICLE DI NODE" (a particle
+effect's); `FUN_005591c0` (D4:L458523, the twin of r0001's D:L419731), the CZSealBody's own node -- every player, AI
+soldier and hostage body is two-sided, and none is in the port's grid; and `FUN_001ff8a0` (D4:L65167), which sets it
+when bits 0 and 2 are set, on a structure research 281 s4.3 reads as a HUD element, not a collider. So the level's
+nodes the constructor builds are one-sided by this reading -- bounded as research 382 s8 ("Not settled") bounds it: an
+instance's bit carried by the virtual copy (`FUN_00316e10`'s target unread), a writer not of that form, clutter's
+`+0x80` (inferred, research 422 s2.5) and r0004's own patch nodes are not traced. Two r0004 patch nodes are among the
+new walk-offs below (MP82 `r0004@0x2e7850`, MP6 `r0004@0x2db800`), and the capture below checks one. So the AI's centre
+line is asked one-sided, as the player's records are. *Was* (6b07ba343d, the first build): two-sided, under which the new pick kept a
+closed hull's far side met from inside after its floor-like deck (boats, traps, fallen trunks, chairs) -- the deep
+review's proxy census counted 661 such lines moving AWAY from r0004 over six maps (502 on MP71, 70 on MP82).
+*Built:* `Walker.glideAi` takes the records' pick (`SEGMENT_HIT_PICK_READING` 'nearest-passing', the player's records'
+since SEGMENT-BODY 9c4154e32a) through `aiRecordHit`, with the falls' bypass, over the one-sided crossings
+(`segmentHits(.., true)`). `glideAiProbePick.test.ts` holds it on synthetic hulls: one glide each (a floor-like plate,
+then a bush's face, before a wall; the two falls; the jump's fall not one of them; a closed wedge's far side and a wall
+met from its back, no hit; the nearer of two passing walls; the later of two coincident ones) and two escort walks at
+the follower's game-frame move (65 u/s x 525/15734 s) -- up a 35-degree stair behind a 4-high lip beside a wall, where
+r0001 let the hostage one frame (1.08) nearer the wall at the lip (1.75 off it, half its radius inside), and up a
+45-degree ramp into a wall across its top, where r0001 took one more frame (2.17) toward it; `aiHull.test.ts`'s
+coincident case is re-pinned to r0004.
+
+**Codex C86's three (2026-12-15; reading, pending review; `agent/r4-glideai`, RED e41928a397, GREEN 3a1d8a496b).**
+(a) *The response under the jump's and the knock's actions -- BUILT.* Under Jump launch and Jump fall (`FUN_0058d580`, ids
+8 and 9, D4:L486308-486321), Jump land and Jump land hard (`FUN_0058d540`, ids 10 and 11, D4:L486290-486303) and the
+knock's falls (`FUN_0058d660`) -- the flag at D4:L453705-453714 -- the original puts the displacement out by each kept
+record's depth (`(end - hit) . n` under 0 added back along the levelled, normalised `n`, D4:L453773-453790) instead of
+taking its part along the face's normal off (D4:L453791-453803). `glideAi` now does so under those actions
+(`AI_PUT_OUT_ACTIONS`): a wall met head on holds the record's end on the face, so the body stops the line's reach short
+of it. The follower glides on the floor under Jump land and Jump land hard after every touchdown (`match/src/
+hostageFollow.ts` `step` -> `move` -> `Walker.glideAi`, and `shove`). *The landing's lifetime -- BUILT, with the
+command's cut (the fresh review of 520cb5dadd, F1):* the body's Tick advances its action stack every frame (r0004
+`FUN_00556050` -> `FUN_0057f580` at D4:L457158; r0001 `FUN_00550ef0` -> `FUN_0057a330` at D:L418454) for a body past its
+returns -- `+0x105c` bit 6 clear (D4:L456765-456767), a controller (D4:L456775-456778), the controller's +0x10 answering
+(D4:L456782-456785; `CSealCtrlAi`'s, r0001 `FUN_0056fd00`, only returns 1, D:L433519), not dead (posture 8,
+D4:L456804-456806) -- so the follower's `physics` runs `Walker.clockAi` (the walker's clocks, nothing moved) each frame
+the body is neither thrown nor in a traversal. And BEFORE that clock the Tick cuts the action on the body's stick: it
+reads the stick (`FUN_005b5660`, D4:L456861) and, while the top action is the one the frame began with and CanInterrupt
+allows (`FUN_0058d250`, D4:L486176-486238: past the clip's NoInterrupt; its AI branch, D4:L486197-486207, refuses only
+ids 100, 99, 0x19, 0x13, 0x11 and one run-time id, so Jump land and Jump land hard stay cuttable), any axis past 0.1 cuts
+it (D4:L456866-456895). An AI body's stick is its controller's command, copied in PreTick (r0004 `FUN_00557080`
+D4:L457317-457319; r0001 `FUN_00551ec0` D:L418613-418615). So the follower's move asks `Walker.cutAi` with that frame's
+command before its glide: the player's NoInterrupt table and phase test (`ACTION_CLIPS`, `pastNoInterrupt`, LATER 1710),
+on the clock as the frame's `clockAi` left it -- Jump land (NoInterrupt 0) is cut on the first frame after the touchdown,
+Jump land hard (0.35 of playback 1 x 19/20 = 0.95 s) once its clock passes 0.3325 s, the tenth game frame (the review's
+"about 0.22 s" took 0.35 of Jump land's 0.632-s clip); the put-out then gives way to the projection. A STILL follower
+(no command past 0.1) keeps the clip to its end. And the stick reaches the landing's own still test: `FUN_005b5660`
+zeroes it while the body stays in the air (D4:L508006-508009) but not on the frame its probe finds the floor, where
+the landing `FUN_005b52b0` (D4:L508117) tests it; the follower's airborne tick now carries its command
+(`AI_LANDING_STICK_READING`, s3: the command its last frame decided, a game frame stale), so a soft landing while it
+commands a move pushes no Jump land -- where the zero stick pushed it on every soft landing of a follower. *Was*
+(7a8b171cef): always projected, and the landing stood on top at t 0 for the rest of the round (on the wire, and over
+the cower clip, extraction.ts's cower gate); (3a1d8a496b): clocked to its clip's end but never cut, so a MOVING follower
+put out for the whole clip (0.632 s, 0.9025 s) where the original cuts it and projects. Held: `hostageLandingGlide.test.ts`
+(through the follower: a real touchdown from 130 u, Jump land hard, and from 2 u, Jump land; a shove into a wall stops
+0.1 short where the projection stopped it dead; a still follower's landing off after its clip; a moving follower's Jump
+land hard on top for nine frames, put out, then cut on the tenth and projected; Jump land cut on the first frame after
+the touchdown; a soft landing while commanding a move pushes no clip). The knock's falls never reach the floor glide (a thrown body is ticked, a shove
+refused), nor do Jump launch and Jump fall (airborne: `glideAi` hands the move to `move`). Not built: the carried
+velocity's part into the face (`+0x1354`, D4:L453823-453829), which the follower sets itself each frame.
+(b) *Built since F-A, above;* a node the r0004 patch ADDS takes `AI_LINE_PATCH_NODE_SIDES_READING` (s3): one-sided by
+reading -- the 76 export functions that add the 105 nodes hold exactly 105 calls of `FUN_003343d0`, one a node (bit 1
+cleared, D4:L236899; e.g. MP82's `r0004@0x2e7850` at D4:L190741, MP6's `r0004@0x2db800` at D4:L185794), and none of the
+patch's eleven stores to `+0x80` sets it -- five bit-0 clears (MP1, D4:L186515-186531), four whole-byte copies between
+level nodes (MP51, D4:L183837-183945), MP62's di2 from di3 (`FUN_002db3d0` D4:L185700) and g14_5's byte onto itself
+(D4:L185495); the node vtable's +0x40 and +0x18 (`AddChild`, MP82's D4:L190790-190791) and their callees, read three
+calls deep by the fresh review of 520cb5dadd, store nothing to `+0x80`; patch nodes are never instanced, so the instance
+copy never reaches them. What stays open, and the capture that settles it, is the row's (s3). *Was* (dd89f353eb): "77
+routines", "ten stores".
+(c) *The collider's first crossing -- BUILT for the AI's line.* A collider whose node keeps `+0x80` bit 0 gives its
+first crossing in its polygon order and no other (`FUN_002eff40` D4:L195767, D4:L195786, D4:L195863); `glideAi` now
+reduces its one-sided crossings so (`collectorRecords`, shared with the look-ahead's `lookAheadHit`, which is unchanged)
+before the pick. So a stair-like face first in a collider hides a wall later in the same collider, as in the original.
+Held: `glideAiFirstCrossing.test.ts`. The player's own records still take every crossing (LATER 1712's remainder); the
+player's body does not change here.
+(d) the player's records read a polygon's material byte 0 as the table's first entry, the AI's as the map's
+DefaultMaterial, where one function serves both; the bots' leg probe passes no DefaultMaterial (`navigation.ts` `clearBody`),
+the follower passes the map's; (e) a lead, not read through: the look-ahead that follows the pick (D4:L453908-454057,
+research 217 s2.9's) shows no controller test on its way in (only the slide speed `+0x1344` and a kept hit), and the
+AI glide runs none -- whether an AI body takes it is owed a read (the jam before it, D4:L453837-453851, needs the depth
+only the controller answering vtable +0x2c computes, so the AI never jams); (f) the whole pick runs only while
+`+0x1061` bit 3 is clear (D4:L453590; r0001 D:L413402), which the AI controller sets while its goal is type 0x12
+(D4:L472742-472748, D4:L472805) and PreTick clears in its else arm (D4:L457229); the port has no such suspended state,
+so every glide picks (the deep review's F-D). *On the disc* -- two censuses, neither a test.
+
+**The fresh review's census at 239ba0f84e** (its instrument: the head's own `segmentHits`, `surfaceMaterial` and
+`Walker`, the maps' DefaultMaterial; reads/review-r4-glideai-239ba0f84e.md s2): every 4 u at one walkable floor per
+traversable AI cell, 16 headings, the follower's game-frame line (65 x 525/15734 plus the reach 4.9). The base is the
+lane base's glideAi (two-sided, r0001's pick), the head one-sided and nearest-passing, and r0004 is modelled as the
+head's rule PLUS the per-collider first-crossing stop (item (c)). Against that model the head disagrees on 1,499 lines,
+the base on 37,857.
+
+| map | lines | changed | toward r0004 | away | neither | through a back face | back face -> its front twin, same t | new walk-offs |
+|---|---|---|---|---|---|---|---|---|
+| MP6 | 1,070,720 | 5,113 | 5,113 | 0 | 0 | 4,923 | 175 | 265 |
+| MP52 | 3,187,296 | 10,799 | 10,799 | 0 | 0 | 7,330 | 3,425 | 1,100 |
+| MP71 | 3,137,072 | 9,801 | 9,798 | 0 | 3 | 9,683 | 117 | 1,575 |
+| MP82 | 3,898,240 | 6,296 | 6,292 | 2 | 2 | 6,060 | 227 | 253 |
+| MP11 | 1,333,360 | 1,573 | 1,572 | 0 | 1 | 1,568 | 5 | 41 |
+| MP53 | 6,786,096 | 2,787 | 2,786 | 0 | 1 | 2,777 | 0 | 83 |
+| all six | 19,412,784 | 36,369 | 36,360 | 2 | 7 | 32,341 | 3,949 | 3,317 |
+
+The 2 away and 7 neither are all the first-crossing class (item (c)). The 3,949 twin swaps are thin two-faced panels:
+the front twin at the same t gives the same projection, so nothing changes. 64 lines newly stop and 15 lose a front
+stop. 5,738 of the back-face lines start inside a closed owner (boats, crates, access boxes, MP82's bridges and fences):
+mostly sample artefacts.
+
+**The class a player meets: NEW WALK-OFFS at a raised floor's edge.** 3,317 of the 19.4 million sampled lines are new
+walk-offs: a hostage glided straight at the face for 12 game frames now LEAVES ITS FLOOR, where the old pick slid it
+along an outward-only lip, railing or wall at the edge of a raised floor (starts enclosed by the same owner excluded).
+The largest: MP52 `g1116_16`, a raised block's outward-only side above its top at y 172 -- a drop of about 97 u (to y
+75.6; up to 134 u in the sample); MP52 `wc1_1/g6009`, a walkway's side, 41 u (13.5 to -27.5); MP82's r0004 patch
+barrier `r0004@0x2e7850`, 32 u; MP53's `basillica_model`, 85 u; MP6's second floor (`building_wc2/fl2di2`: the floor
+ends about 4 u short of an outward-only wall, so the hostage leaves the floor and passes the wall's back to y 0); MP71's
+rocking boats (`boat_rocker1`, `boat_rocker2`), their overhanging hulls met from beneath. NONE walks out of the playable
+map: the out-of-map proxy lines inspected all drop to playable ground with traversable AI cells, and the three "void"
+lines on MP52 meet a rising slope or a front wall behind the face. The port's player body already passes the same faces
+on the same trajectories (the review's spot probes glided a player `Walker` from the same feet at `g1116_16`, the patch
+barrier, MP6's second floor and MP53's basilica). This is the original's behaviour BY THE SIDE RULE AS READ -- NOT
+CAPTURED: no capture shows an AI body passing a face from behind (LATER 1194's rig rows show r0004's own player body
+passing a crate face from behind, the same type-2 path). It is the largest player-visible change of this row: an
+escorted VIP on MP52 led along the block at y 172 now walks off its 97-u side where it slid along it before. The
+walk-off flag glides one Walker with no AI-map correction, as the follower runs online (the follow tick writes the
+correction bit 0); offline the correction may hold some of these.
+
+**The lane's own census (f617356824):** every 4 u, 16 headings, each of a column's floors asked; its model the head's
+own rule with no first-crossing stop, so "away" is nought by construction and it measures only the size of the change:
+the base and the head differ on the traversable ground on 4,223 lines of 1.09 million on MP6, 15,249 of 3.23 million on
+MP52, 10,948 of 3.18 million on MP71, 9,868 of 3.98 million on MP82, 1,853 of 1.36 million on MP11 and 3,588 of 6.90
+million on MP53 (every walkable floor: 22,194, 75,017, 31,058, 30,901, 6,496 and 28,162). The pick's own share, the
+first census (two-sided): 26, 6, 9, 21, 45 and 3 traversable lines with a one-sided list, 80, 31, 55, 47, 47 and 8 with
+a two-sided one -- stairs' slopes (MP52's metal stairways, normal y 0.82; MP6's `building_wc2/di_stair_floor2`, 0.80)
+before walls, steep ground (MP71's `g1124` before `building_really_small`; MP82's terrain), a fence top, water and boat
+hulls.
+
+**After Codex C86 (1), the lane's census at 3a1d8a496b** (a diagnostic, not a parity test -- since the fresh review of
+520cb5dadd's F4 it is committed and re-runnable: `packages/match/test/hostageGlideCensus.devdisc.test.ts`, off unless
+`S2U_GLIDE_CENSUS=1`, about 90 s for the six maps on the hub; re-run at 887881ee9a, after the landing's cut (F1), with the
+same counts to the line, as F1 changes only a body under an action and the census glides fresh bodies: every 4 u, each of a
+column's walkable floors whose AI cell is traversable, 16 headings, the follower's game-frame line; three glides replayed
+on a Walker's own members -- the base (two-sided, r0001's pick), the head before C86 (1) (one-sided, every crossing) and
+the head (one-sided, the collider's first crossing) -- the last checked against `Walker.glideAi` itself on 400 changed
+lines a map, 2,400 in all, with no mismatch). Lines changed from the base: MP6 4,300, MP52 15,349, MP71 11,189, MP82
+10,146, MP11 2,067, MP53 3,960 -- all toward r0004 as modelled, which is now the head's own rule, so "away" is nought by
+construction. Lines C86 (1) moved: MP6 77, MP52 107, MP71 241, MP82 331, MP11 251, MP53 373, mostly a crossing at the
+same point swapped for its collider's lower-indexed face. **The newly worse lines of the head before C86 (1)** (the base
+and the model agree, that head did not): 30 in this sample, MP82 20 and MP11 10, none elsewhere -- each a terrain
+collider whose first crossing in polygon order is floor-like and fails while a later face of the same collider passed,
+so that head stopped the hostage where the original records nothing: MP82 (540, -23.67, 1840) heading 90, `terrain_46`
+face 92 kept; MP82 (1140, 35.00, 1140) heading 315, `terrain_36` face 123; MP11 (804, 288.15, 1360) heading 90,
+`land_52` face 19 (and its neighbours up that slope). They are the review's two "away" lines' class (counted there as
+`newStopFirstCrossAway` on MP82, one floor per cell) -- settled: none at the head. **New walk-offs** (12 game frames
+straight at the face from each line where a glide differs from the base, leaving the floor where the base did not;
+starts inside a closed owner NOT excluded, so not the review's count): before C86 (1) 4,605, after it 4,642 -- MP6 297
+to 306, MP52 1,440 to 1,457, MP71 1,599 to 1,604, MP82 998, MP11 109 to 115, MP53 162 -- 37 more, none fewer: a wall
+later in a collider whose first crossing is a floor-like face no longer holds the hostage. What these counts are not
+(Codex C86): proof that the original walks off -- they are port probes of twelve frames with no AI-map correction, and a
+traversable landing cell is no route back to the escort, so where the reading is wrong a hostage could be stranded where
+the original held it; nor bot falls -- the bots glide this line only in their scratch leg test, which refuses a leg
+whose end is airborne (`navigation.ts` `clearBody`), so a walk-off there is a refused leg.
+
+`hostageGlideStairs.devdisc.test.ts` holds two: MP6's indoor stair (the fixture) and MP52's `stairway_7` (the dev disc);
+both faces are front faces at both spots and separate owners, so the cases hold under the one-sided query and the
+first-crossing stop unchanged.
+
+*Settles it running* -- three spots, the ledge first, as it is what a player meets:
+1. **A ledge, MP52 `g1116_16`.** r0004, MP52 (an escort map): the VIP led so that it heads into the raised block's
+   outward-only side from (3726, 172.46, 2522) on the block's top, direction (-0.71, 0.71) per frame in (x, z) (heading
+   225 degrees from -z toward +x), its line meeting the face at about (3721.4, 179, 2526.6). By the reading the face is
+   no hit: the move stays whole and the VIP walks off the edge and drops about 97 u (to y about 75.6). The base and the
+   first build slid it along the side.
+2. **An r0004 patch barrier, MP82 `r0004@0x2e7850`** (two quads facing out of a raised area; research 382's open item
+   for r0004's own nodes): from (2066, 27.54, 1370), direction (0, -1), the face met at about (2066, 34, 1368.2). By the
+   reading the VIP walks out and drops about 32 u. If the original holds it there, the patch node is two-sided (its
+   `+0x80` bit 1 set) and the reading is wrong for r0004's patch nodes.
+3. **The pick's own class, MP52 `stairway_7`** beside the wall `g2342_1`: the VIP heading about 45 degrees into the
+   wall from (3592, -27.97, 2472); the wall kept on the frames whose record also crosses the stair's face nearer. MP6's
+   indoor stair (`building_wc2`, from (1540, 40, 1656) heading 315) is its second spot.
+
+Per frame, on the VIP's body: its position and whether it is in the air (`+0x105e` bit 5, as the jump's refusal reads
+it); the frame displacement `+0xf44..+0xf4c` at `FUN_0054cf30`'s entry and return; the kept list at 0x66a450 after the
+drop pass (its count, each entry's hit and record index); the record's own hits (`+0x34` the count, `+0x48` stride
+0x20: the point, the polygon `+0xc`, the normal `+0x10..+0x18`, the collider `+0x1c`); each hit collider's `+0x80`
+byte (bit 1: two-sided); the action id (`+0x534`, as `FUN_0057d220` reads it, research 404) and `FUN_0058d660`'s
+answer. The reading holds at 1 and 2 if no record lists the outward face and the VIP leaves its floor at the edge; it
+fails if a hit on the face is kept and the move projected along it. *Was:* a hostage beside a beached boat on MP71 (its
+far side met from inside) -- withdrawn: it tests closed hulls met from inside, mostly the census's artefacts.
+
 A synthetic open leaf begins0.8 units to one side of the centerline: the AI passes, while the player disc
 is blocked. A wall spanning the line stops the AI through projection of its command; a coincident later
-volumetric hit is rejected after nearest selection, without substituting the earlier wall. These tests
+volumetric hit fails the test and leaves the wall listed before it kept (r0004, the paragraph above; *was* r0001's:
+rejected after nearest selection, without substituting the earlier wall). These tests
 hold the source distinction that was missing at Fish Hook's open hinge. The single physical Safety2
 route now reaches extraction; all-map acceptance is recorded by the integration controller. Normal
-orientation/model-level first-hit quirks still inherit the scene segment reader's existing reading and
-are not claimed as an original running comparison. Non-grounded/special-animation body probes remain
+orientation is the hull's one-sided test since row 7's F-A (above); model-level first-hit quirks still inherit the
+scene segment reader's existing reading and are not claimed as an original running comparison. Non-grounded/special-animation body probes remain
 outside this normal grounded controller tranche.
 
 

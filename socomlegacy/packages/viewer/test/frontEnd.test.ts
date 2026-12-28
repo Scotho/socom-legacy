@@ -5,9 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AssetSource } from '@s2u/archive';
 import { FsAssetSource } from '@s2u/archive/node';
-import { ButtonWidget, DNAS_HOLD_TICKS, FRONT_END_ENTRY_READING, UI_TICK_SECONDS, findNode, readSoftKeyboards, type DialogDesign, type PadSlotName, type UiDrawItem, type ZAnimUiCommand } from '@s2u/ui';
+import { ButtonWidget, DNAS_HOLD_TICKS, FRONT_END_ENTRY_READING, UI_TICK_SECONDS, codesText, findNode, readSoftKeyboards, type DialogDesign, type PadSlotName, type UiDrawItem, type ZAnimUiCommand } from '@s2u/ui';
+import { launchProfile, stageLaunchProfile } from '../src/launchProfile';
 import { readUiParams } from '../src/softKeyboardKeys';
 import { sharedServer } from '../src/online';
+import { fetchGameLobbyService } from '../src/gameLobbyHost';
 import { writeShare } from '../src/shareUrl';
 import { ACCOUNT_ORIGIN_ONLY_ENV, pageAccountService } from '../src/connectHost';
 import { GameAudio, type AudioOut } from '../src/audio';
@@ -15,6 +17,8 @@ import {
   FRONT_END_FILES, FRONT_END_WINDOW_HOOK, FrontEndSession, devBuild, frontEndEntry, mountFrontEnd,
   readFrontEndDisc, type FrontEndDisc,
 } from '../src/frontEnd';
+import { LOBBY_STATE, type LobbyService, type ModerationMessage } from '@s2u/ui';   // LATER 2749: the toast across an account switch
+import type { BriefingRoomTransport } from '../src/briefingRoomHost';
 
 /**
  * PLAT-10's page entry (W9.R4; the owner's default 3 in the sprint 9 plan): the front end is an entry of the page beside
@@ -73,7 +77,9 @@ describe('FrontEndSession', () => {
     expect(s.advance(0)).toBe(0);                                  // the first call anchors the clock
     expect(s.advance(1000 * UI_TICK_SECONDS + 1)).toBe(1);
     expect(s.machine.shell()!.currentName).toBe('dlgIntroScreen.rdr');
-    expect(s.advance(1000)).toBe(1);                               // a late frame: the catch-up cap (0.05 s) -> one tick
+    // A late frame: the catch-up cap, r0004's step clamp 0.1 s (CATCHUP_LIMIT_READING; r4 0x003836a0 D4:L284435-284437)
+    // -> 2.997 ticks plus the carry, three. r0001's 0.05 s (FUN_003654c0 D:L262270-262273) gave one; superseded (OT.R97).
+    expect(s.advance(1000)).toBe(3);
   });
 
   it('at `/` runs the opener: the loader\'s screens first (BOOT-02), then the game\'s boot on dlgIntroScreen (BOOT-04)', () => {
@@ -270,6 +276,22 @@ describe('FrontEndSession', () => {
     expect(s.host.dispatch(universeCmd('LobbyLogout', 'NA'))).toMatchObject({ kind: 'table', answer: true });   // ONL-10's row left as it was registered
   });
 
+  it('a relaunch clears the last game\'s network error, so a later Team Switch Error shows its own words (research 379 section 3)', () => {
+    // MAIN MENU's REBOOT is a new process (r0004 `FUN_0022ed10` D4:L87409-87427), whose registry reads mp_net_errno 0 out of
+    // global_valves.rdr; a 32 kept here sent the ARMORY's `OnNetError` to the disconnect popup and a second REBOOT.
+    const launches: unknown[] = [];
+    const s = new FrontEndSession({ disc: disc(['dlgMenu.rdr', 'dlgAfterErrorReboot.rdr']), startDialog: 'dlgMenu.rdr', onLaunch: (l) => { launches.push(l); } });
+    let now = 0;
+    s.advance(now);
+    s.advance(now += 34);
+    s.machine.valves.set('mp_net_errno', 32, 1);                       // as `writeNetErrno` leaves it: PERM
+    s.host.dispatch(universeCmd('SwitchMenu', 'REBOOT'));
+    expect(s.machine.valves.find('mp_net_errno')?.value, 'still the drop\'s own until the relaunch').toBe(32);
+    for (let i = 0; i < 200 && launches.length === 0; i++) s.advance(now += 34);
+    expect(launches).toHaveLength(1);
+    expect(s.machine.valves.find('mp_net_errno')).toMatchObject({ value: 0 });
+  });
+
   it("ONL-09: SERVER NEWS once a launch -- PopupNewsOnce is seeded at the session's start (global_valves.rdr's 0) and again at every LoadExecPS2", () => {
     const launches: unknown[] = [];
     const s = new FrontEndSession({ disc: disc(['dlgMenu.rdr', 'dlgAfterErrorReboot.rdr']), startDialog: 'dlgMenu.rdr', onLaunch: (l) => { launches.push(l); } });
@@ -339,8 +361,8 @@ describe("devBuild: ACCOUNT_SERVICE_OWN_ORIGIN_ADAPTATION's gate (review N1's pr
     // LOBBY-INVITE: the service is handed through the invite's login guard (`./inviteHost` `guardInviteLogin`), devBuild() still its own.
     // SAVE-PASSWORD (OT.R61): the service is `pageLoginService`, both of whose halves are `pageAccountService`'s.
     // MODERATION-CORE (LATER 1682): phase 1 hands pageLoginService the sign-in's moderation hook as its seventh argument
-    // (`(list) => { modTold?.(list); }`); devBuild() stays its third. The box on 41ac335608 caught the old text.
-    expect(src).toMatch(/account: (guardInviteLogin\()?pageLoginService\(search, win\.location, devBuild\(\), undefined, undefined, undefined, \(list\) => \{ modTold\?\.\(list\); \}\)/);
+    // (`(list) => modTold?.(list)`); devBuild() stays its third. The box on 41ac335608 caught the old text.
+    expect(src).toMatch(/account: guardInviteLogin\(pageLoginService\(search, win\.location, devBuild\(\), undefined, undefined, undefined, \(list\) => modTold\?\.\(list\), online\)/);
   });
 });
 
@@ -592,6 +614,106 @@ describe.skipIf(!HAVE_TREE)(`the session over the game's dialogs${HAVE_TREE ? ''
     expect([stored.includes('tkt'), stored.includes(TYPED)]).toEqual([false, false]);
   });
 
+  it.each(['continue', 'back', 'missing'])('classic credentials stay local until privacy is settled (%s)', async action => {
+    const login = vi.fn(async () => ({ status: 0, ticket: 'sample' }));
+    const unavailable = vi.fn();
+    const s = new FrontEndSession({
+      disc: await tree(), startDialog: 'dlgNetPlayerName.rdr', universeReply,
+      account: { login, register: async () => ({ status: 0 }) },
+      loginPrivacy: { unavailable, handoff: () => false },
+    });
+    setStr(s, 'PLAYERNAMEVAR', 'socomc');
+    setStr(s, 'PLAYERPASSWORD', TYPED);
+    const clock = { now: 0 };
+    s.advance(clock.now);
+    await frames(s, clock, 60);
+    await press(s, clock, 'CROSS', 30);
+    await frames(s, clock, 150);
+    expect(login).not.toHaveBeenCalled();
+    expect(s.lobby!.ticket()).toBeNull();
+    expect(s.machine.shell()!.currentName).toBe('dlgNetConnect.rdr');
+    const pending = s.loginPrivacy!.pending()!;
+    expect(pending.name).toBe('socomc');
+    if (action === 'continue') pending.continue();
+    else if (action === 'back') pending.cancel();
+    else s.loginPrivacy!.unavailable();
+    await frames(s, clock, 180);
+    expect(login).toHaveBeenCalledTimes(action === 'continue' ? 1 : 0);
+    expect(s.machine.shell()!.currentName).toBe(action === 'continue' ? 'dlgUsagePolicy.rdr' : 'dlgNetPlayerName.rdr');
+    expect(s.lobby!.ticket()).toBe(action === 'continue' ? 'sample' : null);
+    expect(unavailable).toHaveBeenCalledTimes(action === 'missing' ? 1 : 0);
+    pending.continue();
+    await frames(s, clock, 5);
+    expect(login).toHaveBeenCalledTimes(action === 'continue' ? 1 : 0);
+  });
+
+  it('signed-in Skip menu shows one loading panel through disc reads and releases a failed mount', async () => {
+    const url = location.href, state = history.state;
+    const ctx = new Proxy({}, { get: () => () => {}, set: () => true });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+    vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+    const online = { name: 'North', pending: () => true, cancel: vi.fn(), resume: vi.fn() };
+    history.replaceState(null, '', '/main/online');
+    const m = mountFrontEnd('', { kind: 'http', baseUrl: '/maps' }, document,
+      { online, assets: source(), audio: new GameAudio(new SilentOut()), movies: null })!;
+    const cover = () => document.querySelector('#lobby-link-cover:not(.is-leaving)');
+    try {
+      const duringRead = cover();
+      const s = await m.session;
+      expect(duringRead?.getAttribute('aria-label')).toBe('Opening SOCOM II ONLINE');
+      expect(online.cancel).toHaveBeenCalled();
+      expect(online.resume).not.toHaveBeenCalled();
+      expect(s?.invite.covering()).toBe(false);
+      expect(cover()).toBeNull();
+    } finally {
+      m.stop();
+      document.getElementById('lobby-link-cover')?.remove();
+      history.replaceState(state, '', url);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it.each([10, 105, 115, 118, 119, 120])('signed-in Skip menu enters ONLINE once without a pad press or join (profile delayed %i ticks)', async delay => {
+    const names: string[] = [];
+    let complete!: () => void;
+    let asked = false;
+    const pending = new Promise<void>(resolve => { complete = resolve; });
+    const gameLobby = fetchGameLobbyService('', async (path) => {
+      if (path !== '/lobby/loadout') throw Error('No game join expected');
+      asked = true;
+      await pending;
+      return Response.json({ loadouts: [] });
+    });
+    const s = new FrontEndSession({
+      disc: await tree(), startDialog: 'dlgNetPlayerName.rdr', universeReply, gameLobby,
+      invite: { link: null, id: 'local', direct: { account: 'North', online: true }, open: () => null,
+        pending: () => false, consumed: () => {}, href: () => '', copy: async () => true },
+      account: { login: async q => { names.push(q.name); return { status: 0, ticket: 'fixture' }; }, register: async () => ({ status: -1 }) },
+      usagePolicy: { policy: async () => [{ status: 0, policy: 'Previously accepted', endOfText: true }] },
+    });
+    try {
+      const clock = { now: 0 };
+      s.advance(0);
+      expect(s.invite.covering()).toBe(true);
+      for (let i = 0; i < 450 && !asked; i++) await frames(s, clock, 1);
+      expect(asked).toBe(true);
+      await frames(s, clock, delay);
+      if (delay === 10) expect(s.machine.shell()?.currentName).toBe('dlgNetConnect.rdr');
+      expect(s.invite.covering()).toBe(true);
+      complete();
+      // Browser shortcut budget after the read. Do not sit out CONNECT's hidden fallback wait.
+      for (let i = 0; i < 60 && s.invite.covering(); i++) await frames(s, clock, 1);
+      expect(names).toEqual(['North']);
+      expect([s.machine.shell()?.currentName, s.lobby?.account(), s.invite.covering()]).toEqual(['dlgWorldOfSOCOM.rdr', 'North', false]);
+      await frames(s, clock, 40);
+      expect(s.machine.shell()?.currentName).toBe('dlgWorldOfSOCOM.rdr');
+      expect(s.invite.searchArmed()).toBe(false);
+      expect(s.machine.queue.history.filter(name => name === 'dlgUsagePolicy.rdr')).toHaveLength(1);
+      expect(s.machine.queue.history.filter(name => name === 'dlgNetConnect.rdr')).toHaveLength(1);
+    } finally { s.close(); }
+  });
+
   it("ONL-07: the lobby's session flag gates GetUsagePolicy, LobbyDisconnect reaches the client, and LobbyLogout reads its state", async () => {
     const policies: unknown[] = [];
     const s = new FrontEndSession({
@@ -623,6 +745,122 @@ describe.skipIf(!HAVE_TREE)(`the session over the game's dialogs${HAVE_TREE ? ''
     expect(s.lobby).toBeNull();
     expect(s.host.dispatch(cmd('LobbyLogin')).kind).toBe('not-implemented');
     expect(s.host.dispatch(cmd('LobbyConnect', 'SOCOM II Local')).answer).toBe(true);
+  });
+
+  it('offers PLAYER NAME once on pad or touch, then uses the native card when the picker declines', async () => {
+    const s = new FrontEndSession({ disc: await tree(), startDialog: 'dlgNetPlayerName.rdr', universeReply });
+    try {
+      const clock = { now: 0 }; s.advance(0); await frames(s, clock, 60);
+      const pick = s.persona.onlinePicker()!;
+      const open = pick.open = vi.fn(() => true);
+      await press(s, clock, 'CROSS', 6);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(s.input.ring()!.focused!.name).toBe('playername_btn');
+      // research 153 §1: inside PLAYER NAME in the dialog's own coordinates.
+      s.input.pointerDown(70, 115);
+      s.input.pointerUp();
+      await frames(s, clock, 6);
+      expect(open).toHaveBeenCalledTimes(2);
+      open.mockImplementationOnce(() => { throw new Error('No overlay'); });
+      await press(s, clock, 'CROSS', 6);
+      expect(open).toHaveBeenCalledTimes(3);
+      expect(s.input.ring()!.focused!.name).toBe('PersonaList');
+      await press(s, clock, 'TRIANGLE', 6);
+      open.mockReturnValue(false);
+      await press(s, clock, 'CROSS', 6);
+      expect(open).toHaveBeenCalledTimes(4);
+      expect(s.input.ring()!.focused!.name).toBe('PersonaList');
+      await press(s, clock, 'TRIANGLE', 6);
+      expect(s.input.ring()!.focused!.name).toBe('playername_btn');
+    } finally { s.close(); }
+  });
+
+  it.each(['absent', 'declined', 'mount failed'])('restores the native card and password after a linked picker is %s', async status => {
+    const s = new FrontEndSession({ disc: await tree(), startDialog: 'dlgNetPlayerName.rdr', universeReply });
+    try {
+      s.keyboard.load(readSoftKeyboards(await readUiParams(source())));
+      const clock = { now: 0 }; s.advance(0); await frames(s, clock, 60);
+      const pick = s.persona.onlinePicker()!;
+      s.persona.card!.setLogins([{ host: '', port: 0, name: 'North', password: null, savePassword: false, gender: 0 }]);
+      expect(pick({ name: 'Echo', id: 5 })).toBe(true);
+      await frames(s, clock, 20);
+      await press(s, clock, 'DOWN', 6);
+      expect(s.input.ring()!.focused!.name).toBe('playername_btn');
+      pick.open = () => true;
+      await press(s, clock, 'CROSS', 6);
+      expect(launchProfile()?.name).toBe('Echo');
+      if (status === 'absent') delete pick.open;
+      else if (status === 'mount failed') pick.open = () => { throw new Error('Could not mount the console'); };
+      else pick.open = () => false;
+      await press(s, clock, 'CROSS', 12);
+      expect(s.input.ring()!.focused!.name).toBe('PersonaList');
+      expect(s.persona.db.records().map(r => r.name)).toEqual(['North']);
+      expect(launchProfile()).toBeNull();
+      await press(s, clock, 'CROSS', 15);
+      expect(str(s, 'PLAYERNAMEVAR')).toBe('North');
+      expect(str(s, 'PLAYERPASSWORD')).toBe('');
+      await press(s, clock, 'DOWN', 6);
+      expect(s.input.ring()!.focused!.name).toBe('passwd_btn');
+      await press(s, clock, 'CROSS', 30);
+      expect(s.keyboard.keyboard.isOpen).toBe(true);
+    } finally { stageLaunchProfile(null); s.close(); }
+  });
+
+  it('uses only linked credentials until card selection restores the native keyboard, password and card list', async () => {
+    const s = new FrontEndSession({ disc: await tree(), startDialog: 'dlgNetPlayerName.rdr', universeReply });
+    try {
+      s.keyboard.load(readSoftKeyboards(await readUiParams(source())));
+      const clock = { now: 0 }; s.advance(0); await frames(s, clock, 60);
+      const pick = s.persona.onlinePicker()!;
+      const enabled = () => s.input.ring()!.controls.filter(c => c.enabled()).map(c => c.name);
+      s.persona.card!.setLogins([
+        { host: '', port: 0, name: 'One', password: TYPED, savePassword: true, gender: 0 },
+        { host: '', port: 0, name: 'Two', password: null, savePassword: false, gender: 0 },
+      ]);
+      expect(pick({ name: 'Echo', id: 5 })).toBe(true);
+      await frames(s, clock, 20);
+      const passwordLabel = () => {
+        const label = findNode(s.machine.shell()!.screen.root, 'password_val')?.content;
+        return label?.kind === 'text' ? codesText(label.text.codes) : null;
+      };
+      expect(str(s, 'PLAYERNAMEVAR')).toBe('Echo');
+      expect(passwordLabel()).toBe('');
+      expect(str(s, 'PLAYERPASSWORD')).toHaveLength(1);
+      expect(enabled()).not.toContain('passwd_btn');
+      expect(enabled()).not.toContain('Store_Password');
+      const saveRow = () => findNode(s.machine.shell()!.screen.root, 'Store_Password')!.visible;
+      expect(saveRow()).toBe(false);
+      expect(s.input.ring()!.focused!.name).toBe('connect_btn');
+      expect(pick.cardNames!()).toEqual(['One', 'Two']);
+      expect(pick.useCard!('Two')).toBe(true);
+      await frames(s, clock, 20);
+      expect(launchProfile()).toBeNull();
+      expect(str(s, 'PLAYERNAMEVAR')).toBe('Two');
+      expect(passwordLabel()).toBe('');
+      expect(saveRow()).toBe(true);
+      expect(str(s, 'PLAYERPASSWORD')).toBe('');
+      expect(enabled()).toEqual(expect.arrayContaining(['passwd_btn', 'Store_Password']));
+      expect(enabled()).not.toContain('connect_btn');
+      // A card and Discord may own the same spelling. Selecting the card restores its own mask.
+      expect(pick({ name: 'One', id: 7 })).toBe(true);
+      await frames(s, clock, 20);
+      expect(pick.useCard!('One')).toBe(true);
+      await frames(s, clock, 20);
+      expect(launchProfile()).toBeNull();
+      expect(str(s, 'PLAYERNAMEVAR')).toBe('One');
+      expect(passwordLabel()).toHaveLength(TYPED.length);
+      expect(enabled()).toContain('connect_btn');
+      expect(pick({ name: 'Echo', id: 5 })).toBe(true);
+      await frames(s, clock, 20);
+      expect(pick.showCard!()).toBe(true);
+      await frames(s, clock, 20);
+      expect(s.input.ring()!.focused!.name).toBe('PersonaList');
+      await press(s, clock, 'TRIANGLE', 10);
+      expect(pick.useCard!()).toBe(true);
+      await frames(s, clock, 40);
+      expect(s.keyboard.keyboard.isOpen).toBe(true);
+      expect(s.keyboard.keyboard.title).toBe('_455_EnterPlayerName_MSG');
+    } finally { stageLaunchProfile(null); s.close(); }
   });
 
   it("ONL-06 (research 153 R153.10): the keyboard's title is drawn through the session's caption tables -- 'Enter Player Name', not the purpose's name", async () => {
@@ -670,4 +908,97 @@ describe.skipIf(!HAVE_TREE)(`the session over the game's dialogs${HAVE_TREE ? ''
     expect(gated('dlgNetLogin.rdr', login, 'launchNTGUI2')).toBe(true);
     s.close();
   });
+});
+
+// ---- LATER 2749 (MAIN-TOAST-ACCOUNT-CARRY; bans and moderation; a browser adaptation's isolation, no original) ----
+
+describe("LATER 2749: one account's queued moderation messages never show to the next account signed in on the same page", () => {
+  /**
+   * The main page's one toast (`FrontEndSession.sayToast`) is page-wide; a moderation message is one account's (the
+   * Lite page's C87, a0ff76fead, drops another account's at sign-in). A signs in with three private messages -- two of
+   * its sign-in's batch (`FrontEndSession.signInMessages`, what `mountFrontEnd`'s `modTold` calls), then one live, on a
+   * LATER poll of the session's own (`withModMessages`; reader B's F1: handed to the toast after the batch, so queued) --
+   * and one operator say for every page; one open, the rest queued, none closed. Then A's ticket goes: A signs out three
+   * ways, or (R3262) B signs in over A's held ticket (the lobby client's login takes one, so no tick sees a null ticket).
+   * B signs in on the same page with NO sign-in batch (so `showLogin`'s own clear never runs for B) -- or, over A's held
+   * ticket, with one, released as the page releases it (just after B's ticket is set, before the next tick:
+   * `./connectHost` `connectLobby`'s `settled`), which B must still see -- and one live message of its own. Every panel
+   * shown from B's sign-in on is walked by Escape. A fake account service and poll; no server (R293).
+   */
+  const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+  const mod = (id: number): ModerationMessage => ({ id, kind: 'warn', at: 1_800_000_000_000, until: null });
+  const escape = (): void => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })); };
+  afterEach(() => { vi.restoreAllMocks(); document.body.innerHTML = ''; sessionStorage.clear(); });
+
+  const OVER = "B signs in over A's held ticket, no sign-out";
+  const OVER_TOLD = "B signs in over A's held ticket with its own sign-in messages";
+  it.each(['logout', 'logout, disconnect and connect', 'session lost', OVER, OVER_TOLD] as const)(
+    "A's ticket goes (%s) with A's messages open and queued; B signs in: B is shown none of them", async (how) => {
+      const tickets: Record<string, string> = { alpha: 'tA', bravo: 'tB' };
+      const account: LobbyService = {
+        login: (q) => Promise.resolve({ status: 0, ticket: tickets[q.name]! }), register: () => Promise.resolve({ status: 0 }),
+        logout: () => Promise.resolve({ status: 0 }), keepAlive: () => Promise.resolve(true),
+      };
+      const live = new Map<string, ModerationMessage[]>([['tB', [mod(9)]]]);                      // central tells each live message once
+      const says: { id: number; severity: number; text: string; until: number; kind: 'say' }[] = [];   // the operator's, from A's sign-in on
+      const briefingRoom = {
+        chatLines: (ticket: string) => {
+          const modMessages = live.get(ticket) ?? [];
+          live.delete(ticket);
+          return Promise.resolve({ lines: [], says, ...(modMessages.length ? { modMessages } : {}) });
+        },
+      } as unknown as BriefingRoomTransport;
+      const s = new FrontEndSession({ disc: disc([]), loader: false, account, briefingRoom });
+      let now = 0;
+      s.advance(now);
+      const run = async (k: number): Promise<void> => { for (let i = 0; i < k; i++) { s.advance(now += 34); await flush(); } };
+      const lobby = s.lobby!;
+      lobby.connect('localhost', 10075);
+      await run(3);
+      lobby.login('alpha', 'pw');
+      await run(6);
+      expect([lobby.state(), lobby.ticket()]).toEqual([LOBBY_STATE.LOGGED_IN, 'tA']);
+      const toast = s.sayToast!;
+      void s.signInMessages([mod(1), mod(2)]);                                                         // A's sign-in batch: -3, -5
+      const handed = vi.spyOn(toast, 'show');                                                          // what reaches the toast after A's batch
+      live.set('tA', [mod(3)]);                                                                        // A's live -6, on a later poll (F1)
+      says.push({ id: 40, severity: 0, text: 'Maintenance tonight.', until: Number.MAX_SAFE_INTEGER, kind: 'say' });
+      await run(60);                                                                                   // A's polls: the live -6, the say 40
+      const aIds = [-3, -5, -6];
+      expect(toast.open()?.id).toBe(-3);                                                               // A's first open, the rest queued
+      expect(live.has('tA')).toBe(false);
+      // Reader B's F1: A's live -6 handed to the toast while -3 is open and nothing closed -- so queued, not dropped.
+      expect(handed.mock.calls.map(([x]) => x.id)).toContain(-6);
+      expect(sessionStorage.getItem('s2u.operatorSay.closed')).toBeNull();
+
+      const over = how === OVER || how === OVER_TOLD;
+      if (how === 'session lost') lobby.sessionLost('tA');
+      else if (!over) lobby.logout();
+      if (!over) {
+        for (let i = 0; i < 30 && lobby.ticket() !== null; i++) await run(1);
+        expect(lobby.ticket()).toBeNull();
+      }
+      if (how === 'logout, disconnect and connect') { lobby.disconnect(); lobby.connect('localhost', 10075); await run(3); }
+      lobby.login('bravo', 'pw');                                                                      // B: no sign-in batch at all, or
+      if (how === OVER_TOLD) {                                                                         // B's own, as the page releases it
+        for (let i = 0; i < 30 && lobby.ticket() !== 'tB'; i++) await run(1);                         // B's ticket set; no tick since
+        void s.signInMessages([mod(11)]);                                                              // B's sign-in batch: -23
+      }
+      await run(6);
+      expect(lobby.ticket()).toBe('tB');
+      expect(aIds).not.toContain(toast.open()?.id);
+      await run(60);                                                                                   // B's polls: its live -18
+      const shown: number[] = [];
+      for (let i = 0; i < 40 && toast.open(); i++) {                                                   // a sign-in's panel takes no input before it paints
+        const id = toast.open()!.id;
+        if (shown.at(-1) !== id) shown.push(id);
+        await new Promise((r) => setTimeout(r, 40));
+        escape();
+      }
+      expect(shown.filter((id) => aIds.includes(id))).toEqual([]);                                     // none of A's
+      expect(shown).toContain(-18);                                                                    // B's own, told live
+      if (how === OVER_TOLD) expect(shown).toContain(-23);                                             // B's own sign-in batch kept
+      expect(shown).toContain(40);                                                                     // the operator's say is every page's
+      s.close();
+    });
 });

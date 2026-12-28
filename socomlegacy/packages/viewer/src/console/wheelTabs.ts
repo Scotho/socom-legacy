@@ -1,7 +1,7 @@
 import type { ConsoleState } from './state';
 
 /**
- * LATER 335 (Craig's ask, 2026-10-22: "scroll wheel anywhere on the core launcher ui should go between tabs at a graceful
+ * LATER 335 (Scotho's ask, 2026-10-22: "scroll wheel anywhere on the core launcher ui should go between tabs at a graceful
  * pace (slightly debounced tick i suppose unless there are better conventions) - except for when scrolling scrollable
  * regions that have overflowed content ..., and for areas like settings or any submenus like replays etc."): the wheel
  * on the console launcher's Home moves between its categories, one notch one tab. A browser adaptation with no original

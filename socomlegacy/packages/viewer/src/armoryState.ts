@@ -1,8 +1,13 @@
 import {
-  applyPicks, EMPTY_ITEM, FULL_SLOT, ITEM, menuValves, pick as pickItem, replayPicks, selectable, slotLocked, VALVE_OF_ITEM,
-  type Arsenal, type Loadout, type Pick, type Side,
+  applyPicks, menuValves, pick as pickItem, replayPicks, selectable, slotLocked, VALVE_OF_ITEM,
+  type Arsenal, type Loadout, type Pick, type Remembered, type Side,
 } from '@s2u/scene';
 import { equipmentLimitKit } from './equipmentLimit';
+import { GRENADE_LIMITS, grenadeCapAllows, lethalOver, NO_BANS, pickWithinLimit, type RoomBans } from './roomBans';
+import { ITEM_OF_UI, SCROLL, scrollAdmits, uiOf } from './armoryOrder';
+import { MAX_LOADOUT_PICKS } from './net/protocol';
+// The UI indices, the scroll orders and their admit rule live in `./armoryOrder` (the room's bans read them too).
+export { ITEM_OF_UI, SCROLL, scrollAdmits, UI_OF_ITEM, uiOf } from './armoryOrder';
 
 /**
  * The pre-round ARMORY's states and rules without a pixel (web sprint 5, S3; socomlegacy/docs/research/95 §4.2, the
@@ -127,53 +132,9 @@ export const ROW_ANIMS = ['OnMpPrimaryBtn', 'OnMpSecondaryBtn', 'OnMPEquipEquip1
 // ---------------------------------------------------------------------------------------------------------------------
 // UI indices and item ids.
 
-/**
- * `FUN_003d3230` (L325704-325934): an item id to its ARMORY UI index (the `primsel`/`secsel`/`equipNsel` valves,
- * `UiWeapon`; `UpdateSelItemValves` `FUN_00282140` L128400 writes them through it). 255 (empty) is UI 0, 254
- * (`FULL_SLOT`) UI 255, 185 (LAW HEAT) UI 254; an id it does not list is 0xfe.
- */
-export const UI_OF_ITEM: ReadonlyMap<number, number> = new Map([
-  [EMPTY_ITEM, 0], [FULL_SLOT, 255], [ITEM.LAW_HEAT, 254], [141, 252], [128, 58], [183, 57], [182, 56], [181, 55],
-  [186, 40], [127, 53], [195, 52], [146, 51], [145, 50], [158, 38], [176, 48], [178, 47], [179, 46], [175, 45],
-  [173, 44], [171, 43], [151, 42], [153, 41], [152, 54], [123, 39], [122, 49], [126, 37], [121, 36], [194, 35],
-  [13, 85], [12, 84], [11, 83], [7, 82], [8, 78], [4, 80], [14, 79], [5, 81], [6, 77], [16, 76], [15, 75],
-  [67, 65], [104, 34], [63, 33], [38, 32], [66, 31], [64, 30], [65, 29], [68, 28], [84, 27], [81, 26], [83, 25],
-  [52, 24], [34, 23], [142, 22], [143, 21], [62, 20], [61, 19], [54, 18], [103, 17], [101, 15], [105, 14], [106, 13],
-  [92, 12], [91, 11], [102, 10], [37, 9], [57, 8], [60, 7], [59, 5], [58, 4], [31, 3], [33, 2], [51, 1],
-]);
-/** The inverse: a UI index to its item id (UI 0 empty, 255 `FULL_SLOT`, 254 LAW HEAT). */
-export const ITEM_OF_UI: ReadonlyMap<number, number> = new Map([...UI_OF_ITEM].map(([id, ui]) => [ui, id]));
-
-/** An item's UI index (0xfe for one `FUN_003d3230` does not list). */
-export function uiOf(id: number): number { return UI_OF_ITEM.get(id) ?? 0xfe; }
-
-/**
- * The scroll orders (research 95 §3.4, `ShowAndSpin` `ScrollRight`; `ScrollLeft` the exact inverse): the primaries
- * 1..5, 7..15, 17..34, 65 (6 and 16 do not exist); the secondaries 75..85; the equipment 35..57 then 0 (empty).
- */
-export const SCROLL = {
-  primary: [1, 2, 3, 4, 5, ...range(7, 15), ...range(17, 34), 65],
-  secondary: range(75, 85),
-  equipment: [...range(35, 57), 0],
-} as const;
-function range(a: number, b: number): number[] { return Array.from({ length: b - a + 1 }, (_, i) => a + i); }
-
 /** The side's `player_team` (0 SEAL, 8 Terrorist) and its valve bit (`&1` / `&8`). */
 export const TEAM: Readonly<Record<Side, number>> = { seal: 0, terrorist: 8 };
 
-/**
- * Whether a step of the scroll may stop on UI `ui` for `side` (§3.4): the item's `Enable_` valve admits the side --
- * primaries and pistols **exactly** 9, or the side's bit alone (1 / 8), so a valve carrying a lock bit is passed;
- * equipment by the bit (`&1` / `&8`). An item with no valve (`VALVE_OF_ITEM`) is passed.
- */
-export function scrollAdmits(valves: ReadonlyMap<string, number>, side: Side, ui: number): boolean {
-  const id = ITEM_OF_UI.get(ui);
-  if (id === undefined) return false;
-  const name = VALVE_OF_ITEM.get(id);
-  if (name === undefined) return false;
-  const v = valves.get(name) ?? 0, bit = side === 'seal' ? 1 : 8;
-  return ui >= 35 && ui <= 57 ? (v & bit) !== 0 : v === 9 || v === bit;
-}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The context and the state.
@@ -190,6 +151,11 @@ export interface ArmoryContext {
   fourthOpen: boolean;
   /** CREATE GAME's EQlimit (research 362); absent game contexts pass 0. */
   eqLimit: number;
+  /**
+   * ROOM-BANS (`./roomBans`): the room's bans, already applied to `valves` and `kits` by whoever builds the context;
+   * read here for the grenade limit, which no valve can say. Absent: none.
+   */
+  bans?: RoomBans;
   /** `ComeFromLan` (the viewer's matches are the online path, 0). */
   comeFromLan: boolean;
 }
@@ -225,6 +191,8 @@ export interface ArmoryState {
 /** The profile record (`FUN_002fb610` L198800-198900): `{MpCharSet, prim, sec, eq1, eq2, eq3, valid}`, one per side. */
 export interface ArmoryProfile { charSet: number; items: [number, number, number, number, number]; valid: boolean }
 
+/** The page's choice as the screen is handed it: the type, its kit and, when known, the picks that made it. */
+export interface HeldChoice { type: number; kit: Loadout; picks?: readonly Pick[] }
 /** A change handed on (live): the committed type and its kit, and the picks that reach it from the type's own kit. */
 export interface ArmoryExit { type: number; kit: Loadout; picks: Pick[] }
 
@@ -324,7 +292,8 @@ export function picksToReach(ctx: ArmoryContext, base: Loadout, kit: Loadout, lo
  * `ChooseEquip3`) only when its UI index names an item whose `Enable_` valve has the side's bit (`&1` SEAL, `&8`
  * Terrorist) and the slot takes it (the Choose functions' own refusals: the room's `selectable`); a refused item is
  * skipped and its slot keeps what it held -- the type's own item (`ChangeCharacterType` leaves the kit alone,
- * `FUN_002795e0` D:L123887-123935). The kit is never dropped whole.
+ * `FUN_002795e0` D:L123887-123935). The kit is never dropped whole -- but under the room's bans (an adaptation, research
+ * 463) a finished kit past the grenade limit reads as the type's own, as the room spawns it.
  */
 export function readProfile(ctx: ArmoryContext, p: ArmoryProfile | null): { column: number; kit: Loadout; picks: Pick[] } | null {
   if (!p || !p.valid) return null;
@@ -339,9 +308,14 @@ export function readProfile(ctx: ArmoryContext, p: ArmoryProfile | null): { colu
     const valve = VALVE_OF_ITEM.get(id);
     if (valve === undefined || ((ctx.valves.get(valve) ?? 0) & bit) === 0) return;
     if (!selectable(menuValves(ctx.valves, kit[0]!), ctx.side, kit, slot, id)) return;
+    if (!grenadeCapAllows(kit, slot, id, ctx.bans ?? NO_BANS)) return;   // ROOM-BANS: past the grenade limit, skipped
     kit = pickItem(ctx.arsenal, ctx.valves, ctx.side, kit, slot, id).loadout;
     log.push({ slot, id });
   });
+  // ROOM-BANS (the readers of ac55727a25): the FINISHED kit within the grenade limit -- a placed primary moves others (a
+  // launcher primary leaving auto-fills its slots, `@s2u/scene` `pick`); past it, the type's own kit, as the room spawns
+  // it (`Room.storedProfile`). The limit at 9 (no bans), never past.
+  if (lethalOver(kit, ctx.bans ?? NO_BANS) > 0) return { column, kit: base, picks: [] };
   const picks = picksToReach(ctx, base, kit, log);
   return picks === null ? { column, kit: base, picks: [] } : { column, kit, picks };
 }
@@ -367,14 +341,10 @@ export function profileOf(ctx: ArmoryContext, s: ArmoryState): ArmoryProfile {
  * the record captions its column "CUSTOM" and nothing more: the kits, the cursor (`MpCharSet`, the committed type: the
  * entry leaves it when a profile exists) and the page's choice stand. [reading, pending review]
  */
-export function openArmory(ctx: ArmoryContext, t: number, current: { type: number; kit: Loadout } | null, profile: ArmoryProfile | null,
+export function openArmory(ctx: ArmoryContext, t: number, current: HeldChoice | null, profile: ArmoryProfile | null,
   onstart: readonly string[], opts: { chosen?: boolean } = {}): { state: ArmoryState; events: ArmoryEvents } {
   const s = closedArmory(ctx);
-  if (ctx.eqLimit === 0 && current && reachable(ctx, current.type)) {
-    s.kits[current.type] = [...current.kit] as unknown as Loadout;
-    s.picks[current.type] = picksToReach(ctx, ctx.kits[current.type]!, current.kit) ?? [];
-    s.applied = { type: current.type, kit: s.kits[current.type]! };
-  }
+  const rewritten = holdChoice(ctx, s, current, current?.picks);
   const stored = ctx.eqLimit === 0 ? readProfile(ctx, profile) : null;
   const keep = opts.chosen === true && current !== null && reachable(ctx, current.type);
   if (stored && keep) {
@@ -386,18 +356,95 @@ export function openArmory(ctx: ArmoryContext, t: number, current: { type: numbe
   s.screen = 'select'; s.openedAt = t; s.since = t; s.suspendedUntil = t;
   // The lobby holds a stored record (UiEquipSwitch's "CUSTOM"): live, it is the page's from the opening.
   const events: ArmoryEvents = { sounds: ['.DINK'], run: [...onstart], valves: {} };
-  // UiEquipSwitch reruns the mode's forced kits on every entry, even after a previous manual restricted choice.
-  if (ctx.eqLimit !== 0 && current && reachable(ctx, current.type)) {
-    // Mode 4 rewrites equipment only; its current primary/secondary survive native EquipStart (research 362 §2).
-    const kit = equipmentLimitKit(current.kit, ctx.valves, ctx.side, ctx.eqLimit);
-    const picks = picksToReach(ctx, ctx.kits[current.type]!, kit) ?? [];
-    s.kits[current.type] = kit;
-    s.picks[current.type] = picks;
-    s.applied = { type: current.type, kit };
-    if (current.kit.some((id, i) => id !== kit[i])) events.change = { type: current.type, kit, picks };
-  }
+  if (rewritten) events.change = rewritten;
   events.valves = armoryValves(ctx, s);
   return live(ctx, s, events);
+}
+
+/**
+ * The page's choice put in its column of `s` (the opening's and new rules' one way to it: `openArmory`, `ruleArmory`):
+ * the kit, the picks that reach it (`log`, those that did, tried when the shortest do not) and what the page holds
+ * (`applied`). Under a preset the mode's forced kit stands instead, and the rewrite is answered, to be handed on. A kit no
+ * picks reach is never held beside an empty list -- the room would replay that to the type's kit, and the page hold
+ * another -- so the type's own stands (`Room.typeKit`), answered as a rewrite too.
+ */
+function holdChoice(ctx: ArmoryContext, s: ArmoryState, current: HeldChoice | null, log: readonly Pick[] = []): ArmoryExit | null {
+  if (!current || !reachable(ctx, current.type)) return null;
+  // UiEquipSwitch reruns the mode's forced kits on every entry, even after a previous manual restricted choice. Mode 4
+  // rewrites equipment only; its current primary/secondary survive native EquipStart (research 362 §2). Mode 0: as it is.
+  const own = ctx.kits[current.type]!, wanted = equipmentLimitKit(current.kit, ctx.valves, ctx.side, ctx.eqLimit);
+  const reach = picksToReach(ctx, own, wanted, log), picks = reach ?? [];
+  const kit = [...(reach ? wanted : own)] as unknown as Loadout;
+  s.kits[current.type] = kit;
+  s.picks[current.type] = picks;
+  s.applied = { type: current.type, kit };
+  return current.kit.some((id, i) => id !== kit[i]) ? { type: current.type, kit, picks } : null;
+}
+
+/**
+ * A type's kit as the room takes it under `ctx`'s rules (LATER 2834; an adaptation, as the room's bans are): the kit
+ * (under a preset, the mode's rewrite of it) where the room's own replay reaches it from the type's kit within the grenade
+ * limit (`Room.loadout`: `applyPicks`, `lethalOver`), with the picks that do -- `picks`, those that reached it, tried when
+ * the shortest do not; else the type's own kit under the rules (`Room.typeKit`), with none.
+ */
+export function kitUnder(ctx: ArmoryContext, column: number, kit: Loadout, picks: readonly Pick[]): { kit: Loadout; picks: Pick[] } {
+  const own = ctx.kits[column]!, next = equipmentLimitKit(kit, ctx.valves, ctx.side, ctx.eqLimit);
+  const reach = picksToReach(ctx, own, next, picks);
+  return reach === null || lethalOver(next, ctx.bans ?? NO_BANS) > 0 ? { kit: own, picks: [] } : { kit: next, picks: reach };
+}
+
+/** The row of `kit` nearest to `row` that Up and Down stop on (`nextRow`: 253-255 skipped), the upper of two as near: never DONE. */
+function nearestRow(kit: Loadout, row: number): number {
+  for (let d = 0; d < 5; d++) for (const r of [row - d, row + d]) if (r >= 1 && r <= 5 && rowUi(kit, r) < 253) return r;
+  return row;
+}
+
+/**
+ * LATER 2834, 2992 (an adaptation, as the room's bans are: the original's rules are fixed before its screen opens): the
+ * open screen `s` under new rules, in place. `was` is the context it stood on, `ctx` the same map and side under the new
+ * rules, `current` the page's choice as they allow it (null: none, what the screen holds stands). Each type's kit is
+ * derived again -- one never edited the type's own, as the opening has it (`closedArmory`); an edited one as the room takes
+ * it (`kitUnder`); the page's choice as the opening puts it in (`holdChoice`) -- and the player's place is kept: the screen,
+ * the column, the row (the nearest there is, when a preset takes the row's slot away), the popup, every clock. No column
+ * goes with a rule (`reachable` is the map's). Nothing is run and nothing sounds; `change` only when the committed kit is
+ * no longer what the page holds.
+ */
+export function ruleArmory(was: ArmoryContext, ctx: ArmoryContext, s: ArmoryState, current: HeldChoice | null): { state: ArmoryState; events: ArmoryEvents } {
+  if (s.screen === 'closed') return { state: s, events: none() };
+  const own = closedArmory(ctx);
+  const state: ArmoryState = { ...s, kits: own.kits, picks: own.picks };
+  own.kits.forEach((_, c) => {
+    const kit = s.kits[c], before = was.kits[c];
+    if (!kit || !before || kit.every((id, i) => id === before[i])) return;
+    const next = kitUnder(ctx, c, kit, s.picks[c] ?? []);
+    state.kits[c] = [...next.kit] as unknown as Loadout;
+    state.picks[c] = next.picks;
+  });
+  const rewritten = holdChoice(ctx, state, current, current ? state.picks[current.type] : []);
+  if (s.screen !== 'select' && s.row !== DONE_ROW) state.row = nearestRow(state.kits[activeColumn(state)]!, s.row);
+  return live(ctx, state, { ...none(), valves: armoryValves(ctx, state), ...(rewritten ? { change: rewritten } : {}) });
+}
+
+/**
+ * `log` with `picks` made on it in turn (a pick and what `pickWithinLimit` added to it), reaching `kit`: a slot's last pick
+ * dropped when the rest still leaves the same kit and the same remembered pair (R4P-221), so walking a row does not grow the
+ * list the room is sent without end. Null when no list within the room's limit (`MAX_LOADOUT_PICKS`) reaches the kit: the
+ * step is refused, as the room would refuse it.
+ */
+function picksAdded(ctx: ArmoryContext, base: Loadout, kit: Loadout, log: readonly Pick[], picks: readonly Pick[]): Pick[] | null {
+  const leaves = (list: readonly Pick[]): string => {
+    const r = replayPicks(ctx.arsenal, ctx.valves, ctx.side, base, list);
+    return 'refused' in r ? 'refused' : `${r.loadout.join()}/${r.remembered.join()}`;
+  };
+  let list: Pick[] = [...log];
+  for (const pick of picks) {
+    const made = [...list, pick], last = list.map((p) => p.slot).lastIndexOf(pick.slot);
+    const short = last < 0 ? made : [...list.slice(0, last), ...list.slice(last + 1), pick];
+    list = leaves(short) === leaves(made) ? short : made;
+  }
+  if (list.length <= MAX_LOADOUT_PICKS) return list;
+  const least = picksToReach(ctx, base, kit, list);
+  return least && least.length <= MAX_LOADOUT_PICKS ? least : null;
 }
 
 /** The change a state carries over what the page holds (`applied`), if any: handed on, and held from now (live). */
@@ -426,11 +473,16 @@ export function nextRow(kit: Loadout, row: number, dir: 1 | -1): number {
  * Left/Right on row `row` (1-5) of `kit` (§3.4): the next item in the row's scroll order the side's valves admit
  * (`scrollAdmits`) that the room's rules put in the slot (`selectable` under the menu's valves; `ARMORY_RULES_READING`);
  * null when the slot is locked (the script's refusals: a lock-bit item, `DoAllSelCharsHaveLockedEquip*`) or nothing else
- * is admitted.
+ * is admitted. ROOM-BANS: under a lowered grenade limit the pick's RESULT is tested too, with the column's `remembered`
+ * pair (none by default) -- a launcher primary leaving puts back what it displaced and a sniper leaving refills its thermal
+ * scope's slot (`@s2u/scene` `pick`), which the id alone does not say. What the pick refilled is kept within the limit
+ * (`pickWithinLimit`: B355, a sniper with the scope could not be changed); an item whose pick would still carry the kit
+ * past it is passed over, as the room refuses it.
  */
-export function stepItem(ctx: ArmoryContext, kit: Loadout, row: number, dir: 1 | -1): number | null {
+export function stepItem(ctx: ArmoryContext, kit: Loadout, row: number, dir: 1 | -1, remembered?: Remembered): number | null {
   const slot = row - 1;
   const seen = menuValves(ctx.valves, kit[0]!);
+  const bans = ctx.bans ?? NO_BANS, capped = bans.grenades < GRENADE_LIMITS[0];
   if (slotLocked(seen, ctx.side, kit, slot)) return null;
   const order: readonly number[] = row === 1 ? SCROLL.primary : row === 2 ? SCROLL.secondary : SCROLL.equipment;
   const n = order.length, at = order.indexOf(rowUi(kit, row));
@@ -441,7 +493,10 @@ export function stepItem(ctx: ArmoryContext, kit: Loadout, row: number, dir: 1 |
     if (ui === rowUi(kit, row)) return null;
     if (!scrollAdmits(ctx.valves, ctx.side, ui)) continue;
     const id = ITEM_OF_UI.get(ui)!;
-    if (selectable(seen, ctx.side, kit, slot, id)) return id;
+    if (!selectable(seen, ctx.side, kit, slot, id) || !grenadeCapAllows(kit, slot, id, bans)) continue;   // ROOM-BANS: the limit
+    // ROOM-BANS (the review of 2db545d0df): the finished kit within the limit, as the room's `loadout` request tests it
+    if (capped && lethalOver(pickWithinLimit(ctx.arsenal, ctx.valves, ctx.side, kit, slot, id, bans, remembered).loadout, bans) > 0) continue;
+    return id;
   }
   return null;
 }
@@ -522,18 +577,24 @@ export function stepArmory(ctx: ArmoryContext, s: ArmoryState, input: ArmoryInpu
       return { state: s, events: none() };                  // Left/Right, Square: unbound on the DONE row
     }
     if (input === 'left' || input === 'right') {
-      const id = stepItem(ctx, kit, s.row, input === 'right' ? 1 : -1);
+      // R4P-221: the column's remembered pair (the ARMORY's per character), the one its picks leave from the type's kit --
+      // the list the room replays. ROOM-BANS: the step tests its pick's result with it (`stepItem`).
+      const was = replayPicks(ctx.arsenal, ctx.valves, ctx.side, ctx.kits[col]!, s.picks[col] ?? []);
+      const remembered = 'refused' in was ? undefined : was.remembered;
+      const id = stepItem(ctx, kit, s.row, input === 'right' ? 1 : -1, remembered);
       if (id === null) return withValves(s, { sounds: ['.SLIDE'] });
       const kits = s.kits.slice(), picks = s.picks.slice();
-      // R4P-221: the column's remembered pair (the ARMORY's per character), the one its picks leave from the type's kit --
-      // the list the room replays.
-      const was = replayPicks(ctx.arsenal, ctx.valves, ctx.side, ctx.kits[col]!, s.picks[col] ?? []);
-      kits[col] = pickItem(ctx.arsenal, ctx.valves, ctx.side, kit, s.row - 1, id, 'refused' in was ? undefined : was.remembered).loadout;
-      picks[col] = [...(s.picks[col] ?? []), { slot: s.row - 1, id }];
+      const to = pickWithinLimit(ctx.arsenal, ctx.valves, ctx.side, kit, s.row - 1, id, ctx.bans ?? NO_BANS, remembered);
+      kits[col] = to.loadout;
+      const list = picksAdded(ctx, ctx.kits[col]!, kits[col]!, s.picks[col] ?? [], to.picks);
+      if (!list) return withValves(s, { sounds: ['.SLIDE'] });
+      picks[col] = list;
       return withValves({ ...s, kits, picks, suspendedUntil: t + SUSPEND.weaponStep }, { sounds: ['.SLIDE'], run: ['CallShowAndSpin'] });
     }
     if (input === 'square') {
       if (ctx.comeFromLan || ctx.eqLimit !== 0) return { state: s, events: none() };
+      // ROOM-BANS (the review of 2db545d0df): never a record past the grenade limit, which the room would refuse
+      if (lethalOver(kit, ctx.bans ?? NO_BANS) > 0) return { state: s, events: none() };
       const state: ArmoryState = { ...s, custom: col, screen: 'store', back: 'row', since: t, suspendedUntil: t + SUSPEND.store };
       return withValves(state, { run: ['StoringLoadout'], store: profileOf(ctx, s) });   // its .DINK is the script's
     }

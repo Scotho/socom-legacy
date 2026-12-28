@@ -23,7 +23,7 @@ import { FIRE_ARRIVAL_JITTER_TICKS, Room, rewindCapTicks, tradeExpiryTicks, trad
  * private `decide` wrapped (the original called) to read each decision; no browser, no box. Expected to pass at once:
  * nothing is fixed here. A failure would be a real B-bound effect on the refusals.
  *
- * The harness is `refusalRepro.test.ts`'s (`room3`, `lateTrade`; the flat floor and the kit staged from the disc's
+ * The harness is another test's (`room3`, `lateTrade`; the flat floor and the kit staged from the disc's
  * records, `scene/test/golden/weapon-records.json`), copied.
  */
 

@@ -22,7 +22,7 @@ import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { EXTRAS, hitPoseRoom, PAGE_CLIPS } from './helpers/hitPoseRoom';
 
 /**
- * PRONE-THROW-HITBOX (the finding of 2026-11-25, match 5321-6-1795582723449: a prone thrower hit-tested lying flat while
+ * PRONE-THROW-HITBOX (the finding of 2026-11-25: a prone thrower hit-tested lying flat while
  * every shooter aimed at the drawn throw; reading, pending review): the room's hit pose lays the THROW layer as the page
  * lays it on a remote copy -- the throw's, the toss's or the placing's clip started from the hold the body carries on the
  * wire (`BodyState.flags`' hold code and its serial bit), by the page's own `ThrowPose.follow` and `step`, on top of the

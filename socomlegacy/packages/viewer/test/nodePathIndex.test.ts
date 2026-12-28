@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { under } from '../src/mapMeta';
-import { indexNodePaths } from '../src/nodePathIndex';
+import { NodePathSet, addNodePath, indexNodePaths, removeNodePath } from '../src/nodePathIndex';
 
 describe('immutable world-node membership lookup (browser performance adaptation)', () => {
   it('matches the former scan, including nested placements, duplicates and sibling boundaries', () => {
@@ -27,5 +27,33 @@ describe('immutable world-node membership lookup (browser performance adaptation
     expect(index.get('a')?.[0]).toBe(a);
     index.clear();
     expect(index.size).toBe(0);
+  });
+
+  it('a node hung later and let go again: the scan over the list as it then stands', () => {
+    const nodes = ['w/door', 'w/door=a/leaf', 'w/crate'].map((path) => ({ path }));
+    const index = indexNodePaths(nodes);
+    const check = (): void => { for (const q of ['w', 'w/door', 'w/door=a', 'w/door=a/leaf', 'w/crate', 'w/new', 'w/doo']) expect(index.get(q) ?? [], q).toEqual(nodes.filter((n) => under(n.path, q))); };
+    const mark = { path: 'w/door=a/leaf' }, lone = { path: 'w/new/x' };
+    for (const n of [mark, lone]) { nodes.push(n); addNodePath(index, n); check(); }
+    expect(index.get('w')?.at(-1)).toBe(lone);
+    for (const n of [mark, lone]) { nodes.splice(nodes.indexOf(n), 1); removeNodePath(index, n); check(); removeNodePath(index, n); check(); }
+    expect(index.has('w/new')).toBe(false);
+  });
+
+  it('NodePathSet: the members above and beneath a path are the scan\'s, through adds, deletes and adds again', () => {
+    const paths = ['w/door/leaf', 'w', '', 'w/door', 'w/doorway', 'w/door=a/leaf', 'w/door=b/leaf', 'w/door=a', 'w//x', '/w'];
+    const set = new NodePathSet(), plain = new Set<string>();
+    const check = (): void => {
+      expect([...set]).toEqual([...plain]);
+      for (const p of [...paths, 'w/door=a/leaf/pin', 'absent', 'w/doo']) {
+        const above = [...plain].filter((q) => q !== p && under(p, q)).reduce<string | null>((a, q) => (a === null || q.length > a.length ? q : a), null);
+        expect(set.above(p), `above ${p}`).toBe(above);
+        expect(set.below(p), `beneath ${p}`).toEqual([...plain].filter((q) => q !== p && under(q, p)).sort((a, b) => a.length - b.length));
+        expect(set.has(p)).toBe(plain.has(p));
+      }
+    };
+    for (const p of [...paths, 'w/door']) { set.add(p); plain.add(p); check(); }
+    for (const p of ['w', 'w/door=a/leaf', '', 'absent']) { expect(set.delete(p)).toBe(plain.delete(p)); check(); }
+    for (const p of ['w/door=a/leaf', 'w']) { set.add(p); plain.add(p); check(); }
   });
 });

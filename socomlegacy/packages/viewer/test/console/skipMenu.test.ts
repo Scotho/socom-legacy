@@ -55,7 +55,7 @@ describe('SKIP-MENU: the "Skip menu" row of the "Before you deploy" panel', () =
     expect(row.getAttribute('role')).toBe('switch');
     expect(row.getAttribute('aria-checked')).toBe('false');
     expect(row.querySelector('.cx-r__label')!.textContent).toBe('Skip menu');
-    expect(row.querySelector('.cx-r__hint')!.textContent).toBe('Go straight to the online log-in');
+    expect(row.querySelector('.cx-r__hint')!.textContent).toBe('Open ONLINE with your selected profile');
     expect(Number(row.dataset['i'])).toBe(LAUNCH_SKIP_ROW);
     expect(LAUNCH_PADSET_ROW).toBe(LAUNCH_SKIP_ROW + 1);
   });
@@ -110,7 +110,7 @@ describe('SKIP-MENU: the launch screen says where the game opens', () => {
   }
   const note = (): string | null | undefined => document.querySelector('#overlay .cx-launch__note')?.textContent;
 
-  it('off: its own title screen (unchanged); on: its own LOGIN screen', () => {
+  it('off: the title screen, on: the selected profile goes to ONLINE', () => {
     let ctl = ready();
     ctl.S.rooms.selected = null;
     ctl.press('options');
@@ -123,7 +123,7 @@ describe('SKIP-MENU: the launch screen says where the game opens', () => {
     ctl.S.rooms.selected = null;
     ctl.press('options');
     vi.advanceTimersByTime(ARMING_MS + 1);
-    expect(note()).toBe('The game opens at its own LOGIN screen.');
+    expect(note()).toBe('Opening the online main menu with your selected profile.');
   });
 
   it('the review fold (2): on, a menu address that wins (a link) is named as the link\'s place; LOGIN only for LOGIN\'s route', () => {
@@ -141,7 +141,7 @@ describe('SKIP-MENU: the launch screen says where the game opens', () => {
     expect(say('/main')).toBe('The game opens where your link points.');
     expect(say('/main/online/d/dlgOptions_Menu')).toBe('The game opens where your link points.');
     expect(say('/main/online')).toBe('The game opens at its own LOGIN screen.');
-    expect(say('/console')).toBe('The game opens at its own LOGIN screen.');
+    expect(say('/console')).toBe('Opening the online main menu with your selected profile.');
     setSkipMenu(false);
     expect(say('/main'), 'off: unchanged').toBe('The game opens at its own title screen.');
     window.history.replaceState(null, '', '/');
@@ -181,7 +181,7 @@ describe('SKIP-MENU: Deploy with it on enters the front end at LOGIN through its
     window.history.replaceState(null, '', '/console');
     publishDisc(document, { state: 'ready', filename: 'socom2.iso' });
     let at = '';
-    const session = { signOut: async () => {}, end: () => {} } as unknown as ModernSession;
+    const session = { state: () => 'signed-out', signOut: async () => {}, end: () => {} } as unknown as ModernSession;
     const launch = liveLaunch(document, {
       session, base: '/', sheets: [], loadSheet: async () => {}, skipMenu: () => skip,
       image: () => ({ request: { kind: 'iso', file: new File([], 'socom2.iso') }, assets: {} as never }),
@@ -207,7 +207,7 @@ describe('SKIP-MENU: Deploy with it on enters the front end at LOGIN through its
     publishDisc(document, { state: 'ready', filename: 'socom2.iso' });
     let at = '';
     const launch = liveLaunch(document, {
-      session: { signOut: async () => {}, end: () => {} } as unknown as ModernSession, base: '/', sheets: [], loadSheet: async () => {},
+      session: { state: () => 'signed-out', signOut: async () => {}, end: () => {} } as unknown as ModernSession, base: '/', sheets: [], loadSheet: async () => {},
       image: () => ({ request: { kind: 'iso', file: new File([], 'socom2.iso') }, assets: {} as never }),
       mount: () => { at = window.location.pathname; return { canvas: document.createElement('canvas'), status: '', session: Promise.resolve(null), stop: () => {} } as never; },
       overlay: async () => ({ mountPageOverlay: () => {} }),
@@ -235,11 +235,11 @@ describe('SKIP-MENU: the owner\'s Finding 1 answer (a) -- the same toggle in Set
     const app = options.categories().find((c) => c.id === 'launcher')!;
     const r = app.rows.find((x) => x.id === SKIP_MENU_ROW)!;
     expect(r.label).toBe('Skip menu');
-    expect(r.hint).toBe('Go straight to the online log-in');
+    expect(r.hint).toBe('Open ONLINE with your selected profile');
     expect(r.values).toEqual(['Off', 'On']);
     const el = settingsRow()!;
     expect(el.classList.contains('cx-r--toggle')).toBe(true);
-    expect(el.querySelector('.cx-r__hint')!.textContent).toBe('Go straight to the online log-in');
+    expect(el.querySelector('.cx-r__hint')!.textContent).toBe('Open ONLINE with your selected profile');
     expect(optRowValue(el)).toBe('Off');
   });
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildGrid, DEFAULT_RIFLE, GAME_FRAME_DT, HELD_SIDEARM, M67, type KitRound, type SpawnSlot, type WeaponRecord, IDENTITY, partMatrix, sampleClip, Skeleton, type CollisionOwner, type GridParams, type MotionClip, type MotionPart, type SkeletonPart, type WorldPoly } from '@s2u/scene';
+import { buildGrid, DEFAULT_RIFLE, GAME_FRAME_DT, HELD_SIDEARM, M67, type KitRound, type SpawnSlot, type WeaponRecord, IDENTITY, partMatrix, sampleClip, Skeleton, type CollisionOwner, type GridParams, type MotionClip, type MotionPart, type SkeletonPart, type V3, type WorldPoly } from '@s2u/scene';
 import { Zar } from '@s2u/archive';
 import { fixture } from '../../archive/test/fixtures';
 import { Animator, blendWeight, type MoverSnapshot } from '../src/animator';
@@ -13,9 +13,10 @@ import { HOLD_SECONDS, TICK, Walker } from '../src/mover';
 import { OVERLAY_BLEND, WeaponPose } from '../src/weaponPose';
 import { reloadHold, type HoldClip, type Stance } from '../src/mover';
 import { MagazineRing } from '../src/magazines';
-import { reloadHoldPeriod, reloadSeconds } from '../src/reloadClip';
-import { RELOAD_CUT_DELAY_READING, RELOAD_CUT_MARGIN_TICKS } from '../src/reloadLock';
-import { landingPops, reloadPopped, StillReloadLife } from '../src/stillReloadLife';
+import { reloadFamily, reloadHoldPeriod, reloadSeconds, type ReloadItem } from '../src/reloadClip';
+import { afterShotLock } from '../src/firearms';
+import { RELOAD_CUT_DELAY_READING, RELOAD_CUT_MARGIN_TICKS, poppedLockNote, RELOAD_POP_ROUND_COMMANDS, reloadEnded, reloadLifeSpec, type ReloadCutNote } from '../src/reloadLock';
+import { landingPops, reloadPopped, stillClipClock, stillClipFlight, stillClipSeconds, StillReloadLife } from '../src/stillReloadLife';
 import { Button, encodeCommands, groundGrid, holdBits, packGround, PROTOCOL_VERSION, simClipsFromBytes, type Command, type SimClips, type SimMap } from '../src/sim';
 import { Room } from '../../match/src/room';
 
@@ -489,7 +490,9 @@ describe('the fire lock is the clip\'s life (PF-18, ruling PF.R37; research 150 
     expect(c.free).toBeLessThanOrEqual(c.cut! + left + MARGIN + DT + 1e-9);
     // The note's figure (research 150: 0.665 + 0.65 x 1.164, on the push's clock) and the game frame the cut comes later.
     expect(Math.abs(c.free - (0.665 + 0.65 * 1.164 + GAME_FRAME_DT))).toBeLessThan(2 * TICK);
-    expect(lockRun({ stance: 'crouch', seconds: 1.9, push: null }).free).toBeCloseTo(1.9, 1);   // uncut: the clip's end
+    // Uncut: the still clip's pop (`seal_crouch_reload`'s 108th, PAR-69), RELOAD-LOCK-POP's 2 commands and the page's
+    // margin tick; was the clip's whole 1.9 s.
+    expect(lockRun({ stance: 'crouch', seconds: 1.9, push: null }).free).toBeCloseTo((108 + 2 + RELOAD_CUT_MARGIN_TICKS) * DT, 9);
     // Prone (`seal_prone_reload` 30 keys at 1.7, NoInterrupt 0.5), the shotgun reload, the pump: nothing carries on.
     const prone = lockRun({ stance: 'prone', seconds: 1.7, push: 0 });
     expect(prone.cut).toBeCloseTo(52 * DT, 9);                                    // 0.5 x 1.7 x 29/30 + G = 0.855 s: frame 52 (PAR-61: 50)
@@ -763,7 +766,7 @@ function pageStandLock(sim: SimClips, record: WeaponRecord, item: 'rifle' | 'pis
 }
 
 describe.skipIf(absentSim)("PAR-73: the page's pose asks the cut up to the pop, not the drawn last key (research 251 section 12.5)", () => {
-  it("a pistol still reload pushed on the command between its last key (the 100th) and its pop (the 101st): the room cuts it there and its lock ends on the 104th, the page's Fire one margin tick after (the 105th), not at its own 1.8 s; uncut, the pose holds key 25 until the pop and fades from there", () => {
+  it("a pistol still reload pushed on the command between its last key (the 100th) and its pop (the 101st): the room cuts it there and its lock ends on the 104th, the page's Fire one margin tick after (the 105th), not at its own 1.8 s; uncut, the pose holds key 25 until the pop and fades from there, and the lock ends a game frame past the pop (the 103rd, RELOAD-LOCK-POP)", () => {
     const sim = simClipsFromBytes(fixture('RUN/MOTION_P.ZAR')!, fixture('RUN/READERC.ZAR')!);
     // `seal_p_reload` 26 keys at 1.8: its last key at 1.8 x (25/26)^2 = 1.6642 s (the 100th command), its pop at the
     // first command past 1.6642 + G/2 (the 101st). Cut on the 100th, `seal_p_mv_reload` (21 keys at 1.2: 1.1429 s) carries
@@ -773,15 +776,16 @@ describe.skipIf(absentSim)("PAR-73: the page's pose asks the cut up to the pop, 
     const phase = (100 / 60 - GAME_FRAME_DT) / (1.8 * e);
     const left = 1.2 * (20 / 21) * (1 - phase);
     expect(100 + Math.ceil(left * 60 - 1e-9)).toBe(104);
-    // The room (`room.ts` `cutAt` on `reloadCutAt`): cut on the 100th, the lock to the 104th; uncut, its timer's 107th.
+    // The room (`room.ts` `cutAt` on `reloadCutAt`): cut on the 100th, the lock to the 104th; uncut, the pop (the 101st)
+    // and a game frame, the 103rd (RELOAD-LOCK-POP; was its timer's 107th).
     expect(roomStandLock(sim, 1, null, 100)).toBe(104);
-    expect(roomStandLock(sim, 1, null, null)).toBe(107);
-    // The page: cut, its Fire holds one tick past the room's (`RELOAD_CUT_MARGIN_TICKS`); uncut, its own timer ends on the
-    // room's command -- never earlier than the room, at most the margin later.
+    expect(roomStandLock(sim, 1, null, null)).toBe(103);
+    // The page: cut, its Fire holds one tick past the room's (`RELOAD_CUT_MARGIN_TICKS`); uncut, the pose's pop
+    // (`poppedLockNote`) ends it a margin tick past the room's too -- never earlier than the room, at most the margin later.
     const cutPage = pageStandLock(sim, HELD_SIDEARM, 'pistol', 100);
     const whole = pageStandLock(sim, HELD_SIDEARM, 'pistol', null);
     expect(cutPage.free).toBe(104 + RELOAD_CUT_MARGIN_TICKS);
-    expect(whole.free).toBe(107);
+    expect(whole.free).toBe(103 + RELOAD_CUT_MARGIN_TICKS);
     expect(cutPage.drawn.get(100)).toMatchObject({ reload: 'seal_p_mv_reload' });  // the overlay carried from the cut
     // Uncut, the drawn clip: its last key on the 100th held at full weight, the pop on the 101st (the fade's start, as a
     // cut's cross-fade starts on its own frame), fading from the 102nd over the default BlendTime (no idle sampled here).
@@ -794,19 +798,265 @@ describe.skipIf(absentSim)("PAR-73: the page's pose asks the cut up to the pop, 
     expect(whole.drawn.get(102)).toEqual({ reload: null, key: 0, weight: 0 });
   });
 
-  it("the shotgun's still reload (nothing carries on) pushed between its last key (the 86th) and its pop (the 87th) ends the room's lock there, the page's a margin tick later -- not at 1.6 s; the M4A1's, whose carried tail reaches its own end, is unmoved", () => {
+  it("the shotgun's still reload (nothing carries on) pushed between its last key (the 86th) and its pop (the 87th) ends the room's lock there, the page's a margin tick later -- not at 1.6 s (uncut: the pop and a game frame, the 89th, RELOAD-LOCK-POP); the M4A1's, whose carried tail reaches its own end, is unmoved", () => {
     const sim = simClipsFromBytes(fixture('RUN/MOTION_P.ZAR')!, fixture('RUN/READERC.ZAR')!);
     const rec870 = discRecords().get(84)!;
     // `seal_reload_shotgun` 18 keys at 1.6: the last key at 1.6 x (17/18)^2 = 1.4272 s (the 86th), the pop the 87th.
     expect(Math.ceil(1.6 * (17 / 18) ** 2 * 60)).toBe(86);
     expect(roomStandLock(sim, 0, rec870, 86)).toBe(86);
-    expect(roomStandLock(sim, 0, rec870, null)).toBe(95);
+    expect(roomStandLock(sim, 0, rec870, null)).toBe(87 + 2);                       // RELOAD-LOCK-POP (was 95)
     expect(pageStandLock(sim, rec870, 'rifle', 86).free).toBe(86 + RELOAD_CUT_MARGIN_TICKS);
-    expect(pageStandLock(sim, rec870, 'rifle', null).free).toBe(95);
+    expect(pageStandLock(sim, rec870, 'rifle', null).free).toBe(87 + 2 + RELOAD_CUT_MARGIN_TICKS);   // RELOAD-LOCK-POP and its margin (was 95)
     // `seal_reload` 45 keys at 1.6: cut on the 92nd (its last key; the pop the 93rd), the overlay to the 95th -- the
     // timer's own end (PAR-72's table): room and page as uncut.
     expect(roomStandLock(sim, 0, null, 92)).toBe(95);
     expect(pageStandLock(sim, DEFAULT_RIFLE, 'rifle', 92).free).toBe(95);
+  });
+});
+
+// ---- RELOAD-LOCK-POP: the uncut lock at the clip's pop, page and room on one command -----------------------------------
+
+/**
+ * RELOAD-LOCK-POP (research 218 section 2.2, research 251 section 12.5 "RELOAD-LOCK-POP"; PTW.R3 with
+ * roomReloadLock.test's "RELOAD-LOCK-POP"): `FUN_005a7ab0` (D:L462510-462565) holds the fire while a reload type is on
+ * the stack, so an uncut still clip ends the lock at its pop (`FUN_0028c6e0` D:L134281-134308, PAR-69's lagged end);
+ * the original fires in the pop's own frame (the kit's post-tick after the driver, `FUN_001ec480` D:L50920-50935). The
+ * room's lock (`reloadUntil`) ends 2 commands past the port's 60 Hz pop command -- the gap to the original's frame-grid
+ * pop, a reading backed by a capture summary (AUTORELOAD-ORIG-PC2, record 397ffcb2 in the bucket; the frame totals
+ * proven for the standing rifle and pistol: push to round 47 and 51 frames). The page's `Fire` ends a margin tick past
+ * the room's where the pop ends it (the review's F1: never before the room on a render clock), on the room's command
+ * where the start's own timer is the earlier (the M4A1). `free` is the first frame `Fire` holds no lock, counted from
+ * the frame of its `reloadStart` -- the room's `reloadUntil` less the life's start on the same count (both were the
+ * start's own timer before: 107, 95).
+ */
+describe.skipIf(absentSim)("RELOAD-LOCK-POP: uncut, the room's lock ends 2 commands past the clip's pop and the page's Fire never before it (FUN_005a7ab0 D:L462510-462565; AUTORELOAD-ORIG-PC2)", () => {
+  it("the pistol's 103rd (seal_p_reload's pop the 101st; was 107), the 870's 89th (seal_reload_shotgun's 87th; was 95) and the M4A1's 95th (seal_reload's 93rd: its own timer's end too), the page a margin tick after where the pop ends it", () => {
+    const sim = simClipsFromBytes(fixture('RUN/MOTION_P.ZAR')!, fixture('RUN/READERC.ZAR')!);
+    const frame = Math.round(GAME_FRAME_DT * 60);                                  // a game frame on the commands: 2.002, 2
+    expect(frame).toBe(2);
+    const rec870 = discRecords().get(84)!;
+    for (const [what, w, room, page, item, pop, margin] of [
+      ['pistol', 1, null, HELD_SIDEARM, 'pistol', 101, RELOAD_CUT_MARGIN_TICKS],
+      ['870', 0, rec870, rec870, 'rifle', 87, RELOAD_CUT_MARGIN_TICKS],
+      ['M4A1', 0, null, DEFAULT_RIFLE, 'rifle', 93, 0],                           // its own timer (1.6 s) frees it first
+    ] as const) {
+      const roomEnd = roomStandLock(sim, w, room, null);
+      expect([what, roomEnd]).toEqual([what, pop + frame]);                       // RED before the fix: 107, 95 (the M4A1's 95 either way)
+      // Condition 1 as the review's F1 holds it: never before the room, at most the cut's margin after.
+      expect([what, pageStandLock(sim, page, item, null).free]).toEqual([what, roomEnd + margin]);
+    }
+  });
+});
+
+// ---- RELOAD-LOCK-POP review F1: the page on the render clock never frees before the room ----------------------------
+
+/**
+ * RELOAD-LOCK-POP's review F1: `WeaponPose.step` and `Fire.update` run on the render frame's dt (`./play`, `./main`), not
+ * a command's, so the page's uncut lock must never free before the room's `reloadUntil` whatever the frame rate -- a
+ * round named before it is refused 'reload or empty' and stays spent (`room.ts` `fire`, LATER 169). The page here: the
+ * disc's clips, the pose stepped before `Fire` (as `Play.frame` and `main.ts`), the reload pressed `lead` frames in. A
+ * moment's command is the one it falls in (`floor(T x 60)`); the start's command is the one the frame of `reloadStart`
+ * ends in (the reload names the frame's last command, `NetPage.fireEvent`). Returns the commands from the start's to the
+ * one the frame that frees `Fire` ends in: the first command the page would name a round on.
+ */
+function pageFreeCommand(sim: SimClips, record: WeaponRecord, item: 'rifle' | 'pistol', stance: 'stand' | 'crouch', dt: () => number, lead: number): number {
+  const pose = new WeaponPose(new Map(sim.clips.map((c) => [c.name, c])), sim.table);
+  pose.item = item;
+  const clock = { t: 0, start: -1 };
+  const fire = new Fire({
+    grid: () => plain, aim: () => ({ eye: [0, 20, 0], far: [0, 20, -1000] }),
+    reloadSeconds: (family, reloadTime) => reloadSeconds(sim.clips, sim.table, stance, false, family, reloadTime),
+    reloadCut: () => pose.takeReloadCut(),
+  }, { ...record, mags: Math.max(2, record.mags) }, undefined, () => 0.5);
+  fire.subscribe((e) => {
+    if (e.type === 'reloadStart') { pose.startReload(stance, e.seconds, e.family ?? null, false); clock.start = clock.t; }
+    else if (e.type === 'reloadEnd') pose.stopReload(e.completed);
+  });
+  const frame = (): void => { const h = dt(); clock.t += h; pose.step(h, false, false); fire.update(h); };
+  for (let i = 0; i < lead; i++) frame();
+  expect(fire.reload()).toBe(true);
+  for (let i = 0; i < 3000; i++) {
+    frame();
+    if (clock.start >= 0 && !fire.state().magazine.reloading) {
+      return Math.floor(clock.t * 60 + 1e-9) - Math.floor(clock.start * 60 + 1e-9);
+    }
+  }
+  throw new Error('the page never freed');
+}
+
+describe.skipIf(absentSim)("RELOAD-LOCK-POP review F1: on a render clock (60 Hz, 144 Hz, 144 Hz with 2% jitter) the page's uncut lock never frees before the room's reloadUntil", () => {
+  it("the standing and crouched M4A1, the pistol, the M60E3 standing and crouched (ReloadTime 3): the page's first free command is never before the room's lock (the pop and a game frame, or the start's length), and at most three after", () => {
+    const sim = simClipsFromBytes(fixture('RUN/MOTION_P.ZAR')!, fixture('RUN/READERC.ZAR')!);
+    const m60 = { ...DEFAULT_RIFLE, name: 'M60E3', reloadTime: 3 };
+    /** The room's lock from the clip's first command: `cutAt`'s pop (the room's own helpers) and a game frame, never past the laid length. */
+    const roomLock = (stance: 'stand' | 'crouch', family: 'rifle' | 'pistol', seconds: number): number => {
+      const spec = reloadLifeSpec(sim.clips, sim.table, stance, false, family, seconds)!;
+      let k = 1;
+      while (!reloadEnded(spec, k / 60)) k++;
+      return Math.min(k + RELOAD_POP_ROUND_COMMANDS, Math.round(seconds * 60) - 1);
+    };
+    const cases = [
+      ['M4A1 standing', DEFAULT_RIFLE, 'rifle', 'stand', 95],
+      ['M4A1 crouched', DEFAULT_RIFLE, 'rifle', 'crouch', 110],
+      ['pistol standing', HELD_SIDEARM, 'pistol', 'stand', 103],
+      ['M60E3 standing', m60, 'rifle', 'stand', 175],
+      ['M60E3 crouched', m60, 'rifle', 'crouch', 170],
+    ] as const;
+    // The room itself on the two standing cases the room test runs (roomStandLock): the helper is `cutAt`'s.
+    expect(roomStandLock(sim, 0, null, null)).toBe(95);
+    expect(roomStandLock(sim, 1, null, null)).toBe(103);
+    let seed = 1;
+    const jitter = (): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return (1 / 144) * (1 + 0.02 * (2 * (seed / 2147483648) - 1)); };
+    for (const [what, record, family, stance, lock] of cases) {
+      const seconds = reloadSeconds(sim.clips, sim.table, stance, false, family, record.reloadTime ?? 0)!;
+      expect([what, roomLock(stance, family, seconds)]).toEqual([what, lock]);
+      const runs: [string, number][] = [[`${what} at 60 Hz`, pageFreeCommand(sim, record, family, stance, () => 1 / 60, 0)]];
+      for (let lead = 0; lead < 6; lead++) runs.push([`${what} at 144 Hz, lead ${lead}`, pageFreeCommand(sim, record, family, stance, () => 1 / 144, lead)]);
+      for (let s = 1; s <= 8; s++) { seed = s * 7919; runs.push([`${what} at 144 Hz +-2%, seed ${s}`, pageFreeCommand(sim, record, family, stance, jitter, s % 5)]); }
+      for (const [run, free] of runs) {
+        expect(free, run).toBeGreaterThanOrEqual(lock);                          // RED before the fix: a command early
+        expect(free, run).toBeLessThanOrEqual(lock + 3);
+      }
+    }
+  });
+});
+
+// ---- LATER 1599: below 60 frames a second a held round is never named before the room's lock ends ------------------
+
+/**
+ * LATER 1599 (PTW.R3 with `room.ts` `cutAt` / `lockTicks`): a page frame under 60 a second ends more than one command and
+ * more than one kit step. The page names a reload at its frame's LAST command (`./net/firearmWire`, `reloadStart`) and a
+ * held round at its own step's (LATER 338, `tickAim`), so a lock counted from the frame's start, or taken as spent for
+ * every step of the frame it ends in, names an honest round before the room's `reloadUntil`: refused 'reload or empty'
+ * and spent. Here: the page's `Fire` and its pose at `dt`, the trigger held through the lock; the commands from the one
+ * the lock is counted from (the reload's, or the round's that armed an after-shot) to the first round's own.
+ */
+function heldRoundCommand(sim: SimClips, record: WeaponRecord, stance: 'stand' | 'crouch' | 'prone', what: 'reload' | 'afterShot' | 'untaken', dt: () => number, lead: number, flight: { from: number; to: number } | null = null): number {
+  const pose = new WeaponPose(new Map(sim.clips.map((c) => [c.name, c])), sim.table);
+  const item = record === HELD_SIDEARM ? 'pistol' : 'rifle';
+  pose.item = item;
+  const clock = { start: 0, end: 0 };
+  const command = (t: number): number => Math.floor(t * 60 + 1e-9);
+  const aim = { eye: [0, 20, 0] as V3, far: [0, 20, -1000] as V3 };
+  const fire = new Fire({
+    grid: () => plain, aim: () => aim, reloadCounted: () => true, tickAim: (at) => ({ ...aim, seq: command(clock.start + at) }),
+    reloadSeconds: (family, reloadTime) => reloadSeconds(sim.clips, sim.table, stance, false, family, reloadTime),
+    reloadCut: () => pose.takeReloadCut(),
+  }, { ...record, mags: Math.max(2, record.mags) }, undefined, () => 0.5);
+  let from = -1, round = -1;
+  fire.subscribe((e) => {
+    if (e.type === 'reloadStart' || e.type === 'afterShot') pose.startReload(stance, e.seconds, e.family ?? null, false);
+    if (e.type === 'reloadStart') { from = command(clock.end); fire.pull(); }
+    else if (e.type === 'reloadEnd') pose.stopReload(e.completed);
+    else if (e.type === 'round') { if (from < 0) from = e.seq!; else if (round < 0 && e.seq! > from) round = e.seq!; }   // a pump's pellets share its round's command
+  });
+  const frame = (): void => { const h = dt(); clock.end = clock.start + h; const c = command(clock.end) - from;
+    pose.step(h, false, flight !== null && from >= 0 && c >= flight.from && c < flight.to); fire.update(h); clock.start = clock.end; };
+  for (let i = 0; i < lead; i++) frame();
+  if (what === 'untaken') {
+    // A turret's take the room refuses once the reload's delay has run out in its wait: the reload begins at the next frame's top.
+    expect(fire.reload()).toBe(true);
+    fire.mountTake(); fire.mountWait(0.1); fire.mountUntake();
+  } else
+  if (what === 'reload') expect(fire.reload()).toBe(true); else fire.pull();
+  for (let i = 0; i < 4000 && round < 0; i++) frame();
+  expect(round, 'a round after the lock').toBeGreaterThan(0);
+  return round - from;
+}
+
+describe.skipIf(absentSim)("LATER 1599: below 60 frames a second a round held through the lock is never named before the room's lock ends", () => {
+  /** The room's lock from the clip's first command (`lockTicks` less the timer; `cutAt`'s pop and `RELOAD_POP_ROUND_COMMANDS`). */
+  const roomLock = (sim: SimClips, stance: 'stand' | 'crouch' | 'prone', family: ReloadItem, seconds: number, afterShot = false): { laid: number; pop: number } => {
+    const spec = reloadLifeSpec(sim.clips, sim.table, stance, false, family, seconds)!;
+    let k = 1;
+    while (!reloadEnded(spec, k / 60)) k++;
+    const laid = Math.round(seconds * 60) - (afterShot ? 0 : 1);                   // `afterShotPick`: the whole clip on the timer's last command
+    return { laid, pop: Math.min(k + RELOAD_POP_ROUND_COMMANDS, laid) };
+  };
+  const rates = [60, 59, 50, 45, 40, 30, 24, 20, 144] as const;
+
+  it.each([
+    ['the M4A1 standing', 'M4A1', 'stand', 'reload', 95, 0], ['the M4A1 crouched', 'M4A1', 'crouch', 'reload', 110, 3],
+    ['the pistol standing', 'pistol', 'stand', 'reload', 103, 4], ['the M60E3 crouched', 'M60E3', 'crouch', 'reload', 170, 9],
+    ['the 870 standing', '870', 'stand', 'reload', 89, 6], ["the 870's pump standing", '870', 'stand', 'afterShot', 52, 2],
+    ["the M40A1's bolt prone", 'M40A1', 'prone', 'afterShot', 86, 10],
+  ] as const)('%s', (_name, gun, stance, what, lock, sooner) => {
+    const sim = simClipsFromBytes(fixture('RUN/MOTION_P.ZAR')!, fixture('RUN/READERC.ZAR')!);
+    const disc = discRecords();
+    const record: WeaponRecord = gun === 'pistol' ? HELD_SIDEARM : gun === '870' ? disc.get(84)! : gun === 'M40A1' ? disc.get(102)!
+      : gun === 'M60E3' ? { ...DEFAULT_RIFLE, name: 'M60E3', reloadTime: 3 } : DEFAULT_RIFLE;
+    const family = reloadFamily({ item: gun === 'pistol' ? 'pistol' : 'rifle', id: record.id, afterShot: what === 'afterShot' });
+    const seconds = reloadSeconds(sim.clips, sim.table, stance, false, family, what === 'reload' ? record.reloadTime ?? 0 : 0)!;
+    const room = roomLock(sim, stance, family, seconds, what === 'afterShot');
+    expect(room.pop).toBe(lock);
+    const slot = gun === 'pistol' ? 1 : 0;
+    if (what === 'reload' && stance === 'stand') expect(roomStandLock(sim, slot, gun === '870' ? record : null, null), 'a real Room').toBe(lock);
+    expect(room.laid - room.pop, 'commands sooner than the start\'s whole length').toBe(sooner);   // 0 to 10: up to 167 ms
+    // An after-shot's clip starts where its timer ran out: the room's `lockTimer`, a command short of the timer's whole ones.
+    const until = what === 'reload' ? lock : Math.floor(afterShotLock(record.id, record, 2, record.id)! * 60 + 1e-9) - 1 + lock;
+    let seed = 1;
+    const jitter = (hz: number) => (): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return (1 / hz) * (1 + 0.2 * (2 * (seed / 2147483648) - 1)); };
+    const early: string[] = [];
+    const late = new Map<number, number>();
+    for (const hz of rates) for (let lead = 0; lead < 7; lead++) for (const uneven of [false, true]) {
+      seed = 7919 * (lead + 1);
+      const at = heldRoundCommand(sim, record, stance, what, uneven ? jitter(hz) : () => 1 / hz, lead);
+      if (at < until) early.push(`${hz} Hz${uneven ? ' uneven' : ''}, lead ${lead}: ${at} < ${until}`);
+      late.set(hz, Math.max(late.get(hz) ?? 0, at - until));
+    }
+    expect(early).toEqual([]);
+    // The wait past the room's end: the page's margin, the next kit step (two commands) and, below 60, the frame's own length;
+    // an after-shot's timer runs out on a kit step besides. The widest measured, each at its own rates.
+    for (const [hz, n] of late) expect(n, `${hz} Hz, commands late`).toBeLessThanOrEqual((what === 'reload' ? 4 : 7) + (hz < 59 ? 2 : 0));
+  });
+});
+
+describe.skipIf(absentSim)("LATER 1599's review: the two other ways a held round came before the room's lock below 60 frames a second", () => {
+  it("F2: a reload begun at the frame's top, after a refused take whose wait outran its delay (the standing M4A1's 95th)", () => {
+    const sim = simClipsFromBytes(fixture('RUN/MOTION_P.ZAR')!, fixture('RUN/READERC.ZAR')!);
+    for (const hz of [60, 45, 30, 24, 20]) for (let lead = 0; lead < 5; lead++) {
+      expect(heldRoundCommand(sim, DEFAULT_RIFLE, 'stand', 'untaken', () => 1 / hz, lead), `${hz} Hz, lead ${lead}`).toBeGreaterThanOrEqual(95);
+    }
+  });
+
+  it("a bolt's or a pump's clip that ends inside a long frame: no kit step of that frame before its end fires (the 870's pump, 0.9 s, its own length and no pop)", () => {
+    const record = discRecords().get(84)!;
+    for (const hz of [60, 45, 30, 24, 20, 11]) for (let lead = 0; lead < 6; lead++) {
+      let start = 0, end = 0, open = -1, second = -1, first = -1;
+      const aim = { eye: [0, 20, 0] as V3, far: [0, 20, -1000] as V3 };
+      // A tick each hundredth of a command, so the round's number is its step's own moment.
+      const fire = new Fire({ grid: () => plain, aim: () => aim, tickAim: (at) => ({ ...aim, seq: Math.round((start + at) * 6000) }), reloadSeconds: () => 0.9 },
+        { ...record, mags: 2 }, undefined, () => 0.5);
+      fire.subscribe((e) => {
+        if (e.type === 'afterShot') { if (open < 0) open = end + e.seconds; }
+        else if (e.type === 'round') { if (first < 0) first = e.seq!; else if (second < 0 && e.seq! > first) second = e.seq!; }
+      });
+      const frame = (): void => { end = start + 1 / hz; fire.update(1 / hz); start = end; };
+      for (let i = 0; i < lead; i++) frame();
+      fire.pull();
+      for (let i = 0; i < 400 && second < 0; i++) frame();
+      expect(second, `${hz} Hz, lead ${lead}`).toBeGreaterThanOrEqual(Math.floor(open * 6000) - 1);
+    }
+  });
+
+  it("F3: the 870's reload carried off a low ledge and handed back at a clipless landing: the landing's frame runs the clip's clock on by the landing's own command, not by the whole frame", () => {
+    const sim = simClipsFromBytes(fixture('RUN/MOTION_P.ZAR')!, fixture('RUN/READERC.ZAR')!);
+    const record = discRecords().get(84)!, family = reloadFamily({ item: 'rifle', id: 84 });
+    const seconds = reloadSeconds(sim.clips, sim.table, 'stand', false, family, record.reloadTime ?? 0)!;
+    const spec = reloadLifeSpec(sim.clips, sim.table, 'stand', false, family, seconds)!;
+    const laid = Math.round(seconds * 60) - 1;
+    const early: string[] = [];
+    // Flights of a page frame or more: a shorter one lies between two of the page's frames and its snapshot never shows it.
+    for (const hz of [60, 30, 24, 20]) for (let stood = Math.ceil(60 / hz) + 1; stood <= 6; stood++) for (let from = 20; from < 26; from++) {
+      // The room: its own clock and flight on every command (`cutAt`).
+      const life = stillClipClock(0);
+      let pop = 0;
+      for (let k = 1; pop === 0; k++) if (stillClipFlight(life, family, k, k >= from && k < from + stood, k === from + stood) && reloadEnded(spec, stillClipSeconds(life, k))) pop = k;
+      const until = Math.min(pop + RELOAD_POP_ROUND_COMMANDS, laid);
+      const at = heldRoundCommand(sim, record, 'stand', 'reload', () => 1 / hz, 0, { from, to: from + stood });
+      if (at < until) early.push(`${hz} Hz, in the air ${from} to ${from + stood}: ${at} < ${until}`);
+    }
+    expect(early).toEqual([]);
   });
 });
 
@@ -875,16 +1125,16 @@ describe.skipIf(absentSim)("PAR-79: the covered still clip's clock stands throug
 
   it("the page's pose runs the stood clock to its end: covered 30 frames, a push on its own 92nd command cuts the clip, on its 93rd the clip has popped uncut (PAR-69's end, PAR-72's order)", () => {
     const sim = simClipsFromBytes(fixture('RUN/MOTION_P.ZAR')!, fixture('RUN/READERC.ZAR')!);
-    const pushedOn = (k: number): boolean => {
+    const pushedOn = (k: number): ReloadCutNote | null => {
       const pose = new WeaponPose(new Map(sim.clips.map((c) => [c.name, c])), sim.table);
       pose.startReload('stand', 1.6, 'rifle', false);
       // In the air on frames 20 to 49, back on the floor on the 50th: frame f >= 50 is the clip's command f - 30.
       for (let f = 1; f < k + 30; f++) pose.step(DT, false, f >= 20 && f < 50);
       pose.step(DT, true, false);
-      return pose.takeReloadCut() !== null;
+      return pose.takeReloadCut();
     };
-    expect(pushedOn(92)).toBe(true);
-    expect(pushedOn(93)).toBe(false);
+    expect(pushedOn(92)?.carried).toBe(true);
+    expect(pushedOn(93)).toEqual(poppedLockNote());                                // RELOAD-LOCK-POP: the pop's own note, nothing carried (was none)
   });
 });
 

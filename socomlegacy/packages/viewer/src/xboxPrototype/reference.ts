@@ -52,6 +52,7 @@ export async function referencePrototype(canvas: HTMLCanvasElement, map: LoadedM
           if (op.kind === 'move') world!.moveNode(op.path, op.value);
           else if (op.kind === 'visible') world!.setNodeActive(op.path, op.value);
           else if (op.kind === 'opacity') world!.setNodeOpacity(op.path, op.value);
+          else if (op.kind === 'region') world!.setRegionMask(op.value);   // SCENE-REGION-GATE: the same mask, the Three world's own gate
           else world!.setNodeUvOffset(op.path, op.value[0], op.value[1]);
         }
         const current = actorsOf(frame, models.length), kept = new Set<number>(), heldKept = new Set<string>();
@@ -82,7 +83,7 @@ export async function referencePrototype(canvas: HTMLCanvasElement, map: LoadedM
           if (!view || view.model !== object.model) {
             if (view) scene.remove(view.group);
             objectViews.delete(object.id);
-            const template = world!.grenades[object.model]; if (!template) continue;
+            const template = world!.grenades[object.model] ?? world!.held(object.model); if (!template) continue;
             const group = template.clone(true); group.matrixAutoUpdate = false; scene.add(group);
             view = { model: object.model, group }; objectViews.set(object.id, view);
           }

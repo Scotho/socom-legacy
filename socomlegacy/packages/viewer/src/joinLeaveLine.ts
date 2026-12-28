@@ -38,6 +38,23 @@ import { pageSettings } from './pageStore';
  * the line the room itself draws for its records (`JOIN_IN_PROGRESS_MARK_READING`, match `src/room.ts` `seat`: in
  * progress once the room has left `waiting`). A leave posts whenever it happens.
  *
+ * **Only a player who is in the game** (JOIN-LINE-IN-GAME; the developer's report, 2026-12-08: "it shouldnt say
+ * someone JOINED the game if they are not in the game. It seems to do that if they are in the lobby part"). A late
+ * joiner's page says hello from the game's lobby, and the room seats it there -- its `joined` comes then, before his
+ * READY and his load (`Player.awaitingLoad`, LATER 85; the room's score rows carry the same mark, SCOREBOARD-LATE-SEAT).
+ * The room marks such a `joined` (`awaitingLoad`, additive), and its line waits for the seat's load: the first score
+ * that lists the seat unmarked posts it, while the match is on (`score`). A seat that leaves before its load was never
+ * in the game: no join line and no leave line -- and the same for a seat the welcome listed still marked. A `joined`
+ * with no mark (a watcher seated from the queue, already loaded; an older room) posts at once, as before. A takeover
+ * while loading (the review of #1057, fix before landing 1) is the room's `left` of the old id, then its `joined` of
+ * the new one `from` it (`Lobby.rekey`): the `left` of a seat not in the game holds that seat for `reseatHoldS`, and the
+ * takeover's `joined` hands it on to the new id, under that `joined`'s own name (the takeover may rename the seat,
+ * `Lobby.renameIfFree`: the review of land-1057) -- its line still at the load; not taken over in the wait, it is gone.
+ * A seat renamed while it waits (the room's `renamed`, told the lines by the page) is named at the load by its new name.
+ * A `joined` with no mark of a seat the page already holds, under the same name, while it is not in the game repeats
+ * that seat, not its load (fix before landing 2): a replay tells the recording's roster record, written by the room
+ * after the marked `joined`, as its own `joined`, unmarked (`./replay/replayClient` `rosterTo`). The score still decides.
+ *
  * **A seat moved is no leave and no join.** SWITCH TEAMS, the swap queue's trade and "Alternate teams" seat a player
  * afresh on the other side and tell the others `left`, then `joined`, for the same id (match `src/room.ts`
  * `switchTeam`, `tradeTeams`, `swapSides`; the last two send every `left` before the first `joined`). The two are sent
@@ -115,7 +132,12 @@ export interface JoinLeaveSeat {
   seated: boolean;
   /** A join only: the seat's old id when the room says this join is its takeover (the `joined` event's `from`). */
   from?: number;
+  /** A join only: the room's mark that the seat is not in the game yet (`joined`'s `awaitingLoad`: in the lobby or loading). */
+  awaitingLoad?: boolean;
 }
+
+/** A score row as the lines read it (`ScoreRow`): the seat and the room's mark of a late seat not yet loaded. */
+export interface JoinLeaveRow { id: number; awaitingLoad?: true }
 
 /**
  * The join and leave lines of one page (`JOIN_LEAVE_LINE_ADAPTATION`): told each `joined` and `left` of the room and
@@ -124,6 +146,18 @@ export interface JoinLeaveSeat {
 export class JoinLeaveLines {
   /** The leaves whose line waits for a `joined` of the same seat, by id, oldest first. */
   private readonly held = new Map<number, { name: string; waited: number }>();
+  /**
+   * JOIN-LINE-IN-GAME: the seats not in the game yet (seated from the game's lobby, not loaded), by id -- the name, and
+   * whether a join line is owed at the load (`owed`: the join's own conditions; false for a seat the page learned of from
+   * a score row alone).
+   */
+  private readonly notIn = new Map<number, { name: string; owed: boolean }>();
+  /**
+   * JOIN-LINE-IN-GAME (the review of #1057, fix before landing 1): the seats not in the game whose `left` has come, by
+   * id, each kept `reseatHoldS` of the frames (`frame`) for the room's takeover, whose `joined` `from` it comes after its
+   * `left` (`Lobby.rekey`) and hands it on. Neither keeping nor dropping one posts a line.
+   */
+  private readonly notInLeft = new Map<number, { name: string; owed: boolean; waited: number }>();
 
   constructor(private readonly post: (text: string) => void) {}
 
@@ -138,6 +172,11 @@ export class JoinLeaveLines {
       // RECONNECT (Mike's playtest, 2026-11-28; the review of #967): the room's takeover -- the player never left. Its
       // held leave is closed unposted; a leave held for the new id itself is another seat's, freed: it did leave.
       this.held.delete(seat.from);
+      // JOIN-LINE-IN-GAME: a seat not in the game, taken over -- its `left` came first (`Lobby.rekey`), or none came
+      const lobby = this.notIn.get(seat.from) ?? this.notInLeft.get(seat.from);
+      this.notInLeft.delete(seat.from);
+      // ... handed on under the incoming seat's name: the takeover may rename it (`Lobby.renameIfFree`; the review of land-1057)
+      if (lobby) { this.notIn.delete(seat.from); this.notIn.set(seat.id, { name: seat.name, owed: lobby.owed }); }
       if (seat.from !== seat.id && leave) { this.held.delete(seat.id); this.post(leaveLine(leave.name)); }
       return;
     }
@@ -146,20 +185,59 @@ export class JoinLeaveLines {
       if (!seat.bot && !seat.self && leave.name === seat.name) return;   // the same player, seated afresh: a move
       this.post(leaveLine(leave.name));                                  // another seat on the freed id: he did leave
     }
-    if (!matchOn || seat.bot || seat.self || seat.seated || seat.name === '') return;
-    this.post(joinLine(seat.name));
+    this.notInLeft.delete(seat.id);                                    // JOIN-LINE-IN-GAME: the freed id seated again, no takeover
+    // JOIN-LINE-IN-GAME: the same seat told again with no mark (a replay's roster record, `rosterTo`) -- no load: held still
+    const waiting = this.notIn.get(seat.id);
+    if (waiting && seat.awaitingLoad !== true && !leave && seat.seated && waiting.name === seat.name) return;
+    const owed = matchOn && !seat.bot && !seat.self && !seat.seated && seat.name !== '';
+    // JOIN-LINE-IN-GAME: seated from the game's lobby, not in the game yet -- the line at its load (`score`).
+    if (seat.awaitingLoad === true) { this.notIn.set(seat.id, { name: seat.name, owed }); return; }
+    this.notIn.delete(seat.id);
+    if (owed) this.post(joinLine(seat.name));
+  }
+
+  /**
+   * JOIN-LINE-IN-GAME: the room's score rows (`ServerEvent` `score`). A row marked `awaitingLoad` is a seat not in the
+   * game (one the welcome listed too: its leave then posts nothing); a seat held by its marked `joined` and listed
+   * unmarked has loaded -- its join line now, while the match is on.
+   */
+  score(rows: readonly JoinLeaveRow[], matchOn: boolean): void {
+    for (const r of rows) if (r.awaitingLoad === true && !this.notIn.has(r.id)) this.notIn.set(r.id, { name: '', owed: false });
+    if (this.notIn.size === 0) return;
+    for (const r of rows) {
+      const seat = r.awaitingLoad === true ? undefined : this.notIn.get(r.id);
+      if (!seat) continue;
+      this.notIn.delete(r.id);
+      if (seat.owed && matchOn) this.post(joinLine(seat.name));
+    }
+  }
+
+  /**
+   * JOIN-LINE-IN-GAME (the review of land-1057): the room's `renamed`. A seat not in the game yet keeps its line for the
+   * load under the name it has now; any other seat's rename changes nothing here. It posts nothing.
+   */
+  renamed(id: number, name: string): void {
+    const waiting = this.notIn.get(id);
+    if (waiting) waiting.name = name;
   }
 
   /** The room's `left`: a seated human's line is held for `reseatHoldS` (`frame`); any other `left` posts nothing. */
   left(seat: JoinLeaveSeat): void {
+    // JOIN-LINE-IN-GAME: never in the game -- no line; kept for the wait, should the room's takeover follow (`joined`)
+    const lobby = this.notIn.get(seat.id);
+    if (lobby) { this.notIn.delete(seat.id); this.notInLeft.set(seat.id, { name: lobby.name, owed: lobby.owed, waited: 0 }); return; }
     if (seat.bot || seat.self || !seat.seated || seat.name === '') return;
     this.held.set(seat.id, { name: seat.name, waited: 0 });
   }
 
   /** One frame of `seconds`: each held leave waits it (at most `frameCapS` a frame) and posts once its wait is over. */
   frame(seconds: number): void {
-    if (this.held.size === 0) return;
+    if (this.held.size === 0 && this.notInLeft.size === 0) return;
     const step = Math.min(Math.max(seconds, 0), JOIN_LEAVE_LINE_ADAPTATION.frameCapS);
+    for (const [id, gone] of this.notInLeft) {                         // JOIN-LINE-IN-GAME: not taken over in the wait -- gone
+      gone.waited += step;
+      if (gone.waited >= JOIN_LEAVE_LINE_ADAPTATION.reseatHoldS) this.notInLeft.delete(id);
+    }
     for (const [id, leave] of this.held) {
       leave.waited += step;
       if (leave.waited < JOIN_LEAVE_LINE_ADAPTATION.reseatHoldS) continue;
@@ -168,6 +246,6 @@ export class JoinLeaveLines {
     }
   }
 
-  /** A new welcome: its roster replaces the page's, so the held leaves are dropped unposted. */
-  clear(): void { this.held.clear(); }
+  /** A new welcome: its roster replaces the page's, so the held leaves (and the seats not in the game) are dropped unposted. */
+  clear(): void { this.held.clear(); this.notIn.clear(); this.notInLeft.clear(); }   // JOIN-LINE-IN-GAME: the next score marks the lobby's seats again
 }

@@ -979,6 +979,21 @@ describe('WM-9: a rebind onto a menu button, and a listen asked of an untaught p
     expect(ctl.S.confirmRow).not.toBe(1);
   });
 
+  // The answers move a stance that shares the button with its action (`PadBinding.answer`), so the question names it.
+  it('SEPARATE, Triangle\'s button asked for: the question names the stances that share it', () => {
+    const { ctl, p, remap } = boot();
+    openScreen(ctl);
+    ctl.remapFrame(t += 16);
+    expect(remap.current()!.enterSeparate()).toBe(true);
+    expect(remap.current()!.prone()).toBe(3);
+    ask(ctl, p, 4, 3);                                   // L1 to Triangle's button
+    expect(lead()).toBe('Triangle is already used for TRIANGLE and PRONE. Swap them, replace it, or cancel. Replace leaves PRONE without a button.');
+    ctl.press('circle');
+    remap.current()!.setCrouch(3);                        // a pressure pad's light press
+    ask(ctl, p, 4, 3);
+    expect(lead()).toBe('Triangle is already used for TRIANGLE, CROUCH and PRONE. Swap them, replace it, or cancel. Replace leaves CROUCH and PRONE without a button.');
+  });
+
   it('a conflict onto an action the menus do not need keeps Cancel focused and every answer available (OT.R60)', () => {
     const { ctl, p } = boot();
     openScreen(ctl);

@@ -16,8 +16,9 @@ import { Walker, type WalkInput } from '../src/mover';
  *   the body to the floor and keeps it airborne with its speed (`FUN_0059ad30` D:L456314-456323); frame K+1 adds g dt and
  *   lands with it (D:L456496, D:L456515-456528).
  * - A frame-end probe MISS clears the flag (`FUN_005b0420` D:L467096-467097): that fall lands at K.
- * A body put in the air any other way (a placing, a let-go: `setAirborne`) is NOT flagged (`FALL_FLAG_PLACED_READING`):
- * it lands at K, as today.
+ * A body put in the air by `setAirborne` (a placing, a climb's flinch pop) IS flagged since [c] (`FALL_FLAG_PLACED_READING`
+ * 'flagged'; research 151 s10.8-s10.9): lifted at K, landing at K+1 (test 6); the hang's jump-down is not
+ * (`FALL_FLAG_HANG_DROP_READING`).
  * Every number from the note's law (235 down, the 525/15734 s game frame), never read back from the mover.
  */
 
@@ -136,7 +137,9 @@ describe('FLE-1: the late landing under the flag (FUN_0059ad30, FUN_0059b440; LA
     while (w.airborne && n < 200) { w.tick({ forward: 0, right: 0, boost: false }); n++; }
     expect(w.landing!.speed).toBeCloseTo(14 * G * F, 6);         // 14 frames reach 26 (27.47): landed at K, as today
   });
-  it('6 (a pin of today, FALL_FLAG_PLACED_READING): a body put in the air (setAirborne) lands at K', () => {
+  it('6 (FALL_FLAG_PLACED_READING \'flagged\'; LATER 2652): a body put in the air (setAirborne) is lifted at K and lands at K + 1', () => {
+    // *Was* (the port before LATER 2652): it landed at K, unflagged. The airborne branch pushes its fall with the flag
+    // (D:L466956-466970; r0004 D4:L508175-508188): frame K lifts it, K + 1 lands it at (K + 1) g dt.
     const w = new Walker(world([floorPoly(-200, -200, 600, 200, 0)]));
     w.place(0, 1, 0);
     w.setAirborne(true, 0);
@@ -145,7 +148,7 @@ describe('FLE-1: the late landing under the flag (FUN_0059ad30, FUN_0059b440; LA
     while (w.airborne && n < 200) { w.tick({ forward: 0, right: 0, boost: false }); n++; }
     const k = Math.round(w.landing!.speed / (G * F));
     expect(w.landing!.speed).toBeCloseTo(k * G * F, 6);
-    expect(G * F * F * k * (k + 1) / 2).toBeGreaterThanOrEqual(26 - 1e-6);   // K: the first frame under the floor
-    expect(G * F * F * (k - 1) * k / 2).toBeLessThan(26);
+    expect(G * F * F * (k - 1) * k / 2).toBeGreaterThanOrEqual(26 - 1e-6);   // K = k - 1: the first frame under the floor
+    expect(G * F * F * (k - 2) * (k - 1) / 2).toBeLessThan(26);
   });
 });

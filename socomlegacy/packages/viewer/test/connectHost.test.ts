@@ -42,7 +42,7 @@ function fakeFetch(answer: (c: Call) => { http: number; body?: unknown } | 'netw
 }
 
 describe('fetchAccountService (SVC-03\'s endpoint as it answers today)', () => {
-  it('login: POST <base>/account/login with the name, the password and savePassword false, JSON, no credentials, nothing in the URL', async () => {
+  it('login: POST <base>/account/login with the name, the password and savePassword false, JSON, the cookies for the renewal alone (`rolling`), nothing in the URL', async () => {
     const f = fakeFetch(() => ({ http: 200, body: { status: 0, ticket: 'tkt' } }));
     const r = await fetchAccountService(BASE, f.fetchFn).login({ name: 'socomc', password: TYPED });
     expect(r).toEqual({ status: 0, ticket: 'tkt' });
@@ -50,15 +50,15 @@ describe('fetchAccountService (SVC-03\'s endpoint as it answers today)', () => {
     const c = f.calls[0]!;
     expect(c.url).toBe(`${BASE}/account/login`);
     expect(c.url).not.toContain(TYPED);
-    expect([c.init.method, c.init.credentials, c.init.cache]).toEqual(['POST', 'omit', 'no-store']);
+    expect([c.init.method, c.init.credentials, c.init.cache]).toEqual(['POST', 'include', 'no-store']);
     expect(c.init.headers).toEqual({ 'content-type': 'application/json' });
-    expect(JSON.parse(c.init.body as string)).toEqual({ name: 'socomc', password: TYPED, savePassword: false });   // OT.R17: no remember token yet
+    expect(JSON.parse(c.init.body as string)).toEqual({ name: 'socomc', password: TYPED, savePassword: false, rolling: true });   // OT.R17: no remember token yet
   });
 
   it("each refusal's status is the body's, whatever the HTTP code that carries it (200; 429 at the attempt limit)", async () => {
     for (const [http, status] of [[200, MEDIUS_STATUS.AccountNotFound], [200, MEDIUS_STATUS.InvalidPassword], [200, MEDIUS_STATUS.AccountLoggedIn], [429, MEDIUS_STATUS.LoginFailed]] as const) {
       const f = fakeFetch(() => ({ http, body: { status } }));
-      expect(await fetchAccountService(BASE, f.fetchFn).login({ name: 'socomc', password: TYPED })).toEqual({ status });
+      expect(await fetchAccountService(BASE, f.fetchFn).login({ name: 'socomc', password: TYPED })).toEqual({ status, ...(http === 429 ? { tooMany: { waitS: null } } : {}) });
     }
   });
 
@@ -84,7 +84,7 @@ describe('fetchAccountService (SVC-03\'s endpoint as it answers today)', () => {
 
   it('register: POST <base>/account/create with the name and the password; its status the body\'s (429: -994)', async () => {
     const f = fakeFetch(() => ({ http: 429, body: { status: MEDIUS_STATUS.RegistrationFailed } }));
-    expect(await fetchAccountService(BASE, f.fetchFn).register({ name: 'newname', password: TYPED })).toEqual({ status: MEDIUS_STATUS.RegistrationFailed });
+    expect(await fetchAccountService(BASE, f.fetchFn).register({ name: 'newname', password: TYPED })).toEqual({ status: MEDIUS_STATUS.RegistrationFailed, tooMany: { waitS: null } });
     expect([f.calls[0]!.url, JSON.parse(f.calls[0]!.init.body as string)]).toEqual([`${BASE}/account/create`, { name: 'newname', password: TYPED }]);
   });
 
@@ -123,10 +123,11 @@ describe('fetchAccountService (SVC-03\'s endpoint as it answers today)', () => {
 
   /**
    * OT.R61's console half (PERSONA-PERSIST (a); MISSION OT.R61; the remember cookie's contract, SVC-03a,
-   * `packages/central/src/accountHttp.ts` steps 1, 2, 5 and 6). The default is the original's: every request 'omit', the
-   * login `savePassword: false`, so the original's LOGIN (`../src/frontEnd.ts`) neither shows nor gets the cookie.
+   * `packages/central/src/accountHttp.ts` steps 1, 2, 5 and 6). The default is the original's: the login
+   * `savePassword: false`, every other request 'omit'. ROLLING-SIGN-IN: its login sends the cookies for the renewal cookie
+   * alone (`rolling`); central neither reads nor clears a remember cookie then.
    */
-  it("OT.R61: the default stays 'omit' and savePassword false for the original LOGIN's requests, with the option absent, empty or 'omit'", async () => {
+  it("OT.R61: savePassword stays false for the original LOGIN's login, and its other requests 'omit', with the option absent, empty or 'omit'", async () => {
     for (const make of [
       (fn: typeof fetch) => fetchAccountService(BASE, fn),
       (fn: typeof fetch) => fetchAccountService(BASE, fn, undefined, undefined, {}),
@@ -139,17 +140,17 @@ describe('fetchAccountService (SVC-03\'s endpoint as it answers today)', () => {
       await s.register({ name: 'newname', password: TYPED });
       await s.keepAlive!('tkt');
       await s.logout!('tkt');
-      expect(f.calls.map((c) => c.init.credentials)).toEqual(['omit', 'omit', 'omit', 'omit']);
+      expect(f.calls.map((c) => c.init.credentials)).toEqual(['include', 'omit', 'omit', 'omit']);
       expect(f.calls.map((c) => JSON.parse(c.init.body as string))).toEqual([
-        { name: 'socomc', password: TYPED, savePassword: false }, { name: 'newname', password: TYPED }, { userAction: 1 }, { ticket: 'tkt' },
+        { name: 'socomc', password: TYPED, savePassword: false, rolling: true }, { name: 'newname', password: TYPED }, { userAction: 1 }, { ticket: 'tkt' },
       ]);
     }
     // The original LOGIN's own call (`../src/frontEnd.ts`) is SAVE-PASSWORD's `pageLoginService` (OT.R61, the game half):
     // a plain service -- the default's, as above -- and an 'include' one, picked per login (the line and this check
     // changed together, SAVE-PASSWORD).
     const fe = readFileSync(resolve(fileURLToPath(import.meta.url), '../../src/frontEnd.ts'), 'utf-8');
-    // MODERATION-CORE (LATER 1682): the call's last argument is the moderation messages' hook only
-    expect(fe).toMatch(/guardInviteLogin\(pageLoginService\(search, win\.location, devBuild\(\), undefined, undefined, undefined, \(list\) => \{ modTold\?\.\(list\); \}\), invite,/);
+    // MODERATION-CORE (LATER 1682): the moderation messages' hook precedes the optional Skip menu handoff.
+    expect(fe).toMatch(/guardInviteLogin\(pageLoginService\(search, win\.location, devBuild\(\), undefined, undefined, undefined, \(list\) => modTold\?\.\(list\), online\), invite,/);
   });
 
   it("OT.R61: a service made with credentials 'include' and no forget logs out as step 5, omitted (its logout and every pagehide plain)", async () => {
@@ -185,8 +186,8 @@ describe('fetchAccountService (SVC-03\'s endpoint as it answers today)', () => {
     await s.register({ name: 'newname', password: TYPED });
     await s.keepAlive!('tkt');
     expect(f.calls.map((c) => [c.url.slice(BASE.length), c.init.credentials, JSON.parse(c.init.body as string)])).toEqual([
-      ['/account/login', 'include', { name: 'socomc', password: TYPED, savePassword: true }],
-      ['/account/login', 'include', { name: 'socomc', savePassword: true }],
+      ['/account/login', 'include', { name: 'socomc', password: TYPED, savePassword: true, rolling: true }],
+      ['/account/login', 'include', { name: 'socomc', savePassword: true, rolling: true }],
       ['/account/logout', 'omit', { ticket: 'tkt' }],
       ['/account/create', 'omit', { name: 'newname', password: TYPED }],
       ['/lobby/update-user-state', 'omit', { userAction: 1 }],
@@ -287,7 +288,7 @@ describe('connectLobby', () => {
  * remember cookie. The original's AccountLogin carries the name and the password alone (`FUN_002eede0`
  * D:L191138-191139): the strip decides what the card keeps, never the wire. So a saved password (the record's length
  * in the stand-in, `../src/personaHost`) is the cookie -- the 'include' service with no password, whatever the strip says
- * now; a typed password under YES is the remembered login, 'include'; a typed password under NO goes 'omit' and never
+ * now; a typed password under YES is the remembered login, 'include'; a typed password under NO says `rolling`, so central never
  * shows the cookie (the merge controller's ruling, product track).
  */
 describe('SAVE-PASSWORD: the game\'s LOGIN picks its service per login (SAVED_PASSWORD_BY_COOKIE_ADAPTATION)', () => {
@@ -337,7 +338,7 @@ describe('SAVE-PASSWORD: the game\'s LOGIN picks its service per login (SAVED_PA
 
   it('the quick LOGIN: a saved password posts { name, savePassword: true } with credentials included and no password field (SVC-03a step 2)', async () => {
     const t = await login({ strip: 1, password: SAVED });
-    expect(sent(t.f)).toEqual([['/account/login', 'include', { name: 'socomc', savePassword: true }]]);
+    expect(sent(t.f)).toEqual([['/account/login', 'include', { name: 'socomc', savePassword: true, rolling: true }]]);
     expect('password' in JSON.parse(t.f.calls[0]!.init.body as string)).toBe(false);
     expect([t.c.lobby.loggedIn(), t.c.lobby.ticket()]).toEqual([true, 'tkt']);
     expect(SAVED_PASSWORD_BY_COOKIE_ADAPTATION).toMatch(/include/);
@@ -345,18 +346,18 @@ describe('SAVE-PASSWORD: the game\'s LOGIN picks its service per login (SAVED_PA
 
   it('a typed password under YES posts { name, password, savePassword: true } with credentials included (step 1)', async () => {
     const t = await login({ strip: 1, password: TYPED });
-    expect(sent(t.f)).toEqual([['/account/login', 'include', { name: 'socomc', password: TYPED, savePassword: true }]]);
+    expect(sent(t.f)).toEqual([['/account/login', 'include', { name: 'socomc', password: TYPED, savePassword: true, rolling: true }]]);
     expect(t.pw()).toEqual({ type: 'string', value: '' });               // a typed password is still let go at the answer
   });
 
-  it('a typed password under NO posts { name, password, savePassword: false } with credentials omitted: the cookie never shown (the ruling: (a))', async () => {
+  it('a typed password under NO posts { name, password, savePassword: false, rolling: true }: a remember cookie shown is neither read nor cleared (the ruling (a), kept by central)', async () => {
     const t = await login({ strip: 0, password: TYPED });
-    expect(sent(t.f)).toEqual([['/account/login', 'omit', { name: 'socomc', password: TYPED, savePassword: false }]]);
+    expect(sent(t.f)).toEqual([['/account/login', 'include', { name: 'socomc', password: TYPED, savePassword: false, rolling: true }]]);
   });
 
   it('NO after YES, the password not retyped: the saved password is still the cookie -- included, no password', async () => {
     const t = await login({ strip: 0, password: SAVED });
-    expect(sent(t.f)).toEqual([['/account/login', 'include', { name: 'socomc', savePassword: true }]]);
+    expect(sent(t.f)).toEqual([['/account/login', 'include', { name: 'socomc', savePassword: true, rolling: true }]]);
   });
 
   // LOGIN-CRASH (Trello k3r8P8nY, bug 2; was #545's "the saved password is kept"): the stand-in's secret is the remember
@@ -380,7 +381,7 @@ describe('SAVE-PASSWORD: the game\'s LOGIN picks its service per login (SAVED_PA
     expect(t.host.dispatch(cmd('LobbyLogin')).answer).toBe(true);
     expect(line.cleared).toBeGreaterThan(cleared);                     // the next attempt takes the line down
     await t.frames();
-    expect(sent(t.f)[1]).toEqual(['/account/login', 'include', { name: 'socomc', password: TYPED, savePassword: true }]);
+    expect(sent(t.f)[1]).toEqual(['/account/login', 'include', { name: 'socomc', password: TYPED, savePassword: true, rolling: true }]);
   });
 
   it('k3r8P8nY: -997 or another refusal of the quick LOGIN keeps the saved password (#545), no line', async () => {
@@ -422,7 +423,7 @@ describe('SAVE-PASSWORD: the game\'s LOGIN picks its service per login (SAVED_PA
     expect(t.pw()).toEqual({ type: 'string', value: '' });
     expect(t.host.dispatch(cmd('LobbyLogin')).answer).toBe(false);      // nothing to log in with: the player retypes, as on the console
     await t.frames();
-    expect(sent(t.f)).toEqual([['/account/login', 'include', { name: 'socomc', password: TYPED, savePassword: true }]]);
+    expect(sent(t.f)).toEqual([['/account/login', 'include', { name: 'socomc', password: TYPED, savePassword: true, rolling: true }]]);
   });
 
   it("the review's F1: -998, then the register question's YES with the typed password, still posts /account/create", async () => {
@@ -591,8 +592,8 @@ describe('SAVE-PASSWORD: the game\'s LOGIN picks its service per login (SAVED_PA
     expect(host.dispatch(cmd('LobbyLogin')).answer).toBe(true);
     await frames();
     expect(sent(f)).toEqual([
-      ['/account/login', 'include', { name: 'socomc', password: TYPED_B, savePassword: true }],
-      ['/account/login', 'include', { name: 'socomc', password: TYPED_A, savePassword: true }],   // step 1, the typed password -- never { name, savePassword } alone
+      ['/account/login', 'include', { name: 'socomc', password: TYPED_B, savePassword: true, rolling: true }],
+      ['/account/login', 'include', { name: 'socomc', password: TYPED_A, savePassword: true, rolling: true }],   // step 1, the typed password -- never { name, savePassword } alone
     ]);
     expect([pwOf(A), pwOf(B)]).toEqual([savedPasswordStandIn(TYPED_A.length), savedPasswordStandIn(TYPED_B.length)]);   // A's own Success makes A's row its stand-in
   });
@@ -638,7 +639,7 @@ describe('SAVE-PASSWORD: the game\'s LOGIN picks its service per login (SAVED_PA
   });
 });
 
-describe("HARD-SEAT, measure 7: a socket that carries the ticket goes to the page's own origin (research 169 weak point 11)", () => {
+describe("HARD-SEAT, measure 7: a socket that carries the ticket goes to the page's own origin (an unpublished note)", () => {
   const PAGE = { protocol: 'https:', host: 'site.test', origin: 'https://site.test' };
   const EVIL = '?mp&server=wss://evil.example/ws';
 

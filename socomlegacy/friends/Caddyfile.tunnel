@@ -1,0 +1,28 @@
+# Friends join through a Cloudflare tunnel (docs/FRIENDS.md). Run from the folder above this one, beside cloudflared:
+#   node --import tsx tools/friends-start.ts caddy tunnel
+# Only programs on this computer reach this port, and the tunnel is meant to be the only one that does.
+{
+	admin off
+	auto_https off
+}
+
+http://:5344 {
+	bind 127.0.0.1
+	root * dist/viewer
+
+	# Cloudflare names the visitor in CF-Connecting-IP. None, two of them or no address at all: refused, not guessed.
+	# (Two come joined by a comma, which is no part of an address.)
+	@unknown not expression `{http.request.header.Cf-Connecting-Ip}.matches('^[0-9A-Fa-f:.]{2,45}$')`
+	handle @unknown {
+		respond "the tunnel does not say who you are" 403
+	}
+
+	@elsewhere not host {$S2U_NAME}
+	handle @elsewhere {
+		respond "not this server's name" 403
+	}
+
+	handle {
+		import routes.caddy {http.request.header.Cf-Connecting-Ip}
+	}
+}

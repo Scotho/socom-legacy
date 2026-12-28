@@ -6,7 +6,7 @@ import { buildGrid, parseMotionZar, type Grid, type WorldPoly } from '@s2u/scene
 import { PROBE_LIFT_FLOOR_R0004, RUNNING_JUMP_ROOT, Walker } from '../src/mover';
 
 /**
- * JUMP-AIR (research 80 s7; Craig's movement seat, 2026-11-08): the running jump's launch lifts its airborne floor pick
+ * JUMP-AIR (research 80 s7; Scotho's movement seat, 2026-11-08): the running jump's launch lifts its airborne floor pick
  * by max(the posed root, r0004's standing floor) = 11.48, traced on r0004 (`agent-mail/evidence/jump-air/ORIGIN-TRACE.md`),
  * rather than the port's former 5.5. PROBE-ORIGIN (LATER 785) takes the same rule for the ground and every airborne
  * state (`Walker.probeLift`, `test/probeOrigin.test.ts`).

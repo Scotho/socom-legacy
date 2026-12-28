@@ -9,7 +9,7 @@ import type { PlayClips } from './play';
 // this module carries no `./play` value (three.js) and the room's poser (`./net/hitPose` `HitPoser`) runs `stepFlinch` itself.
 import { reloadCutOf } from './reloadLock';
 import type { TraversalPose } from './animator';
-import { flinchPose } from './motionPose';
+import { flinchPose, pushSerial } from './motionPose';
 import { AXIS_DEAD, HOSTAGE_TOP_SPEED_READING } from './locomotion';
 
 /** No item (EMPTY_ITEM), the same wire sentinel as RemotePlayers. */
@@ -46,14 +46,17 @@ export function remoteBodyAction(action: PlaySnapshot['action']): PlaySnapshot['
  * lower's clip to its end: the raise re-parents the launcher node to the hand at its push (`FUN_005a6d30`
  * D:L462120-462126), the lower re-parents nothing (`FUN_005a6b70` D:L462045-462092), and the driver's end test puts it
  * back under `spinehi` at the gear's offset at the reversed clip's end (`FUN_00582540` D:L443057-443071 ->
- * `FUN_005a60d0(.., firearm, 4)` D:L461769-461820; `REMOTE_LAUNCHER_MOUNT_READING`). In the hand it hangs on the hand's
- * held node at its origin, as the page's own raised launcher does (`./rocket` `draw`; the launcher clips' own `launcher`
- * track is not played: `HOLSTER_TRACK_READING`), and the firearm is stowed meanwhile, as the page's own is
- * (`Play.setRifleStowed`, `./matchThrow` `stowRifle`). Its model is the item's own. [reading: the decompilation's path,
- * not measured running. The stick's moving lower (PAR-83, `room.ts` `launcherStick`) rides no body action, so another
- * page puts the launcher back at the item's change; that clip's own end mount is not read. The original's item field carries
- * a raised launcher's loaded round, else the launcher (`REMOTE_LAUNCHER_ITEM_READING`, research 324 §1.6, note only):
- * either way the copy raises it. Capture NU6-4 settles both]
+ * `FUN_005a60d0(.., firearm, 4)` D:L461769-461820; `REMOTE_LAUNCHER_MOUNT_READING`). In the hand it hangs on that body's
+ * own `launcher` node under `rhand`, which the clip's own `launcher` track poses, as the page's own raised launcher does
+ * (LATER 2397: `Play.heldNode`, `./launcherHang`; was the hand's `rifle` node at its origin, the track not played,
+ * `HOLSTER_TRACK_READING`), and the firearm leaves the hand on the raise's callback meanwhile, as the page's own does
+ * (`Play.setRifleStowed`, `./heldItem` `launcherStow`; was hidden). Its model is the item's own. [reading: the
+ * decompilation's path; the own body's raised place measured on the original, LAUNCHERS-3P-r0004 (one console: what a
+ * second player sees is not captured). The stick's moving lower (PAR-83, `room.ts` `launcherStick`) rides no body action,
+ * so another page puts the launcher back at the item's change -- the original's is on `spinehi` 44 ticks after the stick
+ * (LAUNCHERS-3P-r0004), the page's at once on either body (`LAUNCHER_MOVING_LOWER_DRAW_PLACEHOLDER`, `./launcherHang`).
+ * The original's item field carries a raised launcher's loaded round, else the launcher (`REMOTE_LAUNCHER_ITEM_READING`,
+ * research 324 §1.6, note only): either way the copy raises it]
  */
 export const REMOTE_LAUNCHER_HAND_READING = 'the item, and through the still lower' as const;
 
@@ -200,6 +203,16 @@ export function remoteTiltStep(state: RootTiltState, snap: Pick<PlaySnapshot, 's
 export const LANDING_CLIP_ACTIONS: ReadonlySet<string> = new Set(['land', 'landHard', 'hit', 'hitStomach']);
 
 /**
+ * A one-shot on a body: its clip and how long it has played (a flinch, or `pushed`, a map program's push); `start` and
+ * `anchor`, LATER 1883 fold 2's origin on the drawn clock (`stepFlinch`); `serial`, which push it is (HS-111:
+ * `./motionPose` `pushSerial`), kept while it is covered and when it is handed back.
+ */
+export interface OneShot { clip: string; t: number; pushed?: true; start?: number; anchor?: true; serial?: number }
+
+/** A body's one-shot, the flinch a push covers, and the landing playing at that push (`stepFlinch`, `pushFlinch`, `pushOver`). */
+export interface OneShotSlot { flinch: OneShot | null; under?: OneShot | null; coverLand?: number | null }
+
+/**
  * One frame of a body's flinch (`RemotePlayers.frame`): a dead body's is dropped (its death clip is its play); else the
  * flinch runs `dt` on and, unless `FUN_005a2690` would refuse it now (`./net/deaths` `flinchRefused`,
  * FLINCH_GATE_READING: a ladder or a hang, a knock fall, a swap, the long hits; PF-21), its key is the body's traversal
@@ -224,7 +237,7 @@ export const LANDING_CLIP_ACTIONS: ReadonlySet<string> = new Set(['land', 'landH
  * fold, F1: whether the push had an origin or not).
  */
 export function stepFlinch(
-  r: { flinch: { clip: string; t: number; pushed?: true; start?: number; anchor?: true } | null; under?: { clip: string; t: number; start?: number; anchor?: true } | null; coverLand?: number | null },
+  r: OneShotSlot,
   snap: { alive: boolean; traversal?: TraversalPose | null; action: PlaySnapshot['action'] } & Pick<FlinchGateBody, 'overlay' | 'launcher'>
     & Partial<Pick<PlaySnapshot, 'cutStick' | 'turnRate' | 'airborne' | 'landedBare' | 'landing'>>,
   dt: number, clips: PlayClips | null, clock?: number | null,
@@ -250,7 +263,7 @@ export function stepFlinch(
   const clipLanding = landNow !== null && landNow !== (r.coverLand ?? null);
   const popped = r.flinch.pushed ? pushPopped(snap) || clipLanding : flinchRefused(snap);
   const gone = popped || remoteCut(r.flinch, snap, clips);
-  const pose = gone ? null : flinchPose(r.flinch.clip, r.flinch.t, clips);
+  const pose = gone ? null : flinchPose(r.flinch.clip, r.flinch.t, clips, r.flinch.serial);
   if (pose) { snap.traversal = pose; return; }
   // LATER 512 (research 92 section 4): a push's clip run or cut hands back the flinch it covered, on from its frozen time
   // (`FUN_0028da00` D:L135098-135110); a pop to the base (`pushPopped`: a knock, a ladder, a climb) takes both.
@@ -262,10 +275,21 @@ export function stepFlinch(
   // (no snapshot) it waits for its origin (`anchor`), held, and is anchored at the first numeric clock (the review's A5);
   // under a push with no origin (an unmarked push over a marked flinch) the same. A flinch with no origin runs on by dt.
   const keyed = under && (under.start !== undefined || under.anchor === true);
-  r.flinch = !under ? null : !keyed ? { clip: under.clip, t: under.t }
-    : typeof clock === 'number' ? { clip: under.clip, t: under.t, start: clock - under.t * TICK_HZ } : { clip: under.clip, t: under.t, anchor: true };
-  const back = under ? flinchPose(under.clip, under.t, clips) : null;
+  const same = under?.serial !== undefined ? { serial: under.serial } : {};   // HS-111: handed back, not pushed again
+  r.flinch = !under ? null : !keyed ? { clip: under.clip, t: under.t, ...same }
+    : typeof clock === 'number' ? { clip: under.clip, t: under.t, start: clock - under.t * TICK_HZ, ...same } : { clip: under.clip, t: under.t, anchor: true, ...same };
+  const back = under ? flinchPose(under.clip, under.t, clips, under.serial) : null;
   if (back) snap.traversal = back; else r.flinch = null;
+}
+
+/**
+ * A flinch pushed on a body (`RemotePlayers`, `./net/cameraRoot`, `./net/hitPose`), `at` seconds in: what was on top is
+ * popped, nothing stays under it (`FUN_0058a4d0`, then `FUN_00588bc0`: `FUN_005a2690` D:L460018-460019), and it is a push
+ * of its own whatever clip was playing (HS-111: `pushSerial`). `start`: its origin on the drawn-tick axis (`stepFlinch`).
+ */
+export function pushFlinch(r: OneShotSlot, clip: string, at = 0, start?: number): void {
+  r.flinch = { clip, t: at, serial: pushSerial(), ...(start !== undefined ? { start } : {}) };
+  r.under = null;
 }
 
 /**
@@ -277,14 +301,14 @@ export function stepFlinch(
  * at the push's origin, `(start - flinch.start) / TICK_HZ` (a function of the two marks, not of the frames between).
  */
 export function pushOver(
-  r: { flinch: { clip: string; t: number; pushed?: true; start?: number; anchor?: true } | null; under?: { clip: string; t: number; start?: number; anchor?: true } | null; coverLand?: number | null },
+  r: OneShotSlot,
   clip: string, coverLand: number | null = null, start?: number,
 ): void {
   const f = r.flinch;
   const frozen = f && start !== undefined && f.start !== undefined ? Math.max(0, (start - f.start) / TICK_HZ) : f?.t ?? 0;
-  r.under = f && !f.pushed ? { clip: f.clip, t: frozen, ...(f.start !== undefined ? { start: f.start } : f.anchor ? { anchor: true as const } : {}) } : f?.pushed ? r.under ?? null : null;
+  r.under = f && !f.pushed ? { clip: f.clip, t: frozen, ...(f.serial !== undefined ? { serial: f.serial } : {}), ...(f.start !== undefined ? { start: f.start } : f.anchor ? { anchor: true as const } : {}) } : f?.pushed ? r.under ?? null : null;
   r.coverLand = coverLand;                                        // the landing clip playing now is no new landing
-  r.flinch = { clip, t: 0, pushed: true, ...(start !== undefined ? { start } : {}) };
+  r.flinch = { clip, t: 0, pushed: true, serial: pushSerial(), ...(start !== undefined ? { start } : {}) };
 }
 
 /**

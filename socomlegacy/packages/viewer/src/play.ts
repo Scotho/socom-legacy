@@ -1,13 +1,14 @@
 import { releaseRenderObjects } from './renderRelease';
 import type { Camera, Group, Object3D } from 'three';
-import { IDENTITY, multiply, partMatrix, sampleClip, Skeleton, transformPoint, type MotionClip, type Pnt3D, type WeaponPoint } from '@s2u/scene';
+import { AiBodyShade, IDENTITY, locateAiCell, multiply, partMatrix, Skeleton, transformPoint, type AiMaps, type MotionClip, type Pnt3D, type WeaponPoint } from '@s2u/scene';
+import { bodyShadeContact, ViewFrames } from './bodyShade';
 import { Animator, type AnimEvent, type AnimStats, type MoverSnapshot, type PoseLayer, quatOfMatrix } from './animator';
 import { EYE_MODEL, type LoadedBody } from './body';
 import type { BodyView } from './bodyView';
 import type { Pose } from './camera';
 import type { FireEvent } from './fire';
 import { pressedSince, releasedSince, type Input } from './gamepad';
-import { HELD_ITEM, HeldMounts, ITEM_NODE, heldSkeleton, launchPoint, mountMatrix, muzzlePoint, PISTOL_ITEM, type Carries, type Mount } from './heldItem';
+import { HELD_ITEM, HeldMounts, ITEM_NODE, heldSkeleton, LAUNCHER_ITEM, launcherStow, launchPoint, mountMatrix, muzzlePoint, PISTOL_ITEM, restHolds, type Carries, type Mount } from './heldItem';
 import { AIM_DIR_FRAME_READING, AimDirLag, AimGoalLatch, aimDirOf, aimDot } from './aimSettle';
 import { throwAimOrigin } from './throwAim';
 import type { Firearm } from './kit';
@@ -15,6 +16,7 @@ import type { MotionEntry, MotionTable } from './motionTable';
 import { ACTION_CLIPS, actionRoots, type MoverActionName, type Stance, type WalkMode } from './walk';
 import type { PlaySnapshot } from './mover';
 import { ownedBoxes, refreshBoxes, type BoneBox, type HitBody } from './net/hitVolumes';
+import { CameraRoot } from './net/cameraRoot';
 export { actionRoots };
 import { SEAL_ANIMS, oneShotSeconds, type AnimSet } from './locomotion';
 import { isReloadingClip, reloadClip, reloadMoving, type ReloadItem, type ReloadStance } from './reloadClip';
@@ -26,7 +28,7 @@ import { RaiseFeed, WeaponRaise, type ItemRaise, type RaiseStats, type RaiseTime
 import { setTurnStepClips } from './footPlant';
 
 /** Rendering seam: Play only needs pose/prop placement, not the view's GPU resources or statistics. */
-export type PlayBodyView = Pick<BodyView, 'group' | 'setVisible' | 'setPose' | 'place' | 'addProp' | 'setGearVisible'>;
+export type PlayBodyView = Pick<BodyView, 'group' | 'setVisible' | 'setPose' | 'place' | 'addProp' | 'setGearVisible'> & Partial<Pick<BodyView, 'setShade'>>;
 /** Numeric body metadata retained after a lightweight renderer uploads and releases the decoded meshes. */
 export type PlayBody = Pick<LoadedBody, 'model' | 'parts' | 'carries'> & {
   fittings: readonly Pick<LoadedBody['fittings'][number], 'model' | 'part' | 'offset'>[];
@@ -194,6 +196,23 @@ export function reloadCut(snap: Pick<PlaySnapshot, 'cutStick' | 'turnRate' | 'ai
 /** PAR-64: `reloadCut`'s move axes for a snapshot that carries none (`PlaySnapshot.cutStick` absent). */
 const NO_CUT_STICK = Object.freeze({ forward: 0, right: 0 });
 
+/** BODY-SHADE: what a body drawn from a view says of its time: the room's tick it is drawn at, its place at an earlier one. */
+export interface ViewedWalk {
+  drawnTick?(): number | null | undefined;
+  placeAt?(tick: number): readonly [number, number, number] | null;
+}
+const NO_FRAMES: readonly number[] = [];
+
+/** A moment within a picture's step that the body is posed at on the way, for its parts to be read there (`Play.setPoseMoment`). */
+export interface PoseMoment {
+  /** The seconds this picture runs past the moment, when it is the first to reach it; else null. */
+  past(): number | null;
+  /** The body posed at the moment (true), or at the picture's own time. */
+  hold(on: boolean): void;
+  /** The body stands posed at the moment: `at` reads a part's point, in the actor's frame. */
+  take(at: (part: 'rhand' | 'lhand', p: readonly [number, number, number]) => [number, number, number] | null): void;
+}
+
 /**
  * The play mode's state on the page: the body, its skeleton, the clips and the animator over them, and the panel's
  * body switch. `frame` runs once a frame after the walk's own; the view itself is the walk's (`./walk`, the game's
@@ -239,6 +258,21 @@ export class Play {
   private readonly lastFeet: [number, number, number] = [0, 0, 0];
   private readonly lastDrawnFeet: [number, number, number] = [0, 0, 0];
   private kind: ViewKind = 'fly';
+  private shadeMap: AiMaps | null = null;
+  private bodyShade = new AiBodyShade();
+  /** BODY-SHADE: this term's first write still to come (`restartShade`): made at the body's present place, off no boundary. */
+  private shadeFirst = true;
+  /** BODY-SHADE: the walk that tells this play its logic ticks (`WalkMode.setLogicTick`), or null: a body drawn from a view. */
+  private tickWalk: Partial<Pick<WalkMode, 'spawns'>> | null = null;
+  /** BODY-SHADE: the walk's spawn (`WalkMode.spawns`) the term belongs to: a step of a later one starts it again first. */
+  private shadeSpawn: number | undefined;
+  private readonly onLogicTick = (feet: readonly [number, number, number], starts: boolean): void => {
+    const spawn = this.tickWalk?.spawns?.();
+    if (spawn !== this.shadeSpawn) { this.shadeSpawn = spawn; this.restartShade(); }
+    if (starts || this.shadeFirst) this.shadeTick(feet);
+  };
+  /** BODY-SHADE: the game frames a body drawn from a view has (`./bodyShade` `ViewFrames`). */
+  private readonly viewFrames = new ViewFrames();
   private drawn: Camera | null = null;
   /** WEAPON: the rifle's raise (`./weaponRaise`), its layers over the clips (`./weaponPose`), the hand's node. */
   private readonly raise = new WeaponRaise();
@@ -312,8 +346,60 @@ export class Play {
   private readonly droppedHeld = new Set<'rifle' | 'pistol'>();
   private ownDead = false;
 
+  /**
+   * BODY-SHADE (R1824 (1)(b); research 200): the map's AI maps the body's shade is read from (`LoadedMap.ai`); null (a
+   * menu, the armoury, a map without them): full light, as before. Other AI maps than the ones in hand, or none, start the
+   * term again -- no byte and no located cell of the old grid is kept -- and the view is at full light at once.
+   */
+  setShadeMap(ai: AiMaps | null | undefined): void {
+    const next = ai ?? null;
+    if (next === this.shadeMap) return;
+    this.shadeMap = next;
+    this.restartShade();
+  }
+  /** BODY-SHADE: the term begun again -- no byte, no cell, no place of before; `tell`, the view at full light now. */
+  private restartShade(tell = true): void {
+    this.bodyShade = new AiBodyShade();
+    this.shadeFirst = true;
+    this.viewFrames.reset();
+    if (tell) this.body?.setShade?.(this.bodyShade.scale);
+  }
+  /**
+   * BODY-SHADE: the body is not drawn from a snapshot now (a viewed body hidden, whose `frame` is not called; the walk left):
+   * what it knew of its place is over, and the next write is where it is shown again. A body the fly camera still shows
+   * where the walk left it keeps the light it stood in.
+   */
+  unseen(): void {
+    if (!this.shadeFirst) this.restartShade(false);
+  }
+  /**
+   * BODY-SHADE: hears `walk`'s logic ticks (`WalkMode.setLogicTick`) from now on. Called where the two are made, so the
+   * walk's first step is heard; `frame` asks again for a walk handed to it alone (a harness). Nothing for a view's walk.
+   */
+  followTicks(walk: Partial<Pick<WalkMode, 'setLogicTick' | 'spawns'>>): void {
+    if (!walk.setLogicTick || this.tickWalk === walk) return;
+    this.tickWalk = walk;
+    this.shadeSpawn = walk.spawns?.();
+    walk.setLogicTick(this.onLogicTick);
+  }
+  /**
+   * BODY-SHADE (`BODY_SHADE_TICK_ORDER_READING`): one logic tick's write -- one locate and one sample at `feet`, the place
+   * the tick's move starts from -- put on the body at once (`@s2u/scene` `AiBodyShade`). Nothing without AI maps or a body.
+   */
+  private shadeTick(feet: readonly [number, number, number]): void {
+    const ai = this.shadeMap;
+    if (!ai || !this.body) return;
+    this.shadeFirst = false;
+    this.body.setShade?.(this.bodyShade.update(ai, locateAiCell(ai, feet), feet, bodyShadeContact(this.last ?? {})));
+  }
+  /** BODY-SHADE: this body's shade term (a new instance per body: full light until written). */
+  shadeScale(): number { return this.bodyShade.scale; }
+  /** The body's group -- its bones under it by the parts' names (`./bodyView`) -- or null with no body: what a clip
+   * callback's zAnim is rooted on (`./clipEffects`). */
+  bodyGroup(): PlayBodyView['group'] | null { return this.body?.group ?? null; }
   /** A map's body, or none: the animator is rebuilt over its skeleton (the clips are the source's, kept). */
   setBody(view: PlayBodyView | null, body: PlayBody | null): void {
+    this.restartShade(false);
     this.body = view;
     this.loaded = view ? body : null;
     this.skeleton = view && body ? heldSkeleton(bodySkeleton(body)) : null;
@@ -321,6 +407,9 @@ export class Play {
     this.launcher = null;                             // M7: the new body's `launcher` node, made on first ask
     this.itemProp = null;                             // the new body's `grenade` node, made on first ask
     if (view && this.skeleton && this.skeleton.indexOf(PISTOL_ITEM.name) >= 0) view.addProp(PISTOL_ITEM.name, PISTOL_ITEM.parent);
+    // LATER 2397: the launcher's own node under `rhand`, the skeleton's third held node -- added third, as `setPose` poses
+    // the props (after the rifle's and the pistol's), before any prop made on first ask.
+    this.launcherHand = view && this.skeleton && this.skeleton.indexOf(LAUNCHER_ITEM.name) >= 0 ? view.addProp(LAUNCHER_ITEM.name, LAUNCHER_ITEM.parent) : null;
     // The weapons ride the body's own frame: their matrices are set from their mounts each frame (`mountMatrix`).
     for (const o of [this.weapon, this.sidearm]) if (o && view) view.group.add(o);
     if (view) for (const name of this.gearShown) view.setGearVisible(name, true);   // PB-1: the satchel, if carried
@@ -360,6 +449,11 @@ export class Play {
     this.corpseGone = false;
     this.droppedHeld.clear();                         // OBF-15: the new body hangs its weapons again
     this.poseMounts = null;
+    // BODY-SHADE: the rebuilt body's term starts again (research 328 R328.1) -- unless this spawn's first step has already
+    // started it (`onLogicTick`, the walk stepping before this frame).
+    const spawn = this.tickWalk?.spawns?.();
+    if (spawn === undefined || spawn !== this.shadeSpawn || spawn === this.spawnsSeen) this.restartShade();
+    this.shadeSpawn = spawn;
     this.rebuild();
   }
 
@@ -428,10 +522,24 @@ export class Play {
    * mount clip stows the weapon in the hand at its phase and the release hands it back (`TraversalPose.mounts`,
    * `./net/emplacement` `turretStow`, TURRET_HELD_WEAPON_READING; research 215 s7.3): the own body and every other alike,
    * a welcome's too. *Was* (PB-2b): the kit's alone, the rifle node drawn in the hold where the mount clip left it.
+   * LATER 2116: and, while a launcher is in the hand, the launcher raise's own stow (`launcherMounts`, `./heldItem`
+   * `launcherStow`): the firearm on its carry or in its holster once the raise's callback has fired, back at the lower's.
    */
   private drawnMounts(): { rifle: Mount; pistol: Mount } {
-    return this.poseMounts ? { ...this.mounts, ...this.poseMounts } : this.mounts;
+    const over = this.poseMounts, stow = this.launcherMounts;
+    if (!over && !stow) return this.mounts;
+    const out = { ...this.mounts };
+    if (stow) Object.assign(out, stow);
+    if (over) Object.assign(out, over);
+    return out;
   }
+  /**
+   * LATER 2116: the launcher raise's stow over the kit's mounts as the last frame drew it, or null with no launcher in the
+   * hand (`frame`: from the raise through the still lower's clip to its end, `launcherInHand`).
+   */
+  private launcherMounts: { rifle?: Mount; pistol?: Mount } | null = null;
+  /** LATER 2397: a launcher in this body's hand this frame -- the launcher's set (`frame`'s `launcherSet`). */
+  private launcherInHand = false;
 
   /** `FUN_005a82e0`: faster than 20 units a second (`|v|^2 > 400`) is the moving reload -- the room's test (`./reloadClip`). */
   private movingForReload(): boolean {
@@ -446,7 +554,11 @@ export class Play {
     this.body?.group.add(object);
   }
 
-  /** The weapons on their mounts in the body's frame; hidden before the first play and while stowed in the hand. */
+  /**
+   * The weapons on their mounts in the body's frame; hidden before the first play. LATER 2116: drawn while a launcher is
+   * up too -- in the hand until the raise's callback, then on its carry or in its holster (`drawnMounts`); was: hidden
+   * while stowed in the hand (`stowed`), the whole time the launcher was up.
+   */
   private placeHeld(): void {
     const skeleton = this.skeleton;
     const played = this.last !== null && this.animator !== null && skeleton !== null;
@@ -455,7 +567,7 @@ export class Play {
       if (!object) continue;
       const mount = this.drawnMounts()[item];
       const m = this.held.place(item, played ? mountMatrix(skeleton!, item, mount, carries, this.animator!.heldLocal(item)) : null);
-      object.visible = m !== null && !(this.stowed && mount === 'hand') && !(this.ownDead && this.droppedHeld.has(item));   // OBF-15
+      object.visible = m !== null && !(this.ownDead && this.droppedHeld.has(item));   // OBF-15
       if (m) { object.matrix.fromArray(m); object.matrixWorldNeedsUpdate = true; }
     }
   }
@@ -513,6 +625,18 @@ export class Play {
    */
   remoteReload(stance: ReloadStance | null, seconds: number, family: ReloadItem | null, moving: boolean, startAt = 0): void {
     this.weaponPose?.startReload(stance ?? this.stance, seconds, family, moving, startAt);
+  }
+
+  /**
+   * LATER 810 (`./remoteAfterShot` REMOTE_AFTER_SHOT_READING): another body's bolt or pump, as `weaponEvent`'s `afterShot`
+   * plays the page's own -- the copy's own stance and speed at that moment (`FUN_005ae000(body, 1)`), the clip's own length.
+   * `since`: the seconds from the shot. No clip over a counted reload begun since then, as the original refuses it
+   * (`WeaponPose.reloadBegunWithin`); the sound is the caller's and plays all the same.
+   */
+  remoteAfterShot(family: ReloadItem, reloadTime: number, since: number): void {
+    if (this.weaponPose?.reloadBegunWithin(since) === true) return;
+    const seconds = this.reloadSeconds(family, reloadTime);
+    if (seconds !== null) this.weaponPose?.startReload(this.stance, seconds, family, this.movingForReload());
   }
 
   /**
@@ -782,7 +906,7 @@ export class Play {
    * death state with its body node's opacity 0, made inactive (`FUN_002b7d60` D:L158634-158638 -> `FUN_00543d50`
    * D:L410437-410441) -- until the round's reload (`FUN_002232a0` D:L75846-75849 -> `FUN_00543b90`); the default, none.
    */
-  frame(dt: number, walk: Pick<WalkMode, 'snapshot' | 'view'> & Partial<Pick<WalkMode, 'setPosedRoot' | 'mover' | 'setActionRoots' | 'setMotionTable' | 'victoryMotionActive' | 'isDead' | 'spawns' | 'launcherSetOn' | 'corpseSnapshot'>>, camera: Camera, real = dt, ownCorpseS = Infinity, ghost = false): void {
+  frame(dt: number, walk: Pick<WalkMode, 'snapshot' | 'view'> & Partial<Pick<WalkMode, 'setPosedRoot' | 'setCameraRoot' | 'mover' | 'setActionRoots' | 'setMotionTable' | 'victoryMotionActive' | 'isDead' | 'spawns' | 'launcherSetOn' | 'corpseSnapshot' | 'setLogicTick'>> & ViewedWalk, camera: Camera, real = dt, ownCorpseS = Infinity, ghost = false): void {
     // NU-12 B1 (research 328 R328.1-R328.2): a spawn of the walk's (`WalkMode.spawns`, counted by its `respawn`) is the
     // original's rebuild of the body: its animation dropped before this frame (`respawn`), so it draws `Stand` alone.
     const spawns = walk.spawns?.();
@@ -809,6 +933,20 @@ export class Play {
       walk.setMotionTable?.(this.clips?.table ? new Map(this.clips.table) : null);   // PF-17: `WalkMode.fireAllowed`'s NoFire
       this.rootsSent = true;
     }
+    // CAMERA-ROOT (`./net/cameraRoot`): the walk's command-clocked root pose, on this body's own skeleton, clips and anim
+    // set -- handed when they change (`rebuild` asks again); none without a skeleton or clips. A respawn's rebuild over the
+    // same three hands nothing: the walk made the life's root at its own respawn and stepped it through the replay, as the
+    // room's was stepped, and a fresh factory would replace it with an unstepped one (the fresh review's finding 4).
+    if (!this.cameraRootSent && walk.setCameraRoot) {
+      const sk = this.skeleton, clips = this.clips, anims = this.anims, was = this.cameraRootFor;
+      if (!was || was.sk !== sk || was.clips !== clips || was.anims !== anims) {
+        const table = clips?.table ? new Map(clips.table) : null;
+        walk.setCameraRoot(sk && clips ? () => new CameraRoot(sk, clips.clips, table, anims ?? undefined) : null);
+        this.cameraRootFor = { sk, clips, anims };
+      }
+      this.cameraRootSent = true;
+    }
+    this.followTicks(walk);                              // BODY-SHADE: the fallback; the pages wired it already
     // OWN-CORPSE-WATCH (research 317 §1.4, R317.1): off the view -- a classic dead player's teammate view, the walk's fly
     // mode -- the own corpse still lies where it fell, in its death clip (`WalkMode.corpseSnapshot`), and is drawn as on
     // the death camera, under the same corpse rules (`corpseGone`, `ghost`); the frame stays the fly camera's (`kind`).
@@ -816,6 +954,7 @@ export class Play {
     const snap = walked ?? (dead ? walk.corpseSnapshot?.() ?? null : null);
     this.kind = walked === null ? 'fly' : walk.view() === 'scope' ? 'scope' : 'third';
     this.corpseOffView = walked === null && snap !== null;
+    if (!snap) this.unseen();                            // BODY-SHADE
     // WEAPON: the rifle's raise from the trigger and the aim while walking. In fly mode the body left standing keeps
     // the rifle where the play left it (the raise does not tick) and a reload stops.
     if (snap) {
@@ -826,6 +965,7 @@ export class Play {
       // lower's clip to its end -- `WalkMode.launcherSetOn`, the review's F1): no Fire layer (`FUN_0057a330` D:L438829
       // asks the set is not the launcher's) and the aim's weight 1.0 (D:L439153-439154).
       const launcherSet = this.stowed || walk.launcherSetOn?.() === true;
+      this.launcherInHand = launcherSet;                          // LATER 2397: the launcher's node under the hand
       this.animator?.setLauncherSet(launcherSet);                 // LATER 504: the set's own rows drawn (`seal_launcher`)
       if (this.weaponPose) this.weaponPose.fireWeight = launcherSet ? 0 : w;
       // The stick or the turn past 0.1 cuts a still reload clip (FUN_00550ef0 418182-418185; research 150 §2).
@@ -841,7 +981,9 @@ export class Play {
     }
     const dance = this.victory;
     this.poseMounts = dance ? null : snap?.traversal?.mounts ?? null;      // PB-2b's rework: the turret's stow
-    this.bodyFrame(dt, snap, dance);
+    this.bodyFrame(dt, snap, dance, walk);
+    // LATER 2116: the launcher raise's stow on the play this frame drew (`./heldItem` `launcherStow`).
+    this.launcherMounts = this.launcherInHand ? this.launcherStowOf() : null;
     // The rifle rides the clips' `rifle` node: in W2.1's bind pose, never played, the hand holds nothing.
     this.placeHeld();
     if (snap) this.moverEvents(snap, walk.mover?.() ?? null);
@@ -854,9 +996,21 @@ export class Play {
    * Listens to the play mode's events (`PlayEvent`): the clips' callbacks and footfalls, the plays started, the take-offs
    * and the landings. Returns the unsubscribe. The listeners outlive a new map's body and clips.
    */
-  /** The firearm away (true: a launcher is up, `./matchThrow`) or back on its mount; an item up leaves it (research 85 s8.1). */
+  /**
+   * A launcher up (true, `./matchThrow`; another body's through its still lower, `./remotePlayers`) or not; an item up
+   * leaves the firearm (research 85 s8.1). LATER 2116: where the firearm is drawn meanwhile is the raise's stow
+   * (`drawnMounts`); was: the firearm hidden while this was on.
+   */
   setRifleStowed(on: boolean): void {
     this.stowed = on;
+  }
+
+  /** LATER 2116: the stow of the firearm the launcher was raised from, on the play drawn now (`./heldItem` `launcherStow`). */
+  private launcherStowOf(): { rifle?: Mount; pistol?: Mount } {
+    const hand: 0 | 1 = this.item === 'pistol' ? 1 : 0;
+    const drawn = this.animator?.drawnPlay() ?? null;
+    const raise = hand === 1 ? SEAL_ANIMS.pistolToLauncher : SEAL_ANIMS.rifleToLauncher;
+    return launcherStow(hand, drawn !== null && drawn.clip === raise, drawn?.phase ?? 0, drawn?.backwards ?? false);
   }
 
   /** GRENADES: a pose layer over the clips after the weapon's (the throw's clip, `./throwPose`); kept on a rebuild. */
@@ -871,15 +1025,27 @@ export class Play {
     return { clips: new Map(this.clips.clips.map((c) => [c.name, c])), table: this.clips.table ? new Map(this.clips.table) : null };
   }
 
-  /** GRENADES: the held item's node under `rhand` (`HELD_ITEM`), to hang another item on while the rifle is stowed. */
+  /**
+   * LATER 2397 (a reading, pending review): the launcher's own node under `rhand` (`./heldItem` `LAUNCHER_ITEM`; the raise
+   * re-parents the body's `launcher` node there, `FUN_005a6d30` D:L462120-462126), where a raised LAW or RPG-7 rides --
+   * the own body's (`./rocket`, `./matchThrow`) and another's (`./remotePlayers` `placeLauncher`), each body its own node.
+   * The skeleton's third held node, posed by `setPose` as the animator leaves it: the clip's own `launcher` track, else the
+   * `launcher` gear's place (`./animator`). Was (GRENADES, then M7): the `rifle` prop (`HELD_ITEM`), which follows the
+   * launcher clips' `rifle` track -- a raised launcher drawn 6.301 u from the hand (LAUNCHERS-RED, a rendered run) where
+   * the original's sits 1.534 u from it (LAUNCHERS-3P-r0004). The grenade's hand is `itemNode`.
+   */
   heldNode(): Group | null {
-    return this.hand;
+    return this.launcherHand;
   }
+  private launcherHand: Group | null = null;
 
   /**
-   * M7 (research 94 §C8): the `launcher` node the body's set-up hangs on `spinehi` (`CZSealBody_AddWeapon`'s caller,
-   * L419672-419687), where a carried LAW or RPG-7 rides (`./rocket`). Made on first ask, one a body; the clips' own
-   * `launcher` track is not played on it (`HOLSTER_TRACK_READING`): it sits at the bone's origin.
+   * M7 (research 94 §C8): the `launcher` node as the body's set-up hangs it on `spinehi` (`CZSealBody_AddWeapon`'s caller,
+   * L419672-419687), where a carried LAW or RPG-7 rides (`./rocket`, `./remotePlayers`), the model at the `launcher`
+   * gear's offset (`./launcherHang`; `REMOTE_LAUNCHER_MOUNT_READING`). Made on first ask, one a body -- after the held
+   * nodes' props, so `setPose` never poses it: it sits at the bone's origin, the offset on the model alone. No clip tracks
+   * it there (research 270: the idle, walk and run clips carry no `launcher` track; was `HOLSTER_TRACK_READING`, "the
+   * clips' own track is not played on it", answered LATER 2397: raised, the node is `heldNode`'s and its track is played).
    */
   launcherNode(): Group | null {
     if (!this.launcher && this.body && this.skeleton) this.launcher = this.body.addProp('launcher', 'spinehi');
@@ -910,6 +1076,37 @@ export class Play {
     if (i < 0) return null;
     const at = transformPoint(skeleton.world[i]!, p[0], p[1], p[2]);
     return actorToWorld(last.feet, last.yaw, [at[0], at[1], at[2]]);
+  }
+
+  /** A point of the actor's own frame, in the world: at the feet and the facing `partPoint` reads. Null before a play. */
+  actorPoint(at: readonly [number, number, number]): [number, number, number] | null {
+    return this.last ? actorToWorld(this.last.feet, this.last.yaw, [at[0], at[1], at[2]]) : null;
+  }
+
+  /**
+   * LATER 1428's page half: a moment of the body's clip that a picture passes and something must be read at -- the throw's
+   * hand opening (`./throwPose`). Null: none.
+   */
+  setPoseMoment(moment: PoseMoment | null): void { this.poseMoment = moment; }
+  private poseMoment: PoseMoment | null = null;
+
+  /**
+   * The body's step of one picture. In the one that passes the moment it stops there first, the parts read as they stand
+   * posed, then runs on to the picture's own time: the same step in two, the picture drawn the same. The parts are read
+   * with the head ahead (`MoverSnapshot.headAhead`): the page's glances bend the spine and would carry the hand along.
+   */
+  private stepBody(animator: Animator, dt: number, mover: MoverSnapshot): void {
+    const m = this.poseMoment, past = m?.past() ?? null, skeleton = this.skeleton;
+    if (!m || past === null || !skeleton) { animator.step(dt, mover); return; }
+    const rest = Math.min(dt, past);
+    m.hold(true);
+    animator.step(dt - rest, { ...mover, headAhead: true });
+    m.take((part, p) => {
+      const i = skeleton.indexOf(part), at = i < 0 ? null : transformPoint(skeleton.world[i]!, p[0], p[1], p[2]);
+      return at && [at[0]!, at[1]!, at[2]!];
+    });
+    m.hold(false);
+    animator.step(rest, mover);
   }
 
   onEvent(listener: (e: PlayEvent) => void): () => void {
@@ -1008,14 +1205,26 @@ export class Play {
     return m && last ? actorToWorld(last.feet, last.yaw, [m[12]!, m[13]!, m[14]!]) : null;
   }
 
+  /** BODY-SHADE: the writes of one drawn frame off the walk's steps (`./bodyShade` `ViewFrames`): `feet`, this frame's. */
+  private viewShade(dt: number, feet: readonly [number, number, number], viewed: ViewedWalk): void {
+    const ends = this.tickWalk ? NO_FRAMES : this.viewFrames.step(dt, viewed.drawnTick?.());
+    if (!ends && !this.shadeFirst) { this.bodyShade = new AiBodyShade(); this.shadeFirst = true; }   // the view went back or jumped
+    if (this.shadeFirst || !ends) { this.shadeSpawn = this.tickWalk?.spawns?.(); this.shadeTick(feet); return; }
+    for (const k of ends) this.shadeTick(viewed.placeAt?.(k) ?? this.viewFrames.onLine(k, this.lastFeet, feet));
+    if (!this.tickWalk) this.viewFrames.keep(this.lastFeet, feet);
+  }
+
   private bodyFrame(dt: number, snap: (MoverSnapshot & { feet: [number, number, number]; drawnFeet?: [number, number, number] }) | null,
-    dance: { clip: string; elapsed: number; seconds: number; frames: number } | null): void {
+    dance: { clip: string; elapsed: number; seconds: number; frames: number } | null, viewed: ViewedWalk): void {
     this.recoil.step(dt);                              // research 442: the body tick's decay (FUN_0057b550 D:L439621-439636), drawn or not
     this.hitStale = true;                              // PAGE-AIM-ALLOC: the placement and the pose may change below
     const view = this.body;
     if (!view) return;
     view.setVisible((bodyVisible(this.kind, this.flyToggle) || this.corpseOffView) && !this.corpseGone && !this.ghost);   // PAR-91: the own corpse past its rule; NU-11b H2: a ghost's; OWN-CORPSE-WATCH: the corpse off the view
     if (snap) {
+      // BODY-SHADE (BODY_SHADE_TICK_ORDER_READING): a live walk's steps have written already (`onLogicTick`). Here a viewed
+      // body's, one for each game frame its view crossed, and the first write of a term no step has begun.
+      if (this.shadeMap) this.viewShade(dt, snap.feet, viewed);
       this.lastFeet[0] = snap.feet[0]; this.lastFeet[1] = snap.feet[1]; this.lastFeet[2] = snap.feet[2];
       if (snap.drawnFeet) {
         this.lastDrawnFeet[0] = snap.drawnFeet[0]; this.lastDrawnFeet[1] = snap.drawnFeet[1]; this.lastDrawnFeet[2] = snap.drawnFeet[2];
@@ -1036,14 +1245,20 @@ export class Play {
       // LATER 1485 (1a): UpdateAimDir's goal, then AimWeapon's read of the pose the last update left, THEN the pose
       // steps (`AimDirLag.update`; WeaponsTick D4:L536409-536410).
       const animator = this.animator;
-      this.aimLag.update(() => { this.formAimGoal(); return this.posedAimDir(); }, () => { animator.step(dt, mover); this.posedYaw = mover.yaw; });
+      this.aimLag.update(() => { this.formAimGoal(); return this.posedAimDir(); }, () => { this.stepBody(animator, dt, mover); this.posedYaw = mover.yaw; });
       this.hitStale = true;                            // PAGE-AIM-ALLOC: an ask from inside the step (a listener) is not kept
       view.setPose(this.skeleton.local);
     }
   }
 
+  /** CAMERA-ROOT: whether the walk has this animator's skeleton, clips and anim set for its root pose (`frame`). */
+  private cameraRootSent = false;
+  /** CAMERA-ROOT: the skeleton, clips and anim set the walk's root factory was last made over (`frame`). */
+  private cameraRootFor: { sk: Skeleton | null; clips: PlayClips | null; anims: AnimSet | null } | null = null;
+
   private rebuild(): void {
     this.hitStale = true;                              // PAGE-AIM-ALLOC: a new skeleton, its rest holds, a new animator
+    this.cameraRootSent = false;                       // CAMERA-ROOT: the walk's root pose is made again over them
     this.unhook?.();
     this.unhook = null;
     const table = this.clips?.table ? new Map(this.clips.table) : null;
@@ -1060,24 +1275,6 @@ export class Play {
     if (this.animator) for (const layer of this.extraLayers) this.animator.addPoseLayer(layer);
     if (this.animator) this.unhook = this.animator.onEvent((e) => this.relay(e));
   }
-}
-
-/**
- * WEAPON: the held items' rest -- the grip in the hand as the stand clips hold it (`seal_stand`'s `rifle` track,
- * `seal_p_stand`'s `pistol` track, key 0: `(1.266, 0.258, -0.148)` from `rhand`) -- so a clip that carries no track for
- * the item in the hand (the jumps, the hits) keeps the hold rather than the node's bare identity [reading: the game's
- * node keeps the last pose written to it].
- */
-function restHolds(skeleton: Skeleton, clips: readonly MotionClip[]): void {
-  for (const [part, clipName] of [['rifle', 'seal_stand'], ['pistol', 'seal_p_stand']] as const) {
-    const i = skeleton.indexOf(part);
-    const clip = clips.find((c) => c.name === clipName);
-    const track = clip ? sampleClip(clip, 0).parts.find((p) => p.name === part) : undefined;
-    if (i < 0 || !track) continue;
-    (skeleton.parts[i]!.bindLocal as Float32Array).set(partMatrix(track.rotation, track.translation));
-    skeleton.setLocal(i, skeleton.parts[i]!.bindLocal);
-  }
-  skeleton.update();
 }
 
 /**

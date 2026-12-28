@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { expect } from 'vitest';
 import { FsAssetSource } from '@s2u/archive/node';
 import {
-  DEFAULT_RIFLE, HELD_SIDEARM, M67, ROOM_START_TIE_RENDER_GRID_ADAPTATION, actorToWorldDir, actorToWorldPoint, arsenalOf, maxThrowDistance,
+  DEFAULT_RIFLE, HELD_SIDEARM, M67, POSED_RELEASE_HAND_READING, actorToWorldDir, actorToWorldPoint, arsenalOf, maxThrowDistance,
   throwAnim, throwAnimKey, throwVelocity, type CollisionOwner, type Grid, type GridParams, type Loadout, type SpawnSlot, type WorldPoly,
 } from '@s2u/scene';
 import { fixture } from '../../archive/test/fixtures';
@@ -15,6 +15,8 @@ import { rootY } from '../../viewer/src/mover';
 import { throwAimKept, throwAimReach, throwAimVector } from '../../viewer/src/throwAim';
 import { handOpenClear, throwClear } from '../../viewer/src/throwCommit';
 import { Room, THROW_AIM_FLOOR_MARGIN_ADAPTATION, type Conn } from '../src/room';
+import { clearJudgedThrows } from '../src/throwJudged';
+import { LOOP_HELD_MAX_MS, pacer, watchLoop } from '../../viewer/test/support/equalInTurns';
 
 /**
  * LANE-KILL B-06, the controller's conditions on the pitch floor (2026-11-21; THROW_AIM_FLOOR_ADAPTATION): the room must
@@ -25,7 +27,7 @@ import { Room, THROW_AIM_FLOOR_MARGIN_ADAPTATION, type Conn } from '../src/room'
  *
  * The grid: three wall extents across the facing (the whole width, and an edge at the body's axis reaching right and
  * left), heights 20-200 (35 and 40 among them), distances 3.6-24 u (18, 19 and 20 among them), a lintel (12-22 u up),
- * yaw 0 and +-30 degrees; powers 0, 0.3, 0.6, 0.895 and 1; the table hand and the posed one (the room's `ROOM_START_TIE_RENDER_GRID_ADAPTATION`, LATER 1428 ruling B).
+ * yaw 0 and +-30 degrees; powers 0, 0.3, 0.6, 0.895 and 1; the table hand and the posed one (`POSED_RELEASE_HAND_READING`'s release frame, LATER 1428).
  * A throw the page refuses is not sent. Each pose's room is staged once (the stance taken away from the wall, then the
  * body carried to the pose, the posture asserted), its commands at the pitch; between throws the room's rate and air are
  * reset and the grenade refunded, so each throw meets the room as the first.
@@ -38,10 +40,7 @@ import { Room, THROW_AIM_FLOOR_MARGIN_ADAPTATION, type Conn } from '../src/room'
  * sin(pitch), its worst printed; standing and crouched it must not fall below the margin's 0 geometry (O under the
  * camera's line) less the frame sampling's share.
  *
- * Two limits (the review of 77da3bbe1b, N4): it always waits for the room to hold the pitch before the throw, so the
- * margin's 3-command frame sampling is never exercised here (a separate probe with the look moving between the request and
- * the hand-open covered it); and its synthetic floor does not stop the camera, so the prone camera sinks under the feet
- * (on MP6 the prone eye is 0.68-8 u above them).
+ * (The rest of this note is not published.)
  */
 
 const PARAMS: GridParams = { atomCount: 8192, posts: 16, cellDim: 200, cellsX: 10, cellsZ: 10, originX: -1000, originZ: -1000 };
@@ -135,6 +134,7 @@ export function stage(world: SimMap, stance: Stance, feet: readonly number[], ya
   const send = (from: V3, velocity: V3): { taken: boolean; drops: Record<string, number> | null } => {
     const s = seat();
     s.lastThrow = -1e9; s.throwClock = -1e9;
+    clearJudgedThrows(s);                                   // each throw meets the room as the first (THROW_JUDGED_BUDGET_ADAPTATION)
     (room as unknown as { clearAir(): void }).clearAir();
     room.takeDrops();
     const before = a.grenades();
@@ -177,9 +177,10 @@ export const tally = (): Tally => ({ total: 0, cleared: 0, refused: [], worst: {
  * (the page's `selectPosture_`, `throwAimVector`'s `latch`; THROW_AIM_ORIGIN_LATCH_READING). The room is staged at
  * `stance` and never told the latch: it knows no H (LATER 1294).
  */
-function pose(t: Tally, world: SimMap, grid: Grid, material: string, stance: Stance, feet: readonly number[], yaw: number, name: string, latches: readonly Stance[] = [stance]): void {
+async function pose(t: Tally, world: SimMap, grid: Grid, material: string, stance: Stance, feet: readonly number[], yaw: number, name: string, latches: readonly Stance[] = [stance]): Promise<void> {
   const s = stage(world, stance, feet, yaw);
   for (const pitch of pitchesOf(stance)) {
+    await pace();                             // the worker's messages answered; the room's clock is its own steps
     try { s.look(pitch); } catch (e) { throw new Error(`${name}, yaw ${yaw}, pitch ${pitch}: ${(e as Error).message}; frame ${JSON.stringify(s.frame())}`); }
     const at = s.settled(), ryaw = s.yaw();
     const cam = new PlayerCamera(grid);
@@ -196,7 +197,7 @@ function pose(t: Tally, world: SimMap, grid: Grid, material: string, stance: Sta
       for (const power of POWERS) {
         const anim = throwAnim(power, aim[1], stance, 0);
         const key = throwAnimKey(anim);
-        const posed = key ? ROOM_START_TIE_RENDER_GRID_ADAPTATION[key]?.[1] : undefined;
+        const posed = key ? POSED_RELEASE_HAND_READING[key]?.[1] : undefined;
         const hands: [string, readonly number[]][] = [['table', anim.offset], ...(posed ? [['posed', posed] as [string, readonly number[]]] : [])];
         for (const [handName, hand] of hands) {
           t.total++;
@@ -212,18 +213,21 @@ function pose(t: Tally, world: SimMap, grid: Grid, material: string, stance: Sta
   }
 }
 
+/** One pause for every sweep of the file's worker: `pose` asks it at each pitch (issue #1108's `pacer`). */
+const pace = pacer();
+
 /** The two postures other than `stance`: a grenade selected in one and thrown in `stance` (the cross-latch cases). */
 export const crossLatches = (stance: Stance): Stance[] => (['stand', 'crouch', 'prone'] as const).filter((x) => x !== stance);
 
 /** The synthetic grid at `stance`, the M67 selected at each of `latches` (its own stance by default). */
-export function sweepFlat(stance: Stance, latches: readonly Stance[] = [stance]): Tally {
+export async function sweepFlat(stance: Stance, latches: readonly Stance[] = [stance]): Promise<Tally> {
   const t = tally();
   const walls: [string, WorldPoly][] = [];
   for (const [extent, x0, x1] of EXTENTS) for (const h of HEIGHTS) for (const ahead of AHEAD) walls.push([`${extent} wall ${h} at ${ahead}`, wall(x0, x1, ahead, 0, h)]);
   for (const ahead of AHEAD) walls.push([`lintel 12-22 at ${ahead}`, wall(0, 200, ahead, 12, 22)]);
   for (const [name, w] of walls) {
     const world = flat([w]);
-    for (const yaw of YAWS) pose(t, world, world.grid, '', stance, [100, 0, 100], yaw, name, latches);
+    for (const yaw of YAWS) await pose(t, world, world.grid, '', stance, [100, 0, 100], yaw, name, latches);
   }
   return t;
 }
@@ -258,7 +262,7 @@ export async function sweepLegs(stance: Stance, latches: readonly Stance[] = [st
   const grid = groundGrid(m.ground!), material = m.grenade?.defaultMaterial ?? '';
   const world: SimMap = { stem: 'MP6', name: 'MP6', ground: m.ground!, grid, spawns: null, slots: SLOTS, respawns: [], notes: [], defaultMaterial: material } as SimMap;
   const t = tally();
-  for (const leg of LEGS.filter((l) => l.stance === stance)) pose(t, world, grid, material, stance, leg.feet, leg.yaw, leg.name, latches);
+  for (const leg of LEGS.filter((l) => l.stance === stance)) await pose(t, world, grid, material, stance, leg.feet, leg.yaw, leg.name, latches);
   return t;
 }
 
@@ -275,6 +279,11 @@ export function judge(label: string, stance: Stance, t: Tally, started: number, 
   if (margin && stance !== 'prone') expect(t.worst.d, 'the aim under the camera by more than the margin').toBeGreaterThanOrEqual(-THROW_AIM_FLOOR_MARGIN_ADAPTATION[stance]);
 }
 
+/** A sweep takes minutes: it must have let vitest's worker answer all along (issue #1108; LATER 3111's family). */
+export const notHeld = async (loop: ReturnType<typeof watchLoop>): Promise<void> => {
+  expect(await loop.longest(), 'the longest the sweep held the event loop, ms').toBeLessThan(LOOP_HELD_MAX_MS);
+};
+
 /**
  * The delta review of 7bf7ac69cf, F1, at `stance`: a forged full-power LEVEL throw from past a thin wall (80 u tall,
  * 6 ahead), the start 9.889 or 14 ahead at the stance's posed release height, the commands at pitch 0. With the floor
@@ -283,7 +292,7 @@ export function judge(label: string, stance: Stance, t: Tally, started: number, 
 export function forgedThinWall(stance: Stance): string[] {
   const world = flat([wall(0, 200, 6, 0, 80)]);
   const key = throwAnimKey(throwAnim(0.895, 0, stance, 0));
-  const posed = (key ? ROOM_START_TIE_RENDER_GRID_ADAPTATION[key]?.[1] : undefined) ?? throwAnim(0.895, 0, stance, 0).offset;
+  const posed = (key ? POSED_RELEASE_HAND_READING[key]?.[1] : undefined) ?? throwAnim(0.895, 0, stance, 0).offset;
   const taken: string[] = [];
   for (const ahead of [9.889, 14]) for (const power of [0.895, 1]) {
     const s = stage(world, stance, [100, 0, 100], 0);

@@ -1,3 +1,4 @@
+import { launchProfile, stageLaunchProfile, type OnlinePicker, type OnlineProfile } from './launchProfile';
 import {
   CardExtStore, MP_NAME_IMPORTED, PERSONA_PASSWORD_MAX, PersonaCard, UI_VAR_MODULE, migrateOnceSync, mpNameMigration,
   type CardSlots, type Libmc, type MigrationResult, type PersonaLogin, type PersonaRecord, type Settings,
@@ -5,8 +6,8 @@ import {
 import { restoreValveModule, valveModule, VALVE_MODULE } from './originalOptions';
 import { pageCard, pageSettings } from './pageStore';
 import {
-  AcctDb, CONFIG_FILE_PLACEHOLDER, CardCommands, INPUT_STRING, PersonaCommands, UI_COMMAND_NOT_IMPLEMENTED_ANSWER_PLACEHOLDER, restoreUiVarModule, serializeUiVars,
-  uiCommandRowByName, uiVarModule,
+  AcctDb, CONFIG_FILE_PLACEHOLDER, CONNECT_DIALOG, CardCommands, INPUT_STRING, NEW_PERSONA_INDEX, PERSONA_LIST_ROWS, PLAYER_HOMETOWN_VAR, PLAYER_NAME_VAR, PLAYER_PASSWORD_VAR, PersonaCommands, UI_COMMAND_NOT_IMPLEMENTED_ANSWER_PLACEHOLDER, restoreUiVarModule, serializeUiVars,
+  findNode, uiCommandRowByName, uiVarModule,
   type AcctRecord, type CardConfigFile, type DialogPartsHost, type FrontEndMachine, type MenuCommands, type PersonaLobby, type UiCommandHandler,
   type UiCommandHost, type UiVarManager, type UniverseList, type ZAnimUiCommand,
 } from '@s2u/ui';
@@ -155,6 +156,8 @@ export const ONLINE_OPTIONS_DIALOG = 'dlgOnlineOptions.rdr';
 export const OPTIONS_DIALOG = 'dlgOptions_Menu.rdr';
 
 export interface PersonaHostOptions {
+  /** Browser adaptation. The launcher profile during a covered ONLINE entry only. */
+  directName?: () => string | null;
   machine: () => FrontEndMachine;
   uiVars: UiVarManager;
   /** PLAT-26a's libmc over the page's slot store (`connectMenuCommands`' answer); null: no card (no personas, nothing saved). */
@@ -182,6 +185,10 @@ export interface PersonaHostOptions {
 
 /** What `connectPersona` answers: the rows, the account list, the card's personas and the save file's module. */
 export interface PersonaConnection {
+  /** Browser adaptation. Only the active ONLINE name form can accept a linked choice. */
+  onlinePicker(): OnlinePicker | null;
+  syncLinkedControls(): void;
+  finishDirect(): void;
   commands: PersonaCommands;
   db: AcctDb;
   card: PersonaCard | null;
@@ -334,6 +341,7 @@ export function connectPersona(host: UiCommandHost, o: PersonaHostOptions): Pers
    * failed write or a malformed load is said and changes nothing.
    */
   db.succeeded = (r) => {
+    if (virtual && virtual.host === r.host && virtual.port === r.port && virtual.name === r.name) return;
     if (!card || !card.personas().some((p) => p.HOST === r.host && p.PORT === r.port && p.NAME === r.name)) return;
     try {
       const w = card.saveLogin(loginFromAcct(r));
@@ -349,7 +357,124 @@ export function connectPersona(host: UiCommandHost, o: PersonaHostOptions): Pers
   // Synchronous (`CardExtStore` is, as the slots are): FrontEndSession's constructor calls `entered` straight after this, nothing awaited.
   const migrated: MigrationResult | null = ext && legacy ? migrateOnceSync(legacy, ext, mpNameMigration(db.records().length > 0)) : null;
   /** The imported name taken at the form's entry for HOST and PORT: appended as `UpdateAcctInfo` appends a record when the list holds none. */
+  // A linked choice belongs only to this launch. Keep both cards intact, even on a full card.
+  let pick: OnlinePicker | null = null;
+  let virtual: { host: string; port: number; name: string } | null = null;
+  let resetFields = false;
+  const clearFields = () => {
+    // enterForm intentionally leaves a field alone when there is no record. Never leave virtual data there.
+    for (const key of [PLAYER_NAME_VAR, PLAYER_PASSWORD_VAR, PLAYER_HOMETOWN_VAR]) {
+      const v = o.uiVars.find(key);
+      if (v) o.uiVars.set(v, { type: 'string', value: '' });
+    }
+    resetFields = false;
+  };
+  // Browser picker changes the records after ONSTART. Replay only the form's field bindings
+  // (dlgNetPlayerName.rdr, onlineDialogs.pinned.json), never a card load or a button press.
+  const refreshFields = (resetFocus = true) => {
+    if (!onlinePicker()) return;
+    const shell = o.machine().shell();
+    shell?.startBinding('check_store_password', null);
+    shell?.startBinding('CheckConnectEnable', null);
+    if (resetFocus) shell?.startBinding('OnLoginRoomstart', null);
+  };
+  // Browser adaptation. CheckConnectEnable re-enables PASSWORD whenever the name is filled.
+  // Keep both controls out of focus and touch dispatch. Only the rendered caption changes.
+  const syncLinkedControls = (): void => {
+    const parts = o.parts.current;
+    if (!virtual || !parts || !onlinePicker() || launchProfile()?.name !== virtual.name) return;
+    const nameValue = o.uiVars.find(PLAYER_NAME_VAR)?.value;
+    if (nameValue?.type !== 'string' || nameValue.value !== virtual.name) return;
+    for (const name of ['passwd_btn', 'Store_Password']) {
+      const spec = parts.widgets.specOf(name);
+      if (spec && parts.widgets.enabled(spec)) parts.widgets.setEnabled(spec, false);
+    }
+    // Hide the whole strip, including its YES/NO children. Never change the card's save setting.
+    const strip = findNode(parts.dialog.screen.root, 'Store_Password');
+    if (strip) strip.visible = false;
+    const value = findNode(parts.dialog.screen.root, 'password_val')?.content;
+    if (value?.kind === 'text' && value.text.codes.length) value.text.codes = [];
+  };
   const seedName = (host: string, port: number): void => {
+    const apply: OnlinePicker = (profile) => {
+      if (onlinePicker() !== apply) return false;
+      prepareLinked(host, port, profile);
+      commands.enterForm(host, port);
+      refreshFields();
+      return true;
+    };
+    const names = () => onlinePicker() === apply
+      ? (card?.personas() ?? []).filter(r => r.HOST === host && r.PORT === port && (virtual || db.exists(host, port, r.NAME))).map(r => r.NAME) : [];
+    apply.cardNames = names;
+    const cardBinding = (binding: string, name?: string): boolean => {
+      // OnLoginRoomstart hides the persona list. The selected binding takes over its focus work here.
+      restoreCard(name === undefined ? 'list' : 'choose');
+      stageLaunchProfile(null);
+      const place = name === undefined ? NEW_PERSONA_INDEX : db.indexOf(host, port, name);
+      return o.machine().shell()?.startBinding(binding, binding === 'ChoosePersona' ? String(place) : null) ?? false;
+    };
+    // Use the disc's own list bindings and place argument (research 153, onlineDialogs.pinned.json).
+    // Dismissal never calls these. Re-resolve the name when chosen, before dropping any linked profile.
+    apply.useCard = name => {
+      if (onlinePicker() !== apply) return false;
+      const rows = names();
+      if (name === undefined ? rows.length >= PERSONA_LIST_ROWS : !rows.includes(name)) return false;
+      return cardBinding('ChoosePersona', name);
+    };
+    apply.showCard = () => onlinePicker() === apply && cardBinding('set_player_name');
+    pick = apply;
+    if (resetFields) clearFields();
+    const linked = launchProfile();
+    if (linked) {
+      prepareLinked(host, port, linked);
+      return;
+    }
+    const direct = o.directName?.();
+    if (direct) {
+      prepareVirtual(host, port, direct);
+      return;
+    }
+    seedImportedName(host, port);
+  };
+  const prepareLinked = (host: string, port: number, chosen: OnlineProfile): void => {
+    prepareVirtual(host, port, chosen.name);
+    stageLaunchProfile({ name: chosen.name, linked: chosen.id }, restoreCard);
+  };
+  const restoreCard = (target: 'form' | 'list' | 'choose' = 'form'): void => {
+    if (!virtual) return;
+    const { host, port } = virtual;
+    virtual = null;
+    adopt(undefined);
+    // Restore the live login dialog straight away. In other screens, leave the running game alone.
+    resetFields = true;
+    if (onlinePicker() || dialog() === CONNECT_DIALOG.toLowerCase()) {
+      clearFields();
+      const parts = o.parts.current;
+      if (parts && onlinePicker()) {
+        const store = parts.widgets.specOf('Store_Password');
+        if (store) parts.widgets.setEnabled(store, true);
+        const strip = findNode(parts.dialog.screen.root, 'Store_Password');
+        if (strip) strip.visible = true;
+      }
+      // ChoosePersona fills the selected row and runs CheckConnectEnable itself. Prefilling row
+      // zero would race it and leave CONNECT enabled from a different row's remembered password.
+      if (target === 'choose') commands.personaList(host, port);
+      else {
+        commands.enterForm(host, port);
+        refreshFields(target === 'form');
+      }
+    }
+  };
+  const finishDirect = (): void => { if (!launchProfile()) restoreCard(); };
+  const prepareVirtual = (host: string, port: number, name: string): void => {
+    virtual = { host, port, name };
+    const all = (card?.personas() ?? []).map(acctFromRecord);
+    const matches = (r: AcctRecord) => r.host === host && r.port === port && r.name === name;
+    const local = all.find(matches);
+    db.replace([{ host, port, name, password: savedPasswordStandIn(1), savePassword: 1,
+      hometown: local?.hometown ?? '', gender: local?.gender ?? 0 }, ...all.filter(r => !matches(r))]);
+  };
+  const seedImportedName = (host: string, port: number): void => {
     const held = ext?.peek(MP_NAME_IMPORTED);
     if (!ext || !held) return;
     try { ext.apply([{ delete: MP_NAME_IMPORTED }]); } catch { return; }   // not taken: the next entry tries again
@@ -365,7 +490,17 @@ export function connectPersona(host: UiCommandHost, o: PersonaHostOptions): Pers
   const config: CardConfigFile = {
     contents: () => {
       if (!card) return { ...CONFIG_FILE_PLACEHOLDER };
-      card.setLogins(db.records().map(loginFromAcct));
+      // Keep the linked profile's credential out of both local card slots.
+      if (!virtual) card.setLogins(db.records().map(loginFromAcct));
+      else {
+        const at = virtual;
+        const matches = (r: AcctRecord) => r.host === at.host && r.port === at.port && r.name === at.name;
+        const rows = db.records().filter(r => !matches(r));
+        const original = card.personas().map(acctFromRecord);
+        const i = original.findIndex(matches);
+        if (i >= 0) rows.splice(i, 0, original[i]!);
+        card.setLogins(rows.map(loginFromAcct));
+      }
       saveUiVars();
       saveValves();
       return card.contents();
@@ -385,6 +520,8 @@ export function connectPersona(host: UiCommandHost, o: PersonaHostOptions): Pers
   // OPT-05i's five rows on the page (research 143 §5's owed call) and MENU-01a's seven, real on the form (PERSONA_FORM_CARD_ROWS_ADAPTATION).
   const real: Readonly<Record<string, UiCommandHandler>> = { ...o.menu.entries(), ...cardCommands.entries() };
   const dialog = (): string => o.machine().shell()?.currentName.toLowerCase() ?? '';
+  const onlinePicker = (): OnlinePicker | null =>
+    pick && dialog() === PERSONA_DIALOG.toLowerCase() && !o.lobby?.lanUp?.() ? pick : null;
   const onForm = (name: string): boolean => dialog() === PERSONA_DIALOG.toLowerCase()
     || (name !== 'MC_Changed' && (dialog() === ONLINE_OPTIONS_DIALOG.toLowerCase() || dialog() === OPTIONS_DIALOG.toLowerCase()));
   /**
@@ -421,11 +558,17 @@ export function connectPersona(host: UiCommandHost, o: PersonaHostOptions): Pers
   });
   const entered = (startDialog: string | null | undefined): void => {
     if (startDialog?.toLowerCase() !== PERSONA_DIALOG.toLowerCase()) return;
-    const first = o.universes.count > 0 ? o.universes.find(o.universes.name(0)) : null;
+    let first = o.universes.count > 0 ? o.universes.find(o.universes.name(0)) : null;
+    if (o.directName?.()) {
+      for (let i = 1; first && !first.universeStatus && i < o.universes.count; ++i) {
+        first = o.universes.find(o.universes.name(i));
+      }
+      if (!first?.universeStatus) return;
+    }
     if (!first) { log('[persona] no universe was read: the form has no HOST to list personas under'); return; }
     seedName(first.dns, first.port);
     commands.enterForm(first.dns, first.port);
     o.lobby?.connect?.(first.dns, first.port);                       // ONL-07: LobbyConnect's other half, so that CONNECT can log in from a deep link (research 157 §5)
   };
-  return { commands, db, card, config, cardCommands, entered, migrated };
+  return { commands, db, card, config, cardCommands, entered, migrated, onlinePicker, syncLinkedControls, finishDirect };
 }

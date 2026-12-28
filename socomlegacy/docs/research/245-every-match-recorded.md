@@ -103,7 +103,8 @@ match, `.s2r.part` while open, gzipped through `.s2r.tmp` and a rename at the cl
   wait (`REPLAYS_IDLE_LIMIT_MS`) includes it.
 
 **The environment** (W36.R3). `main.ts` reads, with `REPLAYS_DIR` set, `REPLAYS_BUDGET_MB` and `REPLAYS_KEEP_DAYS`
-through `replaysRetentionEnv`: unset or empty, the placeholders 2048 and 30 (§2); one to nine decimal digits not
+through `replaysRetentionEnv`: unset or empty, the placeholders 2048 and 30 (§2; since 2026-12-17, LATER 900, the
+budget's is the owner's 8192, bounded by the disk while unset, never below 2048); one to nine decimal digits not
 starting with 0, that number; anything else (`0`, `-1`, `2.5`, `1e3`, a space, `0x10`, `00`) a fatal start -- one
 `{"level":"fatal","msg":"REPLAYS_KEEP_DAYS must be a positive whole number of days (got \"forever\")"}` line on stderr
 and exit 2, before the directory is made or a port opened, as a bad `MAPS` stops it. They go to `ReplayFiles`
@@ -138,7 +139,7 @@ later task's measure.
 | name | value | what it is | settles it |
 |---|---|---|---|
 | `REPLAY_ID_PLACEHOLDER` | 16 | the replay id's form: that many hex digits of the SHA-256 of the file's path relative to `REPLAYS_DIR` (`replayId`, `sidecar.ts`); opaque, stable, short in `/replays/<id>`, 64 bits that never collide among one box's files | the owner's row on the replays (an id he would rather see), or PT-26's review of the route |
-| `REPLAYS_BUDGET_MB_PLACEHOLDER` | 2048 | `REPLAYS_BUDGET_MB`'s default, the megabytes of closed replays kept (`files.ts`); the spec's number (4.9) | the owner's row on the retention and the box's disk; PT-28's file size per hour |
+| `REPLAYS_BUDGET_MB_PLACEHOLDER` | 2048 | `REPLAYS_BUDGET_MB`'s default, the megabytes of closed replays kept (`files.ts`); the spec's number (4.9) | replaced 2026-12-17 (LATER 900) by `REPLAYS_BUDGET_MB_OWNER`, 8192: the owner's word of 2026-11-11, "8gb is good for now yeah across the board" -- an owner's setting, no longer a placeholder; unset, it is bounded at each sweep by the disk's free space less `REPLAYS_DISK_MARGIN_MB_ADAPTATION` (2048 MB, `diskBound.ts`, product track) but never below `REPLAYS_DISK_FLOOR_MB_RULING`, this row's 2048 (R3136: a default pass then deletes only what a 2048 MB pass would), and a set `REPLAYS_BUDGET_MB` always wins |
 | `REPLAYS_KEEP_DAYS_PLACEHOLDER` | 30 | `REPLAYS_KEEP_DAYS`' default, the days a closed replay is kept (`files.ts`); the spec's number (4.9) | the owner's row on the retention |
 
 ## 3. Retention
@@ -242,14 +243,15 @@ a pass took 0.42-0.53 s when it deleted nothing, 0.62-0.92 s when it deleted the
 goes on in the process until it exits; a sweep cut there leaves at worst an orphan sidecar (step 4).
 
 The values are §2's `REPLAYS_BUDGET_MB_PLACEHOLDER` (2048) and `REPLAYS_KEEP_DAYS_PLACEHOLDER` (30), unchanged; this
-task names no new placeholder.
+task names no new placeholder. (2026-12-17, LATER 900: the budget's default is now the owner's `REPLAYS_BUDGET_MB_OWNER`,
+8192, bounded by the disk when unset, never below 2048 -- §2's row.)
 
 ## 4. The listing and the fetch (PT-26)
 
 Written 2026-10-08 for PT-26 (W36.R2, W36.R4; review focus 3, 4, 5). The code: `packages/central/src/replay/http.ts`
 (new: `mountReplays`, `NODE_REPLAYS_FS`, `REPLAYS_ROUTES`, `REPLAYS_LIST_MAX_PLACEHOLDER`) and one mount line in
 `packages/central/src/main.ts`, inside the `REPLAYS_DIR` block: `mountReplays(NODE_REPLAYS_FS, services?.accounts ??
-null, { allowedOrigins, metricsToken: env['METRICS_TOKEN'] || undefined, dir: replaysDir, log })`, pushed onto the
+null, { allowedOrigins,  dir: replaysDir, log })`, pushed onto the
 server's `http` handlers before the `MatchServer` is made. `server.ts` is unchanged. A replay instrument with no
 original (`REPLAY_ADAPTATION`). The evidence is unit tests and one integration test of the real entry point
 (`packages/central/test/replayHttp.test.ts`), and the deploy's pins (`deployEnv.test.ts`); no game, browser, build or
@@ -268,40 +270,9 @@ A listing entry carries exactly those seven fields (RV-4 adds an eighth, `result
 never `accounts`, `bytes`, `endedAt`, `reason`, a path or a file name (the test scans the answer for the account ids,
 `accounts`, `.s2r` and the directory names). Every answer is `Cache-Control: no-store`; one log line each names the operation and the status, never the bearer, the id or a name.
 
-**Who sees a replay** (W36.R2, review focus 4). `Authorization: Bearer <x>`, matched as `bearerIdentify`'s
-(`/^Bearer\s+(\S+)$/i`):
-- `x` equal to `METRICS_TOKEN` (SHA-256 of both compared with `timingSafeEqual`, as `/metrics`' `metricsAllowed`) is
-  the operator: every replay, a dedicated room's (`accounts []`) among them.
-- else `x` goes to `AccountService.sessionOf` (a use of the session, as a lobby request is): a live session's account
-  sees the replays whose sidecar's `accounts` holds it -- a game's seats, players and watchers alike (§1).
-- anyone else -- no header, another scheme, a garbage, expired or logged-out ticket, `METRICS_TOKEN` unset (no bearer
-  is then the operator's), or a server without `DATA_DIR` (no accounts: only the operator) -- gets an empty listing
-  and 404 on every fetch, and no file is read for them. A stranger's 404 is the same answer as an id no sidecar names
-  (status, header names, body), so it does not tell a replay exists; never 403.
-- `/metrics`' loopback rule is **not** taken: behind the tunnel, `cloudflared` reaches the server from the loopback.
-- A `sessionOf` that throws is 500 with no body and its class logged.
+This part isn't published.
 
-**The fetch never builds a path from the request** (review focus 3). The raw path's part after `/replays/` must be
-exactly `REPLAY_ID_PATTERN` (16 lower-case hex digits, §2), tested before any decoding and before any file is touched:
-`..`, `%2e%2e` in either case, `..%2f`, a backslash, `D:`, `C:/...`, a NUL raw or as `%00`, a doubled '/', an
-absolute path, `%2F`, an upper-case, short, long or non-hex id, a trailing '/', `.s2r` or space, and a room's path
-are each 404 with a counting file system that recorded no call (31 forms). A well-formed id is looked up among the
-scan's sidecars; the file served is the `.s2r` the scan found beside its sidecar, by the names `readdir` gave.
-
-**The scan** (review focus 5). A directory's read lists `REPLAYS_DIR`'s directories and in each
-takes every regular file `<stem>.s2r.json` whose regular file `<stem>.s2r` stands beside it; it reads that sidecar
-(`readSidecar`, read-only) and keeps it only if its shape is sound and its `id` equals `replayId('<dir>/<stem>.s2r')`
--- the path the scan found it at. So:
-- a `.part` is never listed or served: `<stem>.s2r.part` is no `.s2r`, a sidecar named for it (`.s2r.part.json`) is
-  no `.s2r.json`, and a sidecar beside a `.part` whose `.s2r` is absent names nothing -- tested with forged sidecars
-  of both kinds, even for the operator;
-- a sidecar copied beside another file (its `id` another path's) names nothing, and never doubles the original;
-- a symbolic link, a `.tmp`, a file at the top level and a sidecar of another shape are passed over.
-
-**The index, cached by each directory's mtime** (PT-26's review, F2; `SidecarIndex` in `http.ts`). The first
-version had no cache and scanned afresh at every request. The review measured one listing over 2000 sidecars at about
-1.08 s of libuv's thread pool on the owner's host -- the pool the recorders' writes use -- so a logged-in account at
-the request-rate limit could have stalled recordings. Now:
+**The index, cached by each directory's mtime** (PT-26's review, F2; `SidecarIndex` in `http.ts`). How it works:
 - A request stats `REPLAYS_DIR` and each room directory it holds: 1 + R stats. It re-reads (`readdir` and that
   directory's sidecars) only a directory whose mtime moved since its last read, and re-lists the top only when the
   top's mtime moved. The sidecars' parsed contents are held in memory, a few hundred bytes each.
@@ -314,18 +285,8 @@ the request-rate limit could have stalled recordings. Now:
   every request until it is older. So a change in the same mtime tick as the read is never missed. The value is not
   chosen: it is the coarsest mtime resolution among the file systems a box may use (FAT's 2 s; ext4, XFS, NTFS and
   APFS are finer).
-- **Single-flight:** requests that arrive while a walk runs share it. However many come at once, the listings hold at
-  most one of the pool's threads (four by default), and the recorders keep the others. Such a request's answer is at
-  most that one walk's duration old.
 
-**The cost before and after** (derived from the pool operations, not measured; the 1.08 s is the review's
-measurement). Before, each request made 1 + R `readdir`s plus N `readFile`s. Each `readFile` is about four pool
-operations (open, fstat, read, close), so N = 2000 made 8,000-10,000 operations, R from a handful (dedicated rooms)
-to N (a directory per game): about 1.08 s, so about 0.1 ms an operation. After, with nothing changed, it makes 1 + R
-stats and no read:
-- under a millisecond when the replays sit in a few room directories;
-- about 0.2 s in the worst layout (2000 game directories of one file each), on one pool thread at a time because of
-  the single-flight.
+This part isn't published.
 
 A change costs one directory's `readdir` and its sidecars' reads. The tests hold:
 - a second listing with nothing changed makes exactly `stat .` and one `stat` per room, no `readdir` and no
@@ -335,73 +296,19 @@ A change costs one directory's `readdir` and its sidecars' reads. The tests hold
 - a directory changed within the window while its mtime is held still is read again;
 - six concurrent requests make one top `stat` and one read of each sidecar.
 
-**The fetch's stream** (PT-26's review, F1, blocking). The first version piped the file into the response. A client
-that aborted mid-download left the stream unpiped but never destroyed, so its descriptor stayed open: the review held
-3 descriptors after 3 aborted 4 MB fetches. At the request-rate limit that would exhaust the process's descriptors in
-about a minute (the systemd unit sets no `LimitNOFILE`), and the `EMFILE` that follows breaks the WebSockets and the
-recordings. Now:
-- the stream is joined to the response by `pipeline`, so an aborted client destroys the stream;
-- a client that left during the scan gets no stream opened at all;
-- an error before the file opens (the file swept between the scan and the read) is a 404, with the stream destroyed;
-- a read error after the headers cuts the response short of its `content-length`, with no second answer and one error
-  line logged.
-
-The tests:
-- three clients that destroy their sockets after the first chunk of a 32 MB file each leave their stream destroyed
-  and closed (RED before the fix: "not within 3000 ms");
-- a stream that fails after the headers gives the client a 200 that is not `complete`, one `http: 200` log line and
-  one error line;
-- a file unlinked at the `stat` or at the open is a 404 with CORS, not a 500 (the review's non-blocking 2).
-
-**A stalled download is cut, which bounds the server's stop** (the sprint 36 close, review A). `stop()` ends in
-`http.close()`, which waits for every open connection, and `pipeline` has no deadline: a client that stopped reading a
-large replay held the stop open for ever -- past the recordings' bounded wait (`REPLAYS_IDLE_LIMIT_MS`), until the
-supervisor's kill at 1300 s (`stop_grace_period`, `TimeoutStopSec`), which loses the logins' final flush
-(`shutdownOnSignals`, `server.ts`, flushes the accounts' sessions only once `stop()` has resolved). The
-review reproduced it with a paused socket on a 32 MB file: `http.close()` had not resolved after 8 s and the file's
-descriptor was still open. Now the fetch's response sets `res.setTimeout(REPLAYS_STREAM_IDLE_PLACEHOLDER)` (30 s; the
-option `streamIdleMs` for a test): when no byte has moved on the socket for that long, the stream and the response are
-destroyed and one `stalled` line is logged (`level: warn`, the operation, never the id or the bearer). Node restarts
-that timer at every write the socket completes, and after the response its own keep-alive timeout replaces it, so the
-timer is the fetch's only. **A stop is then held by a stalled fetch for at most the timeout** after its last byte
-moved. The tests (`replayHttp.test.ts`, "a stalled download never holds the server's stop"):
-- a raw client that sends the request and pauses its socket, against a 32 MB file and a 300 ms timeout: the stream is
-  destroyed and closed (not sooner than half the timeout), and `http.close()` then resolves with the client still
-  connected (RED before the fix: "not within 5000 ms: the stalled fetch's stream destroyed and closed");
-- a client that pauses 50 ms after every chunk for three seconds, against a 1000 ms timeout, receives the whole 32 MB,
-  `complete`. On this host (Windows) a socket's write completes only as the reader's window reopens, so such a reader
-  leaves gaps of about 250 ms between completed writes (measured by a scratch script, not a test): a reader slow enough
-  that no write completes within the timeout is a stalled one, by this rule.
-
-**CORS** (W36.R4) is `lobbyHttp`'s rule: an `Origin` in `ALLOWED_ORIGINS`, echoed with `Vary: Origin` on every
-answer (200, 400, 404, 405, the preflight), never `*`; any other `Origin`, and a request with none, is 403 with no CORS
-header and no file read -- the operator's bearer included, so an operator's `curl` sends an allowed `Origin`. With
-`ALLOWED_ORIGINS` empty every request is 403, as the lobby's.
+This part isn't published.
 
 **The drain.** `DRAIN_REFUSED_PATHS` (`server.ts`) refuses, during a drain, the `POST`s that would start something new
 (a login, an account, a game, a join); a session's own requests are answered as ever. A replay's listing and fetch are
 `GET`s that start nothing and hold no room, so the drain's design does not ask for them: they are not added, and
 `server.ts` is untouched.
 
-**The mount and the public surface** (W36.R4). With `REPLAYS_DIR` unset the handler is not mounted and both paths are
-the server's own 404 (no CORS header): the integration test starts `main.ts` (on the fixtures' MP2, port 0) twice,
-with and without `REPLAYS_DIR`, both with `DATA_DIR`, `ALLOWED_ORIGINS` and `METRICS_TOKEN`; with it, a created and
-logged-in participant's ticket gets 200 on both routes, a second account's 404 and an empty listing, the operator's
-200 on both; without it, 404 on both for the operator too. After those passed, in the same commit:
-`deployEnv.test.ts`'s `PUBLIC` is `/health`, `/replays`, `/replays/<id>`, `/rooms`, `/ws` (the server's paths now
-include `REPLAYS_ROUTES` when `main.ts` mounts the handler), the README's first paragraph names both routes and who
-they answer, and the documented tunnel ingress is `^/(ws|health|rooms|replays(/[0-9a-f]{16})?)$` -- tested to pass
-every public path and to refuse `/metrics`, `/replays/`, an upper-case, short, long or suffixed id, `..`, `%2e%2e`
-and the service paths. The live tunnel and the box are the owner's: his deploy widens the rule and sets
-`REPLAYS_DIR`; nothing is deployed. Caddy already proxies every path but `/metrics`, so its file needs no change
-~~(its comment's list of public paths still names the three)~~ (its comment corrected by RE-8, §7: it names the five,
-`/replays` and `/replays/<id>` with `REPLAYS_DIR` set, and the services' routes with `DATA_DIR` set).
+This part isn't published.
 
 ### 4.1 Placeholders
 
 | name | value | what it is | settles it |
 |---|---|---|---|
-| `REPLAYS_STREAM_IDLE_PLACEHOLDER` | 30000 | how long (ms) a `/replays/<id>` response may move no byte on its socket before it is cut (`http.ts`, `res.setTimeout`); bounds a stalled fetch's hold on the server's `stop()` (§4, "A stalled download is cut"). Chosen: long beside a reader still reading (a background tab, a congested link's retransmissions), short beside the supervisor's 1300 s grace. A bound no original has | a measure of the hosted fetches' pauses, or the owner's row on the replays |
 | `REPLAYS_LIST_MAX_PLACEHOLDER` | 100 | the most entries one `/replays` listing returns; `limit` is capped at it and is it when absent (`http.ts`). A page of a list no original has | the owner's row on where replays appear in the front end (its list's page), or PT-27's use of the listing |
 
 ## 5. Watching by URL from the test room (PT-27)
@@ -474,18 +381,14 @@ it holds no ticket. So `mount.ts`'s own deps carry the server but **no ticket**,
 is there for a page that does hold one. Until the owner places replays in the front end (the owner's row, below), a
 participant's hosted replay -- visible by account only (W36.R2) -- answers 404 to the test room; only a replay an
 anonymous caller may see could play there, and under W36.R2 none is. Nothing was made to carry the ticket across pages:
-that would put it in storage or the address, which `connectHost.ts`'s header and research 169 §6.2 rule out (OT.R22, `../plans/2026-10-02-online-path-target.md:215`).
+that would put it in storage or the address, which `connectHost.ts`'s header and an unpublished note rule out (OT.R22, `../plans/2026-10-02-online-path-target.md:215`).
 
 **What a run against the hosted server would need** (not done here; the owner's deploy):
 - PT-26's routes on the server (`REPLAYS_DIR` set) and the tunnel's ingress widened to `/replays` (W36.R4).
 - The development page's origin (for example `http://localhost:5304`) in the server's `ALLOWED_ORIGINS`: a
-  cross-origin fetch with `Authorization` is preflighted, and §4's CORS answers 403 to any other origin.
+  cross-origin fetch with `Authorization` is preflighted.
 
-**The address's `server=`.** Under `?devmode` on a development build -- the only place the replay mode exists -- the
-address's `server=` names the configured server (`netSettings`), as it names where the account requests go there
-(`accountServiceBase`). A crafted development link can therefore name another server; it gets a bearer only from a
-page that holds a ticket, which the test room does not. A front-end placement that holds one must pin the server as
-the account requests are pinned (HARD-SEAT's `matchSocketUrl` rule), and the owner's row says so.
+This part isn't published.
 
 No value here is chosen: the route, the id's form and the bearer are PT-26's contract, and the sentences are words.
 No `*_PLACEHOLDER` or `*_READING` is added.
@@ -511,6 +414,7 @@ and not a production box. The command, twice, the same map and load, the second 
 and 8 spectators -- **about 6.9 KB/s, about 24.8 MB an hour** (extrapolated from the 300 s run, linear in time; a match
 with fewer bodies is smaller). Its sidecar, 1,030 bytes, named the 24 bots and `accounts: []` (a dedicated room). Under the
 2048 MiB budget (2^20 bytes each, as the sweep counts) that is about 87 hours of full 16-player play, or about 346 fifteen-minute full matches.
+(2026-12-17, LATER 900: the default is now the owner's 8192 MiB, four times that: about 348 hours, some 14 days, of full play.)
 
 **The close.** The match ended at 00:08:53.451Z (the sidecar's `endedAt`); the `.s2r` landed at 00:08:53.578Z and its
 sidecar at 00:08:53.582Z -- **about 127 ms** for the gzip of 2 MB and the rename, off the tick (the stop's
@@ -529,7 +433,7 @@ Written 2026-10-10T03:27Z for RE-8 of web sprint 38 (the plan `docs/plans/2026-1
 its RE-8 row and W38.R1). It closes what §1, §3 and §4 left owed: a `.s2r` without a sidecar was never listed or swept
 (§1, "When it is not"; §3's table), a stale `.part` showed only in the sweep's line (§3, "The log"), two sweeps in a row
 could pass the stop's `REPLAYS_IDLE_LIMIT_MS` at about 7,500-12,000 replays (§3, "Its cost"), and the Caddyfile's
-comment named three public paths (§4). The code: `packages/match/src/replay/retention.ts` (`SweepState`, the orphan
+comment named three public paths. The code: `packages/match/src/replay/retention.ts` (`SweepState`, the orphan
 and `.part` rules, the bounded pass, `REPLAYS_SWEEP_CAP_PLACEHOLDER`, `REPLAYS_PART_STALE_PLACEHOLDER`),
 `packages/match/src/replay/files.ts` (`ReplayFiles.retention`, its live set, the note at each finish),
 `packages/central/src/replay/http.ts` (the operator's `orphans`); the comment in `deploy/Caddyfile` and two sentences of
@@ -687,17 +591,12 @@ pass at most the cap; 12,000 replays all past `keepDays` go at most 2,000 a pass
 
 ### The Caddy comment
 
-`deploy/Caddyfile`'s comment named `/health`, `/rooms` and `/ws` as the public paths. It now names the five
-(`deployEnv.test.ts`'s `PUBLIC`): `/health`, `/rooms` and `/ws`, and with `REPLAYS_DIR` set `GET /replays` and
-`/replays/<id>` (who sees what, §4). It also says that every path but `/metrics` is proxied, so with `DATA_DIR` set the
-services' routes (`/account/*`, `/lobby/*`, `/texts/*`, `/clan/invitations`) pass too, and anything else is the server's
-404. The matcher and the proxy are unchanged. `deploy/README.md`'s retention sentence (it said the sweep never touches
-a replay without a sidecar) and its `/replays` paragraph (the operator's `orphans`) say the same as this section.
+This part isn't published.
 
 ### For `agent/modern-ui` (W38.R1)
 
 The segment HTTP changes additively only:
-- `GET /replays` with the operator's bearer (`METRICS_TOKEN`) gains one key, `orphans`, an array of `{ id, file,
+- `GET /replays` for the operator gains one key, `orphans`, an array of `{ id, file,
   bytes, modifiedAt }`, always present for the operator (empty when there are none).
 - A participant's or anyone else's answer is unchanged: `{ replays: [...] }`, the same seven fields an entry.
 - `GET /replays/<id>`, `/segments` and `/segments/<n>.s2r` are unchanged.
@@ -766,22 +665,13 @@ sidecar's result ..."). No server process, browser, build or deploy was run.
   (`http.ts:433-439`). So:
   - **who asks is filtered before the limit.** A participant's page holds only their own replays and is full when
     they have more. With 120 of their own among 400, they see 100, then 20 and no `next`.
-  - **nothing about another account leaks through the cursor.** The answer carries no count, no gap and no other
-    account's id. A cursor names only a place in the order: the caller's own last entry, or, forged or another
-    account's, a place in the order that tells nothing of whose replays lie around it. The test compares whole answer
-    bodies, `next` included, between a directory of 400 and one holding only the participant's 120, and gets them
-    equal. It does the same for another account's cursor.
+  - This part isn't published.
   - **added and swept replays move no later page.** A replay added between pages is newer than the cursor (or, if it
     started earlier, takes its place in the order once). A replay swept is simply absent, even when it is the one the
     cursor names, since the place is compared, not looked up. The test adds the newest replay and sweeps one the first
     page showed, one the second would have shown, and the one the cursor names; the later pages are then exactly
     today's listing after the cursor, once each.
-- **A malformed cursor** is the route's existing bad request: the 400 a bad `limit` gets, with no body, the same CORS
-  headers, before the bearer is read, so the same answer for anyone (`http.ts:410`). Never a 500. The form is
-  canonical base64url of two times in the server's form (`retention.ts`'s `isoMs`: `toISOString()`'s 24 characters)
-  and an id (`REPLAY_ID_PATTERN`), with '|' between them. A `before` longer than that form's own length (`CURSOR_MAX`,
-  computed from the form, not a chosen bound) is refused before it is decoded. The test runs 15 forms, each for the
-  operator, a participant and a garbage bearer.
+- This part isn't published.
 - **The operator** pages the same way. Their answer keeps `orphans` (§7) on every page, as the newest `limit` of them;
   the orphans are not paged.
 

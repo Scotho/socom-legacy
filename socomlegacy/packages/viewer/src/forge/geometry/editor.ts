@@ -20,10 +20,10 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import type { LoadedMap, LoadedMesh } from '../../loadMap';
 import type { GroundData } from '../../mover';
 import { buildWorld, GeometryStore, TextureStore, type WorldView } from '../../world';
-import { commonGroundSurface, FLOOR_NORMAL_Y_MIN, floorOrWall, floorWordsOf, wallWordsOf } from './collision';
+import { commonGroundSurface, FLOOR_NORMAL_Y_MIN, floorOrWall, floorWordsOf, hullOfMesh, wallWordsOf } from './collision';
 import { displacementGrid, makeDisplacement, sculpt } from './displacement';
 import { add, cloneMesh, cross, dot, edgeKey, edgeMap, edgeOfKey, faceNormal, normalize, scale, sub, facePoints, faceVerts, length, liveFaces, polygonNormal, triangulate, vertPos, type EditMesh, type TextureMapping, type Vec3 } from './editMesh';
-import { buildHullWith, CLIMB_FLAG_DEFAULT, CLIMB_FLAGS, LADDER_CLIMB_FLAG, climbFlagOf, COLLISION_TYPES, collisionTypeOf, followersOf, hullGeometryOf, moveFollower, readByCamera, surfaceFieldsOf, twinIndexOf, withCollisionType, withSurfaceChange, withTwins, wordsOf, type CollisionType, type SurfaceChange, type SurfaceFields } from './hullGeometry';
+import { buildHullWith, CLIMB_FLAG_DEFAULT, CLIMB_FLAGS, LADDER_CLIMB_FLAG, climbFlagOf, COLLISION_TYPES, collisionTypeOf, deleteWholeObject, followersOf, HAND_COLLISION_WENT, hullGeometryOf, meshOfPolys, moveFollower, polysOfHullObject, readByCamera, surfaceFieldsOf, twinIndexOf, withCollisionType, withSurfaceChange, withTwins, wordsOf, type CollisionType, type SurfaceChange, type SurfaceFields } from './hullGeometry';
 import { HULL_COLOUR_BY, HULL_COLOURS, HULL_PROPERTY_VALUES, MATERIAL_COUNT, materialColour, materialLabel, materialName, slideValueOf, type HullColourBy, type HullViewPoly } from '../hull';
 import { slideKindOfFlags } from '../../steepSlide';
 import { lastRefusal } from './topology';
@@ -43,7 +43,7 @@ import type { FloorLook } from './blank';
 import type { Surface } from './collision';
 import { adjustMapping, align, alignToView, applyTexture, faceUvs, fitToRect, justify, mappedUv, moveUvs, transformUvs, medianTexelScale, pasteLook, refreshUvs, resetMapping, sampleFace, setDetail, textureState, textureTexelScales, worldAligned, type DetailChange, type FaceLook, type Justify, type MappingChange, type TextureSize, type TextureState } from './texturing';
 import {
-  addObject, buildHull, cloneGeometry, compileDraws, objectFacesIndex, duplicateObject, facesCopy, geometryOfMap, inPlaceCopy, markReshaped, mergeObjects, mul4, objectCopy, objectFaces, objectVerts, removeObject, separateFaces, transformObject, worldSectionsOf,
+  addObject, buildHull, cloneGeometry, compileDraws, objectFacesIndex, duplicateObject, facesCopy, geometryOfMap, inPlaceCopy, markReshaped, mergeObjects, mul4, objectCopy, objectFaces, objectVerts, separateFaces, transformObject, worldSectionsOf,
   type GeoObjectCopy,
   type GeoObject, type WorldGeometry,
 } from './world';
@@ -1377,7 +1377,9 @@ export class GeometryEditor {
       if (this.isHidden(o)) continue;
       const groups = meshes.get(o.mesh);
       if (o.group === undefined) meshes.set(o.mesh, null);
-      else if (groups !== null) meshes.set(o.mesh, new Set([...(groups ?? []), o.group]));
+      // Added to the mesh's one set (reader 4's H2: the set was copied for each object of the mesh).
+      else if (groups === undefined) meshes.set(o.mesh, new Set<number | undefined>([o.group]));
+      else if (groups !== null) groups.add(o.group);
     }
     // Each edge once (its two points' indices as one number, no text key: a disc map has tens of thousands; performance
     // step 1, 2026-12-05), written straight into the arrays the lines draw from.
@@ -1969,21 +1971,28 @@ export class GeometryEditor {
     this.redrawWorld();                                        // from the drawn geometry, on either layer
   }
 
-  /** The objects `ids` deleted: a made one taken out, a map section's faces taken away (its hull with them at Build). */
+  /**
+   * The objects `ids` deleted: a made one taken out, a map section's faces taken away (its hull with them at Build) --
+   * and its collision edited by hand with it (`deleteWholeObject`; rows 28 and 31 of the Forge review of 2026-12-22:
+   * Build put the edited copy back whole, an invisible wall). On the Collision layer the object deleted is the
+   * collision itself, as before.
+   */
   deleteObjects(ids: readonly string[]): void {
     const geo = this.geo;
     if (!geo || this.active || !ids.length) return;
+    let handMade = 0;
     this.edit('Delete geometry', () => {
       let any = false;
       for (const id of ids) {
         const o = this.objectById(id);
         if (!o) continue;
-        if (o.group === undefined) removeObject(geo, id); else deleteFaces(o.mesh, objectFaces(o));
+        handMade += deleteWholeObject(geo, this.collisionOn ? null : this.hullGeo, o);
         markReshaped(o);
         any = true;
       }
       return any;
     }, { selectionTouched: false });
+    if (handMade) this.deps.say(HAND_COLLISION_WENT);            // said once, after the step: what a maker did by hand went too
   }
 
   /**
@@ -2434,6 +2443,12 @@ export class GeometryEditor {
   }
 
   restoreSnapshot(s: GeometrySnapshot | null): void {
+    // A paint stroke still open (Ctrl+Z with the paint button held) goes with the geometry it painted on, unrecorded
+    // (the Forge review of 2026-12-22, row 33): its release used to record a step holding none of its faces, which
+    // emptied the redo list, so the edit just undone could not be brought back. The stroke is not ended here
+    // (`endStroke` records it), and undo is not refused while a button is held: undo while flying is deliberate.
+    if (this.vstroke) { this.vstroke.parts.clear(); this.vstroke.objects.clear(); this.vstroke.allParts.clear(); this.vstroke.allObjects.clear(); }
+    if (this.stroke || this.vstroke) { this.stroke = null; this.vstroke = null; clearGroup(this.strokeLayer); }
     this.lastSnap = s;                                         // the state now: a paint's step after it builds on it
     this.lastSnapAt = this.editCount;
     this.previewObjectTransform('position', null);             // an undo mid field drag: the drag's preview let go first
@@ -4404,13 +4419,14 @@ export class GeometryEditor {
   private deleteSelection(): void {
     if (!this.geo) return;
     const geo = this.geo;
+    let handMade = 0;
     this.edit('Delete geometry', () => {
       if (!this.sel.objects.size) return false;
       for (const id of this.sel.objects) {
         const o = this.objectById(id);
         if (!o) continue;
         const items = this.sel.items.get(id);
-        if (this.sel.mode === 'object') { if (o.group === undefined) removeObject(geo, id); else deleteFaces(o.mesh, objectFaces(o)); }
+        if (this.sel.mode === 'object') handMade += deleteWholeObject(geo, this.collisionOn ? null : this.hullGeo, o);   // its edited collision with it (rows 28, 31)
         else if (this.sel.mode === 'face' && items) deleteFaces(o.mesh, items as Set<number>);
         else if (this.sel.mode === 'point' && items) deleteVerts(o.mesh, items as Set<number>);
         else if (this.sel.mode === 'edge' && items) deleteEdges(o.mesh, [...items].map((k) => edgeOfKey(k as string)));
@@ -4419,6 +4435,7 @@ export class GeometryEditor {
       this.sel = emptySelection(this.sel.mode);
       return true;
     });
+    if (handMade) this.deps.say(HAND_COLLISION_WENT);
   }
 
   /**
@@ -4549,6 +4566,17 @@ export class GeometryEditor {
     let error = '';
     let merged = false;
     let made = 0;
+    // The two objects as they stood, for a bridge that is then refused (the Forge review of 2026-12-22, row 34): the
+    // second object is merged into the first before the bridge is known to work, so a refusal used to leave it merged --
+    // gone as an object, with no step to undo and the selection still naming it; a person's own object taken into a
+    // section of the map. Put back whole (as Connect puts a mesh back, `meshSaver`), the refusal changes nothing.
+    const saved = meshSaver();
+    let objectsWas: GeoObject[] | null = null;
+    const refused = (why: string): false => {
+      error = why;
+      if (objectsWas) { saved.restore(); geo.objects = objectsWas; merged = false; }
+      return false;
+    };
     this.edit(`Bridge ${what}`, () => {
       // Two meshes: the second object into the first (a map's section always takes the other in), its items renumbered.
       if (one.o.mesh !== two.o.mesh) {
@@ -4559,7 +4587,9 @@ export class GeometryEditor {
         let k = 0;
         src.faces.forEach((f, i) => { if (f) faceAt.set(i, faceBase + k++); });
         const item = mode === 'face' ? faceAt.get(two.item as number)! : edgeOfKey(two.item as string).map((v) => v + vertBase).join('_');
-        if (!mergeObjects(geo, [into.id, two.o.id])) { error = 'The two objects could not be merged'; return false; }
+        saved.save(into.mesh);
+        objectsWas = geo.objects;
+        if (!mergeObjects(geo, [into.id, two.o.id])) return refused('The two objects could not be merged');
         two = { o: into, item };
         merged = true;
       }
@@ -4570,7 +4600,7 @@ export class GeometryEditor {
       const r = mode === 'face'
         ? bridgeFaces(m, one.item as number, two.item as number, this.tp('bridge', 'segments'))
         : bridgeEdges(m, edgeOfKey(one.item as string) as [number, number], edgeOfKey(two.item as string) as [number, number]);
-      if ('error' in r) { error = r.error; return false; }
+      if ('error' in r) return refused(r.error);
       // The new faces' texture: world-aligned at the source's texel scale (as an extrude's walls), their UVs laid.
       for (const f of r.faces) { const face = m.faces[f]; if (face) face.mapping = worldAligned(faceNormal(m, f), texel); }
       refreshUvs(m, r.faces, this.size);
@@ -5113,8 +5143,47 @@ export class GeometryEditor {
     if (parts.length < 2) { this.deps.say('Merge Meshes: select two or more objects (map sections are one mesh already)', true); return; }
     let into: GeoObject | null = null;
     this.edit('Merge meshes', () => {
+      // The collision of every part, kept through the merge (the Forge review of 2026-12-22, rows 23 and 53). A shape
+      // with collision of its OWN -- stairs' ramp, a ladder's climb, a railing's or a column's box, any solid's edited by
+      // hand -- keeps it as a collision object beside it (`setShapeHull`), and the merge moved the faces alone: stairs
+      // first and a box second, Build used the ramp and the box was walked through; a box first, the ramp was dropped
+      // and the steps collided one by one. So where a part has collision of its own, the merged object is given all of
+      // it: each part's own where it has one, else what its faces make (as Build makes it of a solid object), and the
+      // collision objects of the parts merged away go. Made solids only, and not on the Collision layer: a map section
+      // keeps its own hull, as before.
+      const hulls = this.hullGeo?.objects ?? [];
+      const ownOf = (o: GeoObject): GeoObject | undefined => hulls.find((h) => h.hullOf === o.id && h.manual);
+      // A part whose collision its maker DELETED on the Collision layer (`clearedSolids`) has none, and carries none
+      // (#1236, reader 1's F1): Build makes it no collision, so the merge may not give it back what its faces would make.
+      const cleared = new Set(this.hullGeo?.clearedSolids ?? []);
+      const carried = !this.collisionOn && parts[0]!.group === undefined && parts.some((o) => ownOf(o) || cleared.has(o.id))
+        ? parts.flatMap((o) => {
+          if (cleared.has(o.id)) return [];
+          const own = ownOf(o);
+          if (own) return polysOfHullObject(own, o.solid ?? null).map((p) => ({ points: p.points, surface: p.surface }));
+          return o.solid ? hullOfMesh(o.mesh, floorOrWall(o.solid), objectFaces(o)) : [];
+        })
+        : null;
+      const solid = parts.find((o) => o.solid)?.solid;
       into = mergeObjects(geo, parts.map((o) => o.id));
       if (!into) return false;
+      if (carried && this.hullGeo) {
+        const gone = new Set(parts.slice(1).map((o) => o.id));
+        this.hullGeo.objects = this.hullGeo.objects.filter((h) => h.hullOf === undefined || !gone.has(h.hullOf));
+        // The merged object is solid where any part was (its collision is the carried one, not what its faces make).
+        if (!into.solid && solid && carried.length) into.solid = [...solid] as Surface;
+        const kept = into.id;
+        const others = (this.hullGeo.clearedSolids ?? []).filter((id) => id !== kept && !gone.has(id));
+        if (carried.length) {
+          // It has the carried collision now, so it is no longer one whose collision was deleted.
+          this.setShapeHull(into, meshOfPolys(carried));
+          if (others.length) this.hullGeo.clearedSolids = others; else delete this.hullGeo.clearedSolids;
+        } else {
+          // No part had any collision left (each deleted, or not solid): the merged object has none either.
+          this.hullGeo.objects = this.hullGeo.objects.filter((h) => h.hullOf !== kept);
+          if (into.solid) this.hullGeo.clearedSolids = [...others, kept]; else if (others.length) this.hullGeo.clearedSolids = others; else delete this.hullGeo.clearedSolids;
+        }
+      }
       markReshaped(into);
       const sel = emptySelection('object');
       sel.objects.add(into.id);

@@ -14,7 +14,7 @@ import { GRAPHICS_BACKEND_KEY } from '../src/graphicsBackend';
 import { ADAPTIVE_V2_ADAPTATION } from '../src/matchViewport';
 import { PAGE_SETTING_KEYS } from '../src/pageStore';
 import { pagePicture } from '../src/picture';
-import { PRESET_VALUES, readVideoSettingsV2, VIDEO_SETTINGS_KEY_V2, videoRowsKeeperV2, videoSettingsKeeperV2, type Rows } from '../src/videoSettings';
+import { PRESET_VALUES, readVideoSettingsV2, renderCapForV2, VIDEO_SETTINGS_KEY_V2, videoRowsKeeperV2, videoSettingsKeeperV2, type Rows } from '../src/videoSettings';
 
 /**
  * VS-7 (the video settings plan, product track; VS.R7 and the spec §4.4 items 2 and 3): Automatic's start per device
@@ -105,6 +105,34 @@ describe('VS-7: the first-match probe (the spec §4.4 item 3)', () => {
     }
     const s = memory();
     expect(feed(firstMatchProbe('auto', 'standard', { ...s, renderer: 'R' })!, 21, 3)).toEqual(PRESET_VALUES.performance);
+  });
+
+  it('MAC-SHARP: a 60 Hz Mac with a named Apple chip starts at full sharpness and keeps it; a slow one is still taken down', () => {
+    const M2 = 'ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)';
+    const cls = detectDeviceClass({ userAgent: '', renderer: M2, software: false, touch: false, deviceMemory: 8, xboxPick: false });
+    const cap = (rows: Rows): number => renderCapForV2(rows.renderScalePct, rows.ceiling, 2, false, 1512, 860).ratioCap;
+    expect(cap(autoResolved(cls, () => null, M2))).toBe(2);
+    const steady = memory();
+    feed(firstMatchProbe('auto', cls, { ...steady, renderer: M2 })!, 16.7, 3);
+    expect(cap(autoResolved(cls, steady.read, M2))).toBe(2);
+    const slow = memory();
+    feed(firstMatchProbe('auto', cls, { ...slow, renderer: M2 })!, 25, 3);
+    expect(cap(autoResolved(cls, slow.read, M2))).toBe(1);
+    expect(autoAdaptiveOptions('auto', cls)).toMatchObject({ floorShare: 0.5 });             // and in a match down to what it drew before
+  });
+
+  it('MAC-SHARP: the start moves the sharpness alone, and a Mac with a result saved as standard has it at its next match', () => {
+    const { ceiling: _h, ...high } = CLASS_START_ADAPTATION.high, { ceiling: _s, ...standard } = CLASS_START_ADAPTATION.standard;
+    expect(high).toEqual(standard);                                                        // shadows, smoothing, filtering, detail, renderer: as before
+    const M2 = 'ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)', at = { now: 1000, release: '9.9.9' };
+    const cls = detectDeviceClass({ userAgent: '', renderer: M2, software: false, touch: false, deviceMemory: 8, xboxPick: false });
+    for (const preset of ['balanced', 'performance'] as const) {
+      const s = memory();
+      s.write(VIDEO_AUTO_KEY, JSON.stringify({ deviceClass: 'standard', renderer: M2, preset, savedAt: 999, release: '9.9.9', how: 'window' }));
+      expect(autoResolved('standard', s.read, M2, at), preset).toEqual(PRESET_VALUES[preset]);   // the record itself still stands
+      expect(autoResolved(cls, s.read, M2, at), preset).toEqual(PRESET_VALUES.quality);          // but not for the class the Mac is now
+      expect(firstMatchProbe('auto', cls, { ...s, renderer: M2, ...at, now: () => at.now }), preset).toBeInstanceOf(FirstMatchProbe);
+    }
   });
 
   it('under 10 ms at full scale: one preset up (standard: Quality; high held at Quality); not at full scale: unchanged', () => {

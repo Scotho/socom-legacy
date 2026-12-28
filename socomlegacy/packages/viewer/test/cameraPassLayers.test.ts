@@ -72,7 +72,9 @@ describe("LATER 1005: the camera's four side probes take the camera's can-see re
 });
 
 describe("LATER 1005: the page's camera passes the region read after the previous pass", () => {
-  const floorAt = (region: number): WorldPoly => quad([-200, 0, -200, 200, 0, -200, 200, 0, 200, -200, 0, 200], 'worldmodel/floor', 3, region);
+  // Wound with its own normal up, as the disc's floors are: its owner carries a node's flag word, and the camera's floor
+  // probe is the one-sided column (`FUN_0031dfd0` -> `FUN_002d49c0`; research 281 s8). (Was wound face down.)
+  const floorAt = (region: number): WorldPoly => quad([-200, 0, -200, -200, 0, 200, 200, 0, 200, 200, 0, -200], 'worldmodel/floor', 3, region);
   const tickAim = (cam: PlayerCamera): Vec3 => {
     cam.tick([0, 0, 0], 0, 0, STANCE.stand.rootY);
     return cam.view(1).aim.eye;

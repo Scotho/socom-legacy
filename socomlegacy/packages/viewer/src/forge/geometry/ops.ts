@@ -159,6 +159,8 @@ export function weldVerts(m: EditMesh, verts: readonly number[]): number | null 
     // Drop corners on the same point back to back.
     face.corners = face.corners.filter((c, i) => m.cVert[c] !== m.cVert[face.corners[(i + 1) % face.corners.length]!]);
     face.normal = null;
+    // A displacement is a four-cornered face's (`./displacement`): a weld that takes a corner takes it too (LATER 3152 R3).
+    if (face.disp && face.corners.length !== 4) delete face.disp;
     if (face.corners.length < 3) m.faces[f] = null;
   }
   return keep;
@@ -688,6 +690,9 @@ function insetIn(T: Topo, faces: readonly number[], distance: number): { faces: 
     const s = m.faces[src]!;
     if (s.mapping) T.setFace(w, { mapping: { ...s.mapping, u: [...s.mapping.u] as Vec3, v: [...s.mapping.v] as Vec3 } });
     if (s.surface) T.setFace(w, { surface: floorOrWall(s.surface)(T.ring(w).map((v) => T.pos(v))) });
+    // The rim is a piece of its border face (`Face.origin`): a prop's inset rim is the prop's, not a face made by hand.
+    const from = s.owner ?? s.origin;
+    if (from !== undefined) T.setFace(w, { origin: from });
     T.normalsDown(w);
     ring.push(w);
   }
@@ -2025,7 +2030,7 @@ export function extendEdges(m: EditMesh, edges: readonly (readonly [number, numb
       if (c === undefined) { c = T.addVert(T.pos(v)); copy.set(v, c); }
       return c;
     };
-    const made: { f: number; a: number; b: number }[] = [];
+    const made: { f: number; a: number; b: number; src: number }[] = [];
     for (const [a, b] of open) {
       const use = edgeUse(T, a, b);
       if (!use) continue;
@@ -2040,7 +2045,7 @@ export function extendEdges(m: EditMesh, edges: readonly (readonly [number, numb
       const A = cornerAttrs(m, use.cFrom), B = cornerAttrs(m, use.cTo);
       const fc = copyOf(use.from), tc = copyOf(use.to);
       const f = T.faceLike([T.addCorner(use.to, B), T.addCorner(use.from, A), T.addCorner(fc, A), T.addCorner(tc, B)], use.face);
-      made.push({ f, a: fc, b: tc });
+      made.push({ f, a: fc, b: tc, src: use.face });
     }
     for (const [v, c] of copy) {
       const ds = dirs.get(v) ?? [];
@@ -2054,7 +2059,14 @@ export function extendEdges(m: EditMesh, edges: readonly (readonly [number, numb
       }
       T.setPos(c, add(T.pos(v), o));
     }
-    for (const { f, a, b } of made) { T.normalsDown(f); out.faces.push(f); out.edges.push([a, b]); }
+    for (const { f, a, b, src } of made) {
+      // On a hull, the new face's words by its facing NOW (the Forge review of 2026-12-22, row 4): it was made with its
+      // far points on its near ones, and a face of no area always reads as a wall, so an extended floor could not be
+      // stood on. From the SOURCE face's words (the new face's have lost their type already), as Inset sets them.
+      const s = m.faces[src]?.surface;
+      if (s) T.setFace(f, { surface: floorOrWall(s)(T.ring(f).map((v) => T.pos(v))) });
+      T.normalsDown(f); out.faces.push(f); out.edges.push([a, b]);
+    }
     return out;
   });
 }
@@ -2112,6 +2124,11 @@ export function clipFaces(m: EditMesh, faces: readonly number[], n: readonly num
         const x = on[i]!, y = on[i + 1]!;
         const k = vs.indexOf(x), j = vs.indexOf(y);
         if ((k + 1) % vs.length === j || (j + 1) % vs.length === k || T.hasEdge(x, y)) continue;
+        // Only where the line between the two runs INSIDE the face (the Forge review of 2026-12-22, row 32): a U or an L
+        // crossed through both prongs has points on the plane with its notch between them, and joining those laid a
+        // face over the notch and a backwards one in it. A face with two points on the plane (every convex one) is cut
+        // exactly as before: `insideFace` can misjudge an edge lying along the cut on a tilted plane.
+        if (on.length > 2 && !insideFace(T, f, T.pos(x), T.pos(y))) continue;
         const [a, b] = T.splitFace(f, x, y);
         cut.push([x, y]);
         todo.push(a, b);

@@ -74,8 +74,7 @@ The original offers FOLLOW! (action 0xe) and HOLD POSITION (0xf) on the hostage 
 (`FUN_00593d00` D:L452482-452498, from the player controller's update `FUN_00593500` with no team test), by asking the
 escortee unit 0x11 `CanIssue(player, 4)` and `(player, 5)` (`FUN_005ee7f0`); the press runs the same test again
 (`FUN_005e8e10`) and OnCommand. A client forwards cmds 4/5 to the host, which applies them unchecked (`FUN_002bb8e0`
-D:L160706-160721; 191 §12.4). The port's room is the authority (MISSION rule 5): it runs the issuer's console's test on
-the order and refuses only what that test refuses (`ORDER_VALIDATION_READING`); the page offers by the same function on
+D:L160706-160721; 191 §12.4). The port's room is the authority (MISSION rule 5): it runs the issuer's console's test on the order; the page offers by the same function on
 its own ray, so a prompt the page shows is an order the room takes. `orderTestRefusal(cmd, issuer, hostage, pick)`, in
 the original's order:
 
@@ -107,9 +106,7 @@ surface: a player in front is the pick (the hostage is not aimed at); a body beh
 use `ORDER_PICK_REACH_READING` (600 u: the aim pick's own floor, `FUN_005aa6e0` D:L464097-464106 -- the held item's range when longer, capped by an unread global `+0xec`) so the range test, not the ray's length, decides.
 The page meets the bodies on the room's capsules (`RemotePlayers.aimBodies`, the shape `aimDistance` and the room's
 `rayBody` judge by) and the hull by `pickSurfaces` (`segmentHits` with the polygon's material byte, byte 0 the map's
-`DefaultMaterial`); the room half (§9.1) casts the same, from its own camera eye at the command the order names
-along the page's direction -- the order decided on the timed path once that command has run (§9.2,
-`ORDER_EYE_READING`).
+`DefaultMaterial`).
 
 Desert Glory's jail bars `nohostagerescue` / `okhostagerescue` are the same nine polygons in material 28 METAL_GRATE
 (penetration 0.4) and 3 INVISIBLE_DI (1.0) (199 §6, §12.7; the indices checked against `materialTable()` in the test):
@@ -194,19 +191,13 @@ agree.
 - **Client -> room, `hostageOrder`** `{ seq, hostage, cmd: 4 | 5, eye, dir }`: the page's aim as `fire` carries it
   (`WalkMode.fireAim`'s eye, the unit direction to its far point), at the last command sent (`NetPage.hostageOrder`; a
   player's only, with an aim). The original's 8-byte AI Orders `{u16 issuer, u16 hostage, u8 cmd}` to the host
-  (`FUN_002bb970` D:L160726-160750, 191 §3.3) carries no aim: the host trusts the client's offer; the port's room checks
-  the pick itself along the page's `dir` from the page's `eye` -- trusted once it lies within 1.57 u of the issuer's
-  camera's locus at the order's command or the next and the body's head reaches it past no wall (HX-OBEY, §9.3,
-  `ORDER_EYE_TRUST_READING`; the fix-up's cast from the room's own camera eye, §9.2's `ORDER_EYE_READING`, is retired:
-  an order whose eye fails either test is dropped `'eye'`)
-  -- and drops an order whose `seq` is at or below the player's last
-  order's as `'stale'` (`ORDER_VALIDATION_READING`, `ORDER_RTT_READING`: one round trip either way). The wire at a real
+  (`FUN_002bb970` D:L160726-160750, 191 §3.3) carries no aim: the host trusts the client's offer. The wire at a real
   page's cadence (the page's own `NetClient` at 60 Hz over a real socket, the order at `lastSeq()`, the room ticking
   between) is held by `packages/match/test/twoPagesHostageOrder.test.ts` on the MP6 fixture, in the jail: taken, no
   drop (§9.3).
 - **Room -> pages, `hostageState`** (HX-1's `HostageStateWire`): the outcome of an accepted order is the hostage's new
   state -- `ai` 9 and `leader` on FOLLOW, `ai` 0x17 and `leader` null on HOLD or a release, `unit` the leader's (its
-  seat id + 0x20) or 17. No refusal is told (the page's prompt withheld it already); the room's tally counts it (§9.1).
+  seat id + 0x20) or 17. No refusal is told (the page's prompt withheld it already).
 - **The YES** is no event of its own: every page plays it at the body when `unit` moves into or out of 17
   (`NetPage.escorteeVoice`; OnCommand says YES whenever it moves the hostage -- FOLLOW, HOLD, the UnitTick's HOLD), not
   on the first state a page sees of a hostage (a welcome's, a round's reset: the units are forgotten at `welcome` and
@@ -731,7 +722,6 @@ screen are the gate's browser check.
 | `ORDER_RANGE_CELLS_READING` | viewer `net/hostageOrder.ts` | `20`: Manhattan cells `< 0x14` (`sltiu` at 0x591f94, `FUN_00591dc0` D:L451427-451448; 189 §14.6). Owed: C2 (19 offered, 20 not) |
 | `ORDER_CELL_FIELD_READING` | viewer `net/hostageOrder.ts` (`orderCellOf`; match `hostagePath.ts` `locateAiCell`) | `"+0xe8: the located sub-map's own cell, the sub-map ignored"`: x = (word & 0x7ffff) >> 6, z = u16 `+0xea` >> 3 (189 §14.6 correction 1), the word `FUN_005b7ba0` writes (D:L471318) from `FUN_0052dc70`'s locator (D:L471278), whose x / z are the located sub-map's own indices (D:L397251-397252, D:L397264-397266); the port locates both bodies the same way, page and room. Not modelled: `+0xe8` kept at the last traversable cell (D:L471284-471291, D:L471309). Reading (DF-7, §9; its review PASS WITH FINDINGS, high, `agent-mail/evidence/dg-fishhook-readiness-2026-11-08/REVIEW-DF-7-1.md`). Was: `'+0xe8, sub-map ignored'`, sub-map 0's lattice for both bodies |
 | `ORDER_PICK_READING` | viewer `net/hostageOrder.ts` | `'crosshair entity'`: `FUN_005aa690(issuer) == hostage` (D:L451421-451426); the nearest body before a blocking surface (`crosshairPick`) |
-| `ORDER_REWIND_ADAPTATION` | server `room.ts` (`orderPick`'s `viewTick`; the wire's `hostageOrder.viewTick`, viewer `netPage.ts` `hostageOrder`) | a browser adaptation, LATER 853 (the owner's mega playtest, 2026-11-10; reading, pending review): the order's pick meets the hostages where the page drew them -- at the order's `viewTick` (`NetClient.viewTick`, the page's playout clock: `INTERP_DELAY_MS` 100 ms behind the server, so 100 ms + half the round trip behind the room), clamped as a round's rewind (`rewindCapTicks` back, never past the room's tick), each from its kept past (`HostagePast`, `pastOf`); without one (an older page), at the present. The original picks on the issuer's console against what it draws (`FUN_00591dc0` D:L451421-451426, `FUN_005aa690`) and the host applies the forwarded order unchecked (`FUN_002bb8e0` D:L160706-160721; 191 §12.4). Judged at the present, a HOLD aimed at a walking follower was refused `'not aimed'` (16 u off at 2 u a tick, 8 ticks behind): the prompt stayed HOLD POSITION and she kept following. Held by `roomHostageOrders.test.ts` (the LATER 853 case) and `matchMount.test.ts` (the page's orders carry `viewTick`). Open: the players in the same pick stay at their present |
 | `ORDER_PICK_REACH_READING` | viewer `net/hostageOrder.ts` | `600`: the aim pick's ray length (`FUN_005aa6e0` D:L464097-464106): 600, the held item's range when longer, capped by a global's `+0xec` (unread); the port takes the floor |
 | `AIM_PICK_IGNORE_READING` | viewer `net/hostageOrder.ts` | `'penetration >= 0.98 without flag bit 4, or liquid'`: `FUN_005aa6e0` D:L464148-464153 (VOLUMETRIC or LIQUID, bits 0-1); bit 4 taken clear (the port's materials carry bits 0-2) |
 | `BARS_MATERIAL_READING` | viewer `net/hostageOrder.ts` | `'28 METAL_GRATE shut, 3 INVISIBLE_DI open'`: the same nine polygons (199 §6, §12.7; 175 §5.1) |
@@ -742,10 +732,8 @@ screen are the gate's browser check.
 | `RESCUED_REORDER_READING` | viewer `net/hostageOrder.ts` (`rescuedRefusal`) | was `'offered within the fade'`: online `FUN_00591dc0` has no 0x11 exclusion (189 §14.14; 199 §1) -- copied; owner call 1 (HX.R5). Re-valued by R4B-04 to r0004's `'refused while its state is 0x11'` (research 377 §4, OT.R97) |
 | `SPECTATOR_ORDER_READING` | viewer `net/hostageOrder.ts` | `'refused'`: the offer skipped for persona 0x10000 (`FUN_00593500` D:L452247-452251; `FUN_002c2fd0`); 0x10000 = spectator BELIEVED (191 §6) |
 | `LED_HOSTAGE_DEATH_COUNT_READING` | server `extraction.ts` | `'released at the death'`: a dead body's ClearStack pops all (`FUN_005f5f20` D:L505663-505679) and 9's end runs `ControlHostageAction(ai, 0)` (199 s1); which call clears a dying hostage's stack is unread -- the room releases at the death (2026-10-07) |
-| `ORDER_EYE_TRUST_READING` | server `room.ts` (`orderPickTrusted`; `net/shotCone.ts` `ShotCone.eyeAt`, `eyeFitsOrder`, `ORDER_EYE_BOUND`; a JSDoc's name) | `"the page's eye, within 1.57 u of the body's camera locus and reachable from its head"` (HX-OBEY, §9.3): the pick is cast from the PAGE's `eye` along its `dir` -- the line it offered on -- once (1) the eye lies within `ORDER_EYE_BOUND` = `CAM_MARGIN` x sqrt 2 + 0.5 + epsilon = 1.57 u of the camera's locus at the order's command or the next: the head's eye, or the segment from the look-at target to `CAM_MARGIN` past the third-person goal eye (the pass pulls the eye in along it), swept straight up by the root's slack (`ROOT_POSE_SLACK_PLACEHOLDER` 4 u, both ends) and back along the body's flat facing by the lead probe (0..8 u, looking down past `LEAD_PROBE`), in 1 u steps -- **a bound 1.57 u wider than the camera's locus, not the locus**, and not the round's rule (`eyeFits`, which spreads the 4 u and the 0-8 u in every direction: 5-13 u wide, the review of f96db3ce); and (2) the line from the body's head (`headPoint`) to the eye crosses no polygon (`segmentHit`, every polygon). The locus itself reaches 1-5 u past the jail's bars from a body pressed to them looking down (the look-at target leads 5-7 u ahead), so (2), not (1), is what shuts H129's hole: an eye 1 u or 2 u past the grate passes the bound and is refused `'eye'` by the clip. `'eye'` is distinct from `'not aimed'`. The pick from the trusted eye keeps the grate rule. The original picks on the issuer's own console and the host applies the forwarded order unchecked (`FUN_002bb8e0` D:L160706-160721; 191 §12.4): the room judges the line the page aimed, bounded. Held by `roomHostageOrderEye.test.ts` (the page's real camera, `PlayerCamera` on the hull, 9-24 u from a kneeling hostage standing and crouched: every look the page offers on is taken, as it was under main's own-eye cast with the body still; the root-divergence case: the page's camera on a posed root 3 u up, main's cast `'not aimed'`, the trusted eye taken; an eye 1 u and 2 u past the bars `'eye'`; 40 u past and 60 u up `'eye'`) and `roomHostageOrders.test.ts` (the grate case: `'eye'`) |
-| `ORDER_RANGE_AT_COMMAND_ADAPTATION` | server `room.ts` (the extraction host's `seatAt`), `match/src/extraction.ts` (`order`) | `"the issuer's feet at the order's command"` -- LATER 1792's audit of the room's order re-checks (r0004's host repeats none of the issuer's tests: it gates on the net game's +0x117 == 3 and both lookups non-null, r0004 `FUN_002bd580` D4:L169504-169508; the wording LATER 1889's): the range judged on the issuer's feet at the command the order names (`ShotCone.frame(seq)`), not his present feet, which a SEAL walking away carried across the 20-cell edge between the page's offer and the room's judgement (`timed`); its frame gone, the present feet. The hostage's side the same (the Codex second reader's F1 on 1497ca4a): her feet at the tick the order's pick meets her (`ORDER_REWIND_ADAPTATION`'s rewound, capped `viewTick`: `orderViewTick`, her kept past through `hostagePast`; the host's `hostageFeetAt`), not her present ones -- one walking out across the edge between the offer and the judgement was refused 'range' at 19 cells drawn; no `viewTick` or no past, her present feet. `roomHostageOrderReach.test.ts` holds the open-ground scan (2-19 cells, pitch +30..-70: every offered order taken), the issuer's walk out (an order inside at its command and outside at its judgement asserted to occur) and the hostage's (19 cells drawn, 20 at the judgement: taken; LATER 1889: walking across a snapshot pair, the order's viewTick between them, judged on the pair's blend at 19 cells where the whole-tick entry reads 20); an adaptation, no original. |
-| `ORDER_EYE_READING` | server `room.ts` (`orderPick` without an origin, `orderOrigin`: a test's probe alone -- `orderPickEither` is removed, the wire's eye being mandatory; superseded by `ORDER_EYE_TRUST_READING` for every order) | `"the room's camera eye at the order's command or the next, the page's direction"`: the original's pick leaves from the camera (`FUN_005aa6e0(actor, cam+0xd8, cameraMatrix)` from the camera update, D:L142028; the aim pick D:L464120-464192), on the issuer's own console on the frame its player sees, as the page's does (its camera eye, `WalkMode.fireAim`); the host trusts the forward (191 §12.4). The room never takes the wire's `eye`. It decides the order on the timed path once the command after the one the order names has run, and casts along the page's `dir` from its own camera eye on the order's command's frame and, when the hostage is not the pick from there, on the next command's (`orderPickEither`): the hostage must be the pick from either. Each eye is `localCamera(...).eye` through `toWorld` (`ShotCone`'s rig), pulled in toward the look-at target short of a wall by `headEye`'s rule (§9.2), so the second frame opens no hole. Measured (`roomHostageOrders.test.ts`): built on the same frame, the page's line passes within 0.0038 u of the room's origin (0.0028 u in quadrature) -- the wire's quantisation of the look alone: a yaw half-step of 0.00275 deg (u16) and a pitch half-step of 0.005 deg (i16 / 100) on a camera orbit of at most ~28.6 u; measured 0.0015-0.0023 u upright, prone, leaning and after a turn, held under 0.004 u. The 0.0055 and 0.0087 u an earlier test page showed leaning came from building its line on the previous command's frame (its feet and peek, read before the tick), not from quantisation. Closed (b): the page's mouse look runs up to a frame ahead of the command it last sent (`ShotCone`'s note), so its look at the order is 0-1 command past the order's command; deciding as soon as that command has run (`sim.seq >= seq`) cannot close it, the look being past that frame. The review measured, from the order's command's frame alone, 13.3% of offered aim points refused turning at 90 deg/s and 20.0% at 180 deg/s; from the next command's frame alone the same rates on the other side; from either 100% and 99.9% taken. The wait is one command more (~16 ms). The file's turn tests turn in steps of at most 2 deg a command, the last landing on the target, because NET-LOOK's look gate holds every command's turn to the stick's law (~128 deg/s, ~2.13 deg a command at 60 Hz). Left open: (a) a wall behind the issuer, where the page's camera pass (camera surfaces, `CAM_MARGIN`) and the room's clip (every polygon, `HEAD_EYE_WALL_BACK_PLACEHOLDER`) stop at different points of the same back axis -- the picks differ only for a body between the two |
-| `ORDER_VALIDATION_READING` | server `hostageOrders.ts` | `"the issuer's console's test, by the room"`: the host applies unchecked (`FUN_002bb8e0` D:L160706-160721, 191 §12.4); the room refuses only what the offer withholds |
+| `ORDER_RANGE_AT_COMMAND_ADAPTATION` | server `room.ts` | r0004's host repeats none of the issuer's tests: it gates on the net game's +0x117 == 3 and both lookups non-null, r0004 `FUN_002bd580` D4:L169504-169508 |
+| `ORDER_EYE_READING` | server `room.ts` | the original's pick leaves from the camera (`FUN_005aa6e0(actor, cam+0xd8, cameraMatrix)` from the camera update, D:L142028; the aim pick D:L464120-464192), on the issuer's own console on the frame its player sees |
 | `LEADER_RELEASE_READING` | server `hostageOrders.ts` | `'ControlHostageAction(ai, 0), lastLeader kept'`: death `FUN_00547af0` D:L413031-413046, departure `FUN_005998b0` D:L455500-455536 (199 §5, §12.6). Owed: C2 (the leader killed, the leader quitting) |
 | `UNIT_TICK_HOLD_READING` | server `hostageOrders.ts` | `'back to unit 17 with YES'`: `FUN_005e8060` D:L498341-498463 (V5 H4-5b, STRONG with one step); the departed's issuer null (no host player). Owed: C2 (FOLLOW! offered to a second SEAL) |
 | `HOSTAGES_CONTROLLED_READING` | server `hostageOrders.ts` | `"the leader's +0x520: the room's own"`: kept by `FUN_005fcf10` (D:L509487-509501), not replicated |
@@ -784,6 +772,7 @@ screen are the gate's browser check.
 | `EXTRACTION_MARK_READING` | viewer `hostageMarks.ts` (`extractionPoints`) | `'type 6 at the centre cell, (36,40,62)'`: `FUN_002abd40` D:L151857, `FUN_002a42b0` D:L147723 |
 | `MARK_REMOVED_ON_RESCUE_READING` | viewer `hostageMarks.ts` | `'freed on entering 0x11'`: `FUN_00543480` at `FUN_005594b0` D:L422308; a dead hostage's mark unread, none drawn |
 | `OBJECTIVE_MARK_PULSE_READING` | viewer `hud.ts` | `{ min: 64, max: 128, rate: 250 }`: `DAT_0040c070`, D:L68043-68050, D:L68126-68130 (87 s1.7, 190 D); only marks with `pulse` (the hostage's, the zone's; the base's since BOMB-MARKS; the bomb's since 2026-11-13) |
+| `COMPASS_MARK_NEAR_ALPHA_READING` (C-3 #15, 2026-12-22) | viewer `hudLayout.ts` | `0.4`: every compass mark under 200 units draws at its own alpha times (1 - distance x 0.005) + 0.4 -- 1.4 at the mark, 1 at 80, 0.4 just inside 200, no factor from 200 on (r0004 `FUN_00211510` D4:73945-73966; 0.4 is `DAT_004076a0` of the image; 87 s10). Reading, pending review; how the console draws an alpha over 128 is not measured: the port clamps texel times colour at 1, so nearer than 80 only the soft edges gain. Settles: a capture of one mark at a few distances |
 | `EXTRACT_CAPTION_READING` | viewer `hud.ts` (`gameCaption`, `setGame`) | `'EXTRACT'`: 0x3e5848, `FUN_0022be20` D:L79744-79758 |
 | `MODE_CAPTION_READING` | none | resolved: the other four captions are read at the same switch (BREACH, DEMOLITION, ESCORT, SUPPRESSION: the mode names upper-cased); never code |
 | `OBJECTIVE_MARK_RGB_READING` | viewer `hud.ts` | re-valued from one colour to a table by bitmap: the hostage's (62, 49, 36) and the extraction's (36, 40, 62) read (D:L68670-68705); the bomb's and the base's rows left at XR-06's (32, 62, 32), open (research 214 s6) -- since closed: the base's type 2's (BOMB-MARKS), the bomb's type 1's (62, 62, 32) (2026-11-13) |
@@ -847,64 +836,19 @@ before `roundStart`; `hostageVolumes` keyed the escortee by record index (the pa
 after the seat is dropped, so the UnitTick sees no living member and the issuer is none (the host's player in the
 original). The plan as written before the build:
 
-1. `packages/match/src/extraction.ts` (HX-1's): the hostages made by `createOrderedHostage({ id, random:
-   this.host.random }, this.leaders)` (a `readonly leaders = new HostageLeaders()`), so a `Hostage`'s `ai` / `leader` /
-   `lastLeader` are an `OrderedHostage`'s. `order(issuerId, ev)`: the issuer by `host.player(issuerId)` (alive,
-   `role !== 'player'` as the spectator, `PLAYER_TEAM_MASKS[team]`, feet), the hostage by `ev.hostage` (none: dropped
-   `'gone'`), then `orderRefusal({ cmd, issuer, hostage: { ..., unit: h.ai.unit, hidden: h.ai.hidden }, eye, dir }, {
-   cellOf: (f) => aiCellOf(map.ai.maps[0], f[0], f[2]), pick: (eye, dir) => crosshairPick(bodies, pickSurfaces(grid,
-   eye, far, defaultMaterial)) })` -- `bodies` every living player's and hostage's `rayBody` on its volumes at the
-   room's present (the page aims at what it draws), `far` = eye + dir x `ORDER_PICK_REACH_READING`; a refusal ->
-   `host.dropped('hostageOrder', why, issuerId)` (INT.R5's tally); else `onCommand(h, cmd, { id, alive }, this.leaders)`
-   and the hostage's `hostageState`. `release(seat)`: `releaseLeader(this.hostages, seat, this.leaders)`, then
-   `unitTick(...)` and a state for each moved. `unitTick()` once a game frame before the AI's step. `rekey(old, id)`: a
-   hostage's `leader` / `lastLeader` and its `ai.unit` (`unitOfSeat(old)` -> `unitOfSeat(id)`), the count moved.
-2. `packages/match/src/room.ts`: `text()` -- `case 'hostageOrder': if (isInt(ev.seq) && isInt(ev.hostage) && (ev.cmd
-   === 4 || ev.cmd === 5) && isV3(ev.eye) && isV3(ev.dir) && !this.mountedRefused(id, 'hostageOrder'))
-   this.extraction?.order(id, ev); else this.dropped('hostageOrder', 'shape', p); return;`; `kill()`:
-   `this.extraction?.release(victim.id);` beside the bomb's `dropped(..., 'death')`; `drop()` / `leave()`: the same line
-   beside the bomb's `'leave'`; `takeOver`: `this.extraction?.rekey(old, id);` beside `bomb.rekey`; `startRound`: the
-   reset's `hostageState`s after the `roundStart` broadcast (§3: the page forgets the units at `roundStart`, so a reset
-   says no YES).
+1. This part isn't published.
 3. The bars (`BARS_SWAP_PLACEHOLDER`): which of `nohostagerescue` / `okhostagerescue` the room's grid holds on MP6 (one
    probe of the fixture's grid along x 1731.2-1734); the note says which, no door hook built.
 4. `packages/central/test/roomHostageOrders.test.ts`: the four `it.todo` titles made tests on the MP6 fixture
    (`roomBomb.test.ts`'s pattern) -- a SEAL's and a Terrorist's FOLLOW, the second FOLLOW `'led'`, HOLD from the leader;
-   the leader's death and leave with the UnitTick's HOLD the same frame and a takeover; HOLD inside the fade (199 §1's
-   replay) and nothing past it; the mounted, misshapen and unknown-id orders dropped with their why.
+   the leader's death and leave with the UnitTick's HOLD the same frame and a takeover; HOLD inside the fade (199 §1's replay) and nothing past it.
 
 ### 9.2 The sprint 31 fix-up (2026-10-07) -- CLOSED
 
 The main merge controller's integration review of sprint 31 (PR #54, main 1ff53193) found three things; one PR
 (`agent/hxfix`) closes them:
 
-1. **The order's eye was the page's, unbounded** (`room.ts` `orderPick`): a modified page within 20 cells could put
-   `eye` past the jail's bars and FOLLOW through them, against §1.2's "the grate always blocks". Closed here by casting
-   from the issuer's camera eye as the room holds it, along the page's `dir` (`ORDER_EYE_READING`) -- **retired by
-   HX-OBEY (§9.3, 2026-10-08)**: the room's own line is not the page's wherever the page's camera ran its lead probe or
-   its pass, and the owner's live room refused honest offers `'not aimed'`; the wire's `eye` is now trusted inside the
-   body's camera envelope and the walls (`ORDER_EYE_TRUST_READING`), which closes the forged-eye hole the same way (past
-   the bars is past a wall from the head: `'eye'`). The paragraph below is the fix-up's record as written. `orderOrigin` builds
-   it as `localCamera(...).eye` through `toWorld` on the `AimFrame` of the command the order names or the next, pulled in toward the
-   look-at target short of a wall by `headEye`'s rule. The original's pick is the camera's (D:L142028), and the page's
-   line leaves from that same eye. Measured (`roomHostageOrders.test.ts`): built on the same frame, the page's line passes within 0.0038 u of the room's origin (0.0028 u in quadrature) -- the wire's quantisation of the look alone: a yaw half-step of 0.00275 deg (u16) and a pitch half-step of 0.005 deg (i16 / 100) on a camera orbit of at most ~28.6 u; measured 0.0015-0.0023 u upright, prone, leaning and after a turn, held under 0.004 u. The 0.0055 and 0.0087 u an earlier test page showed leaning came from building its line on the previous command's frame (its feet and peek, read before the tick), not from quantisation. Four earlier versions failed review. e89e1952 cast from the camera eye of the last command *run*; the page sends the order at the command it has just *sent* (`lastSeq()`), which `binary()` only queues while `text()` handled the order on arrival, so the room's look was a command or more behind -- with the eye orbiting the target 28 u out, the review measured 16-57% of page-offered aims refused while turning at 90 deg/s, 37-72% at 180 deg/s. eb6dd1f6 put the order on the timed path, decided when the command it names had run (`sim.seq >= seq`) and cast from `cone.frame(seq)` alone; its review found the page's look runs 0-1 command past that command (§8 (b)), so one frame refused 13.3% of offered aim points at 90 deg/s and 20.0% at 180 deg/s. Now the order rides the timed path (`timed`/`settle`, as a round): decided once the command after the one it names has run (`due`: `sim.seq > seq`), the hostage the pick from `cone.frame(seq)` or `cone.frame(seq + 1)` (`orderPickEither`; from either, 100% and 99.9% taken); one more than `FIRE_ARRIVAL_JITTER_TICKS` behind the commands run is dropped `'stale'` (no `stale` event: the page has nothing to reconcile); one whose command never runs waits at most `PENDING_TICKS` and is dropped `'its command never ran'`, as a round's; the waiting queue is the round's (`PENDING_MAX`). 48f0b309 cast from
-   `headPoint`, about 5.3 u under the camera line standing or crouched and 2.0 u prone. 1db8a753 cast from the look-at
-   target, which a leaning page's line misses by 2.4-2.7 u. In both cases the page offered orders the room refused. The wire's `eye` keeps its shape check and is not used. And an order whose `seq` is at or below the player's last order's (`Player.lastOrderSeq`) is
-   dropped `'stale'` in the room's tally, before the hostage is looked up. Held by `roomHostageOrders.test.ts`: "an order
-   whose eye is placed past the bars by the client is cast from the room's own camera eye and refused by the grate" (a
-   synthetic METAL_GRATE wall on the flat floor), "an order aimed down the page's camera line at a standing hostage's
-   lower body is taken upright and leaning right and left, and HOLD so aimed at a prone one (the pick from the room's
-   own camera eye: ORDER_EYE_READING, D:L142028)" (each order sent before its command runs, the gaps above), "an order
-   sent at a command whose look has just turned, before that command has run, is cast from that command's camera eye and
-   taken (the timed path: the pick waits for the command the order names)" (turning back onto the shins in steps of 2 deg a
-   command, NET-LOOK's gate, aimed 0.5 u inside the edge the previous command's eye pushes the line past: e89e1952's cast
-   from that eye misses, checked), "an order whose page's look runs one command ahead of the command it names (1.5
-   degrees: 90 deg/s at 60 Hz) is taken: the pick holds from the next command's camera eye though not from its own
-   (ORDER_EYE_READING, either frame; 191 s12.4)" (RED on eb6dd1f6: "not aimed") and "a hostageOrder with a stale seq is
-   dropped". The file's helper aims from the camera eye (`cameraLook` on the room's
-   frame), sends one more command for a second order since the last command ran, and runs one command after each order
-   (the room decides it once the command after the one it names has run), and `started` stands the four players 10 u apart across (3 u apart their capsules overlapped, and a ray
-   from one head crossed a neighbour's body).
+1. This part isn't published.
 2. **Member ids could reach the hostages' 240-242** (`server.ts` `freeId` handed out 1..255; a game lobby's room takes
    its spectator slots from the host's GameStats byte 4, `bridge.ts` `roomOptions`). Closed: `freeId` hands out
    1..`MEMBER_ID_CAP` = `HOSTAGE_ID_BASE` - 1 = 239 (a port rule, as `HOSTAGE_ID_BASE` is: the original's ids are net
@@ -919,21 +863,13 @@ The main merge controller's integration review of sprint 31 (PR #54, main 1ff531
 ### 9.3 HX-OBEY (2026-10-08): "X on a hostage does not make it follow" -- the order path at a real cadence
 
 The owner's play test on main 50a98582 (`/testroom` ONLINE, two players, MP6): the action button on a hostage, and
-nothing visible. The brief's suspects were §9.2's timed path (the order's `seq` the last command SENT, decided once the
-next has run, `'stale'` past `FIRE_ARRIVAL_JITTER_TICKS`), NET-LOOK's clamp (the room's frame behind the page's
-crosshair) and the cell lattice (`ORDER_CELL_FIELD_READING`: the jail on sub-maps 3/4, measured on sub-map 0).
+nothing visible.
 
 **The order path takes a real page's order.** `packages/match/test/twoPagesHostageOrder.test.ts` (new): two of the
 page's own `NetClient`s over real sockets into a `MatchServer` room on the MP6 fixture, the SEAL stood in the jail
 beside Hostage, its look turned onto the body under the gate, the order sent as `NetPage.hostageOrder` sends it
 (`seq: lastSeq()`, the camera eye, the reticle's unit direction). Written to fail as the play test did, it is GREEN on
-main 50a98582: `hostageState` ai 9 with the SEAL as leader on both pages, `takeDrops()` null -- no `stale`, no
-`not aimed`, no `range` (sub-map 0's lattice covers the jail: `aiCellOf` gives cells for both bodies). The trace, gate by
-gate, is in the test's header and the brief's answer (HX-OBEY): the page's offer (`HostagePage.compute`, the same
-`orderTestRefusal`), the lifecycle's release (`ActionWiring.release` -> `fireContext('escortee')` -> `HostagePage.fire`
--> `NetPage.hostageOrder`), `room.ts` `text()`'s shape and `lastOrderSeq` checks, `timed` / `due` (`sim.seq > seq`) /
-`decide` (`sim.seq - seq <= 3`), `extraction.order` -> `orderRefusal` -> on main `orderPickEither` from `orderOrigin`'s
-eye (now `orderPickTrusted` from the page's).
+main 50a98582: `hostageState` ai 9 with the SEAL as leader on both pages.
 
 **What the play test saw is HX-4b's absence.** A taken FOLLOW moves no hostage on main: state 9 holds its point
 (`hostageAi.ts` `FOLLOW_MOTION_PLACEHOLDER`, HX.R4; 238 §5), so the body stands where it stood -- the test holds that too
@@ -941,45 +877,23 @@ eye (now `orderPickTrusted` from the page's).
 POSITION (the same `escortee` icon), the YES at the body (the sound part), the compass. The walk is sprint 32's HX-4b
 (research 200's planner). No browser spec drove an order end to end before this (the wave-4 batch's browser check was
 the compass marks, §7.1); `packages/viewer/e2e/hostageOrder.spec.ts` (new, with its harness `hostageHarness.ts`) now
-does: two pages, the SEAL stood in the jail by the room, aimed within the law, X pressed, the room's hostage in state
+does: two pages, the SEAL stood in the jail by the room, aimed, X pressed, the room's hostage in state
 9 with the SEAL as leader within 2 s and both pages told -- an order that does nothing cannot pass it.
 
-**The owner's live room (8787, one page, `view=modern`, the pad) refused every tap `'not aimed'** -- fourteen
-`dropped "hostageOrder: not aimed"` lines over his taps while his HUD showed the escortee icon: the page offered, the
-room's own-eye cast (§9.2's `ORDER_EYE_READING`) missed. The two lines part wherever the page's camera does what the
-room's reconstruction does not: `playerCamera.ts` leads the look-at target back from a wall ahead (`FUN_0029cbb0`,
-looking down past ~39 degrees), pulls the eye in short of a wall behind and pushes it off the walls beside
-(`cameraPass`, `FUN_0029bf70`), and rides the animator's posed root (`ROOT_POSE_SLACK_PLACEHOLDER` 4 u) where the
-room's frame has the move's; the page's look may also run a frame past the command (§8 (b)). A headless scan with the
-page's real camera (`roomHostageOrderEye.test.ts`: `PlayerCamera` on MP6's hull, 9-24 u south of a kneeling Hostage,
-standing and crouched, every pitch) found the room's own cast agreeing at every offered look while the body stood
-still -- so the reconstructed-eye divergence is NOT the demonstrated headless cause of the live refusals (the review of
-f96db3ce corrected an earlier claim here); the demonstrated one is the page's pick shape (`aimBodies` on SEAL capsules,
-below: 28 of 127 offered looks). The divergence is the hypothesis for the live log's moving, turning player -- the
-animator's posed root under the page's camera (`ROOT_POSE_SLACK_PLACEHOLDER`, up to 4 u off the room's move root),
-the pass, a look a frame ahead -- and it is held by one constructed case in the same file: the page's camera on a root
-3 u higher than the frame's, at a look on the kneeling hostage's edge, main's cast from the room's own eye at the
-order's command and the next refuses `'not aimed'`, the trusted eye takes it. Under ~9 u the third-person line cannot
-reach a kneeling body at all (the look-at target leads 5-8 u ahead, 21 u up: no offer, no icon), so the owner stood
-farther. **The fix (the merge controller's call): the room casts from the page's eye, trusted** --
-`ORDER_EYE_TRUST_READING` (§8): within 1.57 u of the camera's locus at the order's command or the next (`ShotCone.eyeAt`:
-the locus swept by the root straight up and by the lead probe back along the facing; a bound that much wider than the
-locus, never the locus), reachable from the body's head past no polygon, the grate rule kept; else `'eye'`. It closes
-the divergence by construction: the room casts the line the page cast. The original's host trusts the issuer's
-console outright (191 §12.4); the port trusts it bounded. A seen edge (the scan): a SEAL pressed to the bars looking
-down 55-70 degrees has its real camera eye PAST the grate (x 1734.6; the pass stops at camera surfaces, not at the
-grate), where the head-to-eye clip refuses `'eye'` -- the page offered nothing at those looks in the scan, but a page
-whose eye is inside the jail that way could offer and be refused; owed to a browser pass at the bars.
-A second page-side divergence of the same kind: main's page cast the hostage's pick on SEAL type 0's capsules (below).
+The camera leads the look-at target back from a wall ahead (`FUN_0029cbb0`, looking down past ~39 degrees), pulls the eye
+in short of a wall behind and pushes it off the walls beside (`FUN_0029bf70`). Under ~9 u the third-person line cannot reach
+a kneeling body at all (the look-at target leads 5-8 u ahead, 21 u up: no offer, no icon).
+
+This part isn't published.
 
 **Owed (2026-10-08): the browser proof of a taken order from a real page.** `hostageOrder.spec.ts` (its two tests
 `test.fixme`, the harness and the logging kept) ran four times on this host: the stand the harness gives the SEAL is
 lost -- the third run to round 1 starting after the place (fixed: placed after both pages' `roundStart`), the fourth
 to the seat being dropped and re-seated during the aim sweep (`room gone` ~1 s, then fresh start spawns with
 `after > 0`; no kill, no roundStart, no abandoned frame; nothing in the harness's log). Suspected: the heartbeat
-terminating a headless page's unanswered socket under load (`server.ts:170-172, 269`: 5-10 s unanswered). Owed to
+terminating a headless page's unanswered socket under load. Owed to
 the harness seat holding; what to look at next: the heartbeat / pong of a headless page, and `net().state` and
-`closeCode` logged beside the frames. The order's proof stands on the headless twins (`roomHostageOrderEye.test.ts`
+`closeCode` logged beside the frames. The order's proof stands on the headless twins (another test
 with the page's real camera, `twoPagesHostageOrder.test.ts` with the page's own `NetClient`).
 
 **What the original draws for an order (HX-OBEY's read of `CZActionBitmap`, 2026-10-08): the icon alone.** `FUN_0021ded0`
@@ -995,14 +909,11 @@ screen, and both orders show the same picture: `hud.ts`'s icon-only slot is the 
 is seen in the original by the YES, the hostage walking (HX-4b) and the radio line CMD_MP_ESCORTEE_FOLLOWING 0x2b
 (`RADIO_CHATTER_PLACEHOLDER`, unplayed in the port) -- none of which the port shows on main but the YES.
 
-**Two things found beside the cause.** (1) `remotePlayers.ts` `aimBodies` cast a hostage's body on SEAL type 0's
+**Found beside the cause.** `remotePlayers.ts` `aimBodies` cast a hostage's body on SEAL type 0's
 capsules (`volumesOf(r.team, r.type)`: a hostage remote is `team 'seal', type 0`), where `aimDistance` and the room's
 `hostageVolumes` take the hostage's own character's (`escorteeVolumesOf`) -- the page's offer and the room's pick on
 different shapes. Measured on MP6's kneeling Hostage from 9-24 u with the page's real camera
-(`roomHostageOrderEye.test.ts`, the third case): of 127 looks main's page offered on the SEAL crouch shape, the
-room's own-shape pick met 99 -- **28 (22%) refused `'not aimed'` with the icon showing**, a second honest refusal of
-the owner's kind. Corrected: `aimBodies` takes the escortee's volumes; held by `remoteAim.test.ts`.
-(2) `roomHostageOrders.test.ts`'s "aimed down the page's camera line" case was RED on main 50a98582 (`{ 'look: pitch': 1 }`
-in the tally it expected empty): its turn jumps the look in one command, which NET-LOOK's gate clamps and tallies; the
-tally is now read after the turn, so the order's refusals alone are asserted. The HX-fix row of research 101 and the
+(another test, the third case): of 127 looks main's page offered on the SEAL crouch shape, the
+room's own-shape pick met 99 -- **28 (22%) refused `'not aimed'` with the icon showing**. Corrected: `aimBodies` takes the escortee's volumes; held by `remoteAim.test.ts`.
+The HX-fix row of research 101 and the
 registry's `hostage.order.forward` / `hostage.order.pick` / `hostage.ai.follow-stands` name the new tests.

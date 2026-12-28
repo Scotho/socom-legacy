@@ -603,6 +603,255 @@ describe.skipIf(!motionPack || !readerc)(`PAR-28: WalkMode's stack pops, and the
 });
 
 /**
+ * HS-064 part 2 (`./net/blast` KNOCK_COVER_RELOAD_READING; r0004): online a prone body's reload inside the knock's
+ * `Prone cover` begins (`FUN_005ba680` code 3 D4:L510829-510902 finds no gate on the cover's bit 0x2) and pops it
+ * (`FUN_005ae000` D4:L503998-504001); offline the knock's mark refuses it (`FUN_00583ad0` D4:L481621-481623, D4:L510832).
+ */
+describe.skipIf(!motionPack || !readerc)(`HS-064 part 2: the page's reload inside Prone cover (matchFirearm)${motionPack && readerc ? '' : ` (${FIXTURES_ABSENT})`}`, () => {
+  const COVER = { velocity: [0, 0, 0], fall: 'proneCover' } as const;
+  /** The page prone, `shots` rounds out, in a match or not. */
+  const prone = (online: boolean, shots = 3) => {
+    const r = mounted();
+    expect(r.walk.setStance('prone')).toBe(true);
+    for (let i = 0; i < 180; i++) r.step();
+    expect(r.walk.posture()).toBe('prone');
+    if (online) r.fire.setNetRefill({ respawn: false });
+    for (let i = 0; i < shots; i++) { r.fire.shoot(); r.fire.update(0.2); }
+    return r;
+  };
+
+  it('online, the button: the reload begins on the cover\'s first frame, the cover comes off and the prone reload clip holds the body', () => {
+    const r = prone(true);
+    expect(r.walk.knock({ ...COVER, velocity: [0, 0, 0] })).toBe(true);
+    expect(r.walk.knockCovered()).toBe(true);
+    expect(r.fire.reload()).toBe(true);
+    for (let i = 0; i < 4; i++) r.step();
+    expect(r.fire.state().magazine).toMatchObject({ reloading: true, rounds: 30 });
+    expect(r.walk.knockCovered()).toBe(false);
+    expect(r.walker().action).toBeNull();
+    expect(r.walker().holding?.clip).toBe('seal_prone_reload');
+    r.walk.unbindKey();
+  });
+
+  it('online, the empty clip under a held trigger: the reload begins by itself inside the cover', () => {
+    const r = prone(true);
+    while (r.fire.state().magazine.rounds > 0) { r.fire.shoot(); r.fire.update(0.2); }
+    expect(r.walk.knock({ ...COVER, velocity: [0, 0, 0] })).toBe(true);
+    r.fire.pull();
+    for (let i = 0; i < 12; i++) r.step();
+    expect(r.fire.state().magazine).toMatchObject({ reloading: true, rounds: 30 });
+    expect(r.walk.knockCovered()).toBe(false);
+    r.walk.unbindKey();
+  });
+
+  it('offline the reload is refused through the cover, as before', () => {
+    const r = prone(false);
+    expect(r.walk.knock({ ...COVER, velocity: [0, 0, 0] })).toBe(true);
+    r.fire.reload();
+    for (let i = 0; i < 4; i++) r.step();
+    expect(r.fire.state().magazine.reloading).toBe(false);
+    expect(r.walk.knockCovered()).toBe(true);
+    r.walk.unbindKey();
+  });
+
+  it('a knock heard late, laid before the command the reload was named on: the reload stands and the re-run ends the cover where the room did; one named at or before it is popped', () => {
+    for (const later of [true, false]) {
+      const r = prone(true);
+      if (!later) { expect(r.fire.reload()).toBe(true); for (let i = 0; i < 4; i++) r.step(); }
+      const after = r.walk.ticks();
+      for (let i = 0; i < 2; i++) r.step();
+      if (later) { expect(r.fire.reload()).toBe(true); for (let i = 0; i < 6; i++) r.step(); }
+      expect(r.fire.state().magazine.reloading, `later ${later}: under way before the knock is heard`).toBe(true);
+      expect(r.walk.knock({ ...COVER, velocity: [0, 0, 0] }, after)).toBe(true);
+      expect(r.fire.state().magazine.reloading, `later ${later}`).toBe(later);
+      expect(r.walk.knockCovered(), `later ${later}`).toBe(!later);
+      expect(r.walker().holding?.clip ?? null, `later ${later}`).toBe(later ? 'seal_prone_reload' : null);
+      r.walk.unbindKey();
+    }
+  });
+
+  /** The reload asked and its delay spent on the hand's clock alone: `reloadStart`, named on the last command. */
+  const begin = (r: ReturnType<typeof prone>): void => {
+    let started = false;
+    r.fire.subscribe((e) => { if (e.type === 'reloadStart') started = true; });
+    expect(r.fire.reload()).toBe(true);
+    for (let i = 0; i < 6 && !started; i++) r.fire.update(1 / 60);
+    expect(started).toBe(true);
+  };
+
+  // The room decides a reload named S once S + 1 has run (`room.ts` `timed`), so a knock laid after S is inside it: taken,
+  // the cover off. One laid after S + 1 finds the reload already on the body and pops it.
+  for (const late of [0, 1, 6]) for (const [off, stands] of [[-1, true], [0, true], [1, false]] as const) {
+    if (late === 0 && off > 0) continue;                          // the knock of a command not run yet
+    it(`the exact command: a knock laid ${off} commands from the one the reload names, heard ${late} later: the reload ${stands ? 'stands, the cover off' : 'is popped, the cover on'}`, () => {
+      const r = prone(true);
+      r.step();
+      const named = r.walk.ticks();
+      begin(r);
+      expect(r.fire.state().magazine.reloading).toBe(true);
+      expect(r.walk.ticks()).toBe(named);
+      for (let i = 0; i < Math.max(late, off); i++) r.step();
+      expect(r.walk.knock({ ...COVER, velocity: [0, 0, 0] }, named + off)).toBe(true);
+      expect(r.fire.state().magazine.reloading).toBe(stands);
+      r.step();
+      expect(r.walk.knockCovered()).toBe(!stands);
+      r.walk.unbindKey();
+    });
+  }
+
+  // The room refused it: dropped in a flinch the page had not heard of, or answered `stale`. It kept its cover, so the page's
+  // comes back and stays through every later re-run.
+  for (const at of [0, 5]) for (const late of [0, 1, 8]) {
+    it(`a reload refused by the room, named ${at} commands after the knock, the answer ${late} commands later: the cover is back where the room's is`, () => {
+      const r = prone(true), twin = prone(true);
+      r.step(); twin.step();
+      const knock = r.walk.ticks();
+      expect(twin.walk.ticks()).toBe(knock);
+      for (const x of [r, twin]) { expect(x.walk.knock({ ...COVER, velocity: [0, 0, 0] }, knock)).toBe(true); for (let i = 0; i < at; i++) x.step(); }
+      const named = r.walk.ticks();
+      begin(r);
+      expect(r.fire.state().magazine.reloading).toBe(true);
+      for (let i = 0; i < late; i++) { r.step(); twin.step(); }
+      expect(r.walk.knockCovered()).toBe(late === 0);
+      expect(r.fire.undoReload()).toBe(true);
+      const told: number[] = [];
+      r.walk.reloadRefused(named, (a) => told.push(a));
+      expect(told).toEqual(late === 0 ? [] : [named]);
+      for (let i = 0; i < 3; i++) {
+        expect(r.walk.knockCovered(), `${i} on`).toBe(true);
+        expect(r.walker().action!.t).toBeCloseTo(twin.walker().action!.t, 9);
+        r.step(); twin.step();
+      }
+      const again = r.walk as unknown as { rerunFrom(from: number, between: () => void, stop: null, replayed: undefined, told: 'redone', o: object): boolean };
+      if (at > 0) expect(again.rerunFrom(named, () => undefined, null, undefined, 'redone', { relog: true })).toBe(true);
+      expect(r.walk.knockCovered(), 'and after a later re-run').toBe(true);
+      r.walk.unbindKey(); twin.walk.unbindKey();
+    });
+  }
+
+  const LAID = (): { velocity: [number, number, number]; fall: 'proneCover' } => ({ ...COVER, velocity: [0, 0, 0] });
+
+  it('a reload begun and not sent yet, a knock laid commands before it: the re-run gives the reload its hold back at once', () => {
+    const r = prone(true);
+    for (let i = 0; i < 5; i++) r.step();
+    const named = r.walk.ticks();
+    begin(r);
+    const held = r.walker().holding;
+    expect(held?.clip).toBe('seal_prone_reload');
+    expect(r.walk.knock(LAID(), named - 3)).toBe(true);
+    expect(r.fire.state().magazine.reloading).toBe(true);
+    expect(r.walker().holding, 'before the next command is sent').toMatchObject({ clip: held!.clip, period: held!.period, t: 0 });
+    r.step();
+    expect(r.walk.knockCovered()).toBe(false);
+    expect(r.walker().holding?.clip).toBe('seal_prone_reload');
+    r.walk.unbindKey();
+  });
+
+  // Two blasts on one command: the room's second lays the same cover again before anything has run.
+  for (const between of [0, 4]) it(`two knocks laid after one command, the reload named ${between} commands on and then refused: the cover is back where the room's is`, () => {
+    const r = prone(true), twin = prone(true);
+    r.step(); twin.step();
+    const at = r.walk.ticks();
+    for (let i = 0; i < between; i++) { r.step(); twin.step(); }
+    const named = r.walk.ticks();
+    begin(r);
+    for (let i = 0; i < 6; i++) { r.step(); twin.step(); }
+    for (const x of [r, twin]) for (let i = 0; i < 2; i++) expect(x.walk.knock(LAID(), at)).toBe(true);
+    expect(r.fire.state().magazine.reloading).toBe(true);
+    expect(r.walk.knockCovered()).toBe(false);
+    expect(r.fire.undoReload()).toBe(true);
+    r.walk.reloadRefused(named);
+    for (let i = 0; i < 3; i++) {
+      expect(r.walk.knockCovered(), `${i} on`).toBe(true);
+      expect(r.walker().action!.t).toBeCloseTo((6 + between + i) / 60, 9);
+      expect(twin.walker().action!.t).toBeCloseTo((6 + between + i) / 60, 9);
+      r.step(); twin.step();
+    }
+    r.walk.unbindKey(); twin.walk.unbindKey();
+  });
+
+  it('a knock the record does not reach, laid over a reload already sent and then refused: the cover is back as laid', () => {
+    const r = prone(true), twin = prone(true);
+    for (let i = 0; i < 4; i++) { r.step(); twin.step(); }
+    const first = r.walk.ticks();
+    // No cover before it: the record alone is told to start here (as after any knock laid where the mover stood).
+    for (const x of [r, twin]) { (x.walk as unknown as { knockedAfter: number }).knockedAfter = first; x.step(); x.step(); }
+    const named = r.walk.ticks();
+    begin(r);
+    for (let i = 0; i < 3; i++) { r.step(); twin.step(); }
+    for (const x of [r, twin]) expect(x.walk.knock(LAID(), first - 2)).toBe(true);
+    expect(r.walk.knockCovered(), 'the reload stands').toBe(false);
+    for (let i = 0; i < 2; i++) { r.step(); twin.step(); }
+    expect(r.fire.undoReload()).toBe(true);
+    r.walk.reloadRefused(named);
+    for (let i = 0; i < 3; i++) {
+      expect(r.walk.knockCovered(), `${i} on`).toBe(true);
+      expect(r.walker().action!.t).toBeCloseTo(twin.walker().action!.t, 9);
+      r.step(); twin.step();
+    }
+    r.walk.unbindKey(); twin.walk.unbindKey();
+  });
+
+  it('only the reload\'s own hold is laid again over the cover: a throw\'s goes with the knock', () => {
+    const r = prone(true);
+    r.step();
+    const named = r.walk.ticks();
+    begin(r);
+    const w = r.walker() as unknown as { hold_: { clip: string } };
+    w.hold_ = { ...w.hold_, clip: 'seal_prone_tossgrenade' };
+    expect(r.walk.knock(LAID(), named)).toBe(true);
+    expect(r.fire.state().magazine.reloading).toBe(true);
+    expect(r.walker().holding).toBeNull();
+    r.walk.unbindKey();
+  });
+
+  it('a reload refused with a press not sent yet: the run waits for its command, and the press is kept', () => {
+    const r = prone(true);
+    r.step();
+    expect(r.walk.knock({ ...COVER, velocity: [0, 0, 0] }, r.walk.ticks())).toBe(true);
+    for (let i = 0; i < 5; i++) r.step();
+    const named = r.walk.ticks();
+    expect(r.fire.reload()).toBe(true);
+    for (let i = 0; i < 4; i++) r.step();
+    expect(r.walk.knockCovered()).toBe(false);
+    r.fire.undoReload();
+    r.walk.setStance('crouch');
+    r.walk.reloadRefused(named);
+    r.step();
+    expect(r.walk.knockCovered()).toBe(true);
+    expect(r.walker().stance).toBe('prone');
+    expect(r.walker().pendingStance, 'waits for the cover\'s end, as the room\'s').toBe('crouch');
+    r.walk.unbindKey();
+  });
+
+  it('the state kept for the reload\'s command is the one after the pop: a re-run from it starts with no cover', () => {
+    const r = prone(true);
+    r.step();
+    expect(r.walk.knock({ ...COVER, velocity: [0, 0, 0] })).toBe(true);
+    r.step();
+    const named = r.walk.ticks();
+    expect(r.fire.reload()).toBe(true);
+    for (let i = 0; i < 4; i++) r.step();
+    const again = r.walk as unknown as { rerunFrom(from: number, between: () => void, stop: null, replayed: undefined, told: 'redone', o: object): boolean };
+    expect(again.rerunFrom(named + 1, () => undefined, null, undefined, 'redone', { relog: true })).toBe(true);
+    expect(r.walk.knockCovered()).toBe(false);
+    r.walk.unbindKey();
+  });
+
+  it('a body moving over 20 units a second keeps the cover: only a still one\'s reload clears the stack (D4:L503894-503896)', () => {
+    const r = prone(true);
+    expect(r.walk.knock({ ...COVER, velocity: [0, 0, 0] })).toBe(true);
+    const w = r.walker();
+    w.state.vx = 12; w.state.vz = 16.1;
+    expect(w.reloadPopsCover()).toBe(false);
+    expect(w.action?.name).toBe('proneCover');
+    w.state.vz = 16;
+    expect(w.reloadPopsCover(), 'at 20 it is still').toBe(true);
+    r.walk.unbindKey();
+  });
+});
+
+/**
  * PAR-61 (research 251 section 12.5): the page's `Fire` takes its reload's cut from the pose (`WeaponPose.takeReloadCut`,
  * through `Play.takeReloadCut`), so the pose's cut of the still clip waits for the same count as the room's `cutAt`
  * (`reloadCutAt`) and hands on the same carried life left (PTW.R3). PAR-67 moves the count (the third frame to the fifth:

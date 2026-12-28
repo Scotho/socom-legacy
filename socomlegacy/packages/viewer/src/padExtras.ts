@@ -1,6 +1,6 @@
 import { PAD_BUTTON, PAD_PRESS, type Input, type PadFlag } from './gamepad';
 import { OVERLAY_MAX_BUTTON } from './overlayButtonSetting';
-import { readPreference, SETUP_KEY } from './startupSettings';
+import { readPreference, savePreference, SETUP_KEY } from './startupSettings';
 
 /**
  * h59U9CLb: double binds and combo binds -- a **browser adaptation** (the original pad has no extra binds), off by
@@ -9,7 +9,7 @@ import { readPreference, SETUP_KEY } from './startupSettings';
  * string or object it is handed. It changes nothing a player without extras sees: nothing stored, the match's input is
  * today's (`test/padExtras.test.ts`, `test/padExtrasWiring.test.ts`).
  *
- * **The owner's rule** (Craig, 2026-11-02, relayed by the controller): "when combo bound it will do the original action
+ * **The owner's rule** (Scotho, 2026-11-02, relayed by the controller): "when combo bound it will do the original action
  * then it will do what you tell it". Read with his answers to the scoping's questions (agent-mail
  * `handoffs/2026-11-02/binds-edge-cases-70.md`):
  * - Q1, **the same frame**: the button's own action (the player's bindings, untouched) and the added one on the same
@@ -155,7 +155,7 @@ export class PadExtrasState {
  * input comes back untouched (the same object) and no combo is on after the menu until pressed afresh. Never mutates
  * `input`; empty extras give it back deep-equal.
  *
- * **An added stance is a press, never a hold** (the controller's default pending Craig, 2026-11-02, after the same-frame
+ * **An added stance is a press, never a hold** (the controller's default pending Scotho, 2026-11-02, after the same-frame
  * read found a held trigger read as a held Triangle -- prone): `stance` is down on the frame its trigger is pressed (a
  * double bind's button, a combo's coming on) and up after, so the stance button's machine (`./stanceButton`) reads one
  * tap per trigger press. A trigger held through a reset or a menu is no press. Every other added action is held.
@@ -216,7 +216,7 @@ export const PAD_BIND_ROWS = 16;
 export interface PadButtonTrigger { kind: 'button'; button: number }
 /** A held combo: `button` pressed while `modifier` is already held, until either is let go. */
 export interface PadComboTrigger { kind: 'combo'; modifier: number; button: number; warning?: ExtraWarning }
-/** A keyboard key (`KeyboardEvent.code`); a page feature's may carry modifiers (Ctrl+Shift+S). Escape is never one. */
+/** A keyboard key (`KeyboardEvent.code`); a page feature's may carry modifiers (Ctrl+Shift+S). Only Open start menu takes Escape. */
 export interface KeyTrigger { kind: 'key'; code: string; ctrl?: boolean; shift?: boolean; alt?: boolean; meta?: boolean }
 export type Trigger = PadButtonTrigger | PadComboTrigger | KeyTrigger;
 
@@ -361,11 +361,13 @@ export const PAGE_FEATURES = [
   { id: 'chatAll', name: 'Open text chat' },
   { id: 'chatTeam', name: 'Open team chat' },
   { id: 'damageReport', name: 'Damage report' },
+  { id: 'startMenu', name: 'Open start menu' },
 ] as const;
 export type PageFeature = (typeof PAGE_FEATURES)[number]['id'];
 export type FeatureBinds = Readonly<Record<PageFeature, readonly [Trigger | null, Trigger | null]>>;
-/** The page features' binds, one record for the browser (not a pad's: a feature is the page's). */
+/** Browser-wide page binds. Older builds rewrite only the rows they know, so START has its own key. */
 export const FEATURE_BINDS_KEY = `${PAD_EXTRAS_PREFIX}features`;
+export const START_MENU_BINDS_KEY = `${PAD_EXTRAS_PREFIX}startMenu`;
 export const FEATURE_BINDS_VERSION = 1;
 export const FEATURE_DEFAULT_BINDS: FeatureBinds = {
   streamer: [{ kind: 'key', code: 'KeyS', ctrl: true, shift: true }, null],
@@ -377,6 +379,7 @@ export const FEATURE_DEFAULT_BINDS: FeatureBinds = {
   chatAll: [{ kind: 'key', code: 'Enter' }, null],
   chatTeam: [{ kind: 'key', code: 'Slash' }, null],
   damageReport: [{ kind: 'key', code: 'KeyD' }, null],
+  startMenu: [{ kind: 'key', code: 'Escape' }, null],
 };
 /**
  * LATER 2020: the page features read by their own listeners -- the scoreboard's hold (`./scoreboardKeys`), the chat line's
@@ -384,7 +387,15 @@ export const FEATURE_DEFAULT_BINDS: FeatureBinds = {
  * feature listener (`./streamerMode` `runFeatureBind` says nothing for them, `featureOfKey` skips them). SF-3: they take a
  * key only -- a pad trigger is refused at the listen (`./padBinding`) and reads unbound from the record (`parseFeatureBinds`).
  */
-export const KEY_READ_FEATURES: ReadonlySet<PageFeature> = new Set<PageFeature>(['scoreboard', 'chatAll', 'chatTeam', 'damageReport']);
+export const KEY_READ_FEATURES: ReadonlySet<PageFeature> = new Set<PageFeature>(['scoreboard', 'chatAll', 'chatTeam', 'damageReport', 'startMenu']);
+
+/** BXR-2 browser adaptation. Plain Escape is reserved everywhere except the page's Start row. */
+function featureTrigger(id: PageFeature, value: unknown): Trigger | null {
+  if (id === 'startMenu' && isRecord(value) && value.kind === 'key' && value.code === 'Escape'
+    && !value.ctrl && !value.shift && !value.alt && !value.meta) return { kind: 'key', code: 'Escape' };
+  return parseTrigger(value);
+}
+
 /**
  * DAMAGE_REPORT_DEFAULT_YIELDS_ADAPTATION (LATER 2020; a browser adaptation): the damage report's default D is not taken
  * from a player who already holds D -- in another page feature's slot, or in a key slot the caller hands in (`elsewhere`,
@@ -392,24 +403,29 @@ export const KEY_READ_FEATURES: ReadonlySet<PageFeature> = new Set<PageFeature>(
  * player set on the row is kept.
  */
 export const DAMAGE_REPORT_DEFAULT_YIELDS_ADAPTATION = "the damage report's default D is unbound while another slot holds D" as const;
-/**
- * The stored features' binds: a feature absent from the record reads its default; a slot stored empty stays empty. The
- * damage report's default yields to a D held elsewhere (`DAMAGE_REPORT_DEFAULT_YIELDS_ADAPTATION`; `elsewhere`, other key
- * slots' codes).
- */
-export function parseFeatureBinds(raw: unknown, elsewhere: readonly string[] = []): FeatureBinds {
+
+/** Only explicit rows. In particular [null, null] is a choice, not an absent row. */
+function featureRows(raw: unknown): Partial<FeatureBinds> {
   let v: unknown = raw;
   if (typeof raw === 'string') { try { v = JSON.parse(raw); } catch { v = undefined; } }
   const slots = isRecord(v) && v.version === FEATURE_BINDS_VERSION && isRecord(v.slots) ? v.slots : {};
-  const out = {} as Record<PageFeature, readonly [Trigger | null, Trigger | null]>;
+  const out: Partial<Record<PageFeature, FeatureBinds[PageFeature]>> = {};
   for (const { id } of PAGE_FEATURES) {
     const s = slots[id];
-    out[id] = Array.isArray(s) ? [parseTrigger(s[0]), parseTrigger(s[1])] : FEATURE_DEFAULT_BINDS[id];
+    if (!Array.isArray(s)) continue;
+    const a = featureTrigger(id, s[0]), b = featureTrigger(id, s[1]);
     // The fresh review's SF-3: a key-read feature takes a key only; a pad trigger stored there (this batch's earlier
     // builds took one, which nothing read) reads unbound.
-    if (KEY_READ_FEATURES.has(id)) out[id] = [keyOnly(out[id][0]), keyOnly(out[id][1])];
+    out[id] = KEY_READ_FEATURES.has(id) ? [keyOnly(a), keyOnly(b)] : [a, b];
   }
-  if (!Array.isArray(slots['damageReport'])) {
+  return out;
+}
+
+/** Apply defaults only after combining the saved rows, so the damage report yields to a D bound to START too. */
+export function parseFeatureBinds(raw: unknown, elsewhere: readonly string[] = []): FeatureBinds {
+  const slots = featureRows(raw);
+  const out = { ...FEATURE_DEFAULT_BINDS, ...slots };
+  if (!slots.damageReport) {
     const d = FEATURE_DEFAULT_BINDS.damageReport[0] as KeyTrigger;
     const held = elsewhere.includes(d.code) || PAGE_FEATURES.some(({ id }) => id !== 'damageReport' && out[id].some((t) => t?.kind === 'key' && t.code === d.code));
     if (held) out.damageReport = [null, null];
@@ -434,16 +450,12 @@ export function padBindsKeyCodes(b: PadBinds): string[] {
  * stored binds' readers (`storedFeatureBinds`: the scoreboard's report key, the hint) yield the default D to it.
  */
 export const profileKeys: { codes: readonly string[] } = { codes: [] };
-/**
- * LATER 2020: the features' binds as this browser holds them (`FEATURE_BINDS_KEY`, the page's one storage door). SF-2: the
- * damage report's default yields to `elsewhere`, by default the chosen pad profile's key codes (`profileKeys`).
- */
-export function storedFeatureBinds(elsewhere: readonly string[] = profileKeys.codes): FeatureBinds {
-  return parseFeatureBinds(readPreference(FEATURE_BINDS_KEY), elsewhere);
-}
-export function featureBindsRecord(b: FeatureBinds): string {
+export function featureBindsRecord(b: Partial<FeatureBinds>): string {
   const slots: Record<string, (Trigger | null)[]> = {};
-  for (const { id } of PAGE_FEATURES) slots[id] = [plainTrigger(b[id][0]), plainTrigger(b[id][1])];
+  for (const { id } of PAGE_FEATURES) {
+    const row = b[id];
+    if (row) slots[id] = [plainTrigger(row[0]), plainTrigger(row[1])];
+  }
   return JSON.stringify({ version: FEATURE_BINDS_VERSION, slots });
 }
 /**
@@ -452,16 +464,49 @@ export function featureBindsRecord(b: FeatureBinds): string {
  * into the record by binding another row.
  */
 export function featureRowRecord(raw: unknown, id: PageFeature, row: readonly [Trigger | null, Trigger | null]): string {
-  let v: unknown = raw;
-  if (typeof raw === 'string') { try { v = JSON.parse(raw); } catch { v = undefined; } }
-  const stored = isRecord(v) && v.version === FEATURE_BINDS_VERSION && isRecord(v.slots) ? v.slots : {};
-  const slots: Record<string, (Trigger | null)[]> = {};
-  for (const f of PAGE_FEATURES) {
-    const s = stored[f.id];
-    if (f.id === id) slots[f.id] = [plainTrigger(row[0]), plainTrigger(row[1])];
-    else if (Array.isArray(s)) slots[f.id] = [plainTrigger(parseTrigger(s[0])), plainTrigger(parseTrigger(s[1]))];
+  return featureBindsRecord({ ...featureRows(raw), [id]: row });
+}
+
+/** BXR-2 browser adaptation. Controls files still carry one v1 record. Keep each stored part sparse. */
+export function splitFeatureRecord(raw: string): { features: string; menu: string | null } {
+  const { startMenu, ...features } = featureRows(raw);
+  return { features: featureBindsRecord(features), menu: startMenu ? featureBindsRecord({ startMenu }) : null };
+}
+export function combinedFeatureRecord(raw: string | null, menu: string | null): string | null {
+  if (menu === null) return raw;
+  const row = featureRows(menu).startMenu;
+  return row ? featureRowRecord(raw, 'startMenu', row) : raw;
+}
+
+function migrateInlineMenu(raw: string): string | null {
+  const startMenu = featureRows(raw).startMenu;
+  if (!startMenu) return null;
+  savePreference(START_MENU_BINDS_KEY, featureBindsRecord({ startMenu }));
+  return readPreference(START_MENU_BINDS_KEY);
+}
+
+/** Both inputs to the pad reader's per-frame cache. Copy an inline row on first read without risking its source. */
+let lastFeatures: { raw: string | null; menu: string | null; combined: string | null } | undefined;
+export function storedFeatureRecord(): string | null {
+  const raw = readPreference(FEATURE_BINDS_KEY);
+  let menu = readPreference(START_MENU_BINDS_KEY);
+  if (lastFeatures && lastFeatures.raw === raw && lastFeatures.menu === menu) return lastFeatures.combined;
+  if (menu === null && raw !== null) menu = migrateInlineMenu(raw);
+  const combined = combinedFeatureRecord(raw, menu);
+  lastFeatures = { raw, menu, combined };
+  return combined;
+}
+export function storedFeatureBinds(elsewhere: readonly string[] = profileKeys.codes): FeatureBinds {
+  return parseFeatureBinds(storedFeatureRecord(), elsewhere);
+}
+export function saveFeatureRow(id: PageFeature, row: FeatureBinds[PageFeature]): void {
+  if (id === 'startMenu') savePreference(START_MENU_BINDS_KEY, featureBindsRecord({ startMenu: row }));
+  else {
+    const raw = readPreference(FEATURE_BINDS_KEY);
+    // If the first copy was refused, retry on a binding edit, never once per frame.
+    if (raw !== null && readPreference(START_MENU_BINDS_KEY) === null) migrateInlineMenu(raw);
+    savePreference(FEATURE_BINDS_KEY, featureRowRecord(raw, id, row));
   }
-  return JSON.stringify({ version: FEATURE_BINDS_VERSION, slots });
 }
 
 /** A key event matches a key trigger: its code, and exactly its modifiers. */

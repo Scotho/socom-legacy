@@ -24,10 +24,10 @@ import { Room, type Conn } from '../src/room';
  * commands since, so at the seat's newest command (`ShotCone.state().size`, the reticle's pixels, the unit the watcher's
  * `PovLens.reticle().size` uses) as one byte, absent when the round was scoped. Nothing the room judges reads them: the
  * rewind is read once as before, the shooter's own `impact` carries neither. Unit-test evidence only: the real `Room` on
- * a flat floor, the page's `NetClient` on an in-memory socket (`rewindBound.test.ts`'s rig, copied); no browser, no box.
+ * a flat floor, the page's `NetClient` on an in-memory socket (another test's rig, copied); no browser, no box.
  */
 
-/** A flat floor, two spawn slots 100 units apart along z (`rewindBound.test.ts`'s map, copied). */
+/** A flat floor, two spawn slots 100 units apart along z (another test's map, copied). */
 function map(): SimMap {
   const params: GridParams = { atomCount: 8192, posts: 16, cellDim: 200, cellsX: 10, cellsZ: 10, originX: -1000, originZ: -1000 };
   const floor: WorldPoly = {
@@ -40,7 +40,7 @@ function map(): SimMap {
   return { stem: 'MP99', name: 'FLAT', ground, grid: groundGrid(ground), spawns: null, slots: [slot(0, -300, 0), slot(1, -300, 100)], respawns: [], notes: [] };
 }
 
-/** `WalkMode` as the net client drives it (`rewindBound.test.ts`'s `PageWalk`, copied). */
+/** `WalkMode` as the net client drives it (another test's `PageWalk`, copied). */
 class PageWalk implements NetWalk {
   sim: MoverSim | null = null;
   tap: ((cmd: Omit<Command, 'seq'>, feet: [number, number, number], facing?: readonly [number, number]) => void) | null = null;
@@ -68,7 +68,7 @@ class PageWalk implements NetWalk {
   }
 }
 
-/** A socket pair on no delay (`rewindBound.test.ts`'s `pair`), every text event the room sends seat `id` kept in `told`. */
+/** A socket pair on no delay (another test's `pair`), every text event the room sends seat `id` kept in `told`. */
 function pair(room: Room, id: number, told: ServerEvent[]): (url: string) => WebSocketLike {
   return () => {
     const page: WebSocketLike = {
@@ -101,7 +101,7 @@ type Impact = Extract<ServerEvent, { type: 'impact' }>;
 
 /**
  * One round from seat 1 at seat 2's chest where seat 1's page draws it, named at a `viewTick` `backTicks` behind the
- * room's tick (`rewindBound.test.ts`'s `forged`), seat 1's round trip fed at `rttMs`; `scoped`: seat 1 holds the
+ * room's tick (another test), seat 1's round trip fed at `rttMs`; `scoped`: seat 1 holds the
  * scope (Aim + Scope) through. Returns the rewind the room read (its `at` and tick), the shooter's cone size the room
  * held when it read it (after the round's bloom and its re-run), the `shot` seat 2 was sent and the `impact` seat 1 was sent.
  */
@@ -163,7 +163,7 @@ function round(o: { rttMs?: number; backTicks: number; scoped?: boolean }) {
 describe('LATER 1709 (a): the `shot` event names the tick its round was judged at and the shooter\'s cone', () => {
   it('a round inside the seat\'s cap: `viewTick` is the tick the bodies were rewound to; `cone` the cone size after the bloom, one byte', () => {
     const { reads, shots } = round({ rttMs: 300, backTicks: 9 });
-    expect(reads.length, 'the round was walked (its first read the scored walk, `rewindBound.test.ts`)').toBeGreaterThan(0);
+    expect(reads.length, 'the round was walked (its first read the scored walk, another test)').toBeGreaterThan(0);
     expect(shots).toHaveLength(1);
     const shot = shots[0]!;
     expect(shot.body, 'the round struck the target').toBe(2);
@@ -198,13 +198,13 @@ describe('LATER 1709 (a): the `shot` event names the tick its round was judged a
   });
 });
 
-// ---- the review's F5: a shotgun's volley, one `shot` a pellet (`roomConeRefusedBloom.test.ts`'s `seat` and `pull`, copied) ----
+// ---- the review's F5: a shotgun's volley, one `shot` a pellet (another test's `seat` and `pull`, copied) ----
 
 const PIN = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../scene/test/golden/weapon-records.json'), 'utf8')) as { records: Record<string, WeaponRecord> };
 const SPAS = Object.values(PIN.records).find((w) => w.name === 'Spas 12')!, DE = PIN.records['7']!;
 type Fire = Extract<ClientEvent, { type: 'fire' }>;
 
-/** `roomConeRefusedBloom.test.ts`'s floor: sixteen slots, the sides 800 apart. */
+/** another test's floor: sixteen slots, the sides 800 apart. */
 function flatMap(): SimMap {
   const params: GridParams = { atomCount: 8192, posts: 16, cellDim: 200, cellsX: 10, cellsZ: 10, originX: -1000, originZ: -1000 };
   const floor: WorldPoly = {

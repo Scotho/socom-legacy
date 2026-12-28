@@ -74,7 +74,10 @@ here changes it.
 
 - **`FUN_0027a950`** (UICreateClan, D:L124567-124586): CLANNAMEVAR (S:0x3eee68) found or added TEMPORARY (D:L124577); its
   text when it holds a string, else the command's own argument (`FUN_0026ed60` of the record's +8, D:L124578-124580); to
-  `FUN_002e7a10`; 1.
+  `FUN_002e7a10`; 1. *[2026-12-22, r0004 parity A09 (LATER 1880 (3), atlas L385; reading, pending review): r0004's twin
+  `FUN_0027ba70` (D4:L131564-131584) first writes 0.5 to the menu's input timer (`FUN_001f3bb0`, D4:L131573, D4:L59335-59344),
+  with no condition, then does the same. While the timer runs the menu skips the pad (`FUN_003836a0` D4:L284427-284434): a
+  second CROSS inside half a second is lost. Built: `CREATE_CLAN_INPUT_PAUSE_S_READING`.]*
 - **`FUN_002e7a10`** (D:L187112-187135): only while the lobby session's +0x7d is set and its state +0x60 is 0x0b; a
   0x6c-byte TextFilter request (Lobby 0x98, research 97 §2): the session key at +0x15, +0x28 left 0 (PassFail), the
   name's 32 bytes at +0x2c (D:L187128) -- the whole of any name the keyboard's 31-byte cap lets through --, sent by
@@ -203,6 +206,7 @@ page's CREATE sends SVC-08's create with the session's bearer.
 |---|---|---|---|---|
 | `CLAN_NAME_FILTER_PLACEHOLDER` (ui `screens/createClanCommands.ts`) | `'no text filter: every name passes'` | the create's TextFilter (Lobby 0x98 PassFail, `FUN_002e7a10` D:L187112-187135, the reply `FUN_002e7aa0` D:L187137-187165): the server's words, unread (§2.2) | the owner's word list (H85) or SVC-23's filter; ONL-32's transcript of a create | placeholder |
 | `CLAN_LADDER_POST_PLACEHOLDER` (ui `screens/createClanCommands.ts`) | `'the clan ladder post (0xce type 1) not sent; the rating 0 with no roster held'` | the create's last step `FUN_002e7f50` (D:L187285-187326): UpdateLadderStats type 1 of the roster's mean, which Horizon and our services do not answer (§2.4) | SVC-11 (the clans' ladder, W18.R13 / H188) | placeholder |
+| `CREATE_CLAN_INPUT_PAUSE_S_READING` (ui `screens/createClanCommands.ts`) | 0.5 | r0004's pause of the menu's input at the create (`FUN_0027ba70` D4:L131573), an instruction's immediate 0x3f000000; that it is seconds is inferred from the timer's use, as CREATE GAME's (research 165) | a capture of r0004's CREATE CLAN with a button pressed again inside half a second | reading (r0004), pending review |
 | `CLAN_LEADER_MINE_ADAPTATION` (ui `screens/createClanCommands.ts`) | `'the leader id the create sets kept as "mine": the page holds no account id'` | no original: the console's `DAT_0044f5c4 = DAT_0066a4f0` (D:L187193) with the account id the page does not hold (§5 item 3) | nothing to settle: a labelled adaptation | adaptation |
 | `CREATE_CLAN_TICKET_ADAPTATION` (ui `screens/createClanCommands.ts`) | `'a create goes on only under the ticket it began with'` | no original: the console's chain dies with its connection (§5 item 4) | nothing to settle: a labelled adaptation of the transport | adaptation |
 | `CLAN_NAME_CHARS_PLACEHOLDER` (server `clans.ts`, research 262 §6) | 13 | the original server's clan-name rule; the client's cap read here again (§2.1) | the owner (H85), or a period capture of the original refusing a name | kept: listed in research 262, unchanged |

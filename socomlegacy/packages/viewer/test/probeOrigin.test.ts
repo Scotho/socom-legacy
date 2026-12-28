@@ -211,7 +211,16 @@ describe.skipIf(!HAVE_MP8)(`MP8_RESPAWN_326_READING (research 80 s7): respawn 0/
   // w-later690-faceslide/reading.md sha256 319068fa...): the original's face slide writes only the displacement `+0xf44`
   // (D4:L453794-453799, D4:L453834-453836), `+0x64` is written by ComputeNextPosition alone (D4:L455110-455114), so the
   // walk-off (D4:L481283-481285) carries the clip's velocity, (0, 0) at rest -- the port's new value, not the drift.
-  it('placed at 102.86, rests on land36/g3344 at (1067.79, 19.134, 479.99), grounded and dry', async () => {
+  // R0004-MOVER HandleSliding (research 391 s16; traced 2026-12-14 at b3daa8056b, the search's stop forced off against
+  // on): the second slide, off the record's face from its landing at y 38.47 (tick 61), meets land36/g3344 (walkable,
+  // normal y 0.982) under its destination on tick 87, at 88.8 u/s, and r0004's search zeroes the speed there
+  // (`r0004:0x00553be0` D4:L455792-455795): the next frame's exit lands nothing (D4:L455699-455703) and the body rests
+  // where that tick left it, (1067.787, 19.129, 479.931). Was (r0001's exit over `land_fall_rate`, D:L417102-417103): the
+  // exit landed `Jump land` at 92.4 u/s on tick 88, the landing's root travel put the body back on the face (y 19.49 on
+  // tick 90), it slid again and rested at (1067.788, 19.134, 479.988). Still the port's own values. THE ORIGINAL DIFFERS
+  // (a capture, PC 1, 2026-12-14T22:43Z, r0004, two trials; research 391 s16.5): it slides on g3341 too, then goes up 8.2
+  // and out of the rock column and falls clear 91 u to land36/g3344, health 1.0 -> 0.327 -- this pin is the port's.
+  it('placed at 102.86, rests on land36/g3344 at (1067.79, 19.129, 479.93), grounded and dry', async () => {
     const map = await loadSimMap(new FsAssetSource(DISC_DIR), 'RUN/MP8.ZDB');
     const r = map.respawns.find((q) => q.index === 326 && q.side === 0)!;
     expect(r.position[1]).toBeCloseTo(102.86, 2);
@@ -220,9 +229,9 @@ describe.skipIf(!HAVE_MP8)(`MP8_RESPAWN_326_READING (research 80 s7): respawn 0/
     expect(w.state.y).toBeCloseTo(102.86, 2);
     for (let i = 0; i < 240; i++) w.tick(STILL);
     expect(w.airborne).toBe(false);
-    expect(w.state.x).toBeCloseTo(1067.788, 1);
-    expect(w.state.y).toBeCloseTo(19.134, 2);
-    expect(w.state.z).toBeCloseTo(479.988, 1);
+    expect(w.state.x).toBeCloseTo(1067.787, 1);
+    expect(w.state.y).toBeCloseTo(19.129, 2);
+    expect(w.state.z).toBeCloseTo(479.931, 1);
     expect(probeGround(map.grid, w.state.x, w.state.z).some((h) => h.poly.path === 'worldmodel/land36/g3344' && Math.abs(h.y - w.state.y) < 0.01)).toBe(true);
     expect(wadingDepth(map.grid, [w.state.x, w.state.y, w.state.z])).toBe(0);
   }, 120_000);

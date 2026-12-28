@@ -1,5 +1,17 @@
-import { describe, expect, it } from 'vitest';
-import { agreementTextOf } from '../../../src/modern/agreement/agreement';
+import { describe, expect, it, vi } from 'vitest';
+import { agreementTextOf, pagePolicyService } from '../../../src/modern/agreement/agreement';
+
+it('bounds the launcher policy read so a stalled request can return to Retry', async () => {
+  const request = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => Response.json({ chunks: [] }));
+  vi.stubGlobal('fetch', request);
+  const deadline = vi.spyOn(AbortSignal, 'timeout');
+  try {
+    const page = { location: new URL('https://example.test/') } as unknown as Window;
+    await pagePolicyService(page).policy({ type: 1 });
+    expect(deadline).toHaveBeenCalledWith(10_000);
+    expect(request.mock.calls[0]?.[1]?.signal).toBe(deadline.mock.results[0]?.value);
+  } finally { deadline.mockRestore(); vi.unstubAllGlobals(); }
+});
 
 /**
  * MU-13a: the USER AGREEMENT after the sign-in (parity audit F12), as the original shows `dlgUsagePolicy` at every

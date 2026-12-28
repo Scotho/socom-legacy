@@ -13,6 +13,8 @@ import { cellAt, type CollisionObject, type CollisionOwner, type Grid } from './
  *    with bit 18 set is skipped, a type-1 probe wants bit 0 -- and **the loop stops at the model's first hit**.
  *    The recursion into children (`+0x70`) is the grid's collision owners here: `collisionOwners` gives every
  *    realised node that carries polygons its own owner, linked into the cells its polygons cover.
+ *    **The line is cast from the top, one-sided** (`firstHit`; research 281 s8): a node's polygon whose own normal
+ *    points down is a back face from above and is never a candidate.
  * 2. **The selection** (`FUN_005b5d40`): the highest candidate at or under the origin's y + 1, else the lowest;
  *    rejected when it is more than 20 over the actor's feet. The origin is the actor's x, z and its y plus the
  *    root bone's lift, about 5 (research 23 section 1.2: +4.7 / +5.5 in the images; research 24 takes 5). Only x
@@ -42,7 +44,10 @@ export interface Hit {
   /** The height of the surface's plane at (x, z). */
   y: number;
   z: number;
-  /** The surface's unit normal, world space, turned up (`n_y >= 0`). */
+  /**
+   * The surface's unit normal, world space, pointing up (`n_y > 0`): the polygon's own on a node's hit (`firstHit`),
+   * turned up on an owner made without a node (`GRAPHLESS_OWNER_SIDES_ADAPTATION`).
+   */
   normal: [number, number, number];
   poly: WorldPoly;
   owner: CollisionOwner;
@@ -92,8 +97,9 @@ export function modelGate(owner: CollisionOwner, layers: number = ALL_LAYERS): b
 
 /**
  * Whether (x, z) is inside a polygon's footprint, edges included: the vertical line crosses it. A convex
- * polygon's edges all turn one way round a point inside it; either winding is taken, as research 24 section 2
- * took it (`CDIPoly::GetIntersect`'s VU0 edge tests, `FUN_002dd150`, are not decoded far enough to say more).
+ * polygon's edges all turn one way round a point inside it; either winding is taken here, as research 24 section 2
+ * took it. Which winding the ground probe takes is `firstHit`'s test of the polygon's own normal (research 281 s8);
+ * the water line (`probeWater`) still takes either.
  */
 function lineCrosses(points: Float32Array, x: number, z: number): boolean {
   const n = points.length / 3;
@@ -110,23 +116,69 @@ function lineCrosses(points: Float32Array, x: number, z: number): boolean {
 
 /** The cached per-polygon facts the probe and the mover read, so a tick does not redo Newell's sum. */
 const normals = new WeakMap<WorldPoly, [number, number, number] | null>();
+/** The polygons whose OWN normal points down (`polygonNormal`'s y under 0): those `upNormal` turned, kept as it computes. */
+const turned = new WeakSet<WorldPoly>();
 /** A polygon's unit normal, turned up, computed once. */
 export function upNormal(poly: WorldPoly): [number, number, number] | null {
   let n = normals.get(poly);
   if (n === undefined) {
     const raw = polygonNormal(poly.points);
+    if (raw !== null && raw[1] < 0) turned.add(poly);
     n = raw === null ? null : raw[1] < 0 ? [-raw[0], -raw[1], -raw[2]] : raw;
     normals.set(poly, n);
   }
   return n;
 }
 
-/** The first hit of one model's polygons in surface order, or null: `FUN_002d3030`'s surface loop. */
+/**
+ * MP61-SLIDE-FALL [adaptation: the port's own owners, no original]: an owner the PORT made without a node of a scene
+ * graph -- no flag word (`CollisionOwner.flags` absent, as `modelGate` reads it: `collisionRuns`' inferred owners, the
+ * Forge's blank floor, its authored solids and its copies of pieces, a content map's regions, a floor built by hand)
+ * -- has no collider of the original's and no winding by the original's convention: the Forge's floor
+ * (`viewer/src/forge/ground.ts` `floorGround`) is written corner by corner in the order that convention reads as
+ * face-DOWN. Such an owner is met from either side with its normal turned up, as every owner was before the fix --
+ * which is the original's own TWO-SIDED collider mode (side word 0x30, `+0x80` bit 1: both ways, the hit's normal
+ * turned to the line's start; research 281 s4.3), given to owners that carry no collider byte at all. It never
+ * changes the game's own hulls: every collider of the disc's 34 maps as `loadSimMap` builds them -- the hull's nodes,
+ * r0004's patch nodes, clutter's instances -- carries its node's flag word and is one-sided
+ * (`viewer/test/downFaceCensus.devdisc.test.ts`: no owner of any map lacks its flags, and `probeGround` is the
+ * one-sided rule at 1,201,817 columns). Kept on the main controller's ruling (2026-12-14). What it costs: the Forge's
+ * floors and solids and a content map's regions are met from either side, so a content map can still stand a body on
+ * the back of its own geometry. What would retire it: the port's own floors re-wound to face up (the Forge's
+ * `floorGround` and solids, content maps' regions as they load, the tests' hand-built floors) and the Forge's copies
+ * of disc pieces given their nodes' flags.
+ */
+export const GRAPHLESS_OWNER_SIDES_ADAPTATION = 'an owner made without a node is met from either side, as the original\'s two-sided collider is' as const;
+
+/**
+ * The first hit of one model's polygons in surface order, or null: `FUN_002d3030`'s surface loop.
+ *
+ * **One-sided, from above** (MP61-SLIDE-FALL, research 281 s8; reading, pending review -- measured on one face by a
+ * capture of the original at MP61's ledge, its private record MP61-SLIDE-PC1). The original's column is a SEGMENT
+ * cast from y +50000 down to y -50000 (the type-1 branch, r0001 `FUN_002d3030` D:L175113-175123; r0004 `FUN_002eff40`
+ * D4:L195604-195614) and each collider is tested in side mode 0x20 unless its `+0x80` bit 1 is set (D:L175151-175158;
+ * D4:L195642-195649), in which the polygon test (the class's `+0x14`, D:L175326-175328; r0004 `FUN_002fa140`
+ * D4:L201417-201459) meets only a segment that starts in front of the polygon's own normal and ends behind it
+ * (research 281 s4.3; research 80, L208). The start is the top, so **a node's polygon is a floor candidate only when
+ * its own normal's y is over 0**; one whose own normal points down, however little, is a back face from above: never
+ * met, never the model's first hit, and it hides no polygon after it. No node is excepted: bit 1 is on no ground
+ * collider of the disc or of r0004's patch (research 281 s8). The one owner taken from either side is the port's own,
+ * made without a node (`GRAPHLESS_OWNER_SIDES_ADAPTATION`).
+ * The own normal is `polygonNormal`'s (Newell's sum; the sign of the original's plane, research 281 s4.3), cached with
+ * `upNormal`'s: a moving owner (`CollisionOwner.sweep`: a door's turn about the vertical, a gate's or a hook's slide)
+ * keeps its sign. Until this the probe took every polygon with its normal turned up, either winding: it stood and
+ * slid bodies on r0004's down-wound patch faces (MP61's ledge, a fall death; MP1's ceiling under the dredge's deck)
+ * and on clutter's undersides -- `viewer/test/downFaceCensus.devdisc.test.ts` counts them on every map.
+ */
 function firstHit(object: CollisionObject, x: number, z: number): Hit | null {
+  // The one decision: a node of the graph is the original's collider, side mode 0x20; an owner made without a node
+  // is met from either side (GRAPHLESS_OWNER_SIDES_ADAPTATION, retired when the port's own floors are wound up).
+  const node = object.owner.flags !== undefined;
   for (const poly of object.polys) {
     if (!isGroundSurface(poly)) continue;                 // bit 18 skipped, bit 0 wanted (type 1)
     const normal = upNormal(poly);
     if (normal === null || normal[1] < 1e-6) continue;    // a vertical polygon has no one height under a line
+    if (node && turned.has(poly)) continue;               // its own normal points down: a back face from above
     if (!lineCrosses(poly.points, x, z)) continue;
     const y = planeHeightAt(poly.points, x, z);
     if (y === null) continue;

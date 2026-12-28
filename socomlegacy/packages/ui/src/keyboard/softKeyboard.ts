@@ -62,11 +62,32 @@ export const SKB_RECIP_NODES_READING = 'only a layout with a Recip key toggles' 
 export const SKB_LEGEND_ORDER_READING = 'before the background' as const;
 
 /**
+ * SKB_CHAT_ACCENT_SUBST_READING: r0004's SkbPressKey (`r0004:0x003ad570`, D4:L308014-308029) types '-' for the euro
+ * sign (U+20AC) and '?' for the inverted exclamation mark (U+00A1) when the key is a character key, the raised state
+ * (r0004 `0x003b70f0`, r0001's `FUN_00396cb0`: L1 XOR shift XOR caps) is off, and the keyboard is named exactly
+ * `ChatSkb2`, `PlayerChatSkb2` or `ClanSkb2` (case-sensitive compares, names at r0004 strings lines 3807-3809); raised,
+ * or on any other keyboard, both type as they are. r0001, superseded by r0004 (OT.R97): `FUN_0038d200`
+ * (D:L283814-283838) inserts the code as it stands on every keyboard. Atlas lead L102. [reading, pending review]
+ */
+export const SKB_CHAT_ACCENT_SUBST_READING = {
+  keyboards: ['ChatSkb2', 'PlayerChatSkb2', 'ClanSkb2'] as readonly string[],
+  subst: new Map<number, number>([[0x20ac, 0x2d], [0xa1, 0x3f]]),
+} as const;
+
+/**
  * SKB_TOUCH_READING (a browser adaptation: the PS2 had no pointer, as `MENU_TOUCH_READING`): a tap on a key's button
  * (its `Pos`, its `ButtonSpec` `SIZE`, in the frame at `SkbPos`) puts the highlight on that key's first cell and presses
  * CROSS for one frame; a tap anywhere else while a keyboard is up is lost. [reading]
  */
 export const SKB_TOUCH_READING = 'highlight the tapped key, then CROSS one frame' as const;
+
+/**
+ * SKB_DEVICE_EDIT_ADAPTATION (LATER 3236, the owner 2026-12-22: touch screens "use their own keyboard"; a browser
+ * adaptation, the PS2 had no such keyboard): the text of a touch device's own keyboard goes into the edit by the rules of
+ * the keys it stands for (`SoftKeyboard.deviceEdit`), and while it does the game's keyboard is up but not drawn
+ * (`SoftKeyboardFrontEnd.shelved`).
+ */
+export const SKB_DEVICE_EDIT_ADAPTATION = 'the device keyboard edits by the on-screen keys\' rules' as const;
 
 /** The repeats owed by `t` seconds past `RepeatDelay` (`FUN_003949c0` D:L288488-288540): 0 at or before it. */
 export function skbRepeats(t: number, c: Pick<SkbCommon, 'repeatSpeedStart' | 'repeatSpeedEnd' | 'repeatAccelTime'>): number {
@@ -364,7 +385,11 @@ export class SoftKeyboard {
       }
     } else if (k.type === SKB_KEY_TYPE.CHAR && k.value !== 0) {                           // the empty key is never highlighted
       const raise = this.raised(pad);
-      this.insert(skbRaise(skbGridCase(k.value), raise));
+      let code = skbGridCase(k.value);
+      // r0004 0x003ad570 (D4:L308014-308029): unraised, on the three chat/clan accent keyboards (SKB_CHAT_ACCENT_SUBST_READING).
+      const sub = SKB_CHAT_ACCENT_SUBST_READING.subst.get(code);
+      if (sub !== undefined && !raise && SKB_CHAT_ACCENT_SUBST_READING.keyboards.includes(this.layout?.name ?? '')) code = sub;
+      this.insert(skbRaise(code, raise));
     }
     const isShift = k.type === SKB_KEY_TYPE.FN && k.value === SKB_FN.Shift;
     this.shift = isShift ? !this.shift : false;                                          // FUN_003947d0
@@ -457,21 +482,90 @@ export class SoftKeyboard {
    * fit (`SKB_FIT_READING`) hold -- the cursor one on, `.SKB_TYPE`; else `.NEG` and the blink restarted.
    */
   insert(code: number): boolean {
-    const l = this.layout, r = this.request;
-    if (!l || !r) return false;
+    if (!this.layout || !this.request) return false;
+    if (!this.put(code)) {
+      this.sound(SKB_SOUND.NEGATIVE);
+      this.blink = 0;
+      return false;
+    }
+    this.sound(SKB_SOUND.KEY_PRESS);
+    return true;
+  }
+
+  /** `insert`'s rules without its sounds: true when the character went in, the cursor one on. */
+  private put(code: number): boolean {
+    const r = this.request!;
     const c = code === 0x22 && r.noDQuote ? 0x27 : code;
     const recip = this.focusRecipient;
     const base = recip ? this.recipientCodes : this.codes;
     const at = this.cursor;
     const next = [...base.slice(0, at), c, ...base.slice(at)];
     const ok = skbWithinCaps(next, recip ? r.maxBytes2 : r.maxBytes, recip ? r.maxChars2 : r.maxChars) && this.lay(next);
-    if (!ok) {
-      this.sound(SKB_SOUND.NEGATIVE);
-      this.blink = 0;
-      return false;
+    if (ok) this.place(at + 1);
+    return ok;
+  }
+
+  /** The keyboard's top left corner in the 640 x 448 frame, as its background is drawn at rest: what the page puts a button on. */
+  get frame(): { x: number; y: number } {
+    const l = this.layout;
+    if (!l) return { x: 0, y: 448 };
+    const single = this.bgIndex === 0 ? l.background : this.bgIndex === 1 ? l.shiftBackground : null;
+    const tops = l.pieces[this.bgIndex as 0 | 1 | 2 | 3].map((p) => p.dst.y);
+    return { x: l.skbPos[0], y: l.skbPos[1] + (single || tops.length === 0 ? Math.min(0, ...tops) : Math.min(...tops)) };
+  }
+
+  /** The focused edit's text: the main edit's, or message mode's recipient. */
+  get editing(): number[] { return this.focusRecipient ? [...this.recipientCodes] : this.codes; }
+
+  /** Whether one of the keyboard's own keys types `code`: the USB table's US characters, or a key of a grid reached from this one. */
+  private typable(code: number): boolean {
+    if (code >= 0x20 && code <= 0x7e) return true;
+    const seen = new Set<SkbLayout>();
+    const todo = this.layout ? [this.layout] : [];
+    for (let l = todo.pop(); l; l = todo.pop()) {
+      if (seen.has(l)) continue;
+      seen.add(l);
+      for (const row of l.grid) {
+        for (const k of row) {
+          if (k.type !== SKB_KEY_TYPE.CHAR || k.value === 0) continue;
+          const plain = skbGridCase(k.value);
+          if (code === skbRaise(plain, false) || code === skbRaise(plain, true)) return true;
+        }
+      }
+      for (const name of l.switchTargets) {
+        const next = name ? findSoftKeyboard(this.params.layouts, name) : null;
+        if (next) todo.push(next);
+      }
     }
-    this.place(at + 1);
-    this.sound(SKB_SOUND.KEY_PRESS);
+    return false;
+  }
+
+  /**
+   * SKB_DEVICE_EDIT_ADAPTATION: the focused edit made `text`, as a phone's own keyboard left it (a letter, a word it
+   * corrected, a paste, a deletion). What changed is taken out and the new characters go in one at a time by `insert`'s
+   * own rules -- the caps, the fit, `NoDQuote` -- and only characters the game's keyboard can type; the rest are refused. The
+   * first that has no room ends it: a paste too long or too wide is cut at its end.
+   * One sound for the whole edit. False, nothing done: no keyboard takes input now (closed, or scaling).
+   */
+  deviceEdit(text: readonly number[]): boolean {
+    if (!this.layout || !this.request || this.busy) return false;
+    const now = this.editing;
+    let head = 0;
+    while (head < now.length && head < text.length && now[head] === text[head]) head++;
+    let tail = 0;
+    while (tail < Math.min(now.length, text.length) - head && now[now.length - 1 - tail] === text[text.length - 1 - tail]) tail++;
+    const typed = text.slice(head, text.length - tail);
+    if (typed.length === 0 && head + tail === now.length) return true;
+    let ok = this.lay([...now.slice(0, head), ...now.slice(now.length - tail)]);
+    if (ok) {
+      this.place(head);
+      for (const c of typed) {
+        if (!this.typable(c)) { ok = false; continue; }
+        if (!this.put(c)) { ok = false; break; }
+      }
+    }
+    if (!ok) this.blink = 0;
+    this.sound(ok ? SKB_SOUND.KEY_PRESS : SKB_SOUND.NEGATIVE);
     return true;
   }
 

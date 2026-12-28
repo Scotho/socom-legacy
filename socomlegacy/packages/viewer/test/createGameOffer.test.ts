@@ -3,8 +3,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { MAP_VARIANTS } from '@s2u/archive';
-import { playListNumbers, type MissionRecord, type ZAnimUiCommand } from '@s2u/ui';
+import { CROSSROADS_XMAS_OPEN, MAP_VARIANTS } from '@s2u/archive';
+import { playListNumbers, playListVariants, type MissionRecord, type ZAnimUiCommand } from '@s2u/ui';
 import { CREATE_GAME_OFFER_ADAPTATION, CreateGameOfferRead, fetchCreateGameOffer, missionsFromReaderc, offerWithRooms } from '../src/createGameHost';
 import { FrontEndSession, type FrontEndDisc } from '../src/frontEnd';
 import { servedMapsOf } from '../src/servedMaps';
@@ -60,8 +60,10 @@ describe('fetchCreateGameOffer: <base>/maps read once, the offer\'s map numbers 
 
 const MISSIONS: MissionRecord[] = [
   { number: 51, name: 'VIGILANCE', type: 5, multiplayer: true }, { number: 52, name: 'THE MIXER', type: 3, multiplayer: true }, { number: 53, name: 'FOXHUNT', type: 3, multiplayer: true },
+  { number: 61, name: 'SUJO', type: 1, multiplayer: true }, { number: 62, name: 'ENOWAPI', type: 1, multiplayer: true },
   { number: 64, name: 'SHADOW FALLS', type: 5, multiplayer: true }, { number: 71, name: 'FISH HOOK', type: 4, multiplayer: true },
-  { number: 72, name: 'CROSSROADS', type: 2, multiplayer: true }, { number: 81, name: 'CHAIN REACTION', type: 5, multiplayer: true },
+  { number: 72, name: 'CROSSROADS', type: 2, multiplayer: true }, { number: 73, name: 'SANDSTORM', type: 1, multiplayer: true },
+  { number: 81, name: 'CHAIN REACTION', type: 5, multiplayer: true },
   { number: 83, name: 'REQUIEM', type: 2, multiplayer: true },
   { number: 1, name: 'BLIZZARD', type: 2, multiplayer: true },
   { number: 2, name: 'FROSTFIRE', type: 5, multiplayer: true }, { number: 5, name: 'ABANDONED', type: 5, multiplayer: true }, { number: 6, name: 'DESERT GLORY', type: 4, multiplayer: true },
@@ -71,25 +73,30 @@ const MISSIONS: MissionRecord[] = [
 const disc = (): FrontEndDisc => ({ dialog: () => null, sets: [], faces: [], captions: null, loader: {}, missing: [] });
 const cmd = (fn: string, arg: string): ZAnimUiCommand => ({ anim: 'init_cg_screen', sequence: 'NA', nodeIndex: 0, node: null, opcodeByte: 0, fn, arg, loc: 0, bytes: new Uint8Array(16) });
 
+const crossroadsRows = CROSSROADS_XMAS_OPEN ? [72, 72] : [72];
+
 describe('the session hands the offer to CREATE GAME (FrontEndSession option createGameOffer)', () => {
   const rows = (s: FrontEndSession): number[] => {
     s.host.dispatch(cmd('GetAvailableMPMissions', 'NB7_ROWS'));
     return playListNumbers(s.uiVars.find('NB7_ROWS')?.value);
   };
 
-  it('the release\'s maps (V13-2, V13-3, DF-14; R41: THE MIXER, FOXHUNT; OT.R193: REQUIEM; R993: CHAIN REACTION; DT: DEATH TRAP) the server\'s offer names, read at each GetAvailableMPMissions; none (null or absent): the release\'s; the whole offer only on the server\'s all-maps word (BAM.R4)', () => {
+  it('the release\'s maps (V13-2, V13-3, DF-14; R41: THE MIXER, FOXHUNT; OT.R193: REQUIEM; R993: CHAIN REACTION; DT: DEATH TRAP; SJ: SUJO; SS: SANDSTORM) the server\'s offer names, read at each GetAvailableMPMissions; none (null or absent): the release\'s; the whole offer only on the server\'s all-maps word (BAM.R4)', () => {
     let offer: readonly number[] | null = null;
     const s = new FrontEndSession({ disc: disc(), startDialog: 'dlgMenu.rdr', missions: () => MISSIONS, createGameOffer: () => offer });
-    expect(rows(s)).toEqual([51, 52, 53, 64, 71, 72, 81, 83, 1, 2, 5, 5, 6, 7, 11, 12]); // DAY-4 (DAY.R7): ABANDONED (DAY), the accepted variant, after its map; R41: 52, 53; OT.R193: 83; R993: 81; DT: 11
+    expect(rows(s)).toEqual([51, 52, 53, 61, 64, 71, ...crossroadsRows, 73, 81, 83, 1, 2, 5, 5, 6, 7, 11, 12]); // DAY-4 (DAY.R7): ABANDONED (DAY), the accepted variant, after its map; R41: 52, 53; OT.R193: 83; R993: 81; DT: 11; SJ: 61 (ENOWAPI, BREACH too, not offered); SS: 73
+    offer = [72];
+    expect(rows(s)).toEqual(crossroadsRows);
+    expect(playListVariants(s.uiVars.find('NB7_ROWS')?.value)).toEqual(CROSSROADS_XMAS_OPEN ? [1] : []);
     offer = [72, 2, 10];
-    expect(rows(s)).toEqual([72, 2]);                         // OT.R58: MP10 (outside the release's) never listed, whatever the offer
-    expect(rows(new FrontEndSession({ disc: disc(), startDialog: 'dlgMenu.rdr', missions: () => MISSIONS }))).toEqual([51, 52, 53, 64, 71, 72, 81, 83, 1, 2, 5, 5, 6, 7, 11, 12]);
+    expect(rows(s)).toEqual([...crossroadsRows, 2]);                         // OT.R58: MP10 (outside the release's) never listed, whatever the offer
+    expect(rows(new FrontEndSession({ disc: disc(), startDialog: 'dlgMenu.rdr', missions: () => MISSIONS }))).toEqual([51, 52, 53, 61, 64, 71, ...crossroadsRows, 73, 81, 83, 1, 2, 5, 5, 6, 7, 11, 12]);
     // BAM.R4 / P537-L2: the server's CREATE_GAME_ALL_MAPS word (`allBotGames`, `CreateGameOfferRead.allMaps`) lists it whole.
     let all = false;
     const t = new FrontEndSession({ disc: disc(), startDialog: 'dlgMenu.rdr', missions: () => MISSIONS, createGameOffer: () => offer, allBotGames: () => all });
-    expect(rows(t)).toEqual([72, 2]);
+    expect(rows(t)).toEqual([...crossroadsRows, 2]);
     all = true;
-    expect(rows(t)).toEqual([72, 2, 10]);
+    expect(rows(t)).toEqual([...crossroadsRows, 2, 10]);
   });
 
   it('the page reads it from its own origin, as CREATE GAME\'s request goes, started by the room list (source inspection)', () => {
@@ -100,15 +107,15 @@ describe('the session hands the offer to CREATE GAME (FrontEndSession option cre
   });
 
   const readerc = resolve(process.env.SOCOM_DISC ?? '__no_disc__', 'RUN/READERC.ZAR');
-  it.skipIf(!existsSync(readerc))('the all-map test offer reaches all 22 native mission rows, each MAP_VARIANTS row after its map (DAY-4, DAY.R7, DAY-RN1: 26 rows; dev disc)', async () => {
+  it.skipIf(!existsSync(readerc))('the all-map test offer reaches all 22 native mission rows, each eligible variant after its map (dev disc)', async () => {
     const missions = missionsFromReaderc(new Uint8Array(readFileSync(readerc)));
     const offer = await fetchCreateGameOffer('http://h', async () => json(200, {
       maps: missions.map(m => `MP${m.number}`), offer: 'served', allCreateGameMaps: true,
     }));
     const s = new FrontEndSession({ disc: disc(), startDialog: 'dlgMenu.rdr', missions: () => missions, createGameOffer: () => offer, allBotGames: () => true });
     expect(missions).toHaveLength(22);
-    expect(rows(s)).toEqual(missions.flatMap(m => [m.number, ...MAP_VARIANTS.filter(v => v.level === m.number).map(() => m.number)]));
-    expect(rows(s)).toHaveLength(26);                          // MP64 day, MP5 day, MP6 night, MP8 day
+    expect(rows(s)).toEqual(missions.flatMap(m => [m.number, ...MAP_VARIANTS.filter(v => v.level === m.number && (v.variant !== 'xmas' || CROSSROADS_XMAS_OPEN)).map(() => m.number)]));
+    expect(rows(s)).toHaveLength(CROSSROADS_XMAS_OPEN ? 27 : 26);                          // MP64 day, MP5 day, MP6 night, MP8 day
   });
 });
 

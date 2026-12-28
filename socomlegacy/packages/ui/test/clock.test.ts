@@ -8,7 +8,7 @@ import { ZAnimRuntime, type ZAnimNode, type ZAnimNodeTree, type ZAnimRtAnimation
 import {
   CATCHUP_LIMIT_READING, DROPPED_FRAME_READING, GAME_FRAME_DT_SECONDS, HIDDEN_TAB_READING, MOVIE_PACE_READING, MoviePacer, NTSC_HBLANK_HZ,
   NTSC_HBLANK_SCALE, NTSC_FRAME_HBLANKS,
-  PTS_CLOCK_HZ, SHELL_STEP_CLAMP_SECONDS, UI_FIELDS_PER_TICK, UI_TICK_HZ_READING, UI_TICK_RATE, UI_TICK_SECONDS, UiClock, pictureForTick,
+  MENU_STEP_CLAMP_READING, PTS_CLOCK_HZ, SHELL_STEP_CLAMP_SECONDS, UI_FIELDS_PER_TICK, UI_TICK_HZ_READING, UI_TICK_RATE, UI_TICK_SECONDS, UiClock, pictureForTick,
   ptsSeconds, tickSeconds, type Rate,
 } from '../src/clock';
 
@@ -90,7 +90,12 @@ describe('the UI tick rate (FUN_003aff30 D:L304731-304768; DAT_003e1400 = 30; FU
     expect(UI_TICK_RATE).toEqual({ num: 2997, den: 100 });
     expect(UI_TICK_SECONDS).toBe(100 / 2997);
     expect(tickSeconds(UI_TICK_RATE)).toBe(UI_TICK_SECONDS);
-    expect(SHELL_STEP_CLAMP_SECONDS).toBe(0.05);
+  });
+
+  it('the shell\'s step clamp is r0004\'s 0.1 s (r4 0x003836a0 D4:L284435-284437); r0001\'s 0.05 (FUN_003654c0 D:L262270-262273) is superseded (OT.R97)', () => {
+    expect(MENU_STEP_CLAMP_READING).toBe(0.1);
+    expect(SHELL_STEP_CLAMP_SECONDS).toBe(MENU_STEP_CLAMP_READING);
+    expect(SHELL_STEP_CLAMP_SECONDS).not.toBe(0.05);               // r0001's value, superseded
   });
 
   it('dt\'s scale is the truncated 15734, not 15734.25: the game\'s two-field dt is 525 / 15734 s (29.9695 Hz), 16 ppm off the tick', () => {
@@ -173,18 +178,19 @@ describe('UiClock: the fixed tick from a now() passed in', () => {
     expect(perFrame.every((n) => n === 1)).toBe(true);
   });
 
-  it('a very late frame: the catch-up is capped at CATCHUP_LIMIT_READING (0.05 s, the shell\'s step clamp) and the rest is lost', () => {
+  it('a very late frame: the catch-up is capped at CATCHUP_LIMIT_READING (0.1 s, r0004\'s step clamp) and the rest is lost', () => {
     expect(DROPPED_FRAME_READING).toBe('fixed-ticks');
     expect(CATCHUP_LIMIT_READING).toBe(SHELL_STEP_CLAMP_SECONDS);
     const clock = new UiClock();
     clock.advance(0);
     const n = clock.advance(1000);                                // a 1 s stall
-    expect(n).toBe(1);                                            // 0.05 s = 1.4985 ticks
-    expect(clock.lostSeconds).toBeCloseTo(0.95, 9);
-    // At most two ticks for any one advance, whatever the gap: 0.05 s plus a carry under one tick is under 2.5 ticks.
+    expect(n).toBe(2);                                            // 0.1 s = 2.997 ticks (r0001's 0.05 s: 1.4985, one tick)
+    expect(clock.lostSeconds).toBeCloseTo(0.9, 9);                // r0001's clamp lost 0.95
+    // At most three ticks for any one advance, whatever the gap: 0.1 s plus a carry under one tick is under 4 ticks
+    // (r0001's 0.05 s: at most two).
     let max = 0;
     for (let k = 1; k <= 200; k++) max = Math.max(max, clock.advance(1000 + k * 997));
-    expect(max).toBe(2);
+    expect(max).toBe(3);
   });
 
   it('the hidden tab (HIDDEN_TAB_READING freeze): no ticks while hidden, no burst on return, the carry kept', () => {

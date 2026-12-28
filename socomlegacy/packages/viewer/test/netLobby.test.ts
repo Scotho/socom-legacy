@@ -277,7 +277,7 @@ describe('names', () => {
     expect(sanitizeName('¡')).toBe('¡');
     expect(sanitizeName('¡Hola Señor')).toBe('¡Hola Señor');
     expect(sanitizeName('Œuvre Š Ÿ „€')).toBe('Œuvre Š Ÿ „€');
-    expect(sanitizeName('Craig\u200b')).toBe('Craig');
+    expect(sanitizeName('Scotho\u200b')).toBe('Scotho');
     expect(sanitizeName('\ufeffCr\u0430ig\u{1F600}')).toBe('Crig');
     expect(sanitizeName('a\tb\u00a0c\u00ad\u1e0d')).toBe('abc');
     expect(sanitizeName('\u00b2\u00a3')).toBe('');                    // r0004's C alias and a pad glyph: not the name's
@@ -288,7 +288,7 @@ describe('names', () => {
   it('NAMES-MIDDLE: a name with something drawable is kept in the room; Player#### only when nothing drawable is left', () => {
     const lobby = new Lobby();
     expect(lobby.join(1, '¡', () => 0)?.member.name).toBe('¡');
-    expect(lobby.join(2, 'Craig\u200b', () => 0)?.member.name).toBe('Craig');
+    expect(lobby.join(2, 'Scotho\u200b', () => 0)?.member.name).toBe('Scotho');
     expect(lobby.join(3, '\u200b', () => 0)?.member.name).toBe('Player1000');
     expect(lobby.rename(2, 'Jöhn')).toEqual([{ kind: 'renamed', id: 2, name: 'Jöhn' }]);
     expect(lobby.renameIfFree(2, 'Señor')).toEqual([{ kind: 'renamed', id: 2, name: 'Señor' }]);

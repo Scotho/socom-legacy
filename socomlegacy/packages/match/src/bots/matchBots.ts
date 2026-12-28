@@ -241,7 +241,7 @@ export function blindSeconds(level: 1 | 2 | 3): number {
  * up at `rise` under the exponential `drag` for its longest `life` (a travel of `v / drag x (1 - e^(-drag x life))`), then
  * its half-width at full growth (`size x grow / 2`). It stands from the detonation through the room's removal and on
  * for the last puff's life (`lingerTicks`: a puff born at the removal lives up to `life`'s longest and fades, dot's B138
- * review, finding 3) -- the bot's own memory of the cloud; the grenade's lifetime is unchanged. The wall follows the
+ * review, finding 3) -- the bot's own memory of the cloud; a leaver's smoke, cut puffs and all, has no such time after it; the grenade's lifetime is unchanged. The wall follows the
  * placeholder when it is read. No wind or drift of the cloud as a whole is modelled (LATER 398).
  */
 const puffTravel = (speed: number): number =>
@@ -664,7 +664,7 @@ export class MatchBots {
     const role = chooseRole(peers.map((x) => x.role));
     // NPB-8: the kit a lobby bot of this role is issued, on the type the seat holds (the room's own armory rules decide
     // it; refused or no kits, the seat keeps the kit it has). A seat already in a round keeps its kit until it respawns.
-    const held = this.room.player(id)!.nextChar, loadout = botLoadout(this.kits, team, this.random, role, held);
+    const held = this.room.player(id)!.nextChar, loadout = botLoadout(this.kits, team, this.random, role, held, this.room.roomBans());   // ROOM-BANS
     if (loadout) this.room.text(id, { type: 'loadout', char: held, picks: loadout.picks });
     const b = this.newActor(id, team, ordinal, role);
     this.actors.set(id, b); this.adopted.add(id);
@@ -776,7 +776,8 @@ export class MatchBots {
    */
   private botLoadoutFor(name: string, team: Team, role: BotRole): ReturnType<typeof botLoadout> {
     const only = this.kits?.map ? botNativeTypeFor(name, this.room.map.stem, this.kits.map.kits[team]) : undefined;
-    return (only !== undefined ? botLoadout(this.kits, team, this.random, role, only) : null) ?? botLoadout(this.kits, team, this.random, role);
+    const bans = this.room.roomBans();                          // ROOM-BANS: chosen under the room's bans
+    return (only !== undefined ? botLoadout(this.kits, team, this.random, role, only, bans) : null) ?? botLoadout(this.kits, team, this.random, role, undefined, bans);
   }
 
   private remember(b: Actor, id: number | null, at: Point, height = 12): void {
@@ -930,6 +931,7 @@ export class MatchBots {
     }
     for (const [pid, c] of this.clouds) {
       if (live.has(pid)) continue;
+      if (this.room.smokeCut(pid)) { this.clouds.delete(pid); continue; }   // R4P-A20: its puffs went with it, none linger
       if (c.until === null) c.until = tick + SMOKE_SIGHT_ADAPTATION.lingerTicks;
       if (tick >= c.until) this.clouds.delete(pid);
     }
@@ -1640,7 +1642,7 @@ export class MatchBots {
   }
 
   /**
-   * BOT-DOOR (Craig's live game 2755, MP2) and BOT-DOOR-PRESS: whether bot `b` wants door `door` used -- that door's own
+   * BOT-DOOR (Scotho's live game 2755, MP2) and BOT-DOOR-PRESS: whether bot `b` wants door `door` used -- that door's own
    * leaf, where it stands now, bars its way through the door's swing (`leafBarsRoute`). A shut door: on its route or, on
    * the tick a door change dropped its route (`doorDropped`: the walk a player shut the door on), on that dropped route.
    * An open door at rest: only when the bot is shut in (`shutIn`: no attachment from where it stands; MP51's niche behind

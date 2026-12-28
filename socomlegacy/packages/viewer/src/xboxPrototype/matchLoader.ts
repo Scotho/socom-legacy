@@ -3,7 +3,7 @@ import { pageDeviceClass, type DeviceClass } from '../deviceClass';
 import { readGraphicsBackend } from '../graphicsBackend';
 import type { ServerEvent } from '../net/protocol';
 import type { NetClient } from '../net/client';
-import { missionMapPath } from '../lobbyMatch';
+import { loadKeeps, missionMapPath } from '../lobbyMatch';
 import type { MatchLoader, MatchMountOptions, MountedMatch } from '../matchMount';
 import type { SceneRenderer } from './sceneFrame';
 import type { walkingRuntime } from './walkingRuntime';
@@ -13,6 +13,14 @@ import { MATCH_ABORT_DIALOG_ID } from '../matchAbort';
 import { PROTOTYPE_BONE_LIMIT_ADAPTATION } from './model';
 import { frameCapGate } from '../frameCap';
 import { pageSettings } from '../pageStore';
+import { observeHudPreferences, readHudPreferences } from '../hudPreferences';
+import type { HudState } from '../hudState';
+
+/** Browser adaptation. Only a mounted match follows the player's saved layout. */
+export function bindMatchHudLayout(hud: Pick<HudState, 'customize'>): () => void {
+  hud.customize(readHudPreferences());
+  return observeHudPreferences(prefs => hud.customize(prefs));
+}
 
 /**
  * The lightweight match behind the real front end (a browser adaptation for the Xbox class, opt-in; no original).
@@ -54,7 +62,7 @@ const LIGHTWEIGHT_FRAME_CAP = 30;
 /** An instrument's allocation refusal threshold for the raw renderer's payload, as the experiment page's; not a console limit. */
 const PAYLOAD_LIMIT_BYTES = 96 * 1024 * 1024;
 /** The lobby's events kept while the mount builds (the production mount's own bound, `LOBBY_MATCH_EVENTS_ADAPTATION`'s order of size). */
-const PENDING_EVENTS = 4096;
+export const PENDING_EVENTS = 4096;
 /**
  * A development build's test switch (a browser adaptation, no original): '1' draws no hostages on the Xbox Lite page; anything
  * else, nothing there or a storage that cannot be read draws them. Read through the page's one storage door (`../pageStore`).
@@ -83,11 +91,38 @@ export function lightweightMatchLoader(inner: MatchLoader, doc: Document = docum
     dropPrepared: () => { inner.dropPrepared(); },
     reseat: () => { inner.reseat(); },
     dispose: () => { inner.dispose(); },
-    mount: (target, o) => mountLightweight(inner, target, o, doc),
+    mount: (target, o) => {
+      if (resumesOwnSeat(o, o.events)) return inner.mount(target, o);
+      let current: MountedMatch = mountLightweight(inner, target, o, doc, (events) => { current = inner.mount(target, { ...o, events }); });
+      return {
+        get canvas() { return current.canvas; },
+        net: () => current.net(),
+        ended: () => current.ended(),
+        lobbyLine: (line) => { current.lobbyLine(line); },
+        release: () => current.release(),
+        close: () => { current.close(); },
+      };
+    },
   };
 }
 
-function mountLightweight(inner: MatchLoader, target: HTMLElement, o: Omit<MatchMountOptions, 'assets'>, doc: Document): MountedMatch {
+/** The room's stem of a mission's map, as its welcome names it. */
+const stemOf = (mission: string): string => /([^/]+)\.ZDB$/i.exec(missionMapPath(mission) ?? '')?.[1] ?? '';
+
+/**
+ * HS-178 (a browser adaptation, no original): `events` hold the room's `resume` of this client's own seat -- the player is
+ * back in the body the room kept. The lightweight match cannot stand him in it (`./walkingRuntime` ends the match on it),
+ * so the page's own full match is mounted in its place, on the same open client and with every event: no new hello, no
+ * goodbye, one seat. One way and once: the full match never comes back here. A watcher, and a room on another map, are
+ * left to the runtime's own refusals.
+ */
+function resumesOwnSeat(o: Pick<MatchMountOptions, 'client' | 'handOff'>, events: readonly ServerEvent[]): boolean {
+  return o.client.role === 'player' && events.some((e) => e.type === 'resume' && e.id === o.client.id)
+    && !events.some((e) => e.type === 'welcome' && e.map !== stemOf(o.handOff.mission));
+}
+
+/** `full` mounts the page's full match in this one's place, given the room's events so far (`resumesOwnSeat`). */
+function mountLightweight(inner: MatchLoader, target: HTMLElement, o: Omit<MatchMountOptions, 'assets'>, doc: Document, full: (events: ServerEvent[]) => void): MountedMatch {
   const win = doc.defaultView ?? window;
   const canvas = doc.createElement('canvas');
   canvas.width = 640; canvas.height = 448;                 // the PS2 frame, as the experiment page's
@@ -95,17 +130,22 @@ function mountLightweight(inner: MatchLoader, target: HTMLElement, o: Omit<Match
   Object.assign(canvas.style, { position: 'fixed', inset: '0', width: '100%', height: '100%', objectFit: 'contain', background: '#000', outline: 'none' });
   target.append(canvas);
 
-  const path = missionMapPath(o.handOff.mission) ?? '';
-  const stem = /([^/]+)\.ZDB$/i.exec(path)?.[1] ?? '';
+  const stem = stemOf(o.handOff.mission);
   let runtime: ReturnType<typeof walkingRuntime> | null = null, renderer: (SceneRenderer & { dispose(): unknown }) | null = null;
-  let sound: WalkingSound | null = null, raf = 0, gone = false, frames = 0, stage = 'loading', error = '', loadOver = false;
-  // The room's events between this mount and the runtime's adoption, after the lobby's own (`o.events`).
+  let stopLayout: (() => void) | undefined;
+  let sound: WalkingSound | null = null, raf = 0, gone = false, frames = 0, stage = 'loading', error = '', loadOver = false, owed = false;
+  // The room's events between this mount and the runtime's adoption, after the lobby's own (`o.events`). Kept BY REFERENCE
+  // (`../net/keptEvents` `noteHeard`: a copy loses its receipt stamp): the object the client handed on, never a copy; the
+  // adoption's `[...o.events, ...pending]` copies the array, not the events. What it keeps is the full page's queues' one rule
+  // (`../lobbyMatch` `loadKeeps`: no system notice, no presentation alone, which no door takes when kept), so a load's shots
+  // never spend the bound a later plant or turret release needs.
   const pending: ServerEvent[] = [];
-  let hear: (() => void) | null = o.client.on((event) => { if (pending.length < PENDING_EVENTS) pending.push(event); });
+  let hear: (() => void) | null = o.client.on((event) => { if (loadKeeps(event) && pending.length < PENDING_EVENTS) pending.push(event); });
   const fail = (reason: unknown): void => {
     if (gone || error) return;
     error = reason instanceof Error ? reason.message : String(reason); stage = 'failed';
     win.cancelAnimationFrame(raf);
+    sound?.heartbeat(null);                                // HS-074: no frame runs after this to stop it
     console.error('lightweight match:', error);
   };
   (win as unknown as Reported).__lightweightMatch = () => ({ stage, error, frames, players: runtime ? 1 + runtime.frame.others.length : 0, map: stem, emitted: runtime?.effectsEmitted() ?? null,
@@ -117,32 +157,56 @@ function mountLightweight(inner: MatchLoader, target: HTMLElement, o: Omit<Match
   // A development build's instrument: the runtime's whole report (the HUD's board, the hostages drawn).
   if (import.meta.env.DEV) (win as unknown as { __lightweightReport?: () => unknown }).__lightweightReport = () => runtime?.report() ?? null;
 
+  /**
+   * HS-178: the player's own `resume` came while this match was loading: this mount let go -- its client open and its audio
+   * unspent, both the full match's now -- and the full match mounted. True when it did; the caller then stops. A full
+   * match that will not mount ends as a load that failed does (`ended`).
+   */
+  const handOver = (): boolean => {
+    const events = [...o.events, ...pending];
+    if (!resumesOwnSeat(o, events)) return false;
+    teardown(true);
+    try { full(events); } catch (reason) {
+      error = reason instanceof Error ? reason.message : String(reason);
+      console.error('lightweight match, the full match in its place:', error);
+      o.audio?.release();
+      owed = true;                                         // nobody took the client: `release` or `close` below still does
+    }
+    return true;
+  };
+
   void (async () => {
     const assets = await inner.load(o.handOff.mission, o.handOff.welcome?.variant);   // DAY-8: the welcome's variant
-    if (gone) return;
+    if (gone || handOver()) return;
     if (!assets?.map.body || !assets.clips?.clips.length) throw new Error('The mission did not decode a map, a body and its motions');
     const map = assets.map, typed = typedModels(map, PROTOTYPE_BONE_LIMIT_ADAPTATION, !(import.meta.env.DEV && pageSettings.get(NO_HOSTAGES_TEST_KEY) === '1')), models = typed.models;
     stage = 'building renderer';
     const built = await (await import('./raw')).rawPrototype(canvas, map, models, PAYLOAD_LIMIT_BYTES, Object.keys(map.weapons ?? {}), true);
     if (gone) { await built.dispose(); return; }
     renderer = built as SceneRenderer & { dispose(): unknown };
+    if (built.hud) stopLayout = bindMatchHudLayout(built.hud);
     const [{ walkingRuntime: mountWalking }, { walkingSound }] = await Promise.all([import('./walkingRuntime'), import('./sound')]);
-    if (gone) return;
+    if (gone || handOver()) return;                        // the last look: from here to the runtime's adoption nothing yields
     const rig = walkingAssets(map, models, typed.types);
     stage = 'mounting';
     hear?.(); hear = null;
     runtime = mountWalking(canvas, rig.map, assets.clips, rig.models,
       { url: o.client.url, map: stem, name: '', adopt: { client: o.client, events: [...o.events, ...pending] } }, built.hud, assets.effects ?? null,
       { startMenuOptions: o.startMenuOptions, captions: () => assets.sound?.data?.taunts?.captions ?? null, title: map.name ?? null,
-        taunts: o.taunts, messages: o.messages, talk: o.handOff.talk, soundData: () => assets.sound?.data ?? null, gameVars: o.gameVars });
+        taunts: o.taunts, messages: o.messages, talk: o.handOff.talk, soundData: () => assets.sound?.data ?? null, gameVars: o.gameVars,
+        // The match's own audio on the menus' context (`../frontEnd` `frontEndMatchSound`), made by the mount's call and in
+        // `../matchMount`'s order: the map's data, then its loops (`soundLines`), before the kept events are replayed (`join`,
+        // `net.replayAdopted`). Lent after the mount, its round audio folded none of them and a decided round played a second
+        // result (X1); the data any later, a kept round start's intro would play as a live round's late one (`../roundAudio`
+        // `setCues`). Held in `sound` from here, so a mount that then fails is let go with it (`teardown`).
+        sound: (walk, fly) => {
+          if (!o.audio) return null;
+          sound = walkingSound(o.audio.game, walk, fly);
+          sound.setData(assets.sound?.data ?? null, assets.map.snowFootsteps);
+          if (assets.sound) sound.setLoops(assets.sound.loops);
+          return sound;
+        } });
     pending.length = 0;
-    if (o.audio) {
-      // The match's own audio on the menus' context (`../frontEndMatchSound`), fed as the experiment page feeds its own.
-      sound = walkingSound(o.audio.game, runtime.walk, runtime.fly);
-      runtime.setSound(sound);
-      sound.setData(assets.sound?.data ?? null);
-      if (assets.sound) sound.setLoops(assets.sound.loops);
-    }
     canvas.focus();
     let last = win.performance.now();
     const gate = frameCapGate(LIGHTWEIGHT_FRAME_CAP);
@@ -163,7 +227,7 @@ function mountLightweight(inner: MatchLoader, target: HTMLElement, o: Omit<Match
     raf = win.requestAnimationFrame(frame);
   })().catch(fail);
 
-  const teardown = (): void => {
+  const teardown = (keepAudio = false): void => {
     gone = true; win.cancelAnimationFrame(raf);
     hear?.(); hear = null;
     // Each part on its own: one that throws must not keep the next (the sound's worker, the context, the canvas).
@@ -171,7 +235,8 @@ function mountLightweight(inner: MatchLoader, target: HTMLElement, o: Omit<Match
     part(() => { runtime?.setSound(null); });
     part(() => { sound?.dispose(); }); sound = null;
     part(() => { runtime?.dispose(); }); runtime = null;
-    part(() => { o.audio?.release(); });
+    part(() => stopLayout?.()); stopLayout = undefined;
+    if (!keepAudio) part(() => { o.audio?.release(); });
     const owned = renderer; renderer = null;
     part(() => { void Promise.resolve(owned?.dispose()).catch(() => undefined); });
     canvas.remove();
@@ -189,13 +254,14 @@ function mountLightweight(inner: MatchLoader, target: HTMLElement, o: Omit<Match
     lobbyLine: () => { /* the round's queue lines are not drawn by the lightweight HUD yet */ },
     /** The match's end: the client back to the game's lobby, open (`LobbyMatch.matchOver`); null when there is none. */
     release: (): NetClient | null => {
-      if (gone) return null;
+      if (gone && !owed) return null;
+      owed = false;
       const client = runtime ? runtime.release() : o.client.state === 'open' ? o.client : (o.client.close(), null);
-      teardown();
+      if (!gone) teardown();
       return client;
     },
     close: (): void => {
-      if (gone) return;
+      if (gone) { if (owed) { owed = false; o.client.close(); } return; }
       const mounted = runtime !== null;
       teardown();                                           // a mounted runtime's dispose closes its client
       if (!mounted) o.client.close();

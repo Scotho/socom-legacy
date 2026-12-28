@@ -39,6 +39,7 @@
  * public route with the match named (`publicReplayAddress`), followed to its door (`../../replay/load` `loadPublicSegment`).
  */
 
+import { CROSSROADS_XMAS, isMapVariant, type MapVariant } from '@s2u/archive/mapNames';
 import { pinnedReplayDoor, type PinnedReplayDoor } from '../../connectHost';
 
 /** The listing's path on the match server (`REPLAYS_ROUTES`, `packages/central/src/replay/http.ts`). */
@@ -82,9 +83,9 @@ export interface ReplayEntry {
   matchId?: string;
   /**
    * DAY-STILLS (a browser adaptation: the original has no Day maps): the room's map variant as central's listing names it
-   * (DAY-VARIANT-REPLAYS), kept only when exactly 'day' or 'night'; absent for a plain room. `map` stays the stem.
+   * (DAY-VARIANT-REPLAYS), kept for known variants, absent for a plain room. `map` stays the stem.
    */
-  variant?: 'day' | 'night';
+  variant?: MapVariant;
   /**
    * E17 (B-83; a browser adaptation): the named match's region and lobby name as central's public entry serves them (its
    * match view's `match.region` and `match.settings.lobbyName`), for the replay's GAME DETAILS; absent -- the listing's
@@ -163,7 +164,7 @@ function entryOf(raw: unknown): ReplayEntry {
     ...(result === undefined ? {} : { result: resultOf(result) }),
     ...(host === undefined ? {} : { host }),
     ...(isStr(mode) && mode !== '' ? { mode } : {}),
-    ...(variant === 'day' || variant === 'night' ? { variant } : {}),   // DAY-STILLS: an odd value ignored, never thrown
+    ...(isMapVariant(variant) && (variant !== 'xmas' || map === CROSSROADS_XMAS.stem) ? { variant } : {}),   // DAY-STILLS: an odd value ignored, never thrown
     ...(profiles === undefined ? {} : { profiles: profilesOf(profiles) }),   // LUI-8: `/account/replays`' only
   };
 }

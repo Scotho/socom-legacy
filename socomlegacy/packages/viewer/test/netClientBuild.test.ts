@@ -94,7 +94,7 @@ describe("NCW-10: BUILT_AT_PATTERN, the build time's one format", () => {
  * LATER 2031 (an instrument with no original, the product track; additive, the version kept): the hello also carries
  * the page's engine CHOICE, `page` -- 'lite' (the lightweight match, `../src/lightweightMatchOptIn` `pageLightweightMatch`)
  * or 'standard' -- sent only when the page has a build (or a caller injects it, `pageKind`), so an unbuilt page's hello
- * keeps its exact bytes (netClient.test.ts's pins, unedited). Read by nothing judged or flagged.
+ * keeps its exact bytes (netClient.test.ts's pins, unedited).
  */
 describe("LATER 2031: the page's hello carries its page kind", () => {
   it("a built page with no option: 'standard' (the engine chosen in a page with no flag, no pick, no saved choice)", () => {

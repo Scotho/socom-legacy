@@ -3,7 +3,7 @@
  *
  * LCM-2 (`docs/plans/2026-11-09-live-cards-and-match-pages.md`): the medal of merit's five pictures written as
  * `medal-1.png` (ENSIGN, `Medal_Blue.tif`) .. `medal-5.png` (ADMIRAL, `Medal_Black.tif`) -- research 155 §2.3's table,
- * the viewer's `MEDAL_TEXTURES` order -- for central's cards (`CARD_ASSETS_DIR`, never git; RS.R8, the design §1).
+ * the viewer's `MEDAL_TEXTURES` order.
  *
  * A product-track tool (OT.R53), a browser adaptation: it changes nothing the game does. No new decoding -- the
  * pictures come through the viewer's own reader, `readMedalPictures` (`packages/viewer/src/modern/discAssets.ts`,

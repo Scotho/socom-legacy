@@ -409,7 +409,10 @@ written with their defaults (OPT-02). Conventions: [README](README.md#convention
 - **Unknowns:** real card write and format speeds -- a PCSX2 burst of an options save and of a format; whether PCSX2's
   timing is faithful to hardware -- a console capture (the owner has the console; PC research 79's speed run is the
   precedent).
-- **Owner calls:** match PCSX2's timing or the recomp's (instant).
+- **Owner calls:** match PCSX2's timing or the recomp's (instant). **Ruled (H20, the owner, 2026-12-13, R2503): "memory
+  card timing: the recomp's instant answers"** -- the port's libmc already answers as the recomp's stub (no busy state,
+  every command answered at the next Sync), so no latency model is built; a dialog's duration is its script's own waits
+  (`SuspendMenuInput`). Pinned by card `test/libmc.test.ts` ("H20 ... no card latency"); research 134 s6.
 - **Merged from:** options OPT-10.
 
 ### OPT-07 -- Managing the simulated card outside the game (insert, remove, format)
@@ -625,7 +628,7 @@ written with their defaults (OPT-02). Conventions: [README](README.md#convention
   SAVE equal `s16_l1b_step0b`'s (dev host). Reading, reviewed 2026-10-10; the in-round effects SVC-19's / the HUD's.
 - **2026-10-07:** SETUP TAUNTS and the save unparked with the taunts (2026-10-07); the other rows stayed OT.R8-parked, owed to OPT-15 in sprint 22 (web research 301 §6: `ONLINE_OPTIONS_PARKED_ROWS`, the five taunts in the card's `CUIVarManager` module).
 - **2026-10-07:** SETUP MESSAGING unparked by Chris's settings (web research 302 §3): `dlgSetSOP` over `MPLOCALSOP1-5`, saved in the card's `CUIVarManager` module, sent by the Chat menu's MESSAGES; PLAYER DESCRIPTION, INPUT FILTERS, TEAMMATE NAMES and EXTERNAL WHISPERS stay OT.R8-parked.
-- **2026-10-10:** OPT-15 (web sprint 22, wave 1; `agent/online-opt15`): the four parked rows unparked, `ONLINE_OPTIONS_PARKED_ROWS` empty (web research 265 §1); the description to the record through `/lobby/owner-fields` (W22.R1; the bearer's own record, +0x9f..+0xe0 only, research 169 §4's negative test); the acceptance's SAVE diff against `logs/parity/s16_l1b_step0b` (`tools/test/onlineOptionsSaveDisc.test.ts`); the first write of the SOPs and taunts read from the cards (265 §1.4); `PLAYER_DESCRIPTION_AT_LOGIN_PLACEHOLDER` named. The hometown and the gender are `dlgNetPlayerName`'s, not this dialog's. The owner call (H-next e) followed at its default: the row here, the effect SVC-19's / the HUD's.
+- **2026-10-10:** OPT-15 (web sprint 22, wave 1; `agent/online-opt15`): the four parked rows unparked, `ONLINE_OPTIONS_PARKED_ROWS` empty (web research 265 §1); the description to the record through `/lobby/owner-fields` (W22.R1; the bearer's own record, +0x9f..+0xe0 only, an unpublished note's negative test); the acceptance's SAVE diff against `logs/parity/s16_l1b_step0b` (`tools/test/onlineOptionsSaveDisc.test.ts`); the first write of the SOPs and taunts read from the cards (265 §1.4); `PLAYER_DESCRIPTION_AT_LOGIN_PLACEHOLDER` named. The hometown and the gender are `dlgNetPlayerName`'s, not this dialog's. The owner call (H-next e) followed at its default: the row here, the effect SVC-19's / the HUD's.
 - **Gap:** the screens and their persistence.
 - **Acceptance:** card diff after SAVE against `logs/parity/s16_l1b_step0b` (which holds the default SOPs and taunts);
   the card bytes round-trip against `card_save.py --keys`; frames against owed recomp captures (OPT-19). *(R7,
@@ -634,7 +637,7 @@ written with their defaults (OPT-02). Conventions: [README](README.md#convention
 - **Proven by:** OPT-19.
 - **Dependencies:** OPT-01, OPT-02, OPT-03, PLAT-17; ONL-15 (filters behaviour). **Size:** M.
 - **Unknowns:** when MPLOCALSOP/MPTAUNTMSG are first written ("once the game has been online") and whether an offline
-  SAVE writes them; where PLAYER DESCRIPTION is stored (in the stats blob +0x9f per segment 06 V10, read in SVC-12b; a
+  SAVE writes them; where PLAYER DESCRIPTION is stored (in the stats blob +0x9f, read in SVC-12b; a
   local-stack log).
 - **Owner calls:** whether the in-game TEAMMATE NAMES toggle belongs here or in the HUD.
 - **Merged from:** options OPT-18; online front end ONL-37.

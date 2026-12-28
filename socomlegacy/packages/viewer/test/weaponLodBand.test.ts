@@ -35,6 +35,11 @@ const drawnAt = (mesh: Mesh, range: number): boolean => {
   return heldBandDrawn(b, node, { x: node.x + range, y: node.y, z: node.z, magnification: 1 });
 };
 const meshesOf = (g: Object3D): Mesh[] => { const out: Mesh[] = []; g.traverse((o) => { if (o instanceof Mesh) out.push(o); }); return out; };
+/**
+ * XBOX-PERF piece 1: a held mesh may draw a merged run of consecutive packets (`userData.heldPieces`, `./world` `held`), so
+ * the GS dump's draws are counted as the PIECES the drawn meshes hold -- the packets -- never as meshes.
+ */
+const piecesOf = (meshes: readonly Mesh[]): number => meshes.reduce((n, m) => n + ((m.userData['heldPieces'] as number | undefined) ?? 1), 0);
 
 describe.skipIf(!present)(`R610: a held weapon's visuals draw by their LOD band${present ? '' : ' (no served tree: skipped)'}`, () => {
   let world: ReturnType<typeof buildWorld>;
@@ -47,11 +52,11 @@ describe.skipIf(!present)(`R610: a held weapon's visuals draw by their LOD band$
     return copy;
   };
 
-  it('(a) the jackhammer in hand draws exactly its near copy: seven draws, all band 1', async () => {
+  it('(a) the jackhammer in hand draws exactly its near copy: seven pieces, all band 1', async () => {
     const meshes = meshesOf(await held('jackhammer'));
     const drawn = meshes.filter((m) => drawnAt(m, 2));
-    expect(meshes.length).toBeGreaterThan(drawn.length);                 // the base draws every visual: red here
-    expect(drawn).toHaveLength(7);
+    expect(piecesOf(meshes)).toBeGreaterThan(piecesOf(drawn));           // the base draws every visual: red here
+    expect(piecesOf(drawn)).toBe(7);
     for (const m of drawn) expect((m.userData['heldBand'] as HeldBand | undefined)?.band.nearFade[0] ?? 0).toBe(0);
   });
 
@@ -84,8 +89,8 @@ describe.skipIf(!present)(`R610: a held weapon's visuals draw by their LOD band$
   it('R612: the far copy is the last band (kept past its end), the near copy never is', async () => {
     // Not vacuous (box-wlb1: it passed at the base, which carries no band): both copies must be there to be judged.
     const banded = meshesOf(await held('jackhammer')).map((m) => ({ m, b: m.userData['heldBand'] as HeldBand | undefined })).filter((x) => x.b);
-    expect(banded.filter((x) => x.b!.band.nearFade[0] === 0)).toHaveLength(7);   // the near copy's seven
-    expect(banded.filter((x) => x.b!.band.nearFade[0] > 0)).toHaveLength(3);     // the far copy's three
+    expect(piecesOf(banded.filter((x) => x.b!.band.nearFade[0] === 0).map((x) => x.m))).toBe(7);   // the near copy's seven
+    expect(piecesOf(banded.filter((x) => x.b!.band.nearFade[0] > 0).map((x) => x.m))).toBe(3);     // the far copy's three
     for (const { m, b } of banded) expect(b!.last, `${m.name} band from ${b!.band.nearFade[0]}`).toBe(b!.band.nearFade[0] > 0);
   });
 

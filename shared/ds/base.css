@@ -246,6 +246,21 @@
     --s2u-dur-lx-fade: 350ms;
     --s2u-dur-lx-item: 380ms;
     --s2u-ease-lx-pop: cubic-bezier(0.2, 0.9, 0.25, 1.08);
+
+    /* 2.5.0. Opt-in surfaces over moving content, from the replay viewer (browser adaptation).
+       Use the launcher ink and gold on these surfaces. Keep marks on the dock alongside the rail. */
+    --s2u-overlay-panel: linear-gradient(114deg, #0b1822f5, #050d14ee 63%, #07121bf2);
+    --s2u-overlay-dock: linear-gradient(177deg, #0b1924f5, #030b12f5 85%);
+    --s2u-overlay-popover: #07131efc;
+    --s2u-overlay-edge: #96c8eb33;
+    --s2u-overlay-shadow: 0 5px 18px #01050a40, inset 0 1px #9fd3ff08;
+    --s2u-overlay-muted: #a4b9c8;
+    --s2u-overlay-seal: #80c9f5;
+    --s2u-overlay-ter: #ff9385;
+    --s2u-overlay-hover: #badaf615;
+    --s2u-overlay-selected: #f2b43a24;
+    --s2u-overlay-rail: #496071;
+    --s2u-overlay-mark: #74b5cf;
   }
   /* the one density switch (spec 4.2): the viewer's panel and any dense table */
   [data-density="compact"] {

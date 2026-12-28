@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import type { RdrNode } from '@s2u/archive';
-import { arsenalOf, type Loadout, type Pick, type Side } from '@s2u/scene';
+import { applyPicks, arsenalOf, type Loadout, type Pick, type Side } from '@s2u/scene';
 import { pinnedMatchSocket } from '../src/connectHost';
 import { noInput, type GamepadLike, type Input, type PadButton } from '../src/gamepad';
 import { GameSocketHost, type GameLobbyHandOff } from '../src/gameLobbyHost';
@@ -18,6 +18,7 @@ import type { WebSocketLike } from '../src/net/client';
 import type { ServerEvent } from '../src/net/protocol';
 import { NetPage, type NetPageDeps } from '../src/netPage';
 import type { RemotePlayers } from '../src/remotePlayers';
+import { lethalOver, type RoomBans } from '../src/roomBans';
 import { StanceButton } from '../src/stanceButton';
 import type { WalkMode } from '../src/walk';
 import {
@@ -43,12 +44,13 @@ import { SPECTATE_KIT_CHANGE_OWNER } from '../src/weaponSelectState';
 const rec = (...pairs: [string, RdrNode][]): RdrNode[] => pairs.flatMap(([k, v]) => [k, Array.isArray(v) ? v : [v]]);
 const item = (name: string, id: number): RdrNode[] => rec(['InternalName', name], ['DisplayName', name.toUpperCase()], ['ID', String(id)], ['AMMO_TYPES', []], ['IconTextureName', `${name}_icon.tif`]);
 const arsenal = arsenalOf(['ZAMMO', [], 'ZWEAPON', [
-  item('Mark 23', 15), item('M9', 5), item('M4A1', 54), item('M4A1 SD', 62), item('AK-47', 58), item('552', 57),
+  item('Mark 23', 15), item('M9', 5), item('M4A1', 54), item('M4A1 SD', 62), item('AK-47', 58), item('552', 57), item('M40A1', 102), item('Thermal Scope', 195),
   item('M67', 121), item('AN-M8', 122), item('HE', 126), item('C4', 151), item('Double Ammo Load', 194),
 ]] as RdrNode);
 const valves = new Map([
   ['Enable_Mark23', 1], ['Enable_beretta_m9', 8], ['Enable_m4Acarbine', 1], ['Enable_M4A1_SD', 1], ['Enable_ak47', 8],
   ['Enablesig_commando', 8], ['Enable_frag', 9], ['Enable_smoke', 9], ['Enable_HEgren', 9], ['Enable_c4', 17], ['Enable_2xammo', 9],
+  ['Enable_remington700', 9], ['Enable_ThermScope', 9],
 ]);
 const kit = (...ids: number[]): Loadout => ids as unknown as Loadout;
 const SEAL_KIT = kit(54, 15, 121, 151, 194);
@@ -222,6 +224,70 @@ describe('the choices through the page\'s match (FUN_0023e5e0 D:L88379; protocol
   });
 });
 
+/**
+ * ROOM-BANS (B355; research 463 section 5; an adaptation): a sniper leaving refills its thermal scope's slot with the
+ * file's next item, the M67 (`@s2u/scene` `pick`; r0004 `FUN_002d25e0` D4:L182411-182433). In a room whose host lowered
+ * the grenade limit that grenade went past it, the room refused the whole list, and the menu showed the sniper again.
+ */
+describe('ROOM-BANS: a sniper with the thermal scope changed for another gun under a lowered grenade limit', () => {
+  /** The open menu's list to `slot`, its picker to `id` (each kind in turn), and Cross. */
+  const choose = (r: ReturnType<typeof rig>, slot: number, id: number): void => {
+    for (let k = 0; k < 5 && r.ex.menu.state().slot !== slot; k++) r.tap('Down');
+    expect(r.ex.menu.state()).toMatchObject({ screen: 'list', slot });
+    r.tap('Cross');
+    for (let c = 0; c < 12 && r.ex.menu.state().item !== id; c++) {
+      for (let k = 0; k < 12 && r.ex.menu.state().item !== id; k++) r.tap('Down');
+      if (r.ex.menu.state().item !== id) r.tap('Right');
+    }
+    expect(r.ex.menu.state()).toMatchObject({ screen: 'picker', item: id });
+    r.tap('Cross');
+  };
+  /** The page in a room under `bans` (null: none told), the M40A1 and the thermal scope confirmed. */
+  const sniper = (bans: RoomBans | null): ReturnType<typeof rig> => {
+    const r = rig();
+    if (bans) r.loadouts.setRoomBans(bans);
+    r.tap('R2');
+    choose(r, 0, 102);
+    choose(r, 4, 195);
+    expect(r.ex.state().loadout).toEqual([102, 15, 121, 151, 195]);
+    return r;
+  };
+  /** The kit the room makes of the last list sent (`Room.loadout`: `applyPicks` from the type's kit). */
+  const room = (r: ReturnType<typeof rig>): Loadout => {
+    const out = applyPicks(arsenal, valves, 'seal', r.loadouts.base('seal'), r.n.sent.at(-1)!);
+    if ('refused' in out) throw new Error(`the room refuses the list: ${out.refused}`);
+    return out.loadout;
+  };
+
+  it('the limit at 3: the new gun is sent in a list the room takes, the scope\'s slot the 2X AMMO, and the menu shows that kit', () => {
+    const limit: RoomBans = { items: [], grenades: 3 };
+    const r = sniper(limit);
+    choose(r, 0, 62);
+    expect(lethalOver(room(r), limit)).toBe(0);                            // the room's own test
+    expect(room(r)).toEqual([62, 15, 121, 151, 194]);
+    expect(r.ex.state().loadout).toEqual([62, 15, 121, 151, 194]);
+    choose(r, 0, 54);                                                      // and the next change starts from it
+    expect(room(r)).toEqual([54, 15, 121, 151, 194]);
+  });
+  it('no bans, and the limit at its default: the scope\'s slot takes the M67, the original\'s refill, as before', () => {
+    for (const bans of [null, { items: [], grenades: 9 }] as const) {
+      const r = sniper(bans);
+      choose(r, 0, 62);
+      expect(r.n.sent.at(-1)).toEqual([{ slot: 0, id: 62 }, { slot: 4, id: 121 }]);
+      expect(room(r)).toEqual([62, 15, 121, 151, 121]);
+      expect(r.ex.state().loadout).toEqual([62, 15, 121, 151, 121]);
+    }
+  });
+  it('a grenade the player picks past the limit is sent as picked, for the room to refuse', () => {
+    const r = rig();
+    r.loadouts.setRoomBans({ items: [], grenades: 3 });
+    r.tap('R2');
+    choose(r, 4, 126);
+    expect(r.n.sent.at(-1)).toEqual([{ slot: 4, id: 126 }]);
+    expect(lethalOver(room(r), { items: [], grenades: 3 })).toBe(1);
+  });
+});
+
 describe('the cancel through the part (FUN_0023e5e0 D:L88379: Triangle or Start back, R2 closes the list; research 94 §B4, 300 §3)', () => {
   it('Triangle backs the picker out to the list, Start closes the list, R2 closes it too: nothing sent, the kit as it was', () => {
     const r = rig();
@@ -343,9 +409,9 @@ describe('the front end\'s wiring on a real NetPage (research 253 §3\'s hunk, o
       menuOpen: () => ex.isOpen(),
     };
     const deps: NetPageDeps = matchNetDeps(parts, { ...ex.netHooks(), respawned: () => { ex.reset(); } }, {
-      remoteGrenade: () => {}, ownProjectiles: () => false, staleThrow: () => {}, tagOwnProjectile: () => {}, detonateProjectile: () => {}, whiteOut: () => {}, sceneRound: () => {},
+      remoteGrenade: () => {}, ownProjectiles: () => false, staleThrow: () => {}, tagOwnProjectile: () => {}, detonateProjectile: () => {}, whiteOut: () => {}, sceneRound: () => {}, sceneProjectile: () => {}, sceneProjectiles: () => {},
       voiceFloor: () => {}, voiceFrame: () => {},   // SVC-20b-page: the voice client's, owed by the front end since sprint 20
-      reloadSound: () => {}, deathVoice: () => {}, hurtVoice: () => {}, ring: () => {}, roundAudio: { roundStart: () => {}, eliminated: () => {}, timeExpired: () => {}, roundOver: () => {}, reset: () => {}, frame: () => {} } as never, objective: () => null, escorteeVoice: () => {},
+      reloadSound: () => {}, afterShotSound: () => {}, deathVoice: () => {}, hurtVoice: () => {}, ring: () => {}, roundAudio: { roundStart: () => {}, eliminated: () => {}, timeExpired: () => {}, roundOver: () => {}, reset: () => {}, frame: () => {} } as never, objective: () => null, escorteeVoice: () => {},
       taunt: () => {}, communication: () => {}, hostageState: () => {},
       drops: { place: () => {}, remove: () => {}, replaceAll: () => {} }, kitChanged: () => {},   // PAR-4: the world drops' two, owed on the front end's switch
       armory: true, armoryOpen: () => false, joined: () => {}, newRound: () => {}, abandoned: () => {},   // PAR-2: the seat ARMORY's, owed since
@@ -490,11 +556,11 @@ describe('the one wiring: main.ts\'s lines in the part, both pages mount it sinc
     ['const exchange = new WeaponExchange({\n  clock: () => performance.now() / 1000,', 'const clock = d.clock ?? ((): number => performance.now() / 1000);'],
     ["globalThis.addEventListener('blur', () => exchangeInput.blur());", "d.win?.addEventListener('blur', blur);"],
     ['opensOn: () => loadouts.pending(matchSide()) ?? loadouts.base(matchSide()),', 'opensOn: () => d.loadouts.pending(d.side()) ?? d.loadouts.base(d.side()),'],
-    ['const list = loadouts.confirm(side, pick, (l) => (ctx ? compactPicks(ctx, loadouts.base(side), l) : [...l]));', 'const list = d.loadouts.confirm(side, pick, (l) => (ctx ? compactPicks(ctx, d.loadouts.base(side), l) : [...l]));'],
+    ['const list = loadouts.confirm(side, pick, (l) => (ctx ? compactPicks(ctx, loadouts.base(side), l) : [...l]));', 'const list = d.loadouts.confirm(side, pick, (l) => (ctx ? compactPicks(ctx, d.loadouts.base(side), [...l, ...refills]) : [...l]));'],   // ROOM-BANS-REFILL: the refills added
     ['if (!list) { exchange.answer(loadouts.pending(side) ?? loadouts.base(side)); return; }', 'if (!list) { menu.answer(d.loadouts.pending(side) ?? d.loadouts.base(side)); return; }'],
     ['net?.requestLoadout(list);', 'd.net()?.requestLoadout(list);'],
-    ["return a && net ? { arsenal: a.table.arsenal, valves: a.map?.valves ?? new Map(), side: matchSide() } : null;", "return a && d.net() ? { arsenal: a.table.arsenal, valves: equipmentLimitValves(a.map?.valves ?? new Map(), d.loadouts.equipmentLimit?.() ?? 0), side: d.side() } : null;"],
-    ['const key = [loaded, net, matchSide()];', 'const now = [d.map(), d.net(), d.side(), d.loadouts.equipmentLimit?.() ?? 0];'],
+    ["return a && net ? { arsenal: a.table.arsenal, valves: a.map?.valves ?? new Map(), side: matchSide() } : null;", "return a && d.net() ? { arsenal: a.table.arsenal, valves: bansValves(equipmentLimitValves(a.map?.valves ?? new Map(), d.loadouts.equipmentLimit?.() ?? 0), d.loadouts.roomBans?.() ?? NO_BANS), side: d.side() } : null;"],
+    ['const key = [loaded, net, matchSide()];', 'const now = [d.map(), d.net(), d.side(), d.loadouts.equipmentLimit?.() ?? 0, d.loadouts.roomBans?.() ?? NO_BANS];'],
     ['return net ? net.gate() : { inMatch: false, alive: true, cameraOnSelf: true, spectator: false };', 'NO_MATCH: MatchGate = { inMatch: false, alive: true, cameraOnSelf: true, spectator: false };'],
     ["const p = playOn && walk.mode() === 'walk' ? net?.prompt() ?? null : null;", 'const p = d.walking() ? d.net()?.prompt() ?? null : null;'],
     ['const ws = exchange.draw(frame, sizes, promptInfo());', 'menu.draw(frame, sizes, null)'],   // LATER 118: the prompt the HUD's now

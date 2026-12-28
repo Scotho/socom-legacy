@@ -7,7 +7,7 @@ import type { ListboxWidget } from '../../src/widgets/listbox';
 import { LobbyClan, MANAGE_ROSTER_LEADER, type ClanRosterMember } from '../../src/screens/createClanCommands';
 import type { WorldOfSocomCommands } from '../../src/screens/worldOfSocomCommands';
 import {
-  CLAN_INVITE_SEATS, CLAN_INVITE_TICKET_ADAPTATION, INVITED_PLAYERS, INVITED_PLAYERS_COMMAND_ROWS, INVITED_PLAYERS_LATEST_REPLY_ADAPTATION,
+  CLAN_INVITE_LIMIT_WORDS, CLAN_INVITE_SEATS, CLAN_INVITE_TICKET_ADAPTATION, INVITED_PLAYERS, INVITED_PLAYERS_COMMAND_ROWS, INVITED_PLAYERS_LATEST_REPLY_ADAPTATION,
   INVITED_PLAYERS_VAR, InvitedPlayersCommands, NO_INVITATIONS_SENT, PLAYER_INVITE_NAME_VAR, clanInviteText, clanWelcomeText, invitedPlayersRows,
   type InvitedPlayersService, type SentInvitationReply,
 } from '../../src/screens/invitedPlayersCommands';
@@ -43,7 +43,7 @@ const member = (accountId: number, name: string): ClanRosterMember => ({
 interface Held { accountId: number; accountName: string; responseStatus: number }
 
 /** A server over the service's calls: the accounts AccountGetID finds (the logged-in ones, case-blind; else -998), the invitation's status, the clan's invitations sent. */
-function server(o: { accounts?: Record<string, number>; inviteStatus?: number; sent?: Held[]; sentStatus?: number; addPlayer?: boolean } = {}) {
+function server(o: { accounts?: Record<string, number>; inviteStatus?: number; inviteLimit?: 'week' | 'player'; sent?: Held[]; sentStatus?: number; addPlayer?: boolean } = {}) {
   const requests: { op: string; body: unknown }[] = [];
   const accounts = o.accounts ?? { bob: 42, carol: 43, dave: 44 };
   const held: Held[] = [...(o.sent ?? [])];
@@ -56,9 +56,9 @@ function server(o: { accounts?: Record<string, number>; inviteStatus?: number; s
     },
     invite: (q) => {
       requests.push({ op: 'invite', body: q });
-      const status = o.inviteStatus ?? 0;
+      const status = o.inviteStatus ?? 0, limit = o.inviteLimit;
       if (status === 0) held.push({ accountId: q.playerAccountId, accountName: nameOf(q.playerAccountId), responseStatus: 0 });
-      return Promise.resolve({ status });
+      return Promise.resolve({ status, ...(limit ? { limit } : {}) });
     },
     chat: (q) => { requests.push({ op: 'chat', body: q }); return Promise.resolve(); },
     invitationsSent: (q) => {
@@ -83,9 +83,9 @@ function rows(o: Parameters<typeof server>[0] = {}, extra: { lobbyUp?: boolean; 
   const uiVars = new UiVarManager();
   const clan = new LobbyClan();
   clan.clanId = 12; clan.leader = 'mine'; clan.name = 'Tide';                           // as ONL-26's create leaves it
-  const events: number[] = [];
+  const events: number[] = [], said: string[] = [];
   const c = new InvitedPlayersCommands({
-    uiVars, clan, service: s.service, event: (kind) => { events.push(kind); }, ticket: extra.ticket, accountName: () => 'socomc',
+    uiVars, clan, service: s.service, event: (kind) => { events.push(kind); }, say: (text) => { said.push(text); }, ticket: extra.ticket, accountName: () => 'socomc',
     inputString: () => extra.input ?? null,
     ...(extra.lobbyUp !== undefined ? { lobbyUp: () => extra.lobbyUp! } : {}), ...(extra.lobbyState !== undefined ? { lobbyState: () => extra.lobbyState! } : {}),
   });
@@ -93,7 +93,7 @@ function rows(o: Parameters<typeof server>[0] = {}, extra: { lobbyUp?: boolean; 
   const value = (n: string): UiVarValue | undefined => uiVars.find(n)?.value;
   const run = (name: 'InvitePlayerToClan' | 'RevokeInvite' | 'GetInvitedPlayers' | 'ClanHasInvitations' | 'CanInviteMorePlayersToClan', arg = 'NA'): boolean =>
     c.entries()[name](cmd(name, arg), {} as never, undefined);
-  return { ...s, uiVars, clan, events, c, typed, value, run };
+  return { ...s, uiVars, clan, events, said, c, typed, value, run };
 }
 
 describe('the rows (PLAT-08\'s table: 76, 77, 79, 124, 190 -- ONL-28\'s)', () => {
@@ -185,6 +185,33 @@ describe('the sent list: GetInvitedPlayers, its reply and its rows; ClanHasInvit
     fill(1);
     expect([r.c.records().length, r.run('CanInviteMorePlayersToClan')]).toEqual([16, false]);
   });
+
+  it('r0004: CanInviteMorePlayersToClan under invite_player, case ignored, first empties PLAYER_INVITE_NAME when it is there (FUN_0027b8f0 D4:L131493-131508); the seat test and its answer as before', () => {
+    const can = (r: ReturnType<typeof rows>, anim: string): boolean => r.c.entries().CanInviteMorePlayersToClan(cmd('CanInviteMorePlayersToClan', 'NA', anim), {} as never, undefined);
+    for (const anim of ['invite_player', 'INVITE_PLAYER']) {
+      const r = rows();
+      r.typed('bob');
+      expect([can(r, anim), r.value(PLAYER_INVITE_NAME_VAR)], anim).toEqual([true, str('')]);
+    }
+    const none = rows();
+    none.uiVars.add(PLAYER_INVITE_NAME_VAR, null, 1);                                   // there, holding no string (D4:L303654-303662)
+    expect([can(none, 'invite_player'), none.value(PLAYER_INVITE_NAME_VAR)]).toEqual([true, str('')]);
+    const full = rows();
+    full.typed('bob');
+    for (let i = 0; i < CLAN_INVITE_SEATS; i++) full.c.sentReply({ status: 0, accountId: 100 + i, accountName: `p${i}`, responseMessage: '', responseStatus: 0, responseTime: 0, endOfList: false });
+    expect([can(full, 'invite_player'), full.value(PLAYER_INVITE_NAME_VAR)]).toEqual([false, str('')]);
+  });
+
+  it('and under no other animation, nor a variable made where none was (Find, not Add: FUN_003a5c10 D4:L131503)', () => {
+    const can = (r: ReturnType<typeof rows>, anim: string): boolean => r.c.entries().CanInviteMorePlayersToClan(cmd('CanInviteMorePlayersToClan', 'NA', anim), {} as never, undefined);
+    for (const anim of ['do_invite', 'OnInvitePlaystart', 'find_invited_players']) {
+      const r = rows();
+      r.typed('bob');
+      expect([can(r, anim), r.value(PLAYER_INVITE_NAME_VAR)], anim).toEqual([true, str('bob')]);
+    }
+    const r = rows();
+    expect([can(r, 'invite_player'), r.uiVars.find(PLAYER_INVITE_NAME_VAR) ?? null]).toEqual([true, null]);
+  });
 });
 
 describe('InvitePlayerToClan (FUN_0027a740 -> FUN_002e7600, FUN_002e7850, FUN_002e7960)', () => {
@@ -254,6 +281,26 @@ describe('InvitePlayerToClan (FUN_0027a740 -> FUN_002e7600, FUN_002e7850, FUN_00
     }
   });
 
+  it('CLAN_INVITE_LIMIT_WORDS_ADAPTATION: a refusal for how many went out is said, each limit in its own words, no event raised; no other answer says them', async () => {
+    const asked = async (inviteStatus: number, inviteLimit?: 'week' | 'player') => {
+      const r = rows({ inviteStatus, ...(inviteLimit ? { inviteLimit } : {}) });
+      r.typed('bob');
+      r.run('InvitePlayerToClan');
+      await flush();
+      return [r.events, r.said, r.c.state];
+    };
+    expect(CLAN_INVITE_LIMIT_WORDS).toEqual({
+      week: 'You or your clan sent 50 clan invitations this week. Try again in a few days.',
+      player: 'This player has been invited 3 times this week. Try again in a few days.',
+    });
+    expect(await asked(-985, 'week')).toEqual([[], [CLAN_INVITE_LIMIT_WORDS.week], 3]);
+    expect(await asked(-985, 'player')).toEqual([[], [CLAN_INVITE_LIMIT_WORDS.player], 3]);
+    expect(await asked(-985)).toEqual([[], [], 3]);
+    expect(await asked(0, 'week')).toEqual([[], [], 3]);
+    expect(await asked(-956, 'week')).toEqual([[E['MP_CLAN_FULL']], [], 3]);
+    expect(await asked(-966, 'player')).toEqual([[E['MP_PLAYER_NOT_FOUND']], [], 3]);
+  });
+
   it('PLAYER_INVITE_NAME holding no string: 1 and nothing (the variable added TEMPORARY); the session not up or out of state 11: 0, nothing sent', async () => {
     const none = rows();
     expect(none.run('InvitePlayerToClan')).toBe(true);
@@ -265,6 +312,21 @@ describe('InvitePlayerToClan (FUN_0027a740 -> FUN_002e7600, FUN_002e7850, FUN_00
       await flush();
       expect(r.requests).toEqual([]);
     }
+  });
+
+  it.each(['accountId', 'invite'] as const)('HS-214 (REQUEST_FAILED_ADAPTATION): %s failed: the invite ends (the state 3), nothing said, and the next one is sent', async (part) => {
+    const r = rows();
+    const service = r.service as unknown as Record<typeof part, () => Promise<never>>;
+    const real = r.service[part].bind(r.service) as never;
+    service[part] = () => Promise.reject(new Error('503'));
+    r.typed('bob');
+    r.run('InvitePlayerToClan');
+    await flush();
+    expect([r.c.state, r.events]).toEqual([3, []]);
+    service[part] = real;
+    expect([r.run('InvitePlayerToClan'), r.run('InvitePlayerToClan')]).toEqual([false, true]);   // the state 3 answered once, then the invite
+    await flush();
+    expect(r.held.map((h) => h.accountName)).toEqual(['bob']);
   });
 
   it('CLAN_INVITE_TICKET_ADAPTATION: a lookup answered after the ticket changed goes no further, and the invite ends (the state 3)', async () => {
@@ -450,6 +512,21 @@ describe.skipIf(!HAVE)(`INVITE PLAYERS over the machine${HAVE ? '' : ' (no disc 
     expect(enabled(c.r, 'invite')).toBe(false);
     c.r.press('CROSS', 10);
     expect([c.r.shown(), c.r.focused()]).toEqual([false, 'RevokeInv']);
+  });
+
+  it('r0004: the same name typed again is taken again: an unknown one says #390 and is asked for again, one on the sent list says #391 with nothing sent (FUN_0027b8f0)', async () => {
+    const a = await invitePage();
+    await invited(a.r, 'nobody');
+    a.r.press('CROSS', 10);
+    expect(a.r.shown()).toBe(false);
+    await invited(a.r, 'nobody');
+    expect([a.r.shown(), popupText(a.r), a.requests.filter((q) => q.op === 'account-id').length]).toEqual([true, loc(a.r, 390), 2]);
+    const b = await invitePage();
+    await invited(b.r, 'bob');
+    if (b.r.shown()) b.r.press('CROSS', 10);
+    await invited(b.r, 'bob');
+    expect([b.r.shown(), popupText(b.r)]).toEqual([true, loc(b.r, 391)]);
+    expect(['account-id', 'invite'].map((op) => b.requests.filter((q) => q.op === op).length)).toEqual([1, 1]);
   });
 
   it('the cap: with 16 invitations sent ONSTART raises ClanFullError -- #384; INVITE PLAYER stays disabled (CanInviteMorePlayersToClan 0)', async () => {

@@ -86,6 +86,9 @@ disc/source support (research 150); matching that duration does not prove silhou
    60-Hz model schedule, current ticks 54/46/64 precede source-threshold ticks 56/48/66. Three expected failures
    pin source-phase thresholds. Reverse and overlay conversions need review together; no guessed delay is prescribed.
 5. **Small-medium, already known:** natural reload lock outlives last key (research 150 section 5; research 218).
+   *Built 2026-11-25 by RELOAD-LOCK-POP (research 251 section 12.5): the uncut still clip's lock ends 2 commands past
+   its pop on the room, the page's a margin tick after, never before (the 2 a reading backed by the capture summary
+   AUTORELOAD-ORIG-PC2).*
    Historical pose-before-Fire harness: rifle stand is free 50 ms after last key; moving one command later.
    These are sampled port times, distinct from continuous `P-life`, and from the deliberate axis-cut margin.
 
@@ -2153,22 +2156,22 @@ nothing here is measured. It reads `FLINCH_CUT_REMOTE_READING` (5.2.2), LATER 40
 These are open decisions or requests for a reproducible example, not new rulings. Confidence of source mechanisms
 is **reading, pending review**; a remembered exploit name alone is not enough to select an implementation.
 
-**User report, not a capture scored by this audit:** Craig, quoted by the controller in
+**User report, not a capture scored by this audit:** Scotho, quoted by the controller in
 `controller-to-dot.md`, 2026-10-08T23:18Z, line 583, with the original game open:
 
 > ninja jump / wall slide are old names for the SAME glitch. You set grenades or flashbangs to quick 2, go guns hot while standing, turn the view right or left and press the button and you go flying backwards. A similar one happens lying prone, shooting, triangle triangle right triangle (I think?) -- you'll have to look that one up.
 
 | Quirk | Gameplay effect supported by this audit | Open decision / evidence needed |
 | --- | --- | --- |
-| the launch glitch (ninja jump / wall slide) | Craig reports a backward launch from standing, weapon raised, turning the view and selecting a grenade/flashbang in quick 2. The historical written instructions below support Craig's prone input memory; the runtime sequence remains unverified. | Mechanism **reading, pending review** (`reading-pending-review`): the connected turn-step/pose-transition path below is a candidate, not a demonstrated launch. Capture the standing case and prone variant separately; naming alone does not establish a shared cause. No port reproduction is claimed. |
-| Historical written instructions (launch-glitch sub-row) | **Prone Ninja Jump** (credit: Mikie): start prone; fire to raise the weapon; two rapid, light Triangle presses; a small rightward nudge of the right stick; a firm Triangle press.<br>**Backwards Ninja Prone** (credit: `l)NAS`): grenade in quick 2; single-shot primary; fire twice; move the right stick left and press Triangle + quick 2 together. Starting stance and flashbang equivalence are unspecified.<br>**Stand Ninja Jump (Illusion)** (credit unknown): start standing; fire to raise the weapon; tap Triangle; right stick left; jump and perform Triangle -> left -> Triangle (the final "left" control and timing are unspecified). | [Xisto post](https://xisto.com/discuss/topic/2828-socom-2-glitches-learn-socom-2-glitches-before-patch/) by ProfBob, 2005-08-28; [Activeboard archive](https://71561.activeboard.com/index.spark?aBID=71561&p=3&topicID=4679529) by SnowboardBum, 2005-11-08. Activeboard repeats the Xisto list; **not independent** validation. These are separate guide input sequences supporting Craig's input memory, not proof of a shared mechanism. No exact executable/build, frame intervals, pressure threshold or demonstrated outcome is verified. |
+| the launch glitch (ninja jump / wall slide) | Scotho reports a backward launch from standing, weapon raised, turning the view and selecting a grenade/flashbang in quick 2. The historical written instructions below support Scotho's prone input memory; the runtime sequence remains unverified. | Mechanism **reading, pending review** (`reading-pending-review`): the connected turn-step/pose-transition path below is a candidate, not a demonstrated launch. Capture the standing case and prone variant separately; naming alone does not establish a shared cause. No port reproduction is claimed. |
+| Historical written instructions (launch-glitch sub-row) | **Prone Ninja Jump** (credit: Mikie): start prone; fire to raise the weapon; two rapid, light Triangle presses; a small rightward nudge of the right stick; a firm Triangle press.<br>**Backwards Ninja Prone** (credit: `l)NAS`): grenade in quick 2; single-shot primary; fire twice; move the right stick left and press Triangle + quick 2 together. Starting stance and flashbang equivalence are unspecified.<br>**Stand Ninja Jump (Illusion)** (credit unknown): start standing; fire to raise the weapon; tap Triangle; right stick left; jump and perform Triangle -> left -> Triangle (the final "left" control and timing are unspecified). | [Xisto post](https://xisto.com/discuss/topic/2828-socom-2-glitches-learn-socom-2-glitches-before-patch/) by ProfBob, 2005-08-28; [Activeboard archive](https://71561.activeboard.com/index.spark?aBID=71561&p=3&topicID=4679529) by SnowboardBum, 2005-11-08. Activeboard repeats the Xisto list; **not independent** validation. These are separate guide input sequences supporting Scotho's input memory, not proof of a shared mechanism. No exact executable/build, frame intervals, pressure threshold or demonstrated outcome is verified. |
 | Animation cancels | Qualifying original phase/axis cuts can replace full-body actions or carry overlays; knock/flinch/death have different ownership. | **held for the owner's manual validation in the original**. Preserve the existing source finding; no blanket cancel/refund or no-cancel policy follows. |
 | Prone reload cut retaining magazine | Selected magazine commits at accepted clip start; valid prone move cut has no moving overlay and can end reload-family lock early without undoing that selection. | **held for the owner's manual validation in the original**. Capture exact first usable shot; this is not ammunition creation or a partial-magazine rollback. |
 | DEFAULT fire-mode double tap | Source double tap changes once, short tap does not, sustained hold repeats. Current edge route changes on accidental short press and double-steps a double tap. | **held for the owner's manual validation in the original**. Retain the DEFAULT/ALTERNATE distinction and the existing timing finding; no new owner exception. |
 
 **Superseded interpretations:** the former "Ninja jump" row (standing Jump plus premature prone and standing
 speed) and former "Wall slide" row (into-wall air carry restored after contact) are superseded as explanations of
-Craig's reported exploit by the single launch row above. Their bounded port discrepancies remain in sections 1/3
+Scotho's reported exploit by the single launch row above. Their bounded port discrepancies remain in sections 1/3
 and section 8's case index; this correction neither retracts them nor identifies either as the historical launch.
 
 Source-only follow-up against `main 5091553d620be54c6bb22f1d2ccd4740d6ffbf6d`, refreshed read-only on
@@ -2195,7 +2198,7 @@ SHA256 and size above. No asset root samples or original runtime were measured i
   the equipment aim-envelope durations, `FUN_005c4b10` D:L478849-478856 / D:L494293-494299. The loop's raised-pose
   layer is selected/weighted from that envelope before sampling, `FUN_0057a330` D:L438802-438858; sampling occurs
   at D:L439091, before the difference. The take-up fade branch does not itself clear the previous-root bit.
-  A discontinuity between these posed-root samples can consequently become movement; whether Craig's inputs
+  A discontinuity between these posed-root samples can consequently become movement; whether Scotho's inputs
   create such a discontinuity, its sign/magnitude and the relevant phase are **unresolved**. The outer pose fade
   occurs after root extraction (`FUN_00550ef0` D:L418454-418455), so the .3-s fade alone is not a launch explanation.
 - **The movement sink and competing leads stay distinct.** `FUN_0054d9a0` rotates local velocity through the
@@ -2203,12 +2206,12 @@ SHA256 and size above. No asset root samples or original runtime were measured i
   yaw alone does not increase speed. Carry is consumed only under its separate predicates, D:L416524-416530.
   Reference steering requires play +0x78 and the loop/nonloop dispatch, `FUN_0057a330` D:L439017-439024;
   the one-shot error/dt term is `FUN_005b3340` D:L468928-468946. Neither a nonzero steering reference nor an
-  airborne/carry transition has been established for Craig's standing slot press. Section 3's wall projection
+  airborne/carry transition has been established for Scotho's standing slot press. Section 3's wall projection
   and section 5's one-shot steering law are leads, not the identified cause.
 - **Prone has a shared primitive, not an established shared exploit.** `FUN_005845c0` D:L443897-443932
   selects Prone turn 0x1c, one of the same root-difference cases above. `FUN_00594cf0` D:L453336-453351 distinguishes
   pressure >=.3 from a lighter press acted on as pressure falls, then chooses different stance requests at
-  D:L453351-453425. This makes pressure and pending/current stance relevant capture channels for Craig's
+  D:L453351-453425. This makes pressure and pending/current stance relevant capture channels for Scotho's
   tentative triangle sequence. It does not verify that sequence, its historical name, a shared failure or a
   standing/prone equivalence. Public-guide provenance and written sequences are recorded in the historical written
   instructions sub-row above; original-game validation remains outstanding.
@@ -2229,7 +2232,7 @@ r0001 offsets without mapping. Existing static screenshots and prior capture sum
 | Bounded capture | Record / discriminator |
 | --- | --- |
 | Launch report: standing, raised weapon, grenade/flashbang in quick 2, view left/right then selection | Pin exact executable/patch, control preset, assigned item, pressure/edges and frame spacing; no-turn, lowered-weapon, firearm-slot and both-turn-direction controls. Record local and peer views plus body motion/phase, aim weight, actor +0x14c0 samples, +0x105f previous-sample bit, local velocity +0x2c, world velocity +0x64, facing, play +0x78/steer, carry +0x1350, ground/contact and final displacement. Distinguish an injected root delta, steering, carry and collision response; measure backward sign and distance, not just the visual pose. |
-| Tentative prone launch: shooting, triangle triangle right triangle (?) | Preserve Craig's uncertainty; compare each historical recipe separately. Pin executable/build/revision, control preset, analog pressure, input timing/order/overlap, starting/desired/current stance, raised-weapon state, turn direction, and local and peer views. Test separately from the standing quick-2 case, with turn/no-turn and pressure controls; trace whether Prone turn 0x1c reaches the same root-difference anomaly. Shared names or a shared helper alone do not establish the same mechanism. |
+| Tentative prone launch: shooting, triangle triangle right triangle (?) | Preserve Scotho's uncertainty; compare each historical recipe separately. Pin executable/build/revision, control preset, analog pressure, input timing/order/overlap, starting/desired/current stance, raised-weapon state, turn direction, and local and peer views. Test separately from the standing quick-2 case, with turn/no-turn and pressure controls; trace whether Prone turn 0x1c reaches the same root-difference anomaly. Shared names or a shared helper alone do not establish the same mechanism. |
 | Reload no-cut and boundary cuts | Magazine before press/accepted start, top/overlay IDs, phase, clip end and first accepted shot. Separate continuous model from sampled frame. |
 | Still reload -> stance/jump; moving swap -> dive | Requested/current stance, top flags and overlay family before/after. Moving-reload and no-swap controls prevent an overbroad gate. |
 | Accepted reload then one controlled reaction | Stack/overlay removal, Fire capability and new reaction NoFire. Separate accepted reload interruption from server-rejected reload journal undo. |

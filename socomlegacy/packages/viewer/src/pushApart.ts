@@ -1,3 +1,4 @@
+import { GAME_FRAME_DT } from '@s2u/scene';
 import type { Stance } from './walk';
 
 /**
@@ -9,7 +10,10 @@ import type { Stance } from './walk';
  * moving inward, the inward part of the displacement is removed (r0001 0x550074-0x550104). Head-on that stops the body;
  * off-centre it slides round; nothing pushes it back out (unflagged). It writes only the moving body.
  *
- * The muzzle push (research 426 s3, the local human's) is step (2): not here (`PUSH_APART_MUZZLE_REACH_READING`).
+ * The muzzle push (research 426 s3, the local human's) is step (2): transcribed here from r0004 (research 426 s11, R0004-GATES
+ * row 3) and run when the caller passes the mover's muzzle offset (`OwnBody.muzzle`); the offset by pose is the caller's
+ * (`PUSH_APART_MUZZLE_REACH_READING`, note only). r0004's climb gate and its prone actions read the action on top
+ * (`OwnBody.onTop`), passed the same way.
  */
 
 /** The cylinder's radius by the stance word `+0x174` (`Walker.stance`; r0001 0x54f99c-0x54f9cc own, 0x54fbb8-0x54fc2c other). */
@@ -67,7 +71,8 @@ export const PUSH_APART_PRONE_PLACEHOLDER = 'an upright mover skips a prone body
 
 /**
  * A PRONE moving body (r0004's flag: own stance word `+0x174` 2, or action 0x13 / 0x19 on top, r4 0x554888-0x5548cc --
- * the port flags the prone stance only; those two actions are unnamed): it skips every body not in state 2 or 8
+ * the two actions named since R0004-GATES row 3, `PUSH_APART_PRONE_ACTIONS_READING`, and taken when the caller passes the
+ * action on top, `OwnBody.onTop`): it skips every body not in state 2 or 8
  * (r4 0x554ba8-0x554bb4), and on an inward hit against a prone one the displacement is zeroed and the dot floored at
  * -1 before the normal's part is taken off (r4 0x5551f0-0x555250; research 426 s5.2, re-read by the bodies seat): the
  * move is replaced by an outward step of min(|dot|, this) along the normal, with no tangential part. Per game frame in
@@ -79,6 +84,116 @@ export const PUSH_APART_PRONE_PLACEHOLDER = 'an upright mover skips a prone body
  * (research 426 s10.2; the fresh review's finding 1). [reading, pending review]
  */
 export const PUSH_APART_PRONE_STEP_READING = 1;
+
+/**
+ * R0004-GATES row 3 (research 426 s11.1 step 2; reading, pending review): r0004's climb gate, new before r0001's ladder
+ * gate (`FUN_00554730` D4:L456055-456058). While its climbing predicate answers (`FUN_005ad5b0` D4:L503515-503533, r0001's
+ * `FUN_005a78d0` D:L462449-462466: 0x2a `Climb crate`, `Climb medium`, 0x21 `Stand -> Hang`, `Climb over`, `Step up`,
+ * 0x2c `Stand -> Ladder` on top) the function returns 0 unless `Step up` is the one; and it returns 0 with 0x23
+ * `Hang -> Climb` on top. So these clips, the mover's action on top (`OwnBody.onTop`), take no body: `./net/fireCapability`
+ * `R4_TRAVERSAL_NOFIRE_READING`'s climbs (the same six types, rifle and pistol, the pistol ladder mount among them) less
+ * `Step up`, with `Hang -> Climb` in both hands -- held equal to that list by `test/pushApart.stepA.test.ts` (item (4); not
+ * imported: `./mover` -> here -> fireCapability -> `./traversal` -> `./mover` would close a load cycle). The original
+ * tests the type, which the pistol's clip keeps. r0001 had no such test. AS WIRED IT NEVER FIRES (the review of record, F3):
+ * `Walker.pushApart` passes the walker's action name, never one of these clips, and a climb's run sets the body's position
+ * directly (`./traversal`), never reaching the slide -- so no climb slides, which is r0004's answer for these and the port's
+ * departure for `Step up` (`PUSH_APART_STEP_UP_SLIDE_PLACEHOLDER`). [reading]
+ */
+export const PUSH_APART_CLIMB_GATE_READING: ReadonlySet<string> = new Set([
+  'seal_climbcrate', 'seal_climb_medium', 'seal_stand2hang', 'seal_climb_over', 'seal_stand2ladder', 'seal_hang2climbup',
+  'seal_p_climbcrate', 'seal_p_climb_medium', 'seal_p_stand2hang', 'seal_p_stand2ladder', 'seal_p_hang2climbup',
+]);
+
+/**
+ * The review of record of f5954203dc, F3 (research 426 s11.2): r0004 slides a body during `Step up` -- its climbing
+ * predicate passes `Step up` through (D4:L456055-456058) -- where the port slides no climb: a climb's run sets the
+ * body's position from its path (`./traversal`'s climb advance) and never reaches `contactSlide`, so a `Step up` takes no
+ * body. Settles: the climb advance routing the step's per-tick move through the slide (`./traversal`), with the capture
+ * of a `Step up` beside a teammate (research 426 s11.2, leg (c)). [placeholder]
+ */
+export const PUSH_APART_STEP_UP_SLIDE_PLACEHOLDER = 'not slid' as const;
+
+/**
+ * R0004-GATES row 3, step A, item (3) (research 426 s11.2; reading, pending review): the original's upright test also
+ * answers "not upright" for a mover whose top play was pushed at posture 8 or whose stance word is 8 or 10
+ * (D4:L456107-456113), and its other-is-prone test takes a stance word of 8 too (D4:L456124-456128): 8 is the dead or
+ * dying, 10 the carried, a play's `+0x2b` 8 the death's (research 368 s0; research 217 line 2636's read of D:L413207-413214).
+ * The port's `Stance` is stand, crouch or prone, with no such word; its dead mover is `Walker.dead`, and C89-2 (research
+ * 426 s11.2c) holds the claim there: `./mover` `Walker.pushApart` slides a dead walker against no body -- the room's dead
+ * seat and a dead hostage, already offered none (`Room.seatBodies`, extraction `pushBodiesOf`: the offline caller's skip
+ * of stance word 8, D:L417295), and the page's own corpse, which both pages lend the living bodies (`./walk` `corpseFrame`
+ * runs its walker on). A dead seat or hostage is offered to no mover, and no carried mover exists. So those terms reduce
+ * to the stance tests `contactSlide` makes. The online caller has no stance-8 skip of its own (D:L416574-416576); the
+ * port takes the offline caller's for both, the room's reading.
+ */
+export const PUSH_APART_DEAD_CARRIED_READING = 'no dead (Walker.dead) or carried mover slides, and no dead body is offered' as const;
+
+/**
+ * R0004-GATES row 3 (research 426 s11.1 steps 3, 6, 7; reading, pending review): the two transitions whose being on top
+ * sets r0004's flag beside the prone stance (D4:L456059-456064): 0x13 `Crouch -> Prone` and 0x19 `Stand -> Prone`, the
+ * walker's `crouchToProne` and `standToProne` (`./mover` `TRANSITION_REFUSES`), played either way. The upright test reads
+ * the stance word alone (D4:L456107-456113), so a flagged body whose stance is not prone -- one getting up -- skips an
+ * upright body by the flag and a prone one by that test (D4:L456124-456132): every body. [reading]
+ */
+export const PUSH_APART_PRONE_ACTIONS_READING: ReadonlySet<string> = new Set(['crouchToProne', 'standToProne']);
+
+/**
+ * R0004-GATES row 3 (research 426 s11.1 step 8; reading, pending review): the unflagged muzzle push's depth cap, new in
+ * r0004 at that site (D4:L456226-456228; r0001's `FUN_0054f7e0` adds the whole shortfall, D:L417558-417572). The flagged
+ * push's cap is `PUSH_APART_PRONE_STEP_READING`'s 1 (D4:L456218-456220). [reading]
+ */
+export const PUSH_APART_MUZZLE_CAP_READING = 6;
+
+/**
+ * R0004-GATES row 3 (research 426 s11.1 step 1; reading, pending review): the function returns at once unless the frame's
+ * displacement's squared length is over this (D4:L456049-456052; r0001's the same, D:L417418-417421), or the turning
+ * word `+0x23c` is over 0.001 (the port's never turns: `./mover` `PRONE_TURN_WORD_PLACEHOLDER`). This is the FRAME's
+ * value: the port judges each move at its own span through `PUSH_APART_FLOOR_TICK_BRIDGE_READING` (the delta review's G1),
+ * a walker's tick or a hostage's game frame. Applied on the `OwnBody` path, which every walked body takes since row 3's
+ * step A (`./mover` `Walker.pushApart` always passes `own`): the floor is LIVE for every walker -- the room's seats, the
+ * page's own body, the bots, the hostages' walkers. The turning word's alternative is never met (`PRONE_TURN_WORD_PLACEHOLDER`), so a still body overlapping
+ * another is never pushed apart, as the original's still body is not. A caller that passes no `own` (none today; the
+ * unit tests) gets no floor (the row's fresh review, F1, held by `test/pushApart.r0004Gates.test.ts`). [reading]
+ */
+export const PUSH_APART_MOVE_FLOOR_READING = 0.0002;
+
+/**
+ * The review of record of f5954203dc, F1, and its delta review's G1 (reading, pending review): the bridge of
+ * `PUSH_APART_MOVE_FLOOR_READING` to the port's moves. The original tests a FRAME's displacement (`+0xf44`, one 30 Hz game
+ * frame, `GAME_FRAME_DT` = 525/15734 s) against 0.0002 (D4:L456049-456052; r0001 D:L417418-417421). The port judges each
+ * move at ITS OWN duration (`OwnBody.span`): the floor scaled by (span / GAME_FRAME_DT)^2, so a steady move gets the
+ * frame's own verdict -- a body slides above 0.424 u/s and keeps its move below, as in the original -- whatever the move
+ * spans. The callers and the span each passes (`./mover` `Walker.pushApart`, the one caller with an `own`):
+ * - a walker's tick (the room's seats, the page's own body, the bots: `Walker.move` and `Walker.fall` inside `tick`, and
+ *   `Walker.glide`, the dive's carry from `./traversal`'s driver): the tick's `dt` (`clocked`; 1/60 s, a half or a third of
+ *   the frame); the port's 2- or 3-tick frames then get the same verdict each tick, the test being a speed;
+ * - a hostage's walker (match `hostageFollow.ts`: `glideAi` from its follow step and its shove, and its thrown `tick`): a
+ *   game frame (`Walker.moveSpan`, set from the follower's `step` / `physics` `dt`, the extraction's `GAME_FRAME_DT`).
+ * What it cannot copy is a move whose speed changes inside its span (a start or a stop): the original's one verdict on
+ * the frame's sum against the port's per move. [reading]
+ */
+export const PUSH_APART_FLOOR_TICK_BRIDGE_READING = "the frame floor x (span / GAME_FRAME_DT)^2, the move's own span" as const;
+
+/** `PUSH_APART_FLOOR_TICK_BRIDGE_READING`'s floor for a move spanning `span` seconds. */
+function floorFor(span: number): number {
+  return PUSH_APART_MOVE_FLOOR_READING * (span / GAME_FRAME_DT) ** 2;
+}
+
+/**
+ * R0004-GATES row 3: what `contactSlide` reads of the moving body beyond its place and stance (research 426 s11). `onTop`,
+ * the action on top (null or absent, none): the climb gate (`PUSH_APART_CLIMB_GATE_READING`) and the flag's two actions
+ * (`PUSH_APART_PRONE_ACTIONS_READING`). Its one caller, `./mover` `Walker.pushApart`, passes the walker's action name
+ * (`MoverActionName`), or a door's push while it moves the body (C89-1, research 426 s11.2c), never a traversal's clip,
+ * so as wired the climb gate never matches (the review of record, F3). `muzzle`, the local
+ * human's muzzle offset `+0x14b0` from the body's position, world x and z (the controller's `+0x2c` answering 1); absent
+ * or null, no muzzle push (a remote copy, an AI body). Absent altogether, the body is taken as before.
+ */
+export interface OwnBody {
+  onTop?: string | null;
+  muzzle?: readonly [number, number] | null;
+  /** G1: how long the move `d` spans, in seconds, for the floor (`PUSH_APART_FLOOR_TICK_BRIDGE_READING`); no default. */
+  span: number;
+}
 
 /**
  * HOSTAGE-SOLID (the owner's order, 2026-12-05; reading, pending review): the hostages are offered as bodies, both ways
@@ -170,24 +285,45 @@ export const PUSH_APART_HOSTAGE_SHOVE_PLACEHOLDER = {
  * the radii's sum takes the inward part off, in the list's order (the original's loop, D:L417473-417655). An upright
  * body skips a prone one (`+0x21c` value 2, D:L417485-417489). Coincident centres give a zero normal, which the
  * original's normalise leaves zero (`FUN_00309110`), so nothing acts. Returns the displacement to move by.
+ * R0004-GATES row 3 (research 426 s11; reading, pending review), when `own` (`OwnBody`) is passed: r0004's entry
+ * floor (`PUSH_APART_MOVE_FLOOR_READING`), its climb gate (`PUSH_APART_CLIMB_GATE_READING`), its flag's two actions with
+ * the stance-only upright test (`PUSH_APART_PRONE_ACTIONS_READING`), and for the local human the muzzle push before each
+ * body's slide (`muzzlePush`: D4:L456187-456243), the bodies looked at out to ((rA + rB)^2 + m) x 2.5 (D4:L456146-456147).
+ * Since step A every walker passes `own` with its action on top (`./mover` `Walker.pushApart`), so the floor, the climb
+ * gate and the prone actions are live; no caller passes a muzzle yet, so the muzzle push stays dormant (step B). With no
+ * `own` (a caller that passes none) the body is taken as before step A, no floor (the row's fresh review, F1).
  */
 export function contactSlide(
   x: number, y: number, z: number, stance: Stance, d: readonly [number, number, number], bodies: readonly OtherBody[],
-  ai = false, carried?: [number, number],
+  ai = false, carried?: [number, number], own?: OwnBody,
 ): [number, number, number] {
   let [dx, dy, dz] = d;
+  // D4:L456049-456052 (r0001's too, D:L417418-417421), on the OwnBody path only (the review's F1; research 426 s11.2).
+  if (own !== undefined && dx * dx + dy * dy + dz * dz <= floorFor(own.span)) return [dx, dy, dz];   // the bridge: PUSH_APART_FLOOR_TICK_BRIDGE_READING
+  const onTop = own?.onTop ?? null;
+  if (onTop !== null && PUSH_APART_CLIMB_GATE_READING.has(onTop)) return [dx, dy, dz];      // D4:L456055-456058
   const hx = d[0], hz = d[2];                                          // the mover's intended move: the shove's heading
-  const proneFlag = stance === 'prone';                                // r0004's flag (PUSH_APART_PRONE_STEP_READING)
+  // r0004's flag (PUSH_APART_PRONE_STEP_READING, PUSH_APART_PRONE_ACTIONS_READING; D4:L456059-456064) and the upright
+  // test, on the stance alone (D4:L456107-456113).
+  const proneFlag = stance === 'prone' || (onTop !== null && PUSH_APART_PRONE_ACTIONS_READING.has(onTop));
+  const upright = stance !== 'prone';
   const rA0 = PUSH_APART_RADIUS_READING[stance], hA = PUSH_APART_HEIGHT_READING[stance];
+  const muzzle = own?.muzzle ?? null;
+  const m = muzzle ? muzzle[0] * muzzle[0] + muzzle[1] * muzzle[1] : 0;   // D4:L456097-456106
   // Nearest first (`PUSH_APART_ORDER_READING`): a sorted copy when two or more are offered.
   const d2 = (b: OtherBody): number => (x - b.x) ** 2 + (y - b.y) ** 2 + (z - b.z) ** 2;
   const order = bodies.length > 1 ? [...bodies].sort((p, q) => d2(p) - d2(q)) : bodies;
   for (const b of order) {
-    if (proneFlag ? b.stance !== 'prone' : b.stance === 'prone') continue;   // the flag's skip; the upright body's prone skip (PUSH_APART_PRONE_PLACEHOLDER)
+    const otherProne = b.stance === 'prone';
+    if (otherProne && upright) continue;                               // the upright body's prone skip (PUSH_APART_PRONE_PLACEHOLDER)
+    if (proneFlag && !otherProne) continue;                            // the flag's skip (D4:L456132)
     const rB0 = PUSH_APART_RADIUS_READING[b.stance], hB = PUSH_APART_HEIGHT_READING[b.stance];
     const px = x - b.x, py = y - b.y, pz = z - b.z;
     const gate = rA0 + rB0;
-    if (px * px + py * py + pz * pz >= gate * gate) continue;          // not yet inside: the neighbour list's gate, unscaled
+    const dist2 = px * px + py * py + pz * pz;
+    if (dist2 >= (gate * gate + m) * 2.5) continue;                    // not looked at (D4:L456146-456147)
+    if (muzzle) [dx, dy, dz] = muzzlePush(x, z, [dx, dy, dz], muzzle, b, rB0, proneFlag, carried);
+    if (dist2 >= gate * gate) continue;                                // not yet inside: the neighbour list's gate, unscaled
     const k = ai && b.ai ? PUSH_APART_AI_PAIR_SCALE_READING : 1;        // two AI bodies: both radii x 0.65 for the sweep
     const R = gate * k;
     // The height slabs over the frame (`FUN_00550330`'s first half): level, they must overlap; else the entry and exit times.
@@ -225,6 +361,37 @@ export function contactSlide(
     }
     // The velocity carried through the air and a landing (`+0x1350`): its inward part removed too (0x550108-0x550174).
     if (carried) { const into = carried[0] * ux + carried[1] * uz; if (into < 0) { carried[0] -= into * ux; carried[1] -= into * uz; } }
+  }
+  return [dx, dy, dz];
+}
+
+/**
+ * R0004-GATES row 3: the local human's muzzle push against one body (r0004 `FUN_00554730` D4:L456187-456243; research 426
+ * s3, s11.1 step 8; reading, pending review). The predicted muzzle point -- the body's position `(x, z)` plus `muzzle`
+ * (`+0x14b0`) plus the displacement `d` -- at the other's height (D4:L456187-456193): when it is nearer the other's centre
+ * than `rB` (D4:L456194-456197), the depth is the shortfall and the direction the horizontal unit vector from the other's
+ * centre to the body's position, none when they share x and z (D4:L456198-456210). Flagged, the push stands only against
+ * the move: the move zeroed and the depth at most `PUSH_APART_PRONE_STEP_READING`, else no push (D4:L456212-456224);
+ * unflagged the depth is at most `PUSH_APART_MUZZLE_CAP_READING` (D4:L456226-456228). With a depth over 0 the carried
+ * velocity's inward part goes (D4:L456229-456237, new in r0004 at this site) and the push is added (D4:L456238-456241).
+ */
+function muzzlePush(
+  x: number, z: number, d: [number, number, number], muzzle: readonly [number, number], b: OtherBody, rB: number,
+  flagged: boolean, carried?: [number, number],
+): [number, number, number] {
+  let [dx, dy, dz] = d;
+  const shortfall = rB - Math.hypot(x + muzzle[0] + dx - b.x, z + muzzle[1] + dz - b.z);
+  if (!(shortfall > 0)) return [dx, dy, dz];
+  const ox = x - b.x, oz = z - b.z, n = Math.hypot(ox, oz);
+  const ux = n !== 0 ? ox / n : 0, uz = n !== 0 ? oz / n : 0;
+  let depth = shortfall;
+  if (flagged) {
+    if (ux * dx + uz * dz < 0) { dx = 0; dy = 0; dz = 0; depth = Math.min(depth, PUSH_APART_PRONE_STEP_READING); }
+    else depth = 0;
+  } else depth = Math.min(depth, PUSH_APART_MUZZLE_CAP_READING);
+  if (depth > 0) {
+    if (carried) { const into = carried[0] * ux + carried[1] * uz; if (into < 0) { carried[0] -= into * ux; carried[1] -= into * uz; } }
+    dx += depth * ux; dz += depth * uz;
   }
   return [dx, dy, dz];
 }

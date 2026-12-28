@@ -46,7 +46,7 @@ export const REPORT_FORMAT = 'redotcom-playtest-report-1';
 export interface PlaytestInput {
   elapsedMs: number;
   online?: { state: string; players?: number } | null;
-  net?: { rtt?: number; snapshotRate?: number; corrections?: { small: number; snapped: number; largest: number } } | null;
+  net?: { rtt?: number; snapshotRate?: number; corrections?: { small: number; snapped: number; largest: number }; postureCorrections?: { adopted: number; capped: number } } | null;
   /** The mean frame interval over the second, null while hidden or no map is loaded. */
   frameMs?: number | null;
   /** The server's counters at `at` (ms), when a source has them; null: none, undefined: not asked this second. */
@@ -57,6 +57,8 @@ export interface PlaytestRow {
   elapsedMs: number; state: string; players: number; frameMs: number | null; fps: number | null; pingMs: number | null;
   snapshotHz: number | null; serverTickHz: number | null; serverStepMeanMs: number | null; serverStepMaxMs: number | null;
   corrections: { small: number; snapped: number; largest: number }; disconnects: number; reconnects: number;
+  /** lane-stance: the room's posture reports the page adopted, and those the cap held (`NetClient.postureCorrections`). */
+  postureCorrections: { adopted: number; capped: number };
 }
 
 export interface PlaytestEvent { elapsedMs: number; type: 'connected' | 'disconnected' | 'reconnected' }
@@ -69,6 +71,7 @@ export interface TrackerReport {
   summary: {
     frameMs: Summary | null; pingMs: Summary | null; serverTickHz: Summary | null;
     observedDisconnects: number; observedReconnects: number; corrections: { small: number; snapped: number; largest: number };
+    postureCorrections: { adopted: number; capped: number };
   };
 }
 
@@ -88,6 +91,7 @@ export function createTracker(): { record(input: PlaytestInput): PlaytestRow; re
   const frameValues: number[] = [], pingValues: number[] = [], serverRates: number[] = [];
   let connected = false, everConnected = false, disconnects = 0, reconnects = 0, small = 0, snapped = 0, largest = 0;
   let prevCorrections: { small: number; snapped: number } | null = null;
+  let adopted = 0, capped = 0, prevPosture: { adopted: number; capped: number } | null = null;
   let lastServer: { ticks: number; at: number } | null = null;
   const keep = <T>(list: T[], value: T): void => { list.push(value); if (list.length > PLAYTEST_SAMPLE_LIMIT) list.shift(); };
   return {
@@ -108,6 +112,13 @@ export function createTracker(): { record(input: PlaytestInput): PlaytestRow; re
         largest = Math.max(largest, c.largest);
         prevCorrections = { small: c.small, snapped: c.snapped };
       } else prevCorrections = null;
+      const pc = now ? net?.postureCorrections : undefined;
+      if (pc) {
+        // As the corrections: a replaced client starts its counters again.
+        adopted += Math.max(0, pc.adopted - (prevPosture && pc.adopted >= prevPosture.adopted ? prevPosture.adopted : 0));
+        capped += Math.max(0, pc.capped - (prevPosture && pc.capped >= prevPosture.capped ? prevPosture.capped : 0));
+        prevPosture = { adopted: pc.adopted, capped: pc.capped };
+      } else prevPosture = null;
       let tickHz: number | null = null;
       if (server && lastServer && server.ticks >= lastServer.ticks && server.at > lastServer.at) {
         tickHz = ((server.ticks - lastServer.ticks) * 1000) / (server.at - lastServer.at);
@@ -122,7 +133,7 @@ export function createTracker(): { record(input: PlaytestInput): PlaytestRow; re
         frameMs: frame, fps: frame !== null && frame > 0 ? 1000 / frame : null, pingMs: ping,
         snapshotHz: now ? net?.snapshotRate ?? null : null, serverTickHz: tickHz,
         serverStepMeanMs: server?.stepMeanMs ?? null, serverStepMaxMs: server?.stepMaxMs ?? null,
-        corrections: { small, snapped, largest }, disconnects, reconnects,
+        corrections: { small, snapped, largest }, disconnects, reconnects, postureCorrections: { adopted, capped },
       };
       keep(samples, row);
       if (frame !== null && Number.isFinite(frame)) keep(frameValues, frame);
@@ -132,11 +143,12 @@ export function createTracker(): { record(input: PlaytestInput): PlaytestRow; re
     },
     report() {
       return {
-        samples: samples.map((s) => ({ ...s, corrections: { ...s.corrections } })),
+        samples: samples.map((s) => ({ ...s, corrections: { ...s.corrections }, postureCorrections: { ...s.postureCorrections } })),
         events: events.map((e) => ({ ...e })),
         summary: {
           frameMs: summary(frameValues), pingMs: summary(pingValues), serverTickHz: summary(serverRates),
           observedDisconnects: disconnects, observedReconnects: reconnects, corrections: { small, snapped, largest },
+          postureCorrections: { adopted, capped },
         },
       };
     },
@@ -192,7 +204,7 @@ const COMBAT_NOTES = [
 ];
 
 /** LATER 876 (an adaptation, the playtest instrument's): the refused section's note, added only with the section. */
-const REFUSED_NOTE = 'Refused: the rounds of this player the match server refused and told this page of (LATER 876; a server adaptation with no original). The round stays spent and nothing is drawn for it. "events" are the last ones kept (seq, request, the reason the server gave), oldest first; "dropped" counts the older ones let go; "byReason" counts every one told.';
+const REFUSED_NOTE = 'Refused: the rounds of this player the match server refused and told this page of (a server adaptation with no original). The round stays spent and nothing is drawn for it. "events" are the last ones kept (seq, request, the reason the server gave), oldest first; "dropped" counts the older ones let go; "byReason" counts every one told.';
 
 /** SHOT-LEDGER, an adaptation: a playtest instrument (B-16; it never changes the game): the ledger section's note, added only with the section. */
 const SHOT_LEDGER_NOTE = "shotLedger: the SHOT-LEDGER playtest instrument (an adaptation with no original; B-16; it changes nothing the game does). Each round this page sent, by seq, beside what the match server did with it (a room started with COMBAT_REPORT=1): \"page\" is the body, bone and part this page's own cast on the bodies it drew expected (null: none), \"room\" the server's row -- its status and reason, the body and part it struck, the tick it rewound the bodies to, the lead of the shown picture, the rewind class a-e, a miss's distance from the nearest rewound body (missBy, world units) and the first world surface's distance along the round (worldAt). Classes: OK; PART-DIFFERS (another body or part than the page expected); POSE-MISS (the page's cast met a body, the server missed); MISS-NO-PAGE (the server missed and this page kept no expectation for the round); WORLD (the server's walk met the world before that body); NO-DAMAGE-BONE (only bones that take nothing); REFUSED:<reason>; ROOM-MISS:<reason>; UNANSWERED (no server row kept for it -- not proof the server never decided it: a refusal the server reports without a seq (a malformed round, too many waiting, the action gate, mounted, the turret) joins only when a refused round was told for it, and the server's per-tick cap on refusal rows can drop one). A press that sent no round is not counted. \"byClass\" counts the rows; \"pageDropped\" the page's rows let go.";
@@ -314,7 +326,7 @@ export function mountPlaytestOverlay(
     const row = tracker.record({
       elapsedMs: host.now() - started, frameMs,
       online: status ? { state: status.state, players: status.players } : null,
-      net: n ? { rtt: n.rtt, snapshotRate: n.snapshotRate, corrections: n.corrections } : null,
+      net: n ? { rtt: n.rtt, snapshotRate: n.snapshotRate, corrections: n.corrections, postureCorrections: n.postureCorrections } : null,
     });
     const l = labels();
     title.textContent = `PLAYTEST · ${l.revision ?? 'unknown build'} · ${l.map ?? 'no map'}`;
@@ -323,7 +335,7 @@ export function mountPlaytestOverlay(
       `Display FPS: ${fmt(row.fps)} · frame ${fmt(row.frameMs)} ms`,
       `Ping: ${fmt(row.pingMs)} ms · snapshots ${fmt(row.snapshotHz)} /s`,
       'Server: not measured by the page (the host\'s /metrics)',
-      `Corrections: ${row.corrections.small} smooth / ${row.corrections.snapped} snap`,
+      `Corrections: ${row.corrections.small} smooth / ${row.corrections.snapped} snap · posture ${row.postureCorrections.adopted} adopted`,
       `Disconnects: ${row.disconnects} · reconnects: ${row.reconnects}`,
     ].join('\n');
   }, 1000);

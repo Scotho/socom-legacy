@@ -69,6 +69,13 @@ export interface AiSubMap {
   cellsX: number;
   cellsZ: number;
   cellSize: [number, number];
+  /**
+   * The f32 pair at +0x2C (75 §3: 1 / cell size, 0.1 and 0.1 on all 83): what r0004 multiplies a world offset by to find
+   * a cell (`FUN_00517190` D4:L422392-422393, `FUN_0052d950` D4:L433722-433723; the in-memory header sits 4 bytes lower,
+   * its +0x28). `parseAiMaps` reads it; a set built by hand may leave it out, and the readers then take
+   * `Math.fround(1 / cellSize)`, the word the file holds (scene `aiMapPatch.ts`, `aiMapsRebuildOverlapFlags`).
+   */
+  scale?: [number, number];
   /** The f32 at +0x58: 0.5 on 76 of the 83 sub-maps; not decoded. */
   param: number;
   /** An MS-DOS date-time (`dosDateTime`), 2002-05-17 to 2003-10-09 over the 83. */
@@ -97,6 +104,12 @@ export interface AiMaps {
   links: { words: number; records: number };
   /** The trailer's spawn list: every sub-map's records again, in another order (75 §6). */
   spawns: AiSpawnRecord[];
+  /**
+   * The set the AI link graph is built on when it is not this one: r0004 builds the graph inside the set's read
+   * (`FUN_0052e1f0`, D4:L433902), before its load patch, and rebuilds it on the patched cells only for mp52 (scene
+   * `aiMapPatch.ts`, `readAiMaps`; research 75 §12.11). Absent: the graph is this set's.
+   */
+  graphGround?: AiMaps;
 }
 
 const VERSION = 2;
@@ -155,7 +168,7 @@ function subMap(r: Reader, at: number, index: number): { sub: AiSubMap; end: num
   const sub: AiSubMap = {
     index, name: r.cstr(at + 0x38, NAME), id: r.i32(at + 0x34), flags: r.u32(at),
     min: f3(at + 4), max: f3(at + 0x10), cellsX, cellsZ, cellSize: [r.f32(at + 0x24), r.f32(at + 0x28)],
-    param: r.f32(at + 0x58), stamp: r.u32(at + 0x7c),
+    scale: [r.f32(at + 0x2c), r.f32(at + 0x30)], param: r.f32(at + 0x58), stamp: r.u32(at + 0x7c),
     rows: [], cells: new Uint32Array(count), cellsB: new Uint32Array(count),
     points: [], markers: [], links: [], zones: [], spawns: [], lines: [],
   };

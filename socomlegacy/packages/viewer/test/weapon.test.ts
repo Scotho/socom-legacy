@@ -12,7 +12,7 @@ import { fixture } from '../../archive/test/fixtures';
 import { Fire, PIP_TOLERANCE, type FireEvent } from '../src/fire';
 import { PIP_FADE, PIP_FULL, PIP_SCOPED_REACH, stepPip, type PipState } from '../src/reticle';
 import { Animator, partIndex, type MoverSnapshot } from '../src/animator';
-import { HELD_ITEM, HeldMounts, heldSkeleton, mountMatrix, muzzleOf, muzzlePoint, type Carries } from '../src/heldItem';
+import { HELD_ITEM, HeldMounts, heldSkeleton, LAUNCHER_ITEM, mountMatrix, muzzleOf, muzzlePoint, type Carries } from '../src/heldItem';
 import { clipsFromPack, type MotionEntry } from '../src/motionTable';
 import { RifleKick, STICK_FOLLOW } from '../src/rifleKick';
 import {
@@ -318,10 +318,14 @@ describe('the reload\'s one table, the page\'s and the room\'s (MJ-1; FUN_005a82
 });
 
 describe('the held item\'s node (FUN_00553290: "rifle" under rhand with the rifle in hand)', () => {
-  it('adds the rifle after the body\'s parts, under rhand at the identity', () => {
+  // LATER 2397 (lane SIM-LAUNCHERS step A, aa7b6e95f5): the play skeleton's third held node, `launcher` under `rhand`
+  // (`../src/heldItem` `LAUNCHER_ITEM`, `heldSkeleton`: the raise re-parents the body's launcher node to the hand,
+  // `FUN_005a6d30` D:L462120-462126), on every body whatever it holds -- empty but for a raised launcher (`Play.heldNode`).
+  it('adds the rifle after the body\'s parts, under rhand at the identity (then the pistol and the launcher\'s node)', () => {
     const sk = heldSkeleton(skeleton());
-    expect(sk.parts.map((p) => p.name)).toEqual(['skel_root', 'rhand', 'lbicep', HELD_ITEM.name, 'pistol']);
+    expect(sk.parts.map((p) => p.name)).toEqual(['skel_root', 'rhand', 'lbicep', HELD_ITEM.name, 'pistol', LAUNCHER_ITEM.name]);
     expect(sk.parts[3]!.parent).toBe(1);
+    expect(sk.parts[5]!.parent).toBe(1);
     expect(Array.from(sk.world[3]!)).toEqual(Array.from(sk.world[1]!));
   });
 

@@ -81,10 +81,11 @@ describe('PP-5: the Prone bind and the Stance mode', () => {
     expect(String(note)).toMatch(/Chrome or Edge/);
     expect(String(note)).not.toMatch(/no driver wrapper/);   // DS3-SXS: on Windows, DsHidMini in SXS mode is the supported way
     expect(String(note)).toMatch(/on Windows, with DsHidMini in SXS mode/);
-    expect(String(note)).toMatch(/Button mapping > Pressure controller,/);   // DS3-SXS UI review F2: the one row's name
+    expect(String(note)).toMatch(/Button mapping > Pressure controller\./);   // DS3-SXS UI review F2: the one row's name
     expect(String(note)).not.toMatch(/Connect USB pressure controller/);
-    expect(String(note)).toMatch(/SEPARATE/);
-    expect(STANCE_MODE_ABOUT.split(/(?=SEPARATE:)/)).toHaveLength(2);   // the note names SEPARATE without a colon
+    expect(String(note)).toMatch(/press lightly to crouch, firmly to go prone, in both modes\./);   // LATER 3598
+    expect(String(note).length, 'no longer than v0.4.45: at 1280x720 Button mapping cuts a longer one off (LATER 3627)').toBeLessThanOrEqual(189);
+    expect(STANCE_MODE_ABOUT.split(/(?=SEPARATE:)/)).toHaveLength(2);   // the note names no mode
   });
 });
 

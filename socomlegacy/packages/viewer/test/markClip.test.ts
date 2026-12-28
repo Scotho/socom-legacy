@@ -381,3 +381,56 @@ describe('an effect light\'s overlay is a draw, not a visual (research 89 §10; 
     expect(area(g)).toBeCloseTo(4, 4);                     // the 2 x 2 square, not twice over
   });
 });
+
+describe('the marks\' clip and the level-of-detail pool (XBOX-PERF piece 2, T2)', () => {
+  // Product track (the pool, `./lodPool`, stays switched off): the pool's draw is a stand-in, never a surface. It holds
+  // a world-space copy of its members' triangles under a name of its own and no path, so the clip read it as a node of
+  // its own beside the placement it copies. The flag is set by the pool (T4); here by hand (`userData.lodPoolDraw`).
+  const square = (x: number) => ({ corners: [[x - 2, 0, 2], [x + 2, 0, 2], [x + 2, 0, -2], [x - 2, 0, -2]] as V3[], colours: flat4(0.4) });
+  const frame = markFrame([20, 0, 0], [0, 1, 0], [0, -1, 0], 2);
+
+  /** A prop placement at x = 20 with its path, and (optionally) the pool's world-space copy added before or after it. */
+  function scene(copy: 'none' | 'before' | 'after', flagged: boolean): { root: Group; member: Mesh } {
+    const root = new Group();
+    const member = drawn([square(0)]);
+    member.position.x = 20;
+    member.userData.nodePath = 'props/rail';
+    const poolDraw = drawn([square(20)]);
+    poolDraw.name = 'lod pool';
+    if (flagged) poolDraw.userData.lodPoolDraw = true;
+    if (copy === 'before') root.add(poolDraw);
+    root.add(member);
+    if (copy === 'after') root.add(poolDraw);
+    member.layers.mask = flagged ? 0 : member.layers.mask;   // pooled: off the camera's layers (the clip reads no layer)
+    return { root, member };
+  }
+
+  it('a mark on a pooled placement keeps that placement\'s node, path and triangles', () => {
+    const alone = clipOnce(scene('none', false).root, frame);
+    expect(alone.count).toBeGreaterThan(0);
+    expect(alone.clipper.lastNodePath).toBe('props/rail');
+    for (const copy of ['before', 'after'] as const) {
+      const { g, count, clipper } = clipOnce(scene(copy, true).root, frame);
+      expect(clipper.lastNodePath).toBe('props/rail');
+      expect(count).toBe(alone.count);
+      expect(area(g)).toBeCloseTo(area(alone.g), 6);
+      expect(vertices(g)).toEqual(vertices(alone.g));
+      // `prepare` builds nothing for the pool's draw: only the placement is a clip draw.
+      const root = scene(copy, true).root;
+      root.updateMatrixWorld(true);
+      expect(new MarkClipper(root).prepare().meshes).toBe(1);
+    }
+  });
+
+  it('an unflagged copy is read as before: a clip draw of its own', () => {
+    for (const copy of ['before', 'after'] as const) {
+      const root = scene(copy, false).root;
+      root.updateMatrixWorld(true);
+      expect(new MarkClipper(root).prepare().meshes).toBe(2);
+      const { count } = clipOnce(root, frame);
+      expect(count).toBeGreaterThan(0);
+    }
+    // Walked last-pushed first, the copy added after the placement is met first and, tied, names the node: no path.
+    expect(clipOnce(scene('after', false).root, frame).clipper.lastNodePath).toBeNull();
+  });
+});

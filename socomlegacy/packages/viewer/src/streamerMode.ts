@@ -89,9 +89,44 @@ export function readStreamer(settings: Settings = pageSettings): StreamerState {
 let live: StreamerState | null = null;
 const listeners = new Set<() => void>();
 
-function changed(settings: Settings): void {
+/**
+ * The state one write states: `prev` with the key's new value (`key` null: the storage cleared, so Off and the
+ * defaults). A key that is not the switch or a sub-row (the kept copy, `saved`) states nothing new.
+ */
+export function streamerStateAfter(prev: StreamerState, key: string | null, value: string | null): StreamerState {
+  if (key === null) return { on: false, rows: STREAMER_DEFAULTS_ADAPTATION };
+  if (key === STREAMER_KEYS.on) return { ...prev, on: value === 'on' };
+  const row = ROWS.find((r) => STREAMER_KEYS[r] === key);
+  return row ? { ...prev, rows: { ...prev.rows, [row]: rowOf(row, value) } } : prev;
+}
+
+/** What the switch and each row in force are for `state`: the stored rows while On, the defaults while Off. */
+export const streamerRowsInForce = (state: StreamerState): StreamerRows => (state.on ? state.rows : STREAMER_DEFAULTS_ADAPTATION);
+
+/**
+ * The first reader on the HUD pair (a browser adaptation, as the mode): listeners told the state each change states, in
+ * order -- a real `storage` event (its `storageArea` set) by its own key and new value over the last state told, so a
+ * change another tab makes and undoes before this tab handles it is still seen; this tab's own save, or a synthetic
+ * key-only event (the settings import's `announceWritten`, no value), by the stored keys read again.
+ */
+const statedListeners = new Set<(state: StreamerState) => void>();
+let stated: StreamerState | null = null;
+
+function changed(settings: Settings, ev?: StorageEvent): void {
   if (settings === pageSettings) live = null;
+  if (statedListeners.size) {
+    const now = ev?.storageArea && stated ? streamerStateAfter(stated, ev.key, ev.newValue) : readStreamer(settings);
+    if (settings === pageSettings) stated = now;
+    for (const f of [...statedListeners]) { try { f(now); } catch { /* one listener's fault is its own */ } }
+  }
   for (const f of [...listeners]) { try { f(); } catch { /* one listener's fault is its own */ } }
+}
+
+/** Told the state each change states (`changed`); returns the unsubscribe. */
+export function onStreamerStated(f: (state: StreamerState) => void): () => void {
+  if (!statedListeners.size) stated = readStreamer();
+  statedListeners.add(f);
+  return () => { statedListeners.delete(f); if (!statedListeners.size) stated = null; };
 }
 
 /**
@@ -103,7 +138,7 @@ export function followOtherTabs(win: Pick<Window, 'addEventListener' | 'removeEv
   const onStorage = (ev: Event): void => {
     const key = (ev as StorageEvent).key;
     if (key !== null && key !== undefined && !key.startsWith(prefix)) return;   // null: the storage cleared
-    changed(pageSettings);
+    changed(pageSettings, ev as StorageEvent);
   };
   win.addEventListener('storage', onStorage);
   return () => { win.removeEventListener('storage', onStorage); };
@@ -375,6 +410,13 @@ type Toast = (words: string, ms: number) => void;
 const hotkeys = new WeakMap<object, { sinks: { toast: Toast; settings: Settings }[]; onKey: (ev: Event) => void; onFeature: (ev: Event) => void }>();
 /** A chord: a key with Ctrl, Alt or Meta, which neither the round's /w line nor the soft keyboard types. */
 const chord = (e: KeyboardEvent): boolean => e.ctrlKey || e.altKey || e.metaKey;
+/** Ask the installed feature listeners before yielding an editor key. Read-only features have their own gates. */
+export function featureHotkeyTakes(target: EventTarget, e: KeyboardEvent): boolean {
+  const top = hotkeys.get(target)?.sinks.at(-1);
+  if (!top || e.repeat || bindHooks.listening) return false;
+  const feature = featureOfKey(e, top.settings);
+  return feature !== null && ((feature === 'streamer' && chord(e)) || !inTextField(e.target));
+}
 /** BIND-COLUMN: every installed toast, newest last -- a feature's pad trigger (a match's, `./controllerInput`) says it there. */
 const allSinks: { toast: Toast; settings: Settings }[] = [];
 bindHooks.runFeature = (f) => {

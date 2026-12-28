@@ -26,7 +26,7 @@
   (the two client events, the `turret` event, `welcome.turrets?`), `packages/viewer/src/turretPage.ts` (`TurretPage`),
   `packages/viewer/src/loadMap.ts` (`turretParts`), `packages/scene/src/turrets.ts` (`TurretPlacement.facing`,
   `gunOrigin`, `firepointOrigin`), `packages/scene/src/arsenal.ts` (`KitTable.turretRecords`); tests
-  `packages/viewer/test/emplacement.test.ts`, `packages/match/test/roomTurrets.test.ts`,
+  `packages/viewer/test/emplacement.test.ts`, another test,
   `packages/viewer/test/turretPage.test.ts`, the `mount`/`dismount` shapes in `roomHostile.test.ts` and `roomFuzz.test.ts`.
 
 ## 0. The answers
@@ -211,7 +211,7 @@ within 9.6 units of the pivot on all six MP51/MP72 turrets.
 
 | name | stands for | why a reading | status |
 |---|---|---|---|
-| `TURRET_RATE_UNITS_READING` (`scene/src/turrets.ts`) | the unit of `RATES` YAW/PITCH (1.5 on every manual definition) | stored as written beside the limits' degree conversion (D:L301542-301545); no consumer traced. The data layer keeps the raw number (`TurretDef.rates`); **MAP-10b does not apply it**: nothing reads `rates`, the look is unslowed and the aim is clamped straight to the stop (`clampAim`), where S27-DISPATCH s8 asked the rate as radians a second on the clamp's approach (s6) | open: the consumer's read, or capture B 13 (the time to each stop) |
+| `TURRET_RATE_UNITS_READING` (`scene/src/turrets.ts`) | the unit of `RATES` YAW/PITCH (1.5 on every manual definition) | radians a second. Stored as written beside the limits' degree conversion (D:L301542-301545), 1 when absent (D4:L327357-327358). r0004's turret tick `FUN_003cb550` sets the gun's yaw speed to YAW x the rider's turn axis (`+0x10`) and its pitch speed to PITCH x the rider's pitch speed (`+0x14`) (D4:L326018-326026); `FUN_003c94b0` applies both (D4:L324817-324828). The axis is not yet times `turn_maxrate` (`FUN_0059c140` D4:L494717-494759); the pitch speed already carries the pitch rate (`FUN_00599ff0` D4:L493800-493806). So at a full RECRUIT push a gun yaws at 1.677 rad/s (on foot 2.236) and pitches at 1.425 (on foot 0.950). Applied 2026-12-22 (`viewer` look.ts `MountRates`; the room's pitch limit, net/lookGate.ts `mountedLookContext`); was: walking speeds | reading, pending review; owed: capture B 13 (the time to each stop) |
 | `TURRET_TEAM_READING` (`scene/src/turrets.ts`) | `TEAM (30)`, the turret object's mask `1 << 30 \| 1 << 27` | the mask is written onto the turret object (`FUN_0029ed10`, D:L300877; s1.1); its consumer as a mount gate or a membership is unread; recorded (`TurretDef.team`: list and mask), applied nowhere; PF.R31: both sides may mount | open: capture B 13 (a SEAL and a Terrorist mounting) |
 | `TURRET_VERTICAL_READING` (`scene/src/turrets.ts`; applied by viewer `net/emplacement.ts` `canMount`, at the grant and, through `takeVetoed`, at the take) | the mount test's vertical bound: 225 (squared; refused when dy * dy > 225, two-sided, equality kept: \|dy\| <= 15) | `FUN_003a90c0` refuses when the squared vertical separation exceeds `DAT_003e0828` (D:L300487-300489); r0004's CTurret::Virtual5C (0x003cb220, D4:L325918-325950) compares d.y squared, d = the turret's placed root (`+0x1c`) minus the actor's position (`+0x1c`, the port's feet), against `DAT_0040ba50` = 225.0 (D4:L325922) -- the ATLAS read `w-turret-bounds` (2026-11-28; atlas-parity, a fresh non-author Opus at the instruction level on the served r0004 image; sha256 82e2a623c5e52d9c477760954a1e139f60d17372d97644dcb131a5802ee9d498; the file is not on the implementing host, cited by its hash). On the disc (the read, all 43 MP placements): the root stands 12.4-13.9 over the floor behind the gun, so a gunner passes with 1.1-2.6 to spare. Was null (unread, not applied) until the bounds fold, 2026-11-28 (LATER 1673 / 1750). Pinned by viewer `test/turretTakeVeto.test.ts` (16 above and below refused, 15 kept, 15.01 refused, grant and take) and `test/emplacement.test.ts` (MP72) | reading, pending review (2026-11-28); OPEN: the actor's `+0x1c` = the feet is the port's reading (research 23/24), not re-read; capture B 13 (a mount from a step) for proven |
 | `TURRET_POSE_PLACEHOLDER` (`viewer/src/turretPage.ts`) | the mounted body's pose on the others' pages | replaced 2026-10-07 (s7): the turret anim set's clips are read; the open parts are `TURRET_HOLD_FACING_READING` and `TURRET_HOLD_KEY_READING` | was |
@@ -230,11 +230,10 @@ within 9.6 units of the pivot on all six MP51/MP72 turrets.
 | `TURRET_DISMOUNT_PLACE_READING` (`viewer/src/net/emplacement.ts`) | where a dismounted body stands: where the hold left it (the hold's place since PAR-44; the seat for a release asked while the steer runs) | the release `FUN_00545ee0` (D:L411941-412028) sets nothing of the actor's place; the room's hold places the mover each tick past the mount's steer (s7.5), so a release leaves it at the hold's place. The walk's next tick pushes a body inside its 3.5 of a wall out of it (`Walker.pushOut`, the port's own walls' reading): on Crossroads' turret 1 the place lies 1.07-1.75 from a wall, so the released body moves back to 3.5 off it (s7.5, "Built"). **Re-worded 2026-10-18 (LATER 109, s7.9; the value kept): where the release STARTS the body** -- a dismount's reversed clip then carries it 3.165 back along the gun's line through no wall (`TURRET_RELEASE_TRAVEL_READING`), and the walk's push-out no longer moves it on the release's command (was 2.431 there on all six turrets of Crossroads and Vigilance); the room's other releases (a death, a leave, the knock, the round's start) carry it nowhere | open: capture B 13 (a dismount) |
 | `TURRET_HOLD_OFFSET_READING` (`viewer/src/net/emplacement.ts`) | the hold's offset of the body from the turret's place: (-3.257, 0, 4.282), float32 `c05072b0` / `40890625`, in the body's frame (x right, z behind), turned by the aim's yaw | `FUN_00585cd0` writes the actor's next position `+0xf54` each frame as the turret's place plus this offset turned by the gun's flattened facing (D:L444603-444605, D:L444622-444625); the place `turret+0x1c` is the yaw part's parent's world origin (`FUN_003a8f50` D:L300412-300413), equal to the placement's `origin` on Crossroads' two and Vigilance's four (`scene/test/turrets.test.ts`, PAR-44); built PAR-44 (`holdPlace`, `holdStep`; s7.5) | open: capture B 13 (the mounted body at both yaw stops) |
 | `TURRET_HOLD_PUSH_READING` (`viewer/src/net/emplacement.ts`) | the push the mover runs on the hold's place, and on the mount clip's steer (it runs after the turret set's restore in every anim set, T81-4's review F3): null, not applied | `FUN_005483d0` D:L413920-413941: under `DAT_0066b000` or the controller's `+0x171` / `+0x172` flags, `FUN_00516f10` (a table at 0x66a1b0 by the actor's byte, then `FUN_005169b0`) answers a vector held to `DAT_0064fd20` long, added to the place; the flags, the table and the length are unread. Not the walls' polygon resolution (that one, its push-out included, D:L413459-413615, acts on the move's velocity, which the hold skips, D:L413914-413919) -- but read in outline (PAR-44's review, 2026-10-11), `FUN_005169b0` (D:L385139-385259) takes the actor's cell in a grid, looks at two neighbouring cells and, where one's type is 0, 8, 9 or 10 (mask `0x701`) and the actor lies within `DAT_0064fd18` of that cell's edge, adds a push away from it: a push off blocked cells, which may be what keeps the original's body off the wall near `mp72_turret01`; null kept while what the grid at 0x66a1b0 marks is unread | open: `FUN_005169b0` and the 0x66a1b0 table read, or capture B 13 (a mounted body beside a wall) |
-| `TURRET_APPROACH_READING` (`viewer/src/net/emplacement.ts`; applied by `canMount`, at the grant and, through `takeVetoed`, at the take) | the mount's approach test: 35 (degrees; the actor behind the gun) | `FUN_003a90c0` (D:L300505-300512) refuses when the horizontal unit offset turret - actor, dotted with the TURRET's z row (not the actor's facing, as this row said before), exceeds `-cos(DAT_003e0830)`; r0004's Virtual5C reads `DAT_0040ba58` = 35.0, the cosine taken once into a static (D4:L325941/325946); the offset's sign is turret - actor (r0004 0x003265a0; r0001 `FUN_00309200` D:L207496-207504, now traced); a zero-length offset refused -- the ATLAS read `w-turret-bounds` (2026-11-28; atlas-parity, a fresh non-author Opus at the instruction level on the served r0004 image; sha256 82e2a623c5e52d9c477760954a1e139f60d17372d97644dcb131a5802ee9d498; the file is not on the implementing host, cited by its hash). The port: h = feet - origin over x/z, refused when \|h\| = 0, else unless (h / \|h\|) . (sin f, cos f) >= cos(35 x 0.017453292) = 0.819152, f = `TurretPlacement.facing` ((sin f, cos f) the root's +z, the reverse of the gun's look: its muzzle along -z; the root's z row equals the gun part's at rest on all 43 MP placements, the read). On the disc: MP72's mp72_turret01 mounted from 5 behind, refused from 5 in front and 5 beside (match `test/roomTakeVeto.test.ts`, the grant and the take). Was null (a body facing the gun's way in front of it passed) until the bounds fold, 2026-11-28 (LATER 1673 / 1750). A consequence, and its window (the bounds fold's re-check F2, 2026-11-28): the release leaves the feet at the hold's place, the original's hold offset (-3.257, ., 4.282) off the root (r0001 immediates c05072b0 / 40890625, D:L444603-444605), 37.3 degrees off its +z at the rest aim; the dismount's reversed clip (TURRET_RELEASE_TRAVEL_READING, 3.165 back) carries the body to about (-3.32, ., 7.45), 24 degrees off, inside the cone after roughly its first 0.37 u with no step by the player; and the hold orbits with the aim (the gun turned 2.3 to 35 degrees left, the release place is already inside). So the refusal covers only a remount asked in the reversed clip's first steps at an aim outside that band: the page offers none in that window (its walk lock), and the room answers an older page's unworded ask there 'mount: reach' (a worded one is refused 'mounting' first) -- pinned by match `test/roomTakeVeto.test.ts` item 6 (refused on the release's next command at the rest aim, taken after the travel). Not verified: whether the original's remount over the reversed clip (`FUN_005a6fc0`, D:L462181) passes through `+0x5c` (the offer at D:L463034 does); owed: capture B 13's "a remount" | reading, pending review (2026-11-28); capture B 13 (a mount from in front and from behind) for proven |
+| `TURRET_APPROACH_READING` (`viewer/src/net/emplacement.ts`; applied by `canMount`, at the grant and, through `takeVetoed`, at the take) | the mount's approach test: 35 (degrees; the actor behind the gun) | `FUN_003a90c0` (D:L300505-300512) refuses when the horizontal unit offset turret - actor, dotted with the TURRET's z row (not the actor's facing, as this row said before), exceeds `-cos(DAT_003e0830)`; r0004's Virtual5C reads `DAT_0040ba58` = 35.0, the cosine taken once into a static (D4:L325941/325946); the offset's sign is turret - actor (r0004 0x003265a0; r0001 `FUN_00309200` D:L207496-207504, now traced); a zero-length offset refused -- the ATLAS read `w-turret-bounds` (2026-11-28; atlas-parity, a fresh non-author Opus at the instruction level on the served r0004 image; sha256 82e2a623c5e52d9c477760954a1e139f60d17372d97644dcb131a5802ee9d498; the file is not on the implementing host, cited by its hash). The port: h = feet - origin over x/z, refused when \|h\| = 0, else unless (h / \|h\|) . (sin f, cos f) >= cos(35 x 0.017453292) = 0.819152, f = `TurretPlacement.facing` ((sin f, cos f) the root's +z, the reverse of the gun's look: its muzzle along -z; the root's z row equals the gun part's at rest on all 43 MP placements, the read). On the disc: MP72's mp72_turret01 mounted from 5 behind, refused from 5 in front and 5 beside (another test, the grant and the take). Was null (a body facing the gun's way in front of it passed) until the bounds fold, 2026-11-28 (LATER 1673 / 1750). A consequence, and its window (the bounds fold's re-check F2, 2026-11-28): the release leaves the feet at the hold's place, the original's hold offset (-3.257, ., 4.282) off the root (r0001 immediates c05072b0 / 40890625, D:L444603-444605), 37.3 degrees off its +z at the rest aim; the dismount's reversed clip (TURRET_RELEASE_TRAVEL_READING, 3.165 back) carries the body to about (-3.32, ., 7.45), 24 degrees off, inside the cone after roughly its first 0.37 u with no step by the player; and the hold orbits with the aim (the gun turned 2.3 to 35 degrees left, the release place is already inside). So the refusal covers only a remount asked in the reversed clip's first steps at an aim outside that band: the page offers none in that window (its walk lock), and the room answers an older page's unworded ask there 'mount: reach' (a worded one is refused 'mounting' first) -- pinned by another test item 6 (refused on the release's next command at the rest aim, taken after the travel). Not verified: whether the original's remount over the reversed clip (`FUN_005a6fc0`, D:L462181) passes through `+0x5c` (the offer at D:L463034 does); owed: capture B 13's "a remount" | reading, pending review (2026-11-28); capture B 13 (a mount from in front and from behind) for proven |
 | `TURRET_YAW_SENSE_READING` (`viewer/src/net/emplacement.ts`) | the `LIMITS YAW` pair's sense | measured from the gun's facing in the body's yaw (left positive); only Crossroads turret 1's pair (-10..110) is asymmetric on the three maps, and no consumer of its sign is traced | open: capture B 13 (both yaw stops) |
 | `TURRET_AMMO_HUD_READING` (`viewer/src/turretPage.ts`) | the HUD's weapon box while mounted: the kit's, holding the turret's weapon -- the room's magazines once told (`mags`, `turretMagsBox`: the one in the weapon over `Ammo_Capacity`, `MAG` the entries over 0 less one, hidden below 1), before that and from an older room the rounds poured as the mount pours them (`turretBox`); its HUDW icon, its own fire mode | re-valued 2026-10-17 (TURRET-AMMO's page half, s8; reading, pending review): the box reads the slot's magazines (`FUN_005c3890`, `FUN_005c49b0` D:L478758-478772, D:L85191-85203), so the reload's pause reads 0/250 and 1 MAG; *was* (PAR-55, 2026-10-12) "magazines of Ammo_Capacity, as the mount pours them" -- "the kit's reload at a magazine's end is not modelled (the room counts the rounds as one, `TURRET_RELOAD_READING`), and a welcome's mount pours the count as it stands"; before it "the rounds left, the capacity `ammoInit`, no spare magazines" | open: a mounted HUD frame (capture B 13: at the mount, through the pause, after a re-mount) |
-| `TURRET_ROUND_LINE_READING` (`match/src/room.ts`) | a turret round's line: from the room's firepoint at the clamped aim along the page's claimed line, inside the occupant's cone -- the kit's, on the turret record at 'stand' -- about the gun's own line; MGL FRAG TURRET's launched round too (PAR-59, s8) | built 2026-10-18 (TURRET-CONE, the room half and P2's wiring, s8.2; reading, pending review; named `TURRET_ROUND_LINE_PLACEHOLDER`, 'the gun line, no cone', until then): mounted, `FUN_005be9a0` takes the origin from the turret's vfunc `+0x60` (D:L475525) and overwrites the converged direction with its `+0x68`, the gun part's world -z (D:L475600), then the controller's `+0x74` -- `FUN_00592260`, the cone (D:L475601-475602; D:L451531-451577) -- rolls it; the page rolls (`TurretPage.round` on `MatchFirearm.turretCone`), the room bounds (`ShotCone.checkLine` about its own `gunLine(clampAim(frame))`, its cone the turret record's at `TURRET_RETICLE_STANCE_READING`'s row, bloomed per accepted round; no eye, no bind) and fires along the claim, a refusal through `turretDropped`; the port normalises the line (s8.2's known deviation). *Was:* the line read 2026-10-17 (TURRET-RETICLE, s8.2; reading, pending review) and the port's: mounted, the kit's fire takes its origin from the turret's vfunc `+0x60` (`turret+0x380`, the firepoint node's world place, `FUN_003a8f50` D:L300418-300428) and overwrites the direction it converged on the aim point with the turret's vfunc `+0x68` (`turret+0x38c`, the gun part's world -z, `FUN_003a7350` D:L299398-299406) -- `FUN_005be9a0` D:L475525, D:L475600; the vtable 0x408250's words 0x3a71a0 / 0x3a71d0 (the ELF's bytes) -- so no convergence; the gun's rest -z level within 0.0092 degrees on nine turrets (MP72, MP51, MP10), the port's `gunLine(facing, 0)`. The cone read, not built: the controller's `+0x74` after it (D:L475601-475602) is `FUN_00592260` in the player's, the remote's and the AI's vtables (0x6694b0, 0x669590, 0x6699f0), over the kit's accuracy on the turret slot's record (`TURRET_RETICLE_STANCE_READING`) -- the row TURRET-CONE, next (`room.ts`); the name kept until it is built. *Was:* "the turret record's reticle while mounted, and whether the kit's cone runs over it, are unread; the mounted kit's fire takes its origin from the turret's vfunc `+0x60` and its direction from the turret's `+0x68` and the controller's `+0x74` (`FUN_005be9a0` D:L475520-475526, D:L475594-475603), none of them read" | open: capture B 13 (a burst's spread at range; an MGL round's line) |
-| `TURRET_JITTER_BLOOM_ADAPTATION` (`match/src/room.ts`) | a network adaptation (no counterpart in the original): a mounted round the room refuses 'rate' on its event clock alone -- its command at the cadence, its arrival bunched -- blooms the occupant's cone (`ShotCone.round`) when its claim lies inside the cone, and stands as the cadence's last round; nothing spent or fired | added 2026-10-18 (TURRET-CONE's review F1, s8.2; pending re-review): the console blooms every round its own gate fires (`FUN_005c0ae0` via `FUN_005c0fd0` D:L476569, D:L476638), on one clock; the page's gate is that console's, so a round the room drops on arrival jitter has bloomed the page's kit, and two such drops in one LMG burst left the rest refused 'cone' until the trigger's release (the review's probe). At most one bloom per cycle of the occupant's commands, never for a claim outside the cone: sprayed claims early on the event clock open the room's cone no wider than an honest burst's after the same round (`roomTurrets.test.ts`) | the page's own: no capture settles it |
+| `TURRET_ROUND_LINE_READING` (`match/src/room.ts`) | a turret round's line: from the room's firepoint at the clamped aim along the page's claimed line, inside the occupant's cone -- the kit's, on the turret record at 'stand' -- about the gun's own line; MGL FRAG TURRET's launched round too (PAR-59, s8) | built 2026-10-18 (TURRET-CONE, the room half and P2's wiring, s8.2; reading, pending review; named `TURRET_ROUND_LINE_PLACEHOLDER`, 'the gun line, no cone', until then): mounted, `FUN_005be9a0` takes the origin from the turret's vfunc `+0x60` (D:L475525) and overwrites the converged direction with its `+0x68`, the gun part's world -z (D:L475600), then the controller's `+0x74` -- `FUN_00592260`, the cone (D:L475601-475602; D:L451531-451577) -- rolls it; the page rolls (`TurretPage.round` on `MatchFirearm.turretCone`), the room judges the claim; the port normalises the line (s8.2's known deviation). *Was:* the line read 2026-10-17 (TURRET-RETICLE, s8.2; reading, pending review) and the port's: mounted, the kit's fire takes its origin from the turret's vfunc `+0x60` (`turret+0x380`, the firepoint node's world place, `FUN_003a8f50` D:L300418-300428) and overwrites the direction it converged on the aim point with the turret's vfunc `+0x68` (`turret+0x38c`, the gun part's world -z, `FUN_003a7350` D:L299398-299406) -- `FUN_005be9a0` D:L475525, D:L475600; the vtable 0x408250's words 0x3a71a0 / 0x3a71d0 (the ELF's bytes) -- so no convergence; the gun's rest -z level within 0.0092 degrees on nine turrets (MP72, MP51, MP10), the port's `gunLine(facing, 0)`. The cone read, not built: the controller's `+0x74` after it (D:L475601-475602) is `FUN_00592260` in the player's, the remote's and the AI's vtables (0x6694b0, 0x669590, 0x6699f0), over the kit's accuracy on the turret slot's record (`TURRET_RETICLE_STANCE_READING`) -- the row TURRET-CONE, next (`room.ts`); the name kept until it is built. *Was:* "the turret record's reticle while mounted, and whether the kit's cone runs over it, are unread; the mounted kit's fire takes its origin from the turret's vfunc `+0x60` and its direction from the turret's `+0x68` and the controller's `+0x74` (`FUN_005be9a0` D:L475520-475526, D:L475594-475603), none of them read" | open: capture B 13 (a burst's spread at range; an MGL round's line) |
 | `TURRET_RETICLE_STANCE_READING` (`viewer/src/net/emplacement.ts`) | the stance row of the turret record's `Reticule_Modifiers` the kit's bloom runs while mounted, and each mounted round's (TURRET-CONE P1): 'stand' (PKM TURRET 15-35, Dilate 8; LMG TURRET 6-30, Dilate 4; MGL FRAG TURRET 2-6, Dilate 0; `ReticuleKnock` 0 on all three, where their crouch and prone rows knock 7-9 on the PKM and the MGL; `zweapon.rdr` through `readKitTable`) | added 2026-10-17 (TURRET-RETICLE, s8.2; reading, pending review): the kit's tick takes its row by `FUN_0058a720(body, 1)` (`FUN_005c2670` D:L477256-477377, research 84 s3), and the round's step by the same call (`FUN_005c3360` D:L477722; 2026-10-18, TURRET-CONE P1, s8.2: the bloom and the knock per mounted round at this row); what that answers for a body in the turret anim set (its `Stand` held by `FUN_00585cd0`) is unread; the set's motion is a `Stand` and no crouch or prone reaches the hold | open: that read, or capture B 13 (a mounted HUD frame at rest and after a burst) |
 | `MOUNTED_MUZZLE_FLASH_READING` (`viewer/src/effectRules.ts`) | 'no flash drawn': a gun mounted on a type-3 entity draws no muzzle flash; the port hands the muzzle animation no node (`muzzleCarrier`), the round's tracer and impact kept | the behaviour is PROVEN on r0004 by the capture Q-239 (a PKM on MP73; atlas-parity, agent/spc-atlas), and r0004 always clears the fire point for such a gun and plays the clip in its no-point form (D4:L521540-521565); WHY that form draws nothing is not read, nor whether it still ejects a casing or lights (the capture scored the flash only); the port drops the whole clip | added 2026-11-23 (R4P-239; reading, pending review): open, a read of the no-point form's draw path |
 | `TURRET_CAMERA_PITCH_READING` (*note only*) | the mounted third-person camera's pitch: the port keeps the look (the gun's aim at rest) | partly read 2026-10-17 (TURRET-RETICLE, s8.2; reading, pending review): the mount keeps the camera on the body (`FUN_002956e0` D:L139716-139746, called D:L412191) with a one-second blend (D:L140729-140790) and the view state 0 in third person (D:L412247-412255); the stick's pitch step is skipped while mounted (`FUN_00594600` D:L452890-452906) and no writer of the look `+0x1070` from the gun was found -- taken literally, the reticle would part from the rounds by 100-365 px at the pitch stops, implausible, so not built on | *note only* -- open: capture B 13 (the pitch stops filmed from behind, the reticle against the tracer) |
@@ -243,12 +242,11 @@ within 9.6 units of the pivot on all six MP51/MP72 turrets.
 | `TURRET_CATCHUP_STEPS_ADAPTATION` (`viewer/src/turretPage.ts`) | the most steer steps this page's own mount takes on one command while its count trails the room's: 2 | *a browser adaptation, no reading*: no network lies between the original's console and its actor (s7.1); chosen by measurement, s7.9 (LATER 96's fold: K = 1 / 2 / 3 / all) | built 2026-10-18 (LATER 96, s7.9; pending review) |
 | `TURRET_CATCHUP_DRAW_DECAY_ADAPTATION` (`viewer/src/turretPage.ts`; `Walker.drawOffset`, `viewer/src/mover.ts`) | the units a tick by which the drawn-only offset left by the catch-up's restart at `after` shrinks: 1 | *a browser adaptation, no reading*: the original has no catch-up to hide; drawn only (the simulation, the reconcile and the pose untouched); chosen by measurement, s7.9 (0.5 / 1 / 2) | built 2026-10-18 (LATER 96, s7.9; pending review) |
 | `TURRET_OWN_RELOAD_TELL_ADAPTATION` (`viewer/src/turretPage.ts`) | 60 commands: this page's own R counted as the turret's timer from its press until the room's tell of its arm | *a network adaptation, no reading*: the original arms `+0x820` locally at the press (`FUN_00594cf0` D:L453460-453463) and the release behind the prompt's common gate is refused at once; the page learns the room's arm a round trip later. 60 = one second, a bound well above a normal round trip so an R the room refused lets it go; a slower link brings the flicker back (s8.6) | built 2026-10-26 (LATER 219's review F2; pending review) |
-| `TURRET_RELEASE_SEQ_ADAPTATION` (`viewer/src/net/emplacement.ts`; applied in `match/src/room.ts` `takeDismount`, predicted in `viewer/src/turretPage.ts`) | a dismount judged on the page's numbering: refused 'mounting' iff its `seq` is below the mount's `after` + max(`SeatSteer.ends`, `TURRET_RELEASE_WAIT_TICKS`) (the 16 steer steps and the hold's command, or the release's wait of 75: LATER 151), taken on the first command above its `seq` the room runs, held while the room's own steer still runs (ruling (b)), the occupant told a refusal (`refused: 'mounting'`) | *a network adaptation, no reading*: the original's console runs the press and the clip on one actor with no network between (`FUN_00545ee0`'s first test, D:L411954-411966, kept where the room cannot see the page's clip through the lag) | built 2026-10-18 (LATER 104, s7.9; pending review) |
-| `ASK_AT_COMMAND_ADAPTATION` (`match/src/room.ts`: the text events `door`, `action`, `bombAction`, `pickup`; `timed`, `due`, `decide`; the `mount`: `turretRequest`, `resolveMounts`, LATER 124) | a network adaptation (no counterpart in the original, which acts on an input at its own frame with no wire between): the immediate asks are decided at their own command, not on arrival by the `seq` the page names -- shape-checked, queued with the rounds (`PENDING_MAX`), decided once their own command has run (`due` `>=`, as a throw: they read the body, not the look), the mounted body, the release's span (LATER 109) and the stale bound (`FIRE_ARRIVAL_JITTER_TICKS`) judged then | LATER 116 (2026-10-18; d1's and the merge controller's word): a modified page named a `seq` past the span, or none, and passed mid-clip | a modified-client hardening; honest pages unchanged (a lagging one sees its ask at its command's frame; an ask behind a waiting round decided one command late; a dropped backlog's asks decided at the drop, each at its own command (LATER 123, 2026-10-19: the body the room's last real one; an ask arriving after the drop, a pickup's tick-time judge (LATER 135, resolved 2026-10-19: a claim judged on its frame as of its decision, a drop's on the body it leaves; one claim a command a seat), one drop's asks on one room tick (a door opened then closed left open), an ask decided ahead of a round waiting before it, the intake's flood cut (`QUEUE_MAX`; LATER 136, resolved 2026-10-19: dropped as a backlog at the next step's top), and a dismount pending across the drop left named in the adaptation's doc); LATER 124, 2026-10-19, s7.9: the mount judged at its own command too -- taken only at the first step's top after that command has run, its stale bound judged at arrival (`MountAsk.staleAt`), refused 'ahead' past `PENDING_TICKS` and dropped after waiting it; named: the take lags its command by up to a step (`steer.after` follows), a catch-up step's asks and a dropped backlog's asks judged unmounted, a round ordered by step, a mount after a drop judged on the room's last real body; *was* "a press just before a mount refused 'mounted' with the room behind"); the residual: a forged `seq` up to 3 before the span, decided in the clip's first commands, passes, as a round's |
 | `TURRET_RELEASE_TRAVEL_READING` (`viewer/src/net/emplacement.ts` `ReleaseTravel`; applied in `match/src/room.ts` `run` / `takeDismount`, on the own page in `viewer/src/turretPage.ts` `releaseTick`) | a dismount's body carried by the mount clip played reversed: each tick minus the clip root's velocity at the reversed phase, turned by the body's yaw, x dt, laid with no collision on the floor there -- on the disc's `seal_stand2turret` / `seal_p_stand2turret` 16 steps at 60 Hz, the last at key 0.964, (-0.062, 3.165) in the body's frame (3.165 back along the gun's line; at most 0.480 a tick, the 9th); at the game's frame 8 steps, (-0.045, 3.163); the 17th the set's return, walls back | read 2026-10-18 (LATER 109, s7.9; reading, pending review): `FUN_00545ee0` D:L411941-412028 writes no place; `FUN_005a6eb0` D:L462136-462170 -> `FUN_0028c160` D:L134080-134097 (phase e, direction -1); no record (`FUN_0028dc90` -> `FUN_0028cc10` D:L134518), so no steer and no zeroing (D:L439092-439106); the actor's vtable 0x6691a0 (the ELF's words: `FUN_00550ef0` +0x18, `FUN_005506a0` +0x20, `FUN_0054d9a0` +0x28); `FUN_00550ef0` D:L418170, D:L418193, D:L418454; `FUN_0057a330` D:L438901, D:L438909-438910, D:L438985; `FUN_0028c250` D:L134145-134181, `FUN_00289bb0` D:L132691-132754; `FUN_0054d9a0` D:L416479-416490, D:L416515-416520, D:L416562; `FUN_005483d0` D:L413908-413918, D:L413943-413946; the end `FUN_0028c6e0` D:L134283-134308, `FUN_00582540` D:L443143-443150. Zeroed only under the knock's flag (`+0x1060` bit 4, D:L438987-438994; set by `FUN_0057e770` D:L441032, D:L441071) -- not on a dismount | *reading (reviewed at r0004, W5 B6 2026-11-28): the dismount plays the mount clip reversed (4th arg 1); its root velocity drives the body with no wall and no zeroing (bar the knock); r0004's release changes are already R4P-R2; r0004 re-read W5 B6, no new line numbers beyond those named.* open: capture B 13 (a dismount filmed: the body's path back, about 3.17 over about 0.27 s); named, not settled: the release's push in the game's frame (the first step on the press's frame or the next), a turn during the clip (the travel follows the body's yaw each step either way), the root track's zero-velocity bit (`FUN_00289bb0` D:L132704-132708, for the in-memory track) |
-| `TURRET_RELEASE_ACTIONS_PLACEHOLDER` (`viewer/src/net/emplacement.ts`; applied in `match/src/room.ts` -- the command's presses, `climbLock`, `releaseRefused` -- and on the own page by its walk lock) | what a dismount's other presses and asks do through its reversed clip (the 16 steps and the end's command): strict, refused -- the jump, the stance, the leans and the swap taken off the commands, no climb or ladder offered, a door, a switch's action, a throw, a bomb action, a hostage order and a pickup dropped 'releasing'; a remount allowed in the room LATER 116 (ASK_AT_COMMAND_ADAPTATION): the door, the switch's action, the bomb drop and the pickup are now decided at their own command (`timed`, `due` >=), the mounted body and this span judged there; the residual named -- a forged `seq` up to `FIRE_ARRIVAL_JITTER_TICKS` (3) before the span's start, decided in the clip's first commands, passes, as a round's. | the review's F2 and F4 (2026-10-18, LATER 109; the controller's call): read -- the jump refused under the turret set (`FUN_005b4340(actor, 0xb)` D:L469466-469475, asked D:L453211-453213, D:L440806-440807; a looped clip wanted on top, D:L440810), the lean refused (`FUN_005b4340(actor, 1)` -> `FUN_00587c20` D:L469345-469346, D:L469391-469392; a reversed play interrupted only below phase 1 - NoInterrupt, D:L445549-445564, NoInterrupt 1 on the mount clips), a climb or ladder (action 2) refused (D:L469466-469475); the stance KEPT PENDING in the original, not refused (`FUN_00552ec0` D:L418927-418930 takes it under a looped clip; `+0x374` asked each tick, `FUN_00552d60` D:L418875) -- the port strips it, the deferral owed; the swap, the doors and the pickups unsettled by the read; the remount allowed (`FUN_005a6fc0` D:L462181-462190) and allowed by the room, but the page offers none during the travel (its walk lock, `actionWiring.ts`) -- owed (F4); the rifle's fire refused too, strict by the controller's call (the mount clips' `NoFire`, `motion.rdr`, its test on a reversed play unread): the room drops a claim 'releasing', the page holds its trigger (`TurretPage.travelling`); left as they were (the re-review's F-C): the rifle's reload gated on neither side (unread), the bomb plant's hold (the room counts Action held from the command, which an honest locked page never sends), the aim and the binoculars kept by both; the refusals judged by the command an ask names against the clip's span in the page's numbering, dseq + 1 .. + 16, a round at its decision (F-A); a dropped or cut stretch's commands inside the span, through dseq + 17, laid with the same strip (LATER 140, `dropStretch`); named, not settled (LATER 140's review F3): after a stretch dropped mid-clip the room's travel, stepped only on the commands `run` runs, runs on past the span (a cut of dseq + 3 .. + 22: `run` strips dseq + 23 .. + 37, which the page ran free from dseq + 18 -- a jump there refused in the room until the reconcile), and a dismount pending across a stretch takes the mounted branch, its release and travel starting that many commands late; immediate asks (a door, a switch's action, a pickup, a placed charge, a bomb action) are judged on arrival by the seq the client names, so a modified page naming a seq past the span -- or none, on a door, an action or a bomb action -- passes mid-clip; honest pages, and the fire (judged at its command), are exact; queuing them to their command is LATER 116, the online lane's | open: capture B 13 (a dismount with each press during the clip: a crouch mid-clip, a swap, a door in reach, a remount) |
+| `TURRET_RELEASE_ACTIONS_PLACEHOLDER` (`viewer/src/net/emplacement.ts`; applied in `match/src/room.ts` -- the command's presses, `climbLock`, `releaseRefused` -- and on the own page by its walk lock) | what a dismount's other presses and asks do through its reversed clip (the 16 steps and the end's command): strict, refused -- the jump, the stance, the leans and the swap taken off the commands, no climb or ladder offered, a door, a switch's action, a throw, a bomb action, a hostage order and a pickup dropped 'releasing'; a remount allowed in the room LATER 116 (ASK_AT_COMMAND_ADAPTATION): the door, the switch's action, the bomb drop and the pickup are now decided at their own command (`timed`, `due` >=), the mounted body and this span judged there | the review's F2 and F4 (2026-10-18, LATER 109; the controller's call): read -- the jump refused under the turret set (`FUN_005b4340(actor, 0xb)` D:L469466-469475, asked D:L453211-453213, D:L440806-440807; a looped clip wanted on top, D:L440810), the lean refused (`FUN_005b4340(actor, 1)` -> `FUN_00587c20` D:L469345-469346, D:L469391-469392; a reversed play interrupted only below phase 1 - NoInterrupt, D:L445549-445564, NoInterrupt 1 on the mount clips), a climb or ladder (action 2) refused (D:L469466-469475); the stance KEPT PENDING in the original, not refused (`FUN_00552ec0` D:L418927-418930 takes it under a looped clip; `+0x374` asked each tick, `FUN_00552d60` D:L418875) -- the port strips it, the deferral owed; the swap, the doors and the pickups unsettled by the read; the remount allowed (`FUN_005a6fc0` D:L462181-462190) and allowed by the room, but the page offers none during the travel (its walk lock, `actionWiring.ts`) -- owed (F4); the rifle's fire refused too, strict by the controller's call (the mount clips' `NoFire`, `motion.rdr`, its test on a reversed play unread): the room drops a claim 'releasing', the page holds its trigger (`TurretPage.travelling`); left as they were (the re-review's F-C): the rifle's reload gated on neither side (unread), the bomb plant's hold (the room counts Action held from the command, which an honest locked page never sends), the aim and the binoculars kept by both | open: capture B 13 (a dismount with each press during the clip: a crouch mid-clip, a swap, a door in reach, a remount); OPEN (2026-12-15, lane-action; research 86 s4.1): r0004's CanStartAction kind 4 (0x5ba680, D4:L510875-510877) refuses the swap while the turret set (`+0x528` = r4 0x4507a0) is on; WHEN r0004 gives the set back is unread -- r0001 gives it back from `+0x52c` at the reversed clip's end (`FUN_00582540` D:L443144, D:L443149: the 17th, the span's end command) and in `FUN_005807d0` (from D:L442057, the give-back D:L442073-442087); if r0004 keeps the set past the span, a swap on the first command after it is taken by the port and refused by r0004. Settled by r0001 `FUN_005807d0` and r0004's release (r4 0x5aca70, called at D4:L452188) read to the set's give-back, or capture B 13 with `+0x528` per frame |
 | `TURRET_RELEASE_STICK_PLACEHOLDER` (`viewer/src/net/emplacement.ts`; applied in `match/src/room.ts` `run`, on the own page by its walk lock, `viewer/src/turretPage.ts`) | the commands through which a dismount's stick moves nothing: the reversed clip's 16 and the end's command (the 17th at 60 Hz); the stick walks from the 18th | the controller's call 2026-10-18 (LATER 109): a placeholder, not a reading -- read: no walk motion can be pushed in the turret set (its four types and its `GLOBAL` include hold none, `animset.rdr`; `FUN_00588bc0` D:L446077-446081 refuses a type the set's table lacks, `FUN_005e3d90` D:L495844-495884) and the player's controller writes no `+0x198` / `+0x1a4` (added D:L416463-416467, D:L416516-416519; written only by `FUN_00598280` D:L454816-454819's zeroing and an AI controller's `FUN_0056fd00` D:L433164-433167, the vtable 0x6693f0's) -- so the stick moves nothing through the clip; unknown: its first walking tick, the 17th (the set returns before the advance) or the 18th (the locomotion's pick, D:L418132 / D:L418155, runs before the end test, D:L418193). On the page the walk's lock holds it (`WalkMode.setLocked`, the mounted hold's: the presses with it) | open: capture B 13 (a dismount with the stick held: the frame the body first walks) |
 | `TURRET_MOUNT_ASK_WINDOW_READING` (`viewer/src/turretPage.ts` `action`) | 2: the seconds within which this page sends no second `mount` after one it sent -- one window for every turret, opened by each mount sent, cleared at a welcome; a press inside it sends nothing and stays the turret's (true), the prompt unchanged | read 2026-10-19 (LATER 137, s7.10; reading, pending review): the online press asks the library for the turret (`FUN_00546210` D:L412075-412084 -> `FUN_002c79f0` D:L167867-167869, through `FUN_0030d010`) only when the manager's clock (`FUN_0030d550`'s `+0x100`) has reached the last ask's + 2000 (`DAT_004415d8`, one global); the clock in milliseconds (`+0x100` <- `FUN_0030da00` D:L210282 <- `FUN_00622ea8` <- `FUN_00615068` D:L523142-523152, the library's `DAT_00676698`, advanced by the console's millisecond clock `FUN_0061bee8` D:L527618-527620 -> `FUN_0063d2d8` D:L552681-552697, over the EE count `FUN_0063db68` D:L553018-553045); cleared when a turret object is made (`FUN_002c7e60` D:L168044-168051). The page's match takes the branch offline too (SOLO_IS_NETWORK_READING). Not modelled, named: the library resync (the clock set from the host's, D:L525928) and whether a round's start clears the window (unread) | open: capture B 13 (a remount within 2 s of a mount press; a press at a refused mount and again within 2 s) |
+| `TURRET_MOUNT_REASK_READING` (`viewer/src/turretPage.ts` `takeOwn`, `predictRelease`, `take`) | 1: the seconds from this page letting a gun go, or refusing its own take, until it may send a mount again; it sets the same deadline as the ask's 2 s, later or sooner | read 2026-12-22 (r0004 parity A12, s7.10; reading, pending review): r0004's `FUN_002c9750` with its second argument set puts `DAT_0044dff8` at now + 1000 (D4:L176723-176724), called for the console's own player online from the refused take (`FUN_0054ae60` D4:L452353-452372) and from every release of a held gun (`FUN_0054a900` D4:L452171-452181); r0001's `FUN_002c7a60` has the two sends only (D:L167938-167940) | open: two consoles, r0004, a press 0.5, 1.0 and 1.5 s after a refusal and after a dismount |
 | `RAISE_ENVELOPE_STEP_READING` (`viewer/src/weaponRaise.ts`) | LATER 185 (2026-10-21): the raise steps once a game frame, as the original's -- the controller's tick and the raise tick at each game frame a `GameFrameAccumulator` (PF.R8) counts in the page's clamped step -- and the envelope in float32 toward zero, so its first round from a cleared envelope leaves `RAISE_REFUSAL_FRAMES` (2) game frames after the press's, on the page frame that game frame ends on (6 page frames after the press at 60 Hz from a fresh count); the port's own: the count's phase (the raise's, from its construction or reset), a page frame's trigger (down on any), release and real seconds given to the next game frame to end, the dt `GAME_FRAME_DT` in single precision. *Was:* "steps by the page's frame in doubles ... 5 page frames after the press at 60 Hz" (s8.4). LATER 1806 (2026-11-29; reading, pending review -- MEASURED on PCSX2, r0004: RIFLE-RANGE-F-RAISE-POSE-r0004 v2, six trials, measured memory; with atlas-parity's read later1485-fire-blend-raise.md, D4:L479363-479393; proven once a capture-scored spec holds it): the envelope's word from a raise's start goes 0x47c3504c, 0x47c35048, 0x47c35044, 0x47c35040 -- exactly 4 ulps (4/128 s) a 1/30 s tick, 8 over a frame whose clock moved 0.0667 s (TWO ticks there, two subtractions: LATER 1857 phase 2, research 111 s9): the tick is cut to the time left's grid, then taken off (`weaponRaise.ts` `fsubOnGrid`, since LATER 1857 phase 1 `@s2u/scene`'s `eeSub` through weaponRaise's `fsub` alias), not taken off exactly and rounded toward zero (5 ulps). The weights are 0.1953, 0.7188, 1 (the capture's bones 0.195, then 0.717-0.720), where 5 ulps gave 0.3052, 0.9043; `RAISE_REFUSAL_FRAMES` stays 2 (the weight 1 on the third tick either way). UNMEASURED, an extrapolation: the capture covers only the raise's binade (times near 100000 s, 2^16 to 2^17); the LOWERING runs through the same `eeSub` (was `fsubOnGrid`) (from at most 0.5 s left, another binade) and is not measured -- settles it: a capture of a lowering's envelope words; *was* "in float32 toward zero", 5/128 s a tick | s8.4: the frame's order read (research 230 s5.2.3; the ELF's words at 0x55241c-0x552420 pass the frame's dt into `FUN_005dfc80`), the count computed under `EE_FPU_ROUNDING_READING` (3 to nearest) | open: a capture of a fresh spawn's first pull (the press's frame and the round's) |
 | `RAISE_LATCH_FRAME_READING` (`viewer/src/actionWiring.ts`) | the PKM / LMG TURRET's latch frame on the page: one game frame of real seconds (`GameFrameAccumulator`) from the latch's frame | s8.4: the original refuses one game frame (D:L476423-476429); the page's frames are not the game's; named, not built (LATER 180's review, F4): the original's pending bit is the kit's byte (`kit+1` bit 2, D:L476427), left by the take-up `FUN_005c4b10` (D:L478810, D:L478841), so a bit set on foot carries across a mount and the PKM's first pull then fires on its press -- the port's bit is `TurretTrigger`'s own | open: a capture of a mounted PKM pull from a lowered body |
 | `MOUNT_RAISE_READING` (`viewer/src/weaponRaise.ts`) | the mount changes the raise's times only (zero for the turret's slot), never its state or its envelope | s8.4: the take-up's times read (D:L412218 -> `FUN_005c4b10` D:L478849-478857); a lower at the mount or the release, and `FUN_005c8a20`'s callers (D:L474129, D:L475980, D:L476031), unread | open: those callers read, or a capture of a mount from a raised rifle |
@@ -256,21 +254,25 @@ within 9.6 units of the pivot on all six MP51/MP72 turrets.
 | `DETONATOR_ACROSS_MOUNT_READING` (`match/src/room.ts`) | the Detonator judged at its command (`"judged at its command, instant: no clip or timer for a mount to cut"`) | s8.7 (LATER 205): its closing switch to the claymore's slot (`FUN_005c8a20` D:L476032) unread |
 | `MOUNT_ONLINE_C4_WINDOW_READING` (`match/src/room.ts`) | no C4 from a mounted body (`"none: no equipment from a mounted body"`) | s8.7 (LATER 205): open 5 -- the action-flag walk of `FUN_005a7de0(actor, 1, 1)` under "Stand -> Turret" in the online 1250 after a mount |
 | `LAUNCHER_STAND_PRESS_POP_READING` (`viewer/src/mover.ts`, `Walker`) | a stand press under the launcher's set cuts no clip (`"not ported: a stand press under the launcher's set cuts no clip"`) | s8.5 (LATER 504's re-look F3): the press pops every clip above the base (`FUN_00581dc0` D:L442650) and a low ceiling resets the request (`FUN_00552ec0` D:L419011); the pop's port, or a capture of a stand press mid-raise, settles it |
-| `LAUNCHER_PRONE_PRESS_READING` (`viewer/src/mover.ts`, `Walker`) | a prone press under the launcher's set as off the set (`"as off the set: a prone press under the launcher's set not read"`) | s8.5 (LATER 504): the crouch state's prone branch under `DAT_0044d408` (`FUN_00584c60`) unread; a capture of a prone press with the launcher up settles it |
-| `LAUNCHER_PULL_WAIT_READING` (`viewer/src/matchThrow.ts`) | a held LAW / RPG-7 pull waits out the raise's refusal alone and launches on the first frame the raise reads 1; a pull the launcher's own wait refuses (its take-up clip, `launcherRaiseSeconds`; the round's FireWait) is dropped, as before | s8.5: the raise's refusal read for class 0x91 (`FUN_005c0ae0` D:L476423-476438, `FUN_003d1e20` D:L324476-324483); the held trigger at those waits' end for class 0x91 (the kit's `+0x81c`, D:L476446-476448; the take-up clip's gate) unread | open: those read, or a capture of a LAW pressed and held through its take-up |
+| `LAUNCHER_PRONE_PRESS_READING` (`viewer/src/mover.ts`, `Walker`) | `'refused: the body stays crouched'` (2026-12-22, LATER 2451; was `"as off the set: ..."`) | s8.5: a prone press with the launcher up never puts him prone, r0004 traced on MP51, 2026-12-22 (`agent/spc-results-pc1` 895168326f), 3 of 3; the port drops the press at once, where the original's request reads 2 (what becomes of the 2 is not read). Settled by a second session (reading, pending review; the outcome captured) |
+| `LAUNCHER_CROUCH_KEPT_READING` (`viewer/src/mover.ts`, `Walker`) | `'crouched again when the body is free'` (2026-12-22, LATER 2451) | s8.5: a standing body's step writes the request to crouch each frame under the launcher's set (`FUN_0058bba0` D4:L485515-485516, for posture 0 alone; r0001 D:L444853-444855); a prone body crouches here too, the port's choice, not read; after a knockdown the posture followed one frame after the request, r0004 traced on MP51, 2026-12-22 (`agent/spc-results-pc1` 895168326f), 2 of 2. The port crouches on the next command, up to one game frame early. Settled by more knockdowns, and a stand by any other road (reading, pending review) |
+| `LAUNCHER_PULL_WAIT_READING` (`viewer/src/matchThrow.ts`; the same rule in `viewer/src/xboxPrototype/walkingGrenades.ts`) | `'every refusal but a slot change'` (*was* `'the raise only'`, 2026-12-22): a held LAW / RPG-7 pull waits out the raise, the clip's NoFire and the launcher's own wait (its take-up clip, `launcherRaiseSeconds`; the round's FireWait) and launches on the first frame none stands, one rocket a press; a trigger already held when the launcher comes up still needs a new press | s8.5: the raise's refusal read for class 0x91 (`FUN_005c0ae0` D:L476423-476438, `FUN_003d1e20` D:L324476-324483); the held trigger at those waits' end read at r0004 (`FUN_005c77f0` D4:L518112-518302: the count `+0x818` zeroed only at states 0 and 3, D4:L518137-518170; every other refusal leaves it, D4:L518172-518206; raised as a round leaves, D4:L517219); reading, pending review | open: a capture of a LAW pressed and held through its take-up, and of an RPG-7 held through its after-shot clip (`RPG_AFTER_SHOT_CLIP_READING`); the slot change's kept pull with the firearm's own count |
+| `LAUNCHER_MOVING_LOWER_DRAW_PLACEHOLDER` (`viewer/src/launcherHang.ts`; named in `viewer/src/remotePoseRules.ts`) | the stick's moving lower drawn as no clip: the launcher on `spinehi` at the stick's command, the firearm back in its kit's mount at once, on the own body and another's (`"on spinehi at the stick's command, no moving-lower clip drawn"`) | LATER 2397 (lane SIM-LAUNCHERS step A, 2026-12-11; placeholder, pending review): the original pushes `moving_rifle_to_launcher` / `moving_pistol_to_launcher` on the second channel (`FUN_005a6b70` D:L462073, D:L462082), a clip with its own `launcher` track, and its launcher is on `spinehi` 44 ticks after the stick (LAUNCHERS-3P-r0004, a capture); the port's mover lays no overlay for it and the wire carries none, so neither body draws it. Settled by the moving lower's overlay on the shared mover (room and page: a change of the wire) and the node's place through it | open: placeholder |
+| `LAUNCHER_LOWER_END_READING` (`viewer/src/launcherHang.ts`; held by `viewer/test/launcherShoulder.test.ts` on `WalkMode`'s own clock) | where the still lower ends, in game frames after its press: the launcher on `spinehi` and the firearm on its kit's mount on the 42nd frame to the rifle and the 41st to the pistol (`{ ours: { rifle: 42, pistol: 41 }, captured: { rifle: 43, pistol: 42 } }`): ONE FRAME EARLY, not capture-matched | LATER 2397 (lane SIM-LAUNCHERS, the second reader's finding 1, 2026-12-11; reading, pending review): the page ends it with its walk's launcher set, `until` the press's last command + `playedOutCommand` (84 commands from the rifle's clip, 82 from the pistol's; the driver's end test, `FUN_00582540` D:L443057-443071 -> `FUN_005a60d0` D:L461769-461820), inclusive, two or three commands a game frame; the original (LAUNCHERS-3P-r0004, a capture) +43 and +42. Left: the same end gives the stance back and lifts the jump's refusal on both movers (PAR-81, the room's set at the same `playedOutCommand`), so moving it changes what the server decides. Settled by tracing how the original counts the lower to its end against its frame | open: reading |
+| `HELD_OVER_LAUNCHER_POSTURE_PLACEHOLDER` (retired 2026-12-22; was `viewer/src/heldItem.ts`) | was the tube and the start of a raised launcher held prone or standing | retired: no body holds it prone or standing any more (LATER 2451, the two rows above) |
 | `TURRET_RELEASE_WAIT_READING` (`viewer/src/net/emplacement.ts`, with `TURRET_RELEASE_WAIT_TICKS`; the room's window in `match/src/room.ts` `resolveMounts` -> `seatOff`, the page's offer in `viewer/src/turretPage.ts` `releaseOffered`) | 1.25: the seconds from a mount before its release is offered -- 75 commands (at `TICK_HZ` 60) above the mount's `after`; before then no `turret_dismount` prompt, a press sends nothing (true: the turret keeps it), and the room refuses a dismount naming an earlier command 'mounting' -- with the clips or without; every match in the port (SOLO_IS_NETWORK_READING) | read 2026-10-19 (LATER 151, s7.11; reading, pending review): online the mount `FUN_005463c0` sets the actor's `+0x22c` to the manager's millisecond clock (`FUN_0030d550`, s7.10) + 1250 (D:L412209-412213); the offer's test `FUN_005a8850` (D:L462975-462993) answers the held turret alone offline and, online, only once the clock has reached `+0x22c`; its one caller `FUN_005937c0` offers action 20 on it and returns (D:L452334-452338). Not modelled, named: what `FUN_005937c0` offers a seated actor while the wait runs (D:L452339-452475, unread; the port's mounted press stays the turret's), the library resync (s7.10) | *reading (reviewed at r0004, W5 B6 2026-11-28): the release waits clock + 1250 ms; r0004 re-read W5 B6, no new line numbers beyond those named.* open: capture B 13 (a dismount pressed at about 0.5 s and at about 1.3 s after a mount: when the prompt shows, which press releases) |
-| `MOUNT_SAME_COMMAND_RELOAD_READING` (`match/src/room.ts` `mountKitLocked`, a comment) | a mount asked on the command a lock was armed on -- a reload's start or an after-shot's round -- refused (`lockStart <= count`, either kind) when the lock's event arrived before the ask; one that arrived after it on that command neither covers nor holds it (LATER 249, s8.6 "The arrival tie"); R pressed in the ask's own frame starts on a later command and the mount is taken. *Was:* taken for a reload's lock (`lockStart < count`), fitted to a test that named the reload on the ask's command by hand -- really R a frame before the ask (LATER 223) | read 2026-10-21 (LATER 175's review, then LATER 223, s8.6; reading, pending review; reading (reviewed at r0004, W5 B9 2026-11-28): r4 `FUN_0059a6e0` runs the Action release's take (+0x78, D4:L494144 / D4:L494165) before R arms the kit timer (D4:L494403-494406); OnActionButton's mount branch (`FUN_00598580` D4:L492952-492967) re-reads no lock, and the prompt gate refuses under IsReloading, so `lockStart <= count` holds; side note: r0004's CanFire adds `+0xf79 == 4` (D4:L503756-503757), and `mountKitLocked` asks only the firearm lock, which LATER 220 already lists): in one frame the Action button's release runs the take (`FUN_00594cf0` D:L453193-453243 -> slot +0x78 `FUN_00592d50`, the mount D:L452089-452104, no lock re-read) before R arms the kit's timer (D:L453460-453463); the frame (`FUN_001ebed0`) runs the controller's pre-tick (priority 1.0, D:L50922; the frame running them at D:L50801) before the kit's post-tick (D:L50929) and builds the prompt's mask after both (D:L50856 -> D:L56695 -> D:L73390): a press in frame f reads the mask built at the end of f - 1, so a lock armed on the ask's command is armed before its mask | open: a capture of an R, or a bolt's round, a frame before the Action button's release and in the same frame. Built with it (LATER 223's paced half): the ask waits for the reloads and rounds named on or before its command; the cost, a mount whose own command K carries a reload or a round is judged once K + 1 has run, so its `after` is K + 1 (LATER 96's steer and LATER 236/237's re-derive follow `after`), and a same-step tie with another asker may shift (PF.R28's lower id is per step) |
+| `MOUNT_SAME_COMMAND_RELOAD_READING` (`match/src/room.ts` `mountKitLocked`, a comment) | a mount asked on the command a lock was armed on -- a reload's start or an after-shot's round -- refused (`lockStart <= count`, either kind); R pressed in the ask's own frame starts on a later command and the mount is taken. *Was:* taken for a reload's lock (`lockStart < count`), fitted to a test that named the reload on the ask's command by hand -- really R a frame before the ask (LATER 223) | read 2026-10-21 (LATER 175's review, then LATER 223, s8.6; reading, pending review; reading (reviewed at r0004, W5 B9 2026-11-28): r4 `FUN_0059a6e0` runs the Action release's take (+0x78, D4:L494144 / D4:L494165) before R arms the kit timer (D4:L494403-494406); OnActionButton's mount branch (`FUN_00598580` D4:L492952-492967) re-reads no lock, and the prompt gate refuses under IsReloading, so `lockStart <= count` holds; side note: r0004's CanFire adds `+0xf79 == 4` (D4:L503756-503757), and `mountKitLocked` asks only the firearm lock, which LATER 220 already lists): in one frame the Action button's release runs the take (`FUN_00594cf0` D:L453193-453243 -> slot +0x78 `FUN_00592d50`, the mount D:L452089-452104, no lock re-read) before R arms the kit's timer (D:L453460-453463); the frame (`FUN_001ebed0`) runs the controller's pre-tick (priority 1.0, D:L50922; the frame running them at D:L50801) before the kit's post-tick (D:L50929) and builds the prompt's mask after both (D:L50856 -> D:L56695 -> D:L73390): a press in frame f reads the mask built at the end of f - 1, so a lock armed on the ask's command is armed before its mask | open: a capture of an R, or a bolt's round, a frame before the Action button's release and in the same frame |
 | `MOUNT_TRAVERSAL_POP_READING` (`viewer/src/net/blast.ts` `mountPop`; applied in `match/src/room.ts` `takeMount`) | a traversal under way at the mount's take (a climb, a ladder, a hang): settled by the knock's stand-in (`Traversal.popSettle`, CLIMB_KNOCK_SETTLE_READING), then the move put on the floor where it is | read 2026-10-22 (A1, the push read, s8.6; reading, pending review): the take's pop (`FUN_0058c350` -> `FUN_0058a5e0(actor, 0, 1)` D:L446796-446798) runs each popped entry's end handler, a traversal's placing the body (`FUN_00589aa0` -> `FUN_003157d0`, D:L446538-446640: DAT_003deca0, 0x2e, 0x2c, 0x2a, DAT_003dec90, 0x23, DAT_003dec80, DAT_003def40), those placements unread one by one (the `+0x174` reset among them) | open: those end handlers read, or a capture (a mount taken while a climb or a ladder runs) |
 | `MOUNT_CARRIED_AFTERSHOT_PLACEHOLDER` (`match/src/room.ts` `mountKit`, `mountKitLate`; the page's carry, `viewer/src/matchActions.ts` `carriedEnd`, A1 branch B) | a bolt's or a pump's after-shot timer running at the take: carried onto the turret's slot, the turret's trigger unread to its end, landing nothing | named 2026-10-22 (A1, LATER 218, s8.6): the take-up zeroes `+0x810`, never the kit's one timer `+0x820` (`FUN_005c4b10` D:L478836, D:L478926), so it runs on the turret's slot (`FUN_005c0fd0` D:L476549-476563); at its end the after-shot's flag runs `FUN_005c3000` (D:L476554-476558) on the slot in the hand, unread on a turret slot | open: `FUN_005c3000` read on a class-0 turret slot, or a capture (a bolt's round, then a mount inside its after-shot) |
 | `MOUNT_HELD_THROW_FUSE_PLACEHOLDER` (`viewer/src/grenade.ts`; applied in `GrenadeThrower.mountTake`) | a throwable held at the turret's take -- a wind-up, or a throw asked whose hand has not opened: nothing thrown, the item kept, the power 0, and no fuse running in the hand | named 2026-10-22 (A1 branch B, s8.6): the take pops the body's stack (`FUN_0058c350` D:L447983-447988) and its take-up zeroes the controller's power (`FUN_00592d40` D:L478915), so nothing leaves the hand; what the kit does then with the throwable in it -- its pending bit and timer (`+1` 0x02, `+0x87c`) -- is unread across the take-up (`FUN_005c4b10` D:L478777-478935) | open: that read, or a capture (a mount taken with a grenade held, and with a throw asked) |
-| `MOUNT_GRANT_CHECKS_ADAPTATION` (`viewer/src/net/emplacement.ts`; applied in `match/src/room.ts` `resolveMounts`) | a network adaptation: the room's checks at the grant, at the ask's command K -- alive, not stale, holding none, the turret free (PF.R28), no traversal move, the kit's lock (LATER 175, 223, 249), the reach and facing (`canMount`); for a worded ask, the asker's own ask's refusals too (the review's fold, 2026-10-22): a knock-down fall ('fall', `FUN_00546210` D:L412059-412062, no locality gate) and a `Stand -> Turret` clip playing, forward or reversed ('mounting', D:L412066-412069: the dismount's reversed clip) | added 2026-10-22 (A1, the merge controller's word 2026-10-21; reading, pending review): the original's host checks only that it is the master and the turret unowned (`FUN_0061e6d0` D:L529427-529428); the asker's console offered the mount past its own gate (`FUN_00593500`) and its ask's refusals before it asked (`FUN_00546210` D:L412075-412084); the room is both, so it keeps the gate and the ask's refusals at K; the ask's third, the restraint or stab victim `+0xeac` (D:L412071-412073), is the campaign's alone (research 189, 194) and is not checked; an older page's (unworded) ask keeps its path from before A1, without the two refusals | none: an adaptation; open (P37's review F2, 5d, 2026-11-02): the room's no-traversal-move check (`room.ts` `resolveMounts` ~:6112, `p.sim.moves?.busy()` -> 'mount: busy') refuses a mount during a climb and a dive too, but whether the original's offer gate refuses those is unread -- `FUN_00593500` D:L452277 -> `FUN_005a7de0` D:L462612 posts no offer outside `actor+0x174` 0, 1, 2, 3, 6, and their `+0x174` state is `NOFIRE_STATE_READING`'s owed read (`viewer/src/traversal.ts`); the ladder (5) and the hang (4) are refused by it, reading (P37's F1) |
-| `MOUNT_WORD_BOUND_ADAPTATION` (`viewer/src/net/emplacement.ts`, with `MOUNT_WORD_BOUND_TICKS`; applied in `match/src/room.ts` `resolveMounts`) | a network adaptation: 2 s, the ask's window (`TURRET_MOUNT_ASK_WINDOW_READING`, pinned equal): a worded reservation not taken inside it is RELEASED at a step's top, every page told, the body never taken ('mountTake: no word', the drop log alone; 'mountTake: no take' for an accepted word whose command never ran: LATER 1886's fold B2, 2026-11-30). KNOWN LIMIT (Fable N2): a silent reservation denies the turret for the bound, repeatably; no room-side ask throttle (s8.8). *Was* (2026-10-22, the merge controller's word of 2026-10-21): taken by the room on its own count (`steer.after` the last command run) -- reversed 2026-11-30 by the controller's R143(a) (LATER 1886) | added 2026-10-22 (A1; reading, pending review): the original has no reservation -- the host's grant is every console's take (`FUN_0061e6d0` D:L529429-529433 -> `FUN_0061e7f0` D:L529455-529466 -> `FUN_002c7d00` D:L168019); r0004 (LATER 1886's design read, reading, pending review): an ownership no take keeps ends only in a release (`FUN_0054ae60` D4:L452353-452372), so the bound's end is a release; the 2 s itself is the port's, for a word lost on the wire | none: an adaptation |
+| `MOUNT_GRANT_CHECKS_ADAPTATION` | a network adaptation | the original's host checks only that it is the master and the turret unowned (`FUN_0061e6d0` D:L529427-529428); the asker's console offered the mount past its own gate (`FUN_00593500`) and its ask's refusals before it asked (`FUN_00546210` D:L412075-412084): a knock-down fall (D:L412059-412062, no locality gate), a `Stand -> Turret` clip playing, forward or reversed (D:L412066-412069), and the restraint or stab victim `+0xeac` (D:L412071-412073), the campaign's alone (research 189, 194) | open: whether the original's offer gate refuses during a climb and a dive is unread -- `FUN_00593500` D:L452277 -> `FUN_005a7de0` D:L462612 posts no offer outside `actor+0x174` 0, 1, 2, 3, 6, and their `+0x174` state is `NOFIRE_STATE_READING`'s owed read; the ladder (5) and the hang (4) are refused by it, reading |
+| `MOUNT_WORD_BOUND_ADAPTATION` | a network adaptation | the original has no reservation -- the host's grant is every console's take (`FUN_0061e6d0` D:L529429-529433 -> `FUN_0061e7f0` D:L529455-529466 -> `FUN_002c7d00` D:L168019); r0004 (reading, pending review): an ownership no take keeps ends only in a release (`FUN_0054ae60` D4:L452353-452372) | none: an adaptation |
 | `LIBRARY_REGISTRY_READING` (`scene/src/turrets.ts`) | which libraries a map's instances resolve through, for the HULL (LATER 1003, s9): every `*_GEO.ZED` embedded in the archive, the map's own graph first, then the archive's order, the first name kept (`hullModels` = `turretSceneModels`) | the original looks an instance's model up in every REGISTERED library, first registered first (`FUN_00310da0` D:L212317-212372 -> `FUN_00320f10` D:L221752-221773, the list at 0x45c3c0), loading libraries by name (`FUN_003199c0`, D:L217466); which a map registers, and in what order, is unread. On the 22 maps no two libraries of one archive name the same model (census cc3, table X3), so the order decides nothing there | reading, pending review (2026-11-19) |
 | `TURRET_GUN_STATIC_PLACEHOLDER` (`scene/src/turrets.ts`) | a turret's gun in the hull stands at rest (LATER 1003, s9) | the original's walk pushes each node's matrix (`FUN_002d3030` D:L175103-175108), so the gun's polygons turn with the gun; the port's hull is static. Its own row: LATER 1237 (a moving collider on the room) | placeholder (2026-11-19) |
 | `MOUNT_CLIP_HIDDEN_HAND_READING` (`viewer/src/net/emplacement.ts`; applied in `viewer/src/main.ts` and `viewer/src/matchMount.ts`, the `TurretPage` `hand` dep) | how a page draws the mount clip of a body of the other side: `'slot'`, by its firearm slot alone (the pistol's clip for an item over the pistol) | R4P-R2 2026-11-24 (L81; reading, pending review): r0004's 0x5acbb0 plays the rifle's `Stand -> Turret` for the gear helper's items 0, 1, 3 and 4 and the pistol's for item 2 alone (D4:L503241-503262; the label row upheld, `../atlas/data/r0004/labels/changed-011.check.md`); the room and the body's own page choose by the item (`mountHandOf`), but the wire's `hand` is zeroed for the other side (HAND_WIRE_ADAPTATION, `recipientBodies`), so that side's page cannot tell an item over the pistol from the bare pistol | retired 2026-11-24 (the non-author second read (patches-contrib, 2026-11-24; `agent-mail` `pilot/shots/r4pr2-turret.second-read.md`)): the direction was inverted -- the other side's page, drawing by the firearm slot, matched r0004 (the mount clip follows the hand class `+0xf79`, which an item over a firearm never changes: 0x5acbb0 D4:L452444, the select 0x5ac050 D4:L502932-502964); the room and the own page differed. With `mountHandOf` by the hand class all three agree, and the name is gone from the source; settled for that reading by the third read (atlas-parity, 2026-11-24; `agent-mail` `pilot/shots/r4pr2-turret.third-read.md`) (s8.8) |
 | `DISMOUNT_FIREARM_UNDER_ITEM_READING` (`viewer/src/net/emplacement.ts`; the page's `TurretPageDeps.drawn`, the room's `releaseTurret`) | the firearm in the hand after a release whose mount kept an item over the pistol: `'primary'` (LATER 1678, 2026-11-28; was `'kept'`, the pistol stayed): the item is put away, the rifle's reversed clip plays and the primary is laid in the hand with no swap clip, on the room's mover (`releaseTurret`) and the page's walk and kit (`TurretPageDeps.drawn(slot)` -> `MatchFirearm.place`), one rule (`dismountFirearm`) | R4P-R2 2026-11-24 (L67; reading, pending review): r0004's 0x54a900 chooses the primary then (`dismountSlot`: the secondary when kept or no primary, else the primary, else the kept slot; D4:L452157-452169, the label row upheld, `../atlas/data/r0004/labels/changed-008.check.md`) and sets `+0xf79` from it with no swap clip. LATER 1678 (the atlas triage B3-25, 2026-11-28, r0004 `ReleaseMountedEntity` 0x0054a900; reading, pending review; the r0004 lines not re-read in that task): settled to r0004's rule. r0001's `FUN_00545ee0` puts back the slot kept at the mount instead (`FUN_005c4b10` with `+0xebc`, D:L412005; the set re-bound by the `+0xf79` already there, D:L412024) | owed: a capture of r0004 (the queue's Q-R2: dismount after mounting with a grenade over the pistol, read the item drawn); the page lays it at every release of its own hold, as it puts the item away -- a predicted release the room confirms, and one it did not predict (the room's knock, a death, the round's start -- match `room.ts` `resetTurrets` releasing each occupant by `releaseTurret(t, false)` before the spawns, then a plain broadcast of the freed turret: `drawn(slot)` from the mount's kept kit; the Fable review's H1, 2026-11-28, was no slot, the pistol kept where the room drew the primary); a known edge (the Fable review's H2): a swap pressed in the gap between the predicted release and the room's confirmation -- open only past the reversed clip's ~17 commands -- leaves no lasting difference (a page-only swap clip, or the press overridden), the same shape as the item's put-away |
-| `VICTORY_R0004_FLAGS_READING` (`match/src/room.ts` `victoryStatus`) | four of r0004's added dance refusals not modelled: `'not modelled'` | R4P-R2 2026-11-24 (L97; reading, pending review): r0004's CanVictoryDance (0x582fd0) adds, for a live local actor, mounted (built: `p.mounted`), the turret set (built: `onTurretSet`, the reversed clip too), the stance word 2 or 6 (built: prone; the dive's 6 a traversal move, `moves.pose()`), and `+0x105e` bit 0x20, `+0x1061` bit 0x02 (D4:L481170-481175) the kit's selected item passing r4 0x5c47e0 (D4:L481182-481185), and a fourth refusing test the first read left out, `FUN_0058eea0` (D4:L481176-481179; the non-author second read (patches-contrib, 2026-11-24; `agent-mail` `pilot/shots/r4pr2-turret.second-read.md`)), unread and unmodelled -- the last three unmapped (r0004's SEAL body moves some fields by 4; r0001's `+0x1061` 0x02 is the walk-off's fall flag, FLE-1) and 0x5c47e0 unread; the airborne term (`VICTORY_OFFER_BUSY_PLACEHOLDER`) stands for the bits meanwhile | open: those bits' writers and 0x5c47e0 read in r0004, or a capture (Q-R2: the dance asked prone and on a turret after a round win) |
-| `TURRET_MOUNT_VETO_READING` (`viewer/src/net/emplacement.ts`; applied by `takeVetoed` in match `src/room.ts` `takeMount` and viewer `src/turretPage.ts` `takeOwn` / `takeVetoedHere`) | the turret's own veto of a mount, at the take: `'read'` -- the TAKER's console re-asks the grant's mount test (`canMount`) for its own body after the grant; a 0 releases at once, the body on foot, nothing taken; a remote body is not asked | R4P-R2 2026-11-24 (L49): r0004's TryMountEntity (`FUN_0054ae60`, from D4:L452259; the test D4:L452298-452319; r0001 `FUN_005463c0` has no such test) asks the entity's vtable `+0x5c` for a local actor (controller `+0xc0` null, or IsRemote at its vtable `+0x34` answering 0) on an entity of type 3; `+0x5c` is CTurret::Virtual5C (`FUN_003cb220` D4:L325881-325952), the full free / reach / height / facing / approach test, its third argument the turret (the ATLAS read `w-b212-reask-arg3`, sha256 a64602395cf8...). LATER 1886 (2026-11-30; the design read `1886-turret-take-design-r0004.md`, the controller's R143(a); reading, pending review; the D4 lines the read's and seat-door's spot-check, not re-read by the implementer): the turret's net object is owned first-come, granted by its master only while unowned (`FUN_00625fa8` D4:L573058-573060); every console's ownership callback (`FUN_002c9a10`, its ownership branch D4:L176800-176819) runs the take; the TAKER's test comes after the grant is laid and told, and a refusal releases the ownership at once (`FUN_002c9750(turret, 1)` D4:L452353-452372 -> `FUN_00621998` D4:L569945-569967), the occupant never written (its write D4:L452375, after every refusal; the ownership branch's range and the write's line as the Fable review of ca19a8e2f5 re-read them). As built: the page re-asks at its own take on its `reserved` tell (`takeRefused`, then `takeVetoedHere`) and, refused, sends its word with `refused` (protocol.ts `mountTake`, additive, the owner's approval 01:43Z) and takes nothing; the room releases at that word, the cause its own read ('not alive' / 'fall' / 'reach', apart; log only); the room re-asks at every take it makes on its own body, which has never run the accepted word's M (the on-time take; one after a lost M, or after a dropped stretch that held M), or on the grant's own body when no word was asked for, and refuses 'mount: reach' before any of the take's steps; a plain word naming an M already run (a late word) is refused and released at the word, every page told ('mountTake: late'; the controller's R165, LATER 1886's second fold, Fable F1 / Codex 1 -- an honest page's word is never late on the ordered socket; the first fold's record, `notePose`, removed with the late take) (the WHEN and WHAT adaptation, the doc); the bound releases every reservation not taken by it, a worded one too (`MOUNT_WORD_BOUND_ADAPTATION`; the fold's B2, 'mountTake: no take'). Held by match `test/roomTakeVeto.test.ts`, viewer `test/turretTakeVeto.test.ts` | open: Q1 (a type-3 subclass overriding `+0x5c`, unscanned); capture B item 13 (a mount from in front and from behind) for proven; the three readings below |
+| `VICTORY_R0004_FLAGS_READING` (resolved 2026-12-22, A12: gone from the source; was `match/src/room.ts`) | was: four of r0004's added dance refusals not modelled, `'not modelled'` | **Read 2026-12-22 (A12; reading, pending review), all four:** `+0x105e` 0x20 is `m_airborne` (set once when the feet leave the floor, `FUN_005a0850` D4:L497304-497306; cleared on the floor, `FUN_005a0f60` D4:L497532, D4:L497552) and `+0x1061` 0x02 the fall flag (set `FUN_005832c0` D4:L481281-481282, cleared at the landing D4:L497343): the room's `!w.airborne`; `FUN_0058eea0` has the same logic as r0001's `FUN_00589900`, so no added test; 0x5c47e0 is `isSelectableItem` (D4:L516293-516358, r0001 `FUN_005bdc30`), built as `Room.handUnselectable`. Before: R4P-R2 2026-11-24 (L97; reading, pending review): r0004's CanVictoryDance (0x582fd0) adds, for a live local actor, mounted (built: `p.mounted`), the turret set (built: `onTurretSet`, the reversed clip too), the stance word 2 or 6 (built: prone; the dive's 6 a traversal move, `moves.pose()`), and `+0x105e` bit 0x20, `+0x1061` bit 0x02 (D4:L481170-481175) the kit's selected item passing r4 0x5c47e0 (D4:L481182-481185), and a fourth refusing test the first read left out, `FUN_0058eea0` (D4:L481176-481179; the non-author second read (patches-contrib, 2026-11-24; `agent-mail` `pilot/shots/r4pr2-turret.second-read.md`)), unread and unmodelled -- the last three unmapped (r0004's SEAL body moves some fields by 4; r0001's `+0x1061` 0x02 is the walk-off's fall flag, FLE-1) and 0x5c47e0 unread; the airborne term (`VICTORY_OFFER_BUSY_PLACEHOLDER`) stands for the bits meanwhile | resolved by the read; a capture (Q-R2) would raise it to proven |
+| `TURRET_MOUNT_VETO_READING` (`viewer/src/net/emplacement.ts`; applied by `takeVetoed` in match `src/room.ts` `takeMount` and viewer `src/turretPage.ts` `takeOwn` / `takeVetoedHere`) | the turret's own veto of a mount, at the take: `'read'` -- the TAKER's console re-asks the grant's mount test (`canMount`) for its own body after the grant; a 0 releases at once, the body on foot, nothing taken; a remote body is not asked | R4P-R2 2026-11-24 (L49): r0004's TryMountEntity (`FUN_0054ae60`, from D4:L452259; the test D4:L452298-452319; r0001 `FUN_005463c0` has no such test) asks the entity's vtable `+0x5c` for a local actor (controller `+0xc0` null, or IsRemote at its vtable `+0x34` answering 0) on an entity of type 3; `+0x5c` is CTurret::Virtual5C (`FUN_003cb220` D4:L325881-325952), the full free / reach / height / facing / approach test, its third argument the turret (the ATLAS read `w-b212-reask-arg3`, sha256 a64602395cf8...). LATER 1886 (2026-11-30; the design read `1886-turret-take-design-r0004.md`, the controller's R143(a); reading, pending review; the D4 lines the read's and seat-door's spot-check, not re-read by the implementer): the turret's net object is owned first-come, granted by its master only while unowned (`FUN_00625fa8` D4:L573058-573060); every console's ownership callback (`FUN_002c9a10`, its ownership branch D4:L176800-176819) runs the take; the TAKER's test comes after the grant is laid and told, and a refusal releases the ownership at once (`FUN_002c9750(turret, 1)` D4:L452353-452372 -> `FUN_00621998` D4:L569945-569967), the occupant never written (its write D4:L452375, after every refusal; the ownership branch's range and the write's line as the Fable review of ca19a8e2f5 re-read them).  Held by another test, viewer `test/turretTakeVeto.test.ts` | open: Q1 (a type-3 subclass overriding `+0x5c`, unscanned); capture B item 13 (a mount from in front and from behind) for proven; the three readings below |
 | `TURRET_OBJECT_MASTER_READING` (no code: LATER 1886's design read) | which console is the turret's net object's master -- the one that grants its ownership first-come (`FUN_00625fa8` D4:L573058-573060); the port's room stands for it | the object's `+8` against the session's `+0x400` (the design read, "Open unknowns"; reading, pending review) | *note only*: settled by reading `FUN_002c9910` D4:L176742-176775 and DME's create path |
 | `DME_OWNERSHIP_ORDER_READING` (no code: LATER 1886's design read) | whether a release from one console and a later grant to another can reach a third console out of order (`FUN_00626130` D4:L573103-573125 sets the owner to -1 without checking the sender, so a late release would unmount the new taker there); the port's room orders its own tells on one socket a page | inferred, not read (the design read section 3) | *note only*: settled by the transport flags of `FUN_0061d558`, or a two-console capture |
 | `TURRET_TAKE_FRAME_READING` (no code: LATER 1886's design read) | where in the frame the net pump runs the ownership callback `FUN_002c9a10` (and so the take) against the body's own tick; the port takes before the command the page named (`run` -> `takeMount`) | the pump's place in the frame unread (the design read section 1) | *note only*: settled by the pump's caller in the main loop, or an EPH trace |
@@ -300,15 +302,10 @@ within 9.6 units of the pivot on all six MP51/MP72 turrets.
   field of its own: it is the occupant's `BodyState.yaw/pitch`, clamped by the room (193 s4.3's two f32 aims at a 0.05
   threshold, carried at the body's own quantisation). The turret event's `ammo` reaches every page at a mount and a
   release -- PF.R31's "ammo to the occupant only" holds for the count as it runs down.
-- **The mount** (`resolveMounts`, at the top of `Room.step`, before the commands): asks collected since the last step,
-  one a seat, taken once the command each names has run (LATER 124, 2026-10-19, s7.9; *was* at the first step after the
-  ask came), resolved by the lower seat id among those taken at one step's top; alive, not stale (the command named
-  within `FIRE_ARRIVAL_JITTER_TICKS` of the room's count when the ask came, `MountAsk.staleAt`; *was* the room's latest
-  at the take), holding none, the turret free, no traversal move, and `canMount` on the room's own mover. The distance
-  is three-dimensional as `FUN_003a90c0` computes it (D:L300482-300486: x, y and z), not the dispatch's `dx^2 + dz^2`: on
+- **The mount**: the distance is three-dimensional as `FUN_003a90c0` computes it (D:L300482-300486: x, y and z): on
   Crossroads turret 1's floor (y 42.5, 13.69 under the root) the reach is 16 u along the ground. The orientation test the
   angle bounds is the facings' (the actor's z row against the turret's, D:L300491-300504): the actor faces the gun's way
-  within 35 degrees -- standing at its rear, facing along it.
+  within 35 degrees -- standing at its rear, facing along it. This part isn't published.
 - **The hold** (`onTurret`): the mounted command loses its stick, jump, stance, swap, leans, Action and kit hold; its
   look is clamped (`clampAim`). The mover runs it, so it settles where it stood -- the page's `WalkMode.setLocked` sends
   the same zero stick to its own mover and the page clamps its look by the same function (`TurretPage.frame`), so
@@ -321,10 +318,7 @@ within 9.6 units of the pivot on all six MP51/MP72 turrets.
   body. `turretHold.test.ts` holds the port's lock headless (issue #93: the spec's settle read inside the seat steer).
 - **The round** (`turretRound`, `fire`): the turret's record (`KitTable.turretRecords`, PKM TURRET 205, LMG TURRET 207:
   FireWait 0.12, automatic), `fire`'s cadence rule on its own clocks, one of its rounds, from `muzzleAt` (the firepoint
-  turned about the gun's pivot) down `gunLine`; the page's claim is shape-checked and otherwise unused (the line's
-  placeholder then; since TURRET-CONE, 2026-10-18, its `dir` is bounded inside the turret record's cone about the gun's
-  line and fired along: `TURRET_ROUND_LINE_READING`, s8.2), so no eye or `headPoint` check can refuse an honest mounted round -- the occupant's
-  `headPoint` is unchanged in any case, its body never moving. The kit's magazines, cone and locks are untouched.
+  turned about the gun's pivot) down `gunLine`. The kit's magazines, cone and locks are untouched.
 - **The releases**: `dismount`; `kill` (before the kill is told, so the page's unlock never follows its death's lock);
   `leave`; any occupant no longer seated (demoted, replaced) at the next step; `startRound` and `abandon` (the rounds
   restored first, `FUN_003aa9d0`).
@@ -336,8 +330,8 @@ within 9.6 units of the pivot on all six MP51/MP72 turrets.
   the original's (`FUN_00594cf0` D:L453460-453463), overriding this choice on the source's evidence.)*
 - **The waiting room's rebuild**: `rebuildWaiting` (an ARMORY kit change before any round) re-spawns the body in place and
   keeps `mounted`; harmless -- the body stands where it was, the hold and the clamp go on, and a dismount releases it.
-- **The aim's rate**: `RATES` (1.5, `TURRET_RATE_UNITS_READING`) is not applied -- the aim snaps to a stop rather than
-  approaching it at a rate, the look itself unslowed (a deviation from S27-DISPATCH s8; the unit is unread).
+- **The aim's rate**: the look turns at `RATES` while mounted (since 2026-12-22; s4 `TURRET_RATE_UNITS_READING`), and the
+  aim is clamped at a stop.
 - **The page's wiring** (sprint 27 wave 4, research 214 s7): `main.ts` makes the `TurretPage` beside the doors and follows
   the room through one relay; `turrets.frame()` after the walk's frame; `nearby:` and the action lifecycle's `turret`
   context from `turrets.prompt()` / `turrets.action()` (first in the picker's order since AD-6, 2026-10-16: the mount is
@@ -370,7 +364,7 @@ step), `packages/viewer/src/motionTable.ts` (`MotionEntry.refPt`), `packages/vie
 `packages/viewer/src/matchFirearm.ts` (`turretRound`, `mountedMuzzle`), `packages/viewer/src/matchNet.ts` (`recordOf`),
 `packages/viewer/src/walk.ts` / `remotePlayers.ts` (`setMountPose`), `packages/scene/src/turrets.ts`
 (`TurretPlacement.firepointMatrix`). Tests: `packages/viewer/test/turretMount.test.ts`, `turretPage.test.ts`,
-`fire.test.ts`, `matchFirearm.test.ts`, `matchNet.test.ts`, `motionTable.test.ts`, `packages/match/test/roomTurrets.test.ts`.
+`fire.test.ts`, `matchFirearm.test.ts`, `matchNet.test.ts`, `motionTable.test.ts`, another test.
 
 ### 7.1 The mount, as the game runs it
 
@@ -417,8 +411,16 @@ step), `packages/viewer/src/motionTable.ts` (`MotionEntry.refPt`), `packages/vie
   speeds to `RATES` (the definition's `+0x114` / `+0x118`, D:L301542-301545) times the occupant's controller's two stick
   values (`+0x10` / `+0x14`), and `FUN_003a7350` (D:L299369-299410) turns the turret part by the yaw speed x dt
   (`FUN_003a76d0`) and the gun part by the pitch's (`FUN_003a7490`), each held to its limits: the gun is driven by the
-  stick at 1.5 rad/s, not by the camera's look, and the yaw turns the turret part, not the gun. Recorded, not built (the
-  port's aim model is MAP-10b's ruling).
+  stick at 1.5 rad/s, not by the camera's look, and the yaw turns the turret part, not the gun. The speeds are built
+  (2026-12-22, s4); the aim still follows the camera's look (MAP-10b's ruling). The mouse, an adaptation with no stick,
+  keeps its own rate.
+- **A remote gunner's gun: a gap (2026-12-22; reading, pending review; LATER 3291).** r0004 has `FUN_003c9a40`
+  (D4:L324967-325025): the yaw and the pitch speed (`+0x3a8`, `+0x3ac`) are each raised to the angle still to go (a target
+  less the present angle, `+0x3b4` - `+0x3b0` and `+0x3bc` - `+0x3b8`), held to 1.2 either way, and 0 at the target.
+  *Was* here: "a gunner seen over the network keeps the easing limit it had". No such limit is in the port: neither reader
+  of #1204 found one. Not built. Its one caller is the turret's
+  tick, for a held gun whose holder is not this console's own player while `DAT_0045d481` is set (`FUN_003cb550`
+  D4:L326014-326029); that the flag is the online game's is read from its use there.
 
 - **The seat's steer, re-read (2026-10-09, PB-2; reading, reviewed 2026-10-09; the steer `FUN_005b9650` at r0004 is byte-identical bar addresses -- reading (reviewed at r0004, W5 B2 2026-11-28)).** The record `FUN_005463c0` writes lands on
   the motion state it has just pushed (`FUN_00555170(actor + 0x1c0)` after `FUN_005a6fc0`'s push, D:L412262-412313): the
@@ -450,14 +452,19 @@ step), `packages/viewer/src/motionTable.ts` (`MotionEntry.refPt`), `packages/vie
   `SeatMover.lift` retired), `packages/viewer/src/turretPage.ts` (`MountMark.facing`, the drawn `gunYaw`, `mounting`),
   `packages/match/src/room.ts` (`TurretState.gunYaw`, the mount's `SeatSteer.start`, the command step's hold after the steer).
   Tests: `emplacement.test.ts` "PB-2c: ...", `turretMount.test.ts` "PB-2c: on Crossroads' two turrets ...", "PB-2c: on
-  Vigilance's four turrets ..." (the disc), `turretPage.test.ts` "(d) PB-2c: ...", `roomTurrets.test.ts` "PB-2c: ..." (the
+  Vigilance's four turrets ..." (the disc), `turretPage.test.ts` "(d) PB-2c: ...", another test "PB-2c: ..." (the
   seat, the hold on the clip's end tick, the steer toward the gun's yaw, a park and a resume while mounted).
   - *The facing's target.* `FUN_005463c0` records at the state's `+0x7c` the turret's vfunc `+0xc` matrix (`turret + 0x2c0`:
     the vtable 0x408250's word at `+0xc` is 0x2c7be0, `jr ra; addiu v0, a0, 0x2c0`, the ELF's bytes) times the model's forward
     `DAT_003f6500`, its y cleared (`& 0xffffffff` on the x, y pair, D:L412296) and normalised (`FUN_00309110`, D:L412297)
     (D:L412268-412297, written D:L412305) -- at the mount, the gun part's world matrix as `FUN_003a7350` last copied it
     (`+0x284`'s into `+0x2c0` each turret tick, D:L299410-299411): the gun's yaw where its last occupant left it. The round's
-    reset `FUN_003aa9d0` restores the rounds and `+0x3c0` only (D:L301337-301338). Built: the room's `TurretState.gunYaw` (the
+    reset `FUN_003aa9d0` restores the rounds and `+0x3c0` only (D:L301337-301338). r0004's twin is `FUN_003ccb20`
+    (D4:L326839-326847; read at the r0004 export 2026-12-16 by the third read of b179262263's finding 4, reading, pending
+    review): the same walk of the turret list, each turret's rounds set to its weapon record's magazine count times the
+    magazine's size -- zero for a turret with no record -- and `+0x3c0` cleared. A page that lacks the record (`ammoInit`
+    null, `scene` `placeTurrets`) cannot read that refill, so `TurretPage` at `roundStart` keeps the count the room last
+    told (`resetTurrets`' release) rather than writing zero. Built: the room's `TurretState.gunYaw` (the
     occupant's yaw each mounted tick, kept after the release; the placement's facing before any), the page's drawn aim (`TurretPage`'s `gunYaw`,
     `MountMark.facing`), `SeatSteer.start(.., facing)`, `SeatSteer.toward`. **Built 2026-10-17 by the online seat's RESUME-MOUNTED (#258):** the room's `gunYaw` rides the
     wire (an additive `gunYaw` on `TurretWire`: the welcome's turrets, a free gun left turned listed too, and each `turret`
@@ -524,7 +531,7 @@ step), `packages/viewer/src/motionTable.ts` (`MotionEntry.refPt`), `packages/vie
   steer too (research 313 sections 3, 8.6 and 8.7): its clock, weight and turn are now `net/emplacement.ts` `OneShotSteer`
   (`oneShotPhase`, `steerWeight`, `seatTurn`), which `SeatSteer` runs (`mountPhase` is `oneShotPhase` of the shape, the
   arithmetic unchanged) and `traversal.ts` runs for the climbs. The mount's behaviour and pins are unchanged
-  (`emplacement.test.ts`, `turretMount.test.ts`, `turretPage.test.ts`, `roomTurrets.test.ts` green). What the weight is laid
+  (`emplacement.test.ts`, `turretMount.test.ts`, `turretPage.test.ts`, another test green). What the weight is laid
   on differs: the mount's whole offset to the seat (the root's velocity zeroed under the seat's record,
   D:L439099-439105), the climb's offset past its clip's own travel (the play's velocity added to the root's,
   `FUN_0054d9a0` D:L416455). The climb's record keeps `refPt` as it is and the facing as the contact's normal negated
@@ -574,7 +581,7 @@ step), `packages/viewer/src/motionTable.ts` (`MotionEntry.refPt`), `packages/vie
   the mount clip plays (`FUN_00545ee0`'s first test, D:L411954-411966) is not applied *(applied 2026-10-10, issue #81;
   reading, pending review: the room refuses a `dismount` asked while the mount's steer runs -- `Player.seat`, the clip's
   run -- dropped `dismount: mounting` and not kept, and takes one asked after the clip's end (`Room.turretRequest`; test
-  `packages/match/test/roomTurrets.test.ts` "a dismount asked while the mount clip plays ..."). A room without the clips
+  another test "a dismount asked while the mount clip plays ..."). A room without the clips
   runs no steer and refuses none; the room's own releases (death, leave, the knock, the round's start) are not asks and are
   not gated -- whether the first test refuses the knock's `FUN_00545ee0(actor, 1)` too is not stated here)*.
 
@@ -715,7 +722,7 @@ key follows the gun's elevation ...".
 ### 7.5 The hold places the body (2026-10-11, PARITY-2 PAR-44; reading, reviewed 2026-10-11: PASS WITH FINDINGS, medium-high, its four findings folded in)
 
 The owner's playtest of `main` (2026-10-11): "everything passed except for the turret position" -- his screenshot (outside
-the tree, `C:/Projects/agent-mail/evidence/2026-10-11-turret-mount-craig.png`) shows the mounted SEAL beside and behind
+the tree, `C:/Projects/agent-mail/evidence/2026-10-11-turret-mount-scotho.png`) shows the mounted SEAL beside and behind
 the gun, the hands off the grips, the barrel pointing away from the body's facing. A reader's source inspection (no run):
 
 1. **The hold pins the body to the gun each frame; the port only turns it** (the main cause, medium-high). `FUN_00585cd0`
@@ -784,13 +791,13 @@ unread -- the hands on the grips are the rendered check's (and capture B 13's), 
 floor, the facing the aim, where `place` is the yaw part's parent's world origin (or the port's `origin` where a fixture
 test shows the two equal); the release leaving the body at the hold's place. Item 2's steer end waits as a named reading
 (the hold's first tick pins the body meanwhile). Tests that pin the present behaviour change with it
-(`roomTurrets.test.ts:120` "its mover holds still", :315 "where the hold left it").
+(another test:120` "its mover holds still", :315 "where the hold left it").
 
 **Built (PAR-44, 2026-10-11, `agent/par44` c932a87ff; reading, pending review).** Code: `packages/viewer/src/net/emplacement.ts`
 (`TURRET_HOLD_OFFSET_READING`, `TURRET_HOLD_PUSH_READING`, `holdPlace`, `holdStep`), `packages/match/src/room.ts` (the
 command step: `holding` before the seat's step, `holdStep` after the mounted command's `apply`), `packages/viewer/src/turretPage.ts`
 (`TurretPage.holdTick`), `packages/viewer/src/walk.ts` (`WalkMode.setTurretHold`, run after each tick's move before its
-command is sent), `packages/viewer/src/matchActions.ts` (the one wiring line, both pages). Tests: `packages/match/test/roomTurrets.test.ts`
+command is sent), `packages/viewer/src/matchActions.ts` (the one wiring line, both pages). Tests: another test
 "PAR-44: past the mount's steer ...", `packages/viewer/test/turretPage.test.ts` "PAR-44: the own body's predicted place ...",
 `packages/viewer/test/turretMount.test.ts` "PAR-44: the hold's place ...", `packages/scene/test/turrets.test.ts` "PAR-44: the
 hold's place -- the yaw part's parent's world origin ...".
@@ -847,6 +854,11 @@ or something for the last bullet" stays. A source inspection, no run:
   `kit+0x818` (the rounds-this-pull cap, s8, `turretPulled`). Whether `+0x2b0` is cleared there was not re-read. A
   burst of four looks the same either way; five, release, then three, streaks on the third of the second burst only
   when the count is the mount's.
+- **Corrected 2026-12-22 (reading, pending review): whose tracer it is.** The first bullet reads the gun's OWN fire, which
+  r0004 runs only for a gun the computer holds (the flag test D4:L326102-326103). A player's mounted round is the kit's,
+  made by `FUN_005cc9d0` as the rifle's (D4:L517288-517299), and takes its tracer by side: `+0xb4` 0, the ally's, when the
+  shooter shares a side with the viewer, else 1, the enemy's (D4:L521427-521433). *Was:* every mounted round drew the
+  enemy's; now this page's own and its side's draw the ally's (`tracerKindFor`, `MatchFirearm.turretRound`).
 
 ### 7.7 #81's rendered check (2026-10-17, PARITY-2 T81; reading, pending review)
 
@@ -878,7 +890,7 @@ lane (0f123daaf) headless and in a browser. Evidence kinds kept apart:
   the hold's place -- the drawn gun takes the page's look at once while the mover's yaw is stepped by the look's gate, and
   the hold places the body at the mover's yaw (s7.5). The original never parts them: the hold lays the body on the gun's
   own matrix each frame (`FUN_00585cd0` D:L444609-444625), and the gun turns at `RATES` times the stick
-  (`FUN_003a93f0` D:L300546-300606), whose unit is `TURRET_RATE_UNITS_READING` (s4). Not captured: the original running.
+  (`FUN_003a93f0` D:L300546-300606), radians a second (`TURRET_RATE_UNITS_READING`, s4). Not captured: the original running.
 - **The hold's turn at the gun's rest facing 180** (a reading of the original's memory, not yet re-read by a reviewer).
   `FUN_00585cd0` turns the offset by the shortest arc from the model's forward `DAT_003f6500` to the gun's flattened
   forward (`FUN_00306d40`, D:L444622); where the two are opposite -- the sum's squared length under 1e-06 (`FUN_00309240`
@@ -893,7 +905,7 @@ lane (0f123daaf) headless and in a browser. Evidence kinds kept apart:
   the floor's height in the original too (`FUN_005483d0` -> `FUN_0059afd0`, D:L413943-413946), so the port's figure is
   expected to be the original's; the T81 test leaves this turret out. Owed: capture B 13 (a mounted body on
   `mp51_turret03`).
-- **Open, named:** `TURRET_RATE_UNITS_READING` (s4; the gun's rate, and with it the turn above);
+- **Open, named:** `TURRET_RATE_UNITS_READING` (s4; read since, its capture owed);
   `TURRET_HOLD_PUSH_READING` (s4; the hold's push off blocked cells, `FUN_005169b0` and the table at 0x66a1b0, unread --
   a body beside a wall, `mp72_turret01`'s 1.07 behind its place, may stand elsewhere in the original); the mounted camera
   (partly read 2026-10-17, TURRET-RETICLE, s8.2: the mount keeps it on the body, `FUN_002956e0` D:L139716-139746, with a
@@ -1065,7 +1077,7 @@ feet still through two reads inside the mount clip and then moved 3.03 on the ho
   (OT.R59) takes the park's neutral commands through the same step (`PARKED_BODY_NEUTRAL_ADAPTATION`), so its steer and its
   re-lay run as a live seat's (PB-2c item 6); a silent seat runs no command, so neither runs; after the clip, a release or
   a death there is no steer and no re-lay. The re-lay holds a body against the walk's push-out only through the clip's 16
-  ticks, where the original's move takes no wall either. Tests: `roomTurrets.test.ts` "T81-4: the room's mount steer
+  ticks, where the original's move takes no wall either. Tests: another test "T81-4: the room's mount steer
   passes the turret's own hull ..." (RED 2.433, GREEN 0.215) and `turretHold.test.ts` "T81-4: by the mount clip's end the
   page's own mover is within 0.25 of the room's ..." (RED 1.905 apart at the clip's end; GREEN 0.032, the drawn step
   across the hold's start 0.225 -- the snap gone). Early in the clip the page trails the room by up to one steer tick's
@@ -1078,7 +1090,7 @@ feet still through two reads inside the mount clip and then moved 3.03 on the ho
   room's path mid-clip and 0.225 against 0.215 at the clip's end (T81-4's review F1, a scratch run on Crossroads, from
   12 behind); so the tick on the wire alone may not meet LATER 91's "within 0.25 through the whole clip" -- the page's
   steer place kept from the walker's push-out, as the room's, goes with it *(built 2026-10-17: LATER 91's page half,
-  below; was "goes with it", owed)*. PB-2c's pin in `roomTurrets.test.ts` moved 2.43 -> 0.215 (its title retitled, the registry
+  below; was "goes with it", owed)*. PB-2c's pin in another test moved 2.43 -> 0.215 (its title retitled, the registry
   with it). **What another page sees:** through the
   steer's 16 ticks the room's snapshots carry the body through the turret's own hull (its base, 1.07 from the hold's
   place), so another page draws the body passing through it onto the gun, as the original's body does. Owed: capture B 13
@@ -1149,38 +1161,13 @@ feet still through two reads inside the mount clip and then moved 3.03 on the ho
 - **LATER 96, the wire half: the steer keyed on the command sequence (2026-10-17, the Online seat, TURRET-STEER-SEQ;
   reading, pending review).** No new game value: the room's own count and order (`room.ts`) put on the wire. The mount's
   `turret` broadcast (`resolveMounts`) carries, beside `ticks`, `steer.after` -- `Player.sim.seq` at the send, the room's
-  command count for the mounting seat, in the numbers that seat's page sent (`NetClient.lastSeq()`'s). From the source:
-  (1) The count is the highest command the room has run **or passed over** for the seat: each command `run` runs sets it
-  (`p.sim.seq = cmd.seq`), a gap given up on after `GAP_WAIT` passes the lost numbers under the command run, and a backlog
-  dropped (`dropBacklog`, `BACKLOG_BOUND_PLACEHOLDER`) moves it past commands none of which run; `Room.binary` ignores
-  every command at or below it, so no command at or below `after` ever runs. It never falls (a spawn keeps it, `spawn`;
-  a resume clears the queue, not the count), so `after` is monotonic per seat. (2) The steer steps once on each command
-  the room runs above `after` (`run`: the step before the command's move) and on nothing else: a tick that runs no
-  command runs no step; a command lost past the gap's wait or dropped from a backlog is never run, so never stepped; one
-  arriving late at or below the count is ignored. A timed event's refusal -- 'stale' (`decide`), 'too many waiting'
-  (`timed`), 'its command never ran' (`settle`) -- is a round, a reload, a throw or an order, not a command: it moves no
-  step (the command it names ran, or did not, on its own). (3) The clip comes off on the 17th command run above `after`
-  (its 16 steer steps, s7.1), and the hold places the body on each command after (`holdStep`). **When the page counted a
-  command the room never ran** (its count ran ahead), the room is that many steps behind the page's steer through the clip
-  and comes off that many of the page's numbers later (`after + 18` for one lost); the room tells the page nothing of
-  it (a lost command has no event: the batch's redundancy and the gap's wait are its only cover), its snapshots carry its
-  own place, and the two meet once both hold the body at the seat (the hold lays the same place each command); a release
-  asked in that span is refused 'mounting' (`turretRequest`: the room's steer still runs, `FUN_00545ee0`'s first test,
-  s7.2). *(LATER 104, 2026-10-18, below: judged on the page's numbering since, `TURRET_RELEASE_SEQ_ADAPTATION` -- a
-  release past the page's own window is held while the room's steer runs and taken on the first command after its hold;
-  was refused 'mounting' whenever the room's steer still ran.)* (4) `resume.steer` is unchanged, `{ ticks, toward }` with no `after` (a page resumed mid-steer runs no own steer,
+  command count for the mounting seat, in the numbers that seat's page sent (`NetClient.lastSeq()`'s).  `resume.steer` is unchanged, `{ ticks, toward }` with no `after` (a page resumed mid-steer runs no own steer,
   `resumedAt`); a parked seat's neutral commands (OT.R59, `parkedStep`) are numbered on from the room's count, and the
   resume re-bases the page on `resume.seq`. Additive: an older page ignores `after`; an older room sends none, and the page
   keeps LATER 91's dating. **Read by the page since 2026-10-18** (LATER 96's page half, below; *was:* "Sent, not yet used: no page reads `after` until the gameplay seat's page half lands (today's `turretPage.ts` reads `steer.ticks` alone and dates the steer by its clock), so LATER 96's lag is not fixed by this half"); the merge controller's word (2026-10-17): the wire half lands alone, on its own review, to free `room.ts`. Unsettled, not pinned: a seat no command of which has run yet (`synced` false) has the count it
   joined with until its first command (`run` lifts it to that command's number less one), so a mount resolved before any
   command ran would carry that lower count -- not reachable by a page that walked to the gun, named for the page half.
-  Tests (`roomTurretTick.test.ts`, unit tests on the disc fixtures, Crossroads' `mp72_turret01`): "LATER 96: steer.after
-  is the seq of the last command the room ran ..." (`after` the count at the send and the page's sent number less one;
-  after command `after + k`, k steps, each moving the body; the hold on `after + 17`), "... monotonic per seat ...",
-  "... a command the room never runs is never stepped ..." (one lost past the gap's wait, then late: no step and no move
-  through the wait, the room one short of the page's count, its hold on `after + 18`), "... a timed event dropped mid-steer
-  ('stale') is not a command ..."; `roomTurretResume.test.ts` pins `resume.steer` without `after`. RED 5 failed, 2 passed
-  (7); GREEN 7 passed. The page half (keying `turretPage.ts` on its own commands above `after`, the latency bar of the
+   The page half (keying `turretPage.ts` on its own commands above `after`, the latency bar of the
   brief) is the gameplay seat's. *Was:* the mount's broadcast carried `steer: { ticks }` alone (0 from this room), and the
   page dated its steer on its own clock at the event's arrival (LATER 91's wire half, above).
 - **LATER 96, the page half: the own steer keyed on the command sequence (2026-10-18, PARITY-2; reading, pending
@@ -1351,7 +1338,7 @@ feet still through two reads inside the mount clip and then moved 3.03 on the ho
   ms 60/144 Hz, + 1 at 30 Hz and 0 ms) -- and its next command's push-out (`Walker.pushOut`, 2.431 off the turret's hull)
   moved the body, while the page held it on the hold's place, locked, until the room's event a round trip later: 2.431
   apart, then the reconcile's corrections overshooting by as much again -- 17 / 29 / 41 commands over 0.25 at 50 / 100 /
-  150 ms (60 Hz), the drawn step up to 2.836. **Built.** `TURRET_RELEASE_SEQ_ADAPTATION` (s4; a network adaptation):
+  150 ms (60 Hz), the drawn step up to 2.836. **Built.** `TURRET_RELEASE_SEQ_ADAPTATION`:
   - *The room* (`room.ts`): a dismount is kept (`Player.dismount`) and taken before the first command above its `seq` the
     room runs (`run` -> `takeDismount`, before the command's steer step and hold; a parked seat's neutral commands too),
     not at its arrival. Refused 'mounting' iff its `seq` is below the mount's window end (`Player.seatOff`: the broadcast's
@@ -1359,12 +1346,7 @@ feet still through two reads inside the mount clip and then moved 3.03 on the ho
     comes off, LATER 96), and the occupant told: its own `turret` event with `refused: 'mounting'` (protocol, cleared by
     the online seat), on no other event and to no other page. The merge controller's ruling (b): while the room's own steer
     still runs (a command lost mid-steer) a dismount past the window is held -- the steer runs to its end, the hold places
-    the body on its command -- and taken on the first command after the hold, never on the hold's own. One pending a seat:
-    a later ask replaces it when the pending one would be refused, or when both are past the window and the later names an
-    earlier command; else the pending one stands -- a seq claimed ahead delays only its own release (a million ahead never
-    releases on its own, and a sane ask after it replaces it), a stale one is taken on the next command the room runs, a
-    press repeated neither doubles the release nor counts a second drop. Cleared at the release, the mount, a spawn and a
-    resume.
+    the body on its command -- and taken on the first command after the hold, never on the hold's own. 
   - *The page* (`turretPage.ts`): `action()` sends the dismount, then -- its own clip off by its own count (`keyedStep`'s
     `off`; or a welcome's mount) -- predicts the release (`predictRelease`): the hold let go (`setHeld(null)`: the lock,
     the HUD's box, the trigger, the hold's place from the next command), `.RELEASE_TURRET` and the reversed clip from the
@@ -1378,11 +1360,10 @@ feet still through two reads inside the mount clip and then moved 3.03 on the ho
     move that command, the push-out off the hull at 0 ms too (LATER 109's), no network snap. The lost-command pin (above):
     taken on `after + 19`, page-room 0.080 at most. RED on the lane at 623aadd43: the grid 12 failed of 24 (2.431 apart at
     50-150 ms; the drawn step 2.836 at 50 ms 30 Hz, 100 ms 60 Hz, 150 ms 30 Hz), the lost pin and its control (the page
-    predicted nothing); `roomTurretTick.test.ts` "LATER 104 (the abuse cases)", "ruling (b)", "(a)" seq + 1,000,000, "(b)"
-    a stale ask, and "`refused` is on no mount broadcast ..." 5 failed; `roomTurrets.test.ts` "LATER 104: a dismount is
+    predicted nothing); another test 5 failed; another test "LATER 104: a dismount is
     taken on the first command above its seq ..." 1 failed; `turretPage.test.ts` "LATER 104: ..." 3 failed (the in-window
-    case held already). GREEN: all of them. Seven `roomTurrets.test.ts` pins re-expressed for the command (one step to
-    the release; the feet at the release's broadcast, before that command's move); `roomTurretAmmo.test.ts` unedited and
+    case held already). GREEN: all of them. Seven another test pins re-expressed for the command (one step to
+    the release; the feet at the release's broadcast, before that command's move); another test unedited and
     green. Owed: capture B 13 (a dismount's frame and the body after it).
 - **LATER 109: the release's reversed clip (2026-10-18, PARITY-2; reading, pending review).** LATER 104 found the room's
   release followed by the walk's push-out (2.431 off the turret's hull on the release's command, at 0 ms too). *The
@@ -1457,7 +1438,7 @@ feet still through two reads inside the mount clip and then moved 3.03 on the ho
   reversed clip stays allowed in the room (`FUN_005a6fc0` D:L462181-462190); the page offers none during the travel (its
   walk lock) -- owed (**F4**). **F3:** the own death ends the own travel (the `kill` naming this page). **F5:** the refusal's
   pin now watches every place laid on the tick after a told refusal (red with the clear removed: `[false, false, true]`).
-  *Measured* (unit tests, disc-backed where said): the room on MP72 (`roomTurrets.test.ts`, 41 of 41): a knock on the clip's 5th command carries the body over 1 to its right in 6 commands (was 0.152, laid back on the travel's path); a jump, a stance, the leans, the Action and a swap on each of the 17 commands leave the path, the stance, the jump count, the weapon, the peek and the airborne flag as the clean release's on both turrets, no climb behind `mp72_turret01` (was: a jump on the first); a door mid-clip dropped 'door: releasing' (was taken); a rifle claim mid-clip dropped 'fire: releasing' with no shot told, the same claim after the clip fired (`mp72_turret02`; was taken). The page (`turretPage.test.ts` 45 of 45, no game data): the own knock and death end the own travel (were laid back on it). `matchActions.test.ts` (28 of 28, no game data): a press from the dismount through dseq + 17 is the release's, held until let go, a fresh press after the firearm's (was the firearm's at once). MP51 `mp51_turret01` (`turretHold.test.ts` 73 of 73, disc-backed), unchanged by the fold: page-room 0.000 in all twelve cases, the room's body 3.166 back after 16, the drawn step 0.939 / 0.480 / 0.200 at 30 / 60 / 144 Hz. No assertion changed in the fold; no browser look, no capture.
+  *Measured* (unit tests, disc-backed where said): the room on MP72 (another test, 41 of 41): a knock on the clip's 5th command carries the body over 1 to its right in 6 commands (was 0.152, laid back on the travel's path); a jump, a stance, the leans, the Action and a swap on each of the 17 commands leave the path, the stance, the jump count, the weapon, the peek and the airborne flag as the clean release's on both turrets, no climb behind `mp72_turret01` (was: a jump on the first); a door mid-clip dropped 'door: releasing' (was taken); a rifle claim mid-clip dropped 'fire: releasing' with no shot told, the same claim after the clip fired (`mp72_turret02`; was taken). The page (`turretPage.test.ts` 45 of 45, no game data): the own knock and death end the own travel (were laid back on it). `matchActions.test.ts` (28 of 28, no game data): a press from the dismount through dseq + 17 is the release's, held until let go, a fresh press after the firearm's (was the firearm's at once). MP51 `mp51_turret01` (`turretHold.test.ts` 73 of 73, disc-backed), unchanged by the fold: page-room 0.000 in all twelve cases, the room's body 3.166 back after 16, the drawn step 0.939 / 0.480 / 0.200 at 30 / 60 / 144 Hz. No assertion changed in the fold; no browser look, no capture.
 - **LATER 124: the mount at its own command (2026-10-19, PARITY-2; reading, pending review).** LATER 116 decided a door,
   a switch's action, a bomb drop and a pickup at their own command; the mount was still taken at the first step after its
   arrival, its command run or not -- so a door at S and a mount at S + 1 arriving together with the room behind had the
@@ -1474,53 +1455,14 @@ feet still through two reads inside the mount clip and then moved 3.03 on the ho
   onward; what `FIRST_REQUEST_WINS_READING` stands for). Found, not built (not this row's): the original's client asks at
   most once per 2000 of the manager's clock (`FUN_0030d550`'s `+0x100`, its unit unread; D:L167867-167869), where the
   page re-sends a mount on every press (LATER 137, s7.10: its unit read, milliseconds; built).
-  **Built** (the merge controller's design (B), cleared by the online seat; `room.ts`): `resolveMounts` takes a queued mount
-  only at the first step's top after the command it names has run (`sim.seq` at or past its `seq`), else leaves it queued
-  -- PF.R28's lower seat id among the mounts taken at one step's top; `steer.after` the room's count at the take (at or
-  past the mount's seq). `MountAsk` carries `at` (the arrival's tick) and `staleAt` (the room's count then): the stale
-  bound is judged at arrival, as before, so a stall's burst and a dropped stretch refuse no honest mount (judged at the
-  take, a mount pressed in a 300 ms stall's 18-command burst was refused 'stale': the controller's ruling). A mount naming
-  a command more than `PENDING_TICKS` (600, the queue's 10 s) ahead of the room's count is refused 'ahead' on arrival; one
-  waiting longer than that is dropped 'its command never ran', as a timed event. A resume (`handBack`) and a leave or a
-  takeover (`drop`; the id may be the next seat's, `freeId`) clear the seat's waiting mount; `resetTurrets` clears them all
-  as before; a dead body's is refused 'not alive' at its take (its dead commands move the count); a parked seat's comes
-  due on its neutral commands. Named in the adaptation's doc: the take lags its command by up to a step; asks run in the
-  same catch-up step (a burst on `CREDIT_MAX`, HIGH-1's catch-up, a drained backlog) and a dropped backlog's asks
-  (`asksAt`) are judged unmounted; a round decided around the take is ordered by step, not exactly by seq; a mount after a
-  drop is judged on the room's last real body. *Not built* (the read's design (A), a possible later row): the mount queued
-  with the immediate asks in the seat's `pending`, decided after its own command's `settle` in order with them, the
-  step's contests by seat id through the run order.
-  *Measured* (unit tests, the MP72 fixture and the clips' pack; `roomTurretMountAtCommand.test.ts`, 11): F2's door at S + 1
-  and mount at S + 2 with the room behind -- the door used, the mount at a later step (was 'door: mounted'); the room one
-  command behind -- `after` = S + 1 (was S); a catch-up step (S + 1 .. S + 3 in one step, the mount at S + 1, a door at
-  S + 3) -- the door used, the mount at the next step's top, `after` S + 3; a 300 ms stall's mount -- taken, not 'stale',
-  `after` at or past its seq (was S); a 9 s stall's dropped stretch -- the mount naming 651, the room at 271 on its arrival,
-  the drop at tick 822 its last command 820: taken at tick 823, `after` 820 (was taken on arrival, the room far behind);
-  'ahead' at + 601, + 600 waiting (was both taken); the 600-tick window (was taken); the resume's and the leave's clears
-  (was taken, or 'mount: reach' on the new seat). RED 9 failed, 2 passed (the stale bound at arrival and the contest's
-  variant, green both ways); GREEN 11. LATER 96's harness (`turretHold.test.ts`, disc-backed MP51): `after - mountSeq`
+  **Built** (the merge controller's design (B), cleared by the online seat; `room.ts`): `resolveMounts`, with PF.R28's lower seat id. (The rest is not published.) LATER 96's harness (`turretHold.test.ts`, disc-backed MP51): `after - mountSeq`
   was -1 at 60 Hz and -2 at 144 Hz from 50 ms one way (14 of 73 red), now 0 in all 23 cases; the bars held -- page-room
   0.000 at the hold tick, the command's end within 0.25 (0.035 at 50 ms, 30 Hz), the drawn step 2.099 / 0.875 at 60 /
   144 Hz, the own clip 8-10 frames at 60 Hz and 19-24 at 144 (21 before at 50 ms), walked 1.364 at 60 Hz and 0.568 at
   144 Hz. Unchanged and green: `roomTurrets` 55, `roomTurretTick` 13, `roomTurretAmmo` 21, `roomTurretResume` 5,
   `roomNetHardening` 41, central's `room` 191, `roomHostile` 9, `roomFuzz` 7. No browser look; no capture (owed: capture
   B 13, a contested mount).
-- **LATER 140: a dropped or cut stretch inside the release (2026-10-19, PARITY-2; reading, pending review).** A stretch the
-  room drops (a backlog, HIGH-1; the intake's flood cut, LATER 136) laid each command's presses without `run`'s strip, so
-  a jump, a stance, a lean or a swap the page held through its reversed clip took effect in the room. `dropStretch` now
-  lays a command inside a running release (`Player.release`; a knock, a death or a mount ends it, as it ends `run`'s
-  strip) with `run`'s strip -- the stick zeroed, `RELEASE_HELD_BUTTONS` off -- judged by its own number against the
-  clip's span in the page's numbering, through the end's command (`releaseSpan.to` + 1, dseq + 17: the stick and the
-  presses are held through it, the asks to the 16th), as `TURRET_RELEASE_ACTIONS_PLACEHOLDER` and
-  `TURRET_RELEASE_STICK_PLACEHOLDER` hold them. The travel is not stepped by the stretch: the drop buys no movement, as
-  the mount's steer is not (above). **Named, not settled (its review's F3), as the steer's lag is above:** (a) the
-  overhang -- the room's travel steps only on the commands `run` runs, so after a stretch dropped mid-clip it runs on
-  past the span: a cut of dseq + 3 .. + 22 leaves it two steps in, and `run` holds the stick and strips the presses of
-  dseq + 23 .. + 37, which the page ran free from dseq + 18 (a jump on dseq + 25 is laid on the page and refused in the
-  room until the reconcile); (b) a dismount pending across a stretch (`takeDismount` runs only from `run`) takes the
-  mounted branch, none of its presses laid, and the release and its travel start that many commands late, at the first
-  command the room runs above it (`ASK_AT_COMMAND_ADAPTATION`'s named residue). An honest page sends none of the held
-  presses (its walk lock), so it sees no change; a modified page's are no longer taken.
+- This part isn't published.
 
 ### 7.10 The mount's repeat window (2026-10-19, PARITY-2 LATER 137; reading, pending review)
 
@@ -1548,7 +1490,10 @@ feet still through two reads inside the mount clip and then moved 3.03 on the ho
   past the clip, the release's 17 commands: about 0.6 s) was sent and taken; the original sends none.
 - **Built** (`turretPage.ts`, not a hot file; no wire or room change): `askAgain`, the page's `now()` from which a mount may
   be sent again; a mount press before it returns true and sends nothing; each mount sent sets it to `now()` + 2; a welcome
-  clears it (the turret objects made again). The dismount, its LATER 104 re-send and the prompt are unchanged. The page's
+  clears it (the turret objects made again). *(r0004, 2026-12-22, parity A12: a release of this page's own gun, a refused take
+  and a take the room undoes also set it, to `now()` + 1, `TURRET_MOUNT_REASK_READING`. A release the page predicts counts from
+  its press; any other from the room's event, a round trip late. If a refused word is lost on the wire, the room still holds
+  the reservation and drops the re-ask, which opens a new 2 s window: rare, left.)* The dismount, its LATER 104 re-send and the prompt are unchanged. The page's
   single-player and forge matches take the network branch too (SOLO_IS_NETWORK_READING, as the death camera does); the
   original's offline press mounts at once (D:L412075-412076).
 - **Not modelled, named:** (1) the library resync -- `DAT_00676698` is set from the host's stamp plus half the round trip
@@ -1563,7 +1508,8 @@ feet still through two reads inside the mount clip and then moved 3.03 on the ho
   101 cite `FUN_005a8850` as "holds a turret" alone. A row for the seat. *(Built: LATER 151, s7.11.)*
 - *Measured* (unit tests, no game data; `turretPage.test.ts`, "LATER 137", 6): the window's value; the first press
   unchanged; presses at + 0.5 and + 1.99 s send nothing, true, the prompt `turret_mount` (RED: 3 mounts); a press at + 2 s
-  sends; mount, dismount, a remount at + 1.25 s not sent, at + 2 s sent (RED: 2 mounts); a welcome clears it. No browser
+  sends; mount, dismount, a remount at + 1.25 s not sent, at + 2 s sent (RED: 2 mounts; since r0004's release deadline, 1 s
+  after the release); a welcome clears it. No browser
   look, no capture (B 13's remount owed).
 
 ### 7.11 The release's wait (2026-10-19, PARITY-2 LATER 151; reading, pending review)
@@ -1609,7 +1555,7 @@ feet still through two reads inside the mount clip and then moved 3.03 on the ho
   wait, the resume carrying the mount's `after`, is LATER 154 -- **built** (reading, pending review): the resume carries the
   room's `seatOff` (the mount's `after` + 75 in the page's numbering) and the page offers the release from that command
   (`MountMark.seatOff`), as the room takes it; `waitFrom` stays for an older room alone.
-- *Measured* (unit tests): the room on Crossroads (`roomTurrets.test.ts`, "LATER 151", with and without the clips): a
+- *Measured* (unit tests): the room on Crossroads (another test, "LATER 151", with and without the clips): a
   dismount naming `after` + 30 or + 74 refused 'mounting', the seat kept, + 75 taken (RED: taken at + 30); the page
   (`turretPage.test.ts`, "LATER 151", no game data): no prompt and no send at + 30 and + 74, the prompt and the send at
   + 75, a clock-dated mount at 1.25 s (RED: the prompt and the send at + 30); a welcome's mount and a resumed one 1.25 s
@@ -1675,7 +1621,7 @@ the e2e specs `turretMount.spec.ts` and `menuVigilance.spec.ts` expect 250/250/2
   release), arms `ReloadDelay` at the last round and on a mounted R (the rifle's reload no longer taken while mounted),
   drops a round inside it 'reload', walks at the landing, reloads a dry pull at once but on class 230, refills only at
   the round's reset, and tells the occupant alone its magazines (`turret` event `mags`: the rounds tell, the arm, the
-  landing, after a resume; protocol `TurretMags`). Tests `packages/match/test/roomTurretAmmo.test.ts`; the page's half
+  landing, after a resume; protocol `TurretMags`). Tests another test; the page's half
   (the box, the trigger's pause, R mounted, the `ReloadSound`) is the gameplay seat's. *Was:* "the room counts the
   turret's rounds as one, so the box goes to the next magazine at once and nothing pauses". **The original's reload, read 2026-10-17
   (TURRET-AMMO, issue #284; reading -- re-read at the decompilation, the ELF's bytes and the disc by a fresh reviewer
@@ -1780,7 +1726,7 @@ the e2e specs `turretMount.spec.ts` and `menuVigilance.spec.ts` expect 250/250/2
     slot `+0xc`; research 251 for `+0x10`, D:L418091 in `FUN_00550ef0`), the kit update runs from `FUN_005506a0`
     D:L417907 after the controller's `+0x3c` (D:L417905), and a controller update before the kit's would land R's reload
     one command earlier (N+29 / N+15). The room counts R's arm as the last round's. Tests
-    `packages/match/test/roomTurretAmmo.test.ts` "F1: ..." (four).
+    another test "F1: ..." (four).
   - *F4, the others hear it.* The landing plays the slot record's `ReloadSound` at the actor (`+0x1c`, D:L477484-477488)
     in the kit's frame, which the actor update runs with no locality test (`FUN_005506a0` D:L417907): the rifle's rule
     (`reloadSound`, `REMOTE_RELOAD_SOUND_READING`, `room.ts` `reload`). The room broadcasts `reloadSound` (the turret
@@ -1794,35 +1740,8 @@ the e2e specs `turretMount.spec.ts` and `menuVigilance.spec.ts` expect 250/250/2
     corrected at the merge of both halves (`agent/tammop`, 2026-10-17): heard by every page. (Was: "*Was* (the page
     half's s8 on `agent/tammop`, its :1149, not in this tree -- to be corrected where both halves merge): 'Heard on the
     occupant's page only (the room tells no other page the slot).'"; the narrow re-read's N2.)
-  - *F5, a dropped round tells.* The page spends its own predicted rounds between tells; a turret round the room dropped
-    (`'rate'`, `'reload'`, `'empty'`, `'swapping'`, `'binoculars'`, no weapon, no frame) set no tell, so the page could hold
-    a predicted 0 with `reloading` false -- the room, never having fired that last round, never armed the reload -- and
-    the trigger was dead until R. A turret round the room refuses for its occupant now owes the occupant its magazines on
-    each of these paths: every refusal inside `turretRound` (`turretDropped`); `fire`'s 'no frame' for a mounted body;
-    and, before `fire` runs, 'stale' (`decide`), 'too many waiting' (`timed`, `PENDING_MAX`) and 'its command never ran'
-    (`settle`, `PENDING_TICKS`) -- `turretFireOwed`, added by the re-read's N1, below. At most one tell a tick, to the
-    occupant alone (`tellAmmo`). The port's repair of its own prediction (the original has no such wire); no value of
-    the game's changes. The page's `tookMags` replaces its magazines with the room's at every tell, pinned on the page
-    since both halves merged: `turretPage.test.ts` "the review's F5: a predicted last round the room refused ... is not
-    final" (through the real `take` -> `tookMags`). (Was: "(the gameplay seat's source inspection); the page half is on
-    `agent/tammop`, not in this tree, so no page test drives the tell here"; the narrow re-read's N2.)
-    *Was:* "Every turret round the room drops for its occupant now owes the occupant its magazines (`turretDropped`;
-    `fire`'s no-frame refusal for a mounted body)" -- the three refusals before `fire` were missed.
-  - *The re-read's N1 (2026-10-17; the narrow re-read of this fold, PASS WITH FINDINGS, high; red first, room-only).*
-    'stale', 'too many waiting' and 'its command never ran' refuse a `fire` before `fire` runs, so they owed no tell. The
-    page's `stale` handler refunds only the rounds it holds in `sentFires` (`netPage.ts` :1567-1575), and a turret round
-    goes straight through the client's send (`matchActions.ts` :350), never recorded there: a stall that delivers more
-    than `FIRE_ARRIVAL_JITTER_TICKS` (3) commands before the round is decided could drop the magazine's last predicted
-    round -- F5's failure. Each now owes the mounted occupant its magazines (`turretFireOwed`); a body on foot, or any
-    other event, owes nothing. Tests `roomTurretAmmo.test.ts` "N1: ..." (three, one a path).
-    **Found, not built:** a turret round refused 'nofire' (`fire`, the playing motion's `NoFire` at its command,
-    `room.ts` :3494) -- and `fire`'s refusals after it -- has already been spent by `turretRound`: the round leaves the
-    magazine (and a last round arms the reload) though nothing is fired. It predates the fold; whether a mounted body's
-    clip ever carries `NoFire` while the page claims rounds (the mount clip `Stand -> Turret` before the hold) is not
-    read here, so no LATER row is opened: the room's order (`turretRound`'s spend before the `NoFire` test) is the
-    finding, for the turret's owner to settle. *Settled for 'nofire' by LATER 173 (s8.2):* the mount clip carries a bare
-    `NoFire ()`, and `fire` now refuses a mounted frame with no fire before `turretRound` spends (the console's gate
-    `FUN_005a7de0` at D:L476442 comes before its magazine `FUN_005bd530`, D:L476449); 'binoculars' still follows the spend.
+  - The console's gate `FUN_005a7de0` (D:L476442) comes before its magazine `FUN_005bd530` (D:L476449), and the mount clip
+    carries a bare `NoFire ()`. This part isn't published.
   - *F2, a reload running at a release* (`TURRET_RELEASE_RELOAD_READING`; not built). The room drops it with the slot; its
     comment had cited D:L412001-412006 for that ("goes with the slot"), which write no timer. `kit+0x820` is the kit's,
     and no writer of it is in the release path: `FUN_00545ee0` D:L411941-412024, `FUN_005c3c10` D:L478128-478154,
@@ -1933,7 +1852,7 @@ capture (none holds a mount, s8).
   `turretFrame` counts the pull's rounds (`roundsPerPull` of the held weapon's mode: one on SINGLE, from the let-go);
   `matchFirearm.ts` `turretRound` flies a class-230 round as a launcher's round (`FirearmHands.launched`: the flight and
   its `m203he_start` zAnim) from the room's line at `Muzzle_Velocity`, and draws no line.
-- Tests: `packages/match/test/roomTurrets.test.ts` "PAR-59 ..." (Crossroads' turret 1 standing in, holding MGL FRAG
+- Tests: another test "PAR-59 ..." (Crossroads' turret 1 standing in, holding MGL FRAG
   TURRET and its 72: no MGL map is a fixture), `packages/viewer/test/matchActions.test.ts` "PAR-59 ..." (and the PKM's
   AUTO unchanged), `matchFirearm.test.ts` "PAR-59 ...", `matchThrow.test.ts` "PAR-59 ..." (another page flies the room's
   round), `turretPage.test.ts`'s PAR-57 table test (230 in `rounds`, never in `turretRecords`).
@@ -1942,8 +1861,7 @@ capture (none holds a mount, s8).
   before the round record's `m203he_start` zAnim, as the carriers' M203 rounds, which take the same redirect
   (D:L479422-479426: ids 171-175 and 181-183), now do. *Was:* "the report and flash of the read above (`.M203_GREN`,
   `muzzle_m203` on the turret's node) -- the page plays the round record's `m203he_start` zAnim, as the carriers' M203
-  rounds do, which take the same redirect (D:L479422: ids 171-175 and 181-183) and are not built either". The room does not hold a pull to one round (it sees no
-  pull, as for the firearms, `fire`'s BL-1 note) -- the page's trigger does. Not run: a browser (the round's model, its
+  rounds do, which take the same redirect (D:L479422: ids 171-175 and 181-183) and are not built either". Not run: a browser (the round's model, its
   arc and blast on MP10, MP52, MP62 or MP73); capture B 13 (an MGL round's line, arc and report).
 - **The rendered spec (PAR-63, 2026-10-12, `agent/par63`):** `packages/viewer/e2e/turretMgl.spec.ts` mounts
   `mp10_turret_mgl` in the page's own match on MP10 and asserts PAR-57's box (24/24, 2 MAGS, `turret_mgl.tif`, SINGLE),
@@ -2108,39 +2026,19 @@ bounds, as the rifle's split. Unit tests and a headless loopback over the port's
   `matchMount.ts`; with none, or a zero cone, the gun's line exactly (the TURRET-RETICLE pin). `matchActions.ts`
   `sendTurretRound` calls `round()` first and claims `from: r.from, dir: r.dir`, the eye and the aim the camera's; the round's
   bloom (`MatchFirearm.turretRound`) comes after the roll (P1's review F2).
-- *The room:* `packages/match/src/room.ts` with `packages/viewer/src/net/shotCone.ts`. The occupant's `ShotCone` runs the
-  turret record from the mount (`setWeapon(t.record)`; a swap's end under the mount keeps it) to the release (the hand's
-  record again), at 'stand' whatever the body's posture (`AimMover.coneStance`, `TURRET_RETICLE_STANCE_READING`).
-  `turretRound`, after its gates and its rate, refuses a claim whose `dir` is no direction ('dir') or lies outside that cone
-  about its own `gunLine(clampAim(frame))` ('cone: cone'; `ShotCone.checkLine`: the neighbouring frames blended,
-  `CONE_WINDOW_PLACEHOLDER`, `coneSlackPx`, no eye and no bind) -- through `turretDropped` (TURRET-AMMO's F5), nothing spent
-  -- else spends the round, blooms the cone (`ShotCone.round` at 'stand': D:L475604 -> `FUN_005c5340` -> `FUN_005c3360`) and
-  fires from its own `muzzleAt` along the claim (the MGL's `turretLaunch` too). `TURRET_ROUND_LINE_PLACEHOLDER` became
-  `TURRET_ROUND_LINE_READING` (s4).
-- *The bloom across a swap* (the merge controller's point 1): `ShotCone.setWeapon` is `Accuracy.setWeapon`, which carries
-  the size and the knock (research 321 s3.2, `SWAP_KNOCK_READING`), so the room's carry is the page's. Measured: a 6-round
-  PKM burst, the dismount, then rifle rounds at once at 0.95 of the page's carried cone's corners -- all four accepted (the
-  carried cone 33.67 px, 0.05670; at the first rifle round the page 0.05530, the room 0.05642); and rifle rounds, the mount,
-  then turret rounds at once at the corners -- accepted (the page 0.02526 and 0.03200, the room 0.02526 and 0.03312).
-- *A refused round's bloom* (point 2): the original blooms only a round its kit's gate lets fire. `FUN_005c0fd0` asks the
+- *A refused round's bloom:* the original blooms only a round its kit's gate lets fire. `FUN_005c0fd0` asks the
   gate `FUN_005c0ae0` (D:L476569) -- the pull's count against the mode (D:L476439-476441), the `FireWait` timer `kit+0x81c`
   (D:L476446-476448), the magazine (D:L476449 on) -- and calls `FUN_005be9a0`, where the cone rolls (`+0x74`) and the round's
-  step blooms (`FUN_005c5340`), only when it passes (D:L476638; the dry pull fires only through a second pass,
-  D:L476622-476624; the reload's timer skips the gate, D:L476549-476567). The page's gate is the console's (`TurretTrigger`
-  at the record's cadence): it blooms every round it fires and none it knows the room drops (spent or reloading: `round()`
-  null; the binoculars: not asked). A round the room refuses 'rate' on its own clock (arrival jitter) has bloomed the page's
-  kit and not the room's, and the room does not bloom it (a refused claim widening the room's bound would let a spray of
-  refused claims open it): `checkLine`'s window absorbs the gap -- one 'rate' drop mid-burst leaves the rest accepted at
-  0.95 of the page's corners (PKM at round 2 and round 4; LMG at round 2, the page about 3.7 px ahead of the room until both
-  reach TargetMax).
+  step blooms (D:L475604 -> `FUN_005c5340` -> `FUN_005c3360`), only when it passes (D:L476638; the dry pull fires only
+  through a second pass, D:L476622-476624; the reload's timer skips the gate, D:L476549-476567).
+- This part isn't published.
 - *Measured:* PKM bursts at 0.95 of the page's corners all fired along their claims (the page 15 -> 31 px at 0.1 s a round,
   the room 15 -> 31.67); through the loopback on Crossroads' `mp72_turret01`, ten AUTO rounds: the room's muzzle 0.0000 from
   the page's drawn one, the lines within 2.6e-8 rad, every hit 0.0000 off the page's line (out to 3048.6 units), the burst's
   spread 0.0568 rad (the page's roll seeded since the review's F4; *was:* 0.050 off an unseeded `Math.random`); the page's rolls over 20000 rounds within +-radius, 70.4 / 70.8 per cent inside the inner half
-  (`signed u^2`: 70.7). Tests: `packages/match/test/roomTurrets.test.ts` "TURRET-CONE: a claimed line inside PKM TURRET's
+  (`signed u^2`: 70.7). Tests: another test "TURRET-CONE: a claimed line inside PKM TURRET's
   cone ...", "... an automatic burst ...", "... an older page's claim ...", "... MGL FRAG TURRET's launched round ...",
-  "TURRET-CONE point 1(a)", "point 1(b)", "point 2"; `packages/viewer/test/turretPage.test.ts` "TURRET-CONE P2" (four);
-  `shotCone.test.ts` "TURRET-CONE: the room's cone about the gun's own line" (three); `matchFirearm.test.ts` "TURRET-CONE P2:
+  "TURRET-CONE point 1(a)", "point 1(b)", "point 2"; `packages/viewer/test/turretPage.test.ts` "TURRET-CONE P2" (four); `matchFirearm.test.ts` "TURRET-CONE P2:
   turretCone() ..." and the wiring scan; `matchActions.test.ts` "TURRET-CONE P2: the claim is the page's drawn round ...";
   `turretConeLines.test.ts` (the lines agree).
 
@@ -2189,45 +2087,8 @@ bounds, as the rifle's split. Unit tests and a headless loopback over the port's
   "LATER 164 ...", "LATER 165 ...". Tests:
   `zoomTable.test.ts`, `sights.test.ts`, `matchFirearm.test.ts`, `matchActions.test.ts` "LATER 97 ...". *Was:* "; the
   THERMAL turret's 2 and the rest of the mounted zoom stay LATER 97's row". Test: `matchFirearm.test.ts` "TURRET-CONE review F2: mounted, the
-  zoom never reaches view 4 or above ..." (RED before: 4 at the mount). *The room, built:* `room.ts` `onTurret` strips
-  `Button.Scope` from a mounted command (the trigger, the view from the head and the binoculars pass), so the occupant's
-  `ShotCone` never takes the scope's sway box (`coneFits`' scoped branch, about +-0.042 x 0.019 on the stand rows, where
-  the cone is 0.0034-0.0590): a claim at 1.5 times the unscoped bound (the rest cone and its slack) is refused 'cone' on
-  PKM, LMG and MGL TURRET (RED before: taken on the LMG and the MGL, the frame scoped). Test: `roomTurrets.test.ts`
-  "TURRET-CONE review F2: Scope held while mounted ...". *The re-review's R1:* a scope raised before the mount is legal
-  (the mount sets the view from it, D:L412248-412254) and its scoped frames stood in the cone's window for the first six
-  commands mounted, and a claim dated on a pre-mount command was fired: `ShotCone.checkLine` now takes no scoped frame (no
-  mounted command is scoped, so a scoped one is the rifle's), and `turretRound` refuses a claim dated on a command run
-  before the mount ('before the mount', through `turretDropped`; `TurretState.mountCount`, the occupant's commands run at
-  the mount). Tests: `roomTurrets.test.ts` "TURRET-CONE re-review R1: ..." (three: the 1.5-bound claim after a scoped mount
-  refused on all three turrets, RED before; the pre-mount claim refused, RED before; honest first rounds accepted);
-  `shotCone.test.ts` "checkLine (TURRET-CONE re-review R1) ..." (RED before: the sway box took it). Pinned with them: a
-  dismount and a remount inside the window (a claim dated on the first mount's last command refused, `mountCount` moved
-  with the remount) and a second player on the gun the first just left (its own `mountCount`; its claim dated before its
-  mount refused; the first's opened cone, 0.95 of it, refused against its own rest cone, an honest round fired). *Was:* "so the
-  occupant's `ShotCone` never takes the scope's sway box".
-- *F1, two 'rate' drops in one burst -- `TURRET_JITTER_BLOOM_ADAPTATION` (s4), built:* `turretRound` splits the rate
-  check: early on the occupant's commands is refused as before, with no bloom (an honest page's claims are at least
-  `floor(FireWait x 0.8 x 60)` = 5 commands apart, above the cycle's 4.76); early on the event clock alone -- the arrival
-  bunched -- blooms the cone when the claim lies inside it and stands as the cadence's last round (`lastFire`), then is
-  refused 'rate', nothing spent. Measured: LMG TURRET with rounds 2+4 and 2+3 early on the event clock, PKM TURRET with
-  2+4 -- the rest of each burst accepted at 0.95 of the page's corners, the room's cone tracking the page's (LMG 2+4:
-  page 8.30 / room 8.58 px at round 2 ... 28.30 / 28.58 at round 12; RED before: 'cone: cone' from round 6, the room's
-  cone falling back to 6 px). The abuse case: claims sprayed six a command for 60 commands, every one early on the event
-  clock, bloom 12 times, 5 commands apart (the cycle 4.76), the room's size after each bloom equal to an honest burst's
-  after the same round (23.00, 27.67, 32.33, then 35); the reviewer's spray of claims outside the cone blooms nothing (a
-  pin). The command-early drops of the earlier point 2 still bloom nothing (one is absorbed by the window; two such, the
-  reviewer's probe A, are no honest page's). The occupant's tell re-syncs its magazines only (`turretDropped`'s comment
-  corrected: "the cone's too" was wrong). The jittered branch moves `lastFire` and not `fireClock`, and that fires no more
-  rounds: only an accepted round fires and it must pass both checks, the branch only ever raises `lastFire` (it runs only
-  when the command check has passed), so the command check after it is stricter and the event-clock check unchanged --
-  the console's one clock is the command clock here (the page's commands are its frames), the event clock the network's
-  guard over rounds the room fired, which an unfired round does not advance. Measured: claims every command for 60
-  commands, a third landing early on the event clock -- 8 fired (an honest page at the room's cadence over the span: 11),
-  4 jittered blooms, the fired rounds 5 or 10 commands apart and 5 or 10 ticks on the event clock (the cycle 4.76; the
-  rule's own floor, the cycle less `FIRE_ARRIVAL_JITTER_TICKS`, 1.76). Tests: `roomTurrets.test.ts` "TURRET-CONE review F1
-  (TURRET_JITTER_BLOOM_ADAPTATION): two rounds ...", "... the abuse case ...", "... (the pin kept) ...",
-  "TURRET_JITTER_BLOOM_ADAPTATION's fireClock pin ...".
+  zoom never reaches view 4 or above ..." (RED before: 4 at the mount). 
+- This part isn't published.
 - *F4:* the lines-agree test's roll is seeded; its burst's spread re-quoted above (0.0568 rad).
 - *F3:* research 321 s2.5's was-quote points here; `matchMount.test.ts`'s ACT-2 test retitled (research 250 and the
   parity registry follow, with a was-line in 250).
@@ -2236,44 +2097,7 @@ bounds, as the rifle's split. Unit tests and a headless loopback over the port's
 PARITY-2 LATER 107; reading; its fresh review PASS WITH FINDINGS, its one finding named below and filed as LATER 178).** *The rule:* the console fires the slot selected on the round's own frame
 (`FUN_005be9a0` on the kit's `+0x824`: D:L475994, D:L476624, D:L476638), and the turret's slot is selected only when the
 mount runs (`FUN_005463c0` D:L412217-412218; online at the new owner's arrival, `FUN_002c7d00` D:L168016-168019) -- one
-machine, the round and the slot read on the same frame, no judgement after the fact. *The port, before:* the room takes
-the mount at the step's top after the ask's command S has run (LATER 124, s7.9) and decides a round once the command
-after it has run, so a rifle round named S -- or S - 1, arriving late -- was decided with `p.mounted` set: `turretRound`
-refused it 'before the mount' (R1 above), nothing spent though the page drew it and spent it from its rifle magazine; and
-an R named S was taken as the turret's reload (`reloadTurret`). *Built:* the cone's frame records the turret held after
-each command (`viewer/src/net/shotCone.ts` `AimMover.turret` -> `AimFrame.turret`, set by `room.ts`'s cone tick from
-`Player.mounted`); `fire` judges a round whose frame holds no turret on the hand's path (`fireAt` with no turret: the
-rifle's magazine, rate, lock, muzzle and cone), the hand's record lent to the cone for the check and the bloom and the
-turret's given back; `reload` arms the hand's reload for an R whose frame holds no turret. *What the port adds:* a
-judgement after the fact -- the hand's round is decided after the commands run mounted since its command, so its bloom
-lands that late on the kit (at most `FIRE_ARRIVAL_JITTER_TICKS` commands, the arrival bound past which a round is
-'stale'). The lend is not lossless (its review's finding, source inspection): `Accuracy.setWeapon` carries the size,
-the knock and the burst but resets the sway's direction (`swayRate`) to the record's, and the round's step under the lent
-rifle record clamps the kit's size and knock to the rifle's limits -- so after a turret swung wide over those commands
-(past the rifle's `targetMax`), the room's turret cone can be narrower than the page's for the commands that follow, and
-an honest turret round at the edge refused 'cone' (LATER 178; since 2026-10-21 the round blooms at its own command and
-the commands since run again, below). R1's 'before the mount' in `turretRound` now refuses only a command of an earlier hold of the same turret (a
-dismount and a remount: its frame holds the turret, `frame.count <= mountCount`). Measured (unit test, the MP72 fixture's
-turret 1): a rifle round named S fires as the rifle's (one shot, the rifle 30 -> 29, the turret's 750 kept; RED before:
-'before the mount'), so does one named S - 1 arriving after the mount; its bloom on the kit equals the same round's
-unmounted (the pull +1, the rifle record's grow and knock; RED before: none); an R named S arms the rifle's reload lock,
-the turret not reloading (RED before: the rifle's lock -1); a modified page naming every pre-mount command in the history
-three times over while mounted fires one rifle round (S - 2), the rest refused (204 'stale', 8 'rate'), the turret's 750
-kept (RED before: none fired). Kept: a turret claim on an earlier hold's last command is still 'before the mount'.
-*Was (the other kept pin, restated by LATER 173 below):* "a rifle-shaped round named S + 1 is a turret round (the turret
-750 -> 749; LATER 173 is the page's round trip)". Tests:
-`roomMountRoundAtCommand.test.ts` (RED-1..4, the merge controller's PIN, the two kept pins). Restated with it (the merge
-controller's word): `roomTurrets.test.ts` "TURRET-CONE re-review R1, restated by LATER 107 ..." and "TURRET-CONE re-review
-R1 (pin), restated by LATER 107 ..." -- a turret-shaped claim (from the gun's muzzle) dated before the mount is the hand's
-now and is refused by the hand's muzzle check, 'fire: muzzle walled' (measured, both scope cases and the second player),
-nothing of the turret or the rifle spent and no turret tell owed. Restated again by LEAN-WALLED (issue #752 defect 2,
-research 390; 2026-11-09): the hand's start line meets only what the round's flight meets, and the one face between the
-head and the gun's muzzle is the turret's own model (`worldmodel/mp72_turret01/RMG_turret`, material 3, PENETRATION 1),
-so the start is no longer walled and the claim's forged eye is refused by the cone, 'fire: cone: eye' (measured, both
-scope cases and the second player); nothing spent or bloomed either way, only the reason moved. *Was (R1's two tests):* "is refused 'before the
-mount', nothing spent, the occupant told its magazines"; "its claim dated before its own mount refused". Left as rows:
-LATER 172 (the other P4 events judged by the present `mounted`), 173 (the round trip: rifle claims named after S, sent
-before the page heard the mount), 174 (the dismount's mirror), 175 (the kit's reload timer across `FUN_005463c0`).
+machine, the round and the slot read on the same frame, no judgement after the fact. 
 
 **The mount clip refuses every round (2026-10-19, LATER 173; reading, pending review).** The mount clip -- `Stand ->
 Turret` from the rifle, `Pistol stand -> Turret` from the pistol (`DAT_003df108`, `DAT_003df110`, D:L495413-495414),
@@ -2284,16 +2108,8 @@ over the whole play (`fireAllowed`: forward `phase > 1` never), so the console f
 the mount's 16 ticks (`FUN_005c0ae0` -> `FUN_005a7de0` D:L476442, the playing motion's flags through `FUN_0058a8c0`,
 D:L462612-462705) -- and refuses it a second way, whatever the `NoFire` or the item's class: `FUN_005a7de0` asks
 `FUN_005a7980(actor, 1)` (D:L462638), which answers while the current motion (`actor+0x534`, `FUN_00577e40`) is
-`DAT_003df108` or `DAT_003df110` (its list, D:L462480-462490; LATER 173's fresh review). The room's mount is a `SeatSteer` (`Player.seat`), not the walker's action, so `fireCapability` saw
-no motion and LATER 107's kept pin fired a round named S + 1 as the turret's. Now `aim` records the clip's `NoFire` at
-`SeatSteer.phase` (`fireAllowed` over `mountClipOf`), and `fire` refuses a mounted round on such a frame before anything
-is spent ('nofire'; `turretRound` spends first), telling the page `stale` -- its rifle round, sent before it heard the
-mount, refunded from `sentFires` -- and owing the occupant its magazines (`turretFireOwed`) for a turret round. A round on
-the ask's own command S (or S - 1, late) keeps LATER 107's hand's path: the mount is taken at the next step's top, so
-S's frame has no steer and no turret. Without the motion pack (no clip shape) the room runs no steer, so there is no clip
-to judge (a test room without the pack; the server loads it). Left: a page whose round trip exceeds the clip -- a rifle round named past it, sent before it
-heard the mount, is still the turret's -- and the page's own refusal over its own clip (`TurretPage.ownSteer`): LATER 191.
-Tests: `roomMountRoundAtCommand.test.ts` "LATER 173: ..." (two with the pack's clips; the dev-disc pin of both rows).
+`DAT_003df108` or `DAT_003df110` (its list, D:L462480-462490; LATER 173's fresh review). 
+Tests: another test "LATER 173: ..." (two with the pack's clips; the dev-disc pin of both rows).
 *reading (reviewed at r0004, W5 B6 2026-11-28), LATER 173: the kit's fire gate asks `CanFire` after the raise latch; `CanFire` refuses through the mount clip both ways (the NoFire walk; `IsChangingWeapons` names both r0004 mount clips). r0004 widens the clip to hand classes 0/3/4 and adds a mount veto; neither breaks the refusal.*
 
 **The page honours its own mount clip (2026-10-20, LATER 191; reading, pending review).** Mounted, the page's trigger is the
@@ -2313,92 +2129,13 @@ steer catches the room's count two steps a command, `TURRET_CATCHUP_STEPS_ADAPTA
 ..." (the clock, the table without `NoFire`, another body's mount, the keyed steer, a keyed mount heard late -- judged by the round's command); `actionWiring.test.ts` "LATER 191:
 ..." (lowered and not).
 
-**The other asks, and the dismount's rounds, judged by their command's turret (2026-10-20, LATER 172 and 174; reading,
-pending review).** *The rule:* LATER 107's -- the console acts on one frame, one machine: the slot in the hand is the
-turret's from the mount's own frame (`FUN_005463c0` D:L412214-412218) until the release (`FUN_00545ee0`
-D:L411941-412032), the round fires the slot selected on its own frame (`FUN_005be9a0` on `+0x824`), and the swap gate
-reads the actor's turret `+0xeb8` on the frame it is asked (`FUN_005a8cb0` D:L463174); PF.R31 refuses a mounted body's
-other events. *The port, before:* the room judged a `throw` (every kind), a `throwStart` and a hostage order at their
-arrival, and a door, a switch's action and a bomb drop at their decision (LATER 116), by `Player.mounted` then -- so one
-named on the mount ask's own command S arriving after the take was refused 'mounted', and one forged on the dismount's
-own command d judged after the release passed; and a turret round named d decided after the release (taken before
-d + 1, LATER 104) went down the rifle's path ('muzzle walled', though the page drew it), its R the rifle's reload. A
-mounted `throwStart` was tallied twice ('mounted' and 'shape'). *Built:* `Room.mountedAt` -- the turret the frame of the
-named command holds (`AimFrame.turret`), or the present `mounted` for a command with no frame (not yet run at an
-equipment use's arrival, dropped, past the history) -- judges `mountedRefused` and `decide`'s immediate asks
-(`MOUNT_ASK_AT_COMMAND_ADAPTATION`), the frame read only within `FIRE_ARRIVAL_JITTER_TICKS` of the body's newest run
-command (`decide`'s stale measure; the fresh review's F1: an older pre-mount command, still in the history, let a
-forged mounted page set off a Detonator or lay a charge at once from the turret); `fire` takes a round whose frame holds a turret the body no longer holds down that
-turret's path (`turretRound`, its record lent to the cone, the hand's given back; the count told to every page), refused
-'nofire' when named inside the mount clip (its frame's `fire` false, as LATER 173's mounted check; the fresh review's
-F2) and 'released' while another holds it, and `reload` arms nothing for such an R -- the release dropped the slot's timer
-(`TURRET_RELEASE_RELOAD_READING`) -- (`DISMOUNT_ROUND_AT_COMMAND_ADAPTATION`); `throwStart` tallies its shape and its
-mount apart. *What the port adds:* the turret round's bloom lands on the kit after the release (at most
-`FIRE_ARRIVAL_JITTER_TICKS` commands), under the lent record -- LATER 178's lossy lend, the other way (since 2026-10-21 bloomed at its own command, below). *Left:* an
-equipment use other than a throwable's is judged and laid at its arrival on the present body (its command often not yet
-run: the present `mounted`; LATER 205); a pickup is judged by `WorldDrops` on the seat's present `mounted` (LATER 204);
-a throwable sent before the page heard the mount is thrown from a mounted command (LATER 206); ~~a forged round on d
-spends past the turret's empty magazine or its reload (LATER 207)~~ (done 2026-10-26: judged on the hold's kept
-magazines and timer, `TurretState.released`). Tests: `roomMountRoundAtCommand.test.ts` "LATER 172
-RED-1..4", "LATER 174 RED-1..4", "LATER 172 F1", "LATER 174 F2"; restated (the merge controller's word):
-`roomTurrets.test.ts` "LATER 116 (e3's forged seqs), restated by LATER 172 ..." -- a door on d refused 'mounted'. *Was:*
-"one within the arrival's jitter before it passes -- the named residual". *Measured* (unit tests, one file each with the
-disc's env, 2026-10-20; no browser run): RED on the tests' commit, `roomMountRoundAtCommand` 8 failed | 9 passed (17) and
-`roomTurrets` 1 failed | 67 passed (68); GREEN on the build, 17/17 and 68/68, and the match process's replay
-(`central/test/matchProcessReplay.test.ts`, the room since the server split) 10/10. The fresh review's folds: RED on
-their tests' commit, "LATER 172 F1" and "LATER 174 F2" both failed (the S - 10 Detonator and Claymore reached their
-handlers, 'no claymore' and 'none left'; the clip round spent the turret 750 -> 749); GREEN on the folds merged with
-main 5b0e9ab27, `roomMountRoundAtCommand` 19/19, `roomTurrets` 68/68, `matchProcessReplay` 10/10.
+*The rule:* the console acts on one frame, one machine: the slot in the hand is the turret's from the mount's own frame
+(`FUN_005463c0` D:L412214-412218) until the release (`FUN_00545ee0` D:L411941-412032), the round fires the slot selected on
+its own frame (`FUN_005be9a0` on `+0x824`) and blooms the kit on that frame (`FUN_005c5340` then `FUN_005c3360`), after the
+accuracy tick `FUN_005c2670` (D:L476543; the fire D:L476624/476638), and the swap gate reads the actor's turret `+0xeb8` on
+the frame it is asked (`FUN_005a8cb0` D:L463174).
 
-**The lent round bloomed at its own command, the commands since run again (2026-10-21, PARITY-2 LATER 178; reading,
-pending review).** *The rule:* LATER 107's -- one frame, one machine: the round blooms the kit on its own frame by the
-slot selected on that frame (`FUN_005be9a0` on `+0x824`; the bloom `FUN_005c5340` then `FUN_005c3360`, `Accuracy.round`),
-and every later frame runs on the kit that round left. *The port, before:* the room decides a round once the command
-after it has run (`due`), so a round lent across a mount (`MOUNT_ROUND_AT_COMMAND_ADAPTATION`) or a release
-(`DISMOUNT_ROUND_AT_COMMAND_ADAPTATION`) was bloomed on the present kit after the commands run since, by the lent
-record's row, and those commands kept no bloom of it. Measured (unit tests on the MP72 fixture's turret 1, the gameplay
-seat, 2026-10-21; the page's cone is the room's own calls replayed in the page's order): the M9 in the hand at S (its
-`TargetMax` 26 against the PKM TURRET's 35), the turret swung from S + 1, the round decided after S + 3 -- the room's
-size 5.0 px under the page's from S + 4 to S + 18, its knock 2.1 px higher to S + 28; honest turret rounds at the page's
-cone corner on S + 17 and S + 18, the first commands past the mount clip, refused 'cone' (at 0.914 and 0.924 of the
-page's radius). Without the motion pack (no clip): a turret round at the corner on S + 1 .. S + 3, the commands run
-before the decision, refused 'cone' (0.993). The release's mirror (LATER 174's lend; `roomMountRoundAtCommand.test.ts` RED-4, the fresh review's F1, 2026-10-21): the commands run before the decision, d + 1 .. d + 3, 8 px narrower than the page's (its frames recorded without the turret round's bloom), level from d + 4 to within 1e-6 px; the kit 4e-15 off. *Was* (the read's figure, which RED-4 does not reproduce): "never narrower, up to 2.5 px wider".
-The sway's direction the row named (`setWeapon` resetting `swayRate`) does not bind: the cone's check reads the frame's
-sway limits (`coneFits`), not the direction. *Built:* `viewer/src/net/shotCone.ts` keeps, beside each frame, the command
-as the cone ran it -- the record, the trigger's and the scope's edges, its `Accuracy` input, the kit after it
-(`Accuracy.save`) and the rounds bloomed on it. A round named on a command after which a frame holds another turret, or
-none (a mount or a release run since), is bloomed at its own command: the kit put back as it stood after that command
-(`Accuracy.load`), the round bloomed by that command's record (`Accuracy.round`'s `weapon`), and every command since run
-again in the order the page ran it -- its record, its edges, its input -- its frame's cone re-recorded and its rounds
-bloomed by their own records; the record held now set last (`ShotCone.round`, `replay`). `room.ts`'s two adaptations'
-doc strings say so; no code of the room changed. *Its cost* (the merge controller's condition 2): at most the commands
-held after the round's -- 63 of the 64-command history. *Since LATER 248 (2026-10-21; reading, pending review):* every
-round with a command run since its own replays -- every round the room decides, which waits for the command after
-(`room.ts` `due`): the page ticks the cone before the round (`matchFirearm.ts` `gunFrame`, then `fireFrame`), as
-`FUN_005c0fd0` runs the accuracy tick `FUN_005c2670` (D:L476543) before the fire (D:L476624/476638); a round on the
-newest command, or one no longer held, replays none; a swap's press run since is taken too (LATER 210, done by it).
-*Was:* only for such a round (a mount or a release since; LATER 233's leave), an ordinary round bloomed on the present
-kit after the command since, one tick off the page; a swap's press run since not taken (a round named on the command
-before the press bloomed by the sidearm's row: LATER 210). *Restated* (the merge controller's word): `roomMountRoundAtCommand.test.ts` "RED-3: its bloom is the
-rifle record's ..." -- the size the page's (bloomed at S, then S + 1 run on the turret), its pull and knock assertions
-kept. *Was:* "the rifle record's grow" added to the turret's kit after S + 1 ran. Tests:
-`roomMountRoundAtCommand.test.ts` "LATER 178 RED-1" (S + 17, S + 18), "RED-2", "RED-3", "RED-4";
-`viewer/test/shotConeReplay.test.ts` (the cost: the worst case's re-run count and time, a release's, the ordinary
-rounds'); `central/test/matchProcessReplay.test.ts` "LATER 178: ..." (a turret game whose gunner's hand round, named on
-its mount ask's command, goes after the room ran a mounted command: the match process's room and today's give the same
-cones and verdicts). *Measured* (unit tests, one file each with the disc's env, 2026-10-21; no browser run): RED on the
-tests' commit (e79466d49's sources), `roomMountRoundAtCommand` 6 failed | 18 passed (24) -- RED-1 x2, RED-3 and LATER
-107's restated RED-3 refused 'cone' or held the clamped kit (size 24 against the page's 15), RED-2 0.046 off at S + 1,
-RED-4 (since the fresh review's F1, the frames compared first) d + 1 .. d + 3 8 px narrower, level from d + 4 -- and `shotConeReplay` 3 failed | 1 passed (4) (no replay: 0 commands re-run where 63 and
-54 are owed; the ordinary rounds' test passes before and after); `matchProcessReplay` 12/12 (its A=B case a guard: the
-gunner's late round sent and its shot told, 1 and 1). GREEN on the build merged with main 78c0526c7:
-`roomMountRoundAtCommand` 24/24, `shotConeReplay` 4/4, `matchProcessReplay` 12/12 (the late round 1, its shot 1, the
-cones and every frame identical), `roomTurrets` 68/68, `roomTurretTick` 13/13, `roomTurretAmmo` 21/21,
-`roomRifleJitterBloom` 6/6, `roomTurretMountAtCommand` 12/12, `roomNetHardening` 52/52, viewer `shotCone` 25/25,
-`accuracy` 41/41, `zoomTable` 63/63, `yawWinding` 14/14, `weapons.parity` 20/20, `turretConeLines` 1/1, `matchFirearm`
-79/79, `gameFrameHybrid` 8/8, central `roomSwapCone` 3/3 and `room` 193/193, tools `conventions` 105/105 and `sa3Move`
-33/33; none skipped. The replay's cost, the worst case (200 rounds, each re-running 63 commands): mean 0.044 ms, median
-0.035 ms, max 0.42 ms a round, under the test's stated 2 ms mean.
+This part isn't published.
 
 **Not built:** the camera's pitch. **Owed:** capture B 13 (a mounted HUD frame; a burst's spread at range; the pitch stops
 from behind). *Was:* "**Not built:** the cone's roll on the round (the row TURRET-CONE: the page's P2, `TurretPage.round`'s
@@ -2503,15 +2240,32 @@ fires the PKM's first pull on its press; the port's bit is `TurretTrigger`'s own
 rare one-frame difference, named in `RAISE_LATCH_FRAME_READING`, not built (F4). `RAISE_LATCH_FRAME_READING`,
 `MOUNT_RAISE_READING`.
 
-*The room* models no raise and judges a round at its command; it trusts the page's refusal (LATER 180's recommendation:
-a page that fires early gains at most two or three game frames once per lower). Named 2026-11-02 (P13, the
-online-parity sweep's AR-3 = WK-4; an adaptation, no original -- the game has no server): `ROOM_RAISE_TRUST_ADAPTATION`
-(`room.ts`, at `fireAt` and `launchRocket`); the room's raise, a headless `WeaponRaise` per seat mirroring the 5 s idle
-lower and the float32 step or carrying a one-frame named slack, is LATER 641.
+*The room*: not published.
 
 ### 8.5 The rocket launcher's raise (2026-10-20, PARITY-2 LATER 192's read; reading, pending review -- source inspection; LATER 192 and 185: the envelope step is byte-identical at r0004 -- reading (reviewed at r0004, W5 B2 2026-11-28))
 
 **R4P-247 (2026-11-23; reading, pending review; the timing captured x2, QL55B-PC2):** the raise does not kneel the body at once. BodySetState (r0004 0x58fcb0; r0001 `FUN_0058a6b0` D:L446812-446825), called from PopBlend (r0001 `FUN_0028da00` D:L135104), writes the posture of the blend a pop uncovers -- every pop, not only the raise's own end (seat-kill's fresh review; atlas-parity's mechanism review, CONFIRMED WITH CORRECTIONS, agent/spc-atlas; its brief named 0x58fcb0 as r0001's: it is r0004's): raised + `playedOutCommand`, the 84th command from the rifle's clip and the 82nd from the pistol's, 41 game frames after the set binds -- one command before `launcherBaseCommand`. The port: `Walker.followLauncherSet` latches the set at once (WEAPON-LINE reads the latch) and `endBody` writes the crouch when a forward raise comes off any way under the set (its end, a knock, a dance, the air) (`test/launcherRaiseCrouch.test.ts`). *Was:* the crouch on the raise's first command, ~1.4 s early.
+
+**The stance with the launcher up, traced (2026-12-22, LATER 2451; r0004, MP51, one host, one session; the record is
+`agent/spc-results-pc1` 895168326f, 2026-12-22-pc1-launcher-crouch).** Posture `+0x174`, request `+0x374`, the held set `+0x528`:
+- *The raise*: 34 of 34 raises crouched him, 42 to 44 frames after; the only other crouch was the one after a knockdown, (e). The port: 42.
+- *(a) The stance key*: the request 1, 0, 1; the posture stays 1; the launcher stays up. The port the same (LATER 504).
+- *(b) A shot*: nothing changes. The port the same.
+- *(c) The stand press, the rifle, the launcher again*: refused; the rifle stands him; the launcher crouches him again. The port the same.
+- *(d) A climb*: walking up to the wall lowers the launcher and stands him; after the climb it does not come back by itself. The port
+  lowers it by the stick (PAR-83). This leg is not held by a test here.
+- *(e) A knockdown*: posture 0 in it; once he is up, the request goes to 1 and the posture a frame later. The port left him
+  standing: cured (`LAUNCHER_CROUCH_KEPT_READING`).
+- *(f) The prone press*: the request 2, the posture 1 throughout. The port went prone: cured (`LAUNCHER_PRONE_PRESS_READING`).
+- *(g) Water*: every raise crouched him at both depths tried (the depths are not in the record). The port refuses a raise over 8.5 deep
+  (H123); not touched.
+**Why, as read** (corrected 2026-12-22 by both readers; was: "the ground step writes the request to crouch on each frame",
+said of every posture). (e): the step of a STANDING body (`FUN_0058bba0`, called for posture 0 alone, D4:L485827) writes the
+request to crouch on each frame under the launcher's set (D4:L485515-485516), so the man who has got up crouches. (f): a
+crouched body runs `FUN_0058a290` (D4:L485830) and a prone one `FUN_00589bc0` (D4:L485833), and neither has that write; the
+set holds no prone and no stand row, which fits the refusal, but the road from the request's 2 is not read. **Not read
+either**: a prone body with the launcher's set on -- every captured raise began standing; the port crouches him.
+Held by `viewer/test/launcherStanceLegs.test.ts` and `match/test/roomLauncherStart.test.ts`.
 
 With a LAW or RPG-7 in the hand the body runs its one envelope `actor+0x1160` under the firearm's times: the take-up
 `FUN_005c4b10` gives class 0x91 (`FUN_003d1d90` D:L324424-324428; ids 145-150) `FUN_005dffc0`'s (D:L478849-478857) and
@@ -2537,15 +2291,24 @@ part's `frame` (after `Play.frame`'s tick on both pages) asks it again while hel
 is dropped; the launcher dropped with no `equip` (OT.R59's resumed seat) or the body dead, its held trigger leaves the
 raise's feed too, so the idle's countdown lowers the body (the review's F1). The times stay `RAISE_TIMES` off a mount (`./matchFirearm` `kitFrame`). The page's count is the rifle's
 (`RAISE_ENVELOPE_STEP_READING`: once a game frame since LATER 185, 6 page frames after the press at 60 Hz from a
-fresh count; was 5, the page's step). `LAUNCHER_PULL_WAIT_READING`: only
-the raise's refusal is waited out. *The room* models no raise (`room.ts` `launchRocket` holds the take-up's
-`heldReadyAt` and the FireWait's `rocketWaitUntil` only) and trusts the page, as for the rifle (s8.4;
-`ROOM_RAISE_TRUST_ADAPTATION`, P13, LATER 641). Not built: another
+fresh count; was 5, the page's step). `LAUNCHER_PULL_WAIT_READING`: every refusal
+is waited out but a slot change (2026-12-22; reading, pending review). The kit's fire test, r0004 `FUN_005c77f0`
+(D4:L518112-518302), zeroes the pull's count `kit+0x818` with the trigger idle or just let go (states 0 and 3,
+D4:L518137-518170) and for nothing else; the raise, the count at its limit, the clip's gate and the rate timer `+0x81c`
+each only answer no (D4:L518172-518206); a round leaving adds one (D4:L517219). So a LAW pressed during its take-up, or
+let go and pressed again during the 3.6 s after a rocket, and held, fires on the first frame all allow it; one rocket a
+press. The RPG round's lock `+0x820` keeps the test from being asked at all while it runs, the frame it ends included
+(D4:L518305-518345): a trigger let go and pressed again inside that second is never seen up, and fires nothing until the
+next press. *Was:* `'the raise only'`, the pull dropped by the launcher's own wait. NOT KNOWN, the RPG-7 only: the page's
+wait after its rocket is a floor (138 game frames, `RPG_AFTER_SHOT_CLIP_READING`: the after-shot clip that starts as the
+lock ends may hold the fire longer), and a held trigger now always takes that floor. The take-up against the room's
+count (`match/test/heldLauncherTakeUp.test.ts`): from the rifle the page is never early at a steady rate; from the pistol
+(1.3776 s is 82.66 of the room's ticks, held to 83) a page above 60 Hz can be one command early, taken all the same
+while the room is a command behind the page, as it runs, and refused `stale`, the round given back, when it is level.
+ Not built: another
 console's copy of the body does not raise at a launcher's press -- the wire's trigger is the firearm's
 (`REMOTE_HAND_RAISE_READING`); the launcher set's Fire versions, read 2026-10-26 (LATER 203; reading, pending review): `FUN_005e0690` (D:L494632-494822) runs per anim set (D:L495590-495595) and records a set's pairs only for types its own table resolves (`FUN_005e1bf0` the Fire pair, slot +4, D:L494790-494801, D:L495177-495187; `FUN_005e1af0` the Pistol fire pair, slot +6, D:L494802-494819, D:L495042-495080; `FUN_005e1cf0` the Pistol version, slot +2); the Fire and Pistol fire types are rows of `animset.rdr`'s "Seal anim set" alone, and an `include` (GLOBAL) is copied in after the pairs are registered (`FUN_005e3940` -> `FUN_005e3740`, D:L495604, D:L495624-495746; its pair table copied too, D:L495664-495684 -- so what holds is that GLOBAL's 110 rows carry no Fire or Pistol fire type at all, `animset.rdr` "GLOBAL" `anim_set_anims` `type_name`, read through the repository's readers; the 24 Fire and Pistol fire types are "Seal anim set" rows), so the "launcher anim set" (its own rows: "Crouch" `seal_launcher`, "Crouch step" `seal_launcher_step` and the raise and reload clips) records none; and `FUN_0057a330` adds no Fire layer while that set is current (D:L438829) and reads the aim's weight as 1.0 under it (D:L439153-439154). The page now does the same with the launcher up (`play.ts`: no Fire layer, the aim's weight 1); the set's body, read 2026-10-26 (LATER 504; reading, pending review): the raise calls `FUN_0058c350(actor, DAT_0044d408, 0x12, 1, 0)` (D:L462105), which makes the set current (`+0x528`), resets the clip stack, pushes type 0x12 "Crouch" -- the set's own row, `seal_launcher` -- at posture 1 and writes the stance request `+0x374` = 1 (D:L447957-447995), then the raise clip on top at posture 1 (D:L462109-462116); and under the set the stand state `FUN_00586570` writes the crouch request every frame (D:L444853-444855) (skipped while the carry's link `+0xeac` is set and the top clip's `+0x78` non-zero, D:L444814-444822 -- the launcher is not raised while carrying, and the port carries no body, LATER 494), the crouch entries accepting it at any depth (`FUN_00581990` D:L442539-442541, `FUN_00584c60` D:L444069-444071; `FUN_005857e0` D:L444340-444342 is the launcher's selectability test, research 181 §2.6, not a crouch entry -- *was* listed as one) -- so the body is on the set's "Crouch" row whenever the launcher is up, and a standing body never shows under it (the set has no "Stand" row and needs none); a stick past 0.1 on that row cuts it (`FUN_00550ef0` D:L418263-418266, the moving lower) and, with `FUN_005a7ab0(actor)` 0 (D:L418267), gives the previous set (`+0x52c`) back with the request 0 (D:L418268-418272) -- and the still lower's end the same through `FUN_0058c4a0(actor, previous set, 0)` (`FUN_005a60d0(.., 4)`, D:L461769-461771): the "Stand" row at posture 0, so the body stands again at either lower. `FUN_0058c350` does nothing when the set is already current and its fifth argument is 0 (D:L447966-447967). Built 2026-10-26 (LATER 504's port half): `Walker.launcherSetOn` (the page's `WalkMode.launcherSetOn`, the room's `launcherSet` at the command) kneels the mover at the set's start and stands it at its end, with no transition, and keeps the crouch for a stand press under the set (`retryStance`: a stand press under the set leaves the body crouched: from posture 1 the crouch state's stand (`FUN_00552d60` -> `FUN_00552ec0` D:L418880 -> `FUN_00581dc0` -> `FUN_00581c10`) pushes the "Walk" row (type 2, moving, D:L442635) or "Stand -> Crouch" reversed (0x11, D:L442640) at posture 0, and neither resolves under the launcher set -- not among its own rows nor GLOBAL's (`animset.rdr` "launcher anim set", "GLOBAL" `type_name`) -- so `FUN_00588bc0`, after `FUN_0058c820`'s remap through the set's pair table (D:L448153-448194: the type unchanged when the set holds no pair, as the launcher set holds none, LATER 203), pushes nothing (D:L446078-446080; the rows' absence pinned by `tools/test/launcherSetRows.test.ts`, the dev disc) and the stance word stays the top clip's, crouched; the request lingers until either lower writes Stand; the set followed at the tick's start, the port's frame order, so the stick's lower stands one command after the original's in-frame push, D:L418270; the set's change cross-faded, `FUN_0058c350` D:L447976, D:L447993; *was* cited to the stand state's crouch request D:L444853-444855, which is not the press's path); the animator draws the set's rows (`LAUNCHER_ANIMS`: `seal_launcher`, `seal_launcher_step`); a prone press under the set is `Walker.LAUNCHER_PRONE_PRESS_READING`. *Was:* the body kept standing through the raise on the rifle's stances; *was* unread, the port's `./weaponPose` keyed on the rifle's clips; a launcher press in the binoculars raises nothing and,
-held as they close, fires nothing, while a refused pull held through them fires as they close (LATER 202). Seen, not this row's: `FUN_005a7de0`'s NoFire test follows the raise
-test for every class (D:L476442), while the page's launcher trigger asks no `walk.fireAllowed()` and `launchRocket` no
-`frame.fire` (LATER 199).
+held as they close, fires nothing, while a refused pull held through them fires as they close (LATER 202). 
 
 ### 8.6 The kit's timer at the mount (2026-10-21, PARITY-2 LATER 175's read; reading, pending review -- source inspection)
 
@@ -2570,14 +2333,7 @@ test for every class (D:L476442), while the page's launcher trigger asks no `wal
   C1.1) the magazine went in a frame after R, before the reply; the loss is the Spas 12's and JACKHAMMER's (0.5 s) and
   the 870's (1 s). A forced release (the knock, `FUN_0057e770` D:L440995) inside the turret's `ReloadDelay` is the one way
   `TURRET_RELEASE_RELOAD_READING`'s case arises.
-- **The port (LATER 175, `agent/l175`).** The page offered the mount under the kit's lock (`turretPage.ts` `target`) and
-  the room took it (`room.ts` `resolveMounts`): now `TurretPageDeps.kitLocked` (wired by `matchActions.ts` from the
-  firearm's `Fire.state`) and the room's `mountKitLocked` at the ask's command refuse it ('mount: reload'): either
-  weapon's lock spanning that command's count, from its start (`Player.lockStart`, kept by `setLock`) to its end
-  (`reloadUntil`), the reload's delay window (`pressWindow`, LATER 72), or a reload named before the ask and still
-  waiting. The span is bounded below (the fresh review's F1): a lock armed on a later command -- R on A + 1 after the ask
-  on A, the commands in one read -- does not cover the ask, which the original takes (the take tests no lock,
-  D:L412130-412166); was: refused, `reloadUntil` alone.
+- This part isn't published.
 - **The mount and R on one command** (`MOUNT_SAME_COMMAND_RELOAD_READING`, 2026-10-21, the controller's ruling "read
   the order first"; reading, pending review -- source inspection). In one frame the player controller's tick
   `FUN_00594cf0` (`CSealCtrl` slot +0xc, run from `entity_pre_tick` `FUN_00551ec0` D:L418526; research 251) reads the
@@ -2593,89 +2349,21 @@ test for every class (D:L476442), while the page's launcher trigger asks no `wal
   kit's post-tick (D:L50929) and builds the prompt's mask after both (D:L50856 -> D:L56695 -> D:L73390): a press in
   frame f reads the mask built at the end of f - 1, so a
   lock armed on the ask's command K -- a reload's start, or an after-shot's round (the kit's frame, `FUN_005c0fd0`) -- is
-  armed before K's mask, and the offer is refused. The page names the ask and R's press `lastSeq()` (`turretPage.ts`
-  ~:720, `netPage.ts` ~:1147), the command the last frame sent, and a reload's start and a round the command its own
-  frame has just sent (`Fire.update` in `fireFrame`, after `walk.frame`; `netPage.ts` ~:1140, ~:1150): R pressed in the
-  ask's frame starts on K + 1 or later, past the span. So the room's span covers a lock from its own command, either
-  kind (`lockStart <= count`). *Was:* a reload's span started after its own command (`lockStart < count`), and an
-  after-shot's "likely taken too", its order unread -- the gap-0 fitted to a test that named the reload on the ask's
-  command by hand, really R a frame before the ask. Online the R pressed in the ask's frame lands on the rifle, the
-  client on foot until the reply (LATER 217); the room judges it mounted (LATER 243). The press window counts only
-  commands after the press's (`seq > from`), which agrees; the waiting reload counts only one named before the ask's
-  (`ev.seq < seq`), and no waiting round was read: with the room keeping pace, a reload or a bolt's round named K still
-  waited for K + 1 (`due`) when the ask on K was judged, and the mount was taken. LATER 223's paced half (the
-  controller's second hunk): `resolveMounts` holds an ask until the reloads and rounds named on or before its command
-  are decided, so the lock armed on K is there when the gate is judged. The cost: a mount whose own command K carries
-  a reload or a round is judged once K + 1 has run, so its `after` is K + 1 (LATER 96's steer and LATER 236/237's
-  re-derive follow `after`), and a same-step tie with another asker may shift (PF.R28's lower id is per step). The
-  review's F2: the room settles the waiting events after each command it runs (`run` -> `settle`), so an in-order
-  page's hold ends at K + 1; an ask held more than `FIRE_ARRIVAL_JITTER_TICKS` past its command waits on an event stuck
-  behind one named ahead (only an out-of-order page) and is refused 'stale', not taken late. A waiting round or reload
-  past its own stale bound (`decide`'s) that is not stuck -- a backlog drop or the intake's cut left it due and
-  undecided, the lossy link's round named in the dropped stretch -- holds nothing: it arms no lock, and the mount named
-  there is taken at the next step's top after the drop, as LATER 124 rules. The page reads the lock in seconds
-  (`Fire.state`) where the room counts commands (LATER 221). Not built:
-  the round trip's R (the page's rifle reload, the room's `reload` on a command run mounted taken as the turret's, the
-  rifle's magazine split between them; LATER 217), the page's rifle lock frozen while mounted (`matchFirearm.ts`
-  `fireFrame`; LATER 218), the release offered under the turret's `ReloadDelay` (LATER 219), and the gate's other terms
-  -- a launcher's lock, a throw, the swap -- which `kitLocked` (the firearm's `Fire` alone) and `mountKitLocked` do not
-  ask, nor any other action context (LATER 220).
-- **Two narrow edges** (the fresh review of the folds, 2026-10-21, source inspection; reachable only by a page that breaks the rules, since the honest page's `kitLocked` is on through the delay and the clip): a reload's span starts after its own command, so an ask named on the very command its clip starts, just past the press window, is taken where the original's offer that frame was made under the running timer; and `lockStart` holds only the latest lock, so an ask covered by an earlier lock is no longer covered once a newer one is armed before the mount resolves. Named here, not built. A third, a forged page's (LATER 249's review F2, 2026-10-21, source inspection): R pressed with a real `ReloadDelay` in a frame that sends no command (its press naming K), then the ask in the next frame (naming K too) -- the room takes it, `pressWindow` counting only commands after the press's (`seq > from`, `room.ts` ~:3102), where the original refuses it: R armed the kit's timer in frame f - 1's pre-tick (`FUN_00594cf0` D:L453460-453463), before the mask the ask reads. Only a page that breaks the rules sends it, since the honest page's `kitLocked` holds through the delay. Named here, not built.
-- **The arrival tie** (LATER 249, `agent/l249`, 2026-10-21; reading, pending review -- source inspection and unit tests).
-  The page's walk runs the 60 Hz ticks off the frame's time and sends one command a tick (`WalkMode.frame` ->
-  `setNetTap`), so a page drawing above 60 Hz runs frames that send no command: at 120 Hz every other frame, at 144 Hz
-  two in a row at times (`walkFramePacing.test.ts`). Such a frame's lanes (the ask, R's press: `lastSeq()`,
-  `turretPage.ts` ~:720, `netPage.ts` ~:1147) and its `fireFrame` (a round, a reload's start: `netPage.ts` ~:1140,
-  ~:1150) both name the command the last sending frame sent, so an ask and a lock's event sent after it share the
-  ask's command K: a bolt's round in the ask's own frame (120 Hz), a round in the next frame that sends none (144 Hz),
-  a reload's start a short `ReloadDelay` after a press in the ask's frame (144 Hz, the default 0.01 s), and a launched
-  round, arriving after the ask at any rate (*corrected 2026-11-02, P4 / LATER 637:* this line said the room decides a
-  launched round "at its arrival on its own count (`launchRound`)"; since P4 it is decided at its command, through
-  `timed` -> `decide`, on that command's frame and count, as a rocket's since LATER 501).
-  Each was refused 'mount: reload' (`lockStart <= count`) where the original takes it: in its frame the press runs in
-  the controller's pre-tick (D:L50922; the frame running them at D:L50801) before the kit's post-tick arms a lock
-  (D:L50929), and reads the mask built at the end of the frame before, so a lock armed in the ask's own frame or a later
-  one is not in the mask the ask read. The room orders two events on one command by their arrival on the seat
-  (`Player.arrivals`: each mount ask and each timed event stamped at receipt -- since P4 a launched round among them;
-  before, it was stamped at its decision -- the
-  page's send order, TCP's, and the page's latency injector's since LATER 249: its outbound reliable messages wait in
-  one queue drained by one timer, `client.ts` `delayed` -> `pumpReliable`, not a delay each -- a browser truncates
-  `setTimeout`'s delay to whole milliseconds, so a later message clamped to an earlier one's due could fire up to 1 ms
-  before it, LATER 249's review F1): on the ask's own command a lock whose event arrived after the ask does not cover it (`mountKitLocked`, `Player.lockArrival` kept
-  by `setLock`), and a waiting round or reload on K that arrived after the ask does not hold it (`resolveMounts`'
-  `held`), so such a mount's `after` is K, not K + 1. A lock armed by an event that arrived before the ask on K covers
-  it, as before. Not built: the original decides on its 29.97 Hz game frame, so a round in page frame f - 1 and an ask
-  in f can share a game frame and be taken where the room's 60 Hz commands refuse (LATER 259, PF.R8's transport); a
-  swap pressed in a frame that sends no command (LATER 260).
+  armed before K's mask, and the offer is refused. 
+- This part isn't published.
 - **A1, branch A: the room's side of the mount's round trip** (LATER 239, 217, 218, 243; 2026-10-22, `agent/a1-room`;
   reading, pending review -- source inspection and unit tests). The original's host grants a mount at once and the grant
   is every console's take (`FUN_0061e6d0` D:L529427-529433 -> each peer `FUN_0061e7f0` D:L529455-529466 ->
   `FUN_002c7d00` D:L168019 -> `FUN_005463c0`), so the asker is on foot until it hears the grant: its R, its Down, its
-  throw, its door and its rifle round in that trip are the foot's. The room now matches that, in two halves:
-  - *The reservation, at the ask's command K* (`resolveMounts` -> `reserve`): every grant check stays there
-    (MOUNT_GRANT_CHECKS_ADAPTATION -- LATER 175's gate, LATER 223's wait for a reload or round named on or before K with
-    its F2 'stale' bound and the lossy-link exception, LATER 249's arrival tie, PF.R28's lower seat id among one step's
-    asks, the reach), and the occupant is set and told to every page at once (`turret`'s `reserved`, the original's one
-    word); a second asker is refused 'occupied' from K on, the reserved seat's own second ask 'mounted'. A worded ask is
-    also refused as the asker's own ask refuses it (`FUN_00546210`; the fresh review's fold): under a knock-down fall
-    ('fall', D:L412059-412062, no locality gate) and while a `Stand -> Turret` clip plays, forward or reversed
-    ('mounting', D:L412066-412069: the dismount's reversed clip). Its third, `+0xeac` (D:L412071-412073, a restraint or
-    stab victim), is the campaign's alone (research 189, 194). An older page's ask keeps its path (LATER 109 takes it over
-    the reversed clip).
-  - *The take, before the command M its page names* (`mountTake`; `run` -> `takeMount`, beside `takeDismount`): the
-    commands below M run on foot, as the page ran them, and M runs mounted. The word is refused 'stale' at or below K,
-    'ahead' past the seat's newest command + FIRE_ARRIVAL_JITTER_TICKS (the reservation stands), 'not reserved' when
-    there is none; one naming a command already run is taken before the next (the page re-keys on the take's
-    `steer.after`). With no word inside 2 s (MOUNT_WORD_BOUND_ADAPTATION, the ask's window) the room took the body at a
-    step's top on its own count -- since LATER 1886 (2026-11-30, R143(a)) it RELEASES the turret there instead, the body
-    never taken (s8.8's "The take as built"). The take trusted the grant in r0001 (`FUN_005463c0` D:L412095-412318: no
-    occupancy, reach, facing or gate test; r0004 re-asks the turret's test at the take, LATER 1673 / 1886) and refuses on
-    its own terms: dead or dying (D:L412134-412139; a death in the trip releases at
-    the kill), a knock-down fall on top (`FUN_00588030` D:L445700-445713, `mountFallRefuses`) -- 'mount: fall', the
-    turret released to every page (`FUN_002c7a60(turret, 1)` D:L412167-412186 -> each peer `FUN_00545ee0`). A leave
-    releases (`FUN_00612e48` D:L521601-521617 -> `FUN_002c7d00` -> `FUN_00545ee0`), and so does a resume (the old
-    page owed the word). Taken: `mountCount` = M's count - 1, `steer.after` = M - 1 (LATER 96's catch-up zero on the
-    worded path), `seatOff` from it (LATER 104, 151), the cone's record the turret's from M.
+  throw, its door and its rifle round in that trip are the foot's. The room now matches that.
+  - *The original's refusals.* The asker's own ask (`FUN_00546210`) is refused under a knock-down fall (D:L412059-412062, no
+    locality gate), while a `Stand -> Turret` clip plays, forward or reversed (D:L412066-412069), and for `+0xeac`
+    (D:L412071-412073, a restraint or stab victim), the campaign's alone (research 189, 194). r0001's take (`FUN_005463c0`
+    D:L412095-412318) has no occupancy, reach, facing or gate test; it refuses dead or dying (D:L412134-412139) and a
+    knock-down fall on top (`FUN_00588030` D:L445700-445713), the turret released (`FUN_002c7a60(turret, 1)`
+    D:L412167-412186 -> each peer `FUN_00545ee0`). A leave releases (`FUN_00612e48` D:L521601-521617 -> `FUN_002c7d00` ->
+    `FUN_00545ee0`).
+  - This part isn't published.
   - *The pop* (the push read: `FUN_005a6fc0` D:L462175-462200 -> `FUN_0058c4a0` -> `FUN_0058c350`
     D:L447957-447994; `../net/blast` `mountPop`, `Walker.mountTake`): the overlay cleared (D:L447983), the stack popped
     whole -- `FUN_0058a5e0(actor, 0, 1)` (D:L447984) pops while it holds more than 0, every play (D:L446796-446798;
@@ -2708,38 +2396,11 @@ test for every class (D:L476442), while the page's launcher trigger asks no `wal
     to its end and lands nothing (MOUNT_CARRIED_AFTERSHOT_PLACEHOLDER). A reload or a round named before M and decided
     after the take is the hand's (LATER 107's path) and is cut and carried there alike. The hand's throw request
     (`throwStart`) is dropped: nothing thrown (the take-up's power 0, `FUN_00592d40` D:L478915).
-  - *The older page* (the controller's call 1): an ask without `word` is reserved and taken at once, as before A1 -- no
-    reservation told, no pop, no carry, `steer.after` the room's count (LATER 124's K, LATER 223's K + 1 when held) --
-    so every suite that asks without the word runs unchanged, and the A=B rig's gunner sends none on branch A. Its
-    take keeps today's no-pop (a crouched mount stays crouched in the room): a latent gap, retired with the older path
-    at the next protocol bump (LATER 303).
-  - *The transport* (the merge controller's pipe-order question, settled): a page's game socket is spliced as raw TCP by
-    the host's door to the match process (`packages/host/src/door.ts` ~:18-24, `splice` ~:426, `client.pipe(up);
-    up.pipe(client)` ~:464-465), which does the WebSocket handshake itself; `packages/match/src/pipe.ts` carries only the
-    supervisor's control messages. A seat's text and binary frames ride one TCP stream, so a `mountTake` reaches the room
-    before the command it names. **No injector change (dropped for good, the merge controller's word 2026-10-22; branch B
-    does not re-add it):** only the page's latency injector (`?lag`, `client.ts` `delayed`) can let a command pass a
-    reliable message still queued, and the order does not matter to the mount: the room takes a late word (a word for a
-    command already run is taken before the next), and the page re-keys on the take's `steer.after` (branch B). The
-    cleared hunk (a command joining `reliableQ` while a reliable message waits) turned turretHold's netRig red (52 of
-    73), and the pump tried with it (the next timer armed from the clock the drain reached) is rejected: it left
-    turretHold red too -- B129's seam, a rig that fakes `setTimeout` alone (HAZARDS, "tests"). That is true of the word,
-    not of a late `reloadPress` (the fresh review's fold): a press reaching the room after the take is not carried --
-    `reloadPress` returns for a mounted body (`room.ts` ~:6359) -- so the delay it names is lost on the turret's slot.
-    It cannot happen on the door's one TCP stream (the press is sent before the command M it precedes); it can under
-    `?lag`, where a command may pass a reliable message. Owed to branch B's rig: its `?lag` runs meet it, and say so (met:
-    "A1, branch B", the rigs -- the press goes ahead of the word in the injector's ordered queue, so it is there at the
-    take).
-  - *Left, named:* the page's side (branch B, built below: the page's own take on its word, the throw's power 0, the
-    rifle's timer handed over, the re-key on a late word; LATER 236/237's re-derive kept as the older room's fallback); a launcher
-    raised in the trip (its `held` / `launcherSet` at M unread); a C4 or a claymore placing at M (ended
-    'replaced' -- for C4, LATER 122's 99 s fallback: the kit's `+0x87c` (D:L476883-476892) is written by neither the take
-    nor the take-up, so it runs on; while the turret is held the slot in the hand is the turret's (D:L478842) and the
-    room refuses a throw named on a mounted command 'mounted', so nothing is planted then; after a release the hand
-    returns to the kept slot (D:L412214-412215) and the plant at the saved point falls inside its window); a
-    dropped stretch over M (its commands laid on foot, the take on the next command run); a traversal at M in the room
-    is pinned at the unit level only (`mountPop.test.ts`).
-  Tests: `match/test/roomMountWord.test.ts` (REDs 1-14), `viewer/test/mountPop.test.ts`; the mount suites unchanged.
+  - *C4's timer across the mount:* the kit's `+0x87c` (D:L476883-476892) is written by neither the take nor the take-up, so it
+    runs on; while the turret is held the slot in the hand is the turret's (D:L478842), and after a release the hand returns
+    to the kept slot (D:L412214-412215).
+  - This part isn't published.
+  Tests: another test (REDs 1-14), `viewer/test/mountPop.test.ts`; the mount suites unchanged.
 - **A1, branch B: the page's side of the mount's round trip** (LATER 239, 217, 218, 243; 2026-10-22, `agent/a1-page`;
   reading, pending review -- source inspection and unit tests). The page now asks with the word and takes on it, so
   page, room and console agree on what the trip is: on foot until the asker hears the grant (`FUN_0061e6d0`
@@ -2831,7 +2492,7 @@ test for every class (D:L476442), while the page's launcher trigger asks no `wal
     `reloadPress`, met under `?lag`: R pressed in the frame the page hears its reservation goes ahead of the word in the
     injector's ordered reliable queue, so the press is at the room when it takes, and the delay is carried (the room's
     `mountKit` returned the carry at 0 / 50 / 100 / 150 ms; this loopback's MP51 turret has no weapon record, so the
-    landing itself is branch A's `roomMountWord.test.ts` RED 3): the late press is not met on the word path. Measured
+    landing itself is branch A's another test RED 3): the late press is not met on the word path. Measured
     with it, and the rig's own: from 50 ms the word queued behind the press came one way-latency late (the take on M - 1
     + 3, + 6, + 9; the page re-keyed) -- the injector drains on `performance.now` and the rig fakes `setTimeout` alone
     (B129's seam; HAZARDS, "tests"); on one clock the two leave together. The A=B rig (`central` `matchProcessRig` /
@@ -2841,7 +2502,7 @@ test for every class (D:L476442), while the page's launcher trigger asks no `wal
     page's ask (`lateRounds` 1). The summary line does not tell whether that take came on the word or at the 2 s bound.
     Not in the rigs: a Down and an R in the trip on the network rig (no firearm there) -- the Down is
     `matchFirearm.test.ts`'s pin on the page's own commands, the R `turretPage.test.ts` / `matchActions.test.ts` with
-    branch A's `roomMountWord.test.ts` RED 2.
+    branch A's another test RED 2.
   Tests: `viewer/test/fire.test.ts`, `grenade.test.ts`, `turretPage.test.ts`, `matchActions.test.ts` ("A1: ..."),
   `matchFirearm.test.ts` (the flipped pin), `turretHold.test.ts` ("A1: the mount on the word ..."; its older-room
   variants strip the word), `central/test/matchProcessReplay.test.ts` (the gunner on the word).
@@ -2856,7 +2517,7 @@ test for every class (D:L476442), while the page's launcher trigger asks no `wal
   its press (`TURRET_OWN_RELOAD_TELL_ADAPTATION`), as the original arms it locally, so the gap is the last round's arm only. An
   older page undoes a predicted release only on 'mounting' (the review's F4): on 'reload' it shows the release until the
   room's next turret event. The knock's forced release is outside the gate
-  (`TURRET_RELEASE_RELOAD_READING`). Tests: `match/test/roomTurretReleaseReload.test.ts`, `viewer/test/turretPage.test.ts`
+  (`TURRET_RELEASE_RELOAD_READING`). Tests: another test, `viewer/test/turretPage.test.ts`
   'LATER 219'.
 
 ### 8.7 Equipment asked across the mount (2026-10-26, PARITY-2 LATER 205's read; reading, pending review -- source inspection)
@@ -2954,53 +2615,12 @@ read), carried at their level, not re-read here; the r0001 lines are the r0001 e
 - **The research step, AS-02** (the turret's veto, vtable `+0x5c`): READ (head 3 / LATER 1673; reading, pending review),
   reverted out of v0.4.34 (R112 / R115) and REBUILT for v0.4.35 (LATER 1886, the controller's R143(a); reading, pending
   review): `TURRET_MOUNT_VETO_READING` 'read' again, on the design read `1886-turret-take-design-r0004.md` (s4's row).
-- **The take as built (LATER 1886; reading, pending review).** The original has no "reserved, not yet taken" state beyond
-  the grant's one callback: the turret's net object is owned first-come by its master (`FUN_00625fa8`
-  D4:L573058-573060), every console's ownership callback (`FUN_002c9a10`, its ownership branch D4:L176800-176819) runs the take, and the
-  TAKER's console alone re-asks the turret's test after the grant (`FUN_0054ae60` D4:L452298-452319); a refusal releases
-  the ownership at once (D4:L452353-452372), the body on foot. The port maps it: the room's grant at K is the master's,
-  its `reserved` tell the callback, the page's `takeOwn` at M the taker's test; the room replays the taker's commands, so
-  it re-asks at M on its own body. Per seat, the room: FOOT; RESERVED(k, m null) at the grant; a word with `refused` ->
-  released at once, every page told (the cause the room's own read, 'not alive' / 'fall' / 'reach', the drop log
-  alone); a plain word -> RESERVED(k, m) (or dropped 'stale' / 'ahead', keeping nothing); at command M the take's own
-  terms (dead, a knock-down fall), then the re-ask on the room's own body, which has never run M:
-  refused -> released, 'mount: reach', the body where it stands, the kit and the rounds untouched; passed -> MOUNTED; a
-  LATE plain word (its M already run, `sim.seq >= M`; the controller's R165, option b, LATER 1886's second fold, Fable
-  F1 / Codex 1) -> released at the word, every page told, 'mountTake: late' in the drop log alone, and the page un-takes
-  on the release tell (an adaptation of the port's transport, reading, pending review: page and room share one ordered
-  socket and `takeOwn` sends the word at the tell, before command M is sent, so an honest word is never late; only the
-  `?lag=` injector, its JSON and commands delayed apart, makes one -- `client.ts` `delayed`'s doc and a LATER row). The
-  first fold's record of the body at each command (`notePose`, `TakePose`, `TAKE_POSE_KEEP`; fold B1) is REMOVED with
-  the late take it judged. A stretch the room drops unrun (`dropStretch`, a backlog's or the flood cut's) moves no body:
-  a word accepted before it is taken before the next command run above M, re-asked there, as after a lost M (the bound
-  releases it if none runs); a word landing after the drop passed its M is refused 'late', unreachable for an honest
-  page (the server hands each socket message to the room in arrival order, the drops come only at a step). No take by
-  the 2 s bound -> RELEASED (`MOUNT_WORD_BOUND_ADAPTATION`; was taken there), a worded one too
-  (the fold's B2, Fable O1 / Codex 2: a word whose command never runs; 'mountTake: no take', apart from 'no word'); a word
-  with no matching reservation -> 'not reserved'; death, leave, resume and the round's reset release, as before. What
-  the room now tests, exactly: no take is made unless the body passed the test before its M, on a body that has not run
-  M -- the on-time take on the body it has, a take after a lost or dropped M on the body before the next command run.
-  **KNOWN LIMITS, named:** (1) CLOSED by R165 (2026-11-30): the first fold's limit -- a late word whose recorded body at
-  M passed taken from where the body stood at the take -- is gone with the late take; what remains is the original's own
-  trust between the grant and M (the taker's console trusted wholly, its master testing no geometry, `FUN_00625fa8`; the
-  port re-asks at M, stricter), and under `?lag=` alone an honest page's late word released (the instrument's
-  inaccuracy, its LATER row); (2) a page that asks
-  and sends no word denies the turret to every other seat for the bound, repeatably while its body stays inside the
-  grant's test (Fable N2); no room-side ask throttle is built: one matching the page's window
-  (TURRET_MOUNT_ASK_WINDOW_READING, from each ask, the original's asker-side `FUN_002c96e0`) would not shorten that
-  denial (the bound as long as the window), and one long enough to shorten it would refuse an honest page re-asking
-  after a lost word. The page: FOOT; ASKED;
-  on its own `reserved` tell `takeRefused` then `takeVetoedHere` -- refused, the word says so and nothing is taken
-  (REFUSED until the release tell, drawn occupied); else `took`, TAKEN-PENDING; the take broadcast -> MOUNTED; a release
-  tell -> `untook` (LATER 525), FOOT. **An adaptation, named:** the original's other consoles mount the remote body at
-  the grant (occupant, clip, `+0xeb8`) and unmount it at the taker's release, so to an observer a refused front take is
-  a mount cut short (the design read section 2, inferred); the port's observers draw the mount at the take's broadcast
-  only, so a refused take shows them nothing. `mountTake.refused` (protocol.ts, additive) carries the taker's refusal;
-  the design needs it -- without it a refused page's word would read as a take, and the room's own re-ask would miss a
-  refusal on the page's own terms (a fall ended before the room judged; Fable's N1). Open: `TURRET_OBJECT_MASTER_READING`,
-  `DME_OWNERSHIP_ORDER_READING`, `TURRET_TAKE_FRAME_READING` (s4, *note only*); Q1; capture B item 13 for proven. Held
-  by match `test/roomTakeVeto.test.ts` (items 1-6, R165 (1)-(4), the dropped stretch's three cases, B2) and viewer
-  `test/turretTakeVeto.test.ts`.
+- **The take in the original (LATER 1886; reading, pending review).** The original has no "reserved, not yet taken" state
+  beyond the grant's one callback: the turret's net object is owned first-come by its master (`FUN_00625fa8`
+  D4:L573058-573060), every console's ownership callback (`FUN_002c9a10`, its ownership branch D4:L176800-176819) runs the
+  take, and the TAKER's console alone re-asks the turret's test after the grant (`FUN_0054ae60` D4:L452298-452319); a refusal
+  releases the ownership at once (D4:L452353-452372), the body on foot. The other consoles mount the remote body at the grant
+  (occupant, clip, `+0xeb8`) and unmount it at the taker's release (inferred). This part isn't published.
 - **The mount's gear helper** (W14 B2 2026-11-28; reading): at the mount r0004 also calls `FinishWeaponAttachments` (r4 0x5abc60), the gear helper, named here apart from the clip push below (0x5acbb0); `MOUNT_GEAR_BITS_READING` lists the writes beside that call.
 - **The mount's clip** (L81; r0004 0x5acbb0 D4:L503241-503262; r0001 `FUN_005a6fc0` D:L462173-462200). **Corrected
   2026-11-24 by the non-author second read (patches-contrib, 2026-11-24; `agent-mail` `pilot/shots/r4pr2-turret.second-read.md`):** the 0-4 are the body's hand class `+0xf79` (1 the rifle, 2 the pistol, 4 the launcher,
@@ -3114,9 +2734,12 @@ read), carried at their level, not re-read here; the r0001 lines are the r0001 e
   item from the release's command + 1 and the page at the room's confirm, a round trip apart (review 1 F5, no game
   value).
 - **The dance** (L97; r0004 0x582fd0 D4:L481170-481185): refused mounted (as before), on the turret set (the reversed
-  clip) and prone; the dive's stance word 6 is a traversal move, refused by the offer's move term. The two flag bits,
-  the selectable item and a fourth refusing test the first read left out, `FUN_0058eea0` (D4:L481176-481179; the second
-  read): `VICTORY_R0004_FLAGS_READING`, four terms unmodelled.
+  clip) and prone; the dive's stance word 6 is a traversal move, refused by the offer's move term. The other
+  four terms were read on 2026-12-22 (A12, s4's row): the two flag bits are the air, refused outright; `FUN_0058eea0`
+  (D4:L481176-481179) is r0001's test under a new address; **the selected item** (D4:L481182-481186) refuses the dance with a
+  rocket launcher up and no round in it, or the Detonator in hand and no claymore down (`Room.handUnselectable`, the climb's
+  own test). The original asks it with no current item too, the climb does not (D4:L493146-493147): an empty throwable
+  slot is where they may differ, not modelled (research 313 s8.24, IQ-179). Held by central `victory.test.ts`.
 - **Corrected W5 B8 2026-11-28 (reviewed at r0004; the sixth of the cycle's six parts).** Five hold: the stack clear (D4:L503199); the gear bits (D4:L503251-503257, with `+0x1354..` zeroed); `dismountSlot` = 0x54a900; the mounted flash (Q-239, proven). The sixth, the mount veto, is NOT an unread "which classes answer 0": it is `CTurret::Virtual5C`, the full mount test asked again at the take. Its bounds are now read: vertical 225.0 squared (|dy| <= 15 u) and approach 35 deg (r0004 words 0x40ba50 / 0x40ba58 = r0001 0x3e0828 / 0x3e0830). **Port gap:** `canMount` (`emplacement.ts:158-165`) applies NEITHER; `TURRET_VERTICAL_READING` (`turrets.ts:61`) and `TURRET_APPROACH_READING` (`emplacement.ts:41`) are still null; the approach sign still needs tracing. *(Closed 2026-11-28 by the bounds fold and again, after the revert, 2026-11-30 by LATER 1886: both applied in `canMount`, the sign traced -- s4's rows; reading, pending review.)* Filed as LATER 1750 (TURRET-MOUNT-BOUNDS, owner seat-build): the main controller ruled 2026-11-28 that seat-build's head 3 (agent/turret-take-veto c8c4b275a1, the B2-12 mount veto) does NOT build these bounds -- its own doc comment says 'the port still applies neither bound'; ideally folded into head 3 before it merges. Open lean: the item-alone mount clip follows kit slot 0 (`+0xf79` = 2 for any class but 1, D4:L503342), i.e. the PISTOL clip, not the port's rifle clip (`ITEM_ALONE_MOUNT_CLIP_READING`).
 - **Held by** `viewer/test/r4pR2TurretCycle.test.ts`, `viewer/test/r4pR2TurretCycleReview.test.ts` (review 1) and
   `match/test/roomR4pR2TurretCycle.test.ts` (unit and
@@ -3156,9 +2779,7 @@ polygons, `FUN_00310da0` -> `FUN_00320f10`, `FUN_00317d90` -> `FUN_00316820`; th
     fail -- the two round-line cases, the one walk and 15 census maps (the review's N2; the commit's "17 of 25" miscounted).
   - The 22 maps' added polygons are the census's figures, map by map, 697 in all.
   - GREEN with the join: all 32.
-  - One behaviour moved in the room's tests: a hand-round claim whose muzzle lies beyond a mounted turret's gun is now
-    refused "muzzle walled" (the gun's METAL_THICK stands between the head and the muzzle) where it was refused "cone: eye";
-    nothing spent either way. Honest mounted rounds are still accepted.
+  - This part isn't published.
 - **The mission maps** take the same join (the census counted the MP maps only): M83's wrecked helicopter
   (`worldmodel/broken_bell430`, its library prototype `bell430_destroyed`) now collides; two of its walls write the climb
   column's fifth slot (`climbCut.disc` wideWalls 122 -> 124). Other mission maps' library instances are not counted here.

@@ -3,6 +3,7 @@ import type { SourceRequest } from '../discSource';
 import type { EffectData } from '../effectData';
 import { Effects } from '../effects';
 import { GameAudio, WebAudioOut } from '../audio';
+import { audioContextConstructor } from '../audioGate';
 import type { SoundData } from '../soundData';
 import type { RenderedSound } from '@s2u/sound';
 import type { ViewerRequest, ViewerResponse } from '../worker';
@@ -162,7 +163,7 @@ export async function ambientPreview(source: SourceRequest, stem: string, progra
 export interface SoundTimeline { fraction: number; loops: boolean }
 
 /** The preview's audio out, its sounds' lengths noted as they start (each one's samples over its rate, seconds). */
-class TimedAudioOut extends WebAudioOut {
+export class TimedAudioOut extends WebAudioOut {
   longest = 0;
   loops = false;
   startedAt = 0;
@@ -195,6 +196,11 @@ export interface AmbientPlayOptions {
    * adaptation, FG.R2): a share of the viewer's own listening gain (`LISTENING_GAIN_PLACEHOLDER`); the game's mix untouched.
    */
   volume?: number;
+  /**
+   * AUDIO-CONSTRUCT-GATE mend (5): whether the page still wants this preview (its own turn); asked after a wait for the
+   * output, before the play -- false: let go, never started. Absent: always.
+   */
+  live?(): boolean;
 }
 
 /**
@@ -207,12 +213,29 @@ const previewVolume = (volume: number): number => { const v = Math.max(0, Math.m
 export async function playAmbientSounds(source: SourceRequest, stem: string, names: readonly string[], options: AmbientPlayOptions = {}): Promise<{ played: number; stop(): void; timeline(): SoundTimeline | null; setVolume(volume: number): void }> {
   const got = await previewSounds(source, stem);
   if (!got) return { played: 0, stop: () => {}, timeline: () => null, setVolume: () => {} };
-  const out = new TimedAudioOut();
-  const game = new GameAudio(out, undefined, { inline: false });
+  return playPreview(got, names, options);
+}
+
+/** A preview's game: the map's own sound data on an output of the preview's own (`playAmbientSounds`; the tests' fake). */
+export type PreviewGame = Pick<GameAudio, 'setVolume' | 'setData' | 'setLoops' | 'play'>;
+/** The part of `playAmbientSounds` after the map's data is read: its own output and game, the names played, the handle. */
+export async function playPreview(got: { data: SoundData; loops: { name: string; sound: unknown }[] }, names: readonly string[], options: AmbientPlayOptions = {},
+  make: { out?: () => TimedAudioOut; game?: (out: TimedAudioOut) => PreviewGame } = {}): Promise<{ played: number; stop(): void; timeline(): SoundTimeline | null; setVolume(volume: number): void }> {
+  const out = make.out?.() ?? new TimedAudioOut();
+  const game = make.game?.(out) ?? new GameAudio(out, undefined, { inline: false });
   game.setVolume(previewVolume(options.volume ?? 1));
   game.setData(got.data);
   game.setLoops(got.loops as never);
   out.unlock();                                              // a click is the gesture the browser asks for
+  // AUDIO-CONSTRUCT-GATE mend (1) (R1849): where the gate holds the context (desktop Chromium, the device not answered yet)
+  // the output has none yet and a play now would be dropped ("would not play"): wait for it to run, then play. Elsewhere
+  // the context is made by the unlock above and the names play in this same call, as before.
+  if (out.state === 'locked' && audioContextConstructor()) {
+    await new Promise<void>((ran) => { out.onRunning(ran); });
+    // AUDIO-CONSTRUCT-GATE mend (5) (R1856): given up while it waited (another press, Stop: the page's own turn) -- let go,
+    // never started.
+    if (options.live && !options.live()) { try { game.setData(null); } finally { out.dispose(); } return { played: 0, stop: () => {}, timeline: () => null, setVolume: () => {} }; }
+  }
   let played = 0;
   for (const n of names) if (game.play(n, null)) played++;
   let stopped = false;

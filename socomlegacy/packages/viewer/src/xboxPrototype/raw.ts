@@ -5,7 +5,7 @@ import { heldBandDrawnFrom } from '../heldBand';
 import { placementOpacity } from './lod';
 import { facingPlacement } from './facing';
 import { fadeMaterial, type FadeMaterial } from '../lodFade';
-import { reticleDrawSet, reticleQuads, reticleTextures } from './reticleFrame';
+import { reticleDrawSet, reticleQuads, reticleTextures, ThreatLay } from './reticleFrame';
 import type { LoadedMap } from '../loadMap';
 import type { LoadedBody } from '../body';
 import { FALLBACK_RIG } from '../lighting';
@@ -227,7 +227,7 @@ export async function rawPrototype(canvas: HTMLCanvasElement, map: LoadedMap, bo
     const placementCache = new Map<ArrayBufferLike, Map<string, Placement>>();
     const placementFor = (draw: PrototypeDraw): Placement | undefined => {
       if (!draw.world) return undefined;
-      if (!draw.instances) { const state = worldPlacement(draw.world); placements.add(state); return state; }
+      if (!draw.instances) { const state = worldPlacement({ ...draw.world, model: draw.model }); placements.add(state); return state; }
       const source = draw.instances;
       let ranges = placementCache.get(source.buffer);
       if (!ranges) { ranges = new Map(); placementCache.set(source.buffer, ranges); }
@@ -273,6 +273,13 @@ export async function rawPrototype(canvas: HTMLCanvasElement, map: LoadedMap, bo
     const hud = withHud ? new (await import('./rawHud')).RawHud(gl, budget) : undefined;
     if (hud) { cleanup.push(() => hud.dispose()); hud.setBitmaps({ ...map.hud, ...reticleTextures(map.reticle) }); }
     let drawnReticleSet = 1;
+    // THREAT-MARKS: the marks' state; a set bitmap's size by name -- the HUD's loaded ones (the rifle's pair is the map's `fixed` and
+    // `floating`, not in `sets`), else the map's set bitmaps not loaded here (the rocket's: `threatArm` reads their size alone).
+    // XBOX-MAP-RELEASE (a browser adaptation, no value of the original): the two reticle tables the frame closures read are copied
+    // out here, so no long-lived closure holds `map` and the decoded map (body, textures) is freed after upload, as `uploadMap`
+    // intends (e2e/xboxOwnership.spec.ts holds it).
+    const reticleSets = map.reticle?.sets, reticleSamplers = map.reticle?.samplers;
+    const threatLay = new ThreatLay(), setBitmap = (name: string) => hud?.sizes()[name] ?? reticleSets?.[name] ?? null;
     const visibility = frameVisibility();
     const changes = worldChanges();
     const modelScratch = new Matrix4(), boneScratch = new Matrix4(), actorScratch = new Matrix4(), matrixFloats = new Float32Array(16);
@@ -404,7 +411,12 @@ export async function rawPrototype(canvas: HTMLCanvasElement, map: LoadedMap, bo
           // LW-ALLOC: the batch this frame's one `submit` draws (was: a closure made for every batch, every frame).
           sDraw = draw; sSkinning = skinning; sLinked = linked; sInstanced = instanced; sIndexCount = indexCount; sIndexOffset = indexOffset; sCount = count;
           // R610 / R618 (3): a banded weapon part drawn for an actor only while its band says so, at that actor's held matrix.
-          if (draw.weapon) { const hb = draw.heldBand; for (const actor of actors) { const helds = actor.held; if (helds) for (const held of helds) if (held.name === draw.weapon && (!hb || heldBandDrawnFrom(hb, held.matrix, camera.position, frame.magnification ?? 1))) submit(actor, held.matrix); } }
+          if (draw.weapon) {
+            const hb = draw.heldBand;
+            for (const actor of actors) { const helds = actor.held; if (helds) for (const held of helds) if (held.name === draw.weapon && (!hb || heldBandDrawnFrom(hb, held.matrix, camera.position, frame.magnification ?? 1))) submit(actor, held.matrix); }
+            // WorldDrops borrow the same uploaded model; independent poses, no duplicate arena allocation.
+            for (const object of frame.objects ?? []) if (object.model === draw.weapon && (!hb || heldBandDrawnFrom(hb, object.matrix, camera.position, frame.magnification ?? 1))) submit(null, undefined, object.matrix);
+          }
           else if (draw.objectModel) { const objects = frame.objects; if (objects) for (const object of objects) if (object.model === draw.objectModel) submit(null, undefined, object.matrix); }
           else if (draw.actor) { for (const actor of actors) if (actor.modelIndex === draw.modelIndex && (!draw.fitting || gearVisible(draw.fitting.name, actor.gear))) submit(actor); }
           else submit(null);
@@ -438,9 +450,10 @@ export async function rawPrototype(canvas: HTMLCanvasElement, map: LoadedMap, bo
         stats.cpuFenceMs += performance.now() - fence0;
         if (hud) {
           if (frame.reticle) drawnReticleSet = reticleDrawSet(frame.reticle.set, drawnReticleSet, hud.sizes());
-          const sight = frame.reticle ? { ...frame.reticle, set: drawnReticleSet } : undefined;
+          const sight = frame.reticle ? { ...frame.reticle, set: drawnReticleSet,
+            marks: threatLay.lay({ width: canvas.width, height: canvas.height }, frame.reticle, frame.reticle.set, drawnReticleSet, setBitmap) } : undefined;
           hud.render(canvas.width, canvas.height, frame.realDeltaSeconds ?? frame.deltaSeconds ?? 0,
-            reticleQuads({ width: canvas.width, height: canvas.height }, sight, hud.sizes()));
+            reticleQuads({ width: canvas.width, height: canvas.height }, sight, hud.sizes(), reticleSamplers));   // review F4: the records' filters
         }
         stats.hudDrawCalls += hud?.stats.drawCalls ?? 0;
         stats.drawCalls += hud?.stats.drawCalls ?? 0; stats.triangles += (hud?.stats.vertices ?? 0) / 3;

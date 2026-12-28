@@ -8,11 +8,11 @@ import { pageSettings } from './pageStore';
  * the ladder slide's loop stay as they are. The original has no such option: every placed sound sits under its
  * SOUND_VOLUME master and nothing is set per category (`FUN_00342670` D:L241913-241955; LATER 1177's finding X9), so 100%,
  * the default, is the original's mix byte for byte. Kept in this browser under the launcher's Audio > This browser;
- * read at each match's ambience start. The owner, Craig, 2026-11-18, relayed by the main controller (INTAKE 180),
+ * read at each match's ambience start. The owner, Scotho, 2026-11-18, relayed by the main controller (INTAKE 180),
  * verbatim: "yes, add it as a launcher option for all maps and a later item for the ingame portion (dont want to mess
  * with that ui atm)" -- the in-game settings portion is LATER 1182.
  *
- * **The floor, 50%** (product track, the owner's taste, not the original's): the owner, Craig, 2026-11-18, relayed by the
+ * **The floor, 50%** (product track, the owner's taste, not the original's): the owner, Scotho, 2026-11-18, relayed by the
  * main controller, verbatim: "set a min volume on the ambiance to 50% that is in launcher atm". The row runs 50-100% in
  * tens; a value v0.4.26 stored below 50% (its 0-40% tens) reads as 50%; and the mixer never applies a gain below 0.5
  * (`ambienceGainOf`, and `./audio` `GameAudio` at each ambience start and `setAmbienceVolume`).

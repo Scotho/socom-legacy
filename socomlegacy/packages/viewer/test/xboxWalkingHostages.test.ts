@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import type { NetClient } from '../src/net/client';
 import type { ServerEvent } from '../src/net/protocol';
 import type { WalkMode } from '../src/walk';
+import { walkingHostages } from '../src/xboxPrototype/walkingHostages';   // loaded before the cases (the mocks below are hoisted over it): its load is not the first case's time
 
 // The order's range is in AI-map cells; a ten-unit grid stands in for the map's own (as `hostagePage.test.ts`'s rig).
 vi.mock('../src/net/hostageOrder', async (original) => ({
@@ -12,9 +13,8 @@ vi.mock('../src/hud', () => { throw new Error('production GPU HUD reached'); });
 
 /** XBOX-HOSTAGES, the orders: the lightweight match's adapter over the shared `HostagePage` -- the room's hostages as told, the offer, the send, the marks. */
 async function rig() {
-  const { walkingHostages } = await import('../src/xboxPrototype/walkingHostages');
   const sent: unknown[] = [];
-  const client = { id: 1, state: 'open', role: 'player', team: 'seal', lastSeq: () => 7, viewTick: () => 99, send: (m: unknown) => { sent.push(m); } } as unknown as NetClient;
+  const client = { id: 1, state: 'open', role: 'player', team: 'seal', gameType: () => 4, lastSeq: () => 7, viewTick: () => 99, send: (m: unknown) => { sent.push(m); } } as unknown as NetClient;
   const walk = { feet: () => [195, 0, 5], fireAim: () => ({ eye: [195, 60, 5], far: [-105, 60, 5] }), grid: () => null, mode: () => 'walk', isDead: () => false } as unknown as WalkMode;
   const hostages = walkingHostages({ map: {}, walk, client: () => client,
     targets: { bodies: () => [{ id: 240, distance: 190 }], feet: id => (id === 240 ? [5, 0, 5] : null) } });

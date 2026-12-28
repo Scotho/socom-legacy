@@ -6,7 +6,7 @@ import type { ChannelListEntry } from '../../src/screens/worldOfSocomCommands';
 import { BRIEFING_ROOM, GAME_DETAILS_TYPE_WORDS, GAME_INFO_DETAILS_VAR, gameDetails, type GameListEntry } from '../../src/screens/briefingRoomCommands';
 import { discMissions } from './createGameRig';
 import {
-  CLOSED_CLAN_GAME_TEXT, GAME_LOBBY, isVersionRefusal, MATCH_ENDING_READY_LINE, NET_ABANDONED, PLAYER_GAME_PASSWORD_VAR, SPECTATOR_GAME_PASSWORD_VAR, TOO_MANY_PLAYERS_TEXT, TOO_MANY_SPECTATORS_TEXT, VERSION_REFUSAL_ABORT_READING, versionRefusalText,
+  CLOSED_CLAN_GAME_TEXT, GAME_LOBBY, isVersionRefusal, MATCH_ENDING_READY_LINE, NET_ABANDONED, PASSWORD_TRIES_TEXT_ADAPTATION, PLAYER_GAME_PASSWORD_VAR, SPECTATOR_GAME_PASSWORD_VAR, TOO_MANY_PLAYERS_TEXT, TOO_MANY_SPECTATORS_TEXT, VERSION_REFUSAL_ABORT_READING, versionRefusalText,
   type GameLobbyView,
 } from '../../src/screens/gameLobbyCommands';
 import { GameLobbyCommands, TEAM_SWITCH_ERROR_DIALOG, TEAM_SWITCH_ERROR_TEXT, type LobbyControlRecovery } from '../../src/screens/gameLobbyCommands';
@@ -242,6 +242,28 @@ describe.skipIf(!HAVE)(`the GAME LOBBY over the machine${HAVE ? '' : ' (no disc 
     }
   });
 
+  // PW-TRIES-LINE (PASSWORD_TRIES_LINE_ADAPTATION; the owner, 2026-12-13, on players' reports): central's limiter answers
+  // a try past its count with the wrong password's own status and never compares it (HARD-FLOOD-2), so the right password
+  // read "Password incorrect." for the window. The refusal keeps the original's path; the line is the screen's own popup.
+  it('PW-TRIES-LINE: a join the password tries\' limiter refused -- state 11, no socket, the wrong password\'s strip, and its own line in the system-message popup, closed by CROSS; a compared wrong password shows no popup', async () => {
+    const limited = await briefing({ joinGame: () => Promise.resolve({ status: -978, mediusWorldId: 0, passwordTries: true }) });
+    joinListed(limited);
+    await limited.settle(2 * SECOND);
+    expect([limited.joins.length, limited.socketLog, limited.lobby.state(), limited.current()]).toEqual([1, [], 11, BRIEFING_ROOM]);
+    expect(limited.text('JoiningAnim')).toEqual(['Password incorrect. ']);
+    expect([limited.shown(), popupText(limited)]).toEqual([true, PASSWORD_TRIES_TEXT_ADAPTATION]);
+    await limited.settle(3 * SECOND);                                          // past halt_join's 2 s: the room's buttons again, the popup still up
+    limited.press('CROSS', 6);
+    expect([limited.shown(), limited.current(), limited.lobby.state(), limited.joins.length]).toEqual([false, BRIEFING_ROOM, 11, 1]);
+    expect(limited.focused()).toBe('JoinGame');                                // OnBriefingRoomstart's ActivateButton(JoinGame), under the popup
+    limited.press('CROSS', 6);                                                 // the room usable after: JOIN GAME opens the list again, no join sent
+    expect([limited.focused(), limited.joins.length]).toEqual(['GAMELIST', 1]);
+    const wrong = await briefing({ joinGame: () => Promise.resolve({ status: -978, mediusWorldId: -1 }) });
+    joinListed(wrong);
+    await wrong.settle(2 * SECOND);
+    expect([wrong.text('JoiningAnim'), wrong.shown()]).toEqual([['Password incorrect. '], false]);
+  });
+
   // WATCH-JOIN W2 (research 314 §7 item 2): the same refusal is the host's past the spectator slots (the room's
   // `maxSpectators`, server room.test.ts / bridge.test.ts); the page cannot tell the two apart -- one text, one path.
   it('SVC-23f: a watcher\'s hello refused "Too many spectators" after VOTE ALL\'s eject or past the slots (W2) -- MP_EJECT_SPECTATOR, the briefing room\'s spectator_rejected: the socket closed, #527, the room again', async () => {
@@ -342,7 +364,7 @@ describe.skipIf(!HAVE)(`the GAME LOBBY over the machine${HAVE ? '' : ' (no disc 
   });
 
   /**
-   * LOBBY-ONE-BEHIND (Craig, live v0.4.14: "the in game game lobby shows one match behind when matches change over"): the
+   * LOBBY-ONE-BEHIND (Scotho, live v0.4.14: "the in game game lobby shows one match behind when matches change over"): the
    * room sends the returned view, then rotates (its seats closed, 4021) and welcomes the seat again on the next map. The
    * original's host writes the play list's next map into 0x414e00 before its load (`FUN_00279490` D:L123863-123877, the
    * load D:L123881; research 309 §2.2), so the lobby draws the next map; the returned lobby's `check_loop` here ran on the
@@ -1317,7 +1339,7 @@ describe.skipIf(!HAVE)(`the GAME LOBBY over the machine${HAVE ? '' : ' (no disc 
       expect([r.valve('mp_net_errno'), r.socketLog, r.leaves.length, r.lobby.state(), r.switches], String(leftover)).toEqual([leftover, ['open 7', 'close'], 1, 11, []]);
     }
     const r = await lobby();                                     // every other refusal as before: errno 32, #365
-    r.commands.seatEnded(4000, 'The game is full.');
+    r.commands.seatEnded(4000, 'server closing');
     await r.settle(10);
     expect([r.valve('mp_net_errno'), popupText(r)]).toEqual([32, loc(r, 365)]);
   });
@@ -1451,6 +1473,118 @@ describe.skipIf(!HAVE)(`the GAME LOBBY over the machine${HAVE ? '' : ' (no disc 
     await r.settle(SECOND);
     expect([r.valve('mp_major_game_state'), r.starts]).toEqual([1, []]);
     await readyLoads(r);
+  });
+
+  /**
+   * SECOND-LOBBY: a match left in the middle and a second game entered, whose first view comes late (6.3 s on a test
+   * machine, the server loading the map). `check_loop` waits `WHILE mp_major_game_state != 2` (P:L7116) from the lobby's
+   * ONSTART, so the launch's 2 still standing took the page to LOAD_SCREEN with no match behind it: a black page. The
+   * original clears its game record at each `ConnectToGameServer` (`FUN_0027e4c0` -> `FUN_002a9f00` -> `FUN_002a76d0`
+   * D:L149487-149577) and stands at major 1, minor 1 before the wait (`SETMENUSTATE`, `FUN_0027c9f0` D:L125573-125574).
+   */
+  const LOBBY_VALVES = ['mp_major_game_state', 'mp_minor_game_state', 'late_joiner', 'player_team', 'mp_x_sec_clock'];
+  const lobbyValves = (r: Rig): (number | undefined)[] => LOBBY_VALVES.map((n) => r.valve(n));
+  /** Out of the match through the dialog the page names for it (`back`: the start dialog, the menu state entered again), to SOCOM II ONLINE, and Alpha again. */
+  async function outOfMatch(r: Rig, dialog: string): Promise<void> {
+    r.m.menu.startDialog = dialog;
+    r.m.states.switchTo(r.m.menu);
+    await until(r, () => r.current() === 'dlgWorldOfSOCOM.rdr' && r.builds.at(-1) === 'dlgWorldOfSOCOM.rdr', 30 * SECOND);
+    await r.settle(SETTLED);
+    if (r.shown()) r.press('CROSS', 10);                                            // SERVER NEWS
+    go(r, 'briefingrooms');
+    r.press('CROSS', 6);
+    r.press('CROSS', 2);
+    await until(r, () => r.current() === BRIEFING_ROOM, 20 * SECOND);
+    await r.settle(SETTLED);
+    expect(r.current()).toBe(BRIEFING_ROOM);
+  }
+  async function createMine(r: Rig): Promise<void> {
+    go(r, 'CRgame');
+    r.press('CROSS', 4);
+    await until(r, () => r.current() === CREATE_GAME, 10 * SECOND);
+    await r.settle(SETTLED);
+    r.uiVars.set(r.uiVars.add('GAMENAMEVAR', null, 2), { type: 'string', value: 'mine' });
+    r.uiVars.set(r.uiVars.add('PLAYLISTVAR', null, 2), { type: 'array', value: [{ type: 'array', value: [{ type: 'int', value: 2 }] }] });
+    r.press('SQUARE', 4);
+  }
+  /** A first game launched with this seat READY, so every valve of the launch stands. */
+  async function launched(viewLate: () => boolean): Promise<Rig> {
+    const r = await lobby({ viewLate });
+    const ready = [seat(1, 'host', 'seal', { host: true, ready: true }), seat(2, 'socomc', 'terrorist', { ready: true })];
+    r.commands.gameLobby(view(ready, { countdown: 3 }));
+    await r.settle(2 * SECOND);
+    r.commands.gameLobby(view(ready, { launched: true }));
+    await r.settle(SECOND);
+    expect([r.starts.length, r.valve('mp_major_game_state'), r.valve('mp_minor_game_state')]).toEqual([1, 2, 2]);
+    return r;
+  }
+  for (const [how, dialog] of [['left in the middle', 'dlgNetAbort.rdr'], ['ended by the server', NET_ABANDONED], ['ended by a lost link', 'dlgNetError.rdr']] as const) {
+    for (const next of ['created', 'joined'] as const) {
+      it(`SECOND-LOBBY: a match ${how}, a second game ${next} whose first view comes late -- the lobby stays, and the second launch starts`, async () => {
+        let late = false;
+        const r = await launched(() => late);
+        late = true;
+        await outOfMatch(r, dialog);
+        const from = r.outcomes.length, opens = r.socketLog.length;
+        if (next === 'created') await createMine(r); else joinListed(r);
+        await until(r, () => r.current() === GAME_LOBBY, 30 * SECOND);
+        expect(r.socketLog.slice(opens).filter((l) => l.startsWith('open'))).toEqual([next === 'created' ? 'open 9' : 'open 7']);
+        await r.settle(7 * SECOND);                                                 // no view yet: the server loads the map
+        expect([r.current(), rowCalls(r, GAME_LOBBY, from, /SWITCHMENU/), r.starts.length]).toEqual([GAME_LOBBY, [], 1]);
+        expect(lobbyValves(r)).toEqual([1, 1, 0, 0, 11]);
+        const seats = [seat(1, 'other', 'terrorist', { host: next === 'joined' }), seat(2, 'socomc', 'seal', { host: next === 'created' })];
+        r.commands.gameLobby(view(seats));
+        await r.settle(2 * SECOND);
+        expect([r.current(), r.starts.length]).toEqual([GAME_LOBBY, 1]);
+        r.commands.gameLobby(view(seats, { launched: true }));
+        await r.settle(SECOND);
+        expect([rowCalls(r, GAME_LOBBY, from, /SWITCHMENU/), r.starts.map((s) => [s.mediusWorldId, s.lateJoiner])])
+          .toEqual([['SWITCHMENU(LOAD_SCREEN) table'], [[7, false], [next === 'created' ? 9 : 7, false]]]);
+      });
+    }
+  }
+
+  it('SECOND-LOBBY: a match left, then a game already running joined -- #353, YES waits, and READY still loads it (state 2 is the late joiner\'s way on)', async () => {
+    let running = false;
+    const r = await briefing({ lobbyView: () => view(TWO, { launched: running }) });
+    joinListed(r);
+    await until(r, () => r.current() === GAME_LOBBY);
+    await r.settle(SETTLED);
+    r.commands.gameLobby(view(TWO, { launched: true }));
+    await r.settle(SECOND);
+    expect(r.starts).toHaveLength(1);
+    running = true;
+    await outOfMatch(r, 'dlgNetAbort.rdr');
+    const from = r.outcomes.length;
+    joinListed(r);
+    await until(r, () => r.current() === GAME_LOBBY, 30 * SECOND);
+    await r.settle(SETTLED);
+    expect([popupText(r), r.valve('late_joiner'), r.valve('mp_major_game_state'), r.starts.length]).toEqual([loc(r, 353), 1, 1, 1]);
+    r.press('CROSS', 10);
+    await r.settle(6 * SECOND);
+    expect([r.current(), r.starts.length]).toEqual([GAME_LOBBY, 1]);
+    go(r, 'PlayerReady');
+    r.press('CROSS', 4);
+    await r.settle(SECOND);
+    expect([r.valve('mp_major_game_state'), r.starts.map((s) => s.lateJoiner), rowCalls(r, GAME_LOBBY, from, /SWITCHMENU/)]).toEqual([2, [false, true], ['SWITCHMENU(LOAD_SCREEN) table']]);
+  });
+
+  it('SECOND-LOBBY: a watcher who left a running game joins another as a player, its first view late -- no late joiner\'s popup, no watcher\'s side', async () => {
+    let late = false;
+    const r = await briefing({ viewLate: () => late, lobbyView: () => view(WATCHING, { launched: true }) });
+    watchListed(r);
+    await until(r, () => r.current() === GAME_LOBBY);
+    await r.settle(SETTLED);
+    expect([popupText(r), r.valve('late_joiner'), r.valve('player_team')]).toEqual([loc(r, 352), 1, 16]);
+    r.press('RIGHT', 4);
+    r.press('CROSS', 6);                                                            // NO: exit_lobby
+    await until(r, () => r.current() === BRIEFING_ROOM, 10 * SECOND);
+    await r.settle(SETTLED);
+    late = true;
+    joinListed(r);
+    await until(r, () => r.current() === GAME_LOBBY, 30 * SECOND);
+    await r.settle(3 * SECOND);
+    expect([r.current(), popupText(r), r.starts, ...lobbyValves(r)]).toEqual([GAME_LOBBY, '', [], 1, 1, 0, 0, 11]);
   });
 
   // LATE-WATCH's review F2 (`LATE_SEAT_NEVER_READY_PLACEHOLDER`): a late seat still waiting when the room's view says
@@ -2019,6 +2153,60 @@ describe.skipIf(!HAVE)(`the GAME LOBBY over the machine${HAVE ? '' : ' (no disc 
     await r.settle(SECOND);
     expect(rowCalls(r, GAME_LOBBY, from, /ChangeCharacterType\(|CharacterProfile\(/)).toEqual([]);
     expect([r.valve('player_team'), r.valve('MpCharSet')]).toEqual([0, 5]);
+  });
+
+  /**
+   * HS-033: the waiting line gives a watcher a place in the lobby too, before a match. The disc's entry closed SWITCH TEAMS
+   * and the ARMORY for the watcher and set no side's kit; the end of its team switch does what a player's entry does.
+   */
+  const WATCHER = [TWO[0]!, seat(2, 'socomc', null)], given = (team: 'seal' | 'terrorist') => [TWO[0]!, { ...TWO[1]!, team }];
+
+  for (const [team, kit] of [['terrorist', [8, 5, 240]], ['seal', [0, 1, 15]]] as const) {
+    it(`HS-033: a watcher given a ${team} place in the lobby -- that side's kit, and the ARMORY open after the entry's 10 s, no READY pressed`, async () => {
+      const r = await lobby({ lobbyView: () => view(WATCHER) });
+      await r.settle(12 * SECOND);
+      expect([r.valve('player_team'), bits(r)[2]]).toEqual([16, false]);
+      const sent = r.sent.length, from = r.outcomes.length;
+      r.commands.gameLobby(view(given(team)));
+      await r.settle(SECOND);
+      expect([r.valve('player_team'), r.valve('MpCharSet'), r.valve('UiCharSet')]).toEqual(kit);
+      await r.settle(12 * SECOND);
+      expect(bits(r)).toEqual([true, true, true]);
+      expect(rowCalls(r, GAME_LOBBY, from, /SwitchSides/)).toEqual([]);
+      expect(r.sent.slice(sent)).toEqual([]);
+    });
+  }
+
+  it('HS-033: back from a match, a watcher given a place -- the kit, SWITCH TEAMS and the ARMORY within a second, as every player\'s there', async () => {
+    const r = await returnedLobby({ lobbyView: () => view(WATCHER) }, WATCHER);
+    expect([r.valve('player_team'), bits(r)[2]]).toEqual([16, false]);
+    r.commands.gameLobby(view(given('terrorist')));
+    await r.settle(SECOND);
+    expect([r.valve('player_team'), r.valve('MpCharSet'), r.valve('UiCharSet')]).toEqual([8, 5, 240]);
+    expect(bits(r)).toEqual([true, true, true]);
+  });
+
+  it('HS-033: a place given under the countdown -- nothing opens beneath it; called off, the kit and the ARMORY', async () => {
+    const r = await lobby({ lobbyView: () => view(WATCHER) });
+    await r.settle(12 * SECOND);
+    r.commands.gameLobby(view(given('terrorist'), { countdown: 11 }));
+    await r.settle(2 * SECOND);
+    expect(bits(r).slice(1)).toEqual([false, false]);
+    r.commands.gameLobby(view(given('terrorist')));
+    await r.settle(13 * SECOND);
+    expect([r.valve('MpCharSet'), r.valve('UiCharSet')]).toEqual([5, 240]);
+    expect(bits(r)).toEqual([true, true, true]);
+  });
+
+  it('HS-033: a watcher who stays one, and a player whose views only repeat: no switch\'s end', async () => {
+    for (const seats of [WATCHER, TWO]) {
+      const r = await lobby({ lobbyView: () => view(seats) });
+      await r.settle(12 * SECOND);
+      const from = r.outcomes.length;
+      r.commands.gameLobby(view(seats));
+      await r.settle(2 * SECOND);
+      expect(rowCalls(r, GAME_LOBBY, from, /ChangeCharacterType\(|CharacterProfile\(/)).toEqual([]);
+    }
   });
 });
 

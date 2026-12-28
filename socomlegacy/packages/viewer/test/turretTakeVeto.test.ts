@@ -96,6 +96,24 @@ describe('LATER 1886: the taker re-asks the turret mount test at its take (no ga
     });
   }
 
+  it('r0004 parity A12: a refused take sets the ask deadline to 1 s from the refusal, sooner than the ask\'s own 2 s (FUN_002c9750 D4:L176723-176724, from FUN_0054ae60 D4:L452353-452372)', () => {
+    const r = rig();
+    const mounts = (): number => r.sent.filter((e) => e.type === 'mount').length;
+    r.page.action();
+    r.setFeet([0, 0, 40]);
+    r.step(6);                                                                  // refused 0.1 s after the ask
+    r.page.event({ type: 'turret', id: 0, occupant: 1, ammo: 750, reserved: true });
+    expect(r.words().at(-1)).toMatchObject({ refused: true });
+    r.page.event({ type: 'turret', id: 0, occupant: null, ammo: 750 });
+    r.setFeet([...IN_REACH]);
+    r.step(59);
+    expect(r.page.action()).toBe(true);
+    expect(mounts(), 'inside the second').toBe(1);
+    r.step(2);
+    expect(r.page.action()).toBe(true);
+    expect(mounts(), 'past it: 1.1 s after the ask').toBe(2);
+  });
+
   it("item 5 (the cause apart, Fable's N1): a take this page refuses on its own terms (a knock-down fall, `takeRefused`) says so on its word too", () => {
     const r = rig();
     r.refuse(true);

@@ -1,9 +1,9 @@
 import { Euler, Group, Matrix4, Quaternion, Vector3, type Camera, type Object3D } from 'three';
 import {
   launchMotion, launchTracer, NODE_CALLER, NODE_ROOT, probeFloor, segmentHit, stepMotion, stepTracer, tracerHead,
-  GAME_FRAME_DT, TRACER_ANIM, TRACER_POOL,
+  GAME_FRAME_DT, TRACER_ANIM, TRACER_POOL, applyWindCommand, createWorldWind, GameFrameAccumulator, NewlibRand, STILL_AIR, tickWind,
   type EffectCondition, type EffectContext, type EffectOp, type EffectProgram, type Grid, type MotionState, type MotionWorld,
-  type ObjectMotion, type TracerFlight, type TracerKind,
+  type ObjectMotion, type TracerFlight, type TracerKind, type WorldWind,
 } from '@s2u/scene';
 import { fixSoundName } from '@s2u/sound';
 import type { EffectData, EffectTexture } from '../effectData';
@@ -36,6 +36,18 @@ const rowsOf = (m: Matrix4): Vec3[] => {
 };
 
 /**
+ * PARTICLE-WIND (LATER 2718; `@s2u/scene` `WIND_RAND_PLACEHOLDER`): the Lite page's own stream for its wind's draws -- the
+ * same rule as the full page's `../effects` `windStreamForPage`, written here so the Lite's chunk takes no value from the
+ * full page's effect host: newlib's `rand()` (`NewlibRand`, the game's own generator) seeded by one word of the page's
+ * `crypto.getRandomValues`, NOT a draw of its `Math.random`, so the page's other draws keep their count and order
+ * (PARTICLE-WIND's review, finding 6).
+ */
+function liteWindStream(): () => number {
+  const r = new NewlibRand(globalThis.crypto.getRandomValues(new Uint32Array(1))[0]!);
+  return () => r.next();
+}
+
+/**
  * The lightweight match's effects (a browser memory adaptation for the Xbox class; no original): the map's zAnim effect
  * animations run by the shared sequencer (`../effectRunner`) into the shared particle simulation (`../particleGeometry`),
  * drawn by the raw particle pass (`./rawParticles`) -- the rules `../effects` runs, without its scene graph, node
@@ -59,8 +71,21 @@ export function walkingEffects(d: {
   sound(name: string, at: Vec3, volume: number): void;
   projectionAspect: number | null;
   random?: () => number;
+  /**
+   * PARTICLE-WIND: the wind's `rand()` stream (`WIND_RAND_PLACEHOLDER`) -- by default the page's own (`liteWindStream`);
+   * null, the still-air seam: the wind never ticks and every particle is in still air (a test's, as `../effects`' third argument).
+   */
+  windRand?: (() => number) | null;
 }) {
   const random = d.random ?? Math.random, data = d.data;
+  /**
+   * PARTICLE-WIND (LATER 2718; research 89 s25.4): the world's wind (`@s2u/scene` `./wind`), as `../effects` holds one --
+   * made with this host, ticked once a game frame (`windFrames`), handed to the particles before each of their steps
+   * (`update`). The host is made once a map (`./walkingRuntime` mounts it with the map; a map change is a fresh mount),
+   * so the wind is made afresh at a new map as the full page's `reset` makes it, and never at a round (`clearRound`).
+   */
+  const wind: WorldWind = createWorldWind(), windFrames = new GameFrameAccumulator();
+  const windRand = d.windRand === undefined ? liteWindStream() : d.windRand;
   const programs = new Map<string, EffectProgram>();
   for (const p of data.programs) if (!programs.has(p.name.toLowerCase())) programs.set(p.name.toLowerCase(), p);
   // Only the bitmaps a particle source names are kept: the models' and the marks' are not drawn here.
@@ -180,7 +205,7 @@ export function walkingEffects(d: {
       const h = segmentHit(grid, a, b);
       return h ? { point: [...h.point] as Vec3, normal: facing(h.normal, a, b), material: soil(h.poly.material) } : null;
     };
-    return { segment: probe, floor: (from: Vec3, depth: number) => probe(from, [from[0], from[1] - depth, from[2]]) };
+    return { segment: probe, floor: (from: Vec3) => probe(from, [from[0], -50000, from[2]]) ?? probe(from, [from[0], 50000, from[2]]) };
   };
   const playSound = (raw: string, at: Vec3, volume: number): void => { if (hush === 0) d.sound(fixSoundName(raw), at, volume); };
   const tracerHolds = (run: EffectRun): boolean => tracers.some(t => t.run === run);
@@ -204,12 +229,14 @@ export function walkingEffects(d: {
     } finally { hush--; }
     if (!stepping) sweep();
   };
+  /** `../effects`' `held`: the runs of a place `run` handed a handle on, and what they called, for its `cut`. */
+  const held = new WeakMap<WalkingEffectPlace, EffectRun[]>();
   const start = (program: EffectProgram, place: WalkingEffectPlace, ambient = false, parent: EffectRun | null = null): EffectRun => {
     played[program.name] = (played[program.name] ?? 0) + 1;
     const round = inRound > 0 || (parent ? context(parent).round === true : false);
     const run = new EffectRun(program, host, { place, instance: null, ambient, ...(parent ? { parent } : {}), ...(round ? { round } : {}) } satisfies RunContext);
     if (runs.length >= MAX_EFFECT_RUNS_ADAPTATION) makeRoom();
-    runs.push(run); run.update(0);
+    runs.push(run); held.get(place)?.push(run); run.update(0);
     return run;
   };
   const motion = (m: ObjectMotion, run: EffectRun): OpTick | void => {
@@ -236,6 +263,8 @@ export function walkingEffects(d: {
   const begin = (op: EffectOp, run: EffectRun): OpTick | void => {
     const ctx = context(run);
     switch (op.op) {
+      // PARTICLE-WIND (research 89 s25.3): `WIND` (75) sets the world's goals, ranges and rates; done at once.
+      case 'wind': applyWindCommand(wind, op.wind); return;
       case 'fireWeapon': omitted.scriptRounds++; return;
       case 'call': { const program = programs.get(op.anim.toLowerCase()); if (program) start(program, ctx.place, false, run); return; }
       case 'valve': valves.set(op.valve, valveApply(valves.get(op.valve) ?? 0, op.operation, op.operand)); return;
@@ -383,9 +412,14 @@ export function walkingEffects(d: {
     /** As `play`, with a handle on the run (`../effects` `run`): a pouring smoke's caller stops it; null without the animation. */
     run(name: string, at: WalkingEffectPlace): EffectHandle | null {
       const program = programs.get(name.toLowerCase()); if (!program) return null;
+      const mine = held.get(at) ?? []; held.set(at, mine);
       const r = start(program, at);
       const stop = (): void => { r.stop(); for (const other of runs) for (let up = context(other).parent; up; up = context(up).parent) if (up === r) { other.stop(); break; } };
-      return { name: program.name, place: at as EffectHandle['place'], alive: () => !r.finished, get finished() { return r.finished; }, stop };
+      return { name: program.name, place: at as EffectHandle['place'], alive: () => !r.finished, get finished() { return r.finished; }, stop,
+        cut: () => {
+          for (const run of mine) if (!run.finished || particles.holds(run)) { run.stop(); particles.drop(run); }
+          if (!stepping) sweep();
+        } };
     },
     willDrawTracer: (kind: TracerKind) => programs.has(TRACER_ANIM[kind].toLowerCase()),
     /** `../effects` `onRound`: the tracer, the weapon's muzzle animation at its node, the impact by the hit's material. */
@@ -424,7 +458,18 @@ export function walkingEffects(d: {
       }
       sweep();
       writeMeshes(); extra?.(meshFrame);
+      // PARTICLE-WIND (research 89 s25.4): the particles step in the wind as it stands, then the wind ticks once each
+      // whole game frame -- `../effects` `update`'s order, L1248-PC2's trace: a particle's step reads the wind the frame before wrote.
+      // C115-2: handed only to a step that moves them (a dt-0 redraw keeps the tail; r0004 FUN_003458c0 D4:L246972-246976)
+      if (dt > 0) particles.setWind(windRand ? wind.vector : STILL_AIR);
       particles.update(dt, view, true);
+      const windSteps = windFrames.advance(dt);
+      if (windRand) for (let i = 0; i < windSteps; i++) tickWind(wind, GAME_FRAME_DT, windRand);
+    },
+    /** PARTICLE-WIND: the world's wind now (`@s2u/scene` `WorldWind.vector`), still air on the seam; a copy (`../effects` `windVector`). */
+    windVector(): [number, number, number] {
+      const v = windRand ? wind.vector : STILL_AIR;
+      return [v[0], v[1], v[2]];
     },
     /** `../effects` `clearRound` (ROUND_END_EFFECTS_READING): every run but the ambient ones stopped, silently; every particle gone. */
     clearRound(): void {

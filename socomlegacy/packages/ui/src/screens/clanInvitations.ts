@@ -2,6 +2,7 @@ import { DIALOG_EVENTS } from '../dialog';
 import type { UiCommandHandler, UiCommandHost } from '../uiCommands';
 import type { UiVarManager, UiVarValue } from '../uiVars';
 import type { ZAnimUiCommand } from '../zanimRuntime';
+import { LatestRequest, sameSession } from './latestRequest';
 
 /**
  * The SOCOM II ONLINE menu's INVITATIONS row, the client's half of SVC-09a (web research 156 §2): the request
@@ -71,7 +72,7 @@ export interface ClanInvitationReply {
   leaderAccountName: string;
   endOfList: boolean;
 }
-/** The page's half: the request sent, the replies back in order (a rejection is a request never answered). */
+/** The page's half: the request sent, the replies back in order (a rejection is a request that failed). */
 export interface ClanInvitationsService { check(q: ClanInvitationsQuery): Promise<ClanInvitationReply[]> }
 
 interface Kept { id: number; clanId: number; responseStatus: number; message: string; leaderAccountId: number; leaderAccountName: string }
@@ -86,6 +87,8 @@ export interface MyClanInvitationsOptions {
 /** The received list (0x44f700) and its variable. */
 export class MyClanInvitations {
   private readonly items: Kept[] = [];
+  /** Only the newest ask's replies count (`REQUEST_FAILED_ADAPTATION`); the session is the page's half's to check (`sessionClanMembership`). */
+  private readonly asks = new LatestRequest();
 
   constructor(private readonly o: MyClanInvitationsOptions) {}
 
@@ -97,9 +100,10 @@ export class MyClanInvitations {
   /** `FUN_002e8650` (D:L187564-187581): the list cleared, the request sent. */
   check(service: ClanInvitationsService): void {
     this.items.length = 0;
-    service.check({ ...CLAN_INVITATIONS_QUERY }).then((rs) => {
+    // A request that failed: the list stays empty and the variable as it was.
+    this.asks.send(sameSession(undefined), () => service.check({ ...CLAN_INVITATIONS_QUERY }), (rs) => {
       for (const r of rs) this.reply(r);
-    }, () => { /* never answered: the list stays empty and the variable as it was */ });
+    });
   }
 
   /**
@@ -107,13 +111,18 @@ export class MyClanInvitations {
    * list asked again when central marks it changed -- `FUN_002e8650`'s request (start 0, page size 999), but the list
    * is kept until the replies are in and only then replaced, so `HasClanInvitations` never reads an empty list while
    * one waits (the INVITATIONS row, which `TurnOnInvitations` re-reads each second, never goes dark under the cursor);
-   * each reply then handled as `FUN_002e86c0` handles it. A request never answered changes nothing.
+   * each reply then handled as `FUN_002e86c0` handles it. A request that failed
+   * changes nothing and gives false: the mark it was sent for is still to be answered. One a newer ask has taken over
+   * (a respond's, the menu's own) gives nothing: that ask's list is the later one.
    */
-  refresh(service: ClanInvitationsService): void {
-    service.check({ ...CLAN_INVITATIONS_QUERY }).then((rs) => {
-      this.items.length = 0;
-      for (const r of rs) this.reply(r);
-    }, () => { /* never answered: the list as it was */ });
+  refresh(service: ClanInvitationsService): Promise<boolean> {
+    return new Promise((done) => {
+      this.asks.send(sameSession(undefined), () => service.check({ ...CLAN_INVITATIONS_QUERY }), (rs) => {
+        this.items.length = 0;
+        for (const r of rs) this.reply(r);
+        done(true);
+      }, () => { done(false); });
+    });
   }
 
   /** `FUN_002e86c0` (D:L187584-187610): one reply. */

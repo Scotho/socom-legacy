@@ -1,5 +1,5 @@
 import type { AiMaps } from '@s2u/scene';
-import { locateAiCell } from '../../../match/src/hostagePath';
+import { locateAiCell } from '@s2u/scene';
 
 /**
  * A base map's own data objects moved by a layout (`Layout.movedData`; the Forge's owner (crispy, OT.R112), 2026-11-12: "allow all map objects to

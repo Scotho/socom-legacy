@@ -120,8 +120,7 @@ Frostfire's three doors all run `MZANIM.ZAR`'s `singleDoor_right` (dumped with `
     moves.* Unchanged (above): the push one game frame after the press, the valve, the sound and the swing at the
     ninth, 0.300 s -- inside the hold. *Whose decision.* The push is the presser's own console's (`FUN_00588bc0`'s 5th
     argument 0, D:L446413-446414), sent to every console; the port's room is the authority: it pushes the clip
-    (`room.ts` `doorMotion`), keeps the window and holds its mover's body on it, so a page that walks under the clip is
-    corrected by the room, never believed. *Built (PTW.R3, room and page on one commit).* `mover.ts` `PUSHED_CLIPS` (the
+    (`room.ts` `doorMotion`), keeps the window and holds its mover's body on it. *Built (PTW.R3, room and page on one commit).* `mover.ts` `PUSHED_CLIPS` (the
     three clips' `motion.rdr` and `MOTION_P.ZAR` values, pinned by `doorHold.test.ts`), their root keys in
     `actionRoots`, and `Walker.pushedOnTop`: while a push stands on top of the window on the command run and that
     command's stick does not cut it, the step moves the body by the clip's root along the facing (as `HOLD_CLIPS`'), the
@@ -330,8 +329,7 @@ into the static hull the grid files once and the mover caches per cell. So the p
 - **Draw** (`WorldView.moveNode`): every prop placement at or under the door's node path is drawn at the node's
   rest-to-now matrix after its own -- the leaf, its pane, the frame model's root -- so no copy is left where it was.
   The sound goes to the audio catalog by name (`.DOOR_WOOD_OPEN`, `.DOOR_WOOD_CLS`, `.DOOR_METAL_OPN`).
-- **Multiplayer** (protocol 2): the client sends `{ type: 'door', seq, door }`; the server (`Room.useDoor`) checks the
-  player's reach to the leaf as it stands (range and elevation plus 8, `doorInReach`) and runs the same `DoorSet` on
+- **Multiplayer** (protocol 2): the client sends `{ type: 'door', seq, door }`; the server (`Room.useDoor`) runs the same `DoorSet` on
   the hull every player's mover reads; each snapshot carries every door in two bytes (`DoorWire`: the valve, the
   swing's phase 0-254, 255 at rest). A page follows: a swing the server began is run here too, heard and caught up to
   its phase; a door at rest with another valve (a late join) is run out silently.
@@ -343,12 +341,7 @@ into the static hull the grid files once and the mover caches per cell. So the p
   the same `DoorSet.reset` when the client's round epoch changes (`NetClient.newEpoch`: the `roundStart`, or a
   snapshot that overtook it), skipping the snapshot held at that moment. The lever gates and Chain Reaction's cranes
   follow the snapshot's pose or phase absolutely (`GateSet.applyWire`, `CraneSet.applyWire`), not by re-running a
-  program, so they are not the same bug and are unchanged. The room's door refusals are now named in its drop log
-  only (`door: dead`, `reach`, `busy`, `locked`, `noprogram`, `shape`; `Room.dropped`'s `logOnly`: never the seat's
-  `signals.refused`, which central's moderation flag counts -- the review's F2, F3). The review's F1 (the page's offer
-  against the room's reach): on MP51's four door_ft doors, shut, no position and facing has the page offer a door the
-  room refuses on reach -- the page offers at 8-14 u from the leaf, the room accepts to ~36 -- so reach is not the
-  playtest's cause (`viewer/test/doorReachAgree.test.ts`, first-person eye; the third person's not probed). Unit test,
+  program, so they are not the same bug and are unchanged.  Unit test,
   loopback with the disc: `viewer/test/doorRoundReset.test.ts` (MP51 `door_ft_4`, 50 ms each way);
   `match/test/roomDoorRefusals.test.ts`.
 - **A flinch under the push** (LATER 363, 2026-10-27; reading, pending review; source inspection of the decompilation, the
@@ -748,7 +741,7 @@ into the static hull the grid files once and the mover caches per cell. So the p
 - `test/doorPage.test.ts`: offline use, a match's `door` event and the snapshot-driven swing heard once, a spectator's
   press refused, a late joiner's silent catch-up.
 - `test/worldDoors.test.ts`: `moveNode` on an own mesh and on one instance of a shared draw, and back.
-- `central/test/room.test.ts`: the server's door on a synthetic map -- out of range refused, the swing's phase in the
+- `central/test/room.test.ts`: the server's door on a synthetic map -- the swing's phase in the
   snapshots, open at rest, the leaf turned in the hull every mover reads.
 - `test/netCodec.test.ts`: the doors on the wire, clamped, and the frame one byte longer without them.
 - The survey of the 43 doors (every one swings and comes back) was a scratch script, not a test: the fixtures hold

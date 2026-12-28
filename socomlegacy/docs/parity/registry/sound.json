@@ -555,8 +555,10 @@
    "level": "reading",
    "source": "FUN_00348130 D:L244929-244986; FUN_001f4860 D:L54850-54853",
    "note": "docs/research/122-the-ui-sounds.md",
-   "tests": [],
-   "owed": "parseSoundScript reads SETS only; a GROUPS reader and its pin are PLAT-23's (UI_GROUP_PICK_READING)"
+   "tests": [
+    { "file": "packages/sound/test/uiSoundsDisc.test.ts", "name": "HUDUI 24, SMUS 212, UIVOICE 91 and GROUPS/UI 2: 329 objects, no two of one hash; one bank on the disc", "data": "disc" }
+   ],
+   "owed": "a pin of the 329 objects that needs no disc"
   },
   {
    "id": "sound.ui.headset-route",
@@ -738,7 +740,7 @@
     { "file": "packages/sound/test/musicStream.test.ts", "name": "a group past 989snd's 15 (VOL_NUM_GROUPS, vol.h) takes no master and no square law: a bank sound in groups 15-31 is its voice volume halved, whatever the options (snd_AdjustVolToGroup vol.c 439-441)", "data": "none" },
     { "file": "packages/viewer/test/audio.test.ts", "name": "a bank sound in a group past 989snd's 15 plays with no master and no square law, the same whatever the options (VOL_NUM_GROUPS; vol.c 439-441)", "data": "none" }
    ],
-   "owed": "SOUND_TUNER_SOURCE_PLACEHOLDER: the front end's one wiring line (research 233 §6) and the round's source; a recomp log of SetMasterVolume while each slider moves"
+   "owed": "a recomp log of SetMasterVolume while each slider moves (the front end's wiring line landed in wave 4, research 233 §6; the round's source is the OPTIONS screen's values by the owner's ruling H114, §1.3)"
   },
   {
    "id": "sound.headset.tv-stream",

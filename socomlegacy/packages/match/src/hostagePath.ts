@@ -1,5 +1,5 @@
 import { HostageObstacles } from './hostageObstacles';
-import { aiCellCentre, aiCellIndex, aiCellOf, aiCellY, type AiLoc, type AiMaps, type AiMarker } from '@s2u/scene';
+import { aiCellCentre, aiCellIndex, aiCellY, locateAiCell, type AiLoc, type AiMaps, type AiMarker } from '@s2u/scene';
 
 /** HF-PATH, research 333: FUN_00510ff0 D:L382570, BASIC FUN_00513080 D:L383455.
  * Search storage is private: never write A* state into shared disc cells. Points leave this API start-first.
@@ -41,8 +41,6 @@ export type HostagePathState = 'pending' | 'done' | 'failed' | 'cancelled';
 export interface HostagePathTicket { readonly state: HostagePathState; readonly path: HostagePath | null; cancel(): void }
 
 
-/** FUN_0052dc70 D:L397313/397385/397400; spawn_pcsx2.rdram DAT_0064f958/960 (research 335 §2). */
-export const HOSTAGE_LOCATION_READING = { layeredBit: 1 << 21, tolerance: 0.5, below: -10 } as const;
 
 /** FUN_005483d0 D:L413925-413938; captured DAT_0064fd18/20 (research 335 §4). */
 export const HOSTAGE_AI_COLLISION_READING = { radius: 5, cap: 5 } as const;
@@ -54,9 +52,10 @@ const DIAGONAL_AXIS = 0.7071067690849304;
  * `FUN_00519130` (GetDirVec, D:L386473-386531; r0004 `FUN_005193f0` D4:L423529-423587) for an action's offset nibble,
  * as WalkLine moves an endpoint (`FUN_00537e50` D:L403393-403401, D:L403421-403429): the unit step of `DIR` (the
  * diagonals 0.7071067690849304 per axis) for 0..7, none for 8 (the caller's test), and the default case -- north, no
- * diagonal factor -- for 9..15 (D:L386525-386528; A1b).
+ * diagonal factor -- for 9..15 (D:L386525-386528; A1b). The scene's load patch holds the same table for its marker
+ * nudge (`aiMarkerDirection`, scene `aiMapPatch.ts`); exported so `test/markerDirectionTables.test.ts` holds the two equal.
  */
-function actionDirVec(offset: number): readonly [number, number] | undefined {
+export function actionDirVec(offset: number): readonly [number, number] | undefined {
   const n = offset & 15;
   if (n === 8) return undefined;
   if (n > 8) return [0, -1];
@@ -166,34 +165,6 @@ class OpenHeap {
   }
 }
 
-/**
- * FUN_0052dc70 D:L397225-397428: stored-cell location, not a traversability query -- the cell a body's `+0xe4` takes and,
- * when traversable, `+0xe8` (`FUN_005b7ba0` D:L471278-471318). Its x / z are the located sub-map's own indices ((x - the
- * sub-map's min) x its scale, D:L397251-397252) with the sub-map in bits 0-5 (D:L397264). The first map's bit 21 enables stacked-map
- * height selection. No preferred-map tie override in the original. Pure: the planner's `locate` and the hostage order's
- * cell (viewer `net/hostageOrder` `orderCellOf`) both take it.
- */
-export function locateAiCell(ai: AiMaps, feet: readonly [number, number, number]): AiLoc | null {
-  let best: AiLoc | null = null, delta = 0, walkable = false, stacked = false;
-  for (const sub of ai.maps) {
-    const loc = aiCellOf(sub, feet[0], feet[2]);
-    if (!loc) continue;
-    const index = aiCellIndex(sub, loc.x, loc.z), w = index < 0 ? null : sub.cells[index] ?? null;
-    if (w === null) continue;
-    if (sub.index === 0) stacked = (w & HOSTAGE_LOCATION_READING.layeredBit) !== 0;
-    const soil = w & 31;
-    if (stacked && soil === 10) continue;
-    const d = feet[1] - aiCellY(sub, w), valid = ![0, 8, 9, 10].includes(soil);
-    if (best === null) {
-      best = loc; delta = d; walkable = valid;
-      if (!stacked || (valid && Math.abs(d) <= HOSTAGE_LOCATION_READING.tolerance)) return best;
-    } else if (d > HOSTAGE_LOCATION_READING.below && Math.abs(d) <= Math.abs(delta) + (valid && !walkable ? HOSTAGE_LOCATION_READING.tolerance : 0)) {
-      best = loc; delta = d; walkable = valid;
-    }
-  }
-  return best;
-}
-
 export class HostagePathPlanner {
   private readonly graph: LinkGraph;
   private readonly queue: PathRequest[] = [];
@@ -206,7 +177,10 @@ export class HostagePathPlanner {
    */
   constructor(readonly ai: AiMaps, private readonly runtime = new HostageObstacles(), readonly budget: number | null = null) {
     // CreateGraph FUN_0052a8c0 (D:L395320) runs at map setup through the unbudgeted FUN_00510390 (D:L395416), not in a request.
-    this.graph = this.buildGraph();
+    // r0004 builds it inside the AI-map set's read, before the load patch (FUN_0052e1f0 D4:L433902; FUN_005294b0 at
+    // D4:L160688), rebuilding it on the patched cells only for mp52 (D4:L431885): a patched set carries the file's set as
+    // `graphGround` (scene `readAiMaps`), and the graph is built on that ground with the same runtime (research 75 s12.11).
+    this.graph = ai.graphGround ? new HostagePathPlanner(ai.graphGround, runtime).graph : this.buildGraph();
   }
 
   word(loc: AiLoc): number | null {

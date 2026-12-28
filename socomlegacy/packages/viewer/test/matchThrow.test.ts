@@ -1586,6 +1586,54 @@ it('hands exposes the actual grenade fuse accessor regardless of equipped item',
 });
 
 /**
+ * EMPTY-GRENADE-RAISE (3d40d9080d; `test/weaponRaise.test.ts`, the same heading; reading, pending review): the feed names
+ * the hand's class whatever the slot's count -- the idle lower reads the class alone (`FUN_005c8040` D:L453568, its body
+ * D:L480684-480696), the count is the press's (`FUN_005bdb00` D:L453633) -- for every hand grenade the port carries
+ * (class 'y', ids 121-140: the M67 121, the AN-M8 122, the Mark141 123, the HE 126), the empty slot still selected
+ * (research 361 s2). A claymore is not 'y'. On today's fields (B-01 D1, e9370f82a0): `grenadeSelected` the class,
+ * `grenade` the class with a round left; the pick's `grenadeEmpty` is the one without the other.
+ */
+describe("EMPTY-GRENADE-RAISE: the raise's feed with the slot's last hand grenade gone (FUN_00594cf0 D:L453568: the class from FUN_005c8040, D:L480684-480696)", () => {
+  function feedRig(id: number, name: string) {
+    let read: (() => ItemRaise) | null = null;
+    const play = {
+      partPoint: () => null, heldNode: () => null, itemNode: () => null, launcherNode: () => null, motionSource: () => null,
+      setRifleStowed: () => {}, addPoseLayer: () => {},
+      setItemRaise: (r: () => ItemRaise) => { read = r; },
+    };
+    const { t, deps } = rig({ play: play as never });
+    deps.loadouts.take([54, 15, id]);
+    (deps.walk as unknown as { gridOfGround: () => null }).gridOfGround = () => null;
+    (deps.walk as unknown as { snapshot: () => unknown }).snapshot = () => ({
+      feet: [0, 50, 0], yaw: 0, pitch: 0, vx: 0, vz: 0, vy: 0, airborne: false, crouched: false, stance: 'stand', landing: null, jumps: 0,
+    });
+    (deps.firearm() as unknown as { effects: unknown }).effects = { run: () => false };   // the thrown ones' pops: no map
+    t.grenade.setKit([name]);
+    return { t, read: (): ItemRaise => read!() };
+  }
+
+  it.each([[121, 'M67'], [126, 'HE'], [122, 'AN-M8'], [123, 'Mark141']] as const)(
+    'item %i (%s) up -- the class with one left, and still the class, no round, with none', (id, name) => {
+      const { t, read } = feedRig(id, name);
+      expect(read()).toMatchObject({ grenade: false, grenadeSelected: false });                // the firearm up
+      expect(t.takeSlot(2)).toBe(true);
+      expect(read()).toMatchObject({ grenade: true, grenadeSelected: true });
+      for (let n = 0; n < 12 && (t.equipmentMagazine()?.rounds ?? 0) > 0; n++) { t.grenade.throwNow(1); t.grenade.update(2); }
+      t.grenade.update(2);
+      expect(t.equipmentMagazine()?.rounds).toBe(0);
+      expect(t.grenade.held()).toBe(name);                               // research 361 s2: the empty slot still selected
+      expect(read()).toMatchObject({ grenade: false, grenadeSelected: true });   // the class kept, the round gone
+    });
+
+  it("control: a claymore up is not the class -- its trigger the firearm's rule (D:L453633-453634)", () => {
+    const { t, read } = feedRig(153, 'Claymore');
+    expect(t.takeSlot(2)).toBe(true);
+    expect(t.grenade.held()).toBe('Claymore');
+    expect(read()).toMatchObject({ grenade: false, grenadeSelected: false });
+  });
+});
+
+/**
  * LATER 192 (research 215 s8.5; reading, pending review): the rocket launcher (class 0x91, ids 145-150) is a bullet class
  * (`FUN_003d1e20` D:L324476-324483) with the firearm's raise times (`FUN_003d1d90` in `FUN_005c4b10` D:L478849-478857);
  * its press asks the raise (every class but 'y', D:L453633-453634) and `FUN_005c0ae0` refuses its rocket while the raise
@@ -1612,7 +1660,8 @@ describe("LATER 192: the launcher's rocket waits for the raise (FUN_005c0ae0 D:L
     (t.rocket as unknown as { held_: number | null }).held_ = 145;                     // a LAW up
     const pulls: number[] = [];
     let f = 0;
-    vi.spyOn(t.rocket, 'pull').mockImplementation(() => { pulls.push(f); return null; });
+    // A launch, never null: null is the launcher's own wait refusing, and the held pull is asked again (`launch`).
+    vi.spyOn(t.rocket, 'pull').mockImplementation(() => { pulls.push(f); return {} as never; });
     const feed = new RaiseFeed();
     const hands = t.hands();
     /** One page frame: `Play.frame`'s raise (the firearm's trigger up, this part's hand), then this part's `frame`. */
@@ -1666,7 +1715,7 @@ describe("LATER 192: the launcher's rocket waits for the raise (FUN_005c0ae0 D:L
     (r.t.rocket as unknown as { held_: number | null }).held_ = 145;                       // the launcher again, no press
     for (let i = 0; i < 20; i++) r.frame(1 / 60);
     expect(r.pulls).toEqual([]);                                                          // today: [0]
-    expect(LAUNCHER_PULL_WAIT_READING).toBe('the raise only');
+    expect(LAUNCHER_PULL_WAIT_READING).toBe('every refusal but a slot change');
   });
   // LATER 199: after the raise, `FUN_005c0ae0` asks the playing motion's NoFire (`FUN_005a7de0(actor, 1, ..)` D:L476442),
   // for the launcher's class as for every bullet class (0x91, LATER 192); the request runs each frame while the trigger
@@ -1741,7 +1790,105 @@ describe("LATER 192: the launcher's rocket waits for the raise (FUN_005c0ae0 D:L
   });
 });
 
-// TRIGGER-SWAP (Craig's report, 2026-11-09): what the hands hand the firearm with a trigger they took and still held -- null
+/**
+ * The launcher's own waits under a held trigger (the values comparison of 2026-12-22; reading, pending review), on the real
+ * launcher. The kit's fire test `FUN_005c77f0` (r4 D4:L518112-518302), asked each kit frame, zeroes the pull's count
+ * `kit+0x818` with the trigger idle or just let go (states 0 and 3, D4:L518137-518170); each other refusal -- the raise, the
+ * clip's gate, the rate timer `+0x81c` still running (D4:L518172-518206) -- answers no and leaves the count, which only a
+ * round leaving raises (D4:L517219). So a press made too early fires on the first frame all allow it, one rocket a press.
+ * The RPG round's lock `+0x820`: while it runs the fire test is not asked (D4:L518305-518345), so a let-go inside it is not
+ * seen. Was: a press the launcher's own wait refused was lost.
+ */
+describe("a held launcher pull waits out the launcher's own wait (FUN_005c77f0)", () => {
+  const LAW = 145, RPG = 146;
+  const round = (name: string, id: number): KitRound => ({
+    record: { ...M67, name, id, muzzleVelocity: 200, gravity: 0, armingDistance: 0, impact: true, fuse: 100, removal: 100.1, explosionRadius: 150 } as ThrowableRecord,
+    piercing: 0, fireWait: 3, reloadAfterShot: true, reloadDelayAfterShot: 1, icon: '',
+  } as KitRound);
+  const table = {
+    arsenal: { items: new Map([
+      [145, { id: 145, name: 'LAW', cls: 'rocketLauncher', magazine: 1, mags: 1, icon: '', model: 'AT4' }],
+      [185, { id: 185, name: 'LAW HEAT', cls: 'rocketRound', magazine: 5, mags: 1, icon: '', model: 'AT4_Heat' }],
+      [146, { id: 146, name: 'RPG LAUNCHER', cls: 'rocketLauncher', magazine: 1, mags: 1, icon: '', model: 'RPG7' }],
+      [186, { id: 186, name: 'RPG', cls: 'rocketRound', magazine: 5, mags: 1, icon: '', model: 'RPG_round' }],
+    ]), byName: new Map() },
+    records: new Map(), throwables: new Map(), rounds: new Map([[185, round('LAW HEAT', 185)], [186, round('RPG', 186)]]),
+  } as unknown as KitTable;
+  const HZ = 60;
+  /** The part with `launcher` taken up from the rifle, the body fully raised (no `weaponStats`: no raise to refuse). */
+  function up(launcher: number) {
+    const base = rig(), loadouts = new PlayerLoadout();
+    vi.spyOn(loadouts, 'tables').mockReturnValue(table);
+    const kit = [62, 15, launcher, launcher === LAW ? 185 : 186, 0] as unknown as Loadout;
+    const snap = { feet: [0, 0, 0], yaw: 0, pitch: 0, vx: 0, vz: 0, vy: 0, airborne: false, crouched: false, stance: 'stand', landing: null, jumps: 0 };
+    const walk = { ...(base.deps.walk as unknown as Record<string, unknown>), snapshot: () => snap, gridOfGround: () => null,
+      fireAim: () => ({ eye: [0, 60, 0], far: [0, 60, -5000] }) } as never;
+    const { t, thrown } = rig({ walk, loadouts });
+    t.rocket.setKit(table, kit, new KitRounds(table, kit));
+    expect(t.rocket.selectSlot(1)).toBe(true);
+    const hands = t.hands();
+    let f = 0;
+    const left: number[] = [], seen = () => thrown.filter((k) => k === 'LAW HEAT' || k === 'RPG').length;
+    /** `n` page frames; `left` keeps the frame each rocket left on. */
+    const run = (n: number): void => { for (let i = 0; i < n; i++) { const was = seen(); t.frame(1 / HZ); if (seen() > was) left.push(f); f++; } };
+    /** An edge of the trigger before frame `f`: a rocket the press itself lets go is that frame's. */
+    const trigger = (down: boolean): void => { const was = seen(); hands.trigger(down); if (seen() > was) left.push(f); };
+    let shot = 0;
+    t.rocket.on('launch', (e) => { shot = e.shot; });
+    /** The room's word that it did not take the last rocket (`NetPage`'s `staleThrow`): the round and its wait back. */
+    const refused = (): void => { (t.netDeps().staleThrow as (kind: string, slot?: number, shot?: number) => void)(launcher === LAW ? 'LAW HEAT' : 'RPG', undefined, shot); };
+    return { t, run, trigger, left, refused, frames: () => f };
+  }
+  /** The first page frame the take-up's clip is over at `HZ`: 1.4155 s is 84.93 frames, so the 85th (index 84). */
+  const TAKEN_UP = 84;
+  /** The page frames of a launcher's wait after a rocket (`rocketWaitFrames` game frames): the LAW's 108, the RPG's 138. */
+  const waitFrames = (gameFrames: number): number => Math.ceil(gameFrames * GAME_FRAME_DT * HZ - 1e-9);
+
+  it('pressed 0.5 s before the take-up ends and held: one rocket, on the first frame it is over', () => {
+    const r = up(LAW);
+    r.run(55);
+    r.trigger(true); r.run(60);
+    expect(r.left).toEqual([TAKEN_UP]);
+  });
+  it('held through the wait after a rocket: no second one', () => {
+    const r = up(LAW);
+    r.run(100); r.trigger(true); r.run(600);
+    expect(r.left).toEqual([100]);
+  });
+  it('let go and pressed again in that wait, and held: one rocket when it ends, then no more', () => {
+    const r = up(LAW);
+    r.run(100); r.trigger(true); r.run(30); r.trigger(false); r.run(10); r.trigger(true); r.run(600);
+    expect(r.left).toEqual([100, 100 + waitFrames(108) - 1]);
+  });
+  it('let go before the wait ends: none', () => {
+    const r = up(LAW);
+    r.run(20); r.trigger(true); r.run(30); r.trigger(false); r.run(300);
+    expect(r.left).toEqual([]);
+  });
+  it("the RPG: let go and pressed again inside its 1 s lock, and held -- none, the let-go never seen; let go and pressed, one", () => {
+    const r = up(RPG);
+    r.run(100); r.trigger(true); r.run(12); r.trigger(false); r.run(18); r.trigger(true); r.run(600);
+    expect(r.left).toEqual([100]);
+    r.trigger(false); r.run(1); r.trigger(true); r.run(600);
+    expect(r.left).toEqual([100, r.frames() - 600]);
+  });
+  it('the RPG refused by the room (LATER 503): its lock goes back with its round, so a let-go inside that second is seen and the next press fires', () => {
+    const r = up(RPG);
+    r.run(100); r.trigger(true); r.run(6); r.refused(); r.run(30);
+    expect(r.left).toEqual([100]);                       // still held: one rocket a press, refused or not
+    r.trigger(false); r.trigger(true); r.run(60);
+    expect(r.left).toEqual([100, 136]);
+  });
+  it('the RPG: let go inside its lock and still up when it ends, or let go after it: the next press waits and fires at the wait\'s end', () => {
+    for (const [letGo, press] of [[12, 90], [70, 90]] as const) {
+      const r = up(RPG);
+      r.run(100); r.trigger(true); r.run(letGo); r.trigger(false); r.run(press - letGo); r.trigger(true); r.run(600);
+      expect(r.left, `${letGo}`).toEqual([100, 100 + waitFrames(138) - 1]);
+    }
+  });
+});
+
+// TRIGGER-SWAP (Scotho's report, 2026-11-09): what the hands hand the firearm with a trigger they took and still held -- null
 // while they own it (an item up, the launcher up or still coming down), else the kit pull count `kit+0x818` their item
 // raised in the hold: 0 under a hand throw, a press while it was pending or after its hand opened (the launch's 1,
 // `FUN_005c1970` D:L477023-477025, zeroed by its own kit frame at the edge 0, `FUN_005c0ae0` D:L476380-476382 -- capture

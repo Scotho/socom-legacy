@@ -54,6 +54,24 @@ const settings = CATS.findIndex((c) => c.id === 'options');
 const frames = async (): Promise<void> => { for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0)); };
 
 describe('CX-34..36: launcher history', () => {
+  it('Back to an entry kept from an older build with a dialog this one lacks shows its page, and Forward stays', async () => {
+    const s = boot('/');
+    // The entry that build left, then a page after it, then this build's load on that page.
+    window.history.replaceState({ s2uLauncher: { ...snap(), overlay: 'gone', page: 'ov:gone:', parent: 'home', depth: 0 } }, '', '/');
+    const settingsPage = { ...snap(), id: snap().id + 1, depth: 1, overlay: null, page: 'settings', parent: 'home', screen: 'options', path: 'settings/display' };
+    window.history.pushState({ s2uLauncher: settingsPage }, '', '/settings/display');
+    const after = boot('/settings/display', window.history.state);
+    const length = window.history.length;
+    window.history.back(); await frames();
+    nav!.sync(after, a);
+    expect([after.overlay, after.screen, snap().overlay, snap().page]).toEqual([null, 'home', null, 'home']);
+    expect(window.history.length).toBe(length);
+    window.history.forward(); await frames();
+    expect(window.location.pathname).toBe('/settings/display');
+    expect(after.screen).toBe('options');
+    void s;
+  });
+
   it('pages push, and a category, a tab or a focus change replaces', () => {
     const s = boot('/');
     expect(snap().page).toBe('home');

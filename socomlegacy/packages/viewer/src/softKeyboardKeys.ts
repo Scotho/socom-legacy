@@ -1,5 +1,6 @@
 import { parseRdr, readZarMembers, type AssetSource, type RdrNode } from '@s2u/archive';
 import { UI_PARAMS_RDR, readSoftKeyboards, usbKeyHandled, type MenuInputSource, type SoftKeyboardParams, type UsbKey } from '@s2u/ui';
+import { inDeviceText } from './deviceKeyboard';
 import { keyboardSite } from './keyboardTesting';
 import { featureKeys, keyMatches, storedFeatureBinds, type KeyTrigger } from './padExtras';
 
@@ -118,6 +119,9 @@ export class SoftKeyboardKeys {
   /** `FUN_002dbd90`: the next pending key, or null. */
   next = (): UsbKey | null => this.queue.shift() ?? null;
 
+  /** A key of the page's own controls queued as the USB key `hid` (LATER 3236, `./deviceTextEntry`: the device keyboard's Done). */
+  press = (hid: number): void => { this.queue.push({ hid, shift: false, capsLamp: false }); };
+
   /**
    * `FUN_002dbd90` at the dispatch's step 6 (`ENTER_OPENS_CHAT_ADAPTATION`): the queued Enter's HID usage, once, or null
    * -- null and dropped when it is stale, a keyboard is up or the screen showing is not the binding screen it was
@@ -155,6 +159,14 @@ export class SoftKeyboardKeys {
         return;
       }
       this.enter = null;
+      // LATER 3236: a key in the touch line's field types there (its text comes back through the keyboard's rules), and no
+      // menu key hears it; only Esc is the game's, and a held Enter from before the line opened sends nothing.
+      if (inDeviceText(e.target)) {
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); this.press(HID_BY_CODE.Escape!); }
+        else if (e.key === 'Enter' && e.repeat) e.preventDefault();
+        return;
+      }
       const hid = HID_BY_CODE[e.code];
       if (hid === undefined || !usbKeyHandled(hid) || e.ctrlKey || e.altKey || e.metaKey) return;
       e.preventDefault();
@@ -205,7 +217,7 @@ export type SoftKeyboardMenus = MenuInputSource & { takesKey?(code: string): boo
  * `MenuPageInput`), when given, is handed the dispatch's step 6 pop (`ENTER_OPENS_CHAT_ADAPTATION`) until the detach,
  * and is asked which keys are its own (`takesKey`: a menu key wins).
  */
-export function connectSoftKeyboard(target: SoftKeyboardTarget, win: Window, read: () => Promise<RdrNode>, textEntry = false, menus?: SoftKeyboardMenus | null): { loaded: Promise<boolean>; detach(): void } {
+export function connectSoftKeyboard(target: SoftKeyboardTarget, win: Window, read: () => Promise<RdrNode>, textEntry = false, menus?: SoftKeyboardMenus | null): { loaded: Promise<boolean>; press(hid: number): void; detach(): void } {
   const keys = new SoftKeyboardKeys();
   target.usbKey = keys.next;
   if (menus) menus.usbKey = keys.menuKey;
@@ -215,5 +227,5 @@ export function connectSoftKeyboard(target: SoftKeyboardTarget, win: Window, rea
     console.warn('front end: no soft keyboard', e instanceof Error ? e.message : String(e));
     return false;
   });
-  return { loaded, detach };
+  return { loaded, press: keys.press, detach };
 }

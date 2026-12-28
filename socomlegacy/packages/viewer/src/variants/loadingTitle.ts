@@ -1,4 +1,4 @@
-import { mapArchiveId } from '@s2u/archive';
+import { isMapVariant, mapArchiveId } from '@s2u/archive';
 import { LOADING_UIVARS } from '@s2u/ui/loading';
 import type { LoadingScreen } from '../loadingAssets';
 import { variantGameName } from './gameName';
@@ -12,7 +12,7 @@ import { variantGameName } from './gameName';
  */
 export function withVariantTitle(screen: LoadingScreen, variant: string | null | undefined): LoadingScreen {
   const b = screen.binding;
-  if (!b || (variant !== 'day' && variant !== 'night')) return screen;
+  if (!b || (!isMapVariant(variant))) return screen;
   const stem = mapArchiveId(screen.map);
   const parent = b.vars.get(LOADING_UIVARS.title) ?? b.title;
   if (!stem || parent === null) return screen;

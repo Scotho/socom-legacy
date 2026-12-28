@@ -381,7 +381,7 @@ describe('the mounted Forge page plays an agent camera shot (R5-B)', () => {
     expect(api.shotRunning?.()).toBe(false);
   }, 90_000);
 
-  // FP-15 (FP.R15, the owner 2026-11-09; product track, a Forge start view): a bare disc-map base opens at Craig's still
+  // FP-15 (FP.R15, the owner 2026-11-09; product track, a Forge start view): a bare disc-map base opens at Scotho's still
   // for that map (`../../src/forge/mapStills`); a map with none keeps the stand; a layout's own camera still wins.
   const exactly = (a: Pose, b: Pose, what: string): void => {
     for (const k of ['x', 'y', 'z', 'yaw', 'pitch'] as const) expect(Math.abs(a[k] - b[k]), `${what} ${k}: ${a[k]} vs ${b[k]}`).toBeLessThan(1e-6);

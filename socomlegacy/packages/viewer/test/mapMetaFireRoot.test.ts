@@ -39,8 +39,9 @@ describe.skipIf(mp6 === null)(`DF-5 on Desert Glory's fixture${mp6 === null ? ` 
     const fuel = meta.scene!.destructibles.filter((d) => /^destroy_fuel[12]$/.test(d.anim));
     expect(fuel.map((d) => d.root)).toEqual(['worldmodel/barrel_fuel1', 'worldmodel/barrel_fuel2']);
     for (const d of fuel) {
+      // MP6 destroy_fuel1/2: +9 = 0; +0x20 words 80000000/00000000/bf800000; flags +4/+10 = 0 (research 174 section 11.1).
       expect(d.program.sequences.flatMap((s) => s.ops).filter((o) => o.op === 'fireWeapon')).toEqual([
-        { op: 'fireWeapon', weapon: 'exploding_fuel', ammo: 'explosive_stuff', node: NODE_ROOT, f1: 0.001, f2: 0.01 },
+        { op: 'fireWeapon', weapon: 'exploding_fuel', ammo: 'explosive_stuff', node: NODE_ROOT, f1: 0.001, f2: 0.01, directionNode: 0, direction: [-0, 0, -1] },
       ]);
       expect(meta.fireNodes!.get(d.root)).toEqual(world(d.root));
     }

@@ -32,7 +32,8 @@ function hull(): GroundData {
 const motion = (node: number, lifetime: number): ObjectMotion => ({
   flags: 723, node, frame: 0, direction: [0, 0, 0], launch: { azimuth: 0, zenith: 35, speed: 80, accel: 0 },
   range: { azimuth: 350, zenith: 55, speed: 60, accel: 0 }, gravityScale: 1, terminal: 0, callerVelocity: 0, bounce: 0.3,
-  tolerance: 0.35, lifetime, refSpeed: 0, sound: null, tumble: null, angular: null, materials: [],
+  tolerance: 0.35, lifetime, refSpeed: 0, sound: null, tumble: null, angular: null, materials: [], fixedVelocity: [0, 0, 0], fixedAccel: [0, 0, 0],
+  extra: null, sequence: null, euler: [0, 0, 0],
 });
 const fly: SceneProgram = { search: [], program: { name: 'fly', root: 0, flags: 0, nodes: [], sequences: [
   { name: 'NA', activation: 1, ops: [{ op: 'motion', motion: motion(-6, 5) }] },
@@ -51,11 +52,15 @@ const death: EffectProgram = { name: 'ant', root: 1, flags: 0x23, nodes: ['NA', 
   ] },
 ] };
 
+const I16 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
 function meta(): MapMeta {
   const paths = [ROOT, `${ROOT}=ant`, GOOD, PARTS, P1, P2, SPIN, `${SPIN}=spinner`, SPIN_VIS];
   const instances = paths.map((path, id) => ({ id, path, node: path.split(/[/=]/).pop()!, modelName: 'worldmodel', root: path }));
   return {
     stem: 'SYN', actions: [], instances, instanceByPath: new Map(instances.map((i) => [i.path, i.id])), diagnostics: [], initial: [],
+    // LATER 1952 batch 5: the flown nodes framed (`./mapMeta` frames a flight's node and a part-fly's caller).
+    motion: { scrolled: [], frames: new Map([P1, P2, SPIN].map((p) => [p, { own: I16, world: I16, box: [-1, -1, -1, 1, 1, 1] }])) },
     scene: {
       programs: [fly, flyOff, spin],
       destructibles: [{ id: 0, key: `ant#0@${ROOT}`, anim: 'ant', instance: 0, root: ROOT, targetPath: ROOT, health: 1, armor: 0, shield: 0, program: death, nodes: [null, ROOT, GOOD, P1, P2] }],
@@ -77,7 +82,7 @@ function world(room: boolean) {
 }
 const step = (w: WorldState, seconds: number): void => { for (let i = 0; i < Math.round(seconds * 60); i++) w.step(1 / 60); };
 
-describe('V13-3c: a scene death told to the page, and the motion it cannot draw', () => {
+describe('V13-3c: a scene death told to the page, and the motion it flies (LATER 1952 batch 5)', () => {
   it("the room's world tells the death it ran (died), not one taken from the wire; the room's own run draws nothing", () => {
     const room = world(true);
     expect(room.w.health.hitAt(GOOD, { kind: 'impact', rating: 10, modifier: 0, point: [0, 0, 0] })).toEqual({ applied: true, died: true });
@@ -93,46 +98,32 @@ describe('V13-3c: a scene death told to the page, and the motion it cannot draw'
     expect(page.w.takeDeath(0, false)).toBe(false);                       // told twice: once
   });
 
-  it(`the page's presentation run: a motion whose program never turns its node off fades it over its lifetime and takes it from the drawing (${SCENE_NODE_MOTION_PLACEHOLDER}); the flags stay; the reset draws it back`, () => {
-    expect(SCENE_NODE_MOTION_PLACEHOLDER).toBe('fadeOverLifetime');
+  it(`the page's presentation run: each motion FLIES its node, nothing fades (${SCENE_NODE_MOTION_PLACEHOLDER}, LATER 1952 batch 5); the flags stay; the reset leaves an unsaved pose`, () => {
+    expect(SCENE_NODE_MOTION_PLACEHOLDER).toBe('pageFlightHullStands');
     const page = world(false);
     expect(applySceneDeath({ id: 0 }, page.w, false)).toBe(true);
     expect(page.w.health.isSpent(0)).toBe(true);
     expect(page.w.isActive(GOOD)).toBe(true);                             // PF.R26: the wire's flags, not the run's
     step(page.w, 2);
-    expect(page.fades.get(P1)!.at(-1)).toBeCloseTo(1 - 2 / 5, 2);
-    expect(page.fades.get(SPIN)!.at(-1)).toBeCloseTo(1 - 2 / 4, 2);
-    expect(page.fades.has(P2)).toBe(false);                               // its program turns it off itself: as before
+    expect(page.fades.size).toBe(0);                                      // no fade stands in any more
+    expect(page.w.nodePose(P1)!.translation).not.toBeNull();             // the part flown
+    expect(page.w.nodePose(SPIN)!.translation).not.toBeNull();           // the spinner's root flown (0x2d3: a launch)
     expect([P1, SPIN_VIS].map((p) => page.w.drawn(p))).toEqual([true, true]);
-    step(page.w, 2.1);
-    expect(page.w.drawn(SPIN_VIS)).toBe(false);                           // past 4 s: the spinner gone
-    expect(page.shown).toContain(`${SPIN} false`);
-    expect(page.w.drawn(P1)).toBe(true);
-    step(page.w, 1);
-    expect(page.w.drawn(P1)).toBe(false);                                 // past 5 s: the part gone
-    expect(page.shown).toContain(`${P1} false`);
-    expect(page.fades.get(P1)!.at(-1)).toBe(0);
+    step(page.w, 4);
     expect([P1, P2, SPIN_VIS, GOOD].map((p) => page.w.isActive(p))).toEqual([true, true, true, true]);
     expect(page.w.states()).toEqual([]);
-    // A node above it shown again (the wire's) keeps it out of the drawing.
-    page.w.setActive(PARTS, false);
-    page.w.setActive(PARTS, true);
-    expect(page.shown.at(-1)).toBe(`${P1} false`);
-    page.shown.length = 0;
     page.w.reset();
     expect([P1, SPIN_VIS].map((p) => page.w.drawn(p))).toEqual([true, true]);
-    expect(page.shown).toEqual(expect.arrayContaining([`${P1} true`, `${SPIN} true`]));
-    expect(page.fades.get(P1)!.at(-1)).toBe(1);
-    expect(page.fades.get(SPIN)!.at(-1)).toBe(1);
+    expect(page.w.nodePose(P1)!.translation).not.toBeNull();             // no reference saves it: the pose stands (FUN_0026b430)
   });
 
-  it("the review's F2: a page's own death (offline play: its world's skipEffects false, SceneHealth's run) fades as the told one", () => {
+  it("the review's F2: a page's own death (offline play: its world's skipEffects false, SceneHealth's run) flies as the told one", () => {
     const own = world(false);
     expect(own.w.health.hitAt(GOOD, { kind: 'impact', rating: 10, modifier: 0, point: [0, 0, 0] })).toEqual({ applied: true, died: true });
     expect(own.w.isActive(GOOD)).toBe(false);                             // its own run: the flags are its own
     step(own.w, 5.1);
-    expect([P1, SPIN_VIS].map((p) => own.w.drawn(p))).toEqual([false, false]);
-    own.w.reset();
+    expect(own.fades.size).toBe(0);
+    expect(own.w.nodePose(P1)!.translation).not.toBeNull();
     expect([P1, SPIN_VIS].map((p) => own.w.drawn(p))).toEqual([true, true]);
   });
 

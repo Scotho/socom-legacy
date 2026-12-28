@@ -3,10 +3,11 @@
  * position, identity (medal, name, clan tag), the board's value, W, L, W/L (LATER 1798 stage 6: as served, a dash for a
  * row without them), K/D and Games; the focused row expands (the stylesheet opens `.lb-more`) to its W/L bar, top map
  * still, top weapon, K/D, HS % and Games. A column head that is a board asks it (`COLUMN_BOARDS_ADAPTATION`; W the Wins
- * board, W/L the W/L board; L is none). The Clans tab's list (`clanList`): rank, tag, name, members, score. The pager
+ * board, W/L the W/L board; L is none). The Clans tab's list (`clanList`): rank, tag, name, members, score, and (LATER
+ * 1894) W, L and W/L, its Score, W and W/L heads its sorts. The pager
  * under either: the first page, the last, and `LEADERBOARD_PAGER_SPAN_ADAPTATION` either side of the current one.
  */
-import type { BoardBy, BoardRow, ClanRow } from './api';
+import type { BoardBy, BoardRow, ClanBy, ClanRow } from './api';
 import { button, el, hidden, ident, onStill } from './dom';
 import { boardHead, boardValue, DASH, pageStarts, partners, wlOf } from './model';
 import { wlBar } from './podium';
@@ -94,30 +95,45 @@ export function list(rows: readonly BoardRow[], v: ListView, onBoard: (by: Board
 
 /**
  * LATER 1798 stage 6: the Clans tab's table in the list's look -- the head, then one row per clan: its rank, tag, name,
- * members and score (the clans' board's value). No W/L columns, no expanding figures; `first` the first row's item index.
+ * members, score (the clans' board's value) and (LATER 1894) W, L and W/L as central serves them (a dash for a row
+ * without them, an older central's). The head's Score, W and W/L ask their sort (`onSort`, as the players' list's heads
+ * ask a board), the sorted one marked descending; L sorts nothing. No expanding figures; `first` the first row's item index.
  */
-export function clanList(rows: readonly ClanRow[], label: string, first = 0): HTMLElement {
+export function clanList(rows: readonly ClanRow[], label: string, sort: ClanBy, onSort: (by: ClanBy, col: string) => void, first = 0): HTMLElement {
   const box = el('div', 'lb-list lb-table lb-clans');
   box.setAttribute('role', 'table');
   box.setAttribute('aria-label', label);
   const head = el('div', 'lb-lh');
   head.setAttribute('role', 'row');
-  const cols: readonly [string, string, boolean][] = [['pos', '#', true], ['tag', 'Tag', false], ['nm', 'Clan', false], ['mb', 'Members', true], ['mv', 'Score', true]];
-  for (const [c, text, right] of cols) {
-    const h = el('span', `lb-ch${right ? ' r' : ''}`, text);
+  const cols: readonly [string, string, boolean, ClanBy | null][] = [
+    ['pos', '#', true, null], ['tag', 'Tag', false, null], ['nm', 'Clan', false, null], ['mb', 'Members', true, null], ['mv', 'Score', true, 'score'],
+    ['w', 'W', true, 'wins'], ['l', 'L', true, null], ['wl', 'W/L', true, 'wl'],
+  ];
+  for (const [c, text, right, by] of cols) {
+    const h = el('span', `lb-ch${right ? ' r' : ''}`);
     h.setAttribute('role', 'columnheader');
     h.dataset['c'] = c;
-    if (c === 'mv') h.setAttribute('aria-sort', 'descending');
+    if (by !== null && by === sort) {
+      h.setAttribute('aria-sort', 'descending');
+      h.tabIndex = -1;   // the keyboard lands on it after its button asked it (the page's refocus)
+    }
+    if (by !== null && by !== sort) {
+      const b = button('lb-sb', () => onSort(by, c), text);
+      b.title = `Sort the clans by ${text}`;
+      h.append(b);
+    } else h.textContent = text;
     head.append(h);
   }
   const body = el('div', 'lb-rows');
   body.setAttribute('role', 'rowgroup');
   rows.forEach((r, i) => {
+    const wl = wlOf(r);
     const tr = el('div', 'lb-row');
     tr.setAttribute('role', 'row');
     tr.dataset['item'] = String(first + i);
     tr.tabIndex = -1;
-    for (const [c, text, cls] of [['pos', String(r.pos), 'r pos'], ['tag', r.tag ?? DASH, 'tag'], ['nm', r.name, 'nm'], ['mb', int(r.members), 'r'], ['mv', int(r.score), 'r mv']] as const) {
+    for (const [c, text, cls] of [['pos', String(r.pos), 'r pos'], ['tag', r.tag ?? DASH, 'tag'], ['nm', r.name, 'nm'], ['mb', int(r.members), 'r'], ['mv', int(r.score), 'r mv'],
+      ['w', wl.w, 'r w'], ['l', wl.l, 'r l'], ['wl', wl.ratio, 'r wl']] as const) {
       const td = el('span', `lb-cell ${cls}`, text);
       td.setAttribute('role', 'cell');
       td.dataset['c'] = c;

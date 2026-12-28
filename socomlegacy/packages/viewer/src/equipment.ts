@@ -247,8 +247,10 @@ export const C4_HIP_REACH_SQ = 396;
  * 2.168), the page's and the room's same call on the same body [reading: research 440 s8.3. Stand and prone match r0004's
  * own still `skel_root` to four decimals and crouch one of its two crouch idles (5.5039; the other, 4.7070, is not
  * modelled: which plays when is unread) -- `agent-mail/evidence/later1139-c4reach/unpacked-hip`. Left out: that other
- * crouch idle, the moving heights (the run 10.3047, the walk 11.0176, the crouch walk 9.3281, the crawl 2.2891), the posed
- * root's x/z offset, the peek's shift, the root's tilt on a slope, and a posed root outside `aimRoot`'s cases].
+ * crouch idle, a standing body's moving heights (the run 10.3047, the walk 11.0176: the start body keeps a standing body on
+ * the stance's root, `./net/shotCone` `START_BODY_STAND_ROOT_READING`, 2026-12-19 -- this gate is strict and the page and
+ * the room must read one number), a still crouch's other heights (a prone body's hip follows its posed root since LATER
+ * 661: the crawl's 2.2891; a crouched one's only above the crouch root: the crouch walk's 9.3281), the posed root's x/z offset, the peek's shift, the root's tilt on a slope, and a posed root outside `aimRoot`'s cases].
  */
 export const C4_HIP_POINT_READING: 'root-over-feet' = 'root-over-feet';
 
@@ -815,23 +817,17 @@ function closestOnTriangle(p: readonly number[], a: V3, b: V3, c: V3): V3 {
 }
 
 /**
- * How far past the struck point the room's line runs, and how near it the named node must be met, in units -- no source
- * gives it (the game tests its own aim, not a line from the head): the page's pick and the room's line meet the same
- * plane at the same point to float rounding, and one unit keeps a face met a hair early or late (research 210 s9.1).
+ * A server tolerance on the struck point, in units; no source gives it (research 210 s9.1).
  */
 export const C4_SURFACE_SLACK_PLACEHOLDER = 1;
 
 /**
- * LATER 144: how many commands past the plant's clip (`C4_PLANT_SECONDS`) a C4 throw may come and still be judged from
- * its placing's start eye -- no source gives it: the page sends at the clip's callback with its latest command
- * (`netPage.ts` `lastSeq`), a frame or two past the clip; 0.1 s (research 210 s9.1).
+ * LATER 144: a server tolerance on a C4 throw's time after its plant's clip; no source gives it (research 210 s9.1).
  */
 export const C4_START_EYE_TICKS_PLACEHOLDER = 6;
 
 /**
- * LATER 144: how far the feet may stand from the placing's start and its start eye still count, in units -- no source
- * gives it: the plant's clip holds the mover (`seal_put_onwall` travels 1.8, `motion.rdr`; the prone clip none), plus
- * float slack (research 210 s9.1).
+ * LATER 144: a server tolerance on the placing's start, in units; no source gives it (research 210 s9.1).
  */
 export const C4_START_EYE_FEET_PLACEHOLDER = 2;
 

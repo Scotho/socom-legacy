@@ -6,7 +6,7 @@ import { packGround, WalkMode, type GroundData } from '../src/walk';
 import { Button, type Command } from '../src/net/protocol';
 
 /**
- * LATER 249's page premise (`roomTurretMountAtCommand.test.ts`' `pageFrames`, its `sends`): the walk runs the engine's
+ * LATER 249's page premise (another test' `pageFrames`, its `sends`): the walk runs the engine's
  * 60 Hz ticks off the frame's time, and sends one command a tick (`setNetTap`) -- so a page drawing above 60 Hz runs
  * frames that send no command. At 120 Hz every other frame sends (0, 1, 0, 1, ...); at 144 Hz two frames in a row can
  * send none. Such a frame's lanes and its `fireFrame` name `NetClient.lastSeq()`, the command an earlier frame sent.

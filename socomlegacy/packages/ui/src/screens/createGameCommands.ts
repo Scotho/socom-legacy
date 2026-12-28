@@ -1,3 +1,4 @@
+import { FIRST_RELEASE_MAPS } from '@s2u/archive/mapNames';
 import { MAP_VARIANTS, mapVariant, variantName, type MapVariant, type RdrNode } from '@s2u/archive';
 import { DIALOG_EVENTS } from '../dialog';
 import type { UiCommandHandler, UiCommandHost } from '../uiCommands';
@@ -131,22 +132,33 @@ export const PLAY_LIST_RANDOM = { number: 0xff, name: 'Random' } as const;
  * 192 G2: EXT 6, 10, 11, 71; MP11 the 21st of its 22 multiplayer records, between MP10 and MP12, research 164), classic
  * only as Fish Hook: left out with RESPAWN on by `availableMissionRows` as `FUN_00274940` does (D:L121528-121530; the
  * respawn list unchanged, [51, 64, 81, 2, 5, 8]), a respawn create on it played classic (`playedRules`), and not in
- * `BOT_MAPS` (no bots). In stem order (a set:
+ * `BOT_MAPS` (no bots); since SJ (the seventeenth; the owner's word of 2026-12-09, above, and of 2026-12-13 in the main
+ * controller's seat: "we are going to build and have sujos list entry ready for release, assuming it is ready") MP61 Sujo,
+ * BREACH (`missionlist.rdr` TYPE 1, `FUN_002c9540` D:L168877-168906; research 192 G2: BRE 61, 62, 73; MP61 the 4th of its
+ * 22 multiplayer records, between MP53 and MP62, research 164), classic only as Death Trap: left out with RESPAWN on by
+ * `availableMissionRows` as `FUN_00274940` does (D:L121528-121530; the respawn list unchanged, [51, 64, 81, 2, 5, 8]), a
+ * respawn create on it played classic (`playedRules`), and not in `BOT_MAPS` (no bots); since SS (lane MAPS piece 10, the
+ * eighteenth; the owner's word of 2026-12-19 in the main controller's seat: "Would like sandstorm next"; the main controller's ruling of the same day: built now, held out of every release host's MAPS line, the offer his own step) MP73 Sandstorm, BREACH
+ * (`missionlist.rdr` TYPE 1, `FUN_002c9540` D:L168877-168906; research 192 G2: BRE 61, 62, 73; MP73 the 9th of its 22
+ * multiplayer records, between MP72 and MP81, as `createGameCommands.test.ts` reads it off the disc), classic only as Sujo:
+ * left out with RESPAWN on by `availableMissionRows` as `FUN_00274940` does (D:L121528-121530; the respawn list unchanged,
+ * [51, 64, 81, 2, 5, 8]), a respawn create on it played classic (`playedRules`), and not in `BOT_MAPS` (no bots). In stem
+ * order (a set:
  * the rows are drawn in `missionlist.rdr`'s order, `availableMissionRows`). **The one source**: central's
  * `FIRST_RELEASE_MAPS` (`packages/central/src/lobby.ts`) is these numbers as `MP<n>` stems, not a second list. On every
  * host, the nightly included (OT.R58): a server's offer only narrows them (`CreateGameCommandsOptions.offered`).
  */
-export const FIRST_RELEASE_MAPS = [1, 2, 5, 6, 7, 8, 11, 12, 51, 52, 53, 64, 71, 72, 81, 83] as const;
+export { FIRST_RELEASE_MAPS };
 
 /**
  * PLAY_LIST_FIRST_RELEASE_READING (OT.R16; the owner's three-map list, 2026-10-07; OT.R45's fourth, 2026-10-12; V13-2's
  * fifth and V13-3's sixth, OT.R58 amended 2026-11-07; DF-14's seventh and eighth, OT.R58 amended 2026-11-08, DF.R1; the
  * owner's B5's ninth and tenth, 2026-11-21; RN-1's eleventh, 2026-11-24; R41's twelfth and thirteenth, 2026-11-29;
- * OT.R193's fourteenth, 2026-12-04; R993's fifteenth, 2026-12-06; DT's sixteenth, 2026-12-09):
- * `GetAvailableMPMissions` lists only the maps the release offers -- Vigilance, The Mixer, Foxhunt, Shadow Falls, Fish
- * Hook, Crossroads, Chain Reaction, Requiem, Blizzard, Frostfire, Abandoned, Desert Glory, Night Stalker, Rat's Nest, Death
- * Trap and The Ruins, in `missionlist.rdr`'s order (of its 22 multiplayer records MP51 is the 1st, MP52 the 2nd, MP53 the 3rd, MP64 the
- * 6th, MP71 the 7th, MP72 the 8th, MP81 the 10th, MP83 the 12th, MP1 the 13th, MP2 the 14th, MP5 the 15th, MP6 the 16th, MP7 the 17th, MP8 the 18th, MP11 the 21st, MP12 the 22nd;
+ * OT.R193's fourteenth, 2026-12-04; R993's fifteenth, 2026-12-06; DT's sixteenth, 2026-12-09; SJ's seventeenth, 2026-12-13; SS's eighteenth, 2026-12-19):
+ * `GetAvailableMPMissions` lists only the maps the release offers -- Vigilance, The Mixer, Foxhunt, Sujo, Shadow Falls,
+ * Fish Hook, Crossroads, Sandstorm, Chain Reaction, Requiem, Blizzard, Frostfire, Abandoned, Desert Glory, Night Stalker, Rat's Nest,
+ * Death Trap and The Ruins, in `missionlist.rdr`'s order (of its 22 multiplayer records MP51 is the 1st, MP52 the 2nd, MP53 the 3rd, MP61 the 4th, MP64 the
+ * 6th, MP71 the 7th, MP72 the 8th, MP73 the 9th, MP81 the 10th, MP83 the 12th, MP1 the 13th, MP2 the 14th, MP5 the 15th, MP6 the 16th, MP7 the 17th, MP8 the 18th, MP11 the 21st, MP12 the 22nd;
  * `createGameCommands.test.ts` reads them off the disc) -- and leaves every other row out at the source, as the
  * original's own `FUN_00274940` leaves out the maps a game cannot play (with respawn on, every mission not SUPPRESSION, D:L121528-121530; a mission whose archive is absent, D:L121535) rather
  * than disabling them: every row listed can be taken, and nothing the list binds is swallowed. Medley (0xfe) and Random
@@ -158,7 +170,7 @@ export const FIRST_RELEASE_MAPS = [1, 2, 5, 6, 7, 8, 11, 12, 51, 52, 53, 64, 71,
  * in a grey `COLOR`, on which SQUARE, TRIANGLE and RIGHT were swallowed (research 164 §3). A deviation from the
  * original's rows for the first release. [reading]
  */
-export const PLAY_LIST_FIRST_RELEASE_READING = 'only the offered maps listed (Vigilance, The Mixer, Foxhunt, Shadow Falls, Fish Hook, Crossroads, Chain Reaction, Requiem, Blizzard, Frostfire, Abandoned, Desert Glory, Night Stalker, Rat\'s Nest, Death Trap, The Ruins); the rest, Medley and Random included, left out at the source' as const;
+export const PLAY_LIST_FIRST_RELEASE_READING = 'only the offered maps listed (Vigilance, The Mixer, Foxhunt, Sujo, Shadow Falls, Fish Hook, Crossroads, Sandstorm, Chain Reaction, Requiem, Blizzard, Frostfire, Abandoned, Desert Glory, Night Stalker, Rat\'s Nest, Death Trap, The Ruins); the rest, Medley and Random included, left out at the source' as const;
 
 /**
  * PLAY_LIST_NO_MEDLEY_ROW_READING: the set's `add_a_mission` takes row 0 for Medley whenever respawn is off
@@ -243,23 +255,29 @@ export function availableMissionRows(missions: readonly MissionRecord[], o: {
   /**
    * DGR A2 (MISSION OT.R137, the owner's intentional divergence): a mission listed with RESPAWN on although not
    * SUPPRESSION -- the page hands the one constant's test (`viewer/src/net/rules.ts` `ownerRespawnMap`, by `MP<n>` and
-   * TYPE: Desert Glory). Absent, none: the original's rows (`FUN_00274940` D:L121528-121530). A mission it admits lists
-   * its plain row only: no variant row with RESPAWN on (OT.R139: Desert Glory (Night) stays parked).
+   * TYPE; since OT.R282 every map). Absent, none: the original's rows (`FUN_00274940` D:L121528-121530). Asked for
+   * the map and for each version of it, each answer its own row's.
    */
-  respawnAlso?: (n: number, type: number) => boolean;
-  /** DAY.R7: a variant listed beside its map (`acceptedVariant`, or every one on the all-maps word); absent, none. */
+  respawnAlso?: (n: number, type: number, variant?: MapVariant) => boolean;
+  /** DAY.R7: a variant listed beside its map (`acceptedVariant`, plus development time-of-day rows with all maps); absent, none. */
   variantOffered?: (n: number, v: MapVariant) => boolean;
 }): UiVarValue[] {
   const offered = o.offered ?? ((n: number) => (FIRST_RELEASE_MAPS as readonly number[]).includes(n));
   const out: UiVarValue[] = [];
   if (!o.respawn) for (const r of [PLAY_LIST_MEDLEY, PLAY_LIST_RANDOM]) if (offered(r.number)) out.push(missionRow(r.number, r.name));
   for (const m of missions) {
-    const owners = o.respawn && m.type !== SUPPRESSION_TYPE && o.respawnAlso?.(m.number, m.type) === true;   // DGR A2 (OT.R137)
-    if (!m.multiplayer || (o.respawn && m.type !== SUPPRESSION_TYPE && !owners) || !(o.present?.(m.number) ?? true) || !offered(m.number)) continue;
-    out.push(missionRow(m.number, m.name));
-    if (!owners) out.push(...variantRows(m.number, o.variantOffered));   // DAY-4: kept apart from the filters above; DGR A2: no variant
+    if (!m.multiplayer || !(o.present?.(m.number) ?? true) || !offered(m.number)) continue;
+    const allowed = (variant?: MapVariant) => !o.respawn || respawnMissionAllowed(m, o.respawnAlso, variant);
+    if (allowed()) out.push(missionRow(m.number, m.name));
+    const offerVariant = o.variantOffered;
+    if (offerVariant) out.push(...variantRows(m.number, (n, v) => allowed(v) && offerVariant(n, v)));
   }
   return out;
+}
+
+/** Product adaptation. Check both the base and its alternate independently when offering rows and pruning a saved list. */
+function respawnMissionAllowed(m: MissionRecord, also?: CreateGameCommandsOptions['respawnAlso'], variant?: MapVariant): boolean {
+  return m.type === SUPPRESSION_TYPE || also?.(m.number, m.type, variant) === true;
 }
 
 /**
@@ -267,8 +285,7 @@ export function availableMissionRows(missions: readonly MissionRecord[], o: {
  * (`missionRow`, `FUN_00274940` D:L121538-121547), its name `variantName` -- the map's name in the disc's caps and the
  * table's word (`[5, 'ABANDONED (DAY)']`) -- for each variant `offered` names; none without it.
  */
-function variantRows(number: number, offered?: (n: number, v: MapVariant) => boolean): UiVarValue[] {
-  if (!offered) return [];
+function variantRows(number: number, offered: (n: number, v: MapVariant) => boolean): UiVarValue[] {
   return MAP_VARIANTS.filter((v) => v.level === number && offered(number, v.variant)).map((v) => missionRow(number, variantName(number, v.variant)!));
 }
 
@@ -313,6 +330,12 @@ export interface CreateGameRequest {
    * one of CreateGame1's fields: an additive field of our own create body (product track's wire, DAY.R1).
    */
   variants?: number[];
+  /**
+   * CREATE-GAME-CUSTOM (`./createGameCustom`): EQUIPMENT's CUSTOM list -- the items banned, ascending, and the lethal-grenade
+   * limit; present only while CUSTOM holds something. Not one of CreateGame1's fields: an additive field of our own create
+   * body, as `variants`.
+   */
+  bans?: { items: number[]; grenades: number };
 }
 /** The 0x1e reply cbCreateGame reads (`FUN_002ee090`): the status +0x18, the world id +0x1c. */
 export interface CreateGameReply { status: number; mediusWorldId: number; /** LINK-1: the share id, when the server sent one. */ lobbyId?: string }
@@ -454,7 +477,7 @@ const ROUND_TIME_DEFAULT_ANIMATIONS: readonly string[] = ['init_cg_screen', 'Set
  * The words `FrontEndMachine.boot` warns with, once, when `createGameDefaultSetsStatus` could not match exactly its two
  * writes (OT.R230's guard): the disc's script then runs as the disc gives it.
  */
-export const CREATE_GAME_DEFAULT_SETS_UNMATCHED = 'CREATE GAME defaults (OT.R230) not applied: the disc script did not hold exactly one RTimeValve = 6 in init_cg_screen and one in SetDefaultStatus, so it runs with the defaults of the supplied disc' as const;
+export const CREATE_GAME_DEFAULT_SETS_UNMATCHED = 'CREATE GAME defaults not applied: the disc script did not hold exactly one RTimeValve = 6 in init_cg_screen and one in SetDefaultStatus, so it runs with the defaults of the supplied disc' as const;
 
 /**
  * What `createGameDefaultSetsStatus` did: `applied` both writes rewritten; `unmatched` a CREATE GAME set held other than
@@ -583,13 +606,15 @@ export interface CreateGameCommandsOptions {
    * `ownerRespawnMap`): listed with RESPAWN on (`availableMissionRows`' `respawnAlso`) and kept by `set_respawn_valve`'s
    * prune (`RemoveNonSuppressionMaps`). Absent, the original's SUPPRESSION-only rows.
    */
-  respawnAlso?: (n: number, type: number) => boolean;
+  respawnAlso?: (n: number, type: number, variant?: MapVariant) => boolean;
   /**
    * OT.R230's tie: whether the sets this screen runs carry the owner's round time (`createGameDefaultSetsStatus`'s state
    * `applied`, `FrontEndMachine.createGameDefaults`). The friendly-fire default (`SetMission`) applies only then, so on a
    * disc whose script did not match neither owner default applies. Absent, or false: not applied (the original's).
    */
   ownerDefaults?: () => boolean;
+  /** CREATE-GAME-CUSTOM: EQUIPMENT's CUSTOM list (`CreateGameCustom.bans`); absent or null, none sent. */
+  bans?: () => { readonly items: readonly number[]; readonly grenades: number } | null;
 }
 
 export class CreateGameCommands {
@@ -645,7 +670,8 @@ export class CreateGameCommands {
     // OT.R58: the four among the offer, unless the server's all-maps word (BAM.R4) lists its whole offer.
     const all = this.o.allMaps?.() === true;
     const offered = offer ? (n: number) => (all || (FIRST_RELEASE_MAPS as readonly number[]).includes(n)) && offer.includes(n) : undefined;
-    const variantOffered = offer && all ? () => true : acceptedVariant; // DAY.R7: the all-maps word (with an offer) lists every variant
+    // The all-maps development switch cannot supply the event's missing world data.
+    const variantOffered = (n: number, v: MapVariant) => (!!offer && all && v !== 'xmas') || acceptedVariant(n, v);
     const rows = availableMissionRows(this.o.missions?.() ?? [], {
       respawn: this.valve('mp_allow_respawn') === 1, present: this.o.present, offered, variantOffered,
       ...(this.o.respawnAlso ? { respawnAlso: this.o.respawnAlso } : {}),   // DGR A2 (OT.R137): the owner's respawn map
@@ -663,15 +689,16 @@ export class CreateGameCommands {
     if (selected?.value.type === 'array') {
       // DGR A2 (OT.R137): the owner's respawn map is kept with them (`respawnAlso`); absent, SUPPRESSION alone.
       const missions = this.o.missions?.() ?? [];
-      const suppression = new Set(missions.filter((m) => m.type === SUPPRESSION_TYPE || this.o.respawnAlso?.(m.number, m.type) === true).map((m) => m.number));
-      // F5 (OT.R139): an owner-admitted map is kept by its plain row alone -- its variant rows (DESERT GLORY (NIGHT)) are parked.
-      const owners = new Set(missions.filter((m) => m.type !== SUPPRESSION_TYPE && this.o.respawnAlso?.(m.number, m.type) === true).map((m) => m.number));
       this.o.uiVars.set(selected, A(selected.value.value.filter((row) => {
         const number = row.type === 'array' ? row.value[0] : row;
-        if (number?.type !== 'int' || !suppression.has(number.value)) return false;
-        if (!owners.has(number.value) || row.type !== 'array') return true;
-        const name = row.value[1];
-        return !(name?.type === 'string' && MAP_VARIANTS.some((v) => v.level === number.value && variantName(number.value, v.variant) === name.value));
+        if (number?.type !== 'int') return false;
+        const mission = missions.find((m) => m.multiplayer && m.number === number.value);
+        if (!mission) return false;
+        const name = row.type === 'array' ? row.value[1] : undefined;
+        const variant = name?.type === 'string'
+          ? MAP_VARIANTS.find((v) => v.level === number.value && variantName(number.value, v.variant) === name.value)?.variant
+          : undefined;
+        return respawnMissionAllowed(mission, this.o.respawnAlso, variant);
       })));
     }
     return this.answer('RemoveNonSuppressionMaps', cmd, true);
@@ -712,7 +739,8 @@ export class CreateGameCommands {
     valves.set('mp_persistent', 0, VALVE_TYPE.PERM);
     valves.set('mp_game_sort_order', CREATED_GAME_SORT_ORDER, VALVE_TYPE.PERM);
     const variants = playListVariants(vars.find('PLAYLISTVAR')?.value);   // DAY-4 (DAY.R5): only when non-empty
-    const req = variants.length > 0 ? { ...this.request(gameName), variants } : this.request(gameName);
+    const bans = this.o.bans?.() ?? null;                                  // CREATE-GAME-CUSTOM: only while CUSTOM holds something
+    const req = { ...this.request(gameName), ...(variants.length > 0 ? { variants } : {}), ...(bans ? { bans: { items: [...bans.items], grenades: bans.grenades } } : {}) };
     const seq = ++this.seq;
     this.o.service?.createGame(req).then((r) => { if (seq === this.seq) this.reply(r, req); }, () => { /* never answered */ });
     return this.answer('CreateMPGame', cmd, true);

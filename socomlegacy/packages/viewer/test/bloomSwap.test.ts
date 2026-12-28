@@ -4,7 +4,7 @@ import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { Accuracy, ITEM_RETICLE_ZERO_CATEGORIES, itemReticleOf, TICK, type AccuracyInput, type ItemReticle } from '../src/accuracy';
 
 /**
- * BLOOM-SWAP (Craig's report "nade swapping doesn't reset bloom"; research 321 section 3.4). The kit's tick
+ * BLOOM-SWAP (Scotho's report "nade swapping doesn't reset bloom"; research 321 section 3.4). The kit's tick
  * `FUN_005c2670` (D:L477256-477377; r0004's twin r4 0x5c9b40, the same arithmetic) runs on the SELECTED slot's item
  * (`kit+0x824`, D:L477280), whatever it is: a grenade up ticks the one kit size `+0x84c` with the grenade's own
  * `Reticule_Modifiers` stance, its `TargetMin`/`TargetMax` taken as 0 and 0 for the categories 0x97, 0x79, 0xbe, 0xc9

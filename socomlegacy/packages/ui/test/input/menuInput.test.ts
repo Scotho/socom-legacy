@@ -632,12 +632,40 @@ describe('a tap on a list\'s row (LISTBOX_ROW_TAP_ADAPTATION)', () => {
     expect(t.take().filter((s) => s === 'SELECTION')).toEqual(['SELECTION', 'SELECTION']);   // the ring's step, the row's
   });
 
-  it('NOSELECT: unchanged -- the tap is CROSS on the row focused', () => {
+  // LATER 2396 (the owner's report: on the login screen's profile list any click chose the first): NOSELECT hides the
+  // highlight only (research 116 §8, D:L270014), so a list that takes CROSS takes a click on its row with it or without.
+  it('a NOSELECT list whose rows take CROSS: a tap on a row focuses and confirms that row; its empty space confirms nothing', () => {
     const t = rig(screen([pickList('NOSELECT', []), button('B', 400, 300)]));
     const got = picks(t), l = listOf(t);
     expect(t.input.tap(...listAt(t, ROW_1))).toBe('L');
     t.run(2);
-    expect([t.focus(), l.focus, got]).toEqual(['L', 0, ['u0']]);
+    expect([t.focus(), l.focus, got]).toEqual(['L', 1, ['u1']]);
+    expect(t.input.tap(...listAt(t, OFF_ROWS))).toBe('L');
+    t.run(2);
+    expect([t.focus(), l.focus, got]).toEqual(['L', 1, ['u1']]);
+  });
+
+  it('a NOSELECT list whose own binding takes CROSS (the persona list\'s shape), scrolled one row: the row drawn under the tap', () => {
+    const t = rig(screen([list(6, 'NOSELECT', [], 'ANIMATIONS', [r('BUTTON', 'CROSS', 'ANIMATION', 'pick')]), button('B', 400, 300)]));
+    const got = picks(t), l = listOf(t);
+    Object.assign(l, { focus: 4, top: 1, focusOffset: 60, scroll: -20 });   // four DOWNs: one row scrolled off the top
+    t.run(2);
+    expect(t.input.tap(...listAt(t, ROW_2))).toBe('L');            // y + 35: rows 1, 2, 3 drawn from the top
+    t.run(2);
+    expect([t.focus(), l.focus, got]).toEqual(['L', 3, ['i3']]);
+  });
+
+  it('a NOSELECT list that takes no CROSS (the ladders, the stats; or one naming an animation no set defines): unchanged -- no row focused, the CROSS passes to the screen', () => {
+    for (const more of [[], ['ANIMATIONS', [r('BUTTON', 'CROSS', 'ANIMATION', 'NONE')]]] as (string | RdrNode)[][]) {
+      const t = rig(screen([list(3, 'NOSELECT', [], ...more), button('B', 400, 300, r('BUTTON', 'CROSS', 'ANIMATION', 'goB'))], r('BUTTON', 'CROSS', 'ANIMATION', 'back')));
+      const l = listOf(t);
+      t.take();
+      for (const dy of [ROW_1, OFF_ROWS]) {
+        expect(t.input.tap(...listAt(t, dy))).toBe('L');
+        t.run(2);
+        expect([t.focus(), l.focus, t.take()]).toEqual(['L', 0, ['.back']]);
+      }
+    }
   });
 
   // The controller's product ruling (the review's should-fix): a tap inside a list's image on no row confirms nothing --
@@ -791,6 +819,15 @@ describe('a tap on a list\'s row (LISTBOX_ROW_TAP_ADAPTATION)', () => {
       t.run(10);
       expect([t.focus(), enabled(t), got]).toEqual(['A', false, []]);
       expect(t.take()).toEqual([]);
+    });
+
+    it('a disabled NOSELECT list (FRIENDS\' list, which several buttons enable, each for its own act): the click is lost, as it was', () => {
+      const t = disabledRig([entry(), pickList('NOSELECT', [])]);
+      const got = picks(t);
+      t.take();
+      expect(t.input.tap(...listAt(t, ROW_1))).toBeNull();
+      t.run(10);
+      expect([t.focus(), enabled(t), got, t.take()]).toEqual(['E', false, [], []]);
     });
 
     it('a pointer press on a game row confirms at its release: nothing at the press, the entry CROSS and the join at the release', () => {

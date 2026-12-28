@@ -1,3 +1,6 @@
+import type { ReplayStartScreen } from '../../replay/startScreen';
+import type { ReplayStart } from '../../replay/linkTime';
+import type { ReplayCaptureFactory } from './clipExport';
 import type { IconName } from '../icons';
 import type { ReplayEntry } from './data';
 import type { TransportClient } from './transport';
@@ -34,9 +37,11 @@ export interface SpectatorControls {
   /**
    * RVK-A (LATER 966, V21.R7; a browser adaptation): a roster name's press -- the camera PLAYER (as its button's press,
    * the choice kept) and the page following body `id`. False, nothing changed, where the page will not follow it.
+   * An event asks for POV when available. Clip jumps retain the current view. Neither
+   * is a camera preference for the next recording. Omit the source for a manual choice.
    * Absent: the roster's names stay text (a stage that cannot follow a body).
    */
-  follow?(id: number): boolean;
+  follow?(id: number, source?: 'event' | 'clip'): boolean;
   /** RVK-A: the body the page follows now; null in free and scenic, or with no page. */
   followed?(): number | null;
   /**
@@ -77,6 +82,10 @@ export interface ReplayStageContext {
   ticket: () => string | null;
   /** The watcher's name for the client's welcome. */
   name: string;
+  /** BXR-3 (browser adaptation): the link's playhead, applied before the loading hold ends. */
+  start?: ReplayStart;
+  /** Participating profiles in preference order, read at the first followable roster. Independent of the segment ticket. */
+  participants?: () => readonly string[];
   fetch?: typeof fetch;
   /** SA-9b: whether a grant's loopback door (http://127.0.0.1:5343-5349) is followed: a development build's ?devmode only (`connectHost` `replayDevDoors`). */
   devDoors?: boolean;
@@ -85,6 +94,8 @@ export interface ReplayStageContext {
    * with it -- so the framed world reads none of it (`./worldHost` `ReplayWorldHost.padHeld`). Absent: never held.
    */
   padHeld?: () => boolean;
+  /** BXR-2: the page owns keyboard focus and relays its scoreboard hold to the world. */
+  scoreboard?: () => boolean;
   /**
    * LUI-17 (RB.R9; a browser adaptation): while held, what of the pad the world still reads (`./worldHost`
    * `ReplayWorldHost.padShared`): the buttons and the stick the page's pad map leaves to it; null none. Absent: none.
@@ -95,12 +106,25 @@ export interface ReplayStageContext {
 }
 
 export interface ReplayStageHandle {
+  startMenu?(): ReplayStartScreen | null;
   client: TransportClient;
+  /** BXR-3: this stage owns the opening seek. Other stages use the viewer's post-release fallback. */
+  handlesStart?: boolean;
   /** Whether the stage draws the match's world, or only the client's state. */
   world: 'drawn' | 'unwired';
+  /** REPLAY-CLIPS: local capture of this stage, only when its actual world is ready. */
+  capture?: ReplayCaptureFactory;
   /** MU-11: what draws the world (`./worldStage`'s framed test room), put in the viewer's world place once. */
   view?: HTMLElement;
   spectator?: SpectatorControls;
+  /**
+   * REPLAY-STATS (`./statsSwitch`; optional, additive; a browser adaptation): whether the world's page draws its
+   * spectator panel (the watched player's kills, deaths, headshots and score), kept by the stage and read by its page
+   * each frame. Absent: a stage whose page's panel stays as drawn, and the viewer draws no Stats button.
+   */
+  setStats?(shown: boolean): void;
+  /** Temporarily mask replay-only tags without changing the watcher's preference. */
+  setOverlay?(shown: boolean): void;
   /** Closes the client and takes away whatever the stage drew. */
   dispose(): void;
 }

@@ -90,3 +90,23 @@ describe('the memory card adapter', () => {
     expect(card.personas()).toBe(1);
   });
 });
+it('selects both memory cards independently without modifying the active save file', () => {
+  const slots = memory();
+  seed(slots, ['First']);
+  const second = new PersonaCard(new Libmc(slots, { log: () => {}, now: () => 9000 }), 1);
+  second.load();
+  second.setLogins([{ host: 'lobby.test', port: 10075, name: 'Second', town: '', gender: 0, savePassword: false, password: null }]);
+  expect(second.save()).toBeGreaterThanOrEqual(0);
+  const card = liveCard({ slots });
+  boot(card);
+  page!.ctl.openSignIn();
+  page!.render();
+  const choose = (n: number) => document.querySelector<HTMLButtonElement>('[data-act="signin-card"][data-i="' + n + '"]')!.click();
+  page!.ctl.S.si.text = 'one';
+  choose(2);
+  expect(document.querySelector('.cx-persona__name')!.textContent).toBe('Second');
+  expect(page!.ctl.S.si.text).toBe('');
+  expect(card.names()).toEqual(['First']);
+  choose(1);
+  expect(document.querySelector('.cx-persona__name')!.textContent).toBe('First');
+});

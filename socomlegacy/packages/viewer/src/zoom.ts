@@ -87,7 +87,7 @@ export interface ZoomMount { thermal: boolean }
  *   D:L52802). The world divides every LOD, detail and alpha-pass range squared by it (`LOD_SCALE_READING`,
  *   `FUN_00290aa0` D:L137045 / `FUN_0029b2f0` D:L142705).
  * - `farExtra`: the units the view state adds to the fog's far end and the far clip (`viewRangeExtra`,
- *   `FUN_001f1470` D:L53202-53255), 0 outside night vision, the binoculars and the scopes.
+ *   `FUN_001f1470` D:L53202-53255), 0 outside night vision, the binoculars and the scopes, and in a thermal scope.
  */
 export interface RenderView {
   magnification: number;
@@ -110,14 +110,25 @@ export const DEFAULT_RENDER_VIEW: Readonly<RenderView> = Object.freeze({ magnifi
  * 200 is the `.data` constant, which no key reaches. The same extension moves the camera's MID (`+0xec`), the aim ray's
  * cap (`./fire` `cameraAimCap`, AD-1). Reading. Was: "The two are `.bss` whose writer is not found; read live they are
  * 200.0 and 300.0 in four RDRAM dumps (`rdram_viewrange.out`) -- hence a reading."
+ *
+ * **A THERMAL scope keeps none of it** (B343, research 232 §2; r0004, reading, pending review). `FUN_001f0750` asks the
+ * thermal gate (D4:L58051), starts `to_thermal_lens_fx` (D4:L58118) and then gives every scope the 300 (D4:L58125,
+ * `FUN_002d2060` D4:L181912-181919). A start (`FUN_002743c0`) runs only the special activation sequence and queues the
+ * rest as a task (D4:L127364, D4:L127375), so the animation's CAMERA_PARAMS (command 69, flag 2; the same on all 34
+ * maps, `test/lensRestoreDisc.devdisc.test.ts`) runs after it: `FUN_00292980` writes the map's own MID, far
+ * clip and fog far back (D4:L145328, L145335-145336, L145361). The plain, starlight and binocular animations hold no command 69. The frame or so the
+ * original shows the 300 before that tick is not built.
  */
 export const VIEW_RANGE_EXTRA_READING = { nightvision: 200, binoculars: 200, scope: 300 } as const;
 
-/** The units the view state adds to the fog's far and the far clip (`VIEW_RANGE_EXTRA_READING`): 0 in states 0-2. */
-export function viewRangeExtra(state: number): number {
+/**
+ * The units the view state adds to the fog's far and the far clip (`VIEW_RANGE_EXTRA_READING`): 0 in states 0-2, and in a
+ * scope whose lens is the thermal's (`thermal`, `./sights` `thermalLensFitted`).
+ */
+export function viewRangeExtra(state: number, thermal = false): number {
   if (state === 3) return VIEW_RANGE_EXTRA_READING.nightvision;
   if (state === BINOCULARS) return VIEW_RANGE_EXTRA_READING.binoculars;
-  if (state >= 5 && state <= 12) return VIEW_RANGE_EXTRA_READING.scope;
+  if (state >= 5 && state <= 12) return thermal ? 0 : VIEW_RANGE_EXTRA_READING.scope;
   return 0;
 }
 
@@ -476,8 +487,9 @@ export class Zoom {
   /**
    * The frame's render view (`RenderView`): the magnification on screen and the state's view-range extra. The extra
    * follows the state at once (`FUN_001f0750` calls `FUN_001f1470` on the change, D:L52939), the magnification runs.
+   * `thermal`: a scope here shows the thermal lens (the kit's and the hand's, which the zoom does not hold).
    */
-  renderView(): RenderView { return { magnification: this.applied, farExtra: viewRangeExtra(this.s) }; }
+  renderView(thermal = false): RenderView { return { magnification: this.applied, farExtra: viewRangeExtra(this.s, thermal) }; }
 
   /** The HUD's `ZOOM:` value for the state (`hudZoom`, `FUN_001f6ce0`). */
   hudZoom(): number { return hudZoom(this.s, this.weapon.zoomModes); }

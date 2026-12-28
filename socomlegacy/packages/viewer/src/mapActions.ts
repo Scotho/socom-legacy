@@ -42,10 +42,17 @@ export interface ActionRecord {
   anims: string[];
   /**
    * The record's raw first `team` value (`team 0`, the SEALs, on Sujo's radios: research 174), or null when absent (the
-   * loader's unrestricted default, `FUN_002b49f0` D:L157059). Not the `+0x30` mask: the loader builds that in
-   * `FUN_00533c10` (`1 << index` per entry, bits 0 and 8 swappable, D:L157405-157418), not decoded here; nothing reads it yet.
+   * loader's unrestricted default, `FUN_002b49f0` D:L157059). Not the `+0x30` mask: that is `teams` folded by
+   * `actionTeamMask`.
    */
   team: number | null;
+  /**
+   * Lane SJ (research 174 section 10; reading, pending review): every `team` entry's value as the loader reads it, in file
+   * order -- `FUN_00533c10` (D:L400738-400759) takes an integer entry as it is, a float one truncated and any other 0 --
+   * absent when the record names no `team` (the mask then stays the loader's every bit, D:L157059). `actionTeamMask`
+   * folds it as the loader does (D:L157405-157418). Optional as `tcm` is.
+   */
+  teams?: number[];
   /** Horizontal reach (`+0x1c`), units: `ACTION_RANGE_DEFAULT` when absent. */
   range: number;
   /** Height reach (`+0x20`): `ACTION_ELEVATION_NONE` when absent. */
@@ -100,6 +107,11 @@ const num = (r: RdrNode[], k: string, absent: number): number => {
   const n = Number(s);
   return s === '' || !Number.isFinite(n) ? absent : n;
 };
+/** A `team` entry as `FUN_00533c10` reads it (D:L400743-400751): a number truncated toward zero, anything else 0. */
+const teamEntry = (s: string): number => {
+  const n = Number(s);
+  return s === '' || !Number.isFinite(n) ? 0 : Math.trunc(n);
+};
 
 /** The typed records of a parsed `actions.rdr` (the page, the room and the doors read them through this one parser). */
 export function actionRecordsOf(script: RdrNode): ActionRecord[] {
@@ -112,6 +124,7 @@ export function actionRecordsOf(script: RdrNode): ActionRecord[] {
       node: one(r, 'node'), type, typeCode: ACTION_TYPE_CODES[type.toUpperCase()] ?? ACTION_TYPE_UNKNOWN,
       valve: one(r, 'valve'), anims: all(r, 'anim'),
       team: team === '' || !Number.isFinite(Number(team)) ? null : Number(team),
+      ...(rdrGet(r, 'team') !== undefined ? { teams: all(r, 'team').map(teamEntry) } : {}),
       range: num(r, 'range', ACTION_RANGE_DEFAULT), elevation: num(r, 'elevation', ACTION_ELEVATION_NONE),
       points: num(r, 'points', 0), bitmap: one(r, 'bitmap').toLowerCase(), descriptor: one(r, 'descriptor'),
       tcm: rdrGet(r, 'tcm') !== undefined,
@@ -143,20 +156,26 @@ export const MAP_ACTION_CAPTION_OTHER_TYPES_READING = 'none: the texts of the ot
 /**
  * Review S2: MAP_ACTION_TCM_CAPTION_READING -- a `tcm` action (`ActionRecord.tcm`) is captioned with the text at 0x436500
  * when it is not empty, else PLEASE ADD TO MISSION.RDR (0x3e4f30), never its descriptor or type text (`FUN_00220350`
- * D:L74405-74416); what writes 0x436500 is not read, so the port draws none. The only known `tcm` records are the airstrike
- * radios (MP61, MP62, MP73, MP82; raw bytes, research 174). What settles it: the writer of 0x436500 read, a capture of a
- * radio's caption.
+ * D:L74405-74416). Lane SJ R9 (research 174 section 10; reading, pending review, carried by hand from the closed #848's
+ * 69af599de6): the port takes 0x436500 to be the map's `mission.rdr` `Tcm` `NODEACTION_ROOTNAME` (`./mapMeta`
+ * `tcmNameOf`, `MapMeta.tcmName`) -- the fallback text names that file; the ELF's own help literal for the menu's
+ * NODEACTION root names `mission.rdr` and `tcm::nodeaction_root` (S:0x3e5e20, bound at D:L83577); the atlas reads
+ * 0x436500 as the mission object's (0x4364e0) `+0x20` (`docs/atlas/data/r0001/labels/apps-fts-hud-tcmtree-cpp.full.check.md`);
+ * the four radio maps' files (MP61, MP62, MP73, MP82), and no other's, carry the key, CALL AIRSTRIKE on each (#848's
+ * census); and the capture SUJO-RADIO-r0004 (as reported) shows CALL AIRSTRIKE at Sujo's radio. Without the text (a map
+ * built by hand) the port draws none, not the fallback. What would make it proven: the writer of 0x436500 read, or the
+ * capture's reviewed read.
  */
-export const MAP_ACTION_TCM_CAPTION_READING = 'none: the tcm text at 0x436500 is unported' as const;
+export const MAP_ACTION_TCM_CAPTION_READING = 'the mission.rdr Tcm NODEACTION_ROOTNAME of the map; none without it' as const;
 
 /**
  * G1: a map action's caption, as `FUN_002209c0` sets the type-13 record's text (D:L74567-74582) -- the action's
  * `descriptor` when it has one, any type; else `FUN_002b48e0`'s by its type (`MAP_ACTION_TYPE_CAPTIONS`; `valve` is its
- * valve's value now, read for a DOOR only); else null (`MAP_ACTION_CAPTION_OTHER_TYPES_READING`). A `tcm` action: null
- * (`MAP_ACTION_TCM_CAPTION_READING`).
+ * valve's value now, read for a DOOR only); else null (`MAP_ACTION_CAPTION_OTHER_TYPES_READING`). A `tcm` action: the
+ * map's root name `tcm`, never its descriptor, null without one (`MAP_ACTION_TCM_CAPTION_READING`).
  */
-export function mapActionCaption(record: Pick<ActionRecord, 'typeCode' | 'descriptor' | 'tcm'>, valve: number): string | null {
-  if (record.tcm) return null;
+export function mapActionCaption(record: Pick<ActionRecord, 'typeCode' | 'descriptor' | 'tcm'>, valve: number, tcm?: string | null): string | null {
+  if (record.tcm) return tcm ? tcm : null;
   if (record.descriptor) return record.descriptor;
   if (record.typeCode === ACTION_TYPE_CODES.DOOR) return (valve !== 0 ? MAP_ACTION_TYPE_CAPTIONS.close : MAP_ACTION_TYPE_CAPTIONS.open).text;
   if (record.typeCode === ACTION_TYPE_CODES.SWITCH) return MAP_ACTION_TYPE_CAPTIONS.flip.text;
@@ -211,6 +230,97 @@ export function readMapActions(bytes: Uint8Array, toc: ZdbEntry[], stem: string,
 /** The valve value that locks an action, a door among them (`FUN_002b46f0`, `FUN_005aa240`: `*(short *)(valve + 4) != 99`). */
 export const VALVE_LOCKED = 99;
 
+/** The `+0x30` team mask of a record with no `team`: every bit (`FUN_002b49f0` D:L157059, `0xffffffff`). */
+export const ACTION_TEAM_MASK_ALL = 0xffffffff;
+/**
+ * The player's team word the action gate reads (the actor's `+200`): SEAL 0x40000001, Terrorist 0x80000100
+ * (`FUN_002c32c0` / `FUN_002c32e0` D:L164779-164800; research 189 s2) -- the seats' words of `./reticle` `SEAT_WORD`.
+ */
+export const ACTION_TEAM_WORDS = { seal: 0x40000001, terrorist: 0x80000100 } as const;
+/**
+ * ACTION_TEAM_SWAP_PLACEHOLDER (research 174 section 10): online with the side-swap flag `DAT_004412d8` set, the loader
+ * swaps the mask's bits 0 and 8 (D:L157409-157417). What sets that flag in a port match (a toggle, a message, the
+ * game-state record's byte +0x1b bit 4: plan section 1) is not read, so the port folds the mask unswapped. What settles
+ * it: the flag's writers read for an online round, or a capture after a side swap at a radio.
+ */
+export const ACTION_TEAM_SWAP_PLACEHOLDER = 'unswapped' as const;
+
+/**
+ * A record's `+0x30` team mask as the loader folds its `team` entries (`FUN_00533c10` D:L400723-400762): absent, every
+ * bit (`ACTION_TEAM_MASK_ALL`); else bit `1 << v` per entry, and an entry below 0 or above 31 returned as the mask
+ * itself (D:L400752-400757). Unswapped (`ACTION_TEAM_SWAP_PLACEHOLDER`). An unsigned 32-bit value.
+ */
+export function actionTeamMask(record: Pick<ActionRecord, 'teams'>): number {
+  if (record.teams === undefined) return ACTION_TEAM_MASK_ALL;
+  let mask = 0;
+  for (const v of record.teams) {
+    if (v < 0 || v > 31) return v >>> 0;
+    mask = (mask | (1 << v)) >>> 0;
+  }
+  return mask;
+}
+
+/**
+ * ACTION_TEAM_GATE_READING (lane SJ R2/R9, research 174 section 10; reading, pending review): the original's own test --
+ * the press of a map action runs nothing unless the action's `+0x30` mask shares a bit with the player's team word
+ * (`FUN_00592d50` D:L452008), the HUD greys that action's prompt (colour row 3, `FUN_0021f210` D:L73955-73959) and
+ * captions it UNAVAILABLE (`FUN_00220350` D:L74401-74403), and a NODEACTION row is enabled only on the same test
+ * (`FUN_0022ef10` D:L81201). The mask is every `team` entry (`actionTeamMask`), not the first alone. The port does not
+ * assume a side: what the record's mask says is what happens. A seat with no team (a spectator, no match) is not held
+ * here; the room judges. (Carried from the closed #848's reading, reworded: the refusal is the original's, not the
+ * port's own step.)
+ */
+export const ACTION_TEAM_GATE_READING = 'the record mask AND the player team word, non-zero (FUN_00592d50)' as const;
+
+/** Whether a player of `team` may use the record's action (`ACTION_TEAM_GATE_READING`); null or undefined: not held. */
+export function actionTeamAllows(record: Pick<ActionRecord, 'teams'>, team: 'seal' | 'terrorist' | null | undefined): boolean {
+  if (team === null || team === undefined) return true;
+  return ((actionTeamMask(record) & ACTION_TEAM_WORDS[team]) >>> 0) !== 0;
+}
+
+/** The NODEACTION root's rows (`FUN_00232bc0` D:L83578-83585: NODEACTION 01..08, eight nodes). */
+export const NODEACTION_ROWS = 8;
+/**
+ * TCM_ROW_TYPE_PLACEHOLDER (research 174 section 10): `FUN_0022ef10` asks `FUN_00594350` of the row's action
+ * (D:L81199), which passes a living actor for most types but refuses ACT_BREACH (type 5) and asks more of MPBOMB (type 4:
+ * the game type and `FUN_00594480`) and SATCHEL (type 6: the actor's kit and the valve) (D:L452707-452733). Those two
+ * branches are not read, so a tcm row of type 4 or 6 is refused here; no disc tcm record is of either type (the radios
+ * are SWITCH). What settles it: `FUN_00594480` and the satchel branch read, should a tcm record of those types appear.
+ */
+export const TCM_ROW_TYPE_PLACEHOLDER = 'types 4 and 6 refused: their branches are not read' as const;
+
+/** A NODEACTION row: its action's index in the list given, its label (the action's `descriptor`), and its enable. */
+export interface TcmRow { action: number; label: string; enabled: boolean }
+
+/**
+ * The NODEACTION root's rows (lane SJ R3, research 174 section 10; reading, pending review), as the original fills and
+ * enables them:
+ * - the list: the actions whose `tcm` bit is set (`+0x3f` bit 2), in the action list's (load) order (`FUN_002b4cd0`
+ *   D:L157147-157162; the list D:L157311-157312), row i the i-th, at most `NODEACTION_ROWS` (`FUN_00236260`
+ *   D:L84483-84512: `node+0x744` the action, both texts its descriptor `+0x2c`);
+ * - a row is enabled (`FUN_0022ef10` D:L81181-81211, which returns 0 for enabled) when the player's current action
+ *   (`current`: the record the reticle names at any distance, `RADIO_ROW_NO_REACH_READING`) is a tcm record, the row's action is tcm, passes
+ *   `FUN_00594350`'s type test (`TCM_ROW_TYPE_PLACEHOLDER`), shares a bit with the player's team word
+ *   (`actionTeamAllows`), and passes `FUN_002b46f0` (D:L156872-156888): no program running (`refusal` 'busy'), not a
+ *   spent one_shot (`refusal` 'used'), its valve not 99 (`valve`).
+ * `FUN_00594350` is a type test, not a reach test (D:L452696-452734), so one radio offers every row.
+ */
+export function tcmRows(
+  actions: readonly ActionRecord[],
+  o: { current: Pick<ActionRecord, 'tcm'> | null; team: 'seal' | 'terrorist' | null; refusal(action: number): string | null; valve(name: string): number },
+): TcmRow[] {
+  const rows: TcmRow[] = [];
+  for (const [i, a] of actions.entries()) {
+    if (!a.tcm) continue;
+    if (rows.length >= NODEACTION_ROWS) break;
+    const typed = a.typeCode !== ACTION_TYPE_CODES['ACT_BREACH'] && a.typeCode !== ACTION_TYPE_CODES['MPBOMB'] && a.typeCode !== ACTION_TYPE_CODES['SATCHEL'];
+    const enabled = !!o.current?.tcm && typed && actionTeamAllows(a, o.team) && o.refusal(i) === null
+      && !(a.valve !== '' && o.valve(a.valve) === VALVE_LOCKED);
+    rows.push({ action: i, label: a.descriptor ?? '', enabled });
+  }
+  return rows;
+}
+
 /** A scene path's parent: the path up to its last `/` or `=` (`worldmodel/a=a/b` -> `worldmodel/a=a` -> `worldmodel/a`). */
 function parentPath(path: string): string | null {
   const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('='));
@@ -231,6 +341,21 @@ export function actionForNode(actions: readonly MapAction[], path: string): MapA
 
 /** Why `actionAtPick` takes or refuses the hit. `ok` is in reach. The dev pick log prints the others. */
 export type ActionReachWhy = 'ok' | 'none' | 'locked' | 'range' | 'elevation';
+
+/**
+ * RADIO_ROW_NO_REACH_READING (research 174 section 12.2; reading, pending review; the game's own rule): a command-menu
+ * row at a radio asks no distance. `FUN_0022ef10` (D:L81181-81211) enables it while the current record, picked with
+ * `FUN_005aa240`'s second argument 0 (D:L81192), is a tcm record, and that argument skips the range and the elevation
+ * (D:L463872-463900); the command menu's own button asks nothing of the plate. The reach is the prompt's and the action
+ * button's (`FUN_00592d50` D:L452004). Watched on r0004 at MP73: called from 19 to 140 units with the reticle on the
+ * plate, not offered with a wall between or the reticle beside it. Past 140 units: not measured.
+ */
+export const RADIO_ROW_NO_REACH_READING = "a menu row at a radio: the record under the reticle without its range or elevation (FUN_0022ef10, FUN_005aa240's second argument 0)" as const;
+
+/** Whether a pick names its record when no reach is asked (`RADIO_ROW_NO_REACH_READING`): in reach, or past it alone. */
+export function namedWithoutReach(why: ActionReachWhy): boolean {
+  return why === 'ok' || why === 'range' || why === 'elevation';
+}
 
 /**
  * `actionAtPick`'s decision, with the refusal. The record is the action on the node even when refused, and null

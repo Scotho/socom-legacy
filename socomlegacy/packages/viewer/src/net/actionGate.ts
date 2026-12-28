@@ -9,8 +9,10 @@
  * directly, `moving_rifle_to_launcher` / `moving_pistol_to_launcher` on the second layer, D:L462494-462495: the page's
  * `launcherMovingUntil`, the room's `movingLowerUntil`).
  *
- * Not modelled (the review's F4): term 1 (the posture: 8 dying, 9 carrying, 10 carried, 5 the command menu, D:L462611 --
- * death is each handler's own alive test, no carry is ported, the command menu not asked), term 3 (the top clip's posture
+ * Not modelled (the review's F4): term 1 (the posture `+0x174`: 8 dying, 9 carrying, 10 carried, 4 the hang, 5 the ladder,
+ * 7 idle, D:L462611 -- death is each handler's own alive test, no carry is ported, the hang's and the ladder's other offers
+ * not asked: research 389 s4's found gap, its note-only row; the door's ladder half is `onLadder`'s, research 389 s4; was
+ * "5 the command menu", research 369 s0's correction of 2026-12-15), term 3 (the top clip's posture
  * byte 8, D:L462616: a knock's lying clips not asked), term 8 (posture 9, D:L462675), and the three readings below; a
  * knife, a restraint, a CQB attack (term 7) and a pair (term 11) have no port (no stab, restraint or carry: LATER 494).
  */

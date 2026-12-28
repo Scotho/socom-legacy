@@ -19,7 +19,7 @@ server, research 91 §15), and every value below is a wire step or a page policy
 | 2a | a body's feet i16 relative to the map's bounds, sub-unit precision on every map | research 223 MEDIUM-5; OT.R38 / H118; list item 1 | `FEET_STEP`, the frame's origin (§2.2) |
 | 2b | the environment only when its revision changed (the welcome keeps it whole; `epochNewer` guards the boundary) | as 2a | `Room.envSent`, the sections byte (§2.3) |
 | 2c | spectators keep the full 30 Hz | OT.R38 / H118 | unchanged, now held by a test (§2.4) |
-| 3 | `facing` (yaw, pitch) in the own state, reconciled as the position; the look cover to zero | NET-LOOK's design call (research 223 §8; list item 8) | §4 |
+| 3 | `facing` (yaw, pitch) in the own state, reconciled as the position | NET-LOOK's design call (research 223 §8; list item 8) | §4 |
 | 4 | `BodyState.flags` widened, the bits' meanings kept | the equip-anim fix 4ab31f33 (bit 15 `HoldSerial`); list item 9 | a u32 (§2.5) |
 | 5 | hostage bodies keep ids from 240; `welcome.hostages` kept; the result's stats optional | sprint 31 HX-4a / HX-5; list items 4 and 7 | unchanged, held by tests (§2.7) |
 | 6 | protocol 10's decoder frozen beside 11's, a committed v10 fixture; the replay picks its decoder by the header; live play strict | sprint 33 PT-01b; list item 3 | `decodeSnapshotV10`, `REPLAY_PROTOCOLS` (§5) |
@@ -45,8 +45,7 @@ protocol 10 command frame reads as a voice frame to an 11 peer: the hello's vers
 is RESERVED: nothing sends it; sprint 20's relay builds on the byte. **For sprint 20:** `Room.binary` returns on a frame that is not a
 command frame before it marks the connection heard (`heard`, the idle clock), so the voice relay, when it takes the voice
 type, must count a voice frame as a sign of life there (a talking watcher or a mounted player otherwise idles out). A peer drops a frame of a type it does not take --
-the room anything but a command frame (the voice, a snapshot, an unknown type, an empty frame; `Room.binary` returns
-true: no strike), the page anything but a snapshot -- before it is read, and throws nothing (`roomWire.test.ts`,
+the room anything but a command frame , the page anything but a snapshot -- before it is read, and throws nothing (`roomWire.test.ts`,
 `netClient.test.ts`).
 
 ### 2.2 The snapshot
@@ -158,14 +157,11 @@ bump (2026-10-07), and agree with its layout (6 + 28 + 1 + 56 n + 1 + 8).
 ## 4. The facing, reconciled (NET-LOOK's design call closed)
 
 Research 223 §8's call (the merge controller on the owner's authority, 2026-10-07): the facing goes into the own state,
-the page reconciles it as it does its position, and the look's cover goes to zero. Done:
+the page reconciles it as it does its position. Done:
 
 - **The room** sends `OwnState.facing` -- its mover's yaw and pitch after the acked command, after the look gate
   (`LookGate.step`), float32 like the position.
-- **The cover is zero.** `LOOK_COVER_MAX_TICKS_PLACEHOLDER`, `Room.lookCover` and `Player.ranAtTick` are gone: the room
-  covers no tick it ran no command for (a dropped backlog, commands lost past the gap wait, a mounted drop), so a skipped
-  number, a lag switch or a stall earns the next command its own tick and the bank (`LOOK_SLACK_TICKS_PLACEHOLDER`) and
-  no more. `LookGate.cover` stays in the shared gate, unused by the room.
+- This part isn't published.
 - **The page** keeps, beside each sent command's predicted feet, its predicted facing (the walk's gated yaw and pitch
   after the tick: the tap's third argument). At a snapshot its own state's facing is compared with the prediction at the
   acked command: the yaw by the short way round, the pitch plainly. An error under `FACING_FLOOR_DEG` (0.001 degree: the
@@ -193,12 +189,12 @@ the page reconciles it as it does its position, and the look's cover goes to zer
   every other tick the replayed output (`lookGate.ts` `LookLog.replay`, :268-289). Held by `facingReplayMove.test.ts` (a
   real `WalkMode` and `NetClient`: one correction on a ladder and on the 180, where the chained replay took 16 and 25;
   one for a correction from life landing after the death; the live walk and gate byte-equal to b0d2f4180) and
-  `lookGate.test.ts` (a replay step after the 180's turn). A `MoverSim` page's record
+  another test (a replay step after the 180's turn). A `MoverSim` page's record
   (`moverSim.ts` `prepare`) and the client's shadow (`client.ts` `shadowStep`) keep no facing and chain as before.
   Two windows read as a laid yaw, each bounded to one correction: a last-resort `nudgeFacing` between ticks (it moves
   `tickRef`, so a later replay across that tick keeps the nudged facing), and the death -- dead ticks record no step but
   move `tickRef` to the body's quantised look -- closed by passing no facing while dead (the review's F1, 2026-10-09).
-- *Why a replay (the independent review of 2026-10-08, finding 1, Craig's Codex agent).* The first form laid one offset
+- *Why a replay (the independent review of 2026-10-08, finding 1, Scotho's Codex agent).* The first form laid one offset
   -- the error at the acked command -- on every later prediction. The gate slews the mover toward each command's
   ABSOLUTE look, so an offset is not what the commands give once the player stops or reverses a turn: over a delayed
   ordered link after 20 lost command frames the page corrected for ever (3 ticks one way, stopped: 53 corrections after
@@ -207,18 +203,7 @@ the page reconciles it as it does its position, and the look's cover goes to zer
   turn continued, stopped or reversed: 1 to 3 corrections, then none over the last 4 s, stopped movers on the same yaw;
   the same with a walk replaying from its own record: 1 or 2, never the offset.
 
-The lag-switch probes of NET-LOOK, re-run as tests (`roomNetHardening.test.ts`, `roomFacing.test.ts`, `roomFacingDelay.test.ts`, `facingReconcile.test.ts`).
-The loop test also caught a page that predicted on the raw look rather than the wire's quantised one (73 corrections in
-240 ticks): the page must predict on `quantiseCommand`'s command, as `WalkMode` does.
-
-
-| probe | NET-LOOK (cover 15) | protocol 11 (cover 0) |
-|---|---|---|
-| one command 59 numbers past the last, facing +125 degrees (after a steady minute, 59 Hz or 50 Hz for 60 s, a 1 s silence, a 30-tick stall) | at most 20 ticks of turn (1 + 15 + the bank 4), 42.7 degrees | at most 5 ticks (1 + the bank), 10.7 degrees: **a skip earns nothing** |
-| 13 commands lost past the gap wait while turning at 40% | never held (covered) | held (1 to 3 `look: turn` drops), then the room faces the page's look again on the 60% of the stick spare |
-| a 9 s stall while turning at 40% | held about 1 s at the full stick | as before (the drop covered nothing already) |
-| a 200 ms stall, the commands sent late | never held | never held (no tick unrun: no cover needed) |
-| an honest stall at the full stick (20 command frames lost: 17 commands, 36 degrees; a page on the shared `MoverSim` through `NetClient`) | the room covered 15 ticks and the bank | the room holds the turn and lags (no spare to catch up on); the snapshot's facing corrects the page once -- its walk and its later predictions -- and no error comes back in the next 120 ticks; the two face alike command for command |
+This part isn't published.
 
 ## 5. The replays (.s2r)
 
@@ -236,9 +221,6 @@ and the origin the bodies' own bounds' centre. Live play stays strict: the room 
 
 ## 6. Placeholders
 
-| name | value | where | what settles it | status |
-|---|---|---|---|---|
-| `LOOK_COVER_MAX_TICKS_PLACEHOLDER` | was 15 ticks: the look's cover over ticks with no command | server `room.ts` | the facing reconciled (§4) | retired 2026-10-07 (NET-WIRE: the cover is zero; research 223 §8's design call closed) |
 
 No new placeholder or reading: `FEET_STEP`, `FEET_RANGE` and `FACING_FLOOR_DEG` are wire steps and a page policy, with no
 original to read.

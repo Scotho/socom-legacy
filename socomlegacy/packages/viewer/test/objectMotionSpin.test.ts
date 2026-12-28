@@ -21,7 +21,7 @@ const motion = (flags: number, node: number, w: [number, number, number], lifeti
   flags, node, frame: 0,
   launch: { azimuth: 0, zenith: 0, speed: 0, accel: 0 }, range: { azimuth: 0, zenith: 0, speed: 0, accel: 0 },
   direction: [0, 0, 0], gravityScale: 0, terminal: 0, callerVelocity: 0, bounce: 0, tolerance: 0, lifetime, refSpeed: 0,
-  sound: null, tumble: null, angular: { w, accel }, materials: [],
+  sound: null, tumble: null, angular: { w, accel }, materials: [], fixedVelocity: [0, 0, 0], fixedAccel: [0, 0, 0], extra: null, sequence: null, euler: [0, 0, 0],
 });
 
 const at = (t: [number, number, number]): number[] => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, t[0], t[1], t[2], 1];

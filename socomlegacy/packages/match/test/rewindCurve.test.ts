@@ -30,13 +30,10 @@ import { Line, lineSocket } from './helpers/netMeasure';
  * `rewoundBodies` + `roundPath` walk with the bodies at a given tick, the first body struck; no damage, no event) and asks
  * it at each candidate's clamp, `at_C = max(tick - capTicks(C), min(tick, viewTick))`. A round lost to today's cap (b) is
  * recovered by C when the body first struck at its `viewTick` is the body first struck at `at_C` (one target here: the
- * same body). The earlier lower bound (recovered only when the whole age fits C) is printed beside it as a note. The
- * behind-cover cost: how far a low-ping victim running at full stick moves in the rewind time the candidate adds over
- * today's cap -- the run speed times (cap - `MAX_REWIND_MS`), the stated maximum -- and in the candidate's whole cap,
- * which leaves out the victim's own up-line delay and the body's width.
+ * same body). The earlier lower bound (recovered only when the whole age fits C) is printed beside it as a note.
  *
  * The model has no aim error: every round is aimed where the page draws the target, so class d (struck only at the
- * clamped rewind) is not measured -- a larger cap could turn such rounds into misses, a cost this sweep cannot see.
+ * clamped rewind) is not measured.
  */
 
 /** The caveat the controller asked to head the printed table (2026-11-05). */
@@ -48,7 +45,7 @@ const CAVEAT = "A model sweep on in-order lines, not a field share; the live sha
  */
 const RUN_SPEED = SEAL_LOCOMOTION.find((b) => b.clip === 'seal_run')!.maxVelocity;
 
-/** A flat floor, two spawn slots 100 units apart along z (`rewindOutcome.test.ts`'s map, copied, not imported). */
+/** A flat floor, two spawn slots 100 units apart along z (another test's map, copied, not imported). */
 function map(): SimMap {
   const params: GridParams = { atomCount: 8192, posts: 16, cellDim: 200, cellsX: 10, cellsZ: 10, originX: -1000, originZ: -1000 };
   const floor: WorldPoly = {
@@ -61,7 +58,7 @@ function map(): SimMap {
   return { stem: 'MP99', name: 'FLAT', ground, grid: groundGrid(ground), spawns: null, slots: [slot(0, -300, 0), slot(1, -300, 100)], respawns: [], notes: [] };
 }
 
-/** `WalkMode` as the net client drives it (`rewindOutcome.test.ts`'s `PageWalk`, copied). */
+/** `WalkMode` as the net client drives it (another test's `PageWalk`, copied). */
 class PageWalk implements NetWalk {
   sim: MoverSim | null = null;
   tap: ((cmd: Omit<Command, 'seq'>, feet: [number, number, number], facing?: readonly [number, number]) => void) | null = null;
@@ -89,8 +86,12 @@ class PageWalk implements NetWalk {
   }
 }
 
-/** A socket pair: the page's end (`WebSocketLike`) and the server's `Conn` (`rewindOutcome.test.ts`'s `pair`, copied). */
-function pair(room: Room, id: number): (url: string) => WebSocketLike {
+/**
+ * A socket pair: the page's end (`WebSocketLike`) and the server's `Conn` (another test's `pair`, copied).
+ * `dropReports` (a test-only switch, lane-stance's proof): the room's own posture report (`ownPosture`) never reaches the
+ * page -- nor, behind `lineSocket`, the down line, whose jitter draws from the room's own seeded `random` once a message.
+ */
+function pair(room: Room, id: number, dropReports = false): (url: string) => WebSocketLike {
   return () => {
     const page: WebSocketLike = {
       binaryType: 'arraybuffer', readyState: 0, onopen: null, onclose: null, onmessage: null, onerror: null,
@@ -104,7 +105,10 @@ function pair(room: Room, id: number): (url: string) => WebSocketLike {
       close() { room.leave(id); },
     };
     const conn = {
-      send: (frame: Uint8Array | string) => page.onmessage?.({ data: typeof frame === 'string' ? frame : frame.slice().buffer }),
+      send: (frame: Uint8Array | string) => {
+        if (dropReports && typeof frame === 'string' && (JSON.parse(frame) as { type?: string }).type === 'ownPosture') return;
+        page.onmessage?.({ data: typeof frame === 'string' ? frame : frame.slice().buffer });
+      },
       close: () => page.onclose?.({ code: 1000, reason: '' }),
     };
     setTimeout(() => { page.readyState = 1; page.onopen?.({}); }, 0);
@@ -133,7 +137,7 @@ interface RoundRead { cls: RewindClass; age: number; byCap: Record<number, boole
  * converged on the line's round trip (the server's first sample comes within `HEARTBEAT_MS`, 5 s, of the join, and the
  * first sample is taken whole, `smoothPing`); none, the room has no measure (today's cap, the floor).
  */
-function cell(latency: number, jitter: number, strafing: boolean, rttMs?: number): RoundRead[] {
+function cell(latency: number, jitter: number, strafing: boolean, rttMs?: number, dropReports = false): RoundRead[] {
   vi.useRealTimers();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'], now: 1_000_000 });
   let seed = 11;
@@ -165,8 +169,8 @@ function cell(latency: number, jitter: number, strafing: boolean, rttMs?: number
   inner.countRewind = (p, cls, age) => { if (p.id === 1) reads.push({ cls, age, byCap: byCap ?? {} }); count(p, cls, age); };
   const a = new PageWalk(m.grid), b = new PageWalk(m.grid);
   const up = new Line({ latencyMs: latency, jitterMs: jitter }, random), down = new Line({ latencyMs: latency, jitterMs: jitter }, random);
-  const ca = new NetClient({ url: 'mem', map: 'MP99', name: 'Shooter', socket: (url) => lineSocket(pair(room, 1)(url), up, down) }, a);
-  const cb = new NetClient({ url: 'mem', map: 'MP99', name: 'Target', socket: pair(room, 2) }, b);
+  const ca = new NetClient({ url: 'mem', map: 'MP99', name: 'Shooter', socket: (url) => lineSocket(pair(room, 1, dropReports)(url), up, down) }, a);
+  const cb = new NetClient({ url: 'mem', map: 'MP99', name: 'Target', socket: pair(room, 2, dropReports) }, b);
   let look = { yaw: 0, pitch: 0 };
   let sent = 0, start = -1, teamed = false;
   let fed = rttMs === undefined;
@@ -254,7 +258,7 @@ describe('LOW-9: the rewind-cap curve (a model sweep; measurement only)', () => 
     // The plateau, from the grid (the re-check: never a number the table can disagree with): the strafe cells at 150 ms and up.
     const plateau = LATENCIES.filter((l) => l >= 150).flatMap((l) => JITTERS.map((j) => lostShare(grid.get(key(l, j, true))!)));
     lines.push(`The strafe: full stick, turning back every LEG ${LEG} ticks; a round every GAP ${GAP} ticks, ${ROUNDS} a cell. The ${pct(Math.min(...plateau))}-${pct(Math.max(...plateau))} plateau of the strafing target (lost, 150 ms and up, both jitters) depends on that pattern (how often a round meets the turn).`);
-    lines.push('The model has no aim error: class d (struck only at the clamped rewind) is not measured -- a bigger cap could turn such rounds into misses, a cost this sweep cannot see.');
+    lines.push('The model has no aim error: class d (struck only at the clamped rewind) is not measured.');
     lines.push('Per cell: n = a + b (the rounds that hit where the shooter saw the target); lost = b / n; c, d, e the other classes; age = median rewind age, ticks.');
     lines.push('');
     lines.push(['one-way ms', 'jitter ms', 'target', 'n', 'lost', 'c', 'd', 'e', 'age'].join(' | '));
@@ -264,8 +268,8 @@ describe('LOW-9: the rewind-cap curve (a model sweep; measurement only)', () => 
     }
     lines.push('');
     lines.push(`Candidate caps = INTERP_DELAY_MS (${INTERP_DELAY_MS} ms) + budget. rec = share of today's lost rounds (b) of the strafing target that the candidate recovers, read EXACTLY at the candidate's clamp (the same body struck there); (lb) = the earlier lower bound, the whole age within the cap, a note.`);
-    lines.push(`Behind cover, RUN_SPEED ${RUN_SPEED} u/s (SEAL_LOCOMOTION seal_run maxVelocity, scene/src/tuning.ts, motion.rdr), a low-ping victim at full stick: '+u' = run speed x (cap - today's ${MAX_REWIND_MS} ms), the stated maximum it adds; 'whole cap u' = run speed x the whole cap, EXCLUDING the victim's own up-line delay and the body's width.`);
-    lines.push(['budget ms', 'cap ms', 'cap ticks', ...RECOVER_AT.flatMap((l) => JITTERS.map((j) => `rec ${l} ms j${j} (lb)`)), 'behind cover +u', 'whole cap u (excl. up-line, width)'].join(' | '));
+    lines.push(`RUN_SPEED ${RUN_SPEED} u/s (SEAL_LOCOMOTION seal_run maxVelocity, scene/src/tuning.ts, motion.rdr): 'extra u' = run speed x (cap - today's ${MAX_REWIND_MS} ms); 'whole cap u' = run speed x the whole cap.`);
+    lines.push(['budget ms', 'cap ms', 'cap ticks', ...RECOVER_AT.flatMap((l) => JITTERS.map((j) => `rec ${l} ms j${j} (lb)`)), 'extra u', 'whole cap u'].join(' | '));
     const candidates: { budget: number; capTicks: number; rec: Record<string, number>; extra: number }[] = [];
     for (const budget of BUDGETS) {
       const capMs = INTERP_DELAY_MS + budget, capTicks = Math.round((capMs / 1000) * TICK_HZ);
@@ -323,19 +327,16 @@ describe('LOW-9: the rewind-cap curve (a model sweep; measurement only)', () => 
  * (`rewindCapMs` of the seat's heartbeat round trip, fed as the server's sweep feeds it: the line's nominal round trip,
  * 2 x one-way). "Before" is the same cell with no measure, which B-bound leaves at today's 200 ms cap (the floor) --
  * the room's classes count both, no spy re-reads. Recovered = the share of the before's lost rounds (b) the after does
- * not lose, over the whole grid's on-screen hits (a + b). The behind-cover cost is the extra rewind the seat's cap adds
- * over today's (`rewindCapMs(rtt) - MAX_REWIND_MS`) times the run speed: how far a low-ping victim at full stick can be
- * hit behind the edge of cover by this shooter, the stated maximum (excluding the victim's own up-line delay and the
- * body's width).
+ * not lose, over the whole grid's on-screen hits (a + b).
  */
 describe('NCW-2 B-bound: the per-seat cap, recovered share by latency (a model sweep)', () => {
-  it('prints and asserts the lost share before and after at 100, 150 and 200 ms one way, the low-ping control, and the behind-cover cost', () => {
+  it('prints and asserts the lost share before and after at 100, 150 and 200 ms one way, and the low-ping control', () => {
     const LAT = [25, 50, 100, 150, 200];
     const rows: { l: number; j: number; s: boolean; before: RoundRead[]; after: RoundRead[] }[] = [];
     for (const s of [true, false]) for (const j of JITTERS) for (const l of LAT) rows.push({ l, j, s, before: cell(l, j, s), after: cell(l, j, s, 2 * l) });
     const out: string[] = [CAVEAT, ''];
     out.push(`B-bound: cap(seat) = min(REWIND_CEILING_MS_ADAPTATION ${REWIND_CEILING_MS_ADAPTATION} ms, max(MAX_REWIND_MS ${MAX_REWIND_MS} ms, INTERP_DELAY_MS ${INTERP_DELAY_MS} + rtt + REWIND_LINE_ALLOWANCE_MS_ADAPTATION ${REWIND_LINE_ALLOWANCE_MS_ADAPTATION.toFixed(1)} ms)); the seat's rtt fed = 2 x one-way.`);
-    out.push(['one-way ms', 'jitter ms', 'target', 'rtt fed', 'cap ms', 'cap ticks', 'n before', 'lost before', 'n after', 'lost after', 'recovered', 'age med after', 'behind cover +u'].join(' | '));
+    out.push(['one-way ms', 'jitter ms', 'target', 'rtt fed', 'cap ms', 'cap ticks', 'n before', 'lost before', 'n after', 'lost after', 'recovered', 'age med after', 'extra u'].join(' | '));
     for (const r of rows) {
       const capMs = rewindCapMs(2 * r.l), extra = RUN_SPEED * (capMs - MAX_REWIND_MS) / 1000;
       const bBefore = countOf(r.before, 'b'), bAfter = countOf(r.after, 'b');
@@ -343,7 +344,7 @@ describe('NCW-2 B-bound: the per-seat cap, recovered share by latency (a model s
         countOf(r.after, 'a') + bAfter, pct(lostShare(r.after)), bBefore ? pct((bBefore - bAfter) / bBefore) : '-', median(r.after.map((x) => x.age)).toFixed(1), extra.toFixed(1)].join(' | '));
     }
     out.push('');
-    out.push(`Behind cover at the ceiling: RUN_SPEED ${RUN_SPEED} u/s x (${REWIND_CEILING_MS_ADAPTATION} - ${MAX_REWIND_MS}) ms = ${(RUN_SPEED * (REWIND_CEILING_MS_ADAPTATION - MAX_REWIND_MS) / 1000).toFixed(1)} units more than today, ${(RUN_SPEED * REWIND_CEILING_MS_ADAPTATION / 1000).toFixed(1)} units in the whole cap.`);
+    out.push(`At the ceiling: RUN_SPEED ${RUN_SPEED} u/s x (${REWIND_CEILING_MS_ADAPTATION} - ${MAX_REWIND_MS}) ms = ${(RUN_SPEED * (REWIND_CEILING_MS_ADAPTATION - MAX_REWIND_MS) / 1000).toFixed(1)} units more than today, ${(RUN_SPEED * REWIND_CEILING_MS_ADAPTATION / 1000).toFixed(1)} units in the whole cap.`);
     console.log(out.join('\n'));
 
     const at = (l: number, j: number, s: boolean): (typeof rows)[number] => rows.find((r) => r.l === l && r.j === j && r.s === s)!;
@@ -376,8 +377,15 @@ describe('NCW-2 B-bound: the per-seat cap, recovered share by latency (a model s
     expect(countOf(at(150, 0, true).after, 'b')).toBe(0);
     expect(countOf(at(150, 30, true).after, 'b')).toBe(0);
     expect(countOf(at(200, 0, true).after, 'b')).toBe(19);
-    expect(countOf(at(200, 30, true).after, 'b')).toBe(17);
-    // The cost, named: at the ceiling a low-ping victim can be struck up to 13 units further behind cover than today.
+    // lane-stance (the room's own posture report, research 391 s15.1; a PROPOSED re-pin of a measured row, landing with the
+    // branch's readers and the owner's word): the shooter's down line carries the room's `ownPosture` reports, and the
+    // line's jitter draws one random per message from the room's own seeded `random`, so every later draw moves (LATER
+    // 2673, LAG-INJECTOR-PER-KIND). The same cells with the reports dropped hold the earlier pins EXACTLY (below); with
+    // them, the jittered 200 ms cell loses 16. Was: 17.
+    expect(countOf(at(200, 30, true).after, 'b')).toBe(16);
+    const dropped = (l: number, j: number): number => countOf(cell(l, j, true, 2 * l, true), 'b');
+    expect([dropped(150, 0), dropped(150, 30), dropped(200, 0), dropped(200, 30)], 'the reports dropped: the earlier pins').toEqual([0, 0, 19, 17]);
+    // The ceiling's extra distance at the run speed, pinned.
     expect(RUN_SPEED * (REWIND_CEILING_MS_ADAPTATION - MAX_REWIND_MS) / 1000).toBeCloseTo(13, 9);
   });
 });

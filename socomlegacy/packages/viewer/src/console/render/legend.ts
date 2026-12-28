@@ -13,10 +13,10 @@ import { POINTER_KEY, SAYS_WHY_KEY, handledKeys, pointerPrompt, type HandledButt
 import { hasViewerPad, VIEWER_PAD_HINTS } from '../../modern/replays/viewerKeys';   // LUI-17: the replay pad map's words
 import { NARROW_PX, rootFontPx } from '../fit';
 import {
-  CATS, DISC_SOURCES, MODS_DROP_ROW, MODS_FIRST_PACK_ROW, MODS_TEXTURE_ROW, modsTestHdRow, PLAY_LABEL, PLAY_NEED_WORDS, RESUME_LABEL, canChangeRow, canResetRow, deployChecks, isToggleRow, optRowsNow, LOADOUT_SAVE_ROW, PERSONA_DELETE_ROW, PERSONA_GENDER_ROW, PERSONA_NEW_CREATE_ROW, PERSONA_NEW_GENDER_ROW, cardNames, discSource, homeItems, inert, loadoutRows, loadoutSideItems, optCategories, overGame, playNeed, replayRows, replayStatus, roomFull, roundRunning, selectedRoom, serverItems, startLabel,
+  CATS, DISC_SOURCES, MODS_DROP_ROW, MODS_FIRST_PACK_ROW, MODS_TEXTURE_ROW, modsTestHdRow, PLAY_LABEL, PLAY_NEED_WORDS, RESUME_LABEL, canChangeRow, canResetRow, deployChecks, isToggleRow, optRowsNow, LOADOUT_SAVE_ROW, PERSONA_DELETE_ROW, PERSONA_GENDER_ROW, PERSONA_NEW_CREATE_ROW, PERSONA_NEW_GENDER_ROW, cardNames, discSource, homeItems, inert, loadoutRows, loadoutSideItems, optCategories, overGame, playNeed, startHeldLine, discOutWords, discUnknown, replayRows, replayStatus, roomFull, roundRunning, selectedRoom, serverItems, startLabel,
   startReady, visibleRooms, browseRows, BROWSE_CUSTOM, type Adapters, type Button, type ConsoleState, type LoadoutLocked,
   DEPLOY_NEED_WORDS, LAUNCH_DEPLOY_ROW, LAUNCH_DISC_ROW, LAUNCH_PAD_ROW, LAUNCH_PADSET_ROW, LAUNCH_SEND_ROW, LAUNCH_SHARE_ROW, LAUNCH_SKIP_ROW,
-  sendAt, sendInMenu, sendState, sendTargets, SEND_MENU_ROW,
+  sendAt, sendInMenu, sendState, sendTargets, SEND_MENU_ROW, waysOf,
 } from '../state';
 
 /**
@@ -37,6 +37,10 @@ export function prompts(s: ConsoleState, a: Adapters, paged = false, view?: BarV
   if (s.accountOpen) return [{ k: 'circle', label: 'Close', act: 'circle' }];
   const out: Prompt[] = [];
   const all = prompted(s, a, out);
+  if (s.startHeld && s.overlay === null) {                             // KEPT-DISC-WAIT: Circle takes the held START back first
+    const at = out.findIndex((p) => p.k === 'circle');
+    out.splice(at < 0 ? out.length : at, at < 0 ? 0 : 1, { k: 'circle', label: 'Cancel', act: 'circle' });
+  }
   const keys = handledKeys(s, a);
   const shown = keys ? handled(out, keys) : out;
   if (paged && all) shown.push({ k: 'L2 R2', label: 'Page', act: 'r2', rank: PROMPT_RANK.page });
@@ -169,14 +173,25 @@ function handled(out: readonly Prompt[], keys: HandledKeys): Prompt[] {
 function prompted(s: ConsoleState, a: Adapters, out: Prompt[]): boolean {
   const add = (k: string, label: string, act: Button | null) => { out.push({ k, label, act }); };
   const signedIn = a.session.signedIn();
+  if (s.overlay === 'linked') { add('cross', 'Select', 'cross'); add('circle', 'Back', 'circle'); return false; }
   if (s.overlay === 'signin') {
-    add('cross', s.si.zone === 'personas' ? 'Choose' : 'Type', 'cross');
+    if (s.si.checking || waysOf(a)?.passwordsOff) { add('circle', 'Close', 'circle'); return false; }
+    const cards = a.card.namesAt && a.linked?.enabled;
+    const tools = s.si.zone === 'personas' && a.linked?.enabled;
+    const linked = a.linked?.cardProfile(a, s.si);
+    add('cross', linked ? 'Sign in' : s.si.zone === 'personas' ? 'Choose' : 'Type', 'cross');
     add('circle', 'Close', 'circle');
-    add('square', 'Delete', 'square');
-    add('triangle', 'Space', 'triangle');
-    add('L2', s.si.shift ? 'Shift on' : 'Shift', 'l2');
-    if (a.session.remembers?.() ?? false) add('L1', 'Remember me', 'l1');   // PERSONA-PERSIST (a) (OT.R61 (b))
-    const nameNext = s.si.persona >= cardNames(a).length && a.data !== 'sample' && s.si.target === 'name';
+    if (cards) add('L1 R1', 'Profile source', 'r1');
+    add('square', tools ? 'Recover' : 'Delete', 'square');
+    if (tools && cards && a.profile) add('triangle', 'Edit card', 'triangle');
+    else if (!tools) add('triangle', 'Space', 'triangle');
+    if (!tools) add('L2', s.si.shift ? 'Shift on' : 'Shift', 'l2');
+    if (linked) return false;
+    if (a.session.remembers?.() && (!s.si.slot || s.si.slot === a.card.slot())) {
+      if (!cards) add('L1', 'Remember me', 'l1');
+      else if (tools) add('options', 'Remember me', 'options');
+    }
+    const nameNext = s.si.persona >= cardNames(a, s.si).length && a.data !== 'sample' && s.si.target === 'name';
     add('R2', nameNext ? 'Next' : 'Sign in', 'r2');
     return false;
   }
@@ -205,8 +220,9 @@ function prompted(s: ConsoleState, a: Adapters, out: Prompt[]): boolean {
     // R681 (the review of c8523cdb99): over the privacy notice Cross and Circle both go back to the agreement (no Choose,
     // no Decline: nothing there is accepted or declined); the words are the adaptation's (`../adapters/session`).
     const pv = a.session.agreement?.privacy;
+    if (s.ag.notice) { if (s.ag.notice !== 'Loading') add('cross', s.ag.notice, 'cross'); add('dpad-v', 'Scroll', null); add('circle', 'Back', 'circle'); return false; }
     if (pv && s.ag.view === 'privacy') { add('cross', pv.legend.agreement, 'cross'); add('dpad-v', 'Scroll', null); add('triangle', pv.legend.agreement, 'triangle'); add('circle', pv.legend.back, 'circle'); return false; }
-    add('cross', 'Choose', 'cross'); add('dpad-v', 'Scroll', null); if (pv) add('triangle', pv.legend.open, 'triangle'); add('circle', 'Decline', 'circle'); return false;
+    add('cross', 'Choose', 'cross'); add('dpad-v', 'Scroll', null); if (pv) add('triangle', pv.legend.open, 'triangle'); add('circle', s.ag.usage ? 'Back' : 'Decline', 'circle'); return false;
   }
   if (s.overlay === 'extract') {
     // DX-3: the extraction's popover (`./extract` `extractPress`): Circle cancels while it runs (Stop the check for a
@@ -259,6 +275,7 @@ function prompted(s: ConsoleState, a: Adapters, out: Prompt[]): boolean {
     if (hasViewerPad(w) && w.worldFocused()) {
       out.push({ k: 'cross', label: VIEWER_PAD_HINTS.worldFree, act: null, rank: PROMPT_RANK.keep });   // LUI-20: Cross kept
       add('circle', VIEWER_PAD_HINTS.back, 'circle');
+      add('START', VIEWER_PAD_HINTS.start, 'options');
       out.push({ k: 'dpad-h', label: VIEWER_PAD_HINTS.worldPlayer, act: null, rank: PROMPT_RANK.page });
       out.push({ k: 'dpad-v', label: VIEWER_PAD_HINTS.worldScenic, act: null, rank: PROMPT_RANK.page });
       out.push({ k: 'triangle', label: VIEWER_PAD_HINTS.worldInView, act: null, rank: PROMPT_RANK.page });
@@ -375,7 +392,7 @@ function prompted(s: ConsoleState, a: Adapters, out: Prompt[]): boolean {
     add('dpad-h', 'Show', null);
     if (clears(s, a)) add('L1', 'Clear target', 'l1');
   } else if (s.screen === 'replays') {
-    if (replayRows(a).length) add('cross', roundRunning(s) ? 'After the round' : a.disc.state() === 'ready' ? 'Watch' : 'Needs disc', 'cross');
+    if (replayRows(a).length) add('cross', roundRunning(s) ? 'After the round' : a.disc.state() === 'ready' ? 'Watch' : discOutWords(a), 'cross');
     else { const status = replayStatus(a); if (status) add('cross', status.verb, 'cross'); }
     add('circle', 'Back', 'circle');
     // LUI-19: where the match is stored; before Refresh, so the bar fit (own hints leave from the last) keeps it longer
@@ -454,12 +471,12 @@ function prompted(s: ConsoleState, a: Adapters, out: Prompt[]): boolean {
     const v = s.pf.id === null ? null : a.profile?.editor(s.pf.id) ?? null;
     if (v?.kind === 'ok' && v.locked === null) {
       if (s.pf.edit === PERSONA_GENDER_ROW) add('dpad-h', 'Change', null);
-      else add('cross', s.pf.edit === PERSONA_DELETE_ROW ? 'Delete' : 'Edit', 'cross');
+      else add('cross', s.pf.edit === PERSONA_DELETE_ROW ? 'Remove' : 'Edit', 'cross');
     }
     add('circle', 'Back', 'circle');
   } else if (s.screen === 'personaNew') {
     if (s.pf.nw.row === PERSONA_NEW_GENDER_ROW) add('dpad-h', 'Change', null);
-    else add('cross', s.pf.nw.row === PERSONA_NEW_CREATE_ROW ? 'Create' : 'Type', 'cross');
+    else add('cross', s.pf.nw.row === PERSONA_NEW_CREATE_ROW ? 'Save' : 'Type', 'cross');
     add('circle', 'Cancel', 'circle');
   } else if (s.screen === 'record') {
     // CX-PERSONA: read only -- Cross only for a refusal's Try again or, signed out, Sign in; Square reads it again.
@@ -558,7 +575,10 @@ const FACE: readonly string[] = ['cross', 'circle', 'square', 'triangle'];
 export const OVERLAY_TAG_WORDS = 'Browser adaptation, not part of the original';
 
 /** Whether the legend's top rule turns gold (START ready, the cluster shown). */
-export const legendReady = (s: ConsoleState, a: Adapters): boolean => startReady(s, a) && s.overlay !== 'signin' && s.overlay !== 'search' && s.overlay !== 'viewer' && s.overlay !== 'extract' && s.overlay !== 'field';
+export const legendReady = (s: ConsoleState, a: Adapters): boolean => startReady(s, a) && s.overlay !== 'linked' && s.overlay !== 'signin' && s.overlay !== 'search' && s.overlay !== 'viewer' && s.overlay !== 'extract' && s.overlay !== 'field';
+
+/** The legend's one line: what a press could not do, else the START held while the kept disc is checked (KEPT-DISC-WAIT). */
+const legendLine = (s: ConsoleState, a: Adapters): string => s.legendError || (s.startHeld ? startHeldLine(a) : '');
 
 /** The legend's prompts, drawn (`prompts`). */
 function promptsHtml(s: ConsoleState, a: Adapters, paged: boolean, view?: BarView): string {
@@ -578,18 +598,20 @@ export function legendHtml(s: ConsoleState, a: Adapters, paged = false, view: Ba
   // (DX-3), where START is not read.
   // OVERLAY-CONSOLE: in the overlay there is no START and the disc is the game's: no cluster at all -- but on Home, since
   // LR-39 (LR.R32: the overlay's Home is the page's), the page's three marks, the disc's read only (below).
-  const bare = s.overlay !== 'signin' && s.overlay !== 'search' && s.overlay !== 'viewer' && s.overlay !== 'extract' && s.overlay !== 'field';
+  const bare = s.overlay !== 'linked' && s.overlay !== 'signin' && s.overlay !== 'search' && s.overlay !== 'viewer' && s.overlay !== 'extract' && s.overlay !== 'field';
   const showCluster = s.mode !== 'overlay' && bare;
   const disc = a.disc.state();
   const pad = a.pad.connected();
   const mic = a.mic.on() && !a.mic.refused?.();
-  const discTone = disc === 'ready' ? 'ready' : disc === 'reading' ? 'warning' : 'danger';
+  const discTone = disc === 'ready' ? 'ready' : disc === 'reading' || discUnknown(a) ? 'warning' : 'danger';
   const device = (kind: 'pad' | 'mic', on: boolean, label: string): string => `<span class="cx-device cx-status--${on ? 'ready' : kind === 'pad' ? 'danger' : 'warning'}" data-device="${kind}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${ico(kind === 'mic' && !on ? 'micOff' : kind)}<span class="cx-device__label">${esc(label)}</span></span>`;
   // `error` is slice 2's (the setup page's badge word "Check disc", `../../startup` `sync`); the prototype has three states.
-  const discWord = disc === 'ready' ? 'Disc ready' : disc === 'reading' ? 'Reading disc' : disc === 'error' ? 'Check disc' : 'Choose disc';
+  // KEPT-DISC-WAIT: `unknown` until the load has read whether a disc is kept here.
+  const unknown = discUnknown(a);
+  const discWord = disc === 'ready' ? 'Disc ready' : disc === 'reading' ? 'Reading disc' : unknown ? 'Disc' : disc === 'error' ? 'Check disc' : 'Choose disc';
   // CX-16: what the chip opens is the active source's chooser, and its line says which (the design's words for the image).
   const folder = discSource(a) === 'folder';
-  const discSub = disc === 'ready' ? 'Change disc' : disc === 'reading' ? 'One moment…' : disc === 'error' ? (folder ? 'Choose another folder' : 'Choose another .iso') : folder ? 'Your disc folder' : 'Your own .iso';
+  const discSub = unknown ? 'One moment…' : disc === 'ready' ? 'Change disc' : disc === 'reading' ? 'One moment…' : disc === 'error' ? (folder ? 'Choose another folder' : 'Choose another .iso') : folder ? 'Your disc folder' : 'Your own .iso';
   // LR-23 (LR.R22: the readiness is the bottom row's): on the launcher page's Home START's pill is gone ("Start game,
   // gone": Play's Cross and the pad's START launch), the disc step's line -- the kept disc, the image or folder named, the
   // reader's refusal, an invite waiting (`../state` `discItem`), once its Home row and Play's panel -- rides on the
@@ -644,7 +666,7 @@ export function legendHtml(s: ConsoleState, a: Adapters, paged = false, view: Ba
     </ul>
     <div class="cx-cluster cx-cluster--marks${start ? ' cx-cluster--start' : ''}"><div class="cx-marks" aria-label="Device status">${discMark}${mark('pad', pad ? 'ok' : 'warn', pad ? 'Controller connected' : 'No controller connected')}${mark('mic', micTone, mic ? 'Microphone on' : 'Microphone off (optional)')}</div>${start}</div>
     ${s.mode === 'overlay' ? `<p class="cx-overlaytag" data-overlay-label>${OVERLAY_TAG_WORDS}</p>` : ''}
-    <p class="cx-legend__error" role="status">${esc(s.legendError)}</p>`;
+    <p class="cx-legend__error" role="status">${esc(legendLine(s, a))}</p>`;
   }
   return `
     <ul class="cx-prompts" aria-label="Controller prompts">
@@ -656,7 +678,7 @@ export function legendHtml(s: ConsoleState, a: Adapters, paged = false, view: Ba
       ${startButton}
     </div>` : ''}
     ${s.mode === 'overlay' ? `<p class="cx-overlaytag" data-overlay-label>${OVERLAY_TAG_WORDS}</p>` : ''}
-    <p class="cx-legend__error" role="status">${esc(s.legendError)}</p>`;
+    <p class="cx-legend__error" role="status">${esc(legendLine(s, a))}</p>`;
 }
 
 /**

@@ -10,9 +10,9 @@ import type { UiSoundPlay } from '@s2u/ui';
  * play after, and a line already playing on the TV is not cut. Closed as "holds by construction today" (research 233
  * s2.4); this guard keeps it from regressing silently. Adaptation of nothing: a regression test over the port's code.
  *
- * LATER 1452: the headset `stream` sink is unwired (frontEnd.ts passes only `{ music }`). WHEN it is wired, R4P-250's
- * r0004 rule must be added (a mission's close drops the waiting lines; a playing line is not cut), and part 1 below
- * will need replacing by that rule's test.
+ * LATER 1452: the lines are wired to the page's streamer (`MenuMusic`), which carries r0004's rule at a match's close
+ * (`hold`): `menuMusic.test.ts`, "the match's close stops the line and drops the ones waiting". Part 1 below keeps what
+ * holds for an output with no streamer (the console's and the taunt editor's).
  */
 
 type Play = Extract<UiSoundPlay, { kind: 'headset' }>;
@@ -22,9 +22,9 @@ const line = (n: string): Play => ({
 }) as unknown as Play;
 const audio = { play: () => true, stopMusic: () => undefined };
 
-describe('R4P-250: no headset line waits without a stream sink (LATER 1452)', () => {
+describe('R4P-250: no headset line waits in an output with no streamer', () => {
   it('a sinkless output counts the lines and holds none: a stream added later never surfaces an old one', () => {
-    const opts: UiSoundHostOptions = {};   // no `stream`: uiSoundHost.ts:80 refuses, headsetQueue.ts drain drops (:76)
+    const opts: UiSoundHostOptions = {};   // no `stream` and no `music`: the start is refused, HeadsetQueue's drain drops the line
     const out = uiSoundOutput(audio, opts);
     for (const n of ['HS_1', 'HS_2', 'HS_3', 'HS_4']) out.play(line(n));
     expect(out.stats().headset).toBe(4);

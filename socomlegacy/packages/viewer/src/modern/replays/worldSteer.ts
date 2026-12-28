@@ -1,4 +1,5 @@
-import { PAD_PRESS, strongest, type Input, type PadLike, type PadSource } from '../../gamepad';
+import { PAD_PRESS, stickZonesOf, strongest, type Input, type PadLike, type PadSource } from '../../gamepad';
+import type { GamePad } from '../../setupPad';
 import { SCENIC_LOOK, type SpectatorMode } from '../../spectatorView';
 import type { ReplaySteerHeld, ReplayWorldHost } from './worldHost';
 
@@ -94,6 +95,18 @@ export function readReplaySteer(host: Pick<ReplayWorldHost, 'steer'>, input: Inp
   return steerInput(input, f);
 }
 
+type PadOwner = Pick<ReplayWorldHost, 'scoreboard' | 'padHeld' | 'padShared' | 'padMasked'>;
+
+/**
+ * BXR-2 (browser adaptation): select the device and resolve its saved layout before applying the viewer's logical
+ * masks. In particular SELECT may be on a physical shoulder, and a physical SELECT may now be a transport button.
+ * One poll per frame also consumes the entering Cross mask just once.
+ */
+export function replayPadReader(host: PadOwner, pad: Pick<GamePad, 'poll'>, source: PadSource): () => PadLike | null {
+  const gate = replayPadGate(host, { getGamepads: () => [pad.poll(source)] });
+  return () => gate.getGamepads?.()[0] ?? null;
+}
+
 /**
  * LUI-15 (RB-21; the launcher submenus plan, row LUI-15; a browser adaptation with no original -- the game plays no
  * recording back): the test room's pad source, framed as the replay viewer's world. The frame polls the same pad the
@@ -102,18 +115,20 @@ export function readReplaySteer(host: Pick<ReplayWorldHost, 'steer'>, input: Inp
  * (`ReplayWorldHost.padHeld`), each pad is listed as it is (its id, index, mapping, connected: no pad lost, no toast) but
  * at rest: every button up, every stick centred. Handed back, a button held through stays up until it is let go -- the
  * flush the loading hold makes (`padFlush`), so a walk's last press is never the world's -- and the sticks are live at
- * once. A host with no word, or a source without the Gamepad API: the source itself, the frame as before.
+ * once except after a scoreboard hold, where a displaced stick must centre first. A host with no word, or a source without the Gamepad API: the source itself, the frame as before.
  */
-export function replayPadGate(host: Pick<ReplayWorldHost, 'padHeld' | 'padShared' | 'padMasked'>, source: PadSource): PadSource {
+export function replayPadGate(host: PadOwner, source: PadSource): PadSource {
   if (typeof host.padHeld !== 'function' || typeof source.getGamepads !== 'function') return source;
   const read = source.getGamepads.bind(source);
   /** By pad index: the buttons held since the parent held the pad, kept up until each is let go. */
   const kept = new Map<number, Set<number>>();
+  const spentSticks = new Map<number, Set<number>>();
   const down = (b: { readonly pressed: boolean; readonly value: number }): boolean => b.pressed || b.value >= PAD_PRESS;
   const up = { pressed: false, value: 0 } as const;
   const none: ReadonlySet<number> = new Set();
   /** `p` with the buttons `rest` names up and the axes `live` does not name centred. */
   const rested = (p: PadLike, rest: (i: number) => boolean, live: (j: number) => boolean): PadLike => ({
+    ...p,  // keep the logical pad's calibrated stick zones and pressure flags
     id: p.id, index: p.index, connected: p.connected, mapping: p.mapping,
     axes: p.axes.map((a, j) => (live(j) ? a : 0)),
     buttons: p.buttons.map((b, i) => (rest(i) ? up : b)),
@@ -135,6 +150,8 @@ export function replayPadGate(host: Pick<ReplayWorldHost, 'padHeld' | 'padShared
       // LUI-17 mend: the buttons the world never reads, held or not (Circle, the page's way out); a throw masks nothing
       let maskB = none;
       try { maskB = new Set(host.padMasked?.() ?? []); } catch { maskB = none; }
+      let board = false;
+      try { board = host.scoreboard?.() === true; } catch { /* parent gone */ }
       const out: (PadLike | null)[] = [];
       for (let n = 0; n < pads.length; n++) {
         const p = pads[n] ?? null;
@@ -143,8 +160,20 @@ export function replayPadGate(host: Pick<ReplayWorldHost, 'padHeld' | 'padShared
         // held: a button the page keeps for itself is the page's press until let go; a shared one held through stays so
         p.buttons.forEach((b, i) => { if ((maskB.has(i) || (held && !shareB.has(i))) && down(b)) mine.add(i); else if (!down(b)) mine.delete(i); });
         if (mine.size) kept.set(p.index, mine); else kept.delete(p.index);
-        if (held) out.push(rested(p, (i) => !shareB.has(i) || mine.has(i) || maskB.has(i), (j) => shareA.has(j)));
-        else out.push(mine.size ? rested(p, (i) => mine.has(i), () => true) : p);
+        // Only a scoreboard interrupts the same camera. Give each stick back independently at its own dead zone.
+        let spent = spentSticks.get(p.index);
+        if (board || spent) {
+          spent ??= new Set<number>();
+          const zones = stickZonesOf(p);
+          for (const i of [0, 1] as const) {
+            if (Math.hypot(p.axes[i * 2] ?? 0, p.axes[i * 2 + 1] ?? 0) <= zones[i]) spent.delete(i);
+            else if (board) spent.add(i);
+          }
+          if (spent.size) spentSticks.set(p.index, spent); else spentSticks.delete(p.index);
+        }
+        const live = (j: number): boolean => (!held || shareA.has(j)) && !spent?.has(Math.floor(j / 2));
+        if (held) out.push(rested(p, (i) => !shareB.has(i) || mine.has(i) || maskB.has(i), live));
+        else out.push(mine.size || spent?.size ? rested(p, (i) => mine.has(i), live) : p);
       }
       return out;
     },

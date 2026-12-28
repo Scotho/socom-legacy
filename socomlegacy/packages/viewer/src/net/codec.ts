@@ -162,13 +162,24 @@ export const REPITCH_BIT = 0x80;
  */
 export const MANUAL_STEP_UP_BIT = 0x40;
 
+/**
+ * R4-LADDER head 2 (`Command.climbTake`; the owner's "yes on new wire field", 2026-12-15, to ride protocol 23): bit 5 of
+ * a command's view byte -- this command takes the room's grant of the body's ladder request. The view is the byte's low
+ * bits (`viewState`, 0-12 in bits 0-3), so the bit is masked out before the view is read and changes no view; no writer
+ * set it before (a protocol 22 command reads with no take, `../../test/climbTakeWire.test.ts`). Bit 4 stays free.
+ */
+export const CLIMB_TAKE_BIT = 0x20;
+
+/** The view byte's flag bits, masked off before its view is read (`viewState`). */
+const VIEW_FLAG_BITS = REPITCH_BIT | MANUAL_STEP_UP_BIT | CLIMB_TAKE_BIT;
+
 /** Seconds to milliseconds, 0..65534; 65535 is none. */
 const qSeconds = (s: number | null): number => (s === null || !Number.isFinite(s) || s < 0 ? 0xffff : Math.min(0xfffe, Math.round(s * 1000)));
 const dqSeconds = (q: number): number => (q === 0xffff ? -1 : q / 1000);
 
 /** A command as the server will read it: the quantisers applied (the client predicts with this, not the raw input). */
 export function quantiseCommand(c: Command): Command {
-  const { raised, manualStepUp, ...rest } = c;
+  const { raised, manualStepUp, climbTake, ...rest } = c;
   return {
     ...rest,
     forward: dqStick(qStick(c.forward)), right: dqStick(qStick(c.right)),
@@ -178,6 +189,7 @@ export function quantiseCommand(c: Command): Command {
     view: viewState(c.view), swayX: dqSway(qSway(c.swayX ?? 0)), swayY: dqSway(qSway(c.swayY ?? 0)),   // WIRE-16: always read back
     ...(c.repitch === true ? { repitch: true as const } : {}),     // D23: the view byte's bit 7, read back only when set
     ...(manualStepUp === true ? { manualStepUp: true as const } : {}),   // AUTO-STEP-UP-SETTING: bit 6, read back only when set
+    ...(climbTake === true ? { climbTake: true as const } : {}),   // R4-LADDER head 2: bit 5, read back only when set
   };
 }
 
@@ -203,7 +215,8 @@ export function encodeCommands(batch: CommandBatch): Uint8Array {
     w.u16(qYaw(c.yaw)); w.i16(qPitch(c.pitch)); w.i16(qTurn(c.turn));
     w.u16(c.buttons & 0xffff);
     w.u8((c.stance & 0x07) | (c.separate ? 0x08 : 0) | ((c.weapon & 0x07) << 4) | (c.raised ? 0x80 : 0));
-    w.u8(viewState(c.view) | (c.repitch === true ? REPITCH_BIT : 0) | (c.manualStepUp === true ? MANUAL_STEP_UP_BIT : 0));   // protocol 16: the view; D23 its bit 7; AUTO-STEP-UP-SETTING its bit 6
+    w.u8(viewState(c.view) | (c.repitch === true ? REPITCH_BIT : 0) | (c.manualStepUp === true ? MANUAL_STEP_UP_BIT : 0)
+      | (c.climbTake === true ? CLIMB_TAKE_BIT : 0));          // protocol 16: the view; D23 its bit 7; AUTO-STEP-UP-SETTING its bit 6; R4-LADDER its bit 5
     w.i8(qSway(c.swayX ?? 0)); w.i8(qSway(c.swayY ?? 0));
   }
   return w.bytes();
@@ -218,12 +231,13 @@ export function decodeCommands(bytes: Uint8Array): CommandBatch {
   for (let i = 0; i < n; i++) {
     const seq = r.u32(), forward = dqStick(r.i8()), right = dqStick(r.i8()), yaw = dqYaw(r.u16()), pitch = dqPitch(r.i16());
     const turn = dqTurn(r.i16()), buttons = r.u16(), sw = r.u8();
-    const vb = r.u8(), view = viewState(vb & ~(REPITCH_BIT | MANUAL_STEP_UP_BIT) & 0xff), swayX = dqSway(r.i8()), swayY = dqSway(r.i8());   // protocol 16: past 12 is no view; D23 bit 7; bit 6
+    const vb = r.u8(), view = viewState(vb & ~VIEW_FLAG_BITS & 0xff), swayX = dqSway(r.i8()), swayY = dqSway(r.i8());   // protocol 16: past 12 is no view; D23 bit 7; bit 6; R4-LADDER bit 5
     commands.push({
       seq, forward, right, yaw, pitch, turn, buttons, stance: sw & 0x07, weapon: (sw >> 4) & 0x07, separate: (sw & 0x08) !== 0,
       ...((sw & 0x80) !== 0 ? { raised: true } : {}),          // ER-2 (protocol 14): only when set, as a command without it
       view, swayX, swayY, ...((vb & REPITCH_BIT) !== 0 ? { repitch: true as const } : {}),
       ...((vb & MANUAL_STEP_UP_BIT) !== 0 ? { manualStepUp: true as const } : {}),   // AUTO-STEP-UP-SETTING: only when set
+      ...((vb & CLIMB_TAKE_BIT) !== 0 ? { climbTake: true as const } : {}),   // R4-LADDER head 2: only when set
     });
   }
   return { viewTick, commands };

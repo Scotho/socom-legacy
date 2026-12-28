@@ -7,7 +7,7 @@ import {
   landingClass, landingSounds, landSpeeds, makeVolume, materialsFromArchive, note2Pitch, panDegrees, parseBankFile,
   parseSoils, rangeGain, renderSound, SampleCache, sdNote2Pitch, soundHash, soundNameHash, soundParams,
   soundScriptFromArchive, voiceLevel, weaponScriptFromArchive, weaponSounds, type Material, type SoundBank,
-  ambienceLayers, CALLBACK_WAIT_BRANCH_READING, callbackPlays, commandVolume, fireVariant, weaponGlobals, ZANIM_CAMERA_INDOORS, ZANIM_ELSEIF, ZANIM_IF,
+  ambienceLayers, CALLBACK_ARM_PLAY_READING, CALLBACK_HELD_REPEAT_READING, CALLBACK_WAIT_BRANCH_READING, CALLBACK_WALK_ONCE_READING, callbackPlays, commandVolume, fireVariant, weaponGlobals, ZANIM_CAMERA_INDOORS, ZANIM_ELSEIF, ZANIM_IF,
   ZANIM_LOOP, ZANIM_PLAYER_INDOORS, ZANIM_WAIT,
 } from '../src/index';
 import * as soundIndex from '../src/index';
@@ -259,6 +259,61 @@ describe('the rules (81 §4-§6)', () => {
     expect(callbackPlays([set], payload).get('branchy')).toEqual([
       { sound: '.A', volume: 1, delay: 1 }, { sound: '.B', volume: 1 }, { sound: '.C', volume: 1, delay: 1.5 },
     ]);
+  });
+  describe("a zAnim's repeated sound name (HS-207; the SOUND tick FUN_002659c0 plays at each command, no first-of-a-name filter)", () => {
+    const wait = (seconds: number): Uint8Array => { const b = new Uint8Array(12); b[0] = 15; b[4] = 8; new DataView(b.buffer).setFloat32(8, seconds, true); return b; };
+    const sound = (nameIndex: number, flags = 0x82, volume = 0): Uint8Array => { const b = new Uint8Array(32); b[0] = 30; b[4] = flags & 0xff; b[5] = flags >> 8; b[6] = nameIndex; new DataView(b.buffer).setFloat32(8, volume, true); return b; };
+    const start = (nameIndex: number): Uint8Array => { const b = new Uint8Array(20); b[0] = 45; b[7] = nameIndex; return b; };
+    const bare = (cmd: number): Uint8Array => { const b = new Uint8Array(20); b[0] = cmd; return b; };
+    /** The plays of the first animation given; each is its name table and its one sequence's commands. */
+    const playsOf = (...anims: [string, string[], Uint8Array[]][]) => {
+      const set = { sets: [{ name: 'common', anims: anims.map(([name, names, cmds]) => ({ name, names, sequences: [{ commands: cmds.map((c, i) => ({ offset: 8 + i * 32, set: 0, cmd: c[0]! })) }] })) }] };
+      const payload = (_s: string, anim: string, offset: number, length: number): Uint8Array | null => anims.find(([n]) => n === anim)?.[2][(offset - 8) / 32]?.subarray(0, length) ?? null;
+      return callbackPlays([set], payload, (s) => s.startsWith('~')).get(anims[0]![0]);
+    };
+    const f = Math.fround;
+
+    it("the satchel's three .MK138_SAT_CHRG sound at 0, 0.05 and 0.1 s, each at its command's volume", () => {
+      expect(playsOf(['satchel', ['NA', 'satchel', '.MK138_SAT_CHRG'], [sound(2, 0x92, 0.5), wait(0.05), sound(2, 0x92, 0.25), wait(0.05), sound(2)]])).toEqual([
+        { sound: '.MK138_SAT_CHRG', volume: 0.5 },
+        { sound: '.MK138_SAT_CHRG', volume: 0.25, delay: f(0.05) },
+        { sound: '.MK138_SAT_CHRG', volume: 1, delay: f(0.05) + f(0.05) },
+      ]);
+    });
+    it('a name the animation and one it starts both play sounds twice', () => {
+      expect(playsOf(['a', ['NA', 'a', 'b', '.X'], [sound(3), wait(0.5), start(2)]], ['b', ['NA', 'b', '.X'], [sound(2)]])).toEqual([
+        { sound: '.X', volume: 1 }, { sound: '.X', volume: 1, delay: 0.5 },
+      ]);
+    });
+    it('a repeat without flag 0x80 only retunes the voice held and is no play (research 81 section 6)', () => {
+      expect(playsOf(['a', ['NA', 'a', '.X'], [sound(2, 0x92, 0.5), wait(0.5), sound(2, 0x12, 0.2)]])).toEqual([{ sound: '.X', volume: 0.5 }]);
+    });
+    it("a name's first command without flag 0x80 starts nothing either: one play, at the command that has it", () => {
+      expect(playsOf(['a', ['NA', 'a', '.X'], [sound(2, 0x12, 0.2), wait(0.5), sound(2, 0x92, 0.5)]])).toEqual([{ sound: '.X', volume: 0.5, delay: 0.5 }]);
+      expect(playsOf(['a', ['NA', 'a', '.X'], [sound(2, 0x12, 0.2)]])).toBeUndefined();
+    });
+    it('a sound that is not one-shot started again at the same moment replaces the first: its name slot stops the voice it holds (D:L112451-112455)', () => {
+      expect(playsOf(['a', ['NA', 'a', '~X', '.X'], [sound(2, 0x92, 0.5), sound(3, 0x92, 0.5), sound(2, 0x92, 0.25), sound(3, 0x92, 0.25)]])).toEqual([
+        { sound: '.X', volume: 0.5 }, { sound: '~X', volume: 0.25 }, { sound: '.X', volume: 0.25 },
+      ]);
+      // Another animation has name slots of its own, and a later start is not modelled (CALLBACK_HELD_REPEAT_READING).
+      expect(playsOf(['a', ['NA', 'a', 'b', '~X'], [sound(3), start(2)]], ['b', ['NA', 'b', '~X'], [sound(2)]])).toHaveLength(2);
+      expect(CALLBACK_HELD_REPEAT_READING).toBe('overlap');
+      expect(playsOf(['a', ['NA', 'a', '~X'], [sound(2), wait(0.5), sound(2)]])).toHaveLength(2);
+    });
+    it('an animation started twice is walked once (CALLBACK_WALK_ONCE_READING), and of an IF the first arm with the name stands (CALLBACK_ARM_PLAY_READING)', () => {
+      expect(CALLBACK_WALK_ONCE_READING).toBe('once');
+      expect(playsOf(['a', ['NA', 'a', 'b'], [start(2), wait(0.5), start(2)]], ['b', ['NA', 'b', '.X'], [sound(2)]])).toEqual([{ sound: '.X', volume: 1 }]);
+      expect(CALLBACK_ARM_PLAY_READING).toBe('first');
+      expect(playsOf(['a', ['NA', 'a', '.X'], [bare(2), sound(2, 0x92, 0.5), bare(4), sound(2, 0x92, 0.25), bare(5)]])).toEqual([{ sound: '.X', volume: 0.5 }]);
+    });
+    it("a repeat in another arm of the same IF is not a second play: the original runs one arm (gate_openclose's .SWITCH_SMALL); one after ENDIF is", () => {
+      const arms = [bare(2), sound(2), bare(4), sound(2), bare(5)];
+      expect(playsOf(['a', ['NA', 'a', '.X'], arms])).toEqual([{ sound: '.X', volume: 1 }]);
+      expect(playsOf(['a', ['NA', 'a', '.X'], [...arms, wait(0.5), sound(2)]])).toEqual([{ sound: '.X', volume: 1 }, { sound: '.X', volume: 1, delay: 0.5 }]);
+      // The arms' own starts stay exclusive in the animations they start.
+      expect(playsOf(['a', ['NA', 'a', 'b', 'c'], [bare(2), start(2), bare(4), start(3), bare(5)]], ['b', ['NA', 'b', '.X'], [sound(2)]], ['c', ['NA', 'c', '.X'], [sound(2)]])).toEqual([{ sound: '.X', volume: 1 }]);
+    });
   });
   it('walks the camera-state scripts: the sides a script starts its animations on, their sounds, volumes and waits (81 §10)', () => {
     // Frostfire's mission check_camera_inside_state, command for command: START snd_wind_outside (no such animation),

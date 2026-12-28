@@ -1,5 +1,5 @@
 import {
-  AutoplaySearch, BriefingRoomChat, BriefingRoomCommands, isLobbyId, moderationMessagesOf, seedBriefingRoomValves, type ModerationMessage,
+  AutoplaySearch, BriefingRoomChat, BriefingRoomCommands, gameDetailsPopupView, isLobbyId, moderationMessagesOf, seedBriefingRoomValves, type GameDetailsPopupBanLines, type GameDetailsPopupView, type ModerationMessage,
   type AutoplayService, type BriefingRoomService, type ChannelListEntry, type ChatFwdLine, type ChatLinesReply, type LobbyChatService, type ServerSystemMessage, type MissionRecord, type GameListEntry, type GameListFilterQuery,
   type CurrentGameHeld, type GameListQuery, type JoinChannelQuery, type RoomPlayerEntry,
   type RoomLobby, type RoundQueueLine, type UiCommandHost, type UiVarManager, type ValveStore, type WorldReply, type ZAnimUiCommand,
@@ -8,6 +8,7 @@ import { ownerRespawnMap } from '@s2u/archive/respawnMaps';
 import type { Say, SayWithdrawn } from '../../match/src/noticeHold';
 import { gameListPing, type DoorPingCacheDeps } from './gamePing';
 import { censorIfOn } from './profanityFilter';
+import { GRENADE_LIMITS, hasBans, roomBans } from './roomBans';
 
 /**
  * ONL-12's page half (web research 162 §4): the briefing room's requests to SVC-06's endpoint (research 154 §1) --
@@ -52,6 +53,27 @@ const GAME_INTS = [
   'genericField3', 'securityLevel', 'worldStatus', 'gameHostType',
 ] as const;
 
+/**
+ * GAME-DETAILS-POPUP: a game list entry's `maps` as the page keeps it -- 1 to 32 names (the play list's bound), each 1-64
+ * characters on one line; anything else, none.
+ */
+function mapsOf(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 32) return undefined;
+  return raw.every((m) => typeof m === 'string' && /^[^\n\r]{1,64}$/.test(m)) ? [...raw as string[]] : undefined;
+}
+
+/**
+ * ROOM-BANS (central's `GAME_LIST_BANS_ADAPTATION`): a listed game's bans, read as the room reads them (`roomBans`) when
+ * the shape is the wire's -- an array of whole numbers and a limit of 9, 6 or 3 -- and something is set; else none.
+ */
+function listedBans(raw: unknown): { items: number[]; grenades: number } | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const v = raw as { items?: unknown; grenades?: unknown };
+  if (!Array.isArray(v.items) || !v.items.every((id) => Number.isSafeInteger(id)) || !(GRENADE_LIMITS as readonly unknown[]).includes(v.grenades)) return undefined;
+  const read = roomBans(raw);
+  return hasBans(read) ? { items: [...read.items], grenades: read.grenades } : undefined;
+}
+
 /** SVC-06's game list (`{ entries: [...] }`, research 154 §1) checked field by field; anything else throws. */
 export function gameListOf(raw: unknown): GameListEntry[] {
   const list = record(raw)['entries'];
@@ -62,10 +84,25 @@ export function gameListOf(raw: unknown): GameListEntry[] {
     const lobbyId = typeof e['lobbyId'] === 'string' && isLobbyId(e['lobbyId']) ? e['lobbyId'] : undefined;
     // B138: the CPU seats a joining player may take (central's CPU_SEAT_REPLACEABLE_ADAPTATION), sent only above 0.
     const replaceable = Number.isSafeInteger(e['replaceable']) && (e['replaceable'] as number) > 0 ? e['replaceable'] as number : undefined;
+    // LOBBY-ROUND-SCORE (central's `GAME_LIST_LIVE_ADAPTATION`): a launched game's round now, from 1.
+    const round = Number.isSafeInteger(e['round']) && (e['round'] as number) >= 1 ? e['round'] as number : undefined;
+    // GAME-DETAILS-POPUP (central's `GAME_LIST_MAPS_ADAPTATION`): the rotation's names and its cursor (in play, or up next in its lobby).
+    const maps = mapsOf(e['maps']);
+    const mapAt = maps && Number.isSafeInteger(e['mapAt']) && (e['mapAt'] as number) >= 0 && (e['mapAt'] as number) < maps.length ? e['mapAt'] as number : undefined;
+    const slots: unknown = e['variants'];
+    const variants = maps && Array.isArray(slots) && slots.length <= maps.length
+      && slots.every((i) => Number.isInteger(i) && i >= 0 && i < maps.length) && new Set(slots).size === slots.length
+      ? [...slots] as number[] : undefined;
+    const bans = listedBans(e['bans']);   // ROOM-BANS (central's GAME_LIST_BANS_ADAPTATION)
     return {
       ...ints(e, GAME_INTS), gameName: e['gameName'], gameStats: e['gameStats'], endOfList: e['endOfList'], ...(lobbyId ? { lobbyId } : {}),
       ...(replaceable ? { replaceable } : {}),
       ...(e['community'] === true ? { community: true as const } : {}),
+      ...(round ? { round } : {}),
+      ...(maps ? { maps } : {}),
+      ...(mapAt !== undefined ? { mapAt } : {}),
+      ...(variants ? { variants } : {}),
+      ...(bans ? { bans } : {}),
     };
   });
 }
@@ -277,16 +314,18 @@ export interface BriefingRoomMount {
   /** `GetGameInfo('CurrentGame')` (research 154 §7.1): the game lobby's held play list and mission (`GameLobbyCommands.currentGame`); absent, none. */
   currentGame?: () => CurrentGameHeld | null;
   /**
-   * GAME-PING (Craig's "go", 2026-10-31/11-01; a browser adaptation, `./gamePing`): the game list's PING drawn from the
+   * GAME-PING (Scotho's "go", 2026-10-31/11-01; a browser adaptation, `./gamePing`): the game list's PING drawn from the
    * page's round trip to the joined room's host door (`roomDoor`, the room list's `doors`), banded by the original's
    * bounds, in place of GenericField2's band (65000 on the wire, so every game red); the wire and the filter unchanged.
    * Absent, the original's band. `probe`/`now`: the door probe's seams (`timeDoorPing`, `performance.now` by default).
    */
   gamePing?: { roomDoor: (room: string) => string | null } & Omit<DoorPingCacheDeps, 'changed'>;
+  /** ROOM-BANS: the details popup's BANNED lines (`./createGameCustomPanel` `bannedLines`); absent, each id under ITEMS. */
+  banLines?: GameDetailsPopupBanLines;
 }
 
 /** The mount (`FrontEndSession`'s one call): the join's and the room's rows, the gate, the lobby's states 19 and 20, the filters' seed. */
-export function connectBriefingRoom(host: UiCommandHost, m: BriefingRoomMount): { commands: BriefingRoomCommands; autoplay: AutoplaySearch; service: AutoplayService | undefined; chat: BriefingRoomChat; launch(): void; frame(): void } {
+export function connectBriefingRoom(host: UiCommandHost, m: BriefingRoomMount): { commands: BriefingRoomCommands; autoplay: AutoplaySearch; service: AutoplayService | undefined; chat: BriefingRoomChat; launch(): void; frame(): void; details(): GameDetailsPopupView | null } {
   const service = m.service ? sessionBriefingRoom(m.service, m.ticket, m.sessionLost) : undefined;
   // ONL-23 (research 266 §1): the lobby server's chat -- `SendMediusChat`, the lines polled and drawn.
   const chat = new BriefingRoomChat({ uiVars: m.uiVars, lobby: m.lobby, service, rooms: m.rooms, event: m.event, ticket: m.service ? m.ticket : undefined, ...(m.round ? { round: m.round } : {}), ...(m.loading ? { loading: m.loading } : {}), censor: censorIfOn });   // PSR-6: others' words, the option's
@@ -294,10 +333,11 @@ export function connectBriefingRoom(host: UiCommandHost, m: BriefingRoomMount): 
   // GAME-PING: a door's answer draws the held games again (`redrawGameList`, nothing sent); a session's change clears it.
   const gamePing = m.gamePing ? gameListPing(m.gamePing.roomDoor, { ...m.gamePing, changed: () => { commands.redrawGameList(); } }) : null;
   let pingTicket = m.ticket();
+  const respawnAlso = (n: number, type: number, variant?: string): boolean => ownerRespawnMap(`MP${n}`, type, variant);   // DGR A2 (OT.R137): a respawn Desert Glory game reads SUPPRESSION
   const commands: BriefingRoomCommands = new BriefingRoomCommands({
     uiVars: m.uiVars, valves: m.valves, lobby: m.lobby, rooms: m.rooms, inputString: m.inputString, event: m.event,
     service, ticket: m.service ? m.ticket : undefined, ...(m.missions ? { missions: m.missions } : {}), chat, ...(m.now ? { now: m.now } : {}),
-    respawnAlso: (n: number, type: number) => ownerRespawnMap(`MP${n}`, type),   // DGR A2 (OT.R137): a respawn Desert Glory game reads SUPPRESSION
+    respawnAlso,
     ...(m.currentGame ? { currentGame: m.currentGame } : {}),
     ...(gamePing ? { gamePing: gamePing.cell } : {}),
   });
@@ -305,6 +345,11 @@ export function connectBriefingRoom(host: UiCommandHost, m: BriefingRoomMount): 
   // ONL-15 (research 265 §2): AUTOPLAY's chain over the same transport, the room's join and the lobby's game join.
   const autoplay = new AutoplaySearch({ service, briefing: commands, rooms: m.rooms, event: m.event, found: (g) => { m.found?.(g); }, ...(m.clanId ? { clanId: m.clanId } : {}) });
   const launch = (): void => { seedBriefingRoomValves(m.valves()); };
+  // GAME-DETAILS-POPUP (`@s2u/ui` `gameDetailsPopup`, a browser adaptation): the panel's text for the game under GAMELIST's cursor.
+  const details = (): GameDetailsPopupView | null => {
+    const e = commands.focusedGame();
+    return e ? gameDetailsPopupView(e, m.missions?.() ?? [], respawnAlso, m.banLines) : null;
+  };
   launch();
   // LOBBY-INVITE (INVITE_JOIN_ADAPTATION, `./inviteHost`): the invite's search over the same session-held transport as AUTOPLAY's.
   const frame = (): void => {
@@ -312,5 +357,5 @@ export function connectBriefingRoom(host: UiCommandHost, m: BriefingRoomMount): 
     const ticket = m.ticket();
     if (ticket !== pingTicket) { pingTicket = ticket; gamePing?.clear(); }
   };
-  return { commands, autoplay, service, chat, launch, frame };
+  return { commands, autoplay, service, chat, launch, frame, details };
 }

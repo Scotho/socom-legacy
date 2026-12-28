@@ -43,6 +43,8 @@ export const ICON_PATHS = {
   check: '<path d="m5 12 5 5 9-10"/>',
   alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  /** LATER 3236: the game's own keyboard, on a touch screen (the page's own drawing on the set's grid and stroke). */
+  keyboard: '<rect x="2" y="6" width="20" height="12" rx="1.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>',
   // B206 ML-2: the Mods row and screen -- a box, drawn in the set's own line (no outside art).
   package: '<path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/>',
   // CX-PERSONA: the rank's stand-in before the disc is in -- the modern set's authored star (`../modern/icons` `star`,

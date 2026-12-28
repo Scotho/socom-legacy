@@ -113,7 +113,7 @@ describe('HX-4a: the hostages part on the page (research 239 s1, s3)', () => {
 
   const MP6 = fixture('RUN/MP6.ZDB');
   it.skipIf(!MP6)(`the page's LoadedMap.ai (aiMapsFromBytes) gives Desert Glory's base sub-map grid: min (705.263, 1124.72), 10-unit cells, 167x128 -- the first hostage's start (1750.26, 1179.72) is cell (104, 5); the order's cell (orderCellOf, ORDER_CELL_FIELD_READING) locates it there and a point on the jail's upper floor on sub-map 3, its own (12, 10)${MP6 ? '' : ` (${FIXTURES_ABSENT})`}`, () => {
-    const ai = aiMapsFromBytes(MP6!, parseZdb(MP6!))!, grid = ai.maps[0]!;
+    const ai = aiMapsFromBytes(MP6!, parseZdb(MP6!), 'MP6')!, grid = ai.maps[0]!;
     expect(orderCellOf(ai, [1750.26, 50.99, 1179.72])).toEqual({ map: 0, x: 104, z: 5 });
     expect(orderCellOf(ai, [1740.3, 90.16, 1249.7])).toEqual({ map: 3, x: 12, z: 10 });
     expect(orderCellOf(undefined, [1750.26, 50.99, 1179.72])).toBeNull();
@@ -123,6 +123,6 @@ describe('HX-4a: the hostages part on the page (research 239 s1, s3)', () => {
     expect([grid.cellSize, grid.cellsX, grid.cellsZ]).toEqual([[10, 10], 167, 128]);
     expect(aiCellOf(grid, 1750.26, 1179.72)).toEqual({ map: 0, x: 104, z: 5 });
     expect(aiCellOf(grid, 0, 0)).toBeNull();
-    expect(aiMapsFromBytes(new Uint8Array(0), [])).toBeUndefined();
+    expect(aiMapsFromBytes(new Uint8Array(0), [], 'MP6')).toBeUndefined();
   });
 });

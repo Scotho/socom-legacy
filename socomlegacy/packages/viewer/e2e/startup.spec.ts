@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type {} from '../src/hook';
 import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildIso } from '../../archive/test/isoImage';
 import { SETUP, TEST_ROOM_PAST_SHEET } from './urls';
@@ -26,7 +27,7 @@ import { SETUP, TEST_ROOM_PAST_SHEET } from './urls';
  * A disc image holding the front end's first dialog archive, which `openFrontEndImage` checks for (tracked fixture), and
  * a generated `SYSTEM.CNF` booting the US release, which it identifies first (DA.R8).
  */
-const FRONT_END_FIXTURE = fileURLToPath(new URL('../../../test-fixtures/RUN/UI/READERC.ZAR', import.meta.url));
+const FRONT_END_FIXTURE = join(fileURLToPath(new URL('../../..', import.meta.url)), 'test-fixtures/RUN/UI/READERC.ZAR');
 const FRONT_END_CNF = new TextEncoder().encode('BOOT2 = cdrom0:\\SCUS_972.75;1\r\nVER = 1.02\r\nVMODE = NTSC\r\n');
 const frontEndIso = (): Buffer => Buffer.from(buildIso([
   { path: 'SYSTEM.CNF', bytes: FRONT_END_CNF },

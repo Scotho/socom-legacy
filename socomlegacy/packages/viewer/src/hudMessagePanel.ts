@@ -125,20 +125,23 @@ export function keepClearNeighbours(frame: { width: number; height: number }, cl
  */
 export function messagePanelSpan(
   panel: { x: number; w: number; y0: number; y1: number }, s: number, longest: number, neighbours: readonly PanelNeighbour[],
+  custom?: { width: number; compassScale: number },
 ): { x: number; w: number } {
   const cx = panel.x + panel.w / 2, half = panel.w / 2;
   const need = (longest / 2 + KILL_FEED_TEXT_INSET_ADAPTATION) * s;
   if (need <= half) return { x: panel.x, w: panel.w };
   let room = half * KILL_FEED_MAX_WIDTH_ADAPTATION;
+  if (custom) room = Math.min(room, cx, custom.width - cx);
   for (const q of neighbours) {
+    if (custom && (q.element === 'banner' || q.element === 'message' || q.element === 'fader')) continue;
     if (q.element === 'marks') continue;                                     // inside the compass's reach
-    const reach = q.element === 'compass' ? KILL_FEED_COMPASS_REACH_ADAPTATION * s : null;
+    const reach = q.element === 'compass' ? KILL_FEED_COMPASS_REACH_ADAPTATION * (custom?.compassScale ?? s) : null;
     const hw = reach ?? q.w / 2, hh = reach ?? q.h / 2;
     if (q.y + hh <= panel.y0 || q.y - hh >= panel.y1) continue;           // not in the panel's rows
     const x0 = q.x - hw, x1 = q.x + hw;
     if (x0 >= cx) room = Math.min(room, x0 - cx - KILL_FEED_CLEARANCE_ADAPTATION * s);
     else if (x1 <= cx) room = Math.min(room, cx - x1 - KILL_FEED_CLEARANCE_ADAPTATION * s);
-    else if (q.element === 'touch') room = half;                            // a control across the centre: no wider
+    else if (custom || q.element === 'touch') room = half;                            // a control across the centre: no wider
   }
   const grown = Math.max(half, Math.min(need, room));
   return { x: cx - grown, w: grown * 2 };

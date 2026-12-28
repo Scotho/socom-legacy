@@ -7,15 +7,14 @@
  *   upstream's `COPYING` (GPL-2.0), `SOURCE-OFFER.txt`, `glue.c`, `config.h` and `build.sh`, and upstream's pinned
  *   tarball `mpeg2dec_0.5.1.orig.tar.gz` (which `build.sh` keeps in `out/` once checked; never committed) beside it --
  *   libmpeg2 is GPL-2.0-or-later and the wasm is a binary of it, so its whole corresponding source goes with it, on the
- *   same server as the binary (OT.R66: this repository is private, so a pointer into it reaches no one; the owner's
- *   "ship the 0.5 MB tarball beside the wasm"). The offer names the shipped tarball first and Debian's archive second.
+ *   same server as the binary (OT.R66). The offer names the shipped tarball first and Debian's archive second.
  *   A wasm whose source files or tarball are missing, or whose tarball's sha256 or size is not `build.sh`'s pin, is
  *   refused. Without a built wasm (CI, a fresh clone) nothing is shipped and the page reports the decoder absent.
  * - **Never a movie.** `movieFiles` walks the build output for a movie by name (`.pss`, `.m2v`, the transcode
  *   containers) or by its first bytes (a program stream's pack, an elementary stream's sequence header, MP4, Matroska
  *   / WebM, AVI, Ogg, a transport stream), and the plugin fails the build on any: the movies are decoded from the
- *   player's own disc, never shipped (MISSION R3) -- save the one the owner names, the setup page's background video
- *   at `startup/menuloop.mp4` (`OWNER_MOVIE_EXCEPTION`, OT.R34).
+ *   player's own disc, never shipped (MISSION R3). The one
+ *   path the check passes over is `OWNER_MOVIE_EXCEPTION`, which no build writes.
  */
 import { copyFileSync, existsSync, mkdirSync, openSync, readSync, closeSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -39,7 +38,7 @@ export function libmpeg2Pin(wasmDir: string): { sha256: string; bytes: number } 
   const sh = existsSync(join(wasmDir, 'build.sh')) ? readFileSync(join(wasmDir, 'build.sh'), 'utf8') : '';
   const sha256 = /^SHA256=([0-9a-f]{64})\r?$/m.exec(sh)?.[1];
   const bytes = /^BYTES=(\d+)\r?$/m.exec(sh)?.[1];
-  if (!sha256 || !bytes) throw new Error(`s2u:fmv: ${join(wasmDir, 'build.sh')} holds no SHA256= or BYTES= line, the pin of ${TARBALL_NAME} (OT.R66)`);
+  if (!sha256 || !bytes) throw new Error(`s2u:fmv: ${join(wasmDir, 'build.sh')} holds no SHA256= or BYTES= line, the pin of ${TARBALL_NAME}`);
   return { sha256, bytes: Number(bytes) };
 }
 
@@ -70,8 +69,7 @@ export function sourceOffer(pin: { sha256: string; bytes: number } = LIBMPEG2_PI
     `- ${FMV_SOURCE_FILES.join(', ')}: the glue compiled into the wasm with libmpeg2, the configuration header it`,
     '  is compiled against, and the build script, which holds every flag of the build.',
     '',
-    "The page decodes the game's movies from the player's own disc image. The one movie a build may hold is the setup",
-    "page's background video (startup/menuloop.mp4), the owner's exception (OT.R34).",
+    "The page decodes the game's movies from the player's own disc image.",
     '',
   ].join('\n');
 }
@@ -86,17 +84,17 @@ export function shipMovieDecoder(wasmDir: string, outDir: string): { shipped: bo
   const wasm = join(wasmDir, 'out', WASM_NAME);
   if (!existsSync(wasm)) return { shipped: false, files: [] };
   const missing = FMV_SOURCE_FILES.filter((name) => !existsSync(join(wasmDir, name)));
-  if (missing.length) throw new Error(`s2u:fmv: ${WASM_NAME} is built but its source is missing (${missing.join(', ')} in ${wasmDir}); the decoder never ships without it (OT.R66)`);
+  if (missing.length) throw new Error(`s2u:fmv: ${WASM_NAME} is built but its source is missing (${missing.join(', ')} in ${wasmDir}); the decoder never ships without it`);
   const tarball = join(wasmDir, 'out', TARBALL_NAME);
   if (!existsSync(tarball)) {
     throw new Error(`s2u:fmv: ${WASM_NAME} is built but upstream's tarball is missing (${TARBALL_NAME} in ${join(wasmDir, 'out')}: `
-      + `build.sh keeps it there, or put the pinned one there, ${LIBMPEG2_PIN.url}); the decoder never ships without it (OT.R66)`);
+      + `build.sh keeps it there, or put the pinned one there, ${LIBMPEG2_PIN.url}); the decoder never ships without it`);
   }
   const pin = libmpeg2Pin(wasmDir);
   const bytes = readFileSync(tarball);
-  if (bytes.length !== pin.bytes) throw new Error(`s2u:fmv: ${tarball} is ${bytes.length} bytes, build.sh pins ${pin.bytes} bytes; not shipped (OT.R66)`);
+  if (bytes.length !== pin.bytes) throw new Error(`s2u:fmv: ${tarball} is ${bytes.length} bytes, build.sh pins ${pin.bytes} bytes; not shipped`);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
-  if (sha256 !== pin.sha256) throw new Error(`s2u:fmv: ${tarball} has sha256 ${sha256}, build.sh pins sha256 ${pin.sha256}; not shipped (OT.R66)`);
+  if (sha256 !== pin.sha256) throw new Error(`s2u:fmv: ${tarball} has sha256 ${sha256}, build.sh pins sha256 ${pin.sha256}; not shipped`);
   const dst = join(outDir, FMV_DIR);
   mkdirSync(dst, { recursive: true });
   copyFileSync(wasm, join(dst, WASM_NAME));
@@ -125,8 +123,7 @@ function movieMagic(b: Uint8Array): string | null {
 }
 
 /**
- * The one movie a build may hold: the setup page's background video, the owner's named exception to MISSION R3 (OT.R34,
- * "add an exception for the bg video"). Exactly this path under the output; any other movie, or this name elsewhere, still fails.
+ * The one path the movie check passes over; no build writes it. Any other movie, or this name elsewhere, fails.
  */
 export const OWNER_MOVIE_EXCEPTION = 'startup/menuloop.mp4';
 

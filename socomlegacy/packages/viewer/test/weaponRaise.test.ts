@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PerspectiveCamera, Scene } from 'three';
 import { GAME_FRAME_DT } from '@s2u/scene';
 import {
-  ACTION_PLANT_RAISE_READING, ease, Envelope, HELD_TRIGGER_ITEM_RAISE_READING, RAISE_CAPABILITY_GATE_READING, RAISE_TIMES, ZERO_RAISE_TIMES,
+  ACTION_PLANT_RAISE_READING, ease, EMPTY_GRENADE_RAISE_READING, Envelope, HELD_TRIGGER_ITEM_RAISE_READING, RAISE_CAPABILITY_GATE_READING, RAISE_TIMES, ZERO_RAISE_TIMES,
   RaiseFeed, REMOTE_HAND_RAISE_READING, THROW_LAST_GRENADE_RAISE_READING, THROW_RIFLE_RAISE_READING, throwReleaseOf, WeaponRaise,
 } from '../src/weaponRaise';
 import { Play } from '../src/play';
@@ -219,11 +219,114 @@ describe('NU-8a B1: the rifle through a throw and a placing (research 326 §6 B1
     expect(after[after.length - 1]).toBe(0);
   });
 
-  it('names its readings: THROW_RIFLE_RAISE_READING, THROW_LAST_GRENADE_RAISE_READING (the countdown, the pop lower), ACTION_PLANT_RAISE_READING, REMOTE_HAND_RAISE_READING', () => {
+  // EMPTY-GRENADE-RAISE: THROW_LAST_GRENADE_RAISE_READING re-filed (was "the countdown, the pop's one-update lower")
+  it('names its readings: THROW_RIFLE_RAISE_READING, THROW_LAST_GRENADE_RAISE_READING (the slot stays \'y\'), ACTION_PLANT_RAISE_READING, REMOTE_HAND_RAISE_READING', () => {
     expect(THROW_RIFLE_RAISE_READING).toBe('down at a take-up; up at a release, down two updates on with one left');
-    expect(THROW_LAST_GRENADE_RAISE_READING).toBe("the countdown, the pop's one-update lower");
+    expect(THROW_LAST_GRENADE_RAISE_READING).toBe("the slot stays 'y': as with one left; the countdown only where the firearm comes back");
     expect(ACTION_PLANT_RAISE_READING).toBe('none');
     expect(REMOTE_HAND_RAISE_READING).toBe('a hand grenade from a throw to the next trigger');
+  });
+});
+
+/**
+ * EMPTY-GRENADE-RAISE (3d40d9080d, a player's report of 2026-11-24: with a hand grenade out no rifle comes up, grenades
+ * left or none; simulation track; reading, pending review). Its cases, on today's fields: B-01 D1 (e9370f82a0, the same
+ * day) had already split the hand into `grenadeSelected` (the class alone) and `grenade` (the class with a round left),
+ * so the pick's `grenadeEmpty` is `grenadeSelected && !grenade` here. Re-read at the source (lane-l2188, 2026-12-14):
+ *
+ * - an empty hand grenade slot stays selected -- manual selection (`FUN_005c4b10`, the index stored D:L478842) sets no
+ *   return marker; the launch's return to the firearm (`FUN_005c1970` D:L477135-477141) runs only under `kit+0x828`,
+ *   which the quick use writes (`FUN_005c0020` D:L475979; research 361 s2; `EMPTY_SLOT_KEEPS_ITEM_READING`);
+ * - the idle branch reads the selected slot's class alone (`FUN_005c8040` D:L453568, its body D:L480684-480696: the
+ *   slot's item pointer and its type, no count; r0004 `FUN_005cf750` D4:L494511, D4:L522772-522783) and tests nothing
+ *   else at the edge 0: 'y' asks the rifle down (D:L453597-453600; D4:L494540-494543) over the marked-enemy want
+ *   (D:L453087-453092) and skips the countdown; not 'y' runs it (D:L453571-453595);
+ * - the count is the press's alone (`FUN_005bdb00` D:L474541-474549 -> `FUN_005bda70` D:L474517-474538; r0004
+ *   `FUN_005c46b0` D4:L494576): none left, the edge 2 asks up (D:L453633-453634; D4:L494576-494577), no wind-up and no
+ *   remap, then the edge 1 asks up while held (D:L453612-453613); let go, 3 resets the countdown (D:L453602-453610) and
+ *   0 lowers at once.
+ *
+ * The rule's code is B-01 D1's, already on the base: these cases pin it from the empty slot's side (the enemy marked,
+ * the whole press, the last throw, the held chain); the two names are the pick's.
+ */
+describe("EMPTY-GRENADE-RAISE: a hand grenade slot with none left is still the class 'y' (FUN_00594cf0 D:L453568: the class from FUN_005c8040, D:L480684-480696)", () => {
+  /** A hand grenade slot up with none left, the trigger idle: the class 'y', `FUN_005bdb00` answering 0. */
+  const EMPTY = { ...IDLE, grenadeSelected: true, grenade: false };
+
+  it('one left or none, an enemy marked: the rifle stays down; a hot rifle lowers at once, the countdown skipped', () => {
+    for (const hand of [Y, EMPTY]) {
+      const r = new WeaponRaise();
+      frames(r, 30, { ...hand, enemies: 1 });
+      expect(r.stats().state).toBe('down');
+      expect(r.weight()).toBe(0);
+      const h = hot();
+      expect(h.frame(DT, { ...hand, enemies: 1 })).toBeLessThan(1);
+      expect(h.stats()).toMatchObject({ state: 'down', moving: true });
+    }
+  });
+
+  it('control: the firearm up, an enemy marked -- the rifle comes up (D:L453087-453092): the count does reach the raise', () => {
+    const r = new WeaponRaise();
+    expect(frames(r, 12, { ...IDLE, enemies: 1 }).at(-1)).toBe(1);
+  });
+
+  it("control: one left, the press is the wind-up's -- the edge back at 0, nothing asked (D:L453633, D:L453637-453661)", () => {
+    const r = new WeaponRaise();
+    r.frame(DT, { ...Y, trigger: true });
+    expect(r.stats()).toMatchObject({ state: 'down', edge: 0 });
+  });
+
+  it('none left, the press is no wind-up -- the edge 2, then 1, the rifle asked up while held; let go, 3, then down at once', () => {
+    const r = new WeaponRaise();
+    r.frame(DT, { ...EMPTY, trigger: true });
+    expect(r.stats()).toMatchObject({ state: 'up', edge: 2 });           // D:L453633-453634
+    r.frame(DT, { ...EMPTY, trigger: true });
+    expect(r.stats()).toMatchObject({ state: 'up', edge: 1 });           // D:L453612-453613
+    frames(r, 10, { ...EMPTY, trigger: true });
+    expect(r.weight()).toBe(1);                                          // held: up, as a firearm's trigger
+    r.frame(DT, EMPTY);
+    expect(r.stats()).toMatchObject({ state: 'up', edge: 3 });           // let go: the countdown reset (D:L453602-453610)
+    r.frame(DT, EMPTY);
+    expect(r.stats()).toMatchObject({ state: 'down', edge: 0, moving: true });   // the class 'y': down at once, no 5 s
+    expect(r.stats().countdown).toBeCloseTo(LOWER_DELAY_S, 6);           // and frozen there, not run (D:L453597-453599)
+  });
+
+  it("the slot's last grenade thrown: up at the release, down two updates on as with one left, and down through the pop -- no countdown", () => {
+    const r = hot();
+    expect(r.frame(DT, { ...EMPTY, release: 'gated' })).toBe(1);         // R: the count spent at the launch, the class kept
+    r.frame(DT, EMPTY);
+    expect(r.stats()).toMatchObject({ state: 'up', edge: 3 });           // R+1
+    r.frame(DT, EMPTY);
+    expect(r.stats()).toMatchObject({ state: 'down', edge: 0 });         // R+2; the firearm's rule would hold it up 5 s
+    frames(r, 40, EMPTY);
+    r.frame(DT, { ...EMPTY, pop: true });
+    expect(r.stats()).toMatchObject({ state: 'down', edge: 0 });
+    expect(r.weight()).toBe(0);
+  });
+
+  // research 326 s7.2's measured chain (1, 3, 2, 1), now under the class: the press after the pop asks up, none left
+  it('R1 held through the last grenade: 1 under the clip, 3 at the pop, then 2, 1 -- unchanged with the empty slot named', () => {
+    const HELD = { ...EMPTY, trigger: true };
+    const r = hot();
+    r.frame(DT, { ...FIRING, grenadeSelected: true, grenade: true, release: 'gated' });
+    frames(r, 20, HELD);
+    expect(r.stats()).toMatchObject({ state: 'up', edge: 1 });
+    r.frame(DT, { ...HELD, pop: true });
+    expect(r.stats()).toMatchObject({ state: 'down', edge: 3 });
+    r.frame(DT, HELD);
+    expect(r.stats()).toMatchObject({ state: 'up', edge: 2 });
+    r.frame(DT, HELD);
+    expect(r.stats().edge).toBe(1);
+  });
+
+  it('RED: names its reading -- EMPTY_GRENADE_RAISE_READING', () => {
+    expect(EMPTY_GRENADE_RAISE_READING).toBe('down while idle, as with one left; a press asks up while held, no wind-up');
+  });
+
+  it("the feed carries the hand's empty slot to the raise beside the enemy count (`ItemRaise.grenadeSelected`, `grenade`)", () => {
+    const feed = new RaiseFeed();
+    const input = feed.input(snapshot(), false, { ...IDLE, enemies: 1 }, { grenade: false, grenadeSelected: true, windUp: false, trigger: false });
+    expect(input).toMatchObject({ grenade: false, grenadeSelected: true, enemies: 1, lowered: false });
   });
 });
 

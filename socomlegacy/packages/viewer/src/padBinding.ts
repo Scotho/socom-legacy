@@ -1,6 +1,6 @@
-import { pressurePad, PRESSURE_PAD_ID, PRESSURE_PAD_INDEX, type PressureDiagnostics, type PressureHidMode, type PressureLinkStatus } from './pressurePad';
+import { pressurePad, type PressureDiagnostics, type PressureHidMode, type PressureLinkStatus } from './pressurePad';
 import { pressureConnectAbsent, pressureConnectOffered } from './pressureDetect';
-import { ControllerInput, MENU_REQUIRED, boundKeys, buttonDown, padHasTouchpad, resolveConflict } from './controllerInput';
+import { ControllerInput, MENU_REQUIRED, PRESSURE_BUTTONS, PRESSURE_PAD_KEY, boundKeys, buttonDown, connectedPads, padHasTouchpad, pressureFallback, resolveConflict } from './controllerInput';
 import { readOverlayButton } from './modern/overlay/binding';
 import { controllerLabelFamily, isSteamFamily, steamButtonName } from './controllerLabels';
 import type { PadLike, PadSource } from './gamepad';
@@ -11,7 +11,7 @@ import {
 import { PAD_SELECTION_KEY } from './setupPad';
 import { PAD_BUTTON_NAMES, SETUP_KEY, controllerStanceMode, defaultController, padZones, readPreference, resetPadZones, savePreference, setPadZone, type PadStickSide } from './startupSettings';
 import {
-  bindHooks, EMPTY_PAD_BINDS, FEATURE_BINDS_KEY, featureRowRecord, KEY_READ_FEATURES, MODIFIER_CODES, PAGE_FEATURES, padBindsKeyCodes, parseFeatureBinds, sameThumb, sameTrigger,
+  bindHooks, EMPTY_PAD_BINDS, KEY_READ_FEATURES, MODIFIER_CODES, PAGE_FEATURES, padBindsKeyCodes, parseFeatureBinds, sameThumb, sameTrigger, saveFeatureRow, storedFeatureRecord,
   triggerName, type FeatureBinds, type KeyTrigger, type PadButtonTrigger, type PadComboTrigger, type Trigger,
 } from './padExtras';
 
@@ -210,11 +210,13 @@ const DUALSENSE_ID = /dualsense|0ce6|0df2/i;
  * Only where no other pad is chosen: the stored choice absent, '' or 'auto' (Automatic selection -- what `GamePad.poll`
  * and this machine read an absent or empty one as, `./setupPad` `|| 'auto'`), or already the DS3's own key. A pad the
  * player chose (Options > Controller) is left alone and the reader only opened (the fresh review's finding 1).
+ * B251: the key kept is the player's wish; until the pad gives a readable frame the pages read the normal pad
+ * (`./controllerInput` `connectedPads`, `pressureFallback`).
  * Answers whether it re-opened one; without WebHID or a granted pad it changes nothing and never throws.
  */
 export async function reopenPressurePad(o: { access?: Parameters<typeof pressurePad.reopen>[0]; store?: PadBindingStore; pad?: { select(key: string): void } } = {}): Promise<boolean> {
   if (!await pressurePad.reopen(o.access)) return false;   // no access given: the page's own navigator.hid
-  const key = `${PRESSURE_PAD_INDEX}:${PRESSURE_PAD_ID}`;
+  const key = PRESSURE_PAD_KEY;
   const store = o.store ?? PAGE_BINDING_STORE;
   const chosen = store.read(PAD_SELECTION_KEY) || 'auto';
   if (chosen !== 'auto' && chosen !== key) return true;   // another pad chosen: open, never re-selected over it
@@ -225,6 +227,8 @@ export async function reopenPressurePad(o: { access?: Parameters<typeof pressure
 
 export class PadBinding {
   readonly input = new ControllerInput();
+  /** The player's choice (`auto` or a pad's `index:id`); the pad read may be another while it cannot be read (B251, `poll`). */
+  private wanted: string;
   private readonly pads: PadSource;
   private readonly clock: () => number;
   private readonly store: PadBindingStore;
@@ -259,7 +263,8 @@ export class PadBinding {
     this.clock = o.now ?? ((): number => globalThis.performance?.now() ?? Date.now());
     this.store = o.store ?? PAGE_BINDING_STORE;
     this.holdMs = o.holdMs ?? HOLD_TO_BIND_MS_ADAPTATION;
-    this.input.select(this.store.read(PAD_SELECTION_KEY) || 'auto');   // the device chosen on an earlier visit
+    this.wanted = this.store.read(PAD_SELECTION_KEY) || 'auto';   // the device chosen on an earlier visit
+    this.input.select(this.wanted);
   }
 
   /** Says each change; answers the unsubscribe. */
@@ -293,7 +298,7 @@ export class PadBinding {
    * default D yields to a D in the chosen pad profile's key slots (`padBindsKeyCodes`), so its row reads unbound then.
    */
   features(): FeatureBinds {
-    const raw = readPreference(FEATURE_BINDS_KEY);
+    const raw = storedFeatureRecord();
     const codes = padBindsKeyCodes(this.input.binds), held = codes.join(' ');
     if (!this.featuresSeen || this.featuresSeen.raw !== raw || this.featuresSeen.held !== held) this.featuresSeen = { raw, held, binds: parseFeatureBinds(raw, codes) };
     return this.featuresSeen.binds;
@@ -340,10 +345,13 @@ export class PadBinding {
     if (family === 'playstation' && PLAYSTATION_NAMES[physical]) return physical === 8 && DUALSENSE_ID.test(id) ? 'Create' : PLAYSTATION_NAMES[physical]!;
     return PAD_BUTTON_NAMES[physical] ?? `Button ${physical + 1}`;
   }
-  /** Browser adaptation: opt into real pressure; an on/off device cannot synthesize it. Research 373. */
+  /**
+   * Browser adaptation: opt into real pressure; an on/off device cannot synthesize it. Research 373. B251: the pressure pad
+   * is chosen at once, but the normal pad is read until it gives a readable frame (`poll`).
+   */
   async connectPressure(): Promise<boolean> {
     if (!await pressurePad.connect()) return false;
-    this.select(`${PRESSURE_PAD_INDEX}:${PRESSURE_PAD_ID}`);
+    this.select(PRESSURE_PAD_KEY);
     return true;
   }
   /** PAD-DS3: the Connect row's state (`pressurePad.status()`), read-only. */
@@ -360,22 +368,23 @@ export class PadBinding {
   pressureAbsent(): 'no-webhid' | 'wrapped' | null { return pressureConnectAbsent(this.input.devices); }
   /**
    * PS2P: the chosen pad is pressure-capable and SEPARATE's Crouch and Prone share one button -- its light and its firm
-   * press (`ControllerInput.poll`, `StancePress`); the mapping's two rows say which.
+   * press (`ControllerInput.poll`, `StancePress`); the mapping's two rows say which. Never on a button that gives no
+   * pressure (`PRESSURE_BUTTONS`), nor `pressureLight` below: the game times that one, or goes prone at once.
    */
-  pressureSplit(): boolean { const c = this.input.config; return c.prone >= 0 && c.crouch === c.prone && this.input.pressureCapable(); }
+  pressureSplit(): boolean { const c = this.input.config; return PRESSURE_BUTTONS.has(c.prone) && c.crouch === c.prone && this.input.pressureCapable(); }
   /**
    * PS2P fold (seat 5d, 2026-11-01): the physical button whose light press is Crouch's while pressure is active -- SEPARATE,
    * a pressure-capable pad, Prone bound (`ControllerInput.poll`'s `StancePress` reads Prone's button) -- else -1.
    */
   pressureLight(): number {
     const c = this.input.config;
-    return controllerStanceMode() === 'separate' && c.prone >= 0 && this.input.pressureCapable() ? c.prone : -1;
+    return controllerStanceMode() === 'separate' && PRESSURE_BUTTONS.has(c.prone) && this.input.pressureCapable() ? c.prone : -1;
   }
   /** LATER 1962: the two sticks' dead zones, [left, right] (`padZones`). */
   deadZones(): readonly [number, number] { return padZones(this.input.config); }
   crouch(): number { return this.input.config.crouch; }
   prone(): number { return this.input.config.prone; }
-  selection(): string { return this.input.selection; }
+  selection(): string { return this.wanted; }
   /** The logical button listened for, or -1. */
   listening(): number { return this.at; }
   /** The machine's clock (the host's frame base): BIND-COLUMN's unbind hold is timed on it. */
@@ -408,8 +417,17 @@ export class PadBinding {
 
   /* ---------- the frame ---------- */
 
-  /** Reads the pads (the host's frame, before it draws the device list). Answers the chosen pad, raw. */
-  poll(pads: PadSource = this.pads): PadLike | null { this.input.poll(pads); return this.input.raw; }
+  /**
+   * Reads the pads (the host's frame, before it draws the device list). Answers the chosen pad, raw. B251: a chosen pressure
+   * pad that cannot be read gives way as it does for the game (`./setupPad` `GamePad.poll`, `pressureFallback`); a listen or
+   * a pass ends when the pad read changes so, as it does on `select` -- its presses were the other pad's.
+   */
+  poll(pads: PadSource = this.pads): PadLike | null {
+    const selection = pressureFallback(this.wanted, connectedPads(pads)) ?? this.wanted;
+    if (this.input.selection !== selection) { this.stop(); this.input.select(selection); }
+    this.input.poll(pads);
+    return this.input.raw;
+  }
 
   /** Advances a listen by one frame at `now` (after `poll`). */
   step(now: number): void {
@@ -536,9 +554,17 @@ export class PadBinding {
       this.bind(q.physical);
       return;
     }
+    // Crouch or Prone sharing an action's button (SEPARATE's Prone on Triangle's) goes where that action goes: left behind,
+    // it would mask the action that takes the button.
+    const old = this.input.config.bindings[this.at] ?? -1;
+    const sharing = [CROUCH_BIND, PRONE_BIND].map((id) => ({ id, on: this.bindOf(id) })).filter((b) => b.on >= 0);
     const out = resolveConflict(this.input.config.bindings, this.at, q.occupied, r);
     if (out.refused) { q.refused = out.refused; this.emit({ kind: 'refused', question: q, words: out.refused }); return; }
     this.input.config.bindings = out.bindings;
+    for (const b of sharing) {
+      if (b.on === q.physical) this.setBind(b.id, r === 'swap' ? old : -1, false);
+      else if (b.on === old && r === 'swap') this.setBind(b.id, q.physical, false);
+    }
     this.bind(q.physical);
   }
 
@@ -558,6 +584,7 @@ export class PadBinding {
   /** Chooses the device (`auto` or a pad's `index:id`) and keeps the choice. */
   select(key: string): void {
     this.finish('idle');
+    this.wanted = key;
     this.input.select(key);
     this.store.save(PAD_SELECTION_KEY, key);
     this.emit({ kind: 'device' });
@@ -613,6 +640,9 @@ export class PadBinding {
     if (cloned || pressure || crouch) this.emit({ kind: 'config' });
     return crouch;
   }
+
+  /** The stances bound to a button an action has too: the conflict's answers move them with it (`answer`). */
+  stancesOn(physical: number): number[] { return [CROUCH_BIND, PRONE_BIND].filter((id) => this.bindOf(id) === physical); }
 
   private bindOf(id: number): number { return id === CROUCH_BIND ? this.input.config.crouch : this.input.config.prone; }
   private setBind(id: number, v: number, save = true): void {
@@ -698,11 +728,15 @@ export class PadBinding {
     try { back = this.store.read(key); } catch { back = null; }
     if (back === value) this.visit.delete(key); else this.visit.set(key, value);
   }
-  /** SF-4: the store's value under `key`; where it holds none (or cannot be read), this visit's (never a throw). */
+  /**
+   * SF-4: this visit's value under `key` where one is kept, else the store's (never a throw). LATER 2206: the visit's
+   * first -- `keep` holds a value for the visit only while the store does not read it back, so the visit's is the newer
+   * (a write refused after one that landed leaves the older one in the store).
+   */
   private recall(key: string): string | null {
-    let v: string | null = null;
-    try { v = this.store.read(key); } catch { v = null; }
-    return v ?? this.visit.get(key) ?? null;
+    const kept = this.visit.get(key);
+    if (kept !== undefined) return kept;
+    try { return this.store.read(key); } catch { return null; }
   }
 
   /** SF-1: the pass under way began on a pad that already had a layout (taught, or built in). */
@@ -931,7 +965,7 @@ export class PadBinding {
 
   /**
    * BIND-COLUMN, OT.R169: a key while a slot listens (`boundKeys.capture`) -- the first pressed takes it (answers true:
-   * taken, the page hears it no further). Escape is never a slot's, and is not read while a slot listens (answers false:
+   * taken, the page hears it no further). Outside Open start menu, Escape is not read while a slot listens (answers false:
    * not taken, not prevented, the listen kept -- fix round 3, the controller's ruling, keeping MODAL-CLOSE's pin, OT.R62:
    * the screen listening for a button is no modal; a listen ends by L1 + R1, a bind or its timeout). A page feature's slot keeps the
    * key's modifiers and waits past a modifier alone; a game slot keeps the key alone. Enter takes only a second slot; a
@@ -939,7 +973,8 @@ export class PadBinding {
    * While the conflict's question is asked the keys are the dialog's (false).
    */
   private readonly takeKey = (e: KeyboardEvent): boolean => {
-    if (this.at < 0 || this.asked || e.code === 'Escape') return false;
+    if (this.at < 0 || this.asked) return false;
+    if (e.code === 'Escape' && (featureOfBind(this.at)?.id !== 'startMenu' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey)) return false;
     if (e.repeat) return true;
     const feature = !!featureOfBind(this.at);
     if (this.at === CROUCH_BIND || this.at === PRONE_BIND) { this.refuse(`${this.bindName(this.at)} takes a controller button: hold one.`); return true; }
@@ -969,7 +1004,8 @@ export class PadBinding {
     const held = featureOfBind(hit.action);
     if (held && KEY_READ_FEATURES.has(held.id) && old !== null && old.kind !== 'key') { this.refuse(keyReadSwapRefusedWords(held.name)); return; }
     this.pending = t;
-    const swap = !(hit.slot === 0 && hit.action < 16 && old !== null && old.kind !== 'key');
+    const swap = !(hit.slot === 0 && hit.action < 16 && old !== null && old.kind !== 'key')
+      && !(old?.kind === 'key' && old.code === 'Escape' && held?.id !== 'startMenu');
     this.asked = { action: this.at, physical: t.kind === 'button' ? t.button : TRIGGER_TOKEN, occupied: hit.action, refused: null, slot: this.slot, occupiedSlot: hit.slot, swap };
     this.emit({ kind: 'conflict', question: this.asked });
   }
@@ -1004,7 +1040,7 @@ export class PadBinding {
   }
 
   /**
-   * BIND-COLUMN: a slot written -- a page feature's into the page's record (`FEATURE_BINDS_KEY`); an action's second into
+   * BIND-COLUMN: a slot written -- a page feature's through `saveFeatureRow`; an action's second into
    * the profile's binds; an action's primary as a key (its pad button then -1) or a pad button (its key then none).
    */
   private setSlot(action: number, slot: Slot, t: Trigger | null): void {
@@ -1015,7 +1051,7 @@ export class PadBinding {
       const all = this.features();
       const row: [Trigger | null, Trigger | null] = [all[f.id][0], all[f.id][1]];
       row[slot] = t;
-      savePreference(FEATURE_BINDS_KEY, featureRowRecord(readPreference(FEATURE_BINDS_KEY), f.id, row));
+      saveFeatureRow(f.id, row);
       return;
     }
     const b = this.input.binds;

@@ -87,8 +87,7 @@ game frame with the frame's dt, so about 1/30 s, not 1/60; PARTIAL pending a per
 In C1's area: the room and the page step at `TICK_HZ` = 60 (`net/protocol.ts:70`) -- the port's own simulation rate,
 whose per-tick integrations are C2's (mover) and C3's (grenades) to re-read; the C1 values sourced in seconds (clip
 lengths, the 0.2 s C4 settle, the vote/round script WAITs, the death camera's rad/s, the body fade's 0.1/s) are
-unaffected except that the game samples them on a 33.4 ms frame. `STANCE_CHANGE_TICKS` (A2) is stated in the port's
-60 Hz ticks; at the game's rate the three transitions are 19 / 26 / 29 frames.
+unaffected except that the game samples them on a 33.4 ms frame. 
 
 ## 3. Reconciliations between parts
 - **`+0xfd1` / `+0xfd2`.** A1: `+0xfd1` is a departed flag (not the ghost flag). D: the round lists and the MVP skip
@@ -130,7 +129,7 @@ unaffected except that the game samples them on a 33.4 ms frame. `STANCE_CHANGE_
 | GAME_OBJECT_MISC_VALVES (unnamed) | note-only | PARTIAL | STRONG | Harry GameObject = r0001 0x14c game object valve slots (22 named matches); mp_persistent/mp_prog_timer1 meaning unread |
 | GHOST_ROW_PLACEHOLDER | note-only | PARTIAL | BELIEVED | +0xfd1 is a departed flag (SealState callback), not ghost; ghosts listed; sort +0x580 + +0x5c8 |
 | AUTOCOMM_TEXT_PLACEHOLDER | note-only | RESOLVED | STRONG | 0x27 '%s : Enemy Killed', 0x28 '%s : Man down', 0x44 '%s : A VIP has been killed' + SND_* |
-| NAME_MAXLEN_PLACEHOLDER | note-only | RESOLVED | STRONG | player name 14 chars / 31 bytes (room accepts 256) |
+| NAME_MAXLEN_PLACEHOLDER | note-only | RESOLVED | STRONG | player name 14 chars / 31 bytes |
 | RADIO_MENU_PLACEHOLDER | PLACEHOLDER | PARTIAL | STRONG | tree/texts sourced; orders.rdr layout keys unread by SOCOM II (SOCOM1 leftovers); look in code unread |
 | QUEUE_TEXT_PLACEHOLDER | PLACEHOLDER | NOT-A-GAP | STRONG | original has no queue: game size 2..16 + spectators, join refused past it |
 | CLIENT_FINAL_EXIT_PLACEHOLDER | note-only | RESOLVED | STRONG | non-host CloseAndSwitch is a no-op; clients follow host, who leaves 10 s after GAME COMPLETE starts |
@@ -141,14 +140,7 @@ unaffected except that the game samples them on a 33.4 ms frame. `STANCE_CHANGE_
 | LOAD_NET_HOLD_CEILING_PLACEHOLDER | PLACEHOLDER | NOT-A-GAP | STRONG | original has no load timer: DME join fail -> dlgNetError, game over/in lobby -> dlgNetAbandoned |
 | loadingJoin.ts:69 FUN_002b83e0/FUN_002c2fa0 (unnamed) | comment | RESOLVED | STRONG | FUN_002b83e0 = DME join (sets host flag); FUN_002c2fa0 = is local player a spectator |
 | multiplayer.ts:44 'not read' (unnamed) | comment | NOT-A-GAP | PROVEN | page code path, no game value |
-| CONE_WINDOW_PLACEHOLDER | PLACEHOLDER | NOT-A-GAP | - | server tolerance (6 ticks); original has no referee |
-| CONE_SLACK_PX_PLACEHOLDER | PLACEHOLDER | NOT-A-GAP | - | server tolerance (2 px) |
-| ROOT_POSE_SLACK_PLACEHOLDER | PLACEHOLDER | NOT-A-GAP | - | server tolerance (4 u) |
-| STANCE_CHANGE_TICKS_PLACEHOLDER | PLACEHOLDER | PARTIAL | STRONG | transitions last 37/51/57 ticks (S->C, C->P, S->P); derive window per transition (max 57) |
-| ROUND_SPEED_SLACK_PLACEHOLDER | PLACEHOLDER | NOT-A-GAP | - | float tolerance 1% on MV x dir |
-| THROW_SLACK_READING | READING | NOT-A-GAP | - | server tolerance 0.1 of ComputeMaxVel |
-| CHARGE_GROUND_SLACK_PLACEHOLDER | PLACEHOLDER | NOT-A-GAP | - | server tolerance 0.25 |
-| KEPT_RECONNECT_READING | READING | NOT-A-GAP | - | game has no reconnect (60 s server policy) |
+| KEPT_RECONNECT_READING | READING | NOT-A-GAP | - | game has no reconnect |
 | TAKEOVER_ROW_READING | READING | NOT-A-GAP | - | game has no takeover |
 | DEPARTED_CHARGES_READING | READING | PARTIAL | BELIEVED | owner +0xac never cleared on departure: charge stays, stale owner, no live Detonator matches; port agrees in effect |
 | REPLACED_LINE_READING | READING | NOT-A-GAP | - | page's own line |
@@ -355,9 +347,9 @@ the 0x8A request reaching our own Horizon instance with its handler logging the 
 
 ### 6.4 VOTE_BAN_SCOPE_PLACEHOLDER (`$PORT/packages/match/src/room.ts:110-111`, `:2349`)
 
-**What it stands for.** How long a removed player is refused (`VOTE_BAN_MS` = 10 min).
+**What it stands for.** How long a removed player is refused by the port.
 
-**Current value.** 10 minutes, keyed by address; "two of the original's matches" (the port's reasoning).
+**Current value.** A placeholder of the port's.
 
 **Prior search.** 91 §17: "the rejoin ban ... Whether the ban lasts for the game's life: assumed".
 
@@ -371,11 +363,7 @@ server's -972 on JoinGame). The world lives as long as the game (across its matc
 same lobby). UNRESOLVED: the request's +0x2c = 120 is very likely a duration, but its unit (minutes would be 2 h,
 seconds 2 min) is not read anywhere in our corpus. Not "two matches" in any source.
 
-**Implementation suggestion.** Two consistent choices for the owner: (a) bind the ban to the room's life for that
-account (the session token, which the room already keys reconnects by, `KEPT_RECONNECT_READING`), cleared when the room
-resets after it empties -- the closest to "that game"; (b) keep a time bound but name it `VOTE_BAN_SECONDS_READING = 120 x
-<unit>` once the unit is known. Key it by session token as well as address (an address alone over-bans a shared NAT).
-Test: `room.test.ts` "a removed player's token is refused 'You have been banned from that game' until the room resets".
+This part isn't published.
 
 **Owed evidence.** As VOTE_BANSELF_REQUEST: the SDK struct or a server-side capture of the request.
 
@@ -400,7 +388,7 @@ account id and 2 via `FUN_002f9690` (D:L197811-197824) into 0x44fb48 / 0x44fb50,
 0x44f900..0x44fb54: 0x44fb48 and 0x44fb50 are referenced only at those two writes and the clear (0x2f96bc, 0x2faf30).
 No `+ 0x7d8)` access (the offset from the lobby object 0x44f370) is a reader either.
 
-**Answer.** UNRESOLVED: no reader found. Before == after happens when a vote changed nothing (a repeated toggle), so it
+**Answer.** *(2026-12-22: in r0004 the stats build reads the pair and sends it, D4:L219345-219348; reading, pending review.)* UNRESOLVED in r0001: no reader found. Before == after happens when a vote changed nothing (a repeated toggle), so it
 may be a report of a no-op vote; this is a guess and is not used anywhere below. Gameplay impact: none known.
 
 **Owed evidence.** A trace (PLAT-36's window) with a write/read watch on 0x44fb48 during a vote.
@@ -541,10 +529,8 @@ side's pages, a team-mate's death '<victim> : Man down'". The routing (which pag
 **Answer (STRONG).** Research 119 §5 (SOCOM II's `GetTextInput` blocks, read from the disc's dialogs, and the PC
 runtime's open-line log): the player-name keyboard `CREATEPLAYERNAME`, `_455_EnterPlayerName_MSG`, **MaxChars 14,
 MaxBytes 31** (research 119 L193). The port's persona already uses `PERSONA_NAME_MAX = 14`
-(`$PORT/packages/card/src/persona.ts:28`); the room accepts names up to 256 (`room.ts:215` `NAME_MAX`).
+(`$PORT/packages/card/src/persona.ts:28`).
 
-**Implementation suggestion.** `room.ts` `NAME_MAX` -> 14 characters and 31 UTF-8 bytes (refuse or cut), test
-"a 15-character name is cut to 14".
 
 ### 6.16 RADIO_MENU_PLACEHOLDER (`$PORT/packages/viewer/src/netPage.ts:329`)
 
@@ -679,13 +665,7 @@ the original's analogous mechanism stated.
 
 | item | status | grade | one-line answer |
 |---|---|---|---|
-| CONE_WINDOW_PLACEHOLDER | NOT-A-GAP | -- | server tolerance; the original's shooter alone runs its cone |
-| CONE_SLACK_PX_PLACEHOLDER | NOT-A-GAP | -- | as above |
-| ROOT_POSE_SLACK_PLACEHOLDER | NOT-A-GAP | -- | server tolerance; the 3.6 jump lift is the clips' own |
-| STANCE_CHANGE_TICKS_PLACEHOLDER | PARTIAL | STRONG (the clip lengths) | the transitions last 37 / 51 / 57 ticks (stand-crouch / crouch-prone / stand-prone): the window can be sourced per transition; 60 is a safe upper bound |
-| ROUND_SPEED_SLACK_PLACEHOLDER | NOT-A-GAP | -- | float tolerance on `MV x dir` |
-| THROW_SLACK_READING | NOT-A-GAP | -- | server tolerance around `ComputeMaxVel` |
-| CHARGE_GROUND_SLACK_PLACEHOLDER | NOT-A-GAP | -- | server tolerance; the console set its own charge |
+| ROOT_POSE_SLACK_PLACEHOLDER | NOT-A-GAP | -- | the 3.6 jump lift is the clips' own |
 | KEPT_RECONNECT_READING | NOT-A-GAP | -- | the game has no reconnect |
 | TAKEOVER_ROW_READING | NOT-A-GAP | -- | the game has no takeover |
 | DEPARTED_CHARGES_READING | PARTIAL | BELIEVED | the original never clears a charge's owner (+0xac) on a departure: the charge stays, counted against a stale owner, and no one's Detonator can fire it -- the port's "no one's, where they lie" matches in effect |
@@ -704,21 +684,7 @@ the original's analogous mechanism stated.
 | OWN_BLOOD_READING | NOT-A-GAP | -- | the room's authority; the original's shooter plays its own round at once (capture would measure it) |
 | REMOTE_RELOAD_SOUND_READING | PARTIAL | BELIEVED | the reload timer `kit+0x820` has three writers: the local pad (`FUN_00594cf0`) and the kit's fire step `FUN_005c5340` twice (the empty-magazine reload); a peer hears a reload only where its copy of the actor runs one -- an automatic reload in the replayed fire path is the candidate, a manual one is not sent -- 2026-11-09: the owner saw the original show another player's reload (a playtest observation, not a capture), so a sender exists; its wire is unread (the two-console capture, research 206 item 18) |
 
-#### STANCE_CHANGE_TICKS_PLACEHOLDER (`packages/viewer/src/net/shotCone.ts:53`)
-- **What it stands for.** Ticks after a posture change during which the server lets the posed root stand anywhere
-  between the two stances' heights (the page's camera stands on the clip's root; the server has only the stance's).
-- **Current value.** 60.
-- **Prior search.** Research 91 §16: "the change clips' lengths are not read into the server".
-- **What I did.** `A2/stance_change_ticks.py` takes the three transitions from `mover.ts` `ACTION_CLIPS` (motion.rdr
-  `playback` and MOTION_P.ZAR key counts, pinned against the disc by `viewer/test/movementTables.parity.test.ts`) through
-  `FUN_0028c4f0`'s one-shot length, playback x ((n-1)/n)^2 (`locomotion.ts` `oneShotSeconds`).
-- **Answer.** Stand -> Crouch 0.6027 s = 36.2 ticks (ceil 37); Crouch -> Prone 0.8463 s = 50.8 (51); Stand -> Prone
-  0.9452 s = 56.7 (57). Grade STRONG for the lengths (disc data through a read formula); the tolerance itself stays the
-  page's own. Getting up plays the same clip backwards (mover.ts L737), assumed the same length.
-- **Implementation suggestion.** Keep the window a tolerance but derive it: `STANCE_CHANGE_TICKS = ceil(ACTION_SECONDS[t]
-  x TICK_HZ)` for the transition `t` the server saw (`shotCone.ts` L252 knows both postures), i.e. 37 / 51 / 57; or keep
-  one bound of 57. Test first: a shot 58 ticks after Stand -> Prone with the root at the midpoint is refused, at 56 taken.
-- **Owed evidence.** None for the length; the backwards play's speed (getting up) is a mover reading.
+This part isn't published.
 
 #### DEPARTED_CHARGES_READING (`packages/match/src/room.ts:203`)
 - **What it stands for.** What happens to a departed player's placed charges and rounds in flight.
@@ -808,17 +774,15 @@ the original's analogous mechanism stated.
   the registry below carries it). The port's "every page hears every reload" may be more than the original.
 - **Owed evidence.** Two consoles: player A reloads by hand with a full magazine minus one; does B hear it?
 - **Update (2026-11-09, REMOTE-RELOAD; research 91 section 22.2).** The owner watched the original show another
-  player's reload (Craig, 2026-11-09 ~20:55Z: "the original does show reloads" -- a playtest observation of the
+  player's reload (Scotho, 2026-11-09 ~20:55Z: "the original does show reloads" -- a playtest observation of the
   original running, not a capture). That answers "a manual reload has no sender" in favour of a sender existing (the
   motion and the sound start in `FUN_005c2a90`'s one step, D:L477479, D:L477484); what the wire carries is still
   unread, and the two-console capture (research 206 item 18) settles it. The port now draws the clip too
   (`REMOTE_RELOAD_MOTION_READING`).
 
 #### The NOT-A-GAP rows, one line each
-- CONE_WINDOW / CONE_SLACK_PX / ROOT_POSE_SLACK (`net/shotCone.ts:44`, `:46`, `:51`), ROUND_SPEED_SLACK (`room.ts:245`),
-  THROW_SLACK (`room.ts:252`), CHARGE_GROUND_SLACK (`net/placing.ts:33`): the original has no referee; the shooter's /
-  thrower's / placer's console decides alone (local-only damage, `FUN_005abbc0` D:L464698). Keep them named as server
-  tolerances (research 101 already files them "the page's own", SVC-23).
+- The original has no referee; the shooter's / thrower's / placer's console decides alone (local-only damage,
+  `FUN_005abbc0` D:L464698).
 - KEPT_RECONNECT (`room.ts:163`), TAKEOVER_ROW (`room.ts:185`), REPLACED_LINE (`netPage.ts:277`): a departure in the original is a leave (`FUN_002bc530` D:L161109-161146; research 315 §3.3); no reconnect and no
   takeover exist to copy. `KNOCK_REPLAY_PLACEHOLDER` was retired 2026-10-22: the page replays the knock from the command the room laid it after (`FUN_0057e770`, research 85 §12.1).
 - SERVER_TEXTS (`server/serverTexts.ts:103`): owner content (H73).
@@ -2195,7 +2159,11 @@ It does **not** refuse a jump, a climb or a landing: the flinch pops the motion 
 **Implementation suggestion**: replace `'ground play only'` with an explicit predicate in `remotePlayers.ts`/`walk.ts`: refuse on ladder, knock fall, swap/launcher raise, (no stab/restrain in the port); allow over jump/climb/landing/stance change. Test: a hit during a jump plays the flinch; during `Fall forward` it does not.
 **Owed evidence**: what states 9/10 and motion kinds 1/0x12/0x1a are by name (the anim-type index table; `FUN_005e4f90`'s list).
 
-**R4P-227 (2026-11-24; reading, pending review; an unscored capture (FLINCH-PC3, `agent-mail/evidence/weekend-mega-2026-11-14/shadow/FLINCH-PC3/SUMMARY.md`) agrees)**: the two refusals the port lacked, built as the room's START gate (`viewer/src/net/deaths.ts` `flinchStartRefused`, asked by `match/src/room.ts` `flinchRefusedOn`). (1) The looped test: `FUN_005551a0(top + 0x28, 0x40)` (D:L460011); a top flagged 0x40 starts a flinch only while the type playing is 1, 0x12 or 0x1a (`FUN_00577e40`, D:L460033-460035) -- the stand, crouch and prone idles (type 1 named by FLINCH-PC3, flags 0x41; 0x12 by research 217; 0x1a inferred from 0x1b being the crawl) -- so the run, the strafe, the crouch's full-stick run, the crouch walk and the crawl refuse it; not a speed and not the stick. The port's stand-in (`FLINCH_LOOPED_GATE_READING`): the mover's ground state is not `idle`, no one-shot on top (`Walker.bodyOwner()` null), no traversal clip, and on the floor (in the air the fall is on top, research 230 §5.2.4). The four PAR-60/62/78 room tests that hit a running body (`roomReloadLock.test.ts`, `roomStillReloadJump.test.ts`) now take the hit still or in the air, the stick after it. (2) `+0xeb8` (the body's word 0x3ae) non-zero refuses it on both arms (D:L460017, D:L460040): a body holding a mounted gun, the room's `Player.mounted` (`FLINCH_MOUNTED_READING`). The r0004 function (0x5a8200) is this one instruction for instruction (R4P-227's read: 0x5a88e8-0x5a8924 and 0x5a8970), so neither is an r0004 change. Not the per-frame predicate's: `flinchRefused` (asked every frame of a flinch playing by `walk.ts` and `remotePoseRules.ts`) reads neither, since a flinch pushed is the top play (0x40 clear) and a step does not drop it -- the stick's cut does (`flinchCut`). Still owed: whether the turn or step in place and the stop after a release carry 0x40 (`FLINCH_STEP_TOP_READING`: the port flinches there); the mount and dismount edges (`FUN_005a7980`'s list) and the turret anim set (`+0x528`), not built; the hostage's flinch (`room.ts` `hostageFlinch`) still asks `flinchRefused` alone, so a following hostage flinches (LATER 1569). R4P-227's review F1: the stand-in reads the room's own one-shots on top too (`Walker.oneShotOnTop`: the flinch's slot, a still reload or after-shot clip), so a second hit under an open flinch or a still clip is pushed again with the stick under the cut. The capture's own record calls itself unscored and not reviewed by a second reader, its zip held on PC 3: corroboration, not proof.
+**R4P-227 (2026-11-24; reading, pending review; an unscored capture (FLINCH-PC3, `agent-mail/evidence/weekend-mega-2026-11-14/shadow/FLINCH-PC3/SUMMARY.md`) agrees)**: the two refusals the port lacked, built as the room's START gate (`viewer/src/net/deaths.ts` `flinchStartRefused`, asked by `match/src/room.ts` `flinchRefusedOn`). (1) The looped test: `FUN_005551a0(top + 0x28, 0x40)` (D:L460011); a top flagged 0x40 starts a flinch only while the type playing is 1, 0x12 or 0x1a (`FUN_00577e40`, D:L460033-460035) -- the stand, crouch and prone idles (type 1 named by FLINCH-PC3, flags 0x41; 0x12 by research 217; 0x1a inferred from 0x1b being the crawl) -- so the run, the strafe, the crouch's full-stick run, the crouch walk and the crawl refuse it; not a speed and not the stick. The port's stand-in (`FLINCH_LOOPED_GATE_READING`): the mover's ground state is not `idle`, no one-shot on top (`Walker.bodyOwner()` null), no traversal clip, and on the floor (in the air the fall is on top, research 230 §5.2.4). The four PAR-60/62/78 room tests that hit a running body (`roomReloadLock.test.ts`, `roomStillReloadJump.test.ts`) now take the hit still or in the air, the stick after it. (2) `+0xeb8` (the body's word 0x3ae) non-zero refuses it on both arms (D:L460017, D:L460040): a body holding a mounted gun, the room's `Player.mounted` (`FLINCH_MOUNTED_READING`). The r0004 function (0x5a8200) is this one instruction for instruction (R4P-227's read: 0x5a88e8-0x5a8924 and 0x5a8970), so neither is an r0004 change. Not the per-frame predicate's: `flinchRefused` (asked every frame of a flinch playing by `walk.ts` and `remotePoseRules.ts`) reads neither, since a flinch pushed is the top play (0x40 clear) and a step does not drop it -- the stick's cut does (`flinchCut`). Whether the turn or step in place and the stop after a release carry 0x40 is read below (HS-064 part 1, `FLINCH_STEP_TOP_READING`). Still owed: the mount and dismount edges (`FUN_005a7980`'s list) and the turret anim set (`+0x528`), not built; the hostage's flinch (`room.ts` `hostageFlinch`) still asks `flinchRefused` alone, so a following hostage flinches (LATER 1569). R4P-227's review F1: the stand-in reads the room's own one-shots on top too (`Walker.oneShotOnTop`: the flinch's slot, a still reload or after-shot clip), so a second hit under an open flinch or a still clip is pushed again with the stick under the cut. The capture's own record calls itself unscored and not reviewed by a second reader, its zip held on PC 3: corroboration, not proof.
+
+**HS-064 part 1 (2026-12-22; reading, pending review): the turn in place refuses the flinch.** `FLINCH_STEP_TOP_READING` is read at r0004. A turn past 0.025 with the stick at rest plays 0x10 standing (`FUN_0058b680` D4:L485328-485343), 0x15 crouched (`FUN_0058a290` D4:L484861-484877) and 0x1c prone (`FUN_00589bc0` D4:L484571-484586). Their clips are `looped` 1 in `motion.rdr` (`seal_step`, `seal_crouch_step`, `seal_prone_turn`, the pistol's `seal_p_step` and `seal_p_crouch_step`; the launcher anim set's "Crouch step" is `seal_launcher_step`, looped 1 too), and none is type 1, 0x12 or 0x1a, so `FUN_005a8200` starts no flinch over them (D4:L501048, D4:L501070-501072): the turn and the reload go on. RAISE-TURN-1492-r0004 shows play 16 on top during a turn. The stop after a crouch run pushes 0x11 (D4:L484978-484987; `seal_stand2crouch` looped 0), a one-shot: it flinches. The port: `flinchLoopedTop` counts `Walker.turningInPlace` (the turn memory and the turn itself past the gate). A still reload clip on top still flinches, as any one-shot: a turn of 0.025 to 0.1 does not cut it, nor any turn before its `NoInterrupt` (`seal_crouch_reload` 0.35, `seal_prone_reload` 0.5; `seal_reload` has none), so a hit there loses the reload, turning or not. A turn over 0.1 past it makes the standing or crouched rifle, pistol and m203 reload the moving one, which a refused flinch leaves alone; what the cut leaves of a prone or a shotgun reload is not settled. Pinned by `viewer/test/flinch.test.ts` and `central/test/roomFlinchMoving.test.ts`. Not proven: no capture of a hit during a turn.
+
+**Two consequences of that rule, not bugs and not to be tuned** (HS-064 part 1): the gate is a turn of 0.025 of `turn_maxrate`, about 0.048 degrees a command, so (1) *bots that turn a little hardly ever flinch*: a standing bot with nothing to face turns 1 degree a command (`match/src/bots/matchBots.ts`, `s.yaw + 1`), about twenty times the gate, so nearly every hit on it finds the turn on top. The rule is the original's; that constant turning is the port's own bot steering (an adaptation). (2) *A trembling mouse keeps a player from flinching too*: any look past about 0.048 degrees on the command of the hit is a turn in place, and refuses the flinch and keeps the reload as a stick's turn does. Both follow from `FUN_005a8200`'s looped test (D4:L501048, D4:L501070-501072) as it stands. The escortee is not under it: a hostage turning in place still flinches (its flinch is not asked of `Walker.turningInPlace`; LATER 1569). Part 3 (the rise at a stance cancel) has no test at the room's level: page and room run the one mover, and `moveParitySeparate.test.ts` holds it there.
 
 ### 11.5 FLINCH_LAYER_PLACEHOLDER
 **Name**: `remotePlayers.ts` L153-164 (+ comments L155-162, `netPage.ts` L878, `walk.ts` L265-268).
@@ -2216,6 +2184,32 @@ It does **not** refuse a jump, a climb or a landing: the flinch pops the motion 
 **Answer** (STRONG): row = `FUN_0058a720(actor,0)`'s stance (0/1/2 as is; 7, 9, 10 -> 0; 8 -> `FUN_0057dbb0` (and the actor's vtable +0x90 call); others -> `FUN_0057dbb0`); while motion 0x11, 0x13 or 0x19 plays and is in the first half of its play (phase < 0.5, or > 0.5 when its `+0x28` bit 0x20 reverses it), the row is the transition's origin: 0x11 stand(0)/crouch(1), 0x13 crouch(1)/prone(2), 0x19 stand(0)/prone(2) (L458746-458775); the `+0x1060` bit 4 forces prone (L458777). Interpretive step: 0x11/0x13/0x19 are the stand-crouch, crouch-prone, stand-prone changes (inferred from the rows they yield).
 **Implementation suggestion**: the room's `flinchClip` stance = the previous posture while the body's stance change is under half done (the mover knows the change's start and length), else the posture. Test: a hit 0.1 s into stand->crouch draws from the stand row.
 **Owed evidence**: the anim-type names of 0x11/0x13/0x19.
+
+**HS-064 part 4 (2026-12-22; reading, pending review): that row is also written to the wanted stance.** r0004's twin `FUN_005a5d20` (D4:L499734-499850) stores the row in `+0x374` (D4:L499802-499804). Its caller, `FUN_005ab040` (D4:L502395-502448), runs it for the console's own body on every hit that costs health and does not kill, before it asks `FUN_005a8200` for the flinch -- so a refused flinch writes too -- and not for a fall (cause 7) or a blast (cause 4) (D4:L502441). The only gate on the write is the stance word: 7 to 10 skip it. No clip is asked. So:
+- in the first half of a stand / crouch / prone change the wanted stance goes back to the one being left; at exactly half and after, it is the new one;
+- the stance word stays the new one under the flinch; the flinch taken pops the stack (D4:L501055, D4:L501078), the change's clip with it; afterwards the ordinary gate takes the return and plays the reverse change;
+- any other request waiting at the hit is dropped, for the row is then the word itself (a press waiting under a jump, a get-up or an earlier flinch);
+- a stand / crouch change made on the move has no clip, so nothing comes back.
+
+The port: `Walker.layHitStance`, asked by the room's `flinch`. No message is new. The page hears a flinch taken with its first command and reads the same row off its own body at that command, and again in every re-run that passes it (`WalkMode.flinchTaken`); for a refused one the room sends the seat its own posture report at once (`ownPosture`), and the page lays the request at the command it names (`WalkMode.layRequest`). The port has no living body in the words 7 to 10 (9 and 10 look like the restrained and turret plays', not settled; a mounted SEAL here keeps 0, 1 or 2 and has no change under way), so the gate is named and not built. The original writes before the flinch is asked and so before its pop (D4:L502440, then D4:L502442); the port reads a climb's row after the pop, as its clip's row is. *Not settled*: whether that differs for a crouched SEAL hit in a climb. The port plays the climb in the stance word 0 and the pop uncovers the crouch: if the original's word is 0 there too, it writes a stand and he rises after the flinch, where the port keeps him crouched; the climb's push (D4:L486705-487070) reads the word (D4:L486895) and has no write of it in its own lines; what it calls was not followed. What would settle it: every write of `+0x174` under that push, or a trace of `+0x174` and `+0x374` on a crouched climber hit. Held by `match/test/hitStanceReturn.test.ts` and `viewer/test/hurtPosture.test.ts`. Not proven: no capture of a hit inside a stance change.
+
+*How the page tells a refused hit's report* (the port's own netcode, an adaptation): nothing on the wire marks it. The client offers a report as one only after a `hurt` with no flinch of the page's own and no snapshot, spawn, welcome or resume between (the room sends it straight after that `hurt`, in the hit's step). The walk then takes it only if the report fits: the stance word is the page's after that command, and the stance the body is left wanting is the one a hit writes on that very body (`KeptCommand.row`) and not the one the page holds. After a flinch taken at the same command (two hits in one step) the refused hit drops the return the first asked for (`WalkMode.requestDropped`). A regular report that passes all of it lays the room's own request, no word and no end of a clip, once for each `hurt`: less than an adoption lays (`POSTURE_RECONCILE_ADAPTATION`).
+
+*What is left to the regular reports.* Where the commands since the hit cannot be run again -- a climb, a ladder, the hang, a dive or a peek held the body at the hit, or a knock was laid since -- the request is laid on the live body when the hit is heard (`WalkMode.popJumpHeard`, `layRequest`). In these cases the page keeps its own answer until two reports have differed, about a second after the hearing, and his own SEAL then snaps to the room's stance with no clip:
+- the move, or what else held the request, has ended on the page before the hearing, and the change it held is past half of its clip or over;
+- a stance change under way at the hit has played past half or out by the hearing and the commands cannot be run again (a taken flinch, no move);
+- a stance was pressed between the hit and the hearing and the commands cannot be run again: that press is kept, and what the hit wrote under it is not laid;
+- a stance pressed and not sent when a flinch is heard past a knock: it plays at once on the page, after the flinch in the room;
+- a refused hit whose report does not fit the page's body (the two ends apart already), whose snapshot came between it and its `hurt`, or that is heard while the seat waits for a resume, is dead or is on the round's end screens;
+- a refused hit where a knock was laid at the same command or since, and one heard in a move once the page's word or request is no longer the one it held at the hit;
+- a refused hit after a taken one in the same step, heard while a move holds the page's body or past a knock;
+- two refused hits heard between two ticks under a press not sent yet (`requestWait` holds the last);
+- a hit around a turret take on its way, whose flinch is judged again (not followed: the second lay would drop the return on the page alone);
+- a room and a page of different versions, one with this rule and one without it. Not at the release of 29 December 2026: it raises the protocol to 24, so a page of v0.4.45 is refused by a new room and has to reload; real at a later release without a protocol step.
+
+During a held peek, a ladder, a climb or a dive the reports do not answer, so there the page keeps its own answer as long as the player holds it (LATER 3575).
+
+LATER 3536: `./traversal`'s hit pop cleared the request by itself in `Stand -> Hang`; that was this rule's one case, and it went when HS-093 and this joined.
 
 ### 11.7 KNOCK_IN_MOVE_PLACEHOLDER
 **Name**: `$PORT/packages/viewer/src/net/blast.ts` L137-141 (`applyKnock`).

@@ -61,6 +61,13 @@ export interface CollisionOwner {
    */
   stopAtFirstHit?: false;
   /**
+   * CROSSROADS-ARCH-UNDERSIDE (`./archUnderside`, the owner's departure, MISSION OT.R236 (1)): the faces the departure
+   * appended at the end of this owner's run, counted in `count`. RUINS-TERRACE-WEDGE (`./ruinsTerraceWedge`, the owner's
+   * departure, HUMAN_TASKS H543) counts here the face it puts in the run before the wall that hid the terrace. Absent on
+   * every owner of the disc as read.
+   */
+  added?: number;
+  /**
    * DOORS (`socomlegacy/docs/research/92-doors.md`): the ground-plane box a moving node's polygons can reach -- a door leaf's
    * whole swing. The grid links the owner into every cell it covers and keeps it as the object's footprint, so the
    * polygons can be turned in place (their points rewritten) without relinking; the mover re-reads such an owner's

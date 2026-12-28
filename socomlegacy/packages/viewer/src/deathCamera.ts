@@ -44,7 +44,7 @@ import { SOLO_IS_NETWORK_READING } from './net/loopback';
 export const DEATH_ORBIT_RATE = 0.8725;
 /**
  * DEATH_CAM_SPIN_ADAPTATION (a browser adaptation: the owner's ruling OT.R116, MISSION, 2026-11-09): mode 6's own turn,
- * rad a second, as the page applies it -- 0, no self-turn. The owner, Craig, agreeing in Discord (as Scotho) with a
+ * rad a second, as the page applies it -- 0, no self-turn. The owner, Scotho, agreeing in Discord with a
  * tester's "also can u cut outthe spin completely, just keep it manual, the death cam": "yup, game for that too, bit
  * annoying tbh"; in the main controller's seat 99: "and the death cam should be adjusted as he specified, only the
  * spinning cam while vieweing your own dead body. it starts spinning but then when you click your stick it stops and

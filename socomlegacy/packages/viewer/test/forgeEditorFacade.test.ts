@@ -27,11 +27,11 @@ function rig(over: Partial<ForgeAgentEditor> = {}) {
     chosen: () => null, npcChoice: () => null, favourites: () => new Set(), filter: () => 'all', showChars: () => false, query: () => '',
     hiddenKeys: () => new Set(), baseMap: () => null, charMap: () => null, view: () => view, snap: () => false, gridStep: () => 25,
     turnStep: () => 15, tool: () => 'select', gizmoMode: () => 'translate', camera: () => ({ x: 1, y: 2, z: 3, yaw: 0, pitch: 0 }),
-    named: () => [], namedAt: () => 0,
+    named: () => [], namedAt: () => 0, withGeometry: async (l) => l,
     history: { canUndo: () => false, canRedo: () => false, peekUndo: () => null, peekRedo: () => null, undo: vi.fn(), redo: vi.fn() } as unknown as ForgeAgentEditor['history'],
     inMatch: () => false, matchOfLobby: () => false, playing: () => false, statusText: () => '', clipboard: () => [],
     queryAssets: vi.fn(), checkPlacement: vi.fn(), starterContext: vi.fn(), missingPacks: () => [], missingPacksWords: () => '',
-    prepareLayout: vi.fn(async (l: Layout) => ({ missing: 0, dispose: vi.fn(), commit: () => { committed.push(l); layout = l; } })),
+    restoreGeometry: vi.fn(), prepareLayout: vi.fn(async (l: Layout) => ({ missing: 0, dispose: vi.fn(), commit: () => { committed.push(l); layout = l; } })),
     applyPicked: vi.fn(), changed: vi.fn(), refreshUndo: vi.fn(), edit: vi.fn(), noteMissingPacks: vi.fn(), adoptLayoutCamera: vi.fn(),
     copySelection: vi.fn(), collectCheck: vi.fn(async () => null), loadArchive: vi.fn(), setPalette: vi.fn(), lookAtPoint: vi.fn(),
     saveCamera: vi.fn(), persistNamed: vi.fn(async () => 'written' as const), startMatch: vi.fn(async () => undefined),
@@ -93,7 +93,7 @@ describe('LATER 422: the editor facade behind ForgeAgentEditor', () => {
   it('a layout edit reaches the editor: staged strictly, committed, one edit, its piece picked', async () => {
     const r = rig();
     const prepared = await r.facade.prepare('piece.place', { asset: 'MP2:crate', at: [1, 2, 3] }, guard);
-    expect(r.editor.prepareLayout).toHaveBeenCalledWith(expect.objectContaining({ pieces: [expect.objectContaining({ asset: 'MP2:crate' })] }), true);
+    expect(r.editor.prepareLayout).toHaveBeenCalledWith(expect.objectContaining({ pieces: [expect.objectContaining({ asset: 'MP2:crate' })] }), true, 'base');
     expect(r.editor.edit).not.toHaveBeenCalled();
     prepared.commit();
     expect(r.committed).toHaveLength(1);

@@ -3,14 +3,16 @@ import { perturb, type Cone } from './accuracy';
 import type { TraversalPose } from './animator';
 import type { ActionPrompt } from './hud';
 import { oneShotSeconds } from './locomotion';
+import type { MountRates } from './look';
 import type { MotionEntry } from './motionTable';
 import {
-  canMount, clampAim, firepointFrame, gunDelta, gunLine, holdStep, mountClipOf, mountSteerTicks, muzzleAt, oneShotPhase, ReleaseTravel, SeatSteer, seatTurn, TURRET_HOLD_CLIP, turretStow,
+  canMount, clampAim, firepointFrame, gunDelta, gunLine, holdStep, mountClipOf, mountRatesOf, mountSteerTicks, muzzleAt, oneShotPhase, ReleaseTravel, SeatSteer, seatTurn, TURRET_HOLD_CLIP, turretStow,
   takeVetoed, TURRET_RELEASE_WAIT_READING, TURRET_RELEASE_WAIT_TICKS,
   type MountShape,
   type HoldMover, type TurretWire, dismountSlot, releaseHandOf,
 } from './net/emplacement';
 import { fireAllowed } from './net/fireCapability';
+import { asKept, isKeptEvent, replayingKept } from './net/keptEvents';
 import { TICK_HZ, type ClientEvent, type ServerEvent, type TurretMags, type TurretWireYaw } from './net/protocol';
 
 /**
@@ -160,13 +162,24 @@ export const TURRET_SOUNDS = Object.freeze({ mount: '.GRAB_TURRET', release: '.R
  * D:L523142-523152), advanced by the console's own millisecond clock (`FUN_0061bee8` D:L527618-527620; `FUN_0063cf38` ->
  * `FUN_0063d2d8` D:L552681-552697: seconds * 1000 + microseconds / 1000, over the EE count at 294.912 MHz, `FUN_0063db68`
  * D:L553018-553045). A refused repeat does nothing: no ask, no sound, no prompt change; the press stays the turret's.
- * The window opens at each ask sent and is cleared when a turret object is made on this console (`FUN_002c7e60`
+ * The window opens at each ask sent, is set again by a release (`TURRET_MOUNT_REASK_READING`), and is cleared when a turret object is made on this console (`FUN_002c7e60`
  * D:L168044-168051): here, at a welcome. Two things not modelled, named: (1) the library resync -- the library's clock is
  * set from the host's at a sync (its stamp plus half the round trip, D:L525928), so a resync can move the original's
  * window, where this page's runs on its own `now()`; (2) whether a round's start clears it -- unread whether a round's
  * start makes the turret objects again (`FUN_002c7e60`'s callers); here a round's start leaves the window running.
  */
 export const TURRET_MOUNT_ASK_WINDOW_READING = 2;
+
+/**
+ * [reading] r0004 parity A12 (research 215 s7.10; reading, pending review): the seconds from this page letting a gun go, or
+ * refusing its own take, until it may send a mount again. New in r0004: `FUN_002c9750` with its second argument set puts the
+ * same deadline the ask uses (`DAT_0044dff8`, r0001's `DAT_004415d8`) at now + 1000 (D4:L176723-176724) -- an assignment, not
+ * a maximum, so a refusal soon after the ask shortens the wait. Its callers, both for the console's own player online: the
+ * refused take (`FUN_0054ae60` D4:L452353-452372) and every release of a held gun (`FUN_0054a900` D4:L452171-452181).
+ * Two moments are the port's own: a release this page did not predict counts from the room's event, a round trip after the
+ * press; and a take the room undoes (`untake`, LATER 525), which the original has no case of, counts as a refused one.
+ */
+export const TURRET_MOUNT_REASK_READING = 1;
 
 /**
  * [adaptation] LATER 219's review F2 (the network's): this page's own R, mounted, counts as the turret's reload timer from
@@ -422,7 +435,7 @@ export class TurretPage {
   private laidAt: number | null = null;
   /** PAR-55: the turret's rounds when this page's player took it -- what the mount poured into the kit's magazines. */
   private poured = 0;
-  /** LATER 137 (TURRET_MOUNT_ASK_WINDOW_READING): `now()` from which this page may send a mount again (`DAT_004415d8`). */
+  /** LATER 137 (TURRET_MOUNT_ASK_WINDOW_READING, TURRET_MOUNT_REASK_READING): `now()` from which this page may send a mount again (`DAT_004415d8`). */
   private askAgain = -Infinity;
   /**
    * A1: the turrets reserved and not yet taken as this page draws them -- occupied (no prompt, no target), but no clip,
@@ -480,9 +493,12 @@ export class TurretPage {
 
   constructor(private readonly deps: TurretPageDeps) {}
 
-  /** Follows a client's events (`NetClient.on`); returns its unsubscribe. */
+  /**
+   * Follows a client's events (`NetClient.on`); returns its unsubscribe. F1 (R2749, `JOINER_KEPT_PRESENTATION_READING`): an
+   * event kept from the load is handled inside the kept replay (`asKept`), whoever hands it on and when.
+   */
   attach(client: { on(listener: (ev: ServerEvent) => void): () => void }): () => void {
-    return client.on((ev) => this.event(ev));
+    return client.on((ev) => asKept(ev, () => this.event(ev)));
   }
 
   /**
@@ -507,8 +523,16 @@ export class TurretPage {
       this.setHeld(null);
       if (travelling && this.held === null) this.deps.setLocked(false);
       for (const t of ev.turrets ?? []) this.take(t, true);
-    } else if (ev.type === 'turret') this.take(ev);
+    // F1 (R2749): a turret's state kept from the load is the state as it stood -- laid as a welcome's (`late`): no sound, the
+    // hold (or none), never a take or reversed clip from the adoption.
+    } else if (ev.type === 'turret') this.take(ev, replayingKept() || isKeptEvent(ev));
     else if (ev.type === 'resume') this.resumed(ev);
+    // N4 (finding 1 of the second read of 1500ee8b05): the round's start refills EVERY turret (`room.ts` `resetTurrets`,
+    // `FUN_003aa9d0` D:L301330-301337) and tells only those it released: a free one's rounds are the refill from here.
+    // The third read of b179262263 (4): only where this page reads the refill -- `ammoInit` null is the page's own missing
+    // weapon record (`@s2u/scene` `placeTurrets`), not an empty turret: the room's refill is its own record's (r0001
+    // `FUN_003aa9d0` D:L301330-301338, r0004 `FUN_003ccb20` D4:L326839-326847), so the count the room last told stands.
+    else if (ev.type === 'roundStart') { for (const [id, w] of this.wire) { const p = this.placement(id); if (p && typeof p.ammoInit === 'number') this.wire.set(id, { ...w, ammo: p.ammoInit }); } }
     // LATER 109 (the review's F1 and F3): this page's own knock (the room's `blast` carries one only to the knocked body) or
     // its own death ends its reversed clip's travel, as the room's `layKnock` and `kill` end the room's -- the original's
     // knock pops the clip (`FUN_0057e770` -> `FUN_0058a4d0` D:L440997) and zeroes the root's velocity (D:L438987-438994).
@@ -571,7 +595,10 @@ export class TurretPage {
       this.takePending = null;                                       // any word on the turret ends the wait
       untake = t.occupant === null && was !== null && was === self0 && this.predicted?.turret !== t.id && this.ownRelease === null;
     }
-    if (untake) this.deps.untook?.();                                // the mount itself goes below, undrawn
+    if (untake) {
+      this.deps.untook?.();                                          // the mount itself goes below, undrawn
+      this.askAgain = this.now() + TURRET_MOUNT_REASK_READING;       // as a refused take
+    }
     const predicted = this.predicted !== null && this.predicted.turret === t.id && was !== null && was === this.self() ? this.predicted : null;
     if (predicted && t.occupant === null) { this.predicted = null; this.deps.drawn?.(this.chosenOf(predicted.mount ?? undefined)); }   // R4P-R2: the release confirmed
     else if (predicted && was !== null && t.occupant === was && (t.refused === 'mounting' || t.refused === 'reload')) {   // LATER 219: 'reload' too
@@ -596,6 +623,7 @@ export class TurretPage {
           // take kept (review 2 F1: `releaseOf`), else the mount's.
           this.releases.set(drawnWas, { turret: t.id, at: now, hand: t.releaseHand ?? this.releaseOf(m) ?? m?.hand ?? this.hand(drawnWas), facing: m?.facing ?? 0 });
           this.deps.sound?.(TURRET_SOUNDS.release, this.feetOf(drawnWas));
+          if (drawnWas === self0) this.askAgain = now + TURRET_MOUNT_REASK_READING;   // unpredicted; a predicted one set it at its press
         }
       }
       if (drawnNow !== null) {
@@ -701,6 +729,7 @@ export class TurretPage {
     if (this.deps.takeRefused?.() || this.takeVetoedHere(id)) {
       net.send({ type: 'mountTake', seq: m, turret: id, refused: true });
       this.reserved.add(id);
+      this.askAgain = this.now() + TURRET_MOUNT_REASK_READING;       // r0004 FUN_0054ae60 D4:L452353-452372
       return;
     }
     net.send({ type: 'mountTake', seq: m, turret: id });
@@ -975,7 +1004,8 @@ export class TurretPage {
     }
     const id = this.target();
     if (id === null) return false;
-    // LATER 137 (TURRET_MOUNT_ASK_WINDOW_READING): within the window of the last mount sent, nothing -- the press the turret's.
+    // LATER 137 (TURRET_MOUNT_ASK_WINDOW_READING, TURRET_MOUNT_REASK_READING): before the deadline of the last mount sent or
+    // the last release, nothing -- the press the turret's.
     const now = this.now();
     if (now < this.askAgain) return true;
     net.send({ type: 'mount', seq: net.lastSeq(), turret: id, word: true });   // A1: this page names its take (`takeOwn`)
@@ -1031,6 +1061,7 @@ export class TurretPage {
   private predictRelease(seq: number): void {
     const self = this.self(), id = this.held;
     if (self === null || id === null) return;
+    this.askAgain = this.now() + TURRET_MOUNT_REASK_READING;         // r0004 FUN_0054a900 D4:L452171-452181
     const mount = this.mounts.get(self) ?? null;
     const heldYaw = this.holdYaw?.yaw ?? null;                       // LATER 109: the yaw the hold last laid (before setHeld clears it)
     // R4P-R2 review 1 F1, review 2 F1: the release's own clip and travel by the room's choice over what this page's take
@@ -1113,6 +1144,12 @@ export class TurretPage {
     // LATER 219's review F2 (TURRET_OWN_RELOAD_TELL_ADAPTATION): this page's own R, from its press to the room's tell.
     if (this.held !== null && this.ownReload !== null && (this.deps.net()?.lastSeq() ?? this.ownReload) - this.ownReload <= TURRET_OWN_RELOAD_TELL_ADAPTATION) return true;
     return this.held !== null && this.mags?.reloading === true;
+  }
+
+  /** The held turret's own turning rates (`./look` `MountRates`), or null when none is held. */
+  mountRates(): MountRates | null {
+    const t = this.held !== null ? this.placement(this.held) : undefined;
+    return t ? mountRatesOf(t) : null;
   }
 
   /** The look held to the held turret's limits, as the room clamps the command (`clampAim`); as given when none. */
@@ -1204,13 +1241,14 @@ export class TurretPage {
    * plays it places nothing: the room's steer moves the body and the reconcile follows it. True when it placed the mover.
    * LATER 96: every tick, the mover's place at the tick's end is kept by the command the tick sends (`trail`), mounted or
    * not -- the place a mount keyed on the sequence restarts its steer from.
+   * `eased` (JUMP-POP): the walk lets the drawn offset out itself this tick (`WalkMode` `popEase`), so it is not shrunk here.
    */
-  holdTick(w: HoldMover): boolean {
+  holdTick(w: HoldMover, eased = false): boolean {
     const net = this.deps.net(), seq = net ? net.lastSeq() + 1 : null;   // the command this tick sends (`NetClient.tick`)
     // LATER 96 (`TURRET_CATCHUP_DRAW_DECAY_ADAPTATION`): the drawn offset a restart left shrinks first, then a restart this
     // tick adds its jump (the place before it less the place at `after`), so the drawn body is not seen jumping back.
     const drawn = 'drawOffset' in w ? w as HoldMover & { drawOffset: [number, number, number] } : null;
-    if (drawn) drawn.drawOffset = shrinkOffset(drawn.drawOffset, TURRET_CATCHUP_DRAW_DECAY_ADAPTATION);
+    if (drawn && !eased) drawn.drawOffset = shrinkOffset(drawn.drawOffset, TURRET_CATCHUP_DRAW_DECAY_ADAPTATION);
     this.restartJump = null;
     if (seq !== null) this.releaseTick(w, seq);                      // LATER 109: the own release's reversed clip
     const placed = this.hold(w, seq);

@@ -212,6 +212,46 @@ describe.skipIf(!HAVE)(`CONNECT TO SOCOM II over the machine${HAVE ? '' : ' (no 
     expect([t.focused(), t.node('PersonaList')!.visible, t.m.shell()!.screen.fader.opacity]).toEqual(['playername_btn', false, 0]);
   });
 
+  // LATER 2396 (the owner's report: any click on the profile list chose the first). The list is NOSELECT and is drawn over
+  // the form's SAVE PASSWORD boxes, which its second and third rows cover.
+  describe('a click on the open persona list (LISTBOX_ROW_TAP_ADAPTATION)', () => {
+    const three = (): Rig => {
+      const t = settled({ records: [rec('socomc'), rec('bravo', { hometown: 'Town', gender: 1 }), rec('third')] });
+      for (let n = 0; n < 8 && t.focused() !== 'playername_btn'; n++) t.press('UP', 3);
+      t.press('CROSS', 6);
+      expect([t.focused(), t.listbox().focus]).toEqual(['PersonaList', 0]);
+      return t;
+    };
+    /** A click `dx` right of the list's edge, `rows` rows below the middle of the first (as drawn: the highlight's place, SPACING). */
+    const click = (t: Rig, dx: number, rows: number): string | null => {
+      const l = t.listbox(), first = l.placed.highlight!;
+      const on = t.input.pointerDown(first.x + dx, first.y + first.h / 2 + rows * l.spec.spacing);
+      t.run(2);
+      t.input.pointerUp();
+      t.run(14);
+      return on;
+    };
+    const form = (t: Rig) => [t.str('PLAYERNAMEVAR'), t.focused(), t.node('PersonaList')!.visible, strip(t).selection, t.valve('SecurePassword')];
+
+    for (const [where, dx] of [['mid-row', 120], ['on the name, over the YES box', 25], ['over the NO box', 80]] as const) {
+      for (const [row, name] of ['socomc', 'bravo', 'third'].entries()) {
+        it(`row ${row + 1}, ${where}: that persona, and SAVE PASSWORD untouched`, () => {
+          const t = three();
+          expect(click(t, dx, row)).toBe('PersonaList');
+          expect(form(t)).toEqual([name, 'playername_btn', false, 1, 0]);
+        });
+      }
+    }
+
+    it('below the last row and on the band above the first: nothing chosen, the list still open', () => {
+      const t = three();
+      for (const rows of [4, -0.7]) {
+        expect(click(t, 120, rows)).toBe('PersonaList');
+        expect([...form(t), t.listbox().focus]).toEqual(['socomc', 'PersonaList', true, 1, 0, 0]);
+      }
+    });
+  });
+
   it('typing the name of a persona already saved loads it instead of making another (MUISPersonaExists, then GetMuisPersonaInfo by name)', () => {
     const t = settled({ records: [rec('socomc'), rec('bravo', { hometown: 'Town', gender: 1 })] });
     choose(t, 2);

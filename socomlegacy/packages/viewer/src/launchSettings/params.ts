@@ -111,8 +111,8 @@ export const LAUNCH_PARAMS: readonly LaunchParam[] = [
     readIn: ['modelPack.ts'],
   },
   {
-    key: 'renderer', group: 'where', kind: 'enum', values: ['auto', 'webgl2', 'xbox', 'webgpu'], sheet: false, pages: ['testroom', 'front end', 'console', 'forge'],
-    meaning: 'The graphics mode for this load only, over Settings > Display > Graphics mode (#627; a browser adaptation): auto is Automatic (WebGPU first, WebGL2 when no hardware adapter answers in time or after a WebGPU error; WEBGPU-DEFAULT, LATER 708), webgl2 is WebGL2 (for a black screen), xbox is the Xbox preset (WebGL2 with edge smoothing off), webgpu asks for WebGPU (WebGL2 when no adapter answers in time). The saved choice is not changed, not even by a WebGPU error; Graphics mode shows the row locked while it is in the address.',
+    key: 'renderer', group: 'where', kind: 'enum', values: ['auto', 'webgl2', 'xbox', 'webgpu'], sheet: false, cli: 'option', pages: ['testroom', 'front end', 'console', 'forge'],
+    meaning: 'The graphics mode for this load only, over Settings > Display > Graphics mode (#627; a browser adaptation): auto is Automatic (WebGPU first, WebGL2 when no hardware adapter answers in time or after a WebGPU error), webgl2 is WebGL2 (for a black screen), xbox is the Xbox preset (WebGL2 with edge smoothing off), webgpu asks for WebGPU (WebGL2 when no adapter answers in time). The saved choice is not changed, not even by a WebGPU error; Graphics mode shows the row locked while it is in the address.',
     absent: 'the saved Graphics mode, Automatic when none is saved',
     readIn: ['graphicsBackend.ts'],
   },
@@ -202,14 +202,14 @@ export const LAUNCH_PARAMS: readonly LaunchParam[] = [
   },
   {
     key: 'rules', group: 'where', kind: 'enum', values: ['classic', 'respawn'], sheet: true, pages: ['testroom'],
-    meaning: 'The match\'s rules (OT.R71: respawn offered again): classic or respawn, ahead of the test room\'s remembered Rules choice; kept as it was when the page writes its address.',
+    meaning: 'The match\'s rules: classic or respawn, ahead of the test room\'s remembered Rules choice; kept as it was when the page writes its address.',
     absent: 'the remembered Rules choice, else classic (the original\'s default)',
     readIn: ['rules.ts'],
   },
   // ---- net
   {
-    key: 'online', group: 'net', kind: 'enum', values: ['off', 'shared', 'local'], sheet: true, cli: 'session', pages: ['testroom'],
-    meaning: 'The Online setting: off, shared (the shared server) or local (this machine\'s). server= and mp beat it.',
+    key: 'online', group: 'net', kind: 'enum', values: ['off', 'local'], sheet: true, cli: 'session', pages: ['testroom'],
+    meaning: 'The Online setting: off or local (this machine\'s). server= and mp beat it.',
     absent: 'the remembered choice (local only on a local page), else off',
     readIn: ['addressOnline.ts', 'shareUrl.ts'],
   },
@@ -296,9 +296,15 @@ export const LAUNCH_PARAMS: readonly LaunchParam[] = [
   // ---- instruments
   {
     key: 'pressframe', group: 'instruments', kind: 'enum', values: ['frame-start', 'at-once'], sheet: false, needsDevmode: true, pages: ['testroom'],
-    meaning: 'LATER 1219\'s playtest instrument (a browser adaptation): the press timing the page\'s movers follow -- frame-start, a move press read at the next game frame\'s start (the original\'s, the owner\'s ruling), or at-once, read on its own 60 Hz tick (the port before). Online the server takes its own from S2U_PLAYTEST_PRESS_FRAME; the two must agree.',
+    meaning: 'A playtest instrument (a browser adaptation): the press timing the page\'s movers follow -- frame-start, a move press read at the next game frame\'s start (the original\'s, the owner\'s ruling), or at-once, read on its own 60 Hz tick (the port before). Online the server takes its own from S2U_PLAYTEST_PRESS_FRAME; the two must agree.',
     absent: 'frame-start; in the offline room Select + L1 + R1 held (or F10) flips it',
     readIn: ['pressFrameSwitch.ts'],
+  },
+  {
+    key: 'minecopy', group: 'instruments', kind: 'flag', sheet: false, needsDevmode: true, pages: ['testroom'],
+    meaning: 'S2U-285\'s playtest instrument (CHARGE_COPY_OWN_ADAPTATION, a browser adaptation with no original): with ?devmode on a development build, the offline room judges the player\'s own resting claymore or PMN for his own round as a server room judges another player\'s (by the round the placer\'s console fires for its copy of him, the original\'s online rule), so one person alone can try shooting someone else\'s mine. No server room reads it.',
+    absent: 'his own charge takes his round as fired, the original\'s',
+    readIn: ['main.ts'],
   },
   {
     key: 'disc', group: 'pages', kind: 'flag', sheet: false, pages: ['forge'],
@@ -423,9 +429,9 @@ export const LAUNCH_PARAMS: readonly LaunchParam[] = [
   // ---- the pages that are not the test room
   {
     key: 'menuflow', group: 'pages', kind: 'string', sheet: false, pages: ['front end'],
-    meaning: 'The front end\'s start dialog, <dialog>.rdr (a bare menuflow means nothing).',
+    meaning: 'The front end\'s start dialog, <dialog>.rdr. Any menuflow prevents automatic ONLINE sign-in, even when bare.',
     absent: 'the boot\'s own first dialog',
-    readIn: ['frontEnd.ts'],
+    readIn: ['console/skipMenu.ts', 'frontEnd.ts'],
   },
   {
     key: 'q', group: 'pages', kind: 'string', sheet: false, pages: ['project site'],
@@ -473,7 +479,7 @@ export const LAUNCH_PARAMS: readonly LaunchParam[] = [
   },
   {
     key: 'xboxdiag', group: 'instruments', kind: 'flag', sheet: false, pages: ['console', 'front end'],
-    meaning: "The Xbox diagnostic report: a corner panel recording the page's stages, memory readings and graphics losses, to copy into a report (1 only; a browser adaptation).",
+    meaning: "The Xbox diagnostic report: a corner panel recording the page's stages, memory readings and graphics losses, and each match's last drawing programs and longest freezes, shown again on the next page after one that stopped; to copy or photograph, kept in this browser only (1 only; a browser adaptation).",
     absent: 'no diagnostic panel or recording',
     readIn: ['console/main.ts', 'entry.ts', 'xboxDiagnostics.ts'],
   },

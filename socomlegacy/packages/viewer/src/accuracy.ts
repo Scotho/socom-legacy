@@ -267,17 +267,22 @@ export const CARRIED_FALL_Y_READING = 0;
  * jump's launch at 15 u/s or more, walking or running (r0004 FUN_00552790 zeroes +0x2c / +0x34 and sets +0x30 to
  * -(+0x1340) while action 8 / 9 or the dive is on the stack, D4:L455096-455109; was cited as 0x5838a0 at
  * 0x583a08-0x583a10, which is the dive's start, DiveToProne -- atlas-waves' WALKJUMP-AIRBODY read; IQ-158 B13-BLOOM-PC2
- * saw 0 on every airborne frame, RIFLE-RANGE-T's T1walk rows 0 on all 66). On any other flight the port keeps the mover's own velocity (its fall's y included) -- a departure (the fresh
- * review's F5): in the fall's blends 8 and 9 the original's is (0, minus the fall speed `+0x1340`, 0) (r0004
- * 0x552a98-0x552af8; r0001 D:L416500-416513). The fix is queued, not built (research 84 s3 item 3).
+ * saw 0 on every airborne frame, RIFLE-RANGE-T's T1walk rows 0 on all 66). In the fall (action 9: off a ledge, or let go of
+ * a climb) as well: FUN_00552790 sets it to (0, minus the fall speed `+0x1340`, 0) (D4:L455092-455109), and the same tick
+ * puts back the y it had before (saved D4:L455067-455073, restored FUN_0054cf30 D4:L454201-454206) for a play neither
+ * looped nor `UseVelY`; the fall's clip `seal_runningjump_in_air` is neither (motion.rdr) and its root is one fixed key,
+ * so that y is 0. *Was:* the mover's own velocity, its fall included. A knocked fall (`seal_fallforward01`,
+ * `seal_fallbackwards01`) carries `UseVelY`, so its y is not put back: the port keeps the mover's own velocity there, x and
+ * z with it.
  */
-export const AIR_BODY_VELOCITY_READING = 'zero after a jump launch' as const;
+export const AIR_BODY_VELOCITY_READING = 'zero after a jump launch and in a fall' as const;
 
 /**
- * The walker's carried velocity (`Walker.carriedAir`): world x and z, whether the flight is a running jump's, and the
+ * The walker's carried velocity (`Walker.carriedAir`): world x and z, whether the flight is a running jump's, whether the
+ * body is in the fall (action `fall`, not a knocked one; absent: no), and the
  * standing jump's root rise (`rise`, units a second; absent or 0 off it).
  */
-export interface CarriedAir { x: number; z: number; runningJump: boolean; rise?: number }
+export interface CarriedAir { x: number; z: number; runningJump: boolean; falling?: boolean; rise?: number }
 
 /**
  * AS-34 (reading, pending review; the controller's ruling of 2026-11-24): the standing jump's body vertical `+0x30` the
@@ -297,11 +302,13 @@ export const STANDING_JUMP_RISE_READING = 'the seal_jump root y velocity at the 
  * AS-34 L78: the velocity and carried vector the kit's tick reads, from the mover's velocity and its carried pair (null
  * with no walker: the mover's own velocity, no carried vector). A running jump: the body 0 and the carried pair with y 0
  * (r0004 0x5838a0: 0x583a04 zeroes the y, 0x583a08-0x583a10 the body; the air step 0x552bb8-0x552d5c never writes the
- * y); any other flight: the mover's velocity (`AIR_BODY_VELOCITY_READING`) and the y `CARRIED_FALL_Y_READING`.
+ * y); a fall: the body 0 too (`AIR_BODY_VELOCITY_READING`) and the y `CARRIED_FALL_Y_READING`; any other flight: the
+ * mover's velocity and that y.
  */
 export function airBloomFeed(mover: { vx: number; vy: number; vz: number }, carried: CarriedAir | null): Pick<AccuracyInput, 'velocity' | 'carried'> {
   if (!carried) return { velocity: [mover.vx, mover.vy, mover.vz] };
   if (carried.runningJump) return { velocity: [0, 0, 0], carried: [carried.x, 0, carried.z] };
+  if (carried.falling) return { velocity: [0, 0, 0], carried: [carried.x, CARRIED_FALL_Y_READING, carried.z] };
   // The standing jump's rise (STANDING_JUMP_RISE_READING): on the floor the mover's vy is 0, so the y is the root's.
   return { velocity: [mover.vx, mover.vy + (carried.rise ?? 0), mover.vz], carried: [carried.x, CARRIED_FALL_Y_READING, carried.z] };
 }

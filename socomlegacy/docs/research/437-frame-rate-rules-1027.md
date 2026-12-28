@@ -67,7 +67,7 @@
   (s, 2s .. 5s, 5s on the crossing frame, then 5s - 0.18G), at 60 and 144 Hz the peak 5s = 0.0834 and the fall from
   within one page frame of 6G (frame 13, 0.2167 s, at 60 Hz; frame 29, 0.2014 s, at 144). The fall and the stick
   follow are unchanged. `viewer/test/weapon.test.ts` now pins the peak to floor(goal / s) x s (its `toBeCloseTo(goal,
-  1)` could not tell); its other kick cases and `lookGate.test.ts`'s are unchanged by inspection (a held trigger at
+  1)` could not tell); its other kick cases and another test's are unchanged by inspection (a held trigger at
   FireWait 0.12 rises 0.06 a round, under n s = 0.0834).
 
 ## 3. The blocked-muzzle pip's fade (`FUN_00215250`)

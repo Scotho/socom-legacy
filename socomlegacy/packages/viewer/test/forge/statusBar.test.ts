@@ -117,6 +117,8 @@ describe('the status-chip strip (FUI-4)', () => {
     expect(saveChip('saving').tone).toBe('wait');
     expect(saveChip('refused')).toMatchObject({ text: 'Not saved', tone: 'alert' });
     expect(saveChip('kept').tone).toBe('wait');
+    expect(saveChip('lost')).toMatchObject({ text: 'Not saved', tone: 'alert' });
+    expect(saveChip('lost').title).toMatch(/another tab/i);
     expect(saveChip('off').text).toMatch(/host/i);
     expect(issuesChip(null)).toMatchObject({ text: 'Not checked', tone: 'empty' });
     expect(issuesChip(0)).toMatchObject({ text: 'No issues', tone: 'ready' });

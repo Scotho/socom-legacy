@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { noInput } from '../src/gamepad';
 import { Button, type ClientEvent, type Command, type ServerEvent } from '../src/net/protocol';
@@ -10,7 +11,7 @@ import { walkingObjectives, type WalkingObjectivesDeps } from '../src/xboxProtot
 /** Unit wiring with the real Traversal/Walker. The command tap is the network
  * boundary; this does not claim a browser/server match or inject test-only state
  * into the runtime's public diagnostics. */
-function setup(hostages?: WalkingObjectivesDeps['hostages']) {
+function setup(hostages?: WalkingObjectivesDeps['hostages'], drops?: WalkingObjectivesDeps['drops'], roundTimeLeft?: WalkingObjectivesDeps['roundTimeLeft']) {
   const ground = packGround({ atomCount: 8192, posts: 16, cellDim: 100, cellsX: 4, cellsZ: 4, originX: -200, originZ: -200 }, [], []);
   const walker = new Walker(groundGrid(ground));
   const listeners = new Set<(event: ServerEvent) => void>(), sent: ClientEvent[] = [];
@@ -22,7 +23,7 @@ function setup(hostages?: WalkingObjectivesDeps['hostages']) {
     useTraversal(factory: ((walker: Walker, ground: GroundData) => TraversalHooks) | null) { moves = factory?.(walker, ground) as Traversal | undefined ?? null; walker.driver = moves; },
     traversal: () => moves, mode: () => 'walk', isLocked: () => false, isDead: () => dead,
     actionGateShut: () => false, lean: vi.fn(), feet: () => [0, 0, 0], drawnFeet: () => [0, 0, 0], lookAim: () => null,
-    posture: () => 'stand', hold: vi.fn(() => true), cancelAction: () => moves?.holdAction?.(false),
+    posture: () => 'stand', hold: vi.fn(() => true), pickupClaimed: vi.fn(), cancelAction: () => moves?.holdAction?.(false),
     setActionFilter: (next: typeof filter) => { filter = next; }, action: () => { if (filter?.()) return true; moves?.action(); return true; },
     setNetTap(next: typeof tap) { tap = next; },
   } as unknown as WalkMode;
@@ -39,6 +40,8 @@ function setup(hostages?: WalkingObjectivesDeps['hostages']) {
     hands: { start: vi.fn() }, pistol: () => false, sound: () => null, hud,
     setGearVisible: gear, teamOf: () => 'seal', bodyAt: () => [0, 0, 0], clips: null,
     ...(hostages ? { hostages } : {}),
+    ...(drops ? { drops } : {}),
+    ...(roundTimeLeft ? { roundTimeLeft } : {}),
   } as unknown as WalkingObjectivesDeps);
   helper.follow();
   walk.setNetTap(() => {});
@@ -51,7 +54,7 @@ function setup(hostages?: WalkingObjectivesDeps['hostages']) {
   const emit = (event: ServerEvent) => { for (const cb of listeners) cb(event); };
   const groundBomb: BombWire = { state: 1, pos: [0, 0, 0], carrier: null, planter: null, plantingTeam: null, defuser: null, detonateTick: null, pickupAfterTick: 0 };
   emit({ type: 'welcome', id: 7, role: 'player', team: 'seal', startTick: 900, objective: groundBomb } as ServerEvent);
-  return { helper, command, emit, groundBomb, hud, gear, sent, doors, listeners,
+  return { helper, command, emit, groundBomb, hud, gear, sent, doors, listeners, walk, client,
     cachedGear, switchBody: (model: number) => { activeBody = model; }, activeGear: () => cachedGear[activeBody]!, disconnect: () => { client.state = 'closed'; },
     held: () => !!moves?.actionHeldNow?.(), pressure: () => pressure?.(),
     active: (v: boolean) => { active = v; }, dead: (v: boolean) => { dead = v; }, door: (v: boolean) => { door = v; },
@@ -63,6 +66,26 @@ function setup(hostages?: WalkingObjectivesDeps['hostages']) {
     },
     setTick: (v: number) => { tick = v; }, restored: () => pressure === null && moves === null };
 }
+
+it('offers the base primary and pistol emblems with names, sends once on release and uses the per-class pickup hold', () => {
+  let first: number | null = 10, second: number | null = 11;
+  const h = setup(undefined, { ahead: () => first, second: () => second, candidates: () => Number(first !== null) + Number(second !== null),
+    name: did => did === 10 ? 'M16A2' : 'M9' });
+  h.helper.frame(); expect(h.hud.setNearbyAction).toHaveBeenLastCalledWith([{ prompt: 'pickup', name: 'M16A2' }, { prompt: 'pickup2', name: 'M9' }]);
+  h.helper.input({ ...noInput(), action: true }, 0); expect(h.sent).toEqual([]);
+  h.helper.input(noInput(), 0); expect(h.sent).toEqual([{ type: 'pickup', seq: 42, did: 10 }]);
+  expect(h.walk.pickupClaimed).toHaveBeenCalledOnce(); expect(h.helper.report().context).toBeNull();
+  h.helper.input(noInput(), 1.49); expect(h.helper.report().context).toBeNull();
+  h.helper.input(noInput(), 0.02); expect(h.helper.report().context).toBe('pickup');
+  first = null; h.helper.frame(); expect(h.hud.setNearbyAction).toHaveBeenLastCalledWith([{ prompt: 'pickup2', name: 'M9' }]);
+  h.helper.input({ ...noInput(), action: true }, 0); h.helper.input(noInput(), 0);
+  expect(h.sent[1]).toEqual({ type: 'pickup', seq: 42, did: 11 });
+  second = null; h.helper.input(noInput(), 10); second = 11; expect(h.helper.report().context).toBeNull();
+  h.helper.input(noInput(), 3.01); expect(h.helper.report().context).toBe('pickup2');
+  h.dead(true); h.helper.frame(); expect(h.hud.setNearbyAction).toHaveBeenLastCalledWith(null);
+  h.dead(false); h.client.role = 'spectator'; h.helper.input({ ...noInput(), action: true }, 0); h.helper.input(noInput(), 0);
+  expect(h.sent).toHaveLength(2); h.helper.dispose();
+});
 
 it('follows the room bomb/carrier, uses the room clock for defuse, and clears all ownership on disposal', () => {
   const h = setup(); expect(h.helper.objects).toHaveLength(1);
@@ -77,6 +100,26 @@ it('follows the room bomb/carrier, uses the room clock for defuse, and clears al
   h.helper.input(noInput(), 1 / 60); expect(h.command()).toBe(false);
   expect(h.helper.report().hold).toBeNull();
   h.helper.dispose(); expect(h.listeners.size).toBe(0); expect(h.restored()).toBe(true); expect(h.helper.objects).toHaveLength(0);
+});
+
+it('PLANT-CLOCK: offers no plant and fills no bar once the round clock reads 0:00', () => {
+  let left = 1.1;
+  const h = setup(undefined, undefined, () => left);
+  h.plantSite();
+  h.emit({ type: 'bomb', ...h.groundBomb, state: 2, carrier: 7 });
+  expect(h.helper.report().context).toBe('bombPlant');
+  h.helper.input({ ...noInput(), action: true }, 1 / 60); h.command();
+  expect(h.helper.report().hold).toBeGreaterThan(0);
+  left = 0.9; h.command();
+  expect(h.helper.report().hold).toBeNull();
+  h.helper.input(noInput(), 1 / 60);
+  expect(h.helper.report().context).toBeNull();
+  h.helper.dispose();
+});
+
+it("PLANT-CLOCK: the runtime lends the objectives the HUD panel's round clock", () => {
+  const src = readFileSync(new URL('../src/xboxPrototype/walkingRuntime.ts', import.meta.url), 'utf8');
+  expect(src).toMatch(/walkingObjectives\(\{[\s\S]{0,1500}?roundTimeLeft: \(\) => panel\?\.timeLeft\(performance\.now\(\)\) \?\? null/);
 });
 
 it('takes the own satchel off every cached team body when the socket is lost', () => {

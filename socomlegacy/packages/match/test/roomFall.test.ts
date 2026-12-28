@@ -10,6 +10,7 @@ import {
 } from '../../viewer/src/sim';
 import { PART } from '../../viewer/src/net/damage';
 import type { Traversal } from '../../viewer/src/traversal';
+import type { Walker } from '../../viewer/src/mover';
 import { Room, type Conn } from '../src/room';
 
 /**
@@ -58,6 +59,31 @@ function ledgeMap(height: number, edge: number): SimMap {
   return { stem: 'MP99', name: 'LEDGE', ground, grid: groundGrid(ground), spawns: null, slots, respawns: [], notes: [] };
 }
 
+/**
+ * C4 (research 151 s10.8): a 30-high box at z -30..0 (its sides appflags 4: a hang), the floor at 0 round it; the
+ * Terrorists' slots far off (a test adaptation: synthetic geometry, as `map`).
+ */
+function hangMap(): SimMap {
+  const quad = (pts: number[], ditype: number, appflags = 0): WorldPoly => ({
+    modelName: 'worldmodel', path: 'worldmodel/q', region: 0, ditype, material: 25, ptcount: 4, cameratype: 0, appflags, points: Float32Array.from(pts),
+  });
+  const floor = (x0: number, z0: number, x1: number, z1: number, y: number): WorldPoly => quad([x0, y, z1, x1, y, z1, x1, y, z0, x0, y, z0], 3);
+  const h = 30, x0 = -10, z0 = -30, x1 = 10, z1 = 0;
+  const polys = [
+    floor(-1000, -1000, 1000, 1000, 0),
+    quad([x0, 0, z1, x1, 0, z1, x1, h, z1, x0, h, z1], 2, 4), quad([x0, 0, z0, x1, 0, z0, x1, h, z0, x0, h, z0], 2, 4),
+    quad([x0, 0, z0, x0, 0, z1, x0, h, z1, x0, h, z0], 2, 4), quad([x1, 0, z0, x1, 0, z1, x1, h, z1, x1, h, z0], 2, 4),
+    floor(x0, z0, x1, z1, h),
+  ];
+  const owners: CollisionOwner[] = polys.map((p, i) => ({ modelName: p.modelName, path: `${p.path}${i}`, first: i, count: 1 }));
+  const ground = packGround(PARAMS, polys, owners);
+  const slot = (side: 0 | 1, index: number, x: number, z: number): SpawnSlot => ({
+    side, index, position: [x, 0, z], onFloor: true, step: side === 0 ? 2 : 6, facing: side === 0 ? [1, 0] : [-1, 0], loc: { map: 0, x: 0, z: 0 },
+  });
+  const slots = [0, 1, 2, 3].flatMap((i) => [slot(0, i, -400, 400 + i * 50), slot(1, i, 400, 400 + i * 50)]);
+  return { stem: 'MP99', name: 'HANG', ground, grid: groundGrid(ground), spawns: null, slots, respawns: [], notes: [] };
+}
+
 class Client implements Conn {
   readonly events: ServerEvent[] = [];
   readonly frames: Uint8Array[] = [];
@@ -94,9 +120,18 @@ function setup(opts: ConstructorParameters<typeof Room>[2] = {}, m: SimMap = map
       now += 1000 / 60;
     }
   };
+  /** (5): `n` room steps in which player 1's link sends nothing (stalled) and player 2 sends a command at rest. */
+  const stall = (n: number): void => {
+    for (let i = 0; i < n; i++) {
+      const q = room.player(2)!;
+      room.binary(2, encodeCommands({ viewTick: room.tick, commands: [{ seq: q.sim.seq + 1, forward: 0, right: 0, yaw: q.sim.walker.state.yaw, pitch: 0, turn: 0, buttons: 0, stance: 0, weapon: 0 }] }));
+      room.step();
+      now += 1000 / 60;
+    }
+  };
   settle(warm);
   for (const c of [a, b]) c.events.length = 0;
-  return { room, a, b, settle };
+  return { room, a, b, settle, stall };
 }
 
 /** Lifts player `id` `height` over the floor and lets go: the room's mover falls as a walk-off does (`Walker.setAirborne`). */
@@ -106,23 +141,197 @@ function drop(room: Room, id: number, height: number): void {
   w.setAirborne(true);
 }
 
+describe('C4 in the room: the hang\'s jump-down falls unflagged (research 151 s10.8; one Walker, page and room)', () => {
+  it('a seat hangs off a 30 u wall and lets go: the room\'s walker is never lifted on a frame K, and lands on its contact frame', () => {
+    const { room } = setup({}, hangMap());
+    const p = room.player(1)!, w = p.sim.walker, t = p.sim.moves as Traversal;
+    w.place(0, 10, 12);
+    const send = (forward: number): void => {
+      for (const id of [1, 2]) {
+        const q = room.player(id)!;
+        room.binary(id, encodeCommands({ viewTick: room.tick, commands: [{ seq: q.sim.seq + 1, forward: id === 1 ? forward : 0, right: 0, yaw: id === 1 ? 0 : q.sim.walker.state.yaw, pitch: 0, turn: 0, buttons: 0, stance: 0, weapon: 0 }] }));
+      }
+      room.step();
+    };
+    for (let i = 0; i < 120 && t.climbPrompt() === null; i++) send(1);
+    expect(t.climbPrompt(), 'the CLIMB offer at the wall').not.toBeNull();
+    t.action();
+    for (let i = 0; i < 400 && t.state().kind !== 'hang'; i++) send(0);
+    expect(t.state().kind, 'hanging').toBe('hang');
+    for (let i = 0; i < 30; i++) send(0);
+    send(-1);                                                    // the stick back: the let-go
+    let lifted = false, dropped = false;
+    for (let i = 0; i < 400 && (w.airborne || !dropped); i++) {
+      send(0);
+      if (t.state().kind === 'hangDropFall') dropped = true;
+      if (dropped && w.airborne && Math.abs(w.state.y) < 1e-9) lifted = true;
+    }
+    expect(dropped, 'the jump-down ran').toBe(true);
+    expect(w.airborne).toBe(false);
+    expect(lifted, 'no frame-K lift: the jump-down pushes no flagged fall').toBe(false);
+  });
+});
+
+/** Whether the walker's last tick ended a game frame of its flight (its frame clock's own word; read-only). */
+const frameEnded = (w: Walker): boolean => (w as unknown as { airFrameEnded_: boolean }).airFrameEnded_;
+
+/** Player 1's running jump in the room (40 commands of the full stick, the press, 8 at rest), its walker then lifted `lift`. */
+function roomJump(lift: number) {
+  const s = setup();
+  const p = s.room.player(1)!, w = p.sim.walker;
+  s.settle(40, 1);
+  s.settle(1, 1, { buttons: Button.Jump });
+  expect(w.action?.name, 'the running jump\'s launch').toBe('launch');
+  s.settle(8);                                                   // past the wind-up
+  w.state.y += lift;
+  return { ...s, p, w };
+}
+
+describe('(1) in the room: the air push waits for the game frame after the launch\'s pop (FUN_00550ef0: D:L418169 before D:L418193)', () => {
+  it('a seat\'s running jump whose contact comes on the frame after the launch\'s pop is charged at that frame\'s contact speed, never lifted', () => {
+    // The flight with the floor out of reach: the pop's command, each frame's end height and speed.
+    const A = roomJump(2000);
+    const frames: { at: number; y: number; speed: number }[] = [];
+    let pop = -1;
+    for (let n = 1; n <= 200; n++) {
+      A.settle(1);
+      if (pop < 0 && A.w.action?.name !== 'launch') pop = n;
+      if (frameEnded(A.w)) frames.push({ at: n, y: A.w.state.y, speed: -A.w.state.vy });
+    }
+    expect(A.w.airborne).toBe(true);
+    const P = frames.findIndex((f) => f.at >= pop);
+    expect(P).toBeGreaterThan(0);
+    const [fp, fq] = [frames[P]!, frames[P + 1]!];
+    // Lifted so that frame P ends over the floor and frame P + 1 under it: the contact AT the pop's next frame.
+    const B = roomJump(2000 - (fp.y + fq.y) / 2);
+    let lifted = false, landedAt = -1;
+    for (let n = 1; n <= 200 && B.w.airborne; n++) {
+      B.settle(1);
+      if (B.w.airborne && Math.abs(B.w.state.y) < 1e-9) lifted = true;
+      if (!B.w.airborne) landedAt = n;
+    }
+    expect(lifted, 'no frame-K lift in the room\'s walker').toBe(false);
+    expect(landedAt, 'landed on the command that ends frame P + 1').toBe(fq.at);
+    expect(B.w.landing!.speed, 'charged at the contact frame\'s speed').toBeCloseTo(fq.speed, 6);
+    expect(B.w.landing!.cls, 'a flight past the launch: deadly either way').toBe(3);
+    expect(B.p.alive).toBe(false);
+    expect(B.a.of('kill')).toHaveLength(1);
+  });
+});
+
+/** `map()`'s floor with a 1 u seam across x 2.5..3.5 (no polygon there): a probe whose column falls in it misses. */
+function seamMap(): SimMap {
+  const poly = (x0: number, x1: number, path: string): WorldPoly => ({
+    modelName: 'worldmodel', path, region: 0, ditype: 3, material: 25, ptcount: 4, cameratype: 0,
+    points: Float32Array.from([x0, 0, 1000, x1, 0, 1000, x1, 0, -1000, x0, 0, -1000]),
+  });
+  const owners: CollisionOwner[] = [{ modelName: 'worldmodel', path: 'worldmodel/floor0', first: 0, count: 2 }];
+  const ground = packGround(PARAMS, [poly(-1000, 2.5, 'worldmodel/west'), poly(3.5, 1000, 'worldmodel/east')], owners);
+  return { ...map(), name: 'SEAM', ground, grid: groundGrid(ground) };
+}
+
+describe('(2) in the room: a probe miss on the push\'s frame clears that push\'s flag (FUN_005b0420 D:L467096-467097; D4:L508317-508318)', () => {
+  it('a seat placed 85 u up with 60 u/s along +x, its first air frame\'s probe in the seam: charged at its contact frame 25 (196.03, f 0.379), not 26', () => {
+    const { room, a, settle } = setup({}, seamMap());
+    const p = room.player(1)!, w = p.sim.walker;
+    expect(w.place(0, 1, 0)).toBe(true);
+    w.state.vx = 60; w.state.vz = 0;                             // carried into the air by `takeOff`
+    w.state.y += 85;
+    w.setAirborne(true);
+    settle(3);                                                   // the port's first air frame: three ticks, its probe at x 3
+    expect(Math.abs(w.state.x), 'the miss put the body back at the last hit, x 0').toBeLessThan(1e-9);
+    let lifted = false;
+    for (let i = 0; i < 120 && w.airborne; i++) {
+      settle(1);
+      if (w.airborne && Math.abs(w.state.y) < 1e-9) lifted = true;
+    }
+    expect(w.airborne).toBe(false);
+    expect(lifted, 'no frame-K lift: the miss cleared the push\'s flag on its own frame').toBe(false);
+    expect(w.landing!.speed).toBeCloseTo(25 * 235 * (525 / 15734), 6);
+    const f = fallDamageFraction(w.landing!.speed);
+    expect(f).toBeCloseTo(0.379, 3);
+    MP_HEALTH.forEach((max, i) => expect(p.health.hp[i], `part ${i}`).toBeCloseTo(max * (1 - f), 9));
+    expect(a.of('hurt')).toHaveLength(1);
+  });
+});
+
+describe('(5) in the room: a dropped stretch mid-jump runs the launch out with the body held, so an ORDINARY jump pushes the flagged fall', () => {
+  /**
+   * The second reader's finding (5) on C105 6a606ee91f (research 151 s10.6's "[b] arms past the apex" and "only flights longer
+   * than 2.21 s", qualified in s10.10). The room lays a dropped stretch of a seat's commands with the body held: each
+   * command one tick of the mover's clocks (`Walker.elapse` -> `runClocks`, `room.ts` `dropStretch`; HIGH-1, LOW-1, LATER
+   * 136), no movement. A stall and a flood whose cut falls just after a running jump's take-off so runs the launch's 2.21 s
+   * clip out while the body hangs mid-rise; the next movement ticks find it airborne with neither the launch nor the fall
+   * on top and push `Jump fall` with the flag (the airborne branch's rule, D:L466816-466828, D:L466956-466970) while it is
+   * still RISING; it then lands a frame after contact (D:L456314-456323, D:L456496-456516), 7.84 u/s more, far under the
+   * light speed 170.70: no damage, no class change. The page, which ran those ticks, lands its jump in the launch on contact
+   * (its snapshot corrects the room's difference of one frame). The port's netcode, not the original's (it has no dropped
+   * commands); the rule applied to the state the drop leaves is the original's.
+   */
+  it('a seat\'s commands stalled and cut mid-jump: the room pushes the flagged fall while the body rises and lands it a frame after contact, unhurt', () => {
+    const { room, a, settle, stall } = setup();
+    const p = room.player(1)!, w = p.sim.walker;
+    settle(40, 1);
+    settle(1, 1, { buttons: Button.Jump });
+    expect(w.action?.name, 'the running jump\'s launch').toBe('launch');
+    settle(9);                                                    // past the wind-up: the body rises
+    expect(w.airborne).toBe(true);
+    expect(w.state.vy, 'rising').toBeGreaterThan(0);
+    const flagged = (): boolean => (w as unknown as { fleFlag_: boolean }).fleFlag_;
+    const pending = (): boolean => (w as unknown as { landPending_: boolean }).landPending_;
+    const log: { action: string | undefined; vy: number; y: number; air: boolean; flag: boolean; pending: boolean }[] = [];
+    const tick = w.tick.bind(w);
+    w.tick = ((input: Parameters<Walker['tick']>[0], dt?: number): void => {
+      tick(input, dt);
+      log.push({ action: w.action?.name, vy: w.state.vy, y: w.state.y, air: w.airborne, flag: flagged(), pending: pending() });
+    }) as Walker['tick'];
+    // The link stalls 760 ticks, then the page's 760 commands come at once: the intake keeps 600 and cuts the oldest 160
+    // -- the ticks right after the take-off -- which the next step lays as a dropped stretch (`room.takeDrops`' 'cut').
+    const from = p.sim.seq;
+    stall(760);
+    const burst: Command[] = Array.from({ length: 760 }, (_, i) => ({ seq: from + 1 + i, forward: 0, right: 0, yaw: w.state.yaw, pitch: 0, turn: 0, buttons: 0, stance: 0, weapon: 0 }));
+    for (let i = 0; i < burst.length; i += 16) room.binary(1, encodeCommands({ viewTick: room.tick, commands: burst.slice(i, i + 16) }));
+    room.takeDrops();
+    stall(1);
+    expect(room.takeDrops()?.['command: cut'], 'the cut laid as a dropped stretch').toBe(1);
+    for (let i = 0; i < 120 && w.airborne; i++) stall(1);
+    expect(w.airborne, 'landed').toBe(false);
+    const first = log[0]!;
+    expect(first.action, 'the launch ran out in the dropped stretch').not.toBe('launch');
+    expect(first.vy, 'the body still rising at the first movement tick after it').toBeGreaterThan(0);
+    const pushedRising = log.findIndex((r) => r.action === 'fall' && r.flag && r.vy > 0);
+    expect(pushedRising, 'the fall pushed with the flag while the body rose').toBeGreaterThanOrEqual(0);
+    const lift = log.findIndex((r) => r.air && r.pending);
+    expect(lift, 'a frame-K lift on the floor').toBeGreaterThan(pushedRising);
+    const contact = -log[lift]!.vy;
+    expect(w.landing!.speed, 'landed a frame after contact: the contact speed + g dt').toBeCloseTo(contact + 235 * (525 / 15734), 6);
+    expect(w.landing!.speed, 'under the light speed: no damage').toBeLessThan(170.70);
+    expect(w.landing!.cls).toBe(0);
+    expect(p.health.hp).toEqual([...MP_HEALTH]);
+    expect(a.of('hurt')).toEqual([]);
+  });
+});
+
 describe('a fall the room measures (research 151; FUN_005ac1f0 D:L464866-464960)', () => {
   it('a landing over the light speed takes max x f off every part and tells the victim\'s page with hurt, part 3 (BODY), no flinch', () => {
     const { room, a, b, settle } = setup();
     const p = room.player(1)!;
     expect(p.alive).toBe(true);
     // sqrt(2 x 235 x 85) = 199.9 a second, between the light and the heavy; the fall steps at the 30 Hz game frame
-    // (PF-03, research 208), adding g x dt before it moves the height (`FUN_0059b440`): 25 frames cover 85.03, so the
-    // contact is 25 x 235 x 525/15734 = 196.03 a second.
+    // (PF-03, research 208), adding g x dt before it moves the height (`FUN_0059b440`): 25 frames cover 85.03, the
+    // contact frame. The placed drop falls under the flag (FALL_FLAG_PLACED_READING 'flagged', LATER 2652; research 151
+    // s10.4): it lands on frame 26 at 26 x 235 x 525/15734 = 203.87 a second, f 0.497. *Was* (the port's own law,
+    // unflagged): the landing on frame 25, 196.03, f 0.379. R145's measured 75 u (0.381) and 90 u (0.614) rows bracket
+    // 85 u around the new value.
     drop(room, 1, 85);
     settle(90);
     const landing = p.sim.walker.landing!;
     expect(landing).not.toBeNull();
     expect(landing.cls).toBe(1);
-    expect(landing.speed).toBeCloseTo(25 * 235 * (525 / 15734), 6);
+    expect(landing.speed).toBeCloseTo(26 * 235 * (525 / 15734), 6);
     const f = fallDamageFraction(landing.speed);
-    expect(f).toBeGreaterThan(0.37);                     // 0.379 at 196.03 (0.42-0.5 when the fall stepped at 60 Hz)
-    expect(f).toBeLessThan(0.39);
+    expect(f).toBeGreaterThan(0.49);                     // 0.497 at 203.87
+    expect(f).toBeLessThan(0.50);
     MP_HEALTH.forEach((max, i) => expect(p.health.hp[i], `part ${i}`).toBeCloseTo(max * (1 - f), 9));
     expect(p.health.armour).toEqual([...MP_ARMOUR]);
     expect(p.alive).toBe(true);
@@ -305,8 +514,8 @@ describe('a fall the room measures (research 151; FUN_005ac1f0 D:L464866-464960)
     drop(room, 1, 85);
     settle(90);
     const f = fallDamageFraction(p.sim.walker.landing!.speed);
-    expect(f).toBeGreaterThan(0.37);
-    expect(f).toBeLessThan(0.39);
+    expect(f).toBeGreaterThan(0.49);                     // the placed drop's flagged landing, as above (was 0.37-0.39)
+    expect(f).toBeLessThan(0.50);
     MP_HEALTH.forEach((m, i) => expect(p.health.hp[i], `part ${i}`).toBeCloseTo(m * (1 - f), 9));
     expect(a.of('hurt')).toHaveLength(1);
     const deadly = setup();

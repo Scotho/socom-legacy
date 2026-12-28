@@ -50,8 +50,23 @@ function quad(pts: number[], ditype: number, appflags = 0): WorldPoly {
   };
 }
 
+/**
+ * A ground slab in the corner order x0 z0, x1 z0, x1 z1, x0 z1: its own normal points DOWN by the original's convention
+ * (research 281 s8). Kept for `crateWorld`, whose polygons are `climbInterrupt.parity.test.ts`'s own, under owners made
+ * without a node (met from either side, `@s2u/scene` probe.ts `GRAPHLESS_OWNER_SIDES_ADAPTATION`).
+ */
 function floorPoly(x0: number, z0: number, x1: number, z1: number, y: number): WorldPoly {
   return quad([x0, y, z0, x1, y, z0, x1, y, z1, x0, y, z1], 3);
+}
+
+/**
+ * `synthetic-flat`'s ground, wound with its own normal UP, as the disc's floors are: `scene` gives its owner a node's
+ * flag word, and the down probe is one-sided on a node (MP61-SLIDE-FALL, research 281 s8, probe.ts `firstHit`), so the
+ * slab wound the other way is a back face from above and the walker finds no floor to be placed on. (Was `floorPoly`'s
+ * order: face DOWN, met only while the probe took either side.)
+ */
+function groundPoly(x0: number, z0: number, x1: number, z1: number, y: number): WorldPoly {
+  return quad([x0, y, z0, x0, y, z1, x1, y, z1, x1, y, z0], 3);
 }
 
 function scene(polys: WorldPoly[]): { walker: Walker; traversal: Traversal } {
@@ -87,7 +102,7 @@ function crateWorld(): { walker: Walker; traversal: Traversal } {
 }
 
 function flatWorld(): { walker: Walker; traversal: Traversal } {
-  return scene([floorPoly(-500, -500, 500, 500, 0)]);
+  return scene([groundPoly(-500, -500, 500, 500, 0)]);
 }
 
 function fixturesDir(): string {

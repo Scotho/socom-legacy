@@ -1,4 +1,4 @@
-import type { EffectCondition, EffectOp, EffectProgram } from '@s2u/scene';
+import { GameFrameAccumulator, type EffectCondition, type EffectOp, type EffectProgram } from '@s2u/scene';
 import { ZANIM_CAMERA_INDOORS, ZANIM_PLAYER_INDOORS } from '@s2u/sound';
 import { evaluateCondition } from './roundCues';
 
@@ -149,11 +149,18 @@ export const WAIT_EQUALITY_HOLD_READING = 1e-9;
 
 /**
  * COUNTED_WAIT_FRAME_READING (LATER 1426 Q2; research 89 s1, research 101; reading, pending review): a counted WAIT (flag
- * 0x10) counts the port's ticks -- 1/60 s in the room, the display's frame on the page -- where the original's counts its
- * game frame (525/15734 s, `@s2u/scene` gameFrame). Whether MISSION R8's "everything else continuously" makes a frame
- * count the game frame is the owner's (HUMAN_TASKS H494); until then the port's tick.
+ * 0x10) counts the original's game frames (525/15734 s, `@s2u/scene` `GAME_FRAME_DT`) -- the owner's ruling H494
+ * (2026-12-13, R2503: "scripted WAIT timing in the ORIGINAL's game frames"); before it, the port's ticks (1/60 s in the
+ * room, the display's frame on the page). The original's count: the begin zeroes it (`FUN_0025ed50` D:L108436-108438;
+ * r0004 `FUN_0025f8c0` D4:L114865-114867), each tick adds one, the begin's tick the first, done once it is greater than
+ * its limit (r0004 0x25f868-0x25f8b0, r0001 0x25ecf8-0x25ed44: ELF bytes, in neither decompiled export; research 89
+ * s1.1), its tick once a game frame. The port: the begin's tick is the first; each game frame of the runner's time after it adds one, through
+ * the shared accumulator (`GameFrameAccumulator`: a frame due on its boundary counted, at most `GAME_FRAME_MAX_STEPS` a
+ * tick -- a stalled tick is stretched, as the console stretches a frame, not caught up); dt is never touched. On a game
+ * frame's grid it ends N ticks after its begin, as the original; on the room's 1/60 grid 100 frames end on tick 201.
+ * The reading is the begin's alignment: the original's begin falls on its frame grid, the port's within a tick.
  */
-export const COUNTED_WAIT_FRAME_READING = 'the port\'s tick, until H494 rules' as const;
+export const COUNTED_WAIT_FRAME_READING = 'the original\'s game frame, counted from the begin tick (H494)' as const;
 
 /**
  * ZANIM_TIMELESS_STEP_READING (the while-census review's finding 2, 2026-12-04; research 89 s1.1, s16; reading, pending
@@ -176,6 +183,8 @@ interface WaitState {
   comp: number;
   frames: number | null;
   count: number;
+  /** H494 (COUNTED_WAIT_FRAME_READING): a counted wait's game frames since its begin tick; null for a timed one. */
+  gameFrames: GameFrameAccumulator | null;
 }
 
 interface SeqState {
@@ -261,10 +270,14 @@ export class EffectRun {
     }));
   }
 
-  /** `CALL_SEQUENCE`: the named sequence starts again from its top. */
-  callSequence(name: string): void {
+  /**
+   * `CALL_SEQUENCE`: the named sequence starts again from its top. `caller`, the sequence making the call, is left as it
+   * is: it is running, and the original starts only an idle one (`FUN_00269b00` D:L114701-114760; the wider rule, LATER
+   * 1195).
+   */
+  callSequence(name: string, caller = -1): void {
     this.program.sequences.forEach((s, i) => {
-      if (s.name !== name || i === this.program.cleanup) return;
+      if (s.name !== name || i === this.program.cleanup || i === caller) return;
       Object.assign(this.seqs[i]!, { pc: 0, done: false, tick: null, wait: null, loops: 0, loopTime: 0 });
     });
   }
@@ -336,15 +349,20 @@ export class EffectRun {
         // LATER 1426 (research 89 s1; reading, pending review): the WAIT's tick, r0004 0x25f7c0-0x25f8bc (r0001's at
         // 0x25ec50-0x25ed4c; the menus' copy `@s2u/ui` zanimRuntime, research 106). Timed: held while dt + elapsed is at or
         // under the seconds (equality holds; WAIT_EQUALITY_HOLD_READING), the whole dt spent; once past, done with
-        // dt - max(0, seconds - elapsed) handed to the next command in the same tick. Counted: one a tick from its begin
-        // tick, done once the count passes its limit, dt untouched (COUNTED_WAIT_FRAME_READING).
+        // dt - max(0, seconds - elapsed) handed to the next command in the same tick. Counted: one on its begin tick, then
+        // one a game frame of this runner's time (H494), done once the count passes its limit, dt untouched
+        // (COUNTED_WAIT_FRAME_READING).
         const w = s.wait;
         if (w.frames === null) {
           const sum = w.elapsed + dt;
           const comp = w.comp + (Math.abs(w.elapsed) >= Math.abs(dt) ? (w.elapsed - sum) + dt : (dt - sum) + w.elapsed);
           if (sum + comp <= w.seconds + WAIT_EQUALITY_HOLD_READING) { w.elapsed = sum; w.comp = comp; return; }
           dt = Math.max(0, dt - Math.max(0, w.seconds - (w.elapsed + w.comp)));
-        } else if (++w.count <= w.frames) return;
+        } else {
+          // H494: the begin's tick is the first; each game frame of this runner's time after it adds one
+          w.count = w.count === 0 ? 1 : w.count + (w.gameFrames ? w.gameFrames.advance(dt) : 1);
+          if (w.count <= w.frames) return;
+        }
         s.wait = null;
         s.pc++;
         continue;
@@ -365,8 +383,8 @@ export class EffectRun {
           // range drawn once over the seconds -- and the dispatcher calls the tick in the same call (r0004
           // 0x26b32c-0x26b388; `FUN_0026a6e0` D:L115199-115211): on round the loop, with this tick's dt.
           s.wait = op.frames !== null
-            ? { seconds: 0, elapsed: 0, comp: 0, frames: op.frames, count: 0 }
-            : { seconds: op.seconds + (op.range ? op.range * this.host.random(this) : 0), elapsed: 0, comp: 0, frames: null, count: 0 };
+            ? { seconds: 0, elapsed: 0, comp: 0, frames: op.frames, count: 0, gameFrames: new GameFrameAccumulator() }   // H494
+            : { seconds: op.seconds + (op.range ? op.range * this.host.random(this) : 0), elapsed: 0, comp: 0, frames: null, count: 0, gameFrames: null };
           continue;
         }
         case 'loop': {
@@ -378,7 +396,7 @@ export class EffectRun {
           return;                                   // once a tick: the sequence runs again from its start next tick
         }
         case 'stopSequence': this.stopSequence(op.sequence); s.pc++; continue;
-        case 'callSequence': this.callSequence(op.sequence); s.pc++; continue;
+        case 'callSequence': this.callSequence(op.sequence, index); s.pc++; continue;
         case 'pauseAnimation':
           // Index 0 (`NA`) names the animation itself (the torches'): paused, it stays alive with its sources.
           if (op.anim === this.program.name || op.anim === 'NA') { this.paused = true; s.pc++; return; }

@@ -389,7 +389,7 @@ describe('the review\'s holes, on inline samples (the PLAT-02 fix round)', () =>
   });
 
   it('(a) finds a template-literal import, a quoted export name and both kinds of require', () => {
-    expect(specifiers('const v = await import(`@s2u/viewer`);')).toEqual(['@s2u/viewer']);
+    expect(specifiers('const v = await import(`@s2u/archive`);')).toEqual(['@s2u/archive']);
     expect(specifiers('import { \'a-b\' as c } from \'@s2u/viewer\';')).toEqual(['@s2u/viewer']);
     expect(specifiers('const v = require(\'@s2u/viewer\');')).toEqual(['@s2u/viewer']);
     expect(specifiers('import v = require(\'@s2u/viewer\');')).toEqual(['@s2u/viewer']);

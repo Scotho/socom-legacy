@@ -183,10 +183,11 @@ for (const source of ['mobile', 'controller'] as const) {
       // The power follows the real time held (each throw checked in `finish`), so the short hold throws weaker only when
       // it was held less long; a slow host can hold the "short" as long as the full one (RC1, SwiftShader: 0.9029 short,
       // 0.8779 full). Compared when the bracket shows the short hold the shorter; otherwise said, never counted a pass.
-      // A short hold with no stall in its counted frames (`mustSeparate`: none past FAST_FRAME_MS) must be measured
-      // apart: there a short hold as long as the full one is the release's own delay, not the host (the review's F1).
+      // A short hold with no stall in the frames its counted time can span (`mustSeparate`: none past FAST_FRAME_MS, the
+      // frame before the first counted one included, #1086) must be measured apart: there a short hold as long as the
+      // full one is the release's own delay, not the host (the review's F1).
       if (mustSeparate(holds[0]!)) {
-        expect(shorterHold(holds[0]!, holds[1]!), `${stance}: the short hold, no counted frame over ` +
+        expect(shorterHold(holds[0]!, holds[1]!), `${stance}: the short hold, no frame in its bracket over ` +
           `${holds[0]!.longestFrameMs.toFixed(1)} ms (median ${holds.map(h => h.frameMs.toFixed(1)).join('/')} ms), ` +
           `is measurably the shorter (${JSON.stringify(holds)})`).toBe(true);
       }
@@ -195,12 +196,12 @@ for (const source of ['mobile', 'controller'] as const) {
       } else {
         unmeasured(`${stance}: short vs full not compared -- the short hold was not measurably the shorter ` +
           `(short ${holds[0]!.heldLowS.toFixed(3)}-${holds[0]!.heldHighS.toFixed(3)} s, ` +
-          `full ${holds[1]!.heldLowS.toFixed(3)}-${holds[1]!.heldHighS.toFixed(3)} s; the short hold's longest counted ` +
-          `frame ${holds[0]!.longestFrameMs.toFixed(1)} ms, median ${holds.map(h => h.frameMs.toFixed(1)).join('/')} ms)`);
+          `full ${holds[1]!.heldLowS.toFixed(3)}-${holds[1]!.heldHighS.toFixed(3)} s; the short hold's longest frame in its ` +
+          `bracket ${holds[0]!.longestFrameMs.toFixed(1)} ms, median ${holds.map(h => h.frameMs.toFixed(1)).join('/')} ms)`);
       }
-      if (mustToss(holds[0]!)) tossDemanded = true;
+      if (mustToss(holds[0]!, stance)) tossDemanded = true;
     }
-    // A toss is owed where a short hold's counted time cannot reach 0.6 (`mustToss`); the clip check above holds each
+    // A toss is owed where a short standing or prone hold's counted time cannot reach 0.6 (`mustToss`); the clip check above holds each
     // throw's clip to its power either way.
     if (tossDemanded || tosses > 0) {
       expect(tosses, 'at least one short hold threw under 0.6, so a toss clip was played').toBeGreaterThan(0);

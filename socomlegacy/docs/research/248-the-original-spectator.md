@@ -2,7 +2,7 @@
 
 For sprint 35 PT-19; research 244 remains the playtest owner's replay-viewer note.
 
-By Craig's dot, 2026-10-08; **reading, pending verification of the review corrections**. The independent whole-note
+By Scotho's dot, 2026-10-08; **reading, pending verification of the review corrections**. The independent whole-note
 review returned PASS WITH FINDINGS (high) on 2026-10-08; its six wording corrections are incorporated here.
 F1's mode, initializer/constructor and X-cycle scope was also independently confirmed by the PT-19 reviewer.
 This note concerns the original

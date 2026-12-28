@@ -58,7 +58,7 @@ function fakeEdits(personas: PersonaRecord[] = []) {
     setPersonaGender: vi.fn((k: PersonaKey, g: 0 | 1) => { state.personas = state.personas.map((p) => (p.NAME === k.name ? { ...p, GENDER: g } : p)); return true; }),
     deletePersona: vi.fn((k: PersonaKey) => { state.personas = state.personas.filter((p) => p.NAME !== k.name); return true; }),
   };
-  const edits: ProfileCardEdits = { usable: () => true, slot: () => 1, personas: () => [...state.personas], taunts: () => [...state.taunts], messages: () => [...state.messages], ...spies };
+  const edits: ProfileCardEdits = { atSlot: () => edits, usable: () => true, slot: () => 1, personas: () => [...state.personas], taunts: () => [...state.taunts], messages: () => [...state.messages], ...spies };
   return { edits, spies, state };
 }
 const json = (v: unknown, status = 200) => () => new Response(JSON.stringify(v), { status });
@@ -151,9 +151,9 @@ describe('the Profile\'s rows push the Persona and Service record screens (no "C
     expect([b.ctl.S.screen, b.ctl.S.item[PROFILE]]).toEqual(['home', 0]);
   });
 
-  it('signed out: the card\'s personas are a row too, beside Sign in; the sample adapters (no profile adapter) keep "Coming"', async () => {
+  it('signed out: the card\'s personas are a row too, and no Sign in row (LATER 292: the account button\'s menu has it); the sample adapters (no profile adapter) keep "Coming"', async () => {
     const b = boot();
-    expect(homeItems('profile', b.ctl.S, b.a).map((x) => [x.title, x.act])).toEqual([['Service record', 'signin'], ['Replays', 'replays'], ['Loadouts', 'loadout-sides'], ['Profiles', 'persona'], ['Sign in', 'signin']]);
+    expect(homeItems('profile', b.ctl.S, b.a).map((x) => [x.title, x.act])).toEqual([['Service record', 'signin'], ['Replays', 'replays'], ['Loadouts', 'loadout-sides'], ['Profiles', 'persona']]);
     page!.dispose();
     page = bootConsole(document, window, sampleAdapters(), { keymap: true });
     const S = page.ctl.S;
@@ -166,7 +166,7 @@ describe('the Persona screen', () => {
   it('the card\'s personas as ActionList rows, the signed-in one marked; New persona; the match name; Cross opens a persona\'s editor', async () => {
     const b = boot({ s: fakeSession('Viper', 'tk') });
     await openRow(b, 'Viper');
-    expect(titles()).toEqual(['Hawk', 'Viper', 'New persona', 'Match name']);
+    expect(titles()).toEqual(['Hawk', 'Viper', 'Save to card', 'Match name']);
     expect(text('#stage .cx-rlist > .cx-r:nth-child(2) .cx-r__value')).toBe('SIGNED IN');
     expect(text('#stage .cx-rlist')).toContain('Server: lobby.test:10075');
     expect(text('#stage .cx-rlist')).toContain('Old');
@@ -175,7 +175,7 @@ describe('the Persona screen', () => {
     b.ctl.press('down');
     b.ctl.press('cross');
     expect([b.ctl.S.screen, text('#stage .cx-title')]).toEqual(['personaEdit', 'Viper']);
-    expect(titles()).toEqual(['Home town', 'Gender', 'Taunt 1', 'Taunt 2', 'Taunt 3', 'Taunt 4', 'Taunt 5', 'Message 1', 'Message 2', 'Message 3', 'Message 4', 'Message 5', 'Delete persona']);
+    expect(titles()).toEqual(['Home town', 'Gender', 'Taunt 1', 'Taunt 2', 'Taunt 3', 'Taunt 4', 'Taunt 5', 'Message 1', 'Message 2', 'Message 3', 'Message 4', 'Message 5', 'Remove from card']);
     expect(titles()).toHaveLength(PERSONA_EDIT_ROWS);
     expect(text('#stage .cx-rlist .is-focused .cx-r__value, #stage .cx-rlist .is-focused .cx-r__choice')).toBe('Reno');
     b.ctl.press('circle');
@@ -266,10 +266,10 @@ describe('the editors through the on-screen keyboard (the sign-in dialog\'s fiel
   it('a new persona: its name and home town through the keyboard, the gender a roller, Create files it under the universe read', async () => {
     const b = boot();
     await openRow(b, 'Personas on this card');
-    walkTo(b, 'New persona');
+    walkTo(b, 'Save to card');
     b.ctl.press('cross');
     expect(b.ctl.S.screen).toBe('personaNew');
-    expect(titles()).toEqual(['Name', 'Home town', 'Gender', 'Create persona']);
+    expect(titles()).toEqual(['Name', 'Home town', 'Gender', 'Save to card']);
     expect(text('#stage')).toContain('Server: lobby.test:10075');
     b.ctl.press('cross');
     oskType(b, 'Cobra');
@@ -279,18 +279,18 @@ describe('the editors through the on-screen keyboard (the sign-in dialog\'s fiel
     b.ctl.press('right');
     expect(text('#stage .cx-rlist .is-focused .cx-r__value, #stage .cx-rlist .is-focused .cx-r__choice')).toBe('Female');
     b.ctl.press('down');
-    expect(cross(b)).toBe('Create');
+    expect(cross(b)).toBe('Save');
     b.ctl.press('cross');
     expect(b.f.spies.createPersona).toHaveBeenCalledWith({ name: 'Cobra', host: 'lobby.test', port: 10075, town: '', gender: 1 });
     // After a create, its home town (the section's focus rule): the new persona's editor on its first row.
     expect([b.ctl.S.screen, text('#stage .cx-title'), focusedTitle()]).toEqual(['personaEdit', 'Cobra', 'Home town']);
-    expect(b.ctl.S.toast).toBe('Persona Cobra created');
+    expect(b.ctl.S.toast).toBe('Cobra saved to card');
   });
 
   it('a new persona refused (a name already held) says so on the warn line and stays', async () => {
     const b = boot();
     await openRow(b, 'Personas on this card');
-    walkTo(b, 'New persona');
+    walkTo(b, 'Save to card');
     b.ctl.press('cross');
     b.ctl.press('cross');
     oskType(b, 'Hawk');
@@ -298,7 +298,7 @@ describe('the editors through the on-screen keyboard (the sign-in dialog\'s fiel
     for (let i = 0; i < 3; i++) b.ctl.press('down');
     b.ctl.press('cross');
     expect(b.ctl.S.screen).toBe('personaNew');
-    expect(b.ctl.S.legendError).toBe('You already have a persona by that name');
+    expect(b.ctl.S.legendError).toBe('That profile is already saved on this card');
     expect(b.f.spies.createPersona).not.toHaveBeenCalled();
   });
 
@@ -350,13 +350,13 @@ describe('Circle: an open field cancels first, then the screen goes back', () =>
   it('on the new persona\'s screen Circle is Cancel: nothing created, back on New persona', async () => {
     const b = boot();
     await openRow(b, 'Personas on this card');
-    walkTo(b, 'New persona');
+    walkTo(b, 'Save to card');
     b.ctl.press('cross');
     b.ctl.press('cross');
     oskType(b, 'Cobra');
     b.ctl.press('circle');                                          // the field
     b.ctl.press('circle');                                          // the screen
-    expect([b.ctl.S.screen, focusedTitle()]).toEqual(['persona', 'New persona']);
+    expect([b.ctl.S.screen, focusedTitle()]).toEqual(['persona', 'Save to card']);
     expect(b.f.spies.createPersona).not.toHaveBeenCalled();
   });
 });
@@ -366,8 +366,8 @@ describe('Delete behind the console\'s Confirm, starting on No', () => {
     const b = boot();
     await openRow(b, 'Personas on this card');
     b.ctl.press('cross');
-    walkTo(b, 'Delete persona');
-    expect(cross(b)).toBe('Delete');
+    walkTo(b, 'Remove from card');
+    expect(cross(b)).toBe('Remove');
     b.ctl.press('cross');
     expect([b.ctl.S.overlay, b.ctl.S.confirmKind, b.ctl.S.confirmRow]).toEqual(['confirm', 'persona-delete', 0]);
     expect(text('#overlay .cx-dialog__lead')).toBe(PERSONA_WORDS.deleteLead('Hawk'));
@@ -383,9 +383,9 @@ describe('Delete behind the console\'s Confirm, starting on No', () => {
     b.ctl.press('cross');                                           // Yes
     expect(b.f.spies.deletePersona).toHaveBeenCalledWith({ host: 'lobby.test', port: 10075, name: 'Hawk' });
     expect(b.ctl.S.screen).toBe('persona');
-    expect(titles()).toEqual(['Viper', 'New persona', 'Match name']);
-    expect(focusedTitle()).toBe('New persona');                      // after a delete, New persona (the section's focus rule)
-    expect(b.ctl.S.toast).toBe('Persona Hawk deleted');
+    expect(titles()).toEqual(['Viper', 'Save to card', 'Match name']);
+    expect(focusedTitle()).toBe('Save to card');                      // after a delete, New persona (the section's focus rule)
+    expect(b.ctl.S.toast).toBe('Hawk removed from card');
   });
 });
 
@@ -456,7 +456,7 @@ describe('the locked lines (OT.R60: over every game page the card is the game\'s
       await openRow(b, 'Viper');
       expect(b.ctl.S.screen).toBe('persona');
       expect(text('#stage .cx-rlist > .cx-r:nth-child(2) .cx-r__value')).toBe('SIGNED IN');
-      walkTo(b, 'New persona');
+      walkTo(b, 'Save to card');
       expect(text('#stage .cx-rlist .is-focused .cx-r__hint')).toBe(edit);
       expect(cross(b)).toBeUndefined();
       b.ctl.press('cross');
@@ -480,7 +480,7 @@ describe('the locked lines (OT.R60: over every game page the card is the game\'s
       b.ctl.press('cross');
       expect([b.ctl.S.overlay, b.ctl.S.legendError]).toEqual([null, edit]);
       b.ctl.press('right');
-      walkTo(b, 'Delete persona');
+      walkTo(b, 'Remove from card');
       b.ctl.press('cross');
       expect(b.ctl.S.overlay).toBeNull();
       for (const s of Object.values(b.f.spies)) expect(s).not.toHaveBeenCalled();

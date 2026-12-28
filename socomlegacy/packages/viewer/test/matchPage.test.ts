@@ -244,6 +244,26 @@ describe('LCM-8 / LCM-16: the page renders each section from the stats route\'s 
     expect(el.textContent).toContain('Harrow<b>&"');
   });
 
+  it('lane NAMES: a deleted profile\'s seat (deleted: true) is its label as text -- no player link on the board, in the awards, at first blood or in the events', () => {
+    // central serves a deleted passwordless profile's seat as "Deleted player", `deleted: true` (STATS_DELETED_SEAT_ADAPTATION)
+    const d = fixture({}, {});
+    d.players[1] = { ...d.players[1]!, name: 'Deleted player', medal: 0, deleted: true } as typeof d.players[number];
+    d.events = d.events.map((e) => ({ ...e, actor: e.actor === 'Kestrel' ? 'Deleted player' : e.actor, target: e.target === 'Kestrel' ? 'Deleted player' : e.target }));
+    d.awards = { ...d.awards, firstBlood: { name: 'Deleted player', value: 1 } };
+    const el = page(d);
+    const row = [...el.querySelectorAll('table.sp-board tbody tr')].find((r) => text(r.querySelector('.project-ident-name')) === 'Deleted player')!;
+    expect(row).toBeDefined();
+    expect(row.querySelector('a')).toBeNull();
+    const tile = [...el.querySelectorAll('.sp-award')].find((t) => t.querySelector('.sp-award-label')?.textContent === 'First blood')!;
+    expect(text(tile.querySelector('.project-ident-name'))).toBe('Deleted player');
+    expect(tile.querySelector('a')).toBeNull();
+    expect(text(el.querySelector('.sp-round .sp-round-foot'))).toBe('4:12 · first blood Deleted player');
+    expect(el.querySelector('.sp-round')!.querySelector('.sp-round-foot a')).toBeNull();   // round 1's (round 2's is Cinder's, linked)
+    expect([...el.querySelectorAll('a')].some((a) => (a.getAttribute('href') ?? '').includes('Deleted'))).toBe(false);
+    // a live player is linked as before
+    expect([...el.querySelectorAll('a')].some((a) => a.getAttribute('href') === '/player/Ghostline')).toBe(true);
+  });
+
   it('the rounds: winner, how it ended, length, first blood -- in sentence case, capitals by CSS', () => {
     const rounds = [...page(fixture()).querySelectorAll('.sp-round')];
     expect(rounds).toHaveLength(3);
@@ -370,6 +390,17 @@ describe('LCM-8 / LCM-16: the page renders each section from the stats route\'s 
     expect(matchTitle(fixture())).toBe('Frostfire: SEALs win 2–1 · SOCOM II Legacy');
     expect(matchTitle(fixture({ live: true, ended: null, endedAt: null }))).toBe('LIVE · Frostfire: SEALs 2–1 Terrorists · SOCOM II Legacy');
     expect(matchTitle(fixture({}, { rounds: [{ round: 1, winner: 0, reason: 'x', ms: 1 }, { round: 2, winner: 1, reason: 'x', ms: 1 }] }))).toBe('Frostfire: Draw 1–1 · SOCOM II Legacy');
+  });
+
+  it('HS-041: a 6-5 with one round\'s report missing is still the SEALs\' win; every round stored, a live or open match, and an answer without the tallies as before', () => {
+    const rounds = (seals: number, terrorists: number): MatchPageData['rounds'] => Array.from({ length: seals + terrorists }, (_, i) => ({ round: i + 1, winner: i < seals ? 0 : 1, reason: 'x', ms: 1 }));
+    const players = [player({ name: 'Ghostline', side: 0, roundsWon: 6, roundsLost: 5 }), player({ name: 'Cinder', side: 1, roundsWon: 5, roundsLost: 6 })];
+    expect(matchTitle(fixture({}, { players, rounds: rounds(5, 5) }))).toBe('Frostfire: SEALs win 6–5 · SOCOM II Legacy');
+    expect(matchTitle(fixture({}, { players, rounds: rounds(6, 5) }))).toBe('Frostfire: SEALs win 6–5 · SOCOM II Legacy');
+    expect(matchTitle(fixture({ live: true, ended: null, endedAt: null }, { players, rounds: rounds(5, 5) }))).toBe('LIVE · Frostfire: SEALs 5–5 Terrorists · SOCOM II Legacy');
+    expect(matchTitle(fixture({ ended: null, endedAt: null }, { players, rounds: rounds(5, 5) }))).toBe('Frostfire: SEALs 5–5 Terrorists · SOCOM II Legacy');
+    const older = players.map(({ roundsWon: _w, roundsLost: _l, ...rest }) => rest) as unknown as MatchPageData['players'];
+    expect(matchTitle(fixture({}, { players: older, rounds: rounds(5, 5) }))).toBe('Frostfire: Draw 5–5 · SOCOM II Legacy');
   });
 });
 

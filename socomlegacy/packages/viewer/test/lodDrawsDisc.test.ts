@@ -94,7 +94,9 @@ describe('research 436 s4: the JOIN table names only measured maps', () => {
 
 const draws = async (stem: string): Promise<number> => {
   const view = buildWorld(await loadMap(new FsAssetSource(DISC), `RUN/${stem}.ZDB`));
-  return view.revealWorld.length + view.revealProps.length;
+  // XBOX-PERF piece 5 task 2: a merged run of a single placement's packets is one draw standing for `propPieces` of them;
+  // the band's cost is counted a packet, as before the arm (`revealProps` holds one task an object, as `propObjects`).
+  return view.revealWorld.length + view.propObjects.reduce((n, o) => n + ((o.userData['propPieces'] as number | undefined) ?? 1), 0);
 };
 
 describe.skipIf(!DISC)(`research 439: the band costs no draws the picture does not need, on the disc${SKIP}`, () => {

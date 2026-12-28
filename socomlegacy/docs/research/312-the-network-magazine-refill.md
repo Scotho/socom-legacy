@@ -262,13 +262,7 @@ offline.
 - **The respawn half** is the room's `rules === 'respawn'` (SUPPRESSION with RESPAWN on, `protocol.ts` L422; game
   `+0xdc`, the room's `RoundOverReport.respawn`). `RESPAWN_RULES_ENABLED` is off (L442, the owner's ruling of
   2026-09-29), so live games are classic and only the pistol half shows today; the respawn half is held by tests.
-- The room knows its records (`p.records[w]`, `magazine` = `Ammo_Capacity`) and has no round mode (research 251 §12.3);
-  the page's `Fire.ring` is the round's in a round mode, where the class is a launcher round's -- no refill, so no
-  page reload reaches the room in a round mode, as today. That rests on the kit table (the online parity sweep's WK-6,
-  2026-11-02): every launcher and rocket round has `NumMags` 1 (6 x 1, 8 x 1, 3 x 1, 1 x 1) and no carrier a
-  `ReloadDelay`, held by `match/test/launcherRoundReload.test.ts` over the readers' goldens; a table that gave a round a
-  second magazine (a modded or DLC one) would let a reload in its mode move the rifle's ring and read the carrier's
-  delay in `Room.reload` / `reloadPress`, which carry no mode (the comment in `Room.reload`). Latent; not built.
+- The room knows its records (`p.records[w]`, `magazine` = `Ammo_Capacity`). (The rest is not published.)
 
 ## 6. What NET-REFILL builds
 
@@ -454,24 +448,13 @@ one function and its count.
    four classes), `netCapLive` (`FUN_003cb8f0`, the empty pool's -1), `netCapRefuses(handId, live)` (`FUN_005c0ae0`'s
    test: the hand's record of the four classes and `live > 5`). Online is every port match (`SOLO_IS_NETWORK_READING`)
    and the local actor every command the room judges (its own console's). Pinned by `packages/viewer/test/netCap.test.ts`.
-2. **The room**: `throwGrenade` and `placeCharge` refuse `throw: net cap` (tallied, told the requester with the combat
-   report on, nothing spent, nothing broadcast -- as the room's other refusals of a throw), after the throw's rate and
-   before its geometry, and before the placing's own tests (the claymore's four, the wading, the ground) -- never for
-   C4, whose plant never asks `FUN_005c0ae0` (§10.1; F1 of the review: `placeCharge`, and the page's `startPlacing` as
-   `plantC4` reaches it):
-   `FUN_005c0ae0` answers before `FUN_005be9a0` runs. `launchRound`, `launchRocket` and `raiseLauncher` are unchanged
-   (§10.1: a launch is its carrier's; PAR-84's launcher clip refusals untouched). Pinned by
-   `packages/central/test/roomNetCap.test.ts`.
+2. **The room** refuses past the cap. Pinned by `packages/central/test/roomNetCap.test.ts`.
 3. **The page** (the same prediction where it gates the use: `grenade.ts` `startThrow`, the release request, and
    `startPlacing`, the placing's fire; with a bridged room-and-page case): built after the gameplay seat cleared its
    hunks (the file is that seat's) -- `GrenadeSource.online` (`matchThrow.ts`: `d.net() !== null`, the page predicting
    only where a room judges its throws), `GrenadeThrower.netCapRefused` over its own `live`, the release refused as a
    short tap and the placing not started (`NET_CAP_REFUSED_USE_PLACEHOLDER`). Pinned by
    `packages/viewer/test/grenadeNetCap.test.ts` and the bridged block of `packages/central/test/roomNetCap.test.ts`.
-- **Against the original.** The room judges at the throw's let-go command and at the charge's set-down -- what the page
-  sends -- where the original asks at the release request and at the placing's start. The owner's count cannot rise
-  between (no other use runs during a throw's clip or a placing), so the two can differ only through the empty pool (a
-  grenade of another's thrown in between).
 
 ### 10.5 Placeholders and readings
 
@@ -491,3 +474,97 @@ Each *note only* until code carries it (the ledger's rule); research 101 lists t
   (D:L475306-475308, D:L475338-475340). The room's `chargesDown` and the page's `placedCount` count every charge of the
   owner's set down -- the PMN and C4 among them. For the gameplay lane (research 85 §9.7.1, "the SEAL's charges down"):
   taken as its PAR-96 (the gameplay seat, 2026-10-14); not changed by NET-CAP.
+
+## 11. r0004's kit tick: a dead or remote body's weapon (A02, 2026-12-19)
+
+Lead L51 (`docs/atlas/LEADS.md`), LATER 1723; brief A02 of the r0004 lane. **reading, pending review** (transcribed from
+r0004's export "D4" and r0001's "D", both bodies read side by side by this author; no capture). r0004's kit tick
+`FUN_005c7ce0` (D4:L518266-518493) against r0001's `FUN_005c0fd0` (D:L476508-476690): the two differ by moved addresses
+(every callee and global renamed one for one) and by the four things below; nothing else in the bodies differs in effect
+(the float stores written byte by byte in D4 are the same stores as D's word stores: the three timers' zeroing,
+D4:L518316-518319 / D4:L518413-518416 / D4:L518463-518466 against D:L476560 / D:L476646 / D:L476673, and the `+0x8bc`
+reset at D4:L518478-518481 against D:L476685 -- that one writes -1.0 (bytes 00 00 80 bf, D's 0xbf800000), not zero, in
+both builds; the dry branch's ten item ids,
+D4:L518338-518340 against D:L476580-476583, are the same ten).
+
+### 11.1 What r0004 adds, term by term
+
+- **(a) The dry branch needs a living player's body.** Past the two paths' test (D4:L518375, D's D:L476616) r0004 asks
+  the body's (kit `+0x830`) byte `+0xe1` bit 0x10 -- the byte shifted left 0x3b as a 64-bit value tests bit 4 -- the
+  alive bit (D4:L518376), then the controller's (body `+0xc0`) vtable `+0x2c`, IsPlayer (D4:L518377-518382: a null
+  controller refuses; the same slot gates the tick's first block, D4:L518291-518294 / D:L476533-476538). Refused, the
+  branch does nothing: no click (`+0x88c` vtable `+0xc`, D4:L518383-518386), no reload (`FUN_005c9f60`, r0001's
+  `FUN_005c2a90`, D4:L518387-518388), no `FUN_005c5550` for the unpressed path (D4:L518389-518394), and the pull count
+  `kit+0x818` not raised (D4:L518396-518397) -- so it asks again next frame. r0001, superseded by r0004 (OT.R97): any
+  body (D:L476616-476633).
+- **(b) A remote controller skips the two automatic fire-mode cycles.** The cycle off a mode the slot can no longer fire
+  (the four tests of D4:L518418-518424, D's D:L476648-476654) and the default-mode selection from mode 0 (D4:L518433-
+  518459, D's D:L476657-476670) each call the switch (`FUN_005cbc50`, r0001's `FUN_005c4600`) only when the controller's
+  vtable `+0x34`, IsRemote, answers false or there is no controller (D4:L518425-518431, D4:L518438-518448,
+  D4:L518451-518457). After the fire timer's run-down and the `+0x8bc` block, an IsRemote controller clears bit 0x04 of
+  the kit's first byte (D4:L518484-518490); r0001 has no such clear. The bit is the kit's item-change bit, by the
+  reading LATER 2079 holds: with it set, `FUN_002bfc60` zeroes a remote shooter's waiting-shot count
+  (D4:L170966-170968). That is the last pulls of a burst sharing a frame with a weapon switch, not the dry branch.
+- **(c) Item 0xc1 skips the default-mode selection.** The selection's whole block now also needs the hand's item id
+  (`+0x7c`) not 0xc1 (-0x3f; D4:L518435; repeated, redundantly, on the 1-3 arm at D4:L518437). 0xc1 is 193, the
+  Detonator (viewer `firearms.ts` `LOCK_EXEMPT`'s list). r0001 ran the selection for it (D:L476659-476669). Why (an
+  endless loop on a switch that refuses a non-firearm, D:L476662-476665, is a guess) is not read.
+- **(d) The refill test's global.** r0001 reads `DAT_00437ce8 + 0xdc` (D:L476607), r0004 `DAT_004446f8 + 0xe0`
+  (D4:L518366), in the same place in the same test (the network flag `FUN_003d1db0` / `FUN_003f4000` is asked behind
+  it). In this function it is only the address and the offset that moved. *Was (the author's read): "that the field
+  is the same one is not confirmed".* **Layout, confirmed by the second reader (A02's fresh review, 2026-12-19; reading,
+  pending review):** from `+0xcc` upward every field of that global sits four bytes higher in r0004, and r0001's 13
+  reads of `+0xdc` line up site for site with r0004's 14 reads of `+0xe0` -- for example D:L451681 against D4:L492544,
+  the same test with its neighbour `+0xd2` moved to `+0xd6` alike (both lines re-read by this author, 2026-12-19). The
+  one read more in r0004 is not placed here.
+- **"Shotgun last-shell reload delay"** (the owner's page, AS-15): not in this function. Neither body arms a
+  `ReloadDelay`; the last-shell arm is `FUN_005c5340`'s (D:L479296-479320; r0004's twin not read here) -- the port's
+  `tryFire` `pressReload` for a pull of more than one projectile. A02 does not touch it.
+
+### 11.2 The port, term by term
+
+| term | r0004's rule | the port's seat | verdict |
+|---|---|---|---|
+| (a) alive bit | D4:L518375-518376 | viewer `fireCore.ts` `dryFrame` (no life test before A02) | **real difference** (the repeated empty click; the reload was already refused through `ready`, below): built, `KIT_DRY_BRANCH_LIVING_PLAYER_READING`, `FireSource.alive` lent by `matchFirearm.ts` (`!walk.isDead()`); RED 4e912e19ee (`dryBranch.test.ts`, three cases) |
+| (a) IsPlayer | D4:L518377-518382 | the page's one `Fire` is its own SEAL's (`matchFirearm.ts`); no page steps another body's kit; the room's bots (an adaptation) reload by their planner (`match/src/bots/botPlan.ts`), not by a kit tick | **already met** by structure: pinned (`dryBranch.test.ts`, "A02 pins") |
+| (b) IsRemote skip | D4:L518425-518457 | the page cycles modes only for its own SEAL (`matchFirearm.ts` `switchFireMode`, `takeKit.ts` `pickupFireMode`); the others' bodies hold no fire core and no mode (`remotePlayers.ts`, `remotePresentation.ts`, `remotePoseRules.ts`) | **already met** by structure: pinned (same pins) |
+| (b) bit 0x04 clear | D4:L518484-518490 | none: the kit's first byte's bit 0x04 has no port field | **no seat** here (the item-change bit: LATER 2079) |
+| (c) item 0xc1 | D4:L518435 | none: the port's default-mode selection (`accuracy.ts` `pickupFireMode`, `takeKit.ts`) runs for the two firearm slots only; the Detonator is a hand item (`FireSource.itemUp`), never the fire core's weapon | **no seat** |
+| (d) `+0xdc` -> `+0xe0` | D4:L518366 | `net/netRefill.ts` `netRefills` (the network flag) | no change (layout: confirmed by the second reader, 2026-12-19) |
+
+**What the fix is, said exactly (the second reader's F1, 2026-12-19).** Before A02 the port did NOT auto-reload a dead
+body: `beginReload`'s first gate is `FireSource.ready()`, and the page's `ready` already reads `!walk.isDead()`
+(viewer `matchFirearm.ts` ~:611; the Xbox prototype's `combatRuntime.ts` the same), so the reload was refused. What a
+dead player met was the REPEATED EMPTY CLICK: on the online unpressed path `dryFrame` emitted the dry click, the
+refused `beginReload` returned before the pull count was raised, and the next game frame clicked again -- once a
+frame for as long as the body lay dead with an empty refill weapon in hand. Row (a)'s "real difference" is that
+click; the reload half of r0004's branch was already met through `ready`. For players: a dead player's empty weapon
+no longer clicks.
+
+**What this head does NOT hold (the second reader's F2).** The worklist's item for this row also named a PENDING
+THROW carrying on past the death. That is no part of the kit tick and no part of this head: the port already drops a
+throwable's release at the death (viewer `grenadeCore.ts` `die()`; THROW-INTERRUPT, research 326 s2.4, r0001's
+`FUN_00547af0` -> `FUN_005b8920`), and r0004's own cleanup at death (EnterGhostState `r0004:0x00548800`, a ledger row
+of its own) is unread and unbuilt here. Nothing in s11 closes it.
+
+This part isn't published.
+
+### 11.3 Placeholders and readings
+
+| name | value | what it stands in for | what would settle it | status |
+|---|---|---|---|---|
+| `KIT_DRY_BRANCH_LIVING_PLAYER_READING` (in code: viewer `fireCore.ts`, `Fire.dryFrame`; the page's alive bit `FireSource.alive`, lent by `matchFirearm.ts` and, since A02's fold F1, by `xboxPrototype/combatRuntime.ts`) | `'living player'` (r0001's `'any body'` kept as the other value) | `FUN_005c7ce0` D4:L518375-518398 against `FUN_005c0fd0` D:L476616-476633 | a capture of r0004 online: a body killed with an empty weapon and the trigger held (no click, no reload while dead), and a remote player's empty weapon held on fire seen from another console (no click, reload or mode change heard or seen) | reading, pending review |
+
+**Not read:** why 0xc1 is excluded (c); r0004's `FUN_005c5340` twin
+(the last-shell arm). *Was:* "the writers of `DAT_004446f8 + 0xe0` (d)" -- settled as layout by the second reader
+(11.1 (d)).
+
+**Which controller classes answer IsPlayer and IsRemote (A02's review, F3; answered 2026-12-22 by the landing's two
+readers, reading, pending review).** A remote player's body and an AI's never enter r0004's dry branch, as in the port
+(no page steps another body's kit: 11.2). r0001's source (`docs/atlas/decomp/tree/src/gamez/`): `CRemoteCtrl::IsRemote`
+returns true and `CRemoteCtrl::IsPlayer` false (`zkit/remote_control.cpp:302-311`), the AI controller's `IsPlayer`
+false (`zseal/zseal.h:1594`), the base `IsRemote` false (`zseal/zseal.h:937`). r0004 holds the three bodies unchanged
+(`docs/atlas/data/r0004/twins/OVL2-0x00555340.jsonl`: 0x5e6250 -> 0x5eda20, 0x5e6260 -> 0x5eda30, 0x575c30 -> 0x57b010;
+D4:L539515-539519 returns 0, D4:L539524-539528 returns 1). Not checked: that r0004's class tables still hold them in
+slots `+0x2c` and `+0x34`, and the local SEAL controller's own `IsPlayer`. The capture named in 11.3 (a remote player's
+empty weapon held on fire, seen from another console) would prove it.

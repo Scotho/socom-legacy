@@ -1,3 +1,4 @@
+import { isMapVariant } from '@s2u/archive/mapNames';
 import type { ModernSession } from '../../modern/session';
 import type { MatchReportAdapter, MatchReportData, MatchReportPlayer, MatchReportView } from '../render/report';
 
@@ -74,6 +75,7 @@ export function reportDataOf(raw: unknown): MatchReportData {
       kills: whole(p['kills'], 'kills'), deaths: whole(p['deaths'], 'deaths'), score: whole(p['score'], 'score'),
       headShots: whole(p['headShots'], 'headShots'), hits: whole(p['hits'], 'hits'), shots: whole(p['shots'], 'shots'),
       assists: countOf(p['assists'], 'assists'),
+      roundsWon: countOf(p['roundsWon'], 'roundsWon'), roundsLost: countOf(p['roundsLost'], 'roundsLost'),
     };
   });
   const rounds = Array.isArray(played) ? (played as unknown[]).map((r) => ({ winner: sideOf(isObj(r) ? r['winner'] : null) })) : [];
@@ -81,7 +83,7 @@ export function reportDataOf(raw: unknown): MatchReportData {
   const endedAt = m['endedAt'];
   return {
     id, map: str(m['map']), mapName: str(m['mapName']),
-    ...(variant === 'day' || variant === 'night' ? { variant } : {}),
+    ...(isMapVariant(variant) ? { variant } : {}),
     mode: str(m['mode']), counted: m['counted'] === true, reason: str(m['reason']),
     startedAt, endedAt: typeof endedAt === 'number' && Number.isFinite(endedAt) ? endedAt : null,
     room: str(settings?.['lobbyName']),

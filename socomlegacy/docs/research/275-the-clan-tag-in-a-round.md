@@ -12,7 +12,7 @@
   the tag at the stats' +15 into `Clan_Description`; §6 the leader's tag post and the coloured name `FUN_002e7e70`),
   [155](155-the-stats-record-the-ladder-and-the-ranks.md) (§2.3: each console publishes its own player state, the medal at
   +0x42), [91](91-the-round.md) (§7 the 24 lobby records, §13 the tag's 16 bytes at +0x2e), [227](227-voice-ui.md) (§3
-  `TALKER_CLAN_PARKED_READING`) and [264](264-the-results-path-and-the-ladders-guards.md) (§2 SEAT-TOLD, the pattern the
+  `TALKER_CLAN_PARKED_READING`) and 264 (§2 SEAT-TOLD, the pattern the
   bridge follows), and does not restate them.
 - Code: the server's `packages/central/src/clans.ts` (`seatClanTag`, `SEAT_CLAN_TAG_CHARS`, `CLAN_TAG_AT_SEAT_READING`);
   the bridge's seat (`packages/central/src/bridge.ts`: the `clanTag` option, read at a seat's `seated`, wired in

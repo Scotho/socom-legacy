@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { noInput } from '../src/gamepad';
+import { HELD_RIFLE } from '@s2u/scene';
+import { pickContext } from '../src/actionContext';
+import { actionInputs, ActionWiring } from '../src/actionWiring';
+import { FireCore } from '../src/fireCore';
+import { noInput, type Input } from '../src/gamepad';
 import { PrototypeCombatInput } from '../src/xboxPrototype/combatInput';
 
 describe('prototype combat browser input boundary', () => {
@@ -112,5 +116,68 @@ describe('prototype combat browser input boundary', () => {
       offered = false; input.frame(paired, true); input.frame(paired, true); input.frame(noInput(), true);
       expect(actions.reload).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe('paired reload/use with a pickup and a spent magazine', () => {
+  const paired = { ...noInput(), action: true, reload: true, pairedReload: true };
+  const rig = (initialOffer = true) => {
+    const fire = new FireCore({ grid: () => null, aim: () => null }, HELD_RIFLE);
+    fire.takeWeapon(HELD_RIFLE, [1, HELD_RIFLE.magazine]);
+    let offered = initialOffer, actionWasDown = false;
+    // The same reload predicate WalkMode.actionGateShut reads; use the real
+    // firearm and shared action lifecycle so starting Reload can lose the claim.
+    const pick = () => pickContext(actionInputs({ canAct: () => true, mounted: () => false, locked: () => false,
+      door: () => false, switch: () => false, bombPrompt: () => null, c4: () => false, turret: () => false,
+      traversal: () => false, pickup: () => offered, gateShut: () => fire.reloadLocked() }));
+    const pickup = vi.fn(() => true), reload = vi.fn(() => { fire.reload(); });
+    const wiring = new ActionWiring({ pick, cancel() {}, fire: { pickup,
+      door: () => false, switch: () => false, bombDrop: () => false, c4: () => false, turret: () => false } });
+    const actions = { trigger() {}, select() {}, reload, useOffered: () => pick() !== null };
+    const input = new PrototypeCombatInput(actions);
+    const frame = (next: Input) => {
+      // walkingRuntime runs objectives.input before inputCombat.frame.
+      if (next.action && !actionWasDown) wiring.press();
+      else if (!next.action && actionWasDown) wiring.release();
+      wiring.hold(1 / 60); input.frame(next, true, 1 / 60); wiring.endFrame(); actionWasDown = next.action;
+    };
+    return { frame, input, fire, pickup, reload, offer: (value: boolean) => { offered = value; } };
+  };
+
+  it('keeps the offered pickup alive through the paired press and claims it once on release', () => {
+    const h = rig();
+    try {
+      h.frame(paired); h.frame(paired); expect(h.pickup).not.toHaveBeenCalled();
+      h.frame(noInput());
+      expect(h.pickup).toHaveBeenCalledOnce(); expect(h.reload).not.toHaveBeenCalled();
+      expect(h.fire.reloadLocked()).toBe(false); expect(h.fire.state().magazine.rounds).toBe(1);
+    } finally { h.fire.dispose(); }
+  });
+
+  it('reloads once on the paired press when there is no action to use', () => {
+    const h = rig(false);
+    try {
+      h.frame(paired); h.frame(paired); h.frame(noInput());
+      expect(h.reload).toHaveBeenCalledOnce(); expect(h.fire.reloadLocked()).toBe(true);
+      expect(h.pickup).not.toHaveBeenCalled();
+    } finally { h.fire.dispose(); }
+  });
+
+  it('does not turn a disappearing offer into a delayed reload, but a fresh press without an offer reloads', () => {
+    const h = rig();
+    try {
+      h.frame(paired); h.offer(false); h.frame(paired); h.frame(noInput());
+      expect(h.reload).not.toHaveBeenCalled(); expect(h.pickup).not.toHaveBeenCalled();
+      h.frame(paired); expect(h.reload).toHaveBeenCalledOnce();
+    } finally { h.fire.dispose(); }
+  });
+
+  it.each(['pad', 'keyboard'] as const)('keeps separate %s reload available even when a pickup is offered', source => {
+    const h = rig();
+    try {
+      if (source === 'pad') h.frame({ ...noInput(), reload: true }); else h.input.key('KeyR', true);
+      expect(h.reload).toHaveBeenCalledOnce(); expect(h.fire.reloadLocked()).toBe(true);
+      expect(h.pickup).not.toHaveBeenCalled();
+    } finally { h.fire.dispose(); }
   });
 });

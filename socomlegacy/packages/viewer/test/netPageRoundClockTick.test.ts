@@ -75,7 +75,7 @@ function livePage() {
   const at = (ms: number): void => { t = ms; };
   /** Snapshot `k` handed to the page at wall `ms` (the caller keeps the socket's order). */
   const snapAt = (k: number, ms: number): void => { t = ms; snapshot(k); sent = k; };
-  return { server, deliverTo, timerAt, at, snapAt, welcome };
+  return { net, server, deliverTo, timerAt, at, snapAt, welcome };
 }
 
 /** A fixed seeded sequence in [0, 1) (mulberry32), so the jitter is the same every run. */
@@ -132,6 +132,18 @@ describe('ROUND-CLOCK-TICK: the round clock counts from the room tick of the sco
     p.server({ ...score(21.5), clockHeld: true } as ServerEvent);
     p.deliverTo(wallOf(1500));
     expect(p.timerAt(wallOf(1500))).toBe(21.5);
+  });
+
+  it("PLANT-CLOCK: roundTimeLeft is the drawn clock's seconds for the bomb's plant; null with no running clock (a held one, the round over)", () => {
+    const p = livePage();
+    p.deliverTo(wallOf(600));
+    p.server(score(350));
+    p.deliverTo(wallOf(900));
+    expect(p.net.roundTimeLeft()).toBe(p.timerAt(wallOf(900)));
+    p.server({ ...score(21.5), clockHeld: true } as ServerEvent);
+    expect(p.net.roundTimeLeft()).toBeNull();
+    p.server(score(0.9));
+    expect(p.net.roundTimeLeft()).toBeCloseTo(0.9, 9);
   });
 
   it('time expired stands the clock at zero as before, a tick anchor from an earlier score notwithstanding', () => {

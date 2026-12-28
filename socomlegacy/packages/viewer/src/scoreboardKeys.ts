@@ -13,8 +13,11 @@ import { featureKeys, holdKeyMatches, storedFeatureBinds, type KeyTrigger } from
  */
 export class ScoreboardKeys {
   private held_ = false;
-  /** The bound key held (its code), so its release ends the hold whatever the modifiers then. */
-  private heldCode: string | null = null;
+  /**
+   * The bound keys held (their codes), so a release ends the hold whatever the modifiers then. LATER 2207: one code per
+   * key, so with both binds set, the other key tapped while one is held no longer ends the hold; the last one up does.
+   */
+  private readonly heldCodes = new Set<string>();
   /** LATER 2020: the damage report key (its code) pressed while the board was held, till let go. */
   private reportCode: string | null = null;
   /**
@@ -67,30 +70,42 @@ export class ScoreboardKeys {
     this.bound?.removeEventListener('keyup', this.onUp as EventListener);
     this.bound?.removeEventListener('blur', this.onBlur);
     this.bound = null;
-    this.held_ = false; this.heldCode = null; this.reportCode = null; this.reportTap = false;
+    this.letGo();
+  }
+
+  /** The hold ended: no key held, no report press kept. */
+  private letGo(): void { this.held_ = false; this.heldCodes.clear(); this.reportCode = null; this.reportTap = false; }
+
+  /** Check the listener's live gate without consuming a pending damage report tap. */
+  takes(e: KeyboardEvent): boolean { return this.bound !== null && this.match(e) !== null; }
+
+  private match(e: KeyboardEvent): 'board' | 'report' | null {
+    if (textField(e.target) || !this.enabled()) return null;
+    if (this.keys().some(t => holdKeyMatches(t, e))) return 'board';
+    return this.held_ && !e.repeat && this.reportKeys().some(t => holdKeyMatches(t, e)) ? 'report' : null;
   }
 
   private readonly onDown = (e: KeyboardEvent): void => {
-    if (textField(e.target) || !this.enabled()) return;
-    if (this.keys().some((t) => holdKeyMatches(t, e))) {
+    const action = this.match(e);
+    if (action === 'board') {
       e.preventDefault();
-      this.held_ = true; this.heldCode = e.code;
+      this.held_ = true; this.heldCodes.add(e.code);
       return;
     }
     // LATER 2020: the damage report key, read only while the board is held (the gate acts only in the report's window)
-    if (this.held_ && !e.repeat && this.reportKeys().some((t) => holdKeyMatches(t, e))) {
+    if (action === 'report') {
       e.preventDefault();
       this.reportCode = e.code; this.reportTap = true;
     }
   };
 
   private readonly onUp = (e: KeyboardEvent): void => {
-    if (e.code === this.heldCode) { this.held_ = false; this.heldCode = null; this.reportCode = null; this.reportTap = false; }
+    if (this.heldCodes.delete(e.code) && this.heldCodes.size === 0) this.letGo();
     if (e.code === this.reportCode) this.reportCode = null;
   };
 
   /** A window that loses the focus never sees the key come up: the hold ends with it. */
-  private readonly onBlur = (): void => { this.held_ = false; this.heldCode = null; this.reportCode = null; this.reportTap = false; };
+  private readonly onBlur = (): void => { this.letGo(); };
 }
 
 /** A key aimed at a text field (an input, a textarea, a select, an editable element) is the field's. */

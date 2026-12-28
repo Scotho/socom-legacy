@@ -69,6 +69,7 @@ describe('domChooser: the disc asked for, validated, its refusal said', () => {
     const choosing = domChooser(document, open).choose('evicted', '');
     const host = document.getElementById(DISC_START_CHOOSER_ID)!;
     expect(host.querySelector('.cx-dialog__lead')!.textContent).toBe(CHOOSER_LEAD);
+    expect(CHOOSER_LEAD).toMatch(/Its files are copied once [^.]*\. They are never uploaded;/);
     expect(host.querySelector('[data-disc-start="evicted"]')!.textContent).toBe(EVICTED_LINE);
     const image = host.querySelector<HTMLInputElement>('[data-disc-start="image-input"]')!;
     expect(image.accept).toBe(''); // iOS selection must not depend on native ISO type recognition.

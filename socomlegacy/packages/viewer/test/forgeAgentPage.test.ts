@@ -289,6 +289,13 @@ describe('mounted Forge agent facade', () => {
     await api.execute('layout.base', { base: { kind: 'map', archive: 'M62' } }, api.read().revision);
     // This old piece would obstruct the first proposed step if the checker mistakenly used the current editor grid.
     await api.execute('piece.place', { asset: 'M62:crate', at: [45, 0, 0] }, api.read().revision);
+    // The geometry edited here is the replaced layout's: gone with it, and back with the one undo.
+    const objects = async (): Promise<unknown> => ((await api.execute('geometry.read', {}, api.read().revision)).data as { objects: unknown }).objects;
+    expect(await api.execute('geometry.mode', { on: true, layer: 'geometry' }, api.read().revision)).toMatchObject({ ok: true });
+    const own = await objects();
+    expect(await api.execute('geometry.create', { shape: 'block', from: [400, 400], to: [600, 500], y: 0, height: 40 }, api.read().revision)).toMatchObject({ ok: true });
+    const made = await objects();
+    expect(made).not.toEqual(own);
     const before = api.read();
     const preview = await api.execute('starters.preview', { id: 'crate-stack' });
     expect(preview, JSON.stringify(preview)).toMatchObject({ ok: true, data: { diagnostics: [], record: { pieces: expect.any(Array) } } });
@@ -296,7 +303,9 @@ describe('mounted Forge agent facade', () => {
     expect(api.read().layout).toEqual(before.layout); expect(Array.from(map.ground!.points)).toEqual(sourcePoints);
     expect(await api.execute('starters.apply', { id: 'crate-stack' }, before.revision)).toMatchObject({ ok: true });
     expect(api.read().layout!.pieces).toHaveLength(6);
+    expect(await objects()).toEqual(own);
     expect(await api.execute('undo', {}, api.read().revision)).toMatchObject({ ok: true }); expect(api.read().layout).toEqual(before.layout);
+    expect(await objects()).toEqual(made);
   }, 90_000);
   it('keeps incomplete hull probes blocked instead of accepting a partial stack inspection', async () => {
     const { mountForge } = await import('../src/forge/page'); let api!: ForgeAgentApi;

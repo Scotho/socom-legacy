@@ -318,7 +318,7 @@ not checked on the disc: without one nothing is thrown (`GLASS_FRAGMENT_MODEL_RE
 |---|---|---|---|
 | `GLASS_FRAGMENTS_PLACEHOLDER` (`viewer/src/worldState.ts`) | `'sound-and-pane-off'`: a broken pane plays `.GLS_BRK_VSMALL` and goes off; `DESTRUCTION_SOURCE` is logged at its node and draws nothing | what `breakapane`'s `DESTRUCTION_SOURCE` throws: its payload is decoded (s6.1, LATER 850: `{ op: 'destruction', node, debris }`) but the page throws no fragment from it, and no capture shows a pane break (176 s4.2) | the fragments thrown and flown (s6.2, `@s2u/scene` `glassFragments`, LATER 850) from the page's `destruction` hook and drawn; one capture of a Frostfire pane shot out |
 | `GLASS_FRAGMENT_SEED_PLACEHOLDER` (`scene/src/glassFragments.ts`) | 1: the page's own newlib stream (`NewlibRand`), seeded 1 | the state of the game's one `rand()` stream (`FUN_00197740`) when a pane breaks -- every earlier draw in the game moves it (s6.2; reconciliation chunk 17, C44) | not settled by a capture either: a capture shows the population and trajectories, not the state; the draws' rules are read (s6.2) |
-| `GLASS_FRAGMENT_WIND_PLACEHOLDER` (`scene/src/glassFragments.ts`) | (0, 0, 0) | the world's (`DAT_0045c380`) +0xc0..+0xc8, the wind a fragment's drag pulls toward (`FUN_003271d0` D:L225244-225247); its constructor (`FUN_00320310` D:L221283, `FUN_0031b130`) leaves it unset and no writer is read. Read only with a drag: no command 29 on the disc has one (all eleven, s6.1) | a read of the writer of the world's +0xc0..+0xc8 |
+| `GLASS_FRAGMENT_WIND_PLACEHOLDER` (`scene/src/glassFragments.ts`) | (0, 0, 0) | the world's (`DAT_0045c380`) +0xc0..+0xc8, the wind a fragment's drag pulls toward (`FUN_003271d0` D:L225244-225247); its constructor (`FUN_00320310` D:L221283, `FUN_0031b130`) leaves it unset and no writer is read. Read only with a drag: no command 29 on the disc has one (all eleven, s6.1) | replaced 2026-12-15 (PARTICLE-WIND, LATER 2517; research 89 s25): its writers read -- the world's wind made by the constructor's reset (`FUN_0031b130`) and ticked every world update (`FUN_0031b350`), set by `WIND` (75); `GlassFragments.step` hands that wind in (`scene/src/wind.ts`), still air when none |
 | `GLASS_FRAGMENT_START_ROTATION_READING` (`scene/src/glassFragments.ts`) | (0, 0, 0): the mesh as the triangle stood | the rotation of the pooled visual a fragment takes (`FUN_00322470` D:L222585-222607, `FUN_00327130` D:L225138-225152), to which the spin is added (D:L225228-225235) | a read of `FUN_003164e0` and the pool's reset, or a capture of a pane shot out (176 s4.2) |
 | `GLASS_FRAGMENT_F32_ROUNDING_READING` (`scene/src/glassFragments.ts`) | `'nearest'`: each single-precision step rounded by `Math.fround` (to nearest, ties to even) | the R5900 FPU's rounding of every operation toward zero (research 200 s1.3; 111's `EE_FPU_ROUNDING_READING`): a round-to-nearest stand-in, a step's last bit may differ | the steps chopped as `ui/src/text/f32.ts` does, pinned against a trace of a pane's fragments |
 | `GLASS_FRAGMENT_MODEL_READING` | the `fragment` model (0x3f6ed8, `FUN_0031fd10`) taken to carry the mesh `FUN_00322df0` builds on (+0x88, +0x8c; D:L223226-223233) -- without one nothing is thrown | no constant stands in; the port throws as if it does | *note only*: a read of the `fragment` model on the disc |
@@ -361,12 +361,8 @@ PF.R14) through `SceneHealth.c4TargetAt` -- never a type-less action's node. On 
 target) it is the destructible under the reticle: the first surface along the view (`c4Aim`; the movement's skip
 surfaces passed over, as the door pick passes them) within `C4_REACH_READING` of the feet along the ground, the SEAL
 still (`C4_STILL_READING`) -- `c4Plant`, `GrenadeThrower.c4Target`, which also lights the HUD's `c4` prompt
-(`action_place_c4.tif`). In the room (the authority on eligibility and reach) it is the nearest such destructible whose
-target, as it stands, comes under `C4_REACH_READING` along the ground (`c4PlantNear`, `SceneHealth.c4TargetNear`):
-every point the reticle can take on a target is at least that near, so the room never refuses the page's plant for
-reach. PF-13 brings the 0.2 s settle, the struck node on the wire and `INVISIBLE_DI`; this keeps `placeCharge()`'s C4
-branch to one call. *(PF-13, 2026-10-05: done -- the room's nearest-in-reach gave way to the page's named node, and the
-stillness gate to the settle: s9.)*
+(`action_place_c4.tif`). PF-13 brings the 0.2 s settle and `INVISIBLE_DI`; this keeps `placeCharge()`'s C4
+branch to one call. *(PF-13, 2026-10-05: done -- the stillness gate gave way to the settle: s9.)*
 
 **The charges** (174 s3: the thresholds before distance and occlusion; `SCENE_BLAST_REACH_PLACEHOLDER`, PF.R11): C4's 18
 and the RPG round's 20 qualify against 17, the M67's 10 does not. The RPG's blast reaches a barrier through the room's
@@ -388,7 +384,7 @@ opens with its sound and without its debris offline and online alike; only a syn
 (`viewer/test/accessBarriers.test.ts`) exercises a world that runs a death itself with its effects (`bad_parts` on).
 
 **Both sides' C4** (VG-C4-BOTH): Vigilance's `mission.rdr` reads `Enable_c4 = 9` (1 SEALs | 8 Terrorists), so the
-armoury offers C4 to both (`valveAllows`, `applyPicks`) and the room's plant has no side test: a Terrorist's charge opens
+armoury offers C4 to both (`valveAllows`, `applyPicks`): a Terrorist's charge opens
 a barrier at its `Timer1` (`match/test/roomBarriers.test.ts`, synthetic; the disc twin in `accessBarriers.test.ts`).
 
 **Not done here.** The once-a-round action point (+2; `+0x3f` bit 1, `FUN_002b5510`) is PF-14's (sprint 27):
@@ -412,8 +408,7 @@ The plan's PF-13 (appendix C3-X2/X3, W2-A-10; research 181 s2.5, s6.2-s6.3, s9.2
 #9; 176 s7.3). Four rules, each on the page and in the room where the room applies it.
 
 **C4-GLASS (2026-11-16; research 440; LATER 276).** C4's target is the aim's opaque record (`FUN_005aa6e0`'s
-`+0x3c0`..`+0x3dc`), so a pane, a fence or a net is looked through: the page picks with `c4AimPick` and the room's
-`c4Line` neither stops at nor walls off a face the aim looks through; the switch press keeps the old line (`actionLine`).
+`+0x3c0`..`+0x3dc`), so a pane, a fence or a net is looked through: the page picks with `c4AimPick`; the switch press keeps the old line (`actionLine`).
 The 21 pane and bottle targets the sweep lists are no longer plantable; the reach was then held for the main controller
 (research 440 sections 4, 5) and is now the hip gate for every plant (LATER 1139, research 440 s8).
 
@@ -427,8 +422,7 @@ refusal of a moving SEAL. The depth is `wadingDepth` (`viewer/src/equipment.ts`)
 `placeSeconds` (1.3 s) stays the claymore's own. Fish Hook's SEAL spawn wades 3.04 deep (feet 46.96, the water at 50):
 under 3.2, the page sets four claymores down and the room takes all four (`viewer/test/placedChargesReal.test.ts`, disc).
 That file pinned the room taking none as a known defect (its hand-walled test meeting the water); found already taken
-on agent/world d9696dbf with the old speed test restored -- the placed path at the hand's height (PF-05, SVC-23b) clears
-the surface -- the pin was folded into the list, as its own comment asked.
+on agent/world d9696dbf with the old speed test restored, the pin was folded into the list, as its own comment asked.
 
 **C4's settle** (`C4_AIM_SETTLE_S` = 0.2, `C4Settle`, `c4PlantAllowed`): `body+0xe84` is kit `+0x8a4`, which
 `FUN_005be6f0` (D:L475130-475197) sets to 0.2 (0x3e4ccccd) whenever the aimed object `body+0x3dc` (the aim ray
@@ -437,8 +431,7 @@ since last frame (V1 #9), and otherwise counts down by the frame's time; the pla
 on the same conditions: the frame that (re)starts it counts nothing, so a target is settled the frame after six game
 frames (or twelve page frames) on it. "Moved" is the polygon first struck no longer where it was -- a pane on a swinging
 door, whose leaf's polygons the door turns in place; the reticle wandering over the same still node runs on. No body
-stillness gate (ruling PF.R13): the SEAL may plant on the move. The settle is the page's (ruling 9, PF.R18), stepped
-in `GrenadeThrower.update` (`c4Tick`); `c4Target` -- the HUD's C4 prompt (`main.ts`) and `plantC4`'s gate -- answers
+stillness gate (ruling PF.R13): the SEAL may plant on the move. It is stepped in `GrenadeThrower.update` (`c4Tick`); `c4Target` -- the HUD's C4 prompt (`main.ts`) and `plantC4`'s gate -- answers
 only a target settled, in reach and plantable.
 
 **The plant's time** (`C4_PLANT_SECONDS`, `c4PlantSeconds(table, clips)`): action 0x3e `Put on wall` (table 0x661060)
@@ -456,25 +449,13 @@ throw's `target` and `surface` (below) are JSON and unchanged in 11.*
 **INVISIBLE_DI** (`C4_REFUSED_MATERIAL`): `005c1970` (D:L476975-476977) compares the final surface's material name with
 the ELF string at 0x65f8c8 through `00198f18` (a case-sensitive byte compare); equal, it returns before the placement
 call (L476985). The port refuses that exact name and requires none (research 194 s7 A10): the page's pick reads the
-struck polygon's material (`aimPick`: the byte through `surfaceMaterial`, byte 0 the map's `DefaultMaterial`), the room
-the polygon its own line meets (`c4Line`). Vigilance's `access1` `di_good` reads another material (the disc test).
+struck polygon's material (`aimPick`: the byte through `surfaceMaterial`, byte 0 the map's `DefaultMaterial`). Vigilance's `access1` `di_good` reads another material (the disc test).
 
-**The wire and the room** (ruling PF.R18; protocol 10, additive, no bump): `throw` += `target` (a `SceneDestructible.id`)
-and `surface` (`{ path, point }`: the polygon owner the aim struck and the point). The room (`placeCharge`, C4 branch)
-refuses, in order: no target or surface, or `SceneHealth.c4TargetAt(surface.path, Explosion_Damage)` not that target
-(`no c4 target`; `FUN_002739b0`, PF.R14); the point not in the hip's reach (`c4 reach`; since LATER 1139 |point -
-hip|^2 < 396 from `hipPoint`, the placing start's when the plant is its own, research 440 s8; was `C4_REACH_READING`
-from the feet along the ground); the line from the head -- `headPoint` kept on the body's side along `headEye`, as `startRefused` stands it
--- meeting another node before the point (`c4 walled`) or not meeting the named node there (`c4 missed`); the surface
-named `INVISIBLE_DI` (`c4 surface`). Then `startRefused` and the rest as before. `target` not whole or `surface` not a
-string path and a finite point: the throw is ignored, as a malformed throw is (`roomFuzz`, `roomEquipment`). The room
-models no settle: a hostile page can skip it, as it can a door's pick; eligibility, reach, line and material are the
-room's. SUP-03's `c4PlantNear` (the nearest in reach) and `c4Plant` are retired; `SceneHealth.c4TargetNear` stays, no
-longer called by the room.
+This part isn't published.
 
 **Both sides** (176 s7.3): `Enable_c4 = 9` -- the Terrorist's plant end to end names its target too
 (`match/test/roomBarriers.test.ts`; on the disc, `viewer/test/accessBarriers.test.ts` picks access1's `di_good` along
-its witness segment, settles it, checks the room's line and material, and opens it).
+its witness segment, settles it and opens it).
 
 **Not done.** The plant's own clip (above). (The hip-bone reach, `body+0x208 < 396` from `skel_root`, is ported since
 2026-11-18: LATER 1139, research 440 s8 -- the room stands the hip over the feet, `hipPoint`, `C4_HIP_POINT_READING`.) `body+0xe84 == 0` in the placing
@@ -485,12 +466,6 @@ the camera's `+0xec`, research 179 s11.14): the page's view ray (`WalkMode.fireA
 
 | name | value | what it stands in for | what would settle it |
 |---|---|---|---|
-| `C4_SURFACE_SLACK_PLACEHOLDER` (`viewer/src/equipment.ts` `c4Line`) | 1 u: how far past the page's point the room's line runs, and how near it the named node must be met | nothing of the game's -- the original tests its own aim, the port re-checks the page's pick from the head, and (LATER 121, 2026-10-19) asks the named node's **first** hit along the head's line or the camera's at the ask's command (`orderOrigin`) -- the eyes the page aims from (the original's aim record is the camera's, `FUN_005aa6e0` with `cam+0xd8`, D:L142028) -- so a far-face point, behind the near face from both, is refused 'missed' while a top face the camera strikes first is not (LATER 121's re-review: the slack now also covers the gap between the room's rebuilt camera eye and the page's -- the posed root, the pass's hold and smoothing, the look a frame ahead, as `orderPickTrusted` names for orders -- so an honest point within about a unit of an edge can still be refused while the two eyes differ; and the room asks only that the point be **seen** first from an eye, not that the eye **looked** at it: at a steep pitch the camera can rise over a barrier lower than it and, on an open-topped node, see its far face's inside, which a forged page holding that pose could name -- the head's line had the same property for a barrier lower than the head; a look-cone check on the camera eye would settle it, LATER 139 -- a first one withdrawn on its review 2026-10-19: an unswept ray at the throw's send refused honest picks); a tolerance of two casts meeting one plane | no source; a measure of the page's and the room's casts on the five sprint maps (float rounding only) |
-| `C4_START_EYE_TICKS_PLACEHOLDER` (`viewer/src/equipment.ts`; `room.ts` `placeCharge`) | 6 ticks (0.1 s): how far past the plant's clip (`C4_PLANT_SECONDS`) a C4 throw may arrive, on the room's event clock (`eventClock`, with `FIRE_ARRIVAL_JITTER_TICKS`), and be judged from its placing's start eye (LATER 144) | nothing of the game's -- the original judges its aim on its own machine; the page's send lag past the clip's callback (`netPage.ts` `lastSeq`) | honest plants' start-to-send command gaps measured over the browser runs |
-| `C4_START_EYE_FEET_PLACEHOLDER` (`viewer/src/equipment.ts`; `room.ts` `placeCharge`) | 2 u: how far the feet may stand from the placing's start and its start eye still count (LATER 144) | the plant's clip holding the mover (`seal_put_onwall` travels 1.8, `motion.rdr`; the prone clip none), plus float slack | honest plants' feet drift from hold to send measured, standing and prone |
-| `C4_LOOK_BOUND_PLACEHOLDER` (`viewer/src/net/shotCone.ts` `lookFitsPoint`; `room.ts` `placeCharge`, `useAction`) | `ORDER_EYE_BOUND` (1.57) + `C4_LOOK_EPSILON` (0.05): how far across the look a named point may lie from the camera's swept locus at the send or the placing's start, for that camera eye to count in `c4Line` (LATER 139, 2026-10-21) | nothing of the game's -- the original's aim is the first hit along its own camera's look (`FUN_005aa6e0` with `cam+0xd8`, D:L142028). The bound rests on THE PAGE's cast: its side probes shift its eye at most `CAM_MARGIN` x sqrt 2 (`FUN_0029bf70`) and it casts from that eye toward the far point 1000 out (`FUN_00297410`; `walk.ts` `fireAim`), so its lines run along the look through the swept locus -- a reading of the page's rig. The original casts from the eye toward the moved target (`FUN_00296f10` D:L140700-140715, `FUN_0029bc90` D:L143105, `FUN_005aa6e0` D:L464110-464123), its line parting from the look by s/d after a side shift: LATER 305 (corrected 2026-10-22 by LATER 139's review; the earlier wording here was ours and wrong) | honest page picks measured against the room's swept lines -- a drifting clip, the lead probe at -50 by a wall, the posed root, a peek, a turning switch press -- over the browser runs |
-| `C4_VIEW_LINE_PLACEHOLDER` (`viewer/src/net/shotCone.ts` `lookFitsPoint` with an eye; `room.ts` `pageEye`) | 0.05 u (`C4_LOOK_EPSILON`): how far across the original's line -- the page's eye, reproduced by the room, through the frame's moved target -- a named C4 or SWITCH point may lie and that eye still count in `c4Line` (LATER 305, 2026-10-22) | nothing of the game's -- the original's pick is the first hit along that line itself (`FUN_005aa6e0` from `cam+0xd8` along the post-pass matrix, D:L142028); a room's tolerance for the wire's look quantisation (under 0.004 u at 40 u) and the struck point's rounding | honest page picks at a side-shifted, pulled-in eye measured against the room's reproduced rays over the browser runs |
-| `VIEW_EYE_REPRO_PLACEHOLDER` (`viewer/src/net/shotCone.ts` `viewCells`, `reproducedEye`) | 0.1 u beyond a cell's own half-diagonal: how far a claimed eye may stand from the eye the room reproduces with the original's pass (`cameraPass`, `FUN_0029bf70`, the page's own function at its defaults) from a cell's goal eye toward its moved target, and still be that camera's eye for the view-line rule (LATER 305) | nothing of the game's -- the console reproduces nothing; the residue between the page's and the room's arithmetic of one function (pinned equal to 1e-9 at a shifted, pulled-in eye: `shotConeViewLine.test.ts`) | honest page eyes over a drifting clip, a peek and the posed root measured against the room's reproduced ones -- and where a wall's pull-in starts inside a cell (the pass is not continuous across one: an honest eye at its edge past the tolerance gets the floor's verdict); a forger's residual steer is at most atan((0.1 + half) / the eye-to-target distance), about 1.6 degrees at 28 u (the gameplay seat's read) |
 | `C4_BODY_STILL_READING` (*note only*) | not modelled: the placing's `body+0xe84 == 0.0` (`FUN_005be9a0` D:L475402-475405) | what `+0xe84` is (research 179 s11.13: one load in the ELF, no writer) | an RDRAM read of the local body's `+0xe84` standing and walking (a PCSX2 dump in a round) |
 | `C4_STILL_READING` | retired 2026-10-05 (PF-13): the 0.2 s aim settle, not the SEAL's speed (`C4_AIM_SETTLE_S`; research 181 s6.3, 179 s11.13, 206 s1.2; PF.R13) | -- | resolved |
 | `C4_PLANT_TIME_READING` | retired 2026-10-05 (PF-13): 0.45 x 2.5 x 41/42 = 1.098 s from `motion.rdr` and `MOTION_P.ZAR` (`C4_PLANT_SECONDS`, `c4PlantSeconds`; research 181 s2.5) | -- | resolved |

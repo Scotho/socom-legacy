@@ -8,6 +8,7 @@ import {
   mapActionCaption, readActionRecords,
   readMapActions, type MapAction,
 } from '../src/mapActions';
+import { tcmNameFromRdr } from '../src/mapMeta';
 
 /** The map's own context actions (socomlegacy/docs/research/87-hud.md §5): `READERM.ZAR/actions.rdr` on placed nodes. */
 
@@ -156,11 +157,22 @@ describe('mapActionCaption (G1)', () => {
     for (const typeCode of [1, 3, 4, 5, 6, 7, 8]) expect(mapActionCaption(action('x', [0, 0, 0], { typeCode }), 0)).toBeNull();
     expect(MAP_ACTION_CAPTION_OTHER_TYPES_READING).toMatch(/^none/);
     // Review S2: a `tcm` action is drawn the text at 0x436500 or PLEASE ADD TO MISSION.RDR, never its descriptor or type
-    // text (`FUN_00220350` D:L74405-74416): unported, so none; one without `tcm` unchanged.
+    // text (`FUN_00220350` D:L74405-74416). Lane SJ R9: that text is the map mission.rdr Tcm NODEACTION_ROOTNAME
+    // (MAP_ACTION_TCM_CAPTION_READING) when it has one, none without it; one without `tcm` unchanged.
     expect(mapActionCaption({ ...lever, descriptor: 'CALL AIRSTRIKE', tcm: true }, 0)).toBeNull();
     expect(mapActionCaption({ ...door, tcm: true }, 0)).toBeNull();
     expect(mapActionCaption({ ...lever, descriptor: 'CALL AIRSTRIKE', tcm: false }, 0)).toBe('CALL AIRSTRIKE');
-    expect(MAP_ACTION_TCM_CAPTION_READING).toMatch(/^none/);
+    expect(mapActionCaption({ ...lever, descriptor: 'AIRSTRIKE ON WHISKEY', tcm: true }, 0, 'CALL AIRSTRIKE')).toBe('CALL AIRSTRIKE');
+    expect(mapActionCaption({ ...lever, descriptor: 'AIRSTRIKE ON WHISKEY', tcm: true }, 0, '')).toBeNull();
+    expect(mapActionCaption({ ...lever, descriptor: 'GATE SWITCH' }, 0, 'CALL AIRSTRIKE')).toBe('GATE SWITCH');
+    expect(MAP_ACTION_TCM_CAPTION_READING).toMatch(/mission.rdr Tcm NODEACTION_ROOTNAME/);
+  });
+
+  it('the tcm text is the mission.rdr Tcm NODEACTION_ROOTNAME (the radio maps CALL AIRSTRIKE); none when the file names none', () => {
+    const mission = [['LoadingScreenAssets', ['ui/assetlib/ld/lp61'], 'description', ['SUJO'], 'Tcm', ['NODEACTION_ROOTNAME', ['CALL AIRSTRIKE']], 'Valves', []]];
+    expect(tcmNameFromRdr(mission)).toBe('CALL AIRSTRIKE');
+    expect(tcmNameFromRdr([['description', ['CROSSROADS'], 'Valves', []]])).toBeNull();
+    expect(tcmNameFromRdr([['Tcm', ['OTHER', ['X']]]])).toBeNull();
   });
 });
 

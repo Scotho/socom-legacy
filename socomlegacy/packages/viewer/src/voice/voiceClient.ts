@@ -1,5 +1,6 @@
+import { audioContextConstructor, audioGate, AudioGateWaiting } from '../audioGate';
 import { pageAudioOutput } from '../audio';
-import { gameMicrophoneOn, getGameMicrophone } from '../gameMicrophone';
+import { gameMicrophoneOn, requestGameMicrophone, retryableMicrophoneError } from '../gameMicrophone';
 import { myVoiceAllowed, streamerAllows, voiceFromOthers, type StreamerPlace } from '../streamerMode';
 import type { PART_DEPS } from '../matchNet';
 import type { NetClient } from '../net/client';
@@ -18,7 +19,7 @@ import { pageVoiceReport, type VoiceCodecState, type VoiceContextState, type Voi
 import { VoiceThrottleWatch } from './voiceThrottle';
 import { pageVoiceDiag, VOICE_DIAG_GAP_BOUNDS_MS_ADAPTATION, VOICE_DIAG_TALK_GAP_MS_ADAPTATION, type VoiceSessionDiag } from './voiceDiag';
 import { VoiceOutputKeeper, type KeptContext } from './outputKeeper';
-import { micHoldFor, outputGroupOf, VOICE_HEAR_WITHOUT_HEADSET_OWNER, VOICE_MIC_HOLD_MATCH_OWNER } from './voiceHearHold';
+import { micHoldFor, outputGroupOf, VOICE_HEAR_WITHOUT_HEADSET_OWNER, VOICE_MIC_HOLD_BLUETOOTH_ADAPTATION, VOICE_MIC_HOLD_MATCH_OWNER, type MicHoldClass } from './voiceHearHold';
 
 /**
  * The page's voice client (SVC-20b-page, web sprint 20; research 226 §3): the part both matches mount -- `/testroom`
@@ -26,14 +27,17 @@ import { micHoldFor, outputGroupOf, VOICE_HEAR_WITHOUT_HEADSET_OWNER, VOICE_MIC_
  *
  * - **the talk flag**, each frame (`pad`): the talk input's (`./talkInput`), which the taunts part holds with the Chat
  *   menu it owns (`../matchTaunts`; one state machine, W20.R9);
- * - **the microphone**, only through `getGameMicrophone()` and only at the first talk press, never at the mount
+ * - **the microphone**, through `requestGameMicrophone()` (the same saved-device source as `getGameMicrophone`) and
+ *   only at the first talk press, never at the mount
  *   (constraint 6; STARTUP's line, `docs/roadmap/06-online-services.md:813-816`). Its constraints are the setup page's,
  *   taken as they are (W20.R14): research 170 §6.4's "noise suppression off" is not applied
  *   (`VOICE_CAPTURE_CONSTRAINTS_ADAPTATION`, note 226 §3). A null answer at the session's FIRST open -- the setup page's
  *   switch off, a refusal, a browser that will not open it without a user activation -- is the no-headset state
  *   (R170.11; W20.R15): no talk, no frame up, the room's frames dropped, and nothing retries (a null answer on a REOPEN
  *   after an earlier grant fails its press only, the room still heard: VOICE-REFUSAL-LATCH, at `open`); a microphone permission the browser already answers
- *   'denied' at the mount (`navigator.permissions`, which opens nothing) is the same state from the start. Before the
+ *   'denied' at the mount (`navigator.permissions`, which opens nothing) is the same state from the start.
+ *   XBM browser adaptation: an explicit NotFoundError, NotReadableError or AbortError is a recoverable device failure,
+ *   not a refusal; it fails this talk request only and the next talk request may try again. Before the
  *   first press the page plays the room's voice when the setup page's switch is on and the permission is not denied
  *   (`VOICE_LISTEN_BEFORE_PRESS_ADAPTATION`, note 226 §6: the original knew its headset at load; H87
  *   VOICE-LISTEN-ONLY's default is "no, as the original", the owner's). The track is let go
@@ -165,7 +169,7 @@ export interface MatchVoiceDeps {
   talkCueTable?: Uint8Array | null;
   /** TALK-CUE-PCM: the byte past the table the reversed cue plays first; absent, the page's (`TALK_CUE_TAIL_BYTE`); null, a silent first sample. */
   talkCueTail?: number | null;
-  /** The game's microphone; absent, `getGameMicrophone()` (`../gameMicrophone`). */
+  /** The game's microphone; absent, `requestGameMicrophone()` (`../gameMicrophone`), retaining recoverable device errors. */
   microphone?(): Promise<MediaStream | null>;
   /** The setup page's "Use in game" switch; absent, `gameMicrophoneOn()`. */
   microphoneOn?(): boolean;
@@ -178,7 +182,7 @@ export interface MatchVoiceDeps {
    */
   decodeWorker?: (() => VoiceDecodeWorkerPort | null) | null;
   /**
-   * An `AudioContext`: the capture's at 8 000 Hz, absent `new AudioContext`. Given, the playback makes one of its own
+   * An `AudioContext`: the capture's at 8 000 Hz, absent the page's gate (`../audioGate` `newContext`). Given, the playback makes one of its own
    * too (a test's seam, closed at `dispose`); absent, the playback plays on the page's one output (VOICE-LATE (A):
    * `../audio` `pageAudioOutput`, the game's context that the page's one unlock runs; research 226 §3.2).
    */
@@ -220,7 +224,7 @@ export interface MatchVoiceDeps {
    * (VOICE MODULATION in a round, C10). Absent, none of the three: the microphone asked bare, nothing said, no stage.
    * VOICE-LATE-4 row 3 (research 226 §3.6): `throttled`, told once the room's frames read throttled (`./voiceThrottle`).
    */
-  headset?: Pick<Headset, 'microphone' | 'noHeadset' | 'modulate'> & Partial<Pick<Headset, 'throttled' | 'noCodec' | 'micRetry' | 'noMicHear'>>;
+  headset?: Pick<Headset, 'microphone' | 'noHeadset' | 'modulate'> & Partial<Pick<Headset, 'throttled' | 'noCodec' | 'micRetry' | 'noMicHear' | 'audioWaiting'>>;
   /**
    * STREAMER-P1 (OT.R152; a browser adaptation, `../streamerMode`): where this voice is mounted -- the game lobby, or a
    * match (the default: the front end's match, the test room, the Xbox prototype). Streamer mode's Voice from others and
@@ -357,7 +361,14 @@ const CONTEXT_STATES: readonly string[] = ['running', 'suspended', 'closed', 'in
 const contextState = (state: string): VoiceContextState => (CONTEXT_STATES.includes(state) ? state as VoiceContextState : 'none');
 
 export function mountVoice(d: MatchVoiceDeps): MatchVoice {
-  const makeContext = d.audioContext ?? ((options?: AudioContextOptions) => new AudioContext(options) as unknown as VoiceAudioContext);
+  // AUDIO-CONSTRUCT-GATE (`../audioGate`): the capture's context only once the device has answered (desktop Chromium; asked
+  // before each, unless a context of the page runs); waiting, AudioGateWaiting -- the talk refused with its reason.
+  const makeContext = d.audioContext ?? ((options?: AudioContextOptions): VoiceAudioContext => {
+    if (!audioContextConstructor()) throw new Error('no AudioContext');
+    const made = audioGate.newContext(options);
+    if (!made) throw new AudioGateWaiting();
+    return made as unknown as VoiceAudioContext;
+  });
   const makeNode = d.workletNode
     ?? ((ctx: VoiceAudioContext, name: string, options: AudioWorkletNodeOptions) => new AudioWorkletNode(ctx as unknown as BaseAudioContext, name, options) as unknown as VoiceWorkletNode);
   const workletUrl = d.workletUrl ?? (async (): Promise<string> => (await import('./captureWorklet?worker&url')).default);
@@ -365,7 +376,7 @@ export function mountVoice(d: MatchVoiceDeps): MatchVoice {
   const friendOrClanOf = (speaker: number): boolean => { try { return d.friendOrClan?.(speaker) ?? false; } catch { return false; } };
   // STREAMER-P1 (IQ-229 F2): the audio gate's answer, also the talker indicators' (the page itself always shown).
   const allows = (speaker: number): boolean => speaker === link()?.id || streamerAllows(voiceFromOthers(), place, friendOrClanOf(speaker));
-  const bare = d.microphone ?? ((): Promise<MediaStream | null> => getGameMicrophone());
+  const bare = d.microphone ?? ((): Promise<MediaStream | null> => requestGameMicrophone());
   const microphone = d.headset ? (reopen: boolean): Promise<MediaStream | null> => d.headset!.microphone(bare, reopen) : (_reopen: boolean): Promise<MediaStream | null> => bare();
   // VOICE-LATE (A; research 226 §3.2): the playback on the page's one output -- the game's context, which the page's one
   // unlock runs (`GameAudio.unlockOn`: the disc page's click, every later pointer, key or touch, and a pad's frame once
@@ -442,8 +453,11 @@ export function mountVoice(d: MatchVoiceDeps): MatchVoice {
   let stream: MediaStream | null = null;
   /** VOICE-SOUND-LOSS (1): the release timer after a talk, the microphone's opens and closes, the last capture's rate (the diag's). */
   let releaseTimer: unknown = null, micOpens = 0, micCloses = 0, captureRate: number | null = null;
-  /** OT.R188: the held mic held for the match (`readHold`); false -- the 60 s -- until read, and after each release. */
-  let holdMatch = false, holdReads = 0;
+  /**
+   * OT.R188 and BT-MIC-HOLD: how the held mic is kept after a talk (`readHold`, `./voiceHearHold` `micHoldFor`): the
+   * match, the 60 s, or a named Bluetooth mic's 3 s; 'timed' -- the 60 s -- until read, and after each release.
+   */
+  let holdClass: MicHoldClass = 'timed', holdReads = 0;
   /** The fresh product review's F1: this press was seen with the microphone setting off (counted and said once). */
   let pressedOff = false;
   /** Codex cx-voice-mic-hold-final F1: the page's hides; an open begun before the latest one completes nothing. */
@@ -606,7 +620,7 @@ export function mountVoice(d: MatchVoiceDeps): MatchVoice {
   const releaseMic = (): void => {
     if (stream) { stopTracks(stream); micCloses++; }
     stream = null;
-    holdMatch = false;                                  // OT.R188 (review F1): the next mic is read afresh; until then, the 60 s
+    holdClass = 'timed';                                // OT.R188 (review F1): the next mic is read afresh; until then, the 60 s
     if (pendingCtx) { const c = pendingCtx; pendingCtx = null; void c.close().catch(() => undefined); }   // Codex final2
     closeCapture();
   };
@@ -616,8 +630,8 @@ export function mountVoice(d: MatchVoiceDeps): MatchVoice {
     releaseTimer = null;
   };
   /**
-   * OT.R188 (`./voiceHearHold`): whether the held mic is held for the match -- read from its track's settings and the
-   * output's device group after each open and at each devicechange; false (the 60 s) until read, and where uncertain.
+   * OT.R188 and BT-MIC-HOLD (`./voiceHearHold`): how the held mic is kept -- read from its track's name and settings and
+   * the output's device group after each open and at each devicechange; 'timed' (the 60 s) until read, and where uncertain.
    */
   const enumerate = d.enumerateDevices !== undefined ? d.enumerateDevices : (() => {
     const md = globalThis.navigator?.mediaDevices as { enumerateDevices?: () => Promise<MediaDeviceInfo[]> } | undefined;
@@ -627,14 +641,17 @@ export function mountVoice(d: MatchVoiceDeps): MatchVoice {
     const s = stream;
     if (!s || !VOICE_MIC_HOLD_MATCH_OWNER) return;
     const mine = ++holdReads;
-    const track = (s.getAudioTracks?.() ?? s.getTracks?.() ?? [])[0] as { getSettings?: () => MediaTrackSettings } | undefined;
+    const track = (s.getAudioTracks?.() ?? s.getTracks?.() ?? [])[0] as { getSettings?: () => MediaTrackSettings; label?: string } | undefined;
     const set = track?.getSettings?.() ?? {};
     const devices = enumerate ? await enumerate().catch(() => []) : [];
     if (mine !== holdReads || stream !== s || disposed) return;
-    const was = holdMatch;
-    holdMatch = micHoldFor({ rate: typeof set.sampleRate === 'number' ? set.sampleRate : null, micGroup: set.groupId || null, outGroup: outputGroupOf(devices) }) === 'match';
-    // the match cancels a pending release; the 60 s starts one. Not held back by an open in flight (review F1): the timer checks it
-    if (holdMatch !== was && !talking) scheduleRelease();
+    const was = holdClass;
+    holdClass = micHoldFor({
+      rate: typeof set.sampleRate === 'number' ? set.sampleRate : null, micGroup: set.groupId || null, outGroup: outputGroupOf(devices),
+      label: typeof track?.label === 'string' ? track.label : null,   // BT-MIC-HOLD: the one signal a real headset gave
+    });
+    // the match cancels a pending release; the 60 s or the 3 s starts one. Not held back by an open in flight (review F1): the timer checks it
+    if (holdClass !== was && !talking) scheduleRelease();
   };
   const holdDevices = d.mediaDevices !== undefined ? d.mediaDevices : (globalThis.navigator?.mediaDevices as EventTarget | undefined) ?? null;
   const onHoldDevices = (): void => { void readHold(); };
@@ -643,7 +660,8 @@ export function mountVoice(d: MatchVoiceDeps): MatchVoice {
   const scheduleRelease = (): void => {
     cancelRelease();
     if (disposed || talking || (!stream && !capture)) return;   // an open still in flight schedules at its end
-    const hold = d.micHold ?? (holdMatch ? 'match' : VOICE_MIC_HOLD_ADAPTATION);   // OT.R188: the match, bar a call-profile mic
+    // OT.R188: the match, bar a call-profile mic (the 60 s); BT-MIC-HOLD: a mic named as Bluetooth, 3 s
+    const hold = d.micHold ?? (holdClass === 'match' ? 'match' : holdClass === 'bluetooth' ? VOICE_MIC_HOLD_BLUETOOTH_ADAPTATION : VOICE_MIC_HOLD_ADAPTATION);
     if (hold === 'match') return;                               // R145: held until the match ends (dispose)
     releaseTimer = timer.set(() => {
       releaseTimer = null;
@@ -736,7 +754,8 @@ export function mountVoice(d: MatchVoiceDeps): MatchVoice {
   const openCapture = async (s: MediaStream, stale?: () => boolean): Promise<boolean> => {
     try {
       return await captureOn(s, { sampleRate: VOICE_SAMPLE_RATE_READING }, stale);
-    } catch {
+    } catch (e) {
+      if (e instanceof AudioGateWaiting) throw e;       // AUDIO-CONSTRUCT-GATE: a waiting ask is no refused rate -- no second try
       if (stale?.()) return false;
       return await captureOn(s, undefined, stale);
     }
@@ -764,7 +783,18 @@ export function mountVoice(d: MatchVoiceDeps): MatchVoice {
      * share of sessions ending refused rose from ~11 % to ~19.5 % once the hold/release made reopens common.
      */
     const reopen = micOpens > 0;
-    const s = await microphone(reopen).catch(() => null);
+    let s: MediaStream | null;
+    try { s = await microphone(reopen); }
+    catch (error) {
+      // XBM browser adaptation: a missing/busy/interrupted device is not a permission refusal. Keep the
+      // current talk request spent; only the next talk flag's rise retries, through the same permission and
+      // saved-device path. The original held-button recording/cooldown cycle is unchanged.
+      if (retryableMicrophoneError(error)) {
+        if (!stale()) d.headset?.micRetry?.();
+        return;
+      }
+      s = null;
+    }
     if (stale()) { if (s) stopTracks(s); return; }
     if (!s) {
       if (!reopen) refused = true;
@@ -774,10 +804,19 @@ export function mountVoice(d: MatchVoiceDeps): MatchVoice {
     micOpens++;                                         // VOICE-SOUND-LOSS (3): the diag's opens
     try {
       if (!await openCapture(s, stale)) { if (stream === s && hides !== epoch) releaseMic(); return; }
-    } catch {
+    } catch (e) {
       // Codex final3: a STALE open's capture failure (the page hidden, or disposed, since it began) touches nothing a fresh
       // open holds -- its own tracks stopped (already, by the hide's release, or here), no refusal, no line.
       if (stale()) { if (stream === s) { stopTracks(s); micCloses++; stream = null; } return; }
+      if (e instanceof AudioGateWaiting) {
+        // AUDIO-CONSTRUCT-GATE: the device has not answered: this press refused with the gate's line; no refusal latched,
+        // the microphone let go, the next press asks again.
+        d.headset?.audioWaiting?.();
+        stopTracks(s);
+        micCloses++;
+        if (stream === s) stream = null;
+        return;
+      }
       if (!reopen) refused = true;                      // the capture would not open: the no-headset state (F1: a first open only)
       if (reopen) d.headset?.micRetry?.();              // VOICE-REFUSAL-LATCH (R448): a reopen's failure, its own line
       else sayNoHeadset();                              // SVC-22b (the review's F7): said at this press (OT.R187: the can-hear line)

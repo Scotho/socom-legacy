@@ -122,7 +122,8 @@ describe.skipIf(!HAVE)(`The planted bomb on the disc: every DEMOLITION map${HAVE
       const toc = parseZdb(bytes);
       const anims = (member: string) => parseAnimSets(Zar.parse(zdbMember(bytes, toc, member))).sets.flatMap((s) => s.anims);
       const base = anims('MZANIM.ZAR').filter((a) => a.name.toLowerCase() === 'base_explosion1').map(decodeEffectProgram);
-      expect(base.map((p) => p.sequences.flatMap((s) => s.ops)), m).toEqual([[{ op: 'fireWeapon', weapon: 'MPBOMB', ammo: 'MPBOMB Ammo', node: NODE_CALLER, f1: 0.001, f2: 0.01 }]]);
+      // All six raw commands: +9 = 0; +0x20 words 80000000/00000000/bf800000; flags +4/+10 = 0 (research 174 section 11.1).
+      expect(base.map((p) => p.sequences.flatMap((s) => s.ops)), m).toEqual([[{ op: 'fireWeapon', weapon: 'MPBOMB', ammo: 'MPBOMB Ammo', node: NODE_CALLER, f1: 0.001, f2: 0.01, directionNode: 0, direction: [-0, 0, -1] }]]);
       // None of the map's FIRE_WEAPON programs starts by itself (`effectData`'s ambient rule: MZANIM activation 1), so
       // the effects fire only what a caller plays -- the bomb's `base_explosion1` on this page.
       const firing = [...anims('MZANIM.ZAR'), ...anims('CZANIM.ZAR')].filter((a) => decodeEffectProgram(a).sequences.some((s) => s.ops.some((o) => o.op === 'fireWeapon')));

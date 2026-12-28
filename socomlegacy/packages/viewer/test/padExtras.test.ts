@@ -10,7 +10,7 @@ import {
 /**
  * h59U9CLb (a **browser adaptation**, off by default, not wired): double binds and combo binds -- the pure core. The
  * owner's rule: "when combo bound it will do the original action then it will do what you tell it"; the controller's
- * defaults pending Craig (Q1 the same frame, Q2 any modifier keeps its action, Q3 any pair with a same-thumb warning,
+ * defaults pending Scotho (Q1 the same frame, Q2 any modifier keeps its action, Q3 any pair with a same-thumb warning,
  * Q4 targets are actions). The scoping: agent-mail handoffs/2026-11-02/binds-edge-cases-70.md.
  */
 
@@ -71,7 +71,7 @@ describe('padExtras: the double bind -- the logical OR of held, the same frame',
   });
 });
 
-describe('padExtras: an added stance is a press, never a hold (the controller\'s default pending Craig, 2026-11-02)', () => {
+describe('padExtras: an added stance is a press, never a hold (the controller\'s default pending Scotho, 2026-11-02)', () => {
   // A held trigger is never a held Triangle: the added stance is down on the trigger's press frame alone, so the stance
   // button's machine reads a tap (crouch toggled at its release), never the hold that goes prone.
   const sq = extras({ version: 1, doubles: [{ button: PAD_BUTTON.Square, action: 'stance' }] });

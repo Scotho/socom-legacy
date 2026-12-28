@@ -1,5 +1,6 @@
 import type { Rgba } from '@s2u/gs';
 import { MESSAGE_SCALE } from './hudLayout';
+import { streamerChatShows } from './streamerMode';
 import type { BannerLine, Hud } from './hud';
 import { sideNameRgb } from './killFeed';
 import type { RoundChatSender, ServerEvent } from './net/protocol';
@@ -160,7 +161,10 @@ export function roundChatPost(d: {
 }): (ev: Extract<ServerEvent, { type: 'chat' }>) => void {
   return (ev) => {
     if (!ev.round || !d.external()) return;
-    const text = d.censor && ev.sender !== d.self?.() ? d.censor(ev.text) : ev.text;
+    // Use the same local privacy choice as roundQueueLine before either HUD window sees the line.
+    const own = ev.sender === d.self?.();
+    if (!own && !streamerChatShows('match', { name: ev.name })) return;
+    const text = d.censor && !own ? d.censor(ev.text) : ev.text;
     d.hud.postMessage([roundChatLine({ name: ev.name, text, round: ev.round, ...(ev.team ? { team: ev.team } : {}) })]);
   };
 }

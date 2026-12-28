@@ -116,8 +116,7 @@ his roommates only; no page on the web site. Built:
   "on line, place withheld" (desktop@be557831:server/horizon-server/RT.Common/Types.cs:155-163), and Disconnected is
   the state the page draws as NOT CURRENTLY LOGGED IN (D:L192014-192017) -- and **the minutes 0**, an account not
   logged in's, since live minutes say he is on line. The rest of the record (the live position among it) is the
-  same for everyone. The withheld answer tells a stranger no more, here, than an account logged off would; it does
-  not make his being on line secret: FindPlayer and the ignore list still tell it (§1.5 item 4).
+  same for everyone. The withheld answer tells a stranger no more, here, than an account logged off would.
 
 ### 1.5 The deviations (each from the original, which had no privacy rule)
 
@@ -131,35 +130,7 @@ his roommates only; no page on the web site. Built:
    original showed every ladder reader the row's state. W18.R4 names the ladder with PLAYER INFO ("what PLAYER INFO and
    the ladder show whom"); without it the page opened from the ladder would show any reader where the player is,
    which the lookup withholds. A call without an asker (`list(req)`) keeps every row's state.
-4. **The paths that still tell whether, or where, a player is** (not changed here; for SVC-15, or the owner). *Each
-   decided 2026-10-12 by SVC-15 (§3.3): the ignore list's status withheld under the rule (the hook built and wired,
-   `bridge.ts:836`, the seat's 378a7f424); FindPlayer kept (no place in its answer); the clan roster left unwired; `/modern/lobby-members`
-   unchanged (H190); the PLAYER LIST built for the asker's own room (§3.2).*
-   - **The ignore list's PlayerStatus** (`ignore.ts:130`, `IGNORE_PLAYER_STATUS_READING`, research 263 §4): in a game,
-     in a room or neither, to the ignorer, as the original's list did; `add` (`ignore.ts:145`) takes any account with
-     no "on the lobby" check, so any player can ask it of anyone.
-   - **FindPlayer** (`chat.ts:170-174`, `onLobby` at `:229-231`): a name is found only while its account is in a room
-     or a game, so its answer says whether the player is on the lobby -- the original's search, as Horizon answers it
-     (logged in or not, MLS.cs:1370-1379). *Since LATER 1550 (2026-11-24): also while logged in on the main menu
-     (`WHISPER_REACH_READING`; the last item of this note).*
-   - **The clan roster** (`clans.ts:588-599`, `roster`): each member's online state from `presence?.(id)`, to any
-     asker for any clanId. Nothing is wired today -- `createServices` builds the `ClanService` with no presence
-     (`bridge.ts:874`), so every row is offline (`ROSTER_ONLINE_STATE_READING`) -- but once that presence is wired it
-     must go through `seesWhereabouts` (owed, §7). It is the CLAN origin's source of PLAYER INFO's presence lines
-     (§1.1).
-   - **The modern lobby browser** (`/modern/lobby-members`, `modernHttp.ts:96-112`, MU-3; a browser adaptation, MU.R6):
-     any bearer is given the names in every briefing room without a password and every open game's seats. What the
-     original shows one who is not in the room or the game: the room list's and the game list's rows carry counts
-     and names of worlds, not of players (`ChannelListEntry`, `GameListEntry` in `lobby.ts`, SVC-06's transcription,
-     research 154); the room's player list is asked by the client for the world it is entering or in -- `FUN_002f1240`
-     (D:L192292-192343) posts it at most every 10 s, one at a time, for `DAT_0066a538`, set from the room's reply as it enters one
-     (`FUN_002ed850` D:L190310; D:L184784, D:L184822), its reply read by `FUN_002f13f0` (D:L192348-192437, the status at
-     D:L192365; *corrected 2026-10-12 by SVC-15, §3.1: the first text named `FUN_002f10b0`, which reads the CLAN_TAGS arm's
-     PlayerInfo replies, §3.4*). Whether the lobby server would answer a player list for a room the asker is not in, and whether any
-     request names a game's players to one not seated in it, is **unread**. The route goes past what the console's own
-     requests ask; it stands on the owner's MU-H3 words (`modernHttp.ts`'s header) and is left to SVC-15 or the owner.
-   - The friends' presence and the PLAYER LIST are SVC-15's ("friends' presence by PROFILE-PRIVACY"), and the ignore
-     list's rows belong with them.
+4. This part isn't published.
 
 ### 1.6 The modern route (SVC-12e's (e))
 
@@ -300,34 +271,17 @@ Built: `acceptFriendRequest` adds the invitee to the requester's list and takes 
 | route (`LOBBY_FRIEND_PATHS`) | the message | the answer |
 |---|---|---|
 | `/lobby/friend-list` `{}` | Lobby 0xd6 -> 0xd7 | `{ entries }`: a Success row per friend in the list's order with its online state (§2.6), the last ending the list; none, one NoResult row; the caller unknown, one DBError row |
-| `/lobby/friend-request` `{ accountId }` or `{ name }` | LobbyExt 0x05 -> Lobby 0x44 | `{ status }`: past the requester's rate, `FRIEND_REQUEST_RATE_PLACEHOLDER` (-956; every request counts); by name, FindPlayer's answer first (`FRIEND_REQUEST_BY_NAME_ADAPTATION`: found only on the lobby, caption 334; not found -998, the page's MP_PLAYER_NOT_FOUND); an unknown id AccountNotFound (-998); himself, a friend already, a request already waiting from him or from the account to him, or he is on the account's ignore list (`FRIEND_REQUEST_IGNORED_PLACEHOLDER`): `FRIEND_REQUEST_REFUSED_PLACEHOLDER` (-958, the page's MP_PLAYER_IS_FRIEND); his list or the account's waiting requests full: `FRIEND_LIST_CAP_PLACEHOLDER` (-956); his own requests waiting on 16 accounts: `FRIEND_REQUESTS_OUTSTANDING_PLACEHOLDER` (-956); else Success, the request kept and forwarded |
+| `/lobby/friend-request` `{ accountId }` or `{ name }` | LobbyExt 0x05 -> Lobby 0x44 | `{ status }`:  by name, FindPlayer's answer first (`FRIEND_REQUEST_BY_NAME_ADAPTATION`: found only on the lobby, caption 334; not found -998, the page's MP_PLAYER_NOT_FOUND); an unknown id AccountNotFound (-998); himself, a friend already, a request already waiting from him or from the account to him: `FRIEND_REQUEST_REFUSED_PLACEHOLDER` (-958, the page's MP_PLAYER_IS_FRIEND); his list or the account's waiting requests full: `FRIEND_LIST_CAP_PLACEHOLDER` (-956); else Success, the request kept and forwarded |
 | `/lobby/friend-answer` `{ accountId, status }` (2 or -985 only) | LobbyExt 0x07 | 204: no reply. None waiting from the account: nothing. 2: the invitee added to the requester's list and the request gone in one change (already there: the request gone; the requester's list full meanwhile: the request gone, no one added, the requester told -956). -985: the request gone. The requester told the outcome (`answer` event) |
 | `/lobby/friend-invitations` `{}` | LobbyExt 0x08 -> 0x09 | `{ entries }`: a Success row per waiting request in the order asked (the account, the name, the word 0), the last ending the list; none, one NoResult row with no name (which the console skips) |
 | `/lobby/friend-add` `{ accountId }` | Lobby 0x3f -> 0x40 | `{ status }`: either account unknown, DBError (Horizon's store false); already listed, Success, one row; not an account whose list holds the adder -- himself among them -- `FRIEND_DIRECT_ADD_READING` (RequestDenied); his list full, -956; else added, Success |
 | `/lobby/friend-remove` `{ accountId }` | Lobby 0x41 -> 0x42 | `{ status }`: either account unknown, DBError; not listed, Success, no change; else off the caller's list only, Success |
 | `/lobby/friend-events` `{}` | (the pushes) | `{ events }`: `forward` (LobbyExt 0x06: who asked, the word) and `answer` (Lobby 0x44: whom he asked, the status), oldest first, taken |
 
-Every route answers the bearer only (401 without, `identify`), never a body's account. Every body is exact, as
-`/lobby/player-info`'s (`exactBody`, `lobbyHttp.ts`; the fix round of SVC-16's review): no key but its own, an id a
-positive safe integer, a name a string that fits the account name's field (31 bytes), the three reads `{}`; a body no
-page sends is 400 (a request with both keys or neither, an answer with a status the console does not send, an extra
-key, an id of 0 or less).
 
-- **The hardening** (deviations under OT.R26, the original's server unread; added by the fix round of SVC-16's review,
-  its F1 and F2). Without them 64 accounts could each ask every account and fill every waiting list, so a genuine
-  request would be refused -956, and ask again after each rejection:
-  - `FRIEND_REQUESTS_OUTSTANDING_PLACEHOLDER`: one account's requests waiting on others at once, at most 16 -- the one
-    client number for invitations one sends (`CanInviteMorePlayersToClan`: the roster and the invitations sent under
-    16, research 97 R97.6) -- the next MaxExceeded; an answer frees its place.
-  - `FRIEND_REQUEST_RATE_PLACEHOLDER`: one requester's requests, every one counted whatever its answer, at most 10 in 15
-    minutes from the window's first -- the login attempt limit's numbers (`LOGIN_ATTEMPTS_PLACEHOLDER`,
-    `LOGIN_WINDOW_MS_PLACEHOLDER`), the password tries' windowed counter (`PasswordTries`, `limits.ts`) -- the next
-    MaxExceeded until the window ends. **The re-ask after a rejection is kept** (whether Sony's server refused it is
-    unread): this limit bounds it.
-  - `FRIEND_REQUEST_IGNORED_PLACEHOLDER`: a request from an account on the invitee's ignore list (SVC-17's, `ignore.ts`)
-    refused with `FRIEND_REQUEST_REFUSED_PLACEHOLDER` -- the requester cannot tell it from an earlier request of his --
-    nothing kept and nothing forwarded. The console's ignore list filters lines only (research 263 §4.2); the port keeps
-    an ignored player from pushing requests at the one who ignores him. One way: the ignorer may still ask.
+- The console's ignore list filters lines only (research 263 §4.2). The one client number for invitations one sends is 16
+  (`CanInviteMorePlayersToClan`: the roster and the invitations sent under 16, research 97 R97.6).
+- This part isn't published.
 
 - **The direct add** (`FRIEND_DIRECT_ADD_READING`): AddToBuddyList adds without a confirmation, and the console sends it
   in one place only, `AskToAddFriend`, for the requester it has just let add it. The port accepts it only toward an
@@ -387,7 +341,7 @@ key, an id of 0 or less).
   (`FRIEND_EVENTS_POLL_ADAPTATION`); the request by name in one call (`FRIEND_REQUEST_BY_NAME_ADAPTATION`); a friend on
   the menus Disconnected (`FRIEND_ONLINE_STATE_READING`); and PROFILE-PRIVACY over the list's online state, which the
   original showed every list owner (for a row of one's own list the rule shows it: no difference today).
-- **From both, hardening** (OT.R26): the outstanding cap, the rate limit and the ignored requester's refusal (§2.4).
+- This part isn't published.
 - **Not changed, for the owner** (the original's, kept under the parity rule; confirmed at the client by SVC-16's
   review): a player cannot take himself off another's list. Once he has confirmed, the requester sees where he is until
   the requester removes him; his own REMOVE FRIEND takes the requester off *his* list only. A rule otherwise is the
@@ -401,9 +355,6 @@ key, an id of 0 or less).
 | `FRIEND_REQUEST_REFUSED_PLACEHOLDER` (server `friends.ts`) | `FRIEND_STATUS.DataAlreadyExists` (-958) | the status of a request to himself, a friend, one already asked, or one who asked him: the console refuses all but the third itself (MP_PLAYER_IS_FRIEND, D:L202500-202541) and reads no status (`FUN_00300be0`); caption 335 names the third, so the server refused it, unread (§2.4) | ONL-32's transcript of a second request to the same player | placeholder |
 | `FRIEND_LIST_ONE_WAY_READING` (server `friends.ts`) | `'a confirmation puts the invitee on the requester\'s list only'` | the mutual rule: the requester's console re-asks its list on 2 (D:L202185-202186); the invitee's is asked "add them?" (336) and sends the direct add (§2.3) | ONL-32's two-persona transcript of a confirmation and both lists after it | reading |
 | `FRIEND_DIRECT_ADD_READING` (server `friends.ts`) | `'only toward an account whose list holds the adder; else RequestDenied'` | when AddToBuddyList is accepted: the console sends it only in `AskToAddFriend`, after its confirmation; Horizon adds any account; W18.R4's narrowing (§2.4) | ONL-32's transcript of a direct add to a stranger | reading |
-| `FRIEND_REQUESTS_OUTSTANDING_PLACEHOLDER` (server `friends.ts`) | `{ entries: 16, status: -956 }` | a hardening deviation (OT.R26): one account's requests waiting on others at once, and the status past it; 16 the client's invitations-sent number (`CanInviteMorePlayersToClan`, research 97 R97.6) (§2.4) | the owner, or ONL-32's transcript of many requests | placeholder |
-| `FRIEND_REQUEST_RATE_PLACEHOLDER` (server `friends.ts`) | `{ requests: 10, windowMs: 900000, status: -956 }` | a hardening deviation (OT.R26): one requester's requests in a window, every one counted; the login attempt limit's numbers; it bounds the re-ask after a rejection (§2.4) | the owner | placeholder |
-| `FRIEND_REQUEST_IGNORED_PLACEHOLDER` (server `friends.ts`) | `'refused as an earlier request; nothing forwarded'` | a deviation: a request from one on the invitee's ignore list refused with `FRIEND_REQUEST_REFUSED_PLACEHOLDER`, nothing kept or forwarded (§2.4) | the owner | placeholder |
 | `FRIEND_REQUEST_LIFE_PLACEHOLDER` (server `friends.ts`) | `'kept until answered; no expiry'` | how long a request waits: past a logout (the console asks its waiting ones after each login); no expiry read (§2.5) | ONL-32's transcript of a request left unanswered across days, or the owner | placeholder |
 | `FRIEND_CONFIRMATION_REPLY_READING` (server `friends.ts`) | `'the request answered at once; the invitee\'s answer told when made'` | when Lobby 0x44 comes: its reader acts on 2 only, so it carries the answer; an immediate reply unread (§2.2) | ONL-32's transcript of a request and its confirmation | reading |
 | `FRIEND_ONLINE_STATE_READING` (server `friends.ts`) | `'the room service\'s seat; logged in in no room the menus\' lobby; offline Disconnected, ids -1, names empty'` | a list row's online state: the room service's seat; a friend logged in and in no room the menus' lobby, which the original draws "MAIN MENU" (D:L202759-202762; `roomPresence`'s `loggedIn`, the three `MAIN_MENU_*_PLACEHOLDER`s below; 2026-10-16, CLAN-DOT, research 272 §12 -- the port's narrowing to Disconnected retired) (§2.6) | ONL-32's transcript of a list with a friend on the menus | reading |
@@ -427,9 +378,7 @@ with the fix round).
   the request and filled before the confirmation; the cap on waiting requests; a request kept across the store's reopen
   with its time and answered after it; no push to an account logged off, its request kept; the direct add refused
   toward a stranger and himself, DBError for an unknown, and refused once the target removed the adder; the remove one
-  way; the hardening (the fix round) -- the outstanding cap refusing the 17th and freed by an answer, the rate limit
-  refusing a burst's 11th, per requester, admitting again after the window, the re-ask after rejections bounded by it,
-  an ignored requester refused with nothing pushed or kept (the ignorer still may ask); the list -- NoResult, the rows in order, the
+  way;  the list -- NoResult, the rows in order, the
   online state from the room service, nothing shown where `sees` refuses; the endpoint -- the seven paths, the flow over
   HTTP for the bearer, 403 / 401 / 405, the 400s of the exact bodies (extra keys, ids of 0 or less, a name past 31
   bytes or empty, a read with a key), absent without the service (404); mounted by `createServices` with three
@@ -515,13 +464,10 @@ the rows keyed and PLAYER INFO asked by the account id, the position asked with 
   joined, so the two agree for every request it makes; one asking another room is answered as a stranger to it.
 - **PROFILE-PRIVACY (W18.R4)**: every row is a roommate of the asker's, whom `seesWhereabouts` shows where each is (the
   test holds it): the rows carry the state whole.
-- **The rate**: the client's (one in flight, 10 s apart); the server bounds the route no more than the door's request
-  rate (HARD-FLOOD), as Horizon bounds it not at all. Exactly `{ mediusWorldId }` (a safe integer), else 400.
 
-### 3.3 The presence paths of §1.5 item 4, each decided (W18.R4)
+### 3.3 The presence paths, each decided (W18.R4)
 
-W18.R4 rules **where** a player is (to friends and roommates only); whether he is on line is not withheld by it (§1.4's
-last line). Each path, read and decided:
+W18.R4 rules **where** a player is (to friends and roommates only); whether he is on line is not withheld by it. Each path, read and decided:
 
 1. **The ignore list's PlayerStatus** (`ignore.ts:137`): the status says room (2) or game (3), a place, to an ignorer
    who need be neither a friend nor a roommate. **Decided: withheld** -- `IgnoreOptions.sees`, PLAYER INFO's
@@ -540,7 +486,6 @@ last line). Each path, read and decided:
    no presence (`bridge.ts:897`), so every row is offline (`ROSTER_ONLINE_STATE_READING`, pinned by `clans.test.ts`'s
    test of it). Wiring it is a `bridge.ts` change and a `sees` in `ClanServiceOptions` (as the ladder's and the ignore
    list's); not in reach of this brief. Owed with ONL-27's roster (§7).
-4. **The modern lobby browser** (`/modern/lobby-members`): H190's, the owner's -- unchanged, its default as built.
 5. **The room's player list** (new, §3.2): the asker's own room only -- roommates, under the rule.
 
 ### 3.4 CLAN_TAGS: the tag cell (`ROOM_PLAYER_CLAN_TAGS_PLACEHOLDER`)
@@ -574,12 +519,8 @@ narrowed to the CLAN origin (ONL-27's roster): research 269 §2.5 (since retired
   PROFILE-PRIVACY on the rows' online state unchanged (§1.5 item 3).
 - **The position is the bearer's own**: 0xf1 carries the session's account (`DAT_0066a4f0` at +0x18, `FUN_002eafb0`
   D:L188987, `FUN_002eb2c0` D:L189109) and no other, so `/lobby/ladder-position` answers the bearer's (`identify`'s)
-  standing for `{ ladderStatIndex: 0, sortOrder: 1 }`; an `accountId` in the body is the bearer's or the body is one no
-  console sends (400). The page asks it in one request. `LADDER_POSITION_BY_NAME_ADAPTATION` retired.
-- **N1 (ONL-24's review): FindPlayer, then the rate** (`friends.ts:305`): a request by name asks FindPlayer first, as the
-  console's (`FUN_003013c0` D:L202524-202528, its reply `FUN_003015d0` D:L202564), so past the rate an unknown name answers
-  -998 -- the not-found the page shows, where it showed #337 for the rate's -956; a found one is then held to the rate.
-  A name not found is not counted (§2.4's "every request counts" now reads: every request that reaches the rate).
+  standing for `{ ladderStatIndex: 0, sortOrder: 1 }`. The page asks it in one request. `LADDER_POSITION_BY_NAME_ADAPTATION` retired.
+- This part isn't published.
 - **N2**: `friends.ts`'s `FRIEND_REQUEST_REFUSED_PLACEHOLDER` doc and `friends.test.ts`'s title no longer call -958 "the
   page's MP_PLAYER_IS_FRIEND": the console raises it only before it sends; the page shows #337 for -958
   (`FRIEND_REQUEST_EVENT_READING`, research 269 §3.6 item 1). §2.4's table cell with the same words is corrected by this
@@ -608,8 +549,6 @@ The two server names are §5 exclusions of research 101 (the online services' ow
   401 without a bearer).
 - `ladder.test.ts`: the rows' +0x20 the account ids (no rating, no `ladderStat`), the empty page's 0; the position
   without an account the bearer's, another account's 400, mounted the bearer's own for two logins.
-- `friends.test.ts`: N1 both ways (past the rate an unknown name -998, a found one -956; twelve names not found count
-  nothing and a found one after them is sent); N2's title.
 - `ignore.test.ts`: the `sees` hook -- a row the owner may not see withheld, one he may his seat, asked for the owner.
 - `chat.test.ts`: FindPlayer's three fields alike for a player in a room and in a game (the kept path's pin).
 - `resultsNegative.test.ts`: `LOBBY_ROOM_PLAYER_PATHS` swept, its valid body asserted (the bearer's room after a rejoin,
@@ -640,8 +579,8 @@ The two server names are §5 exclusions of research 101 (the online services' ow
 - **SVC-15** (§3): done at the reading level, reviewed. Merged 2026-10-12 (the ignore list's `sees` wired by the seat,
   `bridge.ts:836`). Owed: the tag cells (`ROOM_PLAYER_CLAN_TAGS_PLACEHOLDER`: a
   shell seam for a box's visible rows, then SVC-15a's lookup per row); ONL-32's transcripts of a player list asked from a
-  room, with a member in a game (§3.7's two readings); `/modern/lobby-members` stays the owner's (H190).
-- **The clan roster's presence** (owed; §1.5 item 4, §3.3 item 3): when `ClanService`'s `presence` is wired
+  room, with a member in a game (§3.7's two readings).
+- **The clan roster's presence** (owed; §3.3 item 3): when `ClanService`'s `presence` is wired
   (`ROSTER_ONLINE_STATE_READING`, `bridge.ts:897` builds it with none today), each row's online state through
   `seesWhereabouts` for the asker, as the ladder's rows and the ignore list's (`clans.ts:588-599`); with ONL-27's roster,
   which also fills PLAYER INFO's CLAN origin (`PLAYER_INFO_ORIGIN_LISTS_PLACEHOLDER`, research 269 §2.5) -- *built

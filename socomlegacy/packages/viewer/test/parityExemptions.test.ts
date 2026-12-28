@@ -85,10 +85,12 @@ describe("PAR-17: the viewer's chrome is /testroom's shell, never the front end'
     // The Experimental panel: no module the front end's match reaches for its values mounts it.
     for (const f of reached) if (f !== 'experimentalGraphics.ts') expect(src(f), f).not.toMatch(/\bmountExperimentalGraphics\(/);
     // `./mapOrder` is reached for `rankOf` alone -- the HUD's game-mode caption off the map's name (matchMount.ts's
-    // `hud.setGame`) -- never for the picker's popularity order. FG-51: a forge layout may name its own mode
-    // (`o.gameMode`); unset, the caption is still `rankOf`'s mode, read through `roomModeName` (DGR A2, OT.R137: SUPPRESSION
-    // only when the welcome's played type is 5, a respawn Desert Glory room; any other room the map's own mode).
-    expect(mount).toMatch(/hud\.setGame\(variantGameName\(m\.name, m\.archive, o\.handOff\?\.welcome\?\.variant\), o\.gameMode \?\? roomModeName\(rankOf\(m\.name\)\?\.mode \?\? '', o\.handOff\?\.welcome\?\.gameType\)\);/);
+    // `hud.setGame`) -- never for the picker's popularity order; since XMAS-MAPNAME (730fdc5772) through `./mapIdentity`
+    // `mapRankOf`, keyed by the disc archive the map is built on (Frostroads answers Crossroads' row), not its title.
+    // FG-51: a forge layout may name its own mode (`o.gameMode`); unset, the caption is still `rankOf`'s mode, read
+    // through `roomModeName` (DGR A2, OT.R137: SUPPRESSION only when the welcome's played type is 5, a respawn Desert
+    // Glory room; any other room the map's own mode).
+    expect(mount).toMatch(/hud\.setGame\(variantGameName\(m\.name, m\.archive, o\.handOff\?\.welcome\?\.variant\), o\.gameMode \?\? roomModeName\(mapRankOf\(m\)\?\.mode \?\? '', o\.handOff\?\.welcome\?\.gameType\)\);/);
     // The front end mounts a disc map. It never passes a forge layout's `gameMode` (FG-51's caption stays in the forge).
     expect(src('frontEnd.ts')).not.toMatch(/\bgameMode\b/);
   });
@@ -143,7 +145,7 @@ describe('PAR-18: the offline loopback is a transport exemption over the one sha
     expect(main.match(/new NetPage\(\{\s*\.\.\.deps,/g)).toHaveLength(4);                 // the URL's, the replay's, the loopback's and the replay viewer's world
     // MU-11 (MU.R9): the modern replay viewer's world -- /testroom framed by the viewer, the recording's client its host's
     // (`./modern/replays/worldHost`): the replay's watcher path again, another client of the same deps.
-    expect(main).toMatch(/new NetPage\(\{ \.\.\.deps, \.\.\.replayWorldDeps\(REPLAY_WORLD, \{ throwable: \(k\) => throws\.throwable\(k\), hull: replayHull \}\),/);   // RV-7c-2: the page's throwables and hull to the frame's client
+    expect(main).toMatch(/new NetPage\(\{ \.\.\.deps, \.\.\.replayWorldDeps\(REPLAY_WORLD, \{ crossroadsXmasRevision: REPLAY_WORLD\.crossroadsXmasRevision, throwable: \(k\) => throws\.throwable\(k\), hull: replayHull \}\),/);   // RV-7c-2: the page's throwables and hull to the frame's client
     // Sprint 35's replay viewer (PT-18, W35.R5): a recorded segment through the watcher path on a development build
     // (`?devmode&replay=`, REPLAY_ADAPTATION) -- another client of the same deps, never the front end's.
     expect(main).toMatch(/new NetPage\(\{ \.\.\.deps, client: replayClient\(SEARCH, undefined, \{ throwable: \(k\) => throws\.throwable\(k\), hull: replayHull, held: \(\) => loadingJoin\.blocked \}\),/);   // LATER 32: the thrower's records to the fold; RV-7c-2: the hull; RV2-03: the page's loading hold
@@ -151,7 +153,12 @@ describe('PAR-18: the offline loopback is a transport exemption over the one sha
     expect(main).toMatch(/new NetPage\(\{ \.\.\.deps, socket: solo\.socket, solo: true, joined: \(\) => \{\}, armory: false \}, 'loopback:'/);
     expect(main).toMatch(/const soloMap = simMapOfLoaded\(map\);[\s\S]{0,400}?solo = new LoopbackMatch\(soloMap, simClipsOfPlay\(playClips\), \{/);   // EPH campaign stand: round 1's slots set on it first
     expect(mount.match(/new NetPage\(\{\s*\.\.\.deps,/g)).toHaveLength(1);                // the lobby's adopted client (`game.adopt`)
-    expect(mount).toMatch(/adopt: \{ client: o\.client, events: adopted \},/);
+    // The front end's transport: the lobby's client and its history (the events its host and the load kept, `adopted`),
+    // replayed into the page AFTER the room's followers follow that client (`deferred`, then `replayAdopted`: Codex C85b
+    // (ii), lane SUJO-FINISH) -- WHEN the history is handed in, not WHAT the page is: the one deps, the one NetPage, the
+    // history the same events a URL's socket would have delivered live. The claim holds: only the transport differs.
+    expect(mount).toMatch(/adopt: \{ client: o\.client, events: adopted, deferred: true \},/);
+    expect(mount).toMatch(/net\.replayAdopted\(\(ev\) => acts\.roomEvents\.emit\(ev\)\);/);
     // The loopback is the shell's: the front end constructs none and imports nothing of it by name. (Its graph reaches
     // `./net/loopback` for `SOLO_IS_NETWORK_READING` alone, through `./deathCamera`: a reading, no transport.)
     expect(mount).not.toMatch(/\bLoopbackMatch\b|from '\.\/net\/loopback'/);

@@ -10,6 +10,7 @@ import { pinnedRoomDoor, type RoomPass, type RoomSeatProvider } from '../src/con
 import type { ServerEvent } from '../src/net/protocol';
 import type { RemotePlayers } from '../src/remotePlayers';
 import type { WalkMode } from '../src/walk';
+import { CROSSROADS_XMAS_REVISION } from '@s2u/archive/mapNames';
 
 /**
  * SA-7h S5 (the server split, SA.R14; product track, `ROOM_DOOR_ADAPTATION`): the test room's page in a host-run standing
@@ -253,7 +254,9 @@ describe('SA-7h S5: the standing room\'s seat (NetPageDeps.room)', () => {
   it('a page without a room: its socket and hello exactly as before (no token, no pass)', () => {
     const p = page(null);
     expect(p.last().url).toBe('wss://site.test/ws');
-    expect(Object.keys(hello(p.last())).sort()).toEqual(['cranes', 'map', 'name', 'rules', 'seal', 'type', 'variants', 'version']);   // #337: the cranes word; DAY-7a (1033095ae4): `variants: true` beside it; the snapshot seal's `seal: true` (a browser adaptation) after it (net/client.ts hello, net/protocol.ts)
+    // ...and `xmasRevision` while CROSSROADS_XMAS_REVISION is pinned (the Frostroads revision: 514c6fc4d0, PR 1140, merged by
+    // 4ed629d0dc, pinned from 4a39c089f0; the match server's room checks it for a Frostroads room).
+    expect(Object.keys(hello(p.last())).sort()).toEqual(['cranes', 'map', 'name', 'rules', 'seal', 'type', 'variants', 'version', ...(CROSSROADS_XMAS_REVISION ? ['xmasRevision'] : [])]);   // #337: the cranes word; DAY-7a (1033095ae4): `variants: true` beside it; the snapshot seal's `seal: true` (a browser adaptation) after it (net/client.ts hello, net/protocol.ts)
   });
 
   // SA-57 (`GAME_HELLO_WAIT_MS_ADAPTATION`, SA-55's wait on the match's own socket; `netPageRetoken.test.ts` has the rest).

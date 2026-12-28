@@ -1,0 +1,3 @@
+# EPH script. R4P-201's pre-check: slot 5 looked at before the cases (the skill's "look at the state"): no input, one end screenshot.
+# Starts from state 5 on r0004 (M51 insertion, standing, rifle down, Help OFF).
+500 cross 0

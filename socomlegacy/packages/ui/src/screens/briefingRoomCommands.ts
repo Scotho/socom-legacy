@@ -1,3 +1,4 @@
+import { MAP_VARIANTS, variantName, type MapVariant } from '@s2u/archive/mapNames';
 import { DIALOG_EVENTS } from '../dialog';
 import { ownNameDrawn } from '../text/ownNameDisplay';
 import type { UiCommandHandler, UiCommandHost } from '../uiCommands';
@@ -273,6 +274,25 @@ export interface GameListEntry {
    * label. Absent on a trusted host and on NoResult. Not a field of the original.
    */
   community?: true;
+  /**
+   * LOBBY-ROUND-SCORE (central's `GAME_LIST_LIVE_ADAPTATION`; `GAME_DETAILS_LIVE_ADAPTATION` draws it): a launched game's
+   * round now, from 1. Absent while staging, in respawn, from an older server and on NoResult. Not a field of the original.
+   */
+  round?: number;
+  /**
+   * GAME-DETAILS-POPUP (central's `GAME_LIST_MAPS_ADAPTATION`; `./gameDetailsPopup` draws it): the rotation by its public
+   * names, in order. Absent from an older server and on NoResult. Not a field of the original.
+   */
+  maps?: string[];
+  /** GAME-DETAILS-POPUP (as `maps`): the rotation's cursor in `maps`, from 0 -- in play once launched; in its lobby, the map it plays next. */
+  mapAt?: number;
+  /** Product adaptation. Kept zero-based alternate positions, independent of the display names. */
+  variants?: number[];
+  /**
+   * ROOM-BANS (central's `GAME_LIST_BANS_ADAPTATION`; `./gameDetailsPopup` draws it): a CUSTOM game's banned item ids and
+   * lethal-grenade limit. Absent for a game with none, from an older server and on NoResult. Not a field of the original.
+   */
+  bans?: { items: number[]; grenades: number };
 }
 /** `MediusPlayerOnlineState` as a player list row carries it (+0x40: the status, the two world ids, the lobby's and the game's names). */
 export interface RoomPlayerOnlineState { connectStatus: number; lobbyWorldId: number; gameWorldId: number; lobbyName: string; gameName: string }
@@ -346,17 +366,26 @@ function keep(e: GameListEntry): GameRecord {
   return { e: { ...e, gameLevel: e.gameLevel !== 0 ? e.gameLevel : d[8]! }, d, stale: false };
 }
 
+/**
+ * A listed game's IN, MAX, SPEC and SPEC MAX as its row counts them (`FUN_002e2ce0` D:L184418-184437, over the entry's
+ * GameStats brought up to 'D'). The row's cells, and GAME-DETAILS-POPUP's PLAYERS and SPECTATORS.
+ */
+export function listedSeats(e: GameListEntry, d: Uint8Array = gameStatsD(e.gameStats)): { players: number; max: number; spectators: number; spectatorMax: number } {
+  const players = e.playerCount & 0xffff;
+  const spec = Math.min(players, d[3]!);                                                // D:L184418-184422
+  const max = Math.min((e.maxPlayers & 0xffff) - d[4]!, GAME_PLAYERS_MAX);              // D:L184423-184426
+  const inPlayers = Math.min(players - spec, max);                                      // D:L184427-184432
+  return { players: inPlayers, max, spectators: Math.min(spec, d[4]!), spectatorMax: d[4]! };   // D:L184433-184437
+}
+
 /** The cells `FUN_002e2ce0` (D:L184391-184506) builds for one record: [name, IN, MAX, SPEC, SPEC MAX, ping, pass, clan, then the rank icons]. */
 function rowCells(r: GameRecord): (string | number)[] {
   const e = r.e, d = r.d;
   const players = e.playerCount & 0xffff;
-  let spec = Math.min(players, d[3]!);                                                  // D:L184418-184422
-  const max = Math.min((e.maxPlayers & 0xffff) - d[4]!, GAME_PLAYERS_MAX);              // D:L184423-184426
-  const inPlayers = Math.min(players - spec, max);                                      // D:L184427-184432
+  const seats = listedSeats(e, d);
   const name = e.community === true ? `${drawnGameName(e.gameName)} · unranked · HyperNode` : drawnGameName(e.gameName);
-  const out: (string | number)[] = [name, inPlayers, max];
-  spec = Math.min(spec, d[4]!);                                                         // D:L184433-184437
-  out.push(spec, d[4]!);
+  const out: (string | number)[] = [name, seats.players, seats.max];
+  out.push(seats.spectators, seats.spectatorMax);
   out.push(players === 0 ? 0 : e.genericField2 < 300 ? 1 : e.genericField2 < 600 ? 2 : 3);   // D:L184438-184452
   out.push((e.securityLevel & 1) === 0 ? 1 : 0);                                        // D:L184453-184458
   out.push(e.genericField3 === 0 ? 1 : 0);                                              // D:L184459-184464
@@ -451,16 +480,27 @@ const mpMission = (missions: readonly MissionRecord[], number: number): MissionR
  * hook naming a map of the owner's respawn rotation by its number and read type (viewer `ownerRespawnMap`; this package may
  * not import the viewer). Absent, every reader here is the original's.
  */
-export type RespawnAlso = (n: number, type: number) => boolean;
+export type RespawnAlso = (n: number, type: number, variant?: MapVariant) => boolean;
+
+/** Central's playlist has one alternate per stem, a position rather than a different map number. */
+export function listedMapVariant(level: number, positions: readonly number[] | undefined, at = 0): MapVariant | undefined {
+  return positions?.includes(at) ? MAP_VARIANTS.find((v) => v.level === level)?.variant : undefined;
+}
 
 /**
  * DGR A2 (OT.R137): the mission table as a game with RESPAWN on plays it -- a map the hook admits read as SUPPRESSION (5),
  * the type its room plays (`playedGameType`), so GAME DETAILS and the TYPE filter say what the room does. RESPAWN off or
  * no hook: the table itself, the original's.
  */
-export function playedMissions(missions: readonly MissionRecord[], respawn: boolean, also?: RespawnAlso): readonly MissionRecord[] {
+export function playedMissions(missions: readonly MissionRecord[], respawn: boolean, also?: RespawnAlso,
+  playList: readonly number[] = [], variants?: readonly number[]): readonly MissionRecord[] {
   if (!respawn || also === undefined) return missions;
-  return missions.map((m) => (m.type !== 5 && also(m.number, m.type) ? { ...m, type: 5 } : m));
+  return missions.map((m) => {
+    // The version of the map in this rotation is the one asked of (OT.R282: every version of every map).
+    const at = playList.indexOf(m.number);
+    const variant = at < 0 ? undefined : listedMapVariant(m.number, variants, at);
+    return m.type !== 5 && also(m.number, m.type, variant) ? { ...m, type: 5 } : m;
+  });
 }
 
 /**
@@ -478,24 +518,39 @@ export function gameDetails(e: GameListEntry, table: readonly MissionRecord[] | 
     equipment: d[5]!, equipmentWord: GAME_DETAILS_EQUIPMENT_WORDS[d[5]!] ?? null, rankRestrictions: d[7]!, playList, mission: null,
   };
   if (table === null) return out;
-  const missions = playedMissions(table, out.respawn, respawnAlso);                         // DGR A2 (OT.R137)
+  const missions = playedMissions(table, out.respawn, respawnAlso, playList.length ? playList : [r.e.gameLevel], e.variants);                         // DGR A2 (OT.R137)
   if (!playList.every((n) => mpMission(missions, n) !== undefined)) {                       // D:L184010-184021
     out.mission = { available: false, mapName: null, typeWord: null, text: 'UNAVAILABLE' };  // D:L184114-184121
     return out;
   }
   const level = r.e.gameLevel;
   const typeOf = (n: number): number => mpMission(missions, n)?.type ?? 0;                  // FUN_002c8b80
-  const mapName = mpMission(missions, level)?.name ?? 'unknown';                            // D:L184030
+  const variant = listedMapVariant(level, e.variants, e.mapAt);
+  // Product adaptation, OT.R251. Credit the fan map and retain the mission's existing name for Day games.
+  const credit = variant === 'xmas' ? variantName(level, variant) : undefined;
+  const mapName = credit ?? mpMission(missions, level)?.name ?? 'unknown';                     // D:L184030
   const first = typeOf(d[8]!);
   const medley = playList.slice(1).some((n) => typeOf(n) !== first);                        // D:L184034-184045
   const typeWord = medley ? 'MEDLEY' : GAME_DETAILS_TYPE_WORDS[typeOf(level)] ?? 'UNKNOWN';  // D:L184046-184069
-  let text = `${mapName}\n${typeWord}\nROUND COUNT:${d[1]!}\nROUND TIME:${d[2]!}\n`;        // D:L184031-184078
+  // LOBBY-ROUND-SCORE (`GAME_DETAILS_LIVE_ADAPTATION`, no original): a launched game's round now in ROUND COUNT's place.
+  const count = e.round === undefined ? `ROUND COUNT:${d[1]!}` : d[1]! > 0 ? `ROUND ${e.round} OF ${d[1]!}` : `ROUND ${e.round}`;
+  let text = `${mapName}\n${typeWord}\n${count}\nROUND TIME:${d[2]!}\n`;                     // D:L184031-184078
   if (out.friendlyFire) text += 'FRIENDLY FIRE\n';                                          // D:L184079-184082
   if (out.respawn) text += 'RESPAWN\n';                                                     // D:L184083-184086
   if (d[5] !== 0) text += `${out.equipmentWord ?? ''}\n`;                                   // D:L184087-184099; 4, r0004 D4:L204688-204690
   out.mission = { available: true, mapName, typeWord, text };
   return out;
 }
+
+/**
+ * LOBBY-ROUND-SCORE (a browser adaptation, no original; waits on the owner's ruling with HUD-ROUND-SCORE): GAME DETAILS
+ * of a launched game says how far it is before a player joins, from central's `GAME_LIST_LIVE_ADAPTATION` (the entry's
+ * `round`): "ROUND 5 OF 11" in ROUND COUNT's place (the count kept in it; "ROUND 5" when the count is 0). It takes
+ * ROUND COUNT's row, none of its own, so the panel is no fuller than the original's (msmitdev's call, 2026-12-10:
+ * GAME DETAILS kept uncluttered; the next map and the rest for a details popup of its own). Without it, the original's
+ * caption exactly.
+ */
+export const GAME_DETAILS_LIVE_ADAPTATION = 'a launched game\'s ROUND n OF m in ROUND COUNT\'s place' as const;
 
 // ---- GAME DETAILS through `GetGameInfo` (`FUN_00279d50`, research 154 §7.1) ----
 
@@ -518,6 +573,8 @@ const TEMPORARY = 1;
  * The page holds both on the game lobby's held game (`GameLobbyCommands.currentGame`).
  */
 export interface CurrentGameHeld {
+  /** Product adaptation. The created or joined rotation's alternate slots. */
+  variants?: readonly number[];
   /** Lobby +0x84: up to 0x20 mission numbers; past the list, zeros. */
   playList: readonly number[];
   /** 0x414e00: the current mission ("mp<n>"), '' for none. */
@@ -555,7 +612,7 @@ function missionTypeByName(missions: readonly MissionRecord[], name: string): nu
  */
 export function currentGameDetails(valves: ValveStore, held: CurrentGameHeld | null, table: readonly MissionRecord[], respawnAlso?: RespawnAlso): string {
   const v = (name: string): number => valves.acquire(name, VALVE_TYPE.PERM).value;
-  const missions = playedMissions(table, v('mp_allow_respawn') !== 0, respawnAlso);   // DGR A2 (OT.R137)
+  const missions = playedMissions(table, v('mp_allow_respawn') !== 0, respawnAlso, held?.playList, held?.variants);   // DGR A2 (OT.R137)
   const list = held?.playList ?? [];
   const at = (i: number): number => list[i] ?? 0;
   const typeOf = (n: number): number => mpMission(missions, n)?.type ?? 0;      // FUN_002c8b80
@@ -587,7 +644,7 @@ function passes(r: GameRecord, f: GameListFilters, table: readonly MissionRecord
     if (locked !== 0 && f.password === 0) return false;
     if (locked === 0 && f.password === 1) return false;
   }
-  const missions = playedMissions(table, (e.rulesSet & 2) !== 0, respawnAlso);         // DGR A2 (OT.R137): RulesSet bit 1, RESPAWN
+  const missions = playedMissions(table, (e.rulesSet & 2) !== 0, respawnAlso, playListOf(r.d), e.variants);         // DGR A2 (OT.R137): RulesSet bit 1, RESPAWN
   if (!gameTypePasses(f.type, playListOf(r.d), missions)) return false;              // FUN_002e31e0 (D:L184527-184530)
   if (f.players > (e.playerCount & 0xffff)) return false;
   if (e.genericField2 > f.speed) return false;
@@ -637,7 +694,7 @@ export interface BriefingRoomCommandsOptions {
   /** `GetGameInfo('CurrentGame')`: the game lobby's held game (`GameLobbyCommands.currentGame`); absent or null, none (`currentGameDetails`). */
   currentGame?: () => CurrentGameHeld | null;
   /**
-   * GAME-PING (product track, a browser adaptation; Craig's "go", 2026-10-31/11-01): the drawn row's PING cell for a game
+   * GAME-PING (product track, a browser adaptation; Scotho's "go", 2026-10-31/11-01): the drawn row's PING cell for a game
    * with players, by the room's name and the entry -- the page's measured band (viewer `gamePing.ts`) in place of
    * GenericField2's (65000 from every SOCOM II host, so the red dot: `FUN_002ef590` D:L191395, research 343 R343.6).
    * Undefined keeps the original's band; a game with no players is never asked (its 0 stands). The entries kept, the
@@ -1044,6 +1101,7 @@ export class BriefingRoomCommands {
    * not, MISSION_AVAILABLE 0 and "UNAVAILABLE" (D:L184113-184121) -- into GAME_INFO_DETAILS (D:L184123).
    */
   private listedGameInfo(name: string): void {
+    this.info = { room: this.lobbyName(), name };                                 // GAME-DETAILS-POPUP: the game under the cursor, in its room
     const v = this.detailsVar();
     const valves = this.o.valves();
     valves.acquire(MISSION_AVAILABLE_VALVE, VALVE_TYPE.TEMP);
@@ -1058,6 +1116,21 @@ export class BriefingRoomCommands {
       valves.set(GAME_INFO_RANK_RESTRICTIONS_VALVE, details.rankRestrictions, VALVE_TYPE.TEMP);
     }
     this.o.uiVars.set(v, { type: 'string', value: m.text });
+  }
+
+  /** GAME-DETAILS-POPUP: the room and the name GAME DETAILS last showed a listed game for (`listedGameInfo`'s); null before any. */
+  private info: { room: string | null; name: string } | null = null;
+
+  /**
+   * GAME-DETAILS-POPUP (`./gameDetailsPopup`, a browser adaptation): the game GAME DETAILS last showed -- the one under
+   * GAMELIST's cursor, as its focus runs `GetGameInfo(INPUT_STRING)` -- as the joined room's list holds it now (a refresh's
+   * round and rotation); null before one, once the list no longer holds it, or in another room until its cursor names one.
+   */
+  focusedGame(): GameListEntry | null {
+    const info = this.info, lobby = this.lobbyName();
+    if (info === null || info.room !== lobby) return null;
+    const room = this.record(lobby);
+    return (room ? (this.games.get(room) ?? []).find((x) => drawnGameName(x.e.gameName) === info.name)?.e : undefined) ?? null;
   }
 
   /** The entries by their table name. */

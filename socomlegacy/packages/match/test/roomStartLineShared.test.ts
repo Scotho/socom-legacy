@@ -5,7 +5,7 @@ import { packGround, type SimMap } from '../../viewer/src/sim';
 import { Room } from '../src/room';
 
 /**
- * LATER 366 (OT.R80, Craig's "366: 1"): the room's start lines (`startRefused`, SVC-23b) and the page's (`Fire.ray`) are
+ * LATER 366 (OT.R80, Scotho's "366: 1"): the room's start lines (`startRefused`, SVC-23b) and the page's (`Fire.ray`) are
  * one source, `viewer/src/net/startLine.ts`. The pin: a muzzle poked past a post's edge or over a low wall is refused
  * `walled` by the room, and the start the page's `Fire` sends instead -- the kept head -- is one the room takes. The
  * geometry is `viewer/test/fireStartWalled.test.ts`'s.

@@ -39,8 +39,8 @@ describe('loadSegment: fetch, gunzip by DecompressionStream when the bytes are g
     const bytes = concat([encodeRecord({ kind: 'header', header: header({ protocol: 9 }) })]);
     const err = await loadSegment('http://localhost:5303/segments/0.s2r', { fetch: fakeFetch(bytes) }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ReplayLoadError);
-    expect(REPLAY_PROTOCOLS).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]); // SEP-POP's 12, PLANT-AIM's 13, ER-2's 14, PROTO-15's 15, WIRE-16's 16, WM-DATA-17's 17, LATER 1147's 18 (research 443), LATER 1141's 19 (research 441), LATER 1805's 20 (research 436) and GUARD-ANIM-SET's 21 (research 460) beside the kept 10 and 11
-    expect((err as Error).message).toBe('This recording was made with network protocol 9; this build plays protocols 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 and 21.');
+    expect(REPLAY_PROTOCOLS).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]); // SEP-POP's 12, PLANT-AIM's 13, ER-2's 14, PROTO-15's 15, WIRE-16's 16, WM-DATA-17's 17, LATER 1147's 18 (research 443), LATER 1141's 19 (research 441), LATER 1805's 20 (research 436) GUARD-ANIM-SET's 21 (research 460), lane SJ's 22 (research 174 section 10) and the movement batch's 23 (research 91) beside the kept 10 and 11
+    expect((err as Error).message).toBe('This recording was made with network protocol 9; this build plays protocols 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23 and 24.');
   });
   it('another format, no header, an empty file, a failed fetch, a bad gzip: each a ReplayLoadError in words', async () => {
     const url = 'http://localhost:5303/segments/0.s2r';
@@ -49,7 +49,7 @@ describe('loadSegment: fetch, gunzip by DecompressionStream when the bytes are g
       expect(e).toBeInstanceOf(ReplayLoadError);
       return (e as Error).message;
     };
-    expect(await fails(encodeRecord({ kind: 'header', header: header({ format: 0 }) }))).toBe('This recording\'s file format is version 0; this build reads versions 1, 2, 3 and 4.');   // FL-2: 4 read
+    expect(await fails(encodeRecord({ kind: 'header', header: header({ format: 0 }) }))).toBe('This recording\'s file format is version 0; this build reads versions 1, 2, 3, 4, 5 and 6.');   // FL-2: 4 read; REPLAY-HEALTH (#1072): 5 too
     expect(await fails(encodeRecord({ kind: 'end', tick: 1, reason: 'x' }))).toBe('This file is not a replay recording (it has no header).');
     expect(await fails(new Uint8Array(0))).toBe('The recording is empty.');
     expect(await fails(null, 404)).toBe('The recording could not be fetched (HTTP 404).');

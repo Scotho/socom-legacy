@@ -1,16 +1,26 @@
+import type { ReplayStartScreen } from '../../replay/startScreen';
+import { mountReplayClips, type ReplayClips } from './clips';
+import type { ClipRange } from './clipHighlights';
+import { linkedPlayer, seekReplayLink, watchedRosterTick } from './opening';
+import { mountReplayEvents, type ReplayEvents } from './events';
+import { mountArc, type Arc } from './arc';
+import { mountArcOverlay, type ArcOverlay } from './arcOverlay';
 import { mapVariantLabel } from '@s2u/archive/mapNames';
 import { NARROW_PX } from '../../console/fit';
 import { ico as cxIco, P as CX_MARKS, type IconName as CxIconName } from '../../console/icons';
-import { hasReplayStart, replayStartTick, type ReplayStart } from '../../replay/linkTime';
+import { hasReplayStart, replayLinkRange, type ReplayStart } from '../../replay/linkTime';
 import { loadKindOf, REPLAY_NEWER_VERSION, type ReplayLoadKind } from '../../replay/refusalKind';
 import { replayShareLink } from '../../replay/shareLink';
-import type { IconName } from '../icons';
+import { icon, type IconName } from '../icons';
+import './arcCorner.css';
 import { durationText, type ReplayEntry, type ReplayListFailure, type ReplayResult } from './data';
 import { nextExtraState, REPLAY_EXTRA, type ReplayExtra } from './extra';
+import { fullScreenSupported, mountFullScreen, type FullScreen } from './fullScreen';
 import { mountReplayHud, type ReplayHud } from './hud';
-import { mountKeysList, type KeysList } from './keysList';
+import { mountKeysList, type KeysList, type WatchKeys } from './keysList';
 import { mountRoundCard, type RoundCard } from './roundCard';
 import type { ReplayStage, ReplayStageContext, ReplayStageHandle, SpectatorPress } from './stage';
+import { mountStatsSwitch, readStatsShown, type StatsSwitch } from './statsSwitch';
 import { HELD_STATUS, mountTransport, type Transport, type TransportClient } from './transport';
 import {
   REPLAY_BOOST_DOUBLE_TAP_MS_ADAPTATION, rowOf, sameSteer, STEER_CODES, steerOf, VIEWER_CAMERA_KEYS, VIEWER_LOOK_KEYS, VIEWER_STEER_KEYS, viewerCode,
@@ -98,6 +108,22 @@ import { worldStage } from './worldStage';
  *   the strip's and the transport's buttons take no focus from a mouse press (Space stays play / pause), Tab reaches each.
  * - *Let go*: a held key released, the viewer's focus lost, the window's blur or the page hidden zero the lane.
  *
+ * **REPLAY-FULLSCREEN, REPLAY-STATS (asked 2026-12-09 and again 2026-12-12; browser adaptations, product track): the full
+ * screen and the Stats switch.** Mounted with the open view and taken away with the stage, each only where it can work:
+ * the full screen (`./fullScreen`) where the document allows it, the Stats switch (`./statsSwitch`) where the stage can
+ * turn its page's spectator panel off (`ReplayStageHandle.setStats`) -- so a page or a test with neither has the viewer as
+ * it was. Their buttons are the transport row's tools (`./transport` `tools`), after the private build's extra: Clip
+ * (below), Stats, then Full screen. The full screen's element is the main column (the world, and the bar under it: the
+ * transport with the clip line in it), and a double click on the world surface is its button's press; in it the bar
+ * shows where the pointer reaches it (held while a clip records or waits) and the camera strip where it reaches the
+ * strip, both always on a touch screen. The full screen is drawn once a frame with the rest.
+ *
+ * **REPLAY-CLIPS (asked 2026-12-13; a browser adaptation, product track): the clip line.** `./clips` is mounted only
+ * where the stage hands its picture to record (`ReplayStageHandle.capture`): its Clip button the first of the row's
+ * tools and its line under the band (`./transport` `line`), the band handed to it once the bar is there. While a clip
+ * records the viewer is held but the line -- the world, the side column, the head and every other part of the bar are
+ * inert, and the keys but Tab and the line's Stop are swallowed (Escape is Stop's press).
+ *
  * Every server string -- a name, a map, the rules, a mode, a refusal -- is set as text, never as markup.
  */
 
@@ -123,8 +149,8 @@ export const ROSTER_ABSENT_ADAPTATION = 'Not in the match at this point.';
  */
 export const PHONE_SHORT_PX = 550;
 
-/** REPLAY-SHARE (a browser adaptation): how long "Link copied" stays beside Share. */
-const SHARE_STATUS_MS = 4000;
+/** REPLAY-SHARE (a browser adaptation): how long the clipboard confirmation stays beside Share. */
+const SHARE_STATUS_MS = 2400;
 
 /**
  * RV2-08: whether a `w` x `h` viewport takes the viewer's phone layout -- the console's phone rule (`w <= NARROW_PX`) or
@@ -316,6 +342,8 @@ export interface ReplayViewerOptions {
    * every build (the module's doc).
    */
   keys?: boolean;
+  /** BXR-2: launcher and public replay shortcut captions, owned by the watch layer. */
+  watchKeys?: WatchKeys;
   /**
    * Back -- its button, or Escape on the viewer -- asked: the caller takes the viewer away (`dispose`) and puts the focus
    * where the replay was opened from (the console's row).
@@ -326,17 +354,18 @@ export interface ReplayViewerOptions {
    * "Replays" (the launcher's Watch). A browser adaptation.
    */
   backLabel?: string;
+  /** Only the originating page may supply a return target for the compact in-viewer Back button. */
+  hudBack?: 'Replays' | 'Match' | 'Leaderboard';
   /**
    * REPLAY-LINK-TIME (`../../replay/linkTime`, REPLAY_LINK_TIME_ADAPTATION; a browser adaptation): a link's start --
    * `tick=`, the client's tick, or `t=`, seconds of the match clock from the span's start (the clock `./transport`
-   * `clockText` prints, at the recording's own `tickHz`). The viewer seeks there once, on the first frame the recording
-   * is open and the engine's hold is off (the transport's own seeks are refused under the hold, RV2.R2); the client's
-   * seek clamps it to the recording, as every seek of the viewer's is. Absent or empty, no seek.
+   * `clockText` prints, at the recording's own `tickHz`). BXR-3: the world seeks while held so its first frame opens
+   * at the right roster. Other stages seek on the first released frame. The client clamps the tick. Absent or empty, no seek.
    */
   start?: ReplayStart;
   /**
-   * REPLAY-SHARE (`../../replay/shareLink` `REPLAY_SHARE_LINK_ADAPTATION`; a browser adaptation): the head's Share button
-   * and its Include time toggle -- the page's origin and the site's base the copied address is built on, and how it is
+   * REPLAY-SHARE (`../../replay/shareLink` `REPLAY_SHARE_LINK_ADAPTATION`; a browser adaptation): the viewer's Share button
+   * uses the page origin and site base to create a timed link. The link is
    * copied. Absent, the window's origin, Vite's `BASE_URL` and the browser's clipboard; false, no Share. An entry whose id
    * the replay page would refuse draws no Share either way.
    */
@@ -344,6 +373,9 @@ export interface ReplayViewerOptions {
 }
 
 export interface ReplayViewer {
+  /** Wake the watch overlay on logical pad input. */
+  activity?(): void;
+  startMenu(): ReplayStartScreen | null;
   readonly entry: ReplayEntry;
   /** The viewer's element now (rebuilt when the stage opens, the disc leaves or a failure is said); null once disposed. */
   root(): HTMLElement | null;
@@ -352,6 +384,12 @@ export interface ReplayViewer {
   /** The disc taken out: the stage closed, the lock said in its place. */
   lock(): void;
   locked(): boolean;
+  /** BXR-2: the watcher yields to the clip's own Stop and focus handling during export. */
+  recording(): boolean;
+  /** BXR-2: a scoreboard hold immediately drops any camera key, seek drag or repeating jump. */
+  releaseInput(): void;
+  /** BXR-2 browser adaptation. Restore only playback paused by this menu. */
+  menuPause(open: boolean, restore?: boolean): void;
   /** Back, as its button asks it: `onClose`. */
   close(): void;
   /**
@@ -383,7 +421,7 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
   const keys = o.keys ?? true;
   /**
    * REPLAY-SHARE (`ReplayViewerOptions.share`): where the copied address is built and how it is copied, null for no Share;
-   * whether Include time is pressed (kept across the head's redraws), and the last copy's line and its clearing timer.
+   * only the most recent request may announce a result or show a manual copy field.
    */
   const share = o.share === false ? null : {
     origin: o.share?.origin ?? win.location.origin,
@@ -391,7 +429,7 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     copy: o.share?.copy ?? ((text: string): Promise<void> => (win.navigator.clipboard
       ? win.navigator.clipboard.writeText(text) : Promise.reject(new Error('no clipboard')))),
   };
-  let shareTime = false;
+  let shareRequest = 0;
   let shareClear: ReturnType<typeof setTimeout> | null = null;
 
   /**
@@ -417,6 +455,10 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
 
   let handle: ReplayStageHandle | null = null;
   let transport: Transport | null = null;
+  let clips: ReplayClips | null = null;
+  let events: ReplayEvents | null = null;
+  let arc: Arc | null = null;
+  let overlay: ArcOverlay | null = null;
   /**
    * The private build's replay extra's control on the bar (`./extra`), while the bar is drawn and the stage offers it: the
    * radio group (`group`, its segments by state) and the narrow cycle button (`cycle`, its badge) -- the sheet draws one.
@@ -424,6 +466,14 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
   let extraControl: { group: HTMLElement; segments: Map<string, HTMLButtonElement>; cycle: HTMLButtonElement; badge: HTMLElement } | null = null;
   let hud: ReplayHud | null = null;                        // RB-34
   let roundCard: RoundCard | null = null;                  // LUI-18: the round summary card over the world
+  let fullScreen: FullScreen | null = null;                // REPLAY-FULLSCREEN
+  let statsSwitch: StatsSwitch | null = null;              // REPLAY-STATS
+  /**
+   * OT.R332 (the owner, 2026-12-24: on phones the switch again, "but only for people who had turned the stats panel off before
+   * the switch was hidden"; a browser adaptation): the phone's layout keeps the Stats switch for this whole visit, so a press
+   * can be taken back. True when the viewer opened with `off` kept, or once it turned narrow with the panel off (`applyLayout`).
+   */
+  let statsKept = !readStatsShown();
   let error: string | null = null;
   let locked = false;
   /** The viewer drawn, and what it was drawn for: a redraw for the same state keeps it (its focus, its keys, its bar). */
@@ -452,8 +502,32 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
   let cameraShown = '';
   const serial = ++viewerSerial;
 
+  let menuOpen = false;
+  let pausedByMenu = false;
+  function pauseForMenu(): void {
+    const c = handle?.client;
+    if (!c || c.state !== 'open' || heldOf(c) || !c.playing() || clips?.busy) return;
+    transport?.act('toggle');
+    // Toggling can itself land a linked stop before the next draw. Only an
+    // explicit Play may leave that stop, even when START arrived on the same tick.
+    const range = c.playbackRange;
+    pausedByMenu = !c.playing() && !(range?.once && c.serverTick() >= range.end);
+  }
   const closeStage = (): void => {
+    menuOpen = pausedByMenu = false;
     letGo();                                                 // RVK-B: nothing held past the stage
+    events?.dispose();
+    events = null;
+    overlay?.dispose();
+    overlay = null;
+    arc?.dispose();
+    arc = null;
+    clips?.dispose();
+    clips = null;
+    fullScreen?.dispose();                                   // REPLAY-FULLSCREEN: full screen left with the stage
+    fullScreen = null;
+    statsSwitch?.dispose();                                  // REPLAY-STATS
+    statsSwitch = null;
     transport?.dispose();
     transport = null;
     hud?.dispose();
@@ -468,11 +542,23 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
   const back = (): void => { if (!disposed) o.onClose(); };
 
   let rosterShown = '';
+  // C98-3: the roster tick the last frame drew, and its client: the camera shows the occupant told by then
+  let drawnClient: ReplayStageHandle['client'] | null = null;
+  let drawnTick = 0;
   function loop(): void {
     if (disposed || !handle) return;
+    if (menuOpen) pauseForMenu();                          // the initial loading hold may have just lifted
     handle.client.advance();
     seekToStart();                                         // REPLAY-LINK-TIME: the link's start, once
+    drawnClient = handle.client;                           // C98-3: after the link's seek, whose roster this frame shows
+    drawnTick = watchedRosterTick(handle.client, handle.client.serverTick());
     transport?.render();
+    clips?.render();
+    events?.render();
+    arc?.render();
+    overlay?.render();
+    if (arc) root?.toggleAttribute('data-arc-pov', handle.spectator?.current() === 'pov');
+    fullScreen?.render();                                  // REPLAY-FULLSCREEN: the bar and the strip where the pointer reaches
     hud?.render();
     roundCard?.render();                                   // LUI-18: shown from a round end to the next start
     handFocus();
@@ -490,16 +576,37 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
   }
 
   /**
-   * REPLAY-LINK-TIME (`ReplayViewerOptions.start`): the link's start, sought once -- on the first frame the client is open
+   * REPLAY-LINK-TIME fallback for stages without handlesStart: the link's start, sought once on the first frame the client is open
    * and not held -- then forgotten; the seek is the client's own, so the transport's toast says where it landed.
    */
   let startPending: ReplayStart | null = hasReplayStart(o.start) ? o.start! : null;
+  let selectionPending = o.start?.out !== undefined ? o.start : null;
   function seekToStart(): void {
     const c = handle?.client;
-    if (startPending === null || !c || c.state !== 'open' || heldOf(c)) return;
-    const tick = replayStartTick(startPending, c.span(), c.segment?.header.tickHz ?? 1);
-    startPending = null;
-    if (tick !== null) c.seek(tick);
+    if ((!startPending && !selectionPending) || !c || c.state !== 'open' || heldOf(c)) return;
+    if (startPending) {
+      const id = seekReplayLink(c, startPending);
+      startPending = null;
+      if (id !== null) handle?.spectator?.follow?.(id);
+    }
+    if (selectionPending) {
+      const range = replayLinkRange(selectionPending, c.span(), c.segment?.header.tickHz ?? 1);
+      selectionPending = null;
+      if (range) clips?.selectRange(range);                    // marks only, no trim mode or automatic loop
+    }
+  }
+
+  /** A shareable Watch address, with no private player data, door, or credentials. */
+  function directLink(range: ClipRange): string | null {
+    const c = handle?.client;
+    if (!share || !c || c.state !== 'open' || !c.segment) return null;
+    const span = c.span(), hz = c.segment.header.tickHz;
+    if (range.start < span.start || range.end > span.end || !(hz > 0)) return null;
+    const now = watchedRosterTick(c, c.serverTick());
+    const follow = linkedPlayer(c.segment.records, Math.min(now, range.start), Math.max(now, range.end - 1),
+      handle?.spectator?.followed?.() ?? null);
+    return replayShareLink({ origin: share.origin, base: share.base, id: entry.id, matchId: entry.matchId,
+      seconds: (range.start - span.start) / hz, clip: range, follow });
   }
 
   /**
@@ -583,13 +690,15 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
       if (phone) parts.rosterRow.append(roster); else parts.aside.append(roster);
       roster.classList.toggle('cx-dropup', phone);
       roster.classList.toggle('is-below', phone);
-      if (parts.strip && parts.cameraRow) {
+      if (parts.strip && parts.cameraRow && !arc) {
         if (phone) parts.cameraRow.append(parts.strip); else parts.world.append(parts.strip);
         parts.strip.classList.toggle('cx-dropup', phone);
         parts.strip.classList.toggle('is-below', phone);
       }
     }
     transport?.layout(phone);
+    if (phone && statsSwitch?.shown() === false) statsKept = true;   // OT.R332
+    arc?.layout(phone, statsKept);
     applyOpen();
   }
 
@@ -598,7 +707,7 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     if (!parts) return;
     roster.hidden = phone && !rosterOpen;
     parts.rosterToggle.setAttribute('aria-expanded', String(phone && rosterOpen));
-    if (parts.strip && parts.cameraToggle) {
+    if (parts.strip && parts.cameraToggle && !arc) {
       parts.strip.hidden = phone && !camerasOpen;
       parts.cameraToggle.setAttribute('aria-expanded', String(phone && camerasOpen));
     }
@@ -746,10 +855,17 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
       if (b.getAttribute('aria-checked') !== on) b.setAttribute('aria-checked', on);
     }
     const { cycle, badge } = extraControl;
-    const label = state ? `${REPLAY_EXTRA.label}: ${state.text}` : REPLAY_EXTRA.label;
+    const caption = arc ? REPLAY_EXTRA.shortLabel ?? REPLAY_EXTRA.label : REPLAY_EXTRA.label;
+    const watched = handle?.spectator?.followed?.();
+    const side = watched == null ? null : handle?.client.roster().find(p => p.id === watched && p.role === 'player')?.team;
+    const resolved = REPLAY_EXTRA.resolve?.(now, side ?? null) ?? now;
+    const shown = REPLAY_EXTRA.states.find(s => s.id === resolved) ?? state;
+    const suffix = shown && shown !== state ? ' · ' + shown.text : '';
+    const label = state ? `${caption}: ${state.text}${suffix}` : caption;
+    if (arc && cycle.title !== label + ' (' + REPLAY_EXTRA.cap + ')') cycle.title = label + ' (' + REPLAY_EXTRA.cap + ')';
     if (cycle.getAttribute('aria-label') !== label) cycle.setAttribute('aria-label', label);
-    if (state && cycle.dataset['tone'] !== state.tone) cycle.dataset['tone'] = state.tone;
-    const letter = state?.badge ?? '';
+    if (shown && cycle.dataset['tone'] !== shown.tone) cycle.dataset['tone'] = shown.tone;
+    const letter = shown?.badge ?? '';
     if (badge.textContent !== letter) badge.textContent = letter;
     if (badge.hidden !== (letter === '')) badge.hidden = letter === '';
   }
@@ -826,7 +942,7 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
    * button back on the next frame; disconnecting hides it again (the focus kept, `./keysList` `showButton`).
    */
   function syncKeysButton(): void {
-    keysList?.showButton(coarse?.matches !== true || padConnected());
+    keysList?.showButton(!!arc || coarse?.matches !== true || padConnected());
   }
   /** N1: whether a pad is connected now (`navigator.getGamepads()`; none without the API or on its throw). */
   function padConnected(): boolean {
@@ -840,20 +956,26 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
   /** RVK-B: the camera the strip shows now, or null with no camera controls. */
   const cameraNow = (): string | null => handle?.spectator?.current() ?? null;
 
+  function dismissInner(): boolean {
+    if (keysList?.isOpen()) { keysList.close(); return true; }
+    if (root?.dataset['overlay'] === 'hidden') return false;
+    return !!arc?.dismissPicker() || !!events?.dismiss(true);
+  }
+
   /** RVK-B: the viewer's keys (the module's doc), on its own box; the transport's are its own listener's beside it. */
   function onViewerKey(e: KeyboardEvent): void {
+    if (clips?.busy || e.isComposing || (e.shiftKey && e.key === 'Escape')) return;
     if (e.ctrlKey || e.altKey || e.metaKey) return;
+    const t = e.target as HTMLElement | null;
+    const onBar = t?.matches?.('[data-seek] input[type="range"]') === true;
+    if (t && !onBar && (TYPED.has(t.tagName) || t.isContentEditable)) return;   // a typed field keeps its keys
     if (e.key === 'Escape') {
       // An Escape already taken (a dialog's, the fold's) is not Back's too: one press closes one thing -- the keys list first.
       if (e.defaultPrevented) return;
       e.preventDefault();
-      if (keysList?.isOpen()) keysList.close();
-      else back();
+      if (!dismissInner()) back();
       return;
     }
-    const t = e.target as HTMLElement | null;
-    const onBar = t?.matches?.('[data-seek] input[type="range"]') === true;
-    if (t && !onBar && (TYPED.has(t.tagName) || t.isContentEditable)) return;   // a typed field keeps its keys
     if (e.key === '?') {
       e.preventDefault();
       if (!e.repeat) keysList?.toggle();
@@ -869,6 +991,13 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     const modes = handle?.spectator;
     if (!modes) return;                                      // no camera: the transport's keys alone
     const code = viewerCode(e);                              // finding 6: a numpad key as what it types
+    if (events && rowOf({ kind: 'next-event' })!.codes.includes(code)) {
+      if (!e.defaultPrevented && !e.shiftKey && !menuOpen && !keysList?.isOpen() && !o.context.scoreboard?.()) {
+        e.preventDefault();
+        if (!e.repeat) events.next();
+      }
+      return;
+    }
     if (!downCode.has(e.code)) downCode.set(e.code, code);   // the fold's finding 2: its keyup reads this code (repeats keep it)
     const arrow = Object.hasOwn(VIEWER_LOOK_KEYS, code);
     if (arrow && onBar) return;                              // the focused bar's own arrows (`SEEK_BAR_KEYS`)
@@ -934,7 +1063,7 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     s.dataset['surface'] = '';
     s.tabIndex = -1;                                         // focusable by a press, not a Tab stop
     s.addEventListener('pointerdown', (e) => {
-      if (s.hidden) return;                                  // a coarse pointer's device: not drawn, nothing taken
+      if (s.hidden || o.context.scoreboard?.()) return;
       s.focus({ preventScroll: true });
       if (e.button !== 0) return;
       e.preventDefault();                                    // no text selected by the drag
@@ -954,10 +1083,11 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     s.addEventListener('pointercancel', end);
     s.addEventListener('lostpointercapture', end);
     s.addEventListener('blur', () => { letGo(); });
+    s.addEventListener('dblclick', () => { fullScreen?.toggle(); });   // REPLAY-FULLSCREEN: a double click on the picture
     s.addEventListener('wheel', (e) => {
       const cam = cameraNow();
       const notch = handle?.spectator?.notch;
-      if (s.hidden || (cam !== 'free' && cam !== 'scenic') || !notch || e.deltaY === 0) return;   // PLAYER: the page scrolls
+      if (s.hidden || o.context.scoreboard?.() || (cam !== 'free' && cam !== 'scenic') || !notch || e.deltaY === 0) return;   // PLAYER: the page scrolls
       e.preventDefault();
       notch(e.deltaY < 0 ? 1 : -1);
     }, { passive: false });
@@ -1067,21 +1197,8 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     }
   }
 
-  /** REPLAY-SHARE: seconds of the match clock where the viewer stands (`./transport` `clockText`'s), null while not open. */
-  const clockSeconds = (): number | null => {
-    const c = handle?.client;
-    if (!c || c.state !== 'open') return null;
-    const hz = c.segment?.header.tickHz ?? 1;
-    return Math.max(0, (c.serverTick() - c.span().start) / (hz > 0 ? hz : 1));
-  };
-
-  /**
-   * REPLAY-SHARE (`../../replay/shareLink` `REPLAY_SHARE_LINK_ADAPTATION`): Share copies the replay page's address -- the
-   * match with it when the entry names one -- and with Include time pressed, `t=` the match clock now; the line beside it
-   * says it was copied (the time is the link's, not repeated there), or, when the browser refuses the copy, holds the address selected to copy by hand. Both controls
-   * are buttons, so the console's D-pad walks them and Cross presses them (`../../console/adapters/replays` `WALKED`).
-   * Null: no Share (`ReplayViewerOptions.share` false, or an id the replay page would refuse).
-   */
+  /** Share snapshots the watched seat and exact playhead synchronously with the clipboard gesture.
+   * Only Clip includes a stop time. No player names or navigation provenance are placed in the URL. */
   const shareView = (): HTMLElement | null => {
     if (!share || replayShareLink({ origin: share.origin, base: share.base, id: entry.id }) === null) return null;
     const box = el('div', 'cx-replay__share');
@@ -1089,26 +1206,32 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     const copyBtn = el('button', 'cx-replay__share-btn');
     copyBtn.type = 'button';
     copyBtn.dataset['share'] = '';
-    copyBtn.title = 'Copy a link to this replay';
+    copyBtn.title = 'Copy link to this moment';
     copyBtn.append(ico('external'), el('span', 'cx-label', 'Share'));
-    const timeBtn = el('button', 'cx-replay__share-time', 'Include time');
-    timeBtn.type = 'button';
-    timeBtn.dataset['shareTime'] = '';
-    timeBtn.setAttribute('aria-pressed', String(shareTime));
-    timeBtn.title = 'Open the link at the time the replay is at now';
-    timeBtn.addEventListener('click', () => { shareTime = !shareTime; timeBtn.setAttribute('aria-pressed', String(shareTime)); });
     const status = el('span', 'cx-replay__share-status');
     status.dataset['shareStatus'] = '';
     status.setAttribute('role', 'status');
     copyBtn.addEventListener('click', () => {
-      const seconds = shareTime ? clockSeconds() : null;
-      const link = replayShareLink({ origin: share.origin, base: share.base, id: entry.id, matchId: entry.matchId ?? null, seconds });
+      const c = handle?.client;
+      if (!c?.segment || c.state !== 'open' || clips?.busy) return;
+      // Playback interpolates between ticks. Share the last tick the viewer has reached.
+      const tick = Math.floor(c.serverTick()), hz = c.segment.header.tickHz;
+      // Share opens at the displayed tick. Only follow a seat that still names the watched player there -- the one the
+      // camera shows, told by the last frame: between frames the clock may cross the seat's replacement (C98-3)
+      const shown = drawnClient === c ? drawnTick : watchedRosterTick(c, tick);
+      const follow = linkedPlayer(c.segment.records, shown, tick, handle?.spectator?.followed?.() ?? null);
+      const link = replayShareLink({ origin: share.origin, base: share.base, id: entry.id, matchId: entry.matchId ?? null,
+        seconds: (tick - c.span().start) / hz, tick, follow });
       if (link === null) return;
+      const request = ++shareRequest;
       if (shareClear !== null) { clearTimeout(shareClear); shareClear = null; }
+      status.replaceChildren();
       share.copy(link).then(() => {
-        status.replaceChildren('Link copied');
+        if (disposed || request !== shareRequest || !box.isConnected) return;
+        status.replaceChildren(icon('check', {}, doc), 'Copied to clipboard');
         shareClear = setTimeout(() => { shareClear = null; status.replaceChildren(); }, SHARE_STATUS_MS);
       }, () => {
+        if (disposed || request !== shareRequest || !box.isConnected) return;
         // the browser refused the clipboard (no permission, not a secure page): the address to copy by hand
         const field = el('input', 'cx-replay__share-field');
         field.type = 'text';
@@ -1120,7 +1243,7 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
         field.select();
       });
     });
-    box.append(copyBtn, timeBtn, status);
+    box.append(copyBtn, status);
     return box;
   };
 
@@ -1140,12 +1263,9 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     // RV2.R7's hook for the crumb's Back (the RV2 batch review's F8): `data-back`, not a `data-action` -- those are the
     // transport's, whose `back` is the step back
     backBtn.dataset['back'] = '';
-    const backWord = o.backLabel ?? 'Replays';
+    const backWord = o.hudBack ?? o.backLabel ?? 'Replays';
     backBtn.setAttribute('aria-label', `Back to ${backWord}`);   // the visible word kept in the name
-    // MODAL-CLOSE's fold (MISSION OT.R62, the owner, 2026-10-17): Escape closes the viewer in every build -- the console's
-    // own Escape (`../../console/input`) when the viewer is open over it -- so Back names it whatever `keys` says. Circle
-    // is the console's Close, named by its legend.
-    backBtn.setAttribute('aria-keyshortcuts', 'Escape');
+    if (!o.watchKeys?.start.some(key => key.code === 'Escape')) backBtn.setAttribute('aria-keyshortcuts', 'Escape');
     backBtn.title = `Back to ${backWord}`;
     // RB-32: "‹ REPLAYS / REPLAY" (`D:251-253`): the chevron and the word, no mark between
     backBtn.append(ico('left', 'cx-back__chevron'), el('span', 'cx-back__label', backWord));
@@ -1180,7 +1300,7 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     text.append(crumb, line, facts);
     head.append(text);
     const shareBox = shareView();
-    if (shareBox) head.append(shareBox);                     // REPLAY-SHARE: Share and Include time, before the keys
+    if (shareBox) head.append(shareBox);                     // REPLAY-SHARE: Share at the current time
     if (keys && keysList) head.append(keysList.el);         // RVK-B: the keys list, at the head's end
     if (entry.result) {
       // RB-32: the result's label over the big score (`D:265-273`), the whole said once by `resultWords`
@@ -1353,6 +1473,15 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
 
   const viewerView = (): HTMLElement => {
     const wrap = el('div', 'cx-replay');
+    // REPLAY-CLIPS: while a clip records, only Tab and the clip line's Stop keep their keys; Escape is Stop's press.
+    wrap.addEventListener('keydown', e => {
+      if (!clips?.busy || e.key === 'Tab') return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-clip-stop]') && (e.key === 'Enter' || e.key === ' ')) return;
+      if (e.key === 'Escape') (wrap.querySelector('[data-clip-stop]') as HTMLButtonElement | null)?.click();
+      e.preventDefault(); e.stopImmediatePropagation();
+    }, true);
+
     wrap.dataset['viewer'] = entry.id;
     wrap.tabIndex = 0;
     wrap.setAttribute('aria-label', 'Replay viewer');
@@ -1363,7 +1492,10 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     if (keys) wrap.addEventListener('keyup', onViewerKeyUp);
     // RVK-B: the focus gone from the viewer (no key up will come here): everything held let go
     wrap.addEventListener('focusout', (e) => { if (!wrap.contains(e.relatedTarget as Node | null)) letGo(); });
-    keysList = keys ? mountKeysList(doc, `cx-replay-keys-${serial}`) : null;
+    keysList = keys ? mountKeysList(doc, `cx-replay-keys-${serial}`, o.watchKeys, () => {
+      arc?.dismissTools();
+      events?.dismiss();
+    }) : null;
     syncKeysButton();                                        // RVK polish: from the first drawing (a state's view has no frames)
     const head = headView();
     wrap.append(head);
@@ -1424,7 +1556,10 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     // LUI-18: the round summary card over the world and its HUD (`./roundCard`); its buttons are the viewer's, the pad's
     // walk reaches them; no Match report until LUI-19 passes one
     roundCard?.dispose();
-    roundCard = mountRoundCard(world, handle.client, { persona: () => (o.context.ticket() !== null ? o.context.name : null) });
+    roundCard = mountRoundCard(world, handle.client, {
+      persona: () => (o.context.ticket() !== null ? o.context.name : null),
+      recording: () => clips?.busy === true,
+    });
     world.append(lamp);
     drawLamp();
     if (handle.spectator) world.append(cameraNote);          // PV-RVK: a refused camera's key says why
@@ -1451,16 +1586,115 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     // Its keys and focus are the viewer's box's, as before (`host` = the box); its element sits in the mount point.
     // the private build's replay extra's control (`./extra`) at the bar's end, when the stage offers its state
     extraControl = null;
-    const tools = REPLAY_EXTRA && extraOffered() ? extraTools(REPLAY_EXTRA) : null;
+    // REPLAY-FULLSCREEN, REPLAY-STATS (the module's doc): each mounted only where it can work, their buttons the row's tools.
+    // The bar and the strip always shown on a touch screen (its taps go to the framed world); the bar while a clip exports.
+    fullScreen?.dispose();
+    fullScreen = fullScreenSupported(main)
+      ? mountFullScreen(main, { bar, ...(strip ? { top: strip } : {}), hold: () => !!arc || coarse?.matches === true, holdBar: () => clips?.busy === true || clips?.pending === true })
+      : null;
+    statsSwitch?.dispose();
+    const setStats = handle.setStats?.bind(handle);
+    statsSwitch = setStats ? mountStatsSwitch(doc, { apply: setStats }) : null;
+    // REPLAY-CLIPS (`./clips`): the clip line, its Clip button the first of the row's tools and its line under the band --
+    // only where the stage hands its picture (`ReplayStageHandle.capture`), so a stage with none has the bar as it was.
+    // Made before the bar that places them; the band it marks is handed over once the bar is there (`attach`).
+    events?.dispose();
+    events = null;
+    overlay?.dispose();
+    overlay = null;
+    arc?.dispose();
+    arc = null;
+    clips?.dispose();
+    const corner = el('div', 'cx-arc-corner');
+    clips = !handle.capture ? null : mountReplayClips(doc, {
+      ...(share ? { directLink, copyLink: share.copy } : {}),
+      onWrap: passes => events?.wrap(passes),
+      client: handle.client, capture: handle.capture,
+      persona: o.context.ticket() !== null ? o.context.name : null,
+      map: mapVariantLabel(entry.map, entry.variant),
+      follow: id => { handle?.spectator?.follow?.(id, 'clip'); },
+      onBusy: busy => {
+        if (busy) letGo();
+        world.inert = busy; aside.inert = busy; head.inert = busy;
+        corner.inert = busy;
+        // #1067 review: drawn at once, so a drag or a hold under way is let go as the lock is set (inert cancels nothing
+        // queued). Every part of the bar is held but the clip line, whose Stop ends the recording.
+        if (transport) {
+          for (const part of transport.el.children) if (part !== clips?.el) (part as HTMLElement).inert = busy;
+          transport.render();
+        }
+      },
+    });
+    const own = [...(clips ? [clips.toggle] : []), ...(statsSwitch ? [statsSwitch.button] : []), ...(fullScreen ? [fullScreen.button] : [])];
+    const tools = [...(REPLAY_EXTRA && extraOffered() ? extraTools(REPLAY_EXTRA) : []), ...own];
     transport = mountTransport(wrap, handle.client, {
       reason: () => refusal, frame, circleBack: true, keys, onSeekNote: (at) => { hud?.note(at); },
       // LUI-10: the persona the HUD reads, so the band marks the watcher kills and deaths (RB-33), not every mark faint
       persona: () => (o.context.ticket() !== null ? o.context.name : null),
       // LUI-17 (RB.R9): the seat the world follows, for the pad's L3 (the followed player's next kill)
       followed: () => handle?.spectator?.followed?.() ?? null,
-      ...(tools ? { tools } : {}),
+      // REPLAY-CLIPS (#1067 review): a clip exporting holds every transport action, the pad map's and the menu's included
+      locked: () => clips?.busy === true || o.context.scoreboard?.() === true,
+      window: () => clips?.window() ?? null,
+      trimAt: tick => arc?.trimAt(tick) ?? false,
+      ...(tools.length ? { tools } : {}),
+      ...(clips ? { line: clips.el } : {}),
     });
     bar.append(transport.el);
+    clips?.attach(transport.el.querySelector<HTMLElement>('[data-seek]')!);
+    if (clips && handle.spectator && handle.world === 'drawn') {
+      // Keep Share and Keys in the element the browser promotes to native fullscreen.
+      main.append(head, aside);
+      // One copy of each tool inside the native fullscreen target. The pad walk follows the same buttons.
+      corner.dataset['arcCorner'] = '';
+      if (o.hudBack) {
+        const leave = head.querySelector<HTMLButtonElement>('[data-back]')!;
+        leave.replaceChildren(icon('back', { className: 'cx-replay__icon' }, doc));
+        corner.append(leave);
+      }
+      if (keysList) {
+        const help = keysList.el.querySelector<HTMLButtonElement>('[data-keys-open]')!;
+        help.setAttribute('aria-label', 'Help and controls');
+        help.title = 'Help and controls (?)';
+        help.replaceChildren(icon('help', { className: 'cx-replay__icon' }, doc));
+        keysList.showButton(true);
+        corner.append(keysList.el);
+      }
+      const rail = transport.el.querySelector('[data-seek]');
+      const watched = handle.client;
+      overlay = mountArcOverlay(wrap, corner, {
+        hold: () => menuOpen || !!keysList?.isOpen() || !!arc?.picking() || !!clips?.busy || !!clips?.pending || !!drag ||
+          heldOf(watched) || !!o.context.scoreboard?.() ||
+          !!doc.activeElement?.matches('[data-clip-time], [data-clip-url], [data-share-status] input') ||
+          rail?.getAttribute('data-motion') === 'drag',
+        dismiss: () => {
+          letGo();
+          keysList?.close();
+          events?.dismiss();
+          arc?.dismissTools();
+          clips?.cancelDrag();
+          transport?.cancelInput();
+        },
+        show: shown => {
+          handle?.setOverlay?.(shown);
+          setStats?.(shown && !!statsSwitch?.shown());
+        },
+      });
+      if (fullScreen) corner.append(fullScreen.button);
+      const shareButton = head.querySelector<HTMLButtonElement>('[data-share]');
+      if (shareButton) {
+        shareButton.className = 'cx-replay-btn';
+        shareButton.setAttribute('aria-label', 'Share this moment');
+        shareButton.replaceChildren(icon('share', { className: 'cx-replay__icon' }, doc));
+      }
+      if (corner.childElementCount) main.append(corner);
+      events = mountReplayEvents(world, handle.client, handle.spectator, clips);
+      arc = mountArc(wrap, transport.el, handle.client, clips);
+      events.render();
+      arc.render();
+      wrap.toggleAttribute('data-arc-pov', handle.spectator.current() === 'pov');
+    }
+
     transport.render();
     hud.render();
     drawRoster();
@@ -1488,8 +1722,9 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
 
   draw();
   (root as HTMLElement | null)?.focus();                   // set by draw(): the cast undoes the narrowing to null
-  stage.open(entry, o.context).then((h) => {
+  stage.open(entry, startPending ? { ...o.context, start: startPending } : o.context).then((h) => {
     if (locked || disposed) { h.dispose(); return; }
+    if (h.handlesStart) startPending = null;
     handle = h;
     off = h.client.on((ev) => {
       if (ev.type !== 'refused') return;
@@ -1518,12 +1753,35 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
       locked = true;
       draw();
     },
+    startMenu: () => handle?.startMenu?.() ?? null,
     locked: () => locked,
+    recording: () => clips?.busy === true,
+    activity: () => overlay?.activity(),
+    releaseInput(): void {
+      letGo();
+      events?.dismiss();
+      clips?.cancelDrag();
+      forwardPressed = Number.NEGATIVE_INFINITY;
+      transport?.render();   // observe the lock immediately, even for a tap shorter than a frame
+    },
+    menuPause(open, restore = true): void {
+      menuOpen = open;
+      if (open) {
+        letGo();
+        events?.dismiss();
+        arc?.dismissTools();
+        transport?.cancelInput();
+        clips?.cancelDrag();
+        pauseForMenu();
+        return;
+      }
+      const c = handle?.client;
+      if (restore && pausedByMenu && c?.state === 'open' && !heldOf(c) && !c.playing() && !c.ended()) transport?.act('toggle');
+      pausedByMenu = false;
+    },
     close: back,
     back(): boolean {
-      if (disposed || !keysList?.isOpen()) return false;
-      keysList.close();
-      return true;
+      return !disposed && dismissInner();
     },
     dispose(): void {
       if (disposed) return;

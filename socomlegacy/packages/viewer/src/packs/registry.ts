@@ -12,6 +12,7 @@ import { validateLegacyPack } from './adapters';
 import { readSaveList, SAVE_LIMIT, writeSaves, type Store } from '../forge/saves';
 import { pageIndexedDb, pageSettings } from '../pageStore';
 import { idbModLibrary, MODS_PRESENT_KEY, ModStoreError, type ModCatalogue, type ModLibrary, type ModWriteOptions } from '../mods/store';
+import { DlcMapsRefusal, dlcModEntries, isDiskImageName, isDlcPackageName, readDlcMaps, type DlcPick, type DlcRange } from '../mods/dlcMaps';
 import { modPackageFromEntries, type ModPackage } from '../mods/readPackage';
 import { parseModManifestBytes, type ModManifest } from '../mods/manifest';
 import { modelPackFiles, parseModelManifest, type PackEntry } from '../modelPack';
@@ -26,6 +27,7 @@ import { EMPTY_MOD_CHOICES } from '../mods/choices';
 import { classifyDrop, STORE_MANIFEST_READ_BYTES, type ClassifyOptions, type ReadSmall } from './classify';
 import { CUSTOM_MAP_ALREADY_HERE, CUSTOM_MAP_PACKS_KEPT, CUSTOM_MAP_PREFIX, customMapId, customMapMissing, customMapRequires, emptyCustomMaps,
   type CustomMapData, type CustomMapRecord } from './customMaps';
+import type { DlcMapPin } from '@s2u/archive';
 import { browserChannel, isTextureChoice, modsStateStore, type ChannelFactory, type ModChoices, type ModelSwitches, type ModsState, type PackFlags } from './modsState';
 import { checkLocalRead, inspectLocalZip, LOCAL_FILE_LIMITS, LocalFileError, legacyExtensions, localPath, localWait, readLocalPath, readPickedFiles, unpackLocalZip,
   type LocalDirectoryHandle, type LocalEntry, type LocalFile, type LocalPackErrorCode, type LocalReadOptions } from '../agent/localFiles';
@@ -105,6 +107,8 @@ export interface PackRegistryOptions extends LocalPackOptions {
   channel?: ChannelFactory;
   /** B206 ML-1: the drop classifier's options (the ML-5 seam: `unwrap`). */
   classify?: ClassifyOptions;
+  /** The downloadable maps' pins (`../mods/dlcMaps`); absent, the three real packages'. A test's are its own. */
+  dlcPins?: readonly DlcMapPin[];
   /** Transitional compatibility facade only: delegate the SAME existing saves writer until FCW07a publishes it. */
   legacyMapWrites?: boolean;
 }
@@ -1240,12 +1244,49 @@ export function createPackRegistry(options: PackRegistryOptions = {}): PackRegis
       return { ...copy(summary), stored: false, enabled: false, applied: false, removed: true,
         diagnostics: [...summary.diagnostics, { code: CUSTOM_MAP_PACKS_KEPT, count: selected.packs.length }] };
     }, request.check);
+  /** Entries already read, imported as one pack of `kind` through `import`'s own staged path. */
+  const importEntries = async (kind: 'mod' | 'model' | 'texture' | 'pack', name: string, entries: LocalEntry[], request: { signal?: AbortSignal }): Promise<LocalPackResult> => {
+    const id = `staged:${globalThis.crypto.randomUUID()}`;
+    const summary = baseSummary(id, kind, name, entries.length, sizeOf(entries));
+    summary.staged = true; summary.imported = false; summary.stored = false;
+    staged.set(id, { summary, entries });
+    try { return await api.import(kind === 'pack' ? { kind, stagedId: id } : { kind, stagedId: id, name: summary.name }, request); }
+    finally { staged.delete(id); }
+  };
+  /** The downloadable maps in a drop (`../mods/dlcMaps`): `.CDB` files, loose or in a zip or folder, or one unzipped disk image where nothing else MODS reads is in the drop (`unread`); null for any other. */
+  const dlcPick = async (files: readonly DropFile[], source: Awaited<ReturnType<typeof dropSource>>, unread: boolean): Promise<DlcPick | null> => {
+    const range = (file: DropFile): DlcRange => ({ name: nameOf(file.name), size: file.size,
+      read: async (offset, length) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer()) });
+    // A pack that names itself (a mod, a v2 pack) is that pack, whatever its members are called.
+    if (source.names.some(name => /(^|\/)(mod|models|s2u-pack|forge-bundle)\.json$/.test(name))) return null;
+    const packages = source.names.filter(isDlcPackageName);
+    if (source.zip) {
+      if (packages.length) return { files: (await source.read(packages)).map(({ path, bytes }) => ({ name: nameOf(path), size: bytes.length, read: async (offset, length) => bytes.subarray(offset, offset + length) })) };
+      if (unread && source.names.some(isDiskImageName)) fail('UNSUPPORTED_FORMAT', 'This zip holds a disk image. Unzip it first, then choose the disk image itself.');
+      return null;
+    }
+    if (packages.length) return { files: files.filter(file => isDlcPackageName(file.name)).map(range) };
+    const images = unread ? files.filter(file => isDiskImageName(file.name)) : [];
+    return images.length === 1 ? { image: range(images[0]!) } : null;
+  };
   const importDrop: PackRegistry['importDrop'] = async (files, request = {}) => {
     alive();
     if (!files.length) fail('INVALID_PATH', 'Nothing was dropped.');
     const ctx: LocalReadOptions = { signal: request.signal ?? lifetime.signal, check: alive };
     const source = await dropSource(files, ctx);
     const found = await classifyDrop(source.names, source.small, options.classify);
+    const pick = await dlcPick(files, source, found.kind === 'refused');
+    if (pick) {
+      let entries: LocalEntry[];
+      try {
+        entries = dlcModEntries(await readDlcMaps(pick, { pins: options.dlcPins,
+          onProgress: bytes => { checkLocalRead(ctx); emit({ operation: 'import', phase: 'reading', files: 1, bytes }); } }));
+      } catch (e) { if (e instanceof DlcMapsRefusal) fail('INVALID_PACKAGE', e.message); throw e; }
+      checkLocalRead(ctx);
+      const kept = await importEntries('mod', 'Downloadable maps', entries, request);
+      state.notify();
+      return kept;
+    }
     if (found.kind === 'refused') fail('UNSUPPORTED_FORMAT', found.reason);
     if (found.kind === 'hd') {
       if (!source.zip) fail('UNSUPPORTED_FORMAT', 'Drop the HD pack as its zip (or its Thunderstore zip), not as loose files.');
@@ -1271,12 +1312,7 @@ export function createPackRegistry(options: PackRegistryOptions = {}): PackRegis
     } else {
       const kind = found.kind as 'mod' | 'model' | 'texture' | 'pack';
       const group = kind === 'texture' ? [{ path: source.zip!.name, bytes: new Uint8Array(await source.zip!.arrayBuffer()) }] : rooted;
-      const id = `staged:${globalThis.crypto.randomUUID()}`;
-      const summary = baseSummary(id, kind, found.wrapping?.name ?? files[0]!.name.replace(/\.zip$/i, ''), group.length, sizeOf(group));
-      summary.staged = true; summary.imported = false; summary.stored = false;
-      staged.set(id, { summary, entries: group });
-      try { result = await api.import(kind === 'pack' ? { kind, stagedId: id } : { kind, stagedId: id, name: summary.name }, request); }
-      finally { staged.delete(id); }
+      result = await importEntries(kind, found.wrapping?.name ?? files[0]!.name.replace(/\.zip$/i, ''), group, request);
     }
     state.notify();
     return result;

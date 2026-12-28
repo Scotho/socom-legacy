@@ -213,9 +213,9 @@ const walk = {
 const remote = { setTeam: () => undefined, setType: () => undefined, setKit: () => undefined, forget: () => undefined, died: () => undefined, clear: () => undefined, frame: () => undefined, bodies: () => [] } as unknown as RemotePlayers;
 /** Every part's deps a page's switch owes but the ARMORY's (stubs). */
 const OTHER_PARTS = {
-  remoteGrenade: () => {}, ownProjectiles: () => false, staleThrow: () => {}, tagOwnProjectile: () => {}, detonateProjectile: () => {}, whiteOut: () => {}, sceneRound: () => {},
+  remoteGrenade: () => {}, ownProjectiles: () => false, staleThrow: () => {}, tagOwnProjectile: () => {}, detonateProjectile: () => {}, whiteOut: () => {}, sceneRound: () => {}, sceneProjectile: () => {}, sceneProjectiles: () => {},
   voiceFloor: () => {}, voiceFrame: () => {},
-  reloadSound: () => {}, deathVoice: () => {}, hurtVoice: () => {}, ring: () => {}, roundAudio: { roundStart: () => {}, eliminated: () => {}, timeExpired: () => {}, roundOver: () => {}, reset: () => {}, frame: () => {} } as never, objective: () => null, escorteeVoice: () => {},
+  reloadSound: () => {}, afterShotSound: () => {}, deathVoice: () => {}, hurtVoice: () => {}, ring: () => {}, roundAudio: { roundStart: () => {}, eliminated: () => {}, timeExpired: () => {}, roundOver: () => {}, reset: () => {}, frame: () => {} } as never, objective: () => null, escorteeVoice: () => {},
   taunt: () => {}, communication: () => {}, hostageState: () => {},
   drops: { place: () => {}, remove: () => {}, replaceAll: () => {} }, kitChanged: () => {},
 } satisfies Partial<NetPageDeps>;
@@ -523,5 +523,15 @@ describe('AM-2: the match ARMORY takes the stick\'s flick (research 340 §2)', (
     r.t.now += 1; r.part.armory.frame(0); r.part.stick(pad(0, 0), new Set(), true);
     r.t.now += 1; r.part.armory.frame(0); r.part.stick(pad(0, 0.9), new Set(), true);
     expect(input.mock.calls).toEqual([['down']]);
+  });
+});
+
+describe('ROOM-BANS: the in-match ARMORY\'s world names the bans the page holds', () => {
+  it('from `PlayerLoadout.roomBans`; none held, none named', () => {
+    const bans = { items: [54], grenades: 3 as const };
+    const mount = (loadouts: object) => mountArmory({ net: () => null, map: () => MAP, side: () => 'seal', loadouts: loadouts as never, answer: () => {},
+      playing: () => true, online: () => true, audio: { play: () => true, restart: () => true }, device: () => 'pad' });
+    expect(mount({ roomBans: () => bans }).world()?.bans).toEqual(bans);
+    expect(mount({}).world()).not.toHaveProperty('bans');
   });
 });

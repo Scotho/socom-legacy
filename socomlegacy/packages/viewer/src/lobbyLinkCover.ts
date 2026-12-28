@@ -43,28 +43,28 @@ export interface LobbyLinkCover {
 const drawnOn = new WeakMap<HTMLElement, string>();
 
 /** The cover over the page, or the one already up (a leaving one is let go and a fresh one made). */
-export function showLobbyLinkCover(doc: Document): LobbyLinkCover {
+export function showLobbyLinkCover(doc: Document, online = false): LobbyLinkCover {
   let el = doc.getElementById(LOBBY_LINK_COVER_ID);
   if (el?.classList.contains('is-leaving')) { el.remove(); el = null; }
   if (!el) {
     el = doc.createElement('div');
     el.id = LOBBY_LINK_COVER_ID;
     el.setAttribute('role', 'status');
-    el.setAttribute('aria-label', LOBBY_LINK_COVER_LINE);
     doc.body.append(el);
   }
+  el.setAttribute('aria-label', online ? 'Opening SOCOM II ONLINE' : LOBBY_LINK_COVER_LINE);
   const mine = el;
   const silence = new LoadInHold();
   let gone = false;
   const draw = (at: LoadInAt): void => {
     if (gone) return;
-    const key = `${at.stage}:${at.share.toFixed(3)}`;
+    const key = `${online}:${at.stage}:${at.share.toFixed(3)}`;
     const drawn = drawnOn.get(mine);
     if (key === drawn) return;
     const first = drawn === undefined;                              // the panel's entrance on its first draw only
     drawnOn.set(mine, key);
     mine.dataset['stage'] = at.stage;
-    mine.innerHTML = loadInPanelHtml(at, { enter: first });
+    mine.innerHTML = loadInPanelHtml(at, { enter: first }, online);
   };
   draw(loadInAt(null));
   return {
@@ -81,7 +81,7 @@ export function showLobbyLinkCover(doc: Document): LobbyLinkCover {
     stage: (dialog, out) => {
       if (gone) return;
       if (silence.hold(out)) mine.dataset['sound'] = 'held';
-      draw(loadInAt(dialog));
+      draw(loadInAt(dialog, online));
     },
     draw,
   };

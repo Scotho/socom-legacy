@@ -7,7 +7,7 @@ import { groundGrid, TICK } from '../src/mover';
 import { SNAPSHOT_HZ, TICK_HZ, type DoorWire } from '../src/net/protocol';
 
 /**
- * BOT-DOOR's second half (Craig's live game 2755, MP2): after he shut bdoor_4 a CPU reopened it at once, and he walked
+ * BOT-DOOR's second half (Scotho's live game 2755, MP2): after he shut bdoor_4 a CPU reopened it at once, and he walked
  * through the door drawn shut and was pulled back. The room's doors and the page's run from the same uses: the room's
  * `DoorSet` stepped at `TICK_HZ`, its `wire()` sent every `TICK_HZ / SNAPSHOT_HZ` ticks, the page's `DoorSet` following
  * the snapshots a few ticks late (`applyWire`, then its own `step`, as `DoorPage.frame` runs them; the newest snapshot

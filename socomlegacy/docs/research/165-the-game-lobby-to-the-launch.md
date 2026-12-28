@@ -86,8 +86,11 @@ time and skips the pad handler until it reaches 0, while fades and the rest of t
 128. JoinGame is not r4 0x316450's only caller: r0004's random join (AUTOPLAY, `FUN_00316220`, D4:L218325; r0001's
 `DoJoinRandomGame`, which wrote no valves) ranks the games by total less spectator slots less +0x22 (D4:L218313-218316) and
 then writes every valve through it; a third site, `FUN_002ffb90` (D4:L205038, the game list display's twin), makes the same
-subtraction (found by search, not read). The port's random join (`randomGameFound`, `RANDOM_JOIN_SETTINGS_READING`, research
-265 §2) still follows r0001 -- not changed by AS-17 (a LATER row).
+subtraction (found by search, not read). *2026-12-18, LATER 1539's valve half (reading (r0004), pending review; research
+265 §2.7):* the port's random join (`randomGameFound`) and the invite's, which runs AUTOPLAY's tail, now write the nine
+valves through the listed join's own writer (`writeSettingsValves`, the port's `FUN_00316450`) before the password and
+the hold, as r0004 does (D4:L218325-218331); `RANDOM_JOIN_SETTINGS_READING` is retired. The ranking with the spectator
+slots and the failure post after the room's join (D4:L218343-218346) were built 2026-12-22 (reading (r0004), pending review).
 
 ## 2. The lobby (R165.4 - R165.7)
 
@@ -183,6 +186,7 @@ follow-up, 2026-10-05). CRgame's CROSS is ungated
 | `SWITCH_CLOSED_AT_COUNTDOWN_READING` (`packages/match/src/gameLobby.ts`) | SWITCH TEAMS and READY refused from the countdown's start to the launch, for every seat | `launch_10sec_anim` (the countdown's start) runs `ForceMPLaunch` then `DisableButton(Glswitchteams)`, `(weaponselect)`, `(PlayerReady)`, and `CountDown` disables the same three on every console once `mp_x_sec_clock` is under 11; neither `SwitchSides` (`FUN_0027d100` D:L125818-125831), the host's move (`FUN_002c4290` D:L165518-165569) nor `IsSwitchTeamsOK` (`FUN_002f8ce0` D:L197461-197476) tests the countdown (§8) | a capture of a lobby's countdown with a switch pressed |
 | `READY_GATE_SEATS_READING` (`packages/match/src/gameLobby.ts`) | the session master's READY alone waits 30 s; a joiner's only its 5 s repeat | `SetupSessionMaster` holds PlayerReady `WHILE mp_45_sec_clock != 0`, `SetupNormalJoiner` holds nothing from the briefing room; `ReadyToLoad` (`FUN_0027caf0` D:L125595-125611) tests only its repeat (§8) | a capture of a joiner's READY taken at once (ONL-32's two-instance lobby) |
 | `MISSION_VARS_ASYNC_ADAPTATION` (`gameLobbyCommands.ts`) | the mission's `UiVars` added when the page's read of the map's `READERM.ZAR` resolves, and only while the lobby still stands on that mission in the same game (the world id the read started in); D:L123856's test (the seat held, or the creator the master) is the call's, not the resolution's -- *corrected 2026-11-11, LOBBY-MAP-STALE (§9): the resolution tested the seat too, and dropped the next map's entries when they landed in the rotation's 4021 gap* | an adaptation (2026-11-06, LOBBY-MAPNAME, §9): `FUN_002acc10` reads `mission.rdr` synchronously inside `AdvanceMPMission` (D:L123881); the page reads the archive asynchronously (the shared ARMORY's kept read, `frontEnd.ts`' `armoryRead`), so `MPgamename` is empty for the frames the read takes | not a stand-in: the same entries and the same Add; a capture of the lobby's first frames (ONL-32) would show how long the original's title takes, if anyone asks |
+| `LOBBY_CLOCK_AUTOPLAY_READING` (`gameLobbyCommands.ts`) | 11 | `mp_x_sec_clock` on the way into every game's lobby: JOIN GAME's and CREATE GAME's scripts write 11 (P:L4611, P:L6127), AUTOPLAY's writes none (P:L3690-3731) and the game record's init writes none (D:L149585-149586); 2026-12-23, SECOND-LOBBY (§9's end), pending review | a memory trace of the original reaching a lobby by AUTOPLAY after leaving a match it launched as host, or the clock's writers read whole |
 | `CREATE_GAME_INPUT_PAUSE_S_READING` (`gameLobbyCommands.ts`) | 0.75 s | 2026-11-24, AS-17 (L98; reading (r0004), pending review): an instruction immediate, not a data word (no data word holds 0x3f400000): `lui v0,0x3f40` at r4 0x27f7c8 and `mtc1 v0,f12` at r4 0x27f7d0, passed by r0004's `ConnectToGameServer` to `FUN_001f3bb0` (jal at r4 0x27f7d4; D4:L133677-133686, D4:L59335-59344) on a create whose PLAYLISTVAR is a non-empty array; it pauses only `CGameMenu::HandlePad` (r4 0x386910) until `CGameMenu::Tick`'s countdown of +0x900 by the frame time reaches 0 (`FUN_003836a0` D4:L284427-284434) -- fades and the rest of the update run on; seconds inferred (the frame clock not traced); read from the r0004 image, not measured running | a capture of r0004: a valid create, the menu's input pause after it |
 | `INPUT_STRING_CALLED_READING` (`packages/ui/src/screens/screenScripts.ts`) | an animation with none of its own read the latest binding's argument | the former reading mistook `DAT_00414be8` for the screen; it is the current animation instance | **retired 2026-10-23 (MLS-PASS)**: CALL flag 1 copies the caller's inputs; per-instance lookup replaces the fallback, reviewed reading at `864603c5f` ([research 363](363-native-ui-call-inputs.md) §§1-3) |
 
@@ -225,26 +229,12 @@ the room refused READY as `gate` for 30 s after the seat's entry. Which side is 
   (`DAT_00414e98`), then the minor state 2 (`FUN_002c3fc0`) or, in a launched game, the late load. `SwitchSides`
   (`FUN_0027d100` D:L125824-125828) likewise only its 5 s repeat.
 
-So the page was right and the room's every-seat gate was ours. The room now holds the 30 s gate on the session
-master's READY and forced launch alone (`READY_GATE_SEATS_READING`, a reading; the host's gate kept where the host's
-screen keeps it -- the room is the host here, so the rule is held there, an adaptation of where, not of what), and a
-joiner's READY only to its 5 s repeat (`READY_REPEAT_MS_READING`): a modified page still cannot spam it. The view's
-`readyIn` is 0 for a joiner. SVC-07b's handed-on host is gated from its own entry, as before. Tests:
-`packages/match/test/gameLobby.test.ts` (the host gated, a joiner at once and its repeat, a new host's own gate),
-`bridge.test.ts` (the joiner READY at once over real sockets, the host's refused before its gate); the two-page walk
-(`e2e/twoPagesMatch.spec.ts`) no longer waits the gate out and ran green in a browser again (2.4 min).
+So the page was right and the room's every-seat gate was ours. The gate is now the session master's alone (`READY_GATE_SEATS_READING`, a reading).
 
-**SWITCH TEAMS during the countdown (2026-10-05, the close review's pass 3).** The room refused a switch only once
-launched, while `bridge.ts` (`STORED_LOADOUT_AT_LAUNCH_ADAPTATION`) reads the stored kits at the countdown's start as the
-moment SWITCH TEAMS closes: a modified page could switch during the countdown, be re-seated with a fresh kit after the
-stored one was applied, and -- emptying a side -- call off the host's countdown every 5 s. The original's rule:
+**SWITCH TEAMS during the countdown (2026-10-05, the close review's pass 3).**  The original's rule:
 `launch_10sec_anim`, the countdown's start (MP_EIGHTY_READY's answer, or the host's `ForceMPLaunch`), disables
 `Glswitchteams` and nothing enables it before the launch; `SwitchSides`, the host's move and `IsSwitchTeamsOK` test no
-countdown (the citations in §6). The room now refuses a switch from the countdown's start (`countdown`;
-`SWITCH_CLOSED_AT_COUNTDOWN_READING`, a reading -- the screen's rule kept by the room, as the host's READY gate is).
-A READY seat's button is disabled too (`CycleReadyButton`), the page's script; the room does not refuse that one.
-Tests: `packages/match/test/gameLobby.test.ts` (refused during the countdown, the countdown kept) and `bridge.test.ts`
-(over real sockets: the host's countdown, a Terrorist's switch refused, the sides and the countdown unchanged).
+countdown (the citations in §6). The port follows it (`SWITCH_CLOSED_AT_COUNTDOWN_READING`, a reading).
 
 **READY during the countdown (2026-10-05, the close review's pass 4).** The same scripts close READY: `launch_10sec_anim`
 disables `PlayerReady` with SWITCH TEAMS and the ARMORY (research 179 §6.9), and `CountDown` -- run on every console as
@@ -252,11 +242,9 @@ disables `PlayerReady` with SWITCH TEAMS and the ARMORY (research 179 §6.9), an
 `ClientDAReadyButton` that would enable READY again. So under the countdown no seat readies or takes its READY back;
 the host's "all ready launches at once" (D:L165379-165384) is reached only by seats ready before it. No page raises
 MP_EIGHTY_READY here (`EIGHTY_READY_SERVER_ADAPTATION`), but our pages run `CountDown` from the room's `gameLobby` view
-(the view's countdown sets `mp_x_sec_clock`), so an unmodified page's READY and SWITCH TEAMS close at the room's
+(the view's countdown sets `mp_x_sec_clock`), so READY and SWITCH TEAMS close at the room's
 countdown (`packages/ui/test/screens/gameLobbyScreen.test.ts`: both enabled before, both disabled under it -- passing on
-the code as it stood; no page change was needed). The room now refuses READY under the countdown too (`countdown`, the
-same reading); the SVC-07a fix round's B1 tests that readied under the countdown ready before it now, and the unit test
-of a last READY cutting the countdown short became its refusal.
+the code as it stood; no page change was needed). The port follows it too (the same reading).
 
 ## 9. The map's name in the title bar (LOBBY-MAPNAME, 2026-11-06)
 
@@ -303,7 +291,7 @@ resolving later, and a read for a mission the lobby has left adding nothing),
 `packages/viewer/test/gameLobbyHost.test.ts` (the mount hands `missionVars` to the row), `packages/ui/test/loading.test.ts`
 (the disc's entries and their node types, every map). Confidence: **reading, pending review**; no capture of the lobby compared.
 
-**LOBBY-MAP-STALE (2026-11-11).** A player's report (Cobra89, relayed by the owner): after a match the returned lobby
+**LOBBY-MAP-STALE (2026-11-11).** A player's report (relayed by the owner): after a match the returned lobby
 still shows the last map's name, while the ARMORY shows the right one. The cause was the port's: at the end of a match
 the room sends the returned view with the next map, then rotates and closes every seat with 4021. The view's `nextMap`
 moved the lobby's mission and started the next map's asynchronous read (LOBBY-ONE-BEHIND, research 309 §2.2); when
@@ -335,3 +323,28 @@ rotation, not run, would confirm the fix end to end (open). Confidence: **readin
 them aside -- with SWITCH TEAMS' 5 s and the lobby's 10 s waits -- from a match's return to the same game's lobby until
 its next launch (`LOBBY_AFTER_MATCH_FREE_OWNER`, match `src/gameLobby.ts` and ui `src/screens/gameLobbyCommands.ts`; research
 309 §10, its OT.R129 paragraph); a lobby no match has come back to keeps them.
+
+**SECOND-LOBBY (2026-12-23).** A player who left a running match and created a second game got a black page: seen on a
+test machine 6 of 6 times on Frostroads. The launch leaves `mp_major_game_state` at 2; the port set it back only at a
+match's return into its own lobby and at the next game's first view, which came 6.3 s after the lobby opened, so
+`check_loop`'s `WHILE mp_major_game_state != 2` (P:L7116) ended at once and the page went to LOAD_SCREEN with no match.
+The original clears its game record at every `ConnectToGameServer` (`FUN_0027e4c0` D:L126462 -> `FUN_002a9f00`
+D:L150857-150861 -> `FUN_002a76d0` D:L149487-149674) and writes the major and the minor state 1 right before that wait
+(`SETMENUSTATE`, `FUN_0027c9f0` D:L125573-125574; P:L7115). The port writes both, and the record's others below, at
+`ConnectToGameServer` (`recordReset`). The valves a launch or a match leaves behind, each looked at:
+
+| valve or field | who reads it before the first view | the original at a new game | the port now |
+|---|---|---|---|
+| `mp_major_game_state` | `check_loop`'s wait | 0, then 1 | 1 |
+| `mp_minor_game_state` | `CycleReadyButton`, the ARMORY's gate, `ReadyToLoad`'s toggle | 0, then 1 | 1 |
+| `late_joiner` | the ONSTART's branch to `SetupLateJoiner`, `ReadyToLoad`'s late branch (which writes the major state 2), the chat | 0 (D:L149565-149577) | 0 |
+| `player_team` | `Enable_SM_Launch`, `ArmButtonClock`, `SetupLateJoiner` | 0 (D:L149558-149564) | 0 |
+| `mp_x_sec_clock` | `CountDown` (under 11 it locks BACK and the buttons) | not written by the record; 11 by JOIN GAME's and CREATE GAME's scripts (P:L4611, P:L6127), by none in AUTOPLAY's (P:L3690-3731) | 11 on every way in (`LOBBY_CLOCK_AUTOPLAY_READING`) |
+| `mp_45_sec_clock` | `SetupSessionMaster`, `CountButtonFiveST`, `Session_master_migration`; not `check_loop` or `CountDown` | 0 (D:L149578-149584) | not changed: a number left from the last lobby only keeps the host's READY closed until the view brings the room's own; a page's first game stands at 0 there, as before |
+| `mp_team_unbalance` | the forced launch's animation alone | acquired, not written | not changed |
+| `started`, `lateJoiner`, the page's own clocks, `afterMatch` | -- | -- | already cleared when a game is held (`hold`) |
+
+The clock on the AUTOPLAY way in is a reading not settled: §6, `LOBBY_CLOCK_AUTOPLAY_READING`.
+
+Tests: `packages/ui/test/screens/gameLobbyScreen.test.ts` and `autoplay.test.ts` (SECOND-LOBBY). Confidence: **reading,
+pending review**; the page itself not played yet with the change.

@@ -23,14 +23,14 @@ export const TRACER_DEFAULT_RANGE = 300;
 /**
  * Whose zAnim a round plays. The launch takes the ally's anim (`DAT_004b5340`) unless the round's model is the enemy's
  * (`DAT_004b5320 == DAT_004b5330`), then the enemy's (`DAT_004b5348`) (D:L327204-327207); the round sets the model by its
- * `+0xb4` -- 0 the ally's (`DAT_004b5338`), 1 the enemy's -- and the turret's round sets 1 (`FUN_003cabe0` D:L320544-320548,
- * D:L300350). Ally and enemy are the viewer's own side and the other (`TRACER_SIDE_READING`).
+ * `+0xb4` -- 0 the ally's (`DAT_004b5338`), 1 the enemy's -- and a gun the computer runs sets 1 for its own rounds (`FUN_003cabe0` D:L320544-320548,
+ * D:L300350; r0004 D4:L326102-326103). Ally and enemy are the viewer's own side and the other (`TRACER_SIDE_READING`).
  */
 export const TRACER_SIDE_READING = 'viewer-team' as const;
 
 export type TracerKind = 'ally' | 'enemy' | 'turret';
 
-/** The zAnim a kind plays: the turret's round is the enemy model's, so the enemy's anim. */
+/** The zAnim a kind plays: a computer-run turret's round is the enemy model's, so the enemy's anim. */
 export const TRACER_ANIM: Record<TracerKind, string> = {
   ally: 'tracer_ally_anim',
   enemy: 'tracer_enemy_anim',
@@ -58,11 +58,11 @@ export interface TracerFlight {
 }
 
 /**
- * A round's tracer kind. Turret weapon ids are 205-229 (`FUN_003cb1a0`, the same range `tracerRound` uses). Otherwise
- * `TRACER_SIDE_READING`: the viewer's own side is ally.
+ * A player's round's tracer kind, whatever is held (`TRACER_SIDE_READING`): the viewer's own side is ally. A mounted
+ * player's round is made as the rifle's, by side (r0004 `FUN_005cc9d0` D4:L521427-521433, called for a held gun at
+ * D4:L517288-517299); 'turret' is the kind of a gun the computer runs, whose own fire marks it (D4:L326102-326103).
  */
-export function tracerKindFor(weaponId: number, sameSide: boolean): TracerKind {
-  if (weaponId >= 205 && weaponId <= 229) return 'turret';
+export function tracerKindFor(_weaponId: number, sameSide: boolean): TracerKind {
   if (TRACER_SIDE_READING === 'viewer-team') return sameSide ? 'ally' : 'enemy';
   return 'ally';
 }

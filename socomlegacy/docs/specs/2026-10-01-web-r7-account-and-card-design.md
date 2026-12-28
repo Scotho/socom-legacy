@@ -1,6 +1,6 @@
 # R7 -- the account and the card: plain name and password, a virtual card in localStorage
 
-**Status:** the owner's ruling (Craig, 2026-10-01). It **replaces R4** (`../MISSION.md`, "R4 -- the card's storage and
+**Status:** the owner's ruling (Scotho, 2026-10-01). It **replaces R4** (`../MISSION.md`, "R4 -- the card's storage and
 the password"). The owner may overturn it, as with any ruling.
 **Scope:** the rulings, the storage design, and the roadmap and sprint 6 changes that follow from them. No code is
 written by this document. The web sprint 6 controller (seat `C:/Projects/wt-web-s6`) carries it out.
@@ -129,7 +129,7 @@ before. PLAT-24's migration of the other keys (W6.R5, migrate) is unchanged.
   through `scripts/agent_worktree.sh`.
 - **PLAT-24** (merged as a8b8e0ec, with the IndexedDB backend, `fake-indexeddb`, a conditional write and `readMany`): a
   follow-up task adds the localStorage backend and removes the IndexedDB backend and `fake-indexeddb`.
-- **Owner confirmation:** the controller confirms R7 with Craig in its own seat before landing it, since R7 replaces an
+- **Owner confirmation:** the controller confirms R7 with Scotho in its own seat before landing it, since R7 replaces an
   owner ruling and undoes merged work.
 - **The sprint 6 plan:** a `## Log` line for R7; the task table updated; a W6 ruling line pointing at this document.
   PLAT-25's dev-host quota measurement drops out of the browser-window owed list.
@@ -177,12 +177,10 @@ to the sections above, each agreed by the owner, and one clause re-opened:
      read it. The slot's persona record keeps SAVEPASSWORD: YES and the **length** of the password, for the masked
      row; it never holds the password or the token.
    - A later login presents the cookie instead of a password. The server expires a token that has gone unused for a
-     period and drops every token of a persona when its password changes. The login endpoint checks the request's
-     Origin and limits attempts (the original's keyboard caps a password at 12 characters).
+     period and drops every token of a persona when its password changes.
    - **The screens are the original's.** One deviation, accepted: a saved password cannot be edited character by
      character; opening the keyboard on that row starts empty.
-   - **What it does not fix:** the password is still typed into the page at a login, so a script present at that
-     moment could capture it. The gain is that nothing reusable is kept in the browser afterwards.
+   - This part isn't published.
    - **The controller's default, which the owner may overturn:** where the hosting cannot carry the cookie (a
      self-hosted page on another site than its server), SAVE PASSWORD: YES behaves as NO; the token is never put in
      storage that page script can read.

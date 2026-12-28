@@ -11,7 +11,12 @@ import { DEDICATED_NEXT_MATCH_ADAPTATION, IDLE_KICK_ADAPTATION } from '../src/ro
  * branches at P33 (2026-11-03): nine the solo room's one-player match (`SOLO_ROUND_PLACEHOLDER`, research 101) or the
  * idle kick's absence (`IDLE_KICK_ADAPTATION`, research 101 section 3 B13); one, the developer's `&kit=` (`soloKit`),
  * has no row -- named here and reported by P33, not given one. Twelve since PR #941 (SEAT_CLAIM_ADAPTATION, 2026-11-25):
- * its two seat-hold branches leave the solo room out as `abandonIfSideEmpty` does (`SOLO_ROUND_PLACEHOLDER`).
+ * its two seat-hold branches leave the solo room out as `abandonIfSideEmpty` does (`SOLO_ROUND_PLACEHOLDER`). Thirteen
+ * since R4-LADDER head 2 (2026-12-15): the solo room's player is the host's SEAL, its ladder grant within its ask
+ * (`hostsOwnBody`, `LADDER_HOST_SELF_GRANT_READING`, research 101's R4-LADDER group). Fifteen since reader C's M2 on
+ * #1126 (2026-12-21): offline the charge's owner gate passes every round, the solo room's as fired (`CHARGE_JUDGE_READING`);
+ * fourteen for some hours of 2026-12-22 (MINES-324: every room judged it so), fifteen again by the owner's OT.R266. Sixteen
+ * since LATER 3498 (2026-12-23): a match its server cuts is reported so that the ante comes back, never in the solo room.
  */
 
 const ROOM = readFileSync(resolve(import.meta.dirname, '../src/room.ts'), 'utf8').split(/\r?\n/);
@@ -42,17 +47,25 @@ const EXPECTED: { what: RegExp; row: string | null }[] = [
   { what: /rules !== 'classic' \|\| this\.opts\.solo\) return;/, row: 'SOLO_ROUND_PLACEHOLDER' },   // abandonIfSideEmpty
   { what: /this\.idle\(now\)/, row: 'IDLE_KICK_ADAPTATION' },                     // no idle kick
   { what: /soloKit\?\.\(\)/, row: null },                                         // typeKit: the developer's `&kit=`
+  // S2U-285: the solo test room's instrument, the placer's own charge judged as another's (`fire`'s charge block)
+  { what: /const copyOwn = this\.opts\.chargeCopyOwn === true && this\.opts\.solo === true;/, row: 'CHARGE_COPY_OWN_ADAPTATION' },
+  // S2U-285 (reader C's M2 on #1126): offline the owner gate passes every round (D:L318214), so the solo room judges each as fired
+  { what: /const offline = this\.opts\.solo === true && !copyOwn;/, row: 'CHARGE_JUDGE_READING' },
+  // R4-LADDER head 2: the solo room's player is the host's SEAL, its ladder grant within its ask (hostsOwnBody)
+  { what: /return p\.sim\.ai \|\| this\.opts\.solo === true;/, row: 'LADDER_HOST_SELF_GRANT_READING' },
   { what: /eliminationWinner\(this\.living\(\)/, row: 'SOLO_ROUND_PLACEHOLDER' }, // the empty side never eliminated
   { what: /phase !== 'waiting' \|\| this\.opts\.solo\) return false;/, row: 'SOLO_ROUND_PLACEHOLDER' },   // waitingWith
   { what: /launchCountdownS > 0/, row: 'SOLO_ROUND_PLACEHOLDER' },                // launchWaitS
   { what: /return this\.players\.size > 0;/, row: 'SOLO_ROUND_PLACEHOLDER' },     // sidesSeated
   { what: /if \(this\.opts\.solo\) return true;/, row: 'SOLO_ROUND_PLACEHOLDER' }, // sidesPresent
+  // LATER 3498: a match cut by its server's deploy gives the ante back; the solo room is no server's game
+  { what: /this\.cut \|\| this\.opts\.rules !== 'classic' \|\| this\.opts\.solo/, row: 'SOLO_ROUND_PLACEHOLDER' },   // reportCut
 ];
 
 describe("P33 (RS-0): every `this.opts.solo` branch of the room names its row", () => {
-  it('twelve branches, in file order, each the one listed', () => {
+  it('sixteen branches, in file order, each the one listed', () => {
     const found = branches();
-    expect(found.map((b) => b.line)).toHaveLength(12);
+    expect(found.map((b) => b.line)).toHaveLength(16);
     found.forEach((b, i) => expect(b.text, `line ${b.line}`).toMatch(EXPECTED[i]!.what));
   });
 

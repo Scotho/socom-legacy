@@ -204,77 +204,17 @@
   head, LATER 366) and flies its range on its own line; a body it meets is asked down that line. Without a muzzle the
   eye stands in for the firepoint (d_fire 0, f 1): the eye's round, as before.
 - **The wire, protocol 19** (`viewer/src/net/protocol.ts`): `fire`'s `aim` is the bare look for a muzzle round, and it
-  gains `at`, P1. The page sends `at` only for a round rolled at the muzzle. An 18 peer and a 19 peer refuse each other
+  gains `at`, P1.  An 18 peer and a 19 peer refuse each other
   at the hello; no frame changes (an 18 `.s2r` decodes on the live decoders). **The next release drains every host.**
-- **The room** (`viewer/src/net/shotCone.ts`, `match/src/room.ts`): for a claim with `at`, it works out the same f
-  (`claimDepth`) and judges the round's `dir` in the cone about `from` -> `at`, its offsets (and the scoped sway) x 1 / f,
-  the radius bare; its kit blooms the round at f (`ShotCone.round(seq, f)`). What it checks of `at` -- on the claimed
-  look within `AT_SLACK_ADAPTATION`, ahead of the eye, no farther than its own first kept hit along the look (the eye's
-  query: `aimQueryAdmits` 'eye' with `aimHitKept` on the map's materials), and the look itself bare -- is a BROWSER
-  ADAPTATION (our wire, our anti-cheat), in place of the old aim cone and the bind for such a round. A claim without
-  `at` is judged as before 19.
+- This part isn't published.
 - **A walled round** (LATER 366, the owner's divergence: a muzzle the room's start lines meet a wall on leaves its round
-  from the kept head): its P2 is that head, the point the round leaves and the room judges from (`claimDepth` takes
-  `from`), so page and room hold one f (the fresh review's finding 1; `fire.test.ts`). It follows from LATER 366's
+  from the kept head): its P2 is that head, the point the round leaves (the fresh review's finding 1; `fire.test.ts`). It follows from LATER 366's
   divergence, not the original (whose round leaves the firepoint).
-- **The cheat surface, pinned** (`shotCone.test.ts` (d)): a forged nearer `at` shrinks the cap, but the round's line then
-  crosses the look at that point and leaves the reticle past it.
-- **The near `at`, bounded** (the fresh review's finding 2; the main controller's ruling, a product-track call logged for
-  the owner: a loose form of the body floor): an `at` nearer than the room's own hull along the look (its first kept hit,
-  or with none the weapon's range) by more than `AT_SLACK_ADAPTATION` stands only where a LIVE body the round could strike
-  -- `rewoundBodies`' set and a player dead now who stood alive then (a superset of it: the hit test also drops one dead now):
-  another player (a bot is one) or a targetable hostage, **as it stood at the round's rewound
-  tick** (the hit test's `at`: the shown or view tick, capped; alive then, whatever since -- the full review's M1, the room's
-  present having refused an honest round at a body killed inside the page's view lag) (`ShotCone.setBodies`, `room.ts`) --
-  has a volume within `AT_BODY_REACH_ADAPTATION`: **the hit test's own volumes** at that tick, as `rewoundBodies` builds them
-  (the live skeleton's posed boxes, or the stance's set with its lean and prone tilt; the placeholder's capsules only without a
-  skeleton), the distance to the nearest box (`bodyPointDistance`) -- the controller's ruling (a) on the delta re-review's S-1:
-  capsules with no lean or tilt clamped an honest `at` on a leaning head, a tilted prone body or an outstretched arm
-  (`shotCone.test.ts`, "S-1 (a)") -- so the reach covers the slack, the quantisation and the drift alone; otherwise the room takes the hull's point for it (`ShotCone.aimPoint`), and judges and blooms the round from there
-  (`check`, `depthOf`). An honest small f needs a wall the hull sees or a body the room knows roughly; a forged `at` in open
-  air buys nothing (`shotCone.test.ts`, "a loose (C)" (i)-(iii)).
-  - **The reach's basis -- 12 u** (the main controller's ruling on the full review's S1, 2026-11-18, logged for the owner):
-    with the bodies rewound, inside the seat's rewind cap the room's body is where the page drew it, as the hit test assumes.
-    What the reach covers: the root's pose slack (`ROOT_POSE_SLACK_PLACEHOLDER`, 4) + about 1 u of the history's tick
-    quantisation and interpolation (65 u/s over a tick) + about 7 u of drift for a view up to about 100 ms past the seat's cap
-    (`rewindCapTicks`: the rewind clamped at `earliest`) at the standing run's 65 u/s (W2.R2; the clips' `maxVelocity` 65); a
-    seat lagging further already loses the rewind's fidelity. It narrows the forged-`at` window (LATER 1162's teammate case)
-    about 2.5 times. *Was:* 30 u, 65 u/s over the 400 ms rewind ceiling + the slack, when the bodies stood at the room's present
-    (`roomAtClaim.test.ts`; `shotCone.test.ts`, "the reach is 12 u": 11.5 u taken, 12.5 u clamped).
-  - **The hull's reference** is the room's first kept hit along the look, or the weapon's range, but never farther than
-    `AT_OPEN_REACH_ADAPTATION` (550 u): the page's eye ray ends at `min(max(range, 600), MID + the view state's extension)`
-    (`FUN_005aa6e0` D:L464097-464114) and the smallest MID on the disc is 550 (MP5, MP82; research 232 s8); the room has no
-    map camera, so a capped page's open-sky `at` (its eyeEnd) stands without a body (the second re-review's finding 1). A
-    forged `at` at 550 or past has f >= (550 - d_fire) / 550, 0.93 at the port's 39.4: no widening worth having.
-  - **The largest cap** (the main controller's question): on MP81 (MID 2500; +300 scoped, research 232 s8) the page's
-    open-sky `at` stands at 2500-2800 -- past the 550 reference, so the room takes it AS SENT (`aimPoint` moves only an
-    `at` nearer than its reference): the same f, the same cap on the knock. A 30-round burst at 2500 and at 2800, at the
-    cone's corners, is taken whole with the room's knock the page's (`roomAtClaim.test.ts`, "the LARGEST camera cap"). The
-    550 floor is a lower bound only; no map needs its own MID in the room.
-  - **What it costs:** inside 12 u of any body (as it stood at the rewound tick) the near `at` is unbounded as before; a body falling faster than the
-    standing run, or a round whose view lies more than about 100 ms past the seat's rewind cap, can stand more than 12 u from the
-    room's rewound volume (its bone boxes; capsules only without a skeleton), so an honest near `at` on it, nothing behind within the hull, is clamped (the second re-review's
-    low finding 3; the full review's S1). **A door leaf** (the full review's S2; not measured): the room's hull holds the leaves
-    as they stand now (`doors.ts`), the page's eye query as it saw them, so an honest `at` on a swinging leaf can be refused
-    `at` (the room's leaf now before it) or clamped (the leaf gone); LATER 1162. Hostages vouch as players do (the controller's word: a refused round at a close hostage
-    would be a regression in the hostage modes; `roomAtClaim.test.ts`).
-  - **Rejected on measurement** (the controller's first proposal, a ceiling at the pre-19 eye-ray cone): it refuses honest
-    rounds in the original's own small-f transient -- after a knock built at f 0.9, an honest round's eye-view stands
-    0.17-1.04 tangent up at f 0.20-0.10 against the old box's 0.115 (hub unit runs; the first-order argument fails where the
-    muzzle's sideways offset dominates |at - from|). Kept as `handoffs/stage2/later1141-F2-ceiling-wip-20261118T021045Z.patch`
-    in agent-mail.
-- **Refused rounds** the room still blooms (`refuseRound`: rate, a walled muzzle inside the cone) bloom at the round's f
-  (the fresh review's finding 3).
+- This part isn't published.
 - **The emplaced weapon** (P1 = P2, k = 1.0) is built in `Accuracy.cone(..., null)` but the turret's cone does not call it
   yet: LATER 1163 (the fresh review's finding 4).
-- **Not moved -- THE BOT EXCEPTION** (the main controller's word, 2026-11-18): the bots' claims (`match/src/bots/shot.ts`
-  `sampledClaim`, `viewer/src/net/botAim.ts`) stay on the pre-19 rule (no `at`, the cone on the eye's ray, the climb
-  capped at the full maximum), which the room still judges as before. The room's bots are a browser adaptation with no
-  original counterpart online (OT.R81, BTL.R3); their move to `at`, the depth ratio and a grid clamp for a wall between
-  bot and target is LATER 1161; the launcher round mode
-  (`fire.ts` `launch`) keeps its eye-ray cone (no depth given); the turret's own line (`checkLine`, k unchanged).
-- **Evidence:** unit tests on the hub (`depthRatio.test.ts`, `accuracy.test.ts`, `fire.test.ts`, `shotCone.test.ts`;
-  match `roomAtClaim.test.ts`, red with `room.ts` at the trunk's), each red first; dev-disc measurements; no capture of
+- This part isn't published.
+- **Evidence:** unit tests on the hub (`depthRatio.test.ts`, `accuracy.test.ts`, `fire.test.ts`), each red first; dev-disc measurements; no capture of
   the port, no browser run.
 
 ## 8. Readings and adaptations
@@ -282,9 +222,9 @@
 | Name | Where | What | Status |
 | --- | --- | --- | --- |
 | `DEPTH_RATIO_AIM_POINT_READING` | `viewer/src/accuracy.ts` | P1 the port takes: the point under the bare reticle found for the round being fired; the original reads `+0x1458` as `FUN_005aa6e0` last wrote it (section 1's precedence; which frame's write the clamp and the cone see is not read) | open: an RDRAM trace of `+0x1458` against the kit's frame settles it |
-| `AT_SLACK_ADAPTATION` | `viewer/src/net/shotCone.ts` | 0.05 u: how far the claimed `at` may stand off the claimed look and short of the room's first hit. Basis: the page puts `at` on its look and sends doubles (rounding ~1e-12); the room's first hit is the page's own query on the same hull | a browser adaptation (no original); kept |
-| `AT_BODY_REACH_ADAPTATION` | `viewer/src/net/shotCone.ts` | 12 u: how near a body's volume (the hit test's bone boxes; capsules without a skeleton), as it stood at the round's rewound tick, must stand to a claimed `at` nearer than the hull for the room to take it. Basis: the 4 u root slack + ~1 u tick quantisation + ~7 u drift for a view ~100 ms past the rewind cap at 65 u/s (section 7; the controller's S1 ruling) | a browser adaptation (no original); kept; a tighter floor is LATER 1162 |
-| `AT_OPEN_REACH_ADAPTATION` | `viewer/src/net/shotCone.ts` | 550 u: the farthest the room takes its hull reference for a claimed `at` -- the smallest page eye reach (the disc's smallest MID, research 232 s8) | a browser adaptation (no original); kept |
+| `AT_SLACK_ADAPTATION` | `viewer/src/net/shotCone.ts` | a bound of the room's own on `at` | an adaptation (no original); kept |
+| `AT_BODY_REACH_ADAPTATION` | `viewer/src/net/shotCone.ts` | a bound of the room's own on `at` | an adaptation (no original); kept |
+| `AT_OPEN_REACH_ADAPTATION` | `viewer/src/net/shotCone.ts` | a bound of the room's own on `at` | an adaptation (no original); kept |
 | `CAP552_MEASURED_F_READING` | `viewer/test/depthRatioCheck.devdisc.test.ts` (a test) | the capture's f band at the two poses (21.5..21.6 / 54, 37.5..37.6 / 54); the original's own f from memory (0.3981 / 0.6954) sits at it (A-d30 at its lower edge); the port gives the original's f with the original's firing firepoint, not yet with its own | note only (a test constant): LATER 1159 closed (§3.1a); open for the firing firepoint, LATER 1202 |
 | the barrel per aim, 16.9 / 20 deg | `viewer/src/animator.ts` (the transcribed twist) | section 3.2 | note only: the original's ratio unmeasured |
 | the `+0x1440` fallback | not built | `FUN_005be9a0` (D:L475535-475547) rolls the cone about `+0x1440` when the aim bit is clear, or the dot <= 0.9 with `+0x174` != 2; the port always rolls about the line to P1 (section 1) | note only: the port departs; owed on the simulation track (LATER 1141's row) |

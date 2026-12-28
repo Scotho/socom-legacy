@@ -1,10 +1,10 @@
 {
   "name": "socom-legacy",
-  "version": "0.4.41",
+  "version": "0.4.46",
   "private": true,
   "type": "module",
   "license": "GPL-3.0",
-  "description": "SOCOM Legacy: SOCOM U.S. Navy SEALs II ported to the browser in TypeScript and three.js -- the client; bring your own disc",
+  "description": "SOCOM Legacy browser client and local multiplayer servers. Bring your own disc.",
   "repository": {
     "type": "git",
     "url": "https://github.com/Scotho/socom-legacy.git"
@@ -22,6 +22,10 @@
     "test:changed": "npm run test:changed -w @s2u/socomlegacy",
     "build": "npm run build -w @s2u/socomlegacy",
     "dev": "npm run dev -w @s2u/socomlegacy",
+    "play": "npm run dev -w @s2u/socomlegacy -- --open",
+    "play:all": "npm run play:all -w @s2u/socomlegacy --",
+    "playtest:local": "npm run local -w @s2u/socomlegacy --",
+    "dev:stack": "npm run dev:stack -w @s2u/socomlegacy --",
     "extract-maps": "npm run extract-maps -w @s2u/socomlegacy"
   }
 }

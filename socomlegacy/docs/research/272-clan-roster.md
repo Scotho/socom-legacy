@@ -282,7 +282,7 @@ IMAGE at 112 over `null.tif`, `Medal_Blue` .. `Medal_Black` (the medal). The lea
 `/clan/transfer-leadership` `{ newLeaderAccountId, newLeaderAccountName }`, `/clan/disband` `{ clanId }` and
 `/clan/update-stats` `{ clanId, stats }` (512 hex digits), each with the session's ticket as the bearer, `credentials:
 'omit'`, `cache: 'no-store'`, at the page's own origin (`accountServiceBase`, `ACCOUNT_SERVICE_OWN_ORIGIN_ADAPTATION`); the
-replies checked field by field; 401 the session lost; any other refusal or shape a request never answered; no ticket, no
+replies checked field by field; 401 the session lost; any other refusal or shape a request that failed (until 2026-12-22, HS-214: one never answered); no ticket, no
 request. `connectManageRoster(host, { uiVars, clan, service, ticket, sessionLost, event, inputString, lobby, clanMessages,
 ladderTotal, ladderPosition })` registers both modules' ten rows over the client's clan and returns them.
 
@@ -316,6 +316,10 @@ menu only logged in) -- `frontEnd.test.ts`'s deep-link case says so.
    a new ticket the client's clan, its own id and GetClan's state reset (`LobbyClan.reset`; the console's lobby teardown,
    init and login, D:L182261, D:L182267, D:L182792-182795, D:L191037 -- the review's F1, 2026-10-13: a second login on the
    page never inherits the first account's id); the quit's and the leader's actions' replies act only under their ticket.
+   *2026-12-22 (HS-214, `REQUEST_FAILED_ADAPTATION`, research 311 §3.7):* a GetMyClans request that failed no longer
+   leaves GetClan's state at 1 for the session: the state is 2, the page goes on, the next visit asks again, and with a
+   clan held the two texts emptied are put back. On a first visit the client then knows no clan until that next ask.
+   Left before the failure came, the next visit spends the state 2 and the one after asks, as with an answer.
 3. **MP_CLAN_DISBANDED's test** (`CLAN_DISBANDED_OWN_RECORD_READING`): the clan id alone; the own record's clan name is not
    held by the page. Since CLAN-RECORD-POST (item 4) the server's record holds it as the original's posts would have
    left it -- kept through a disband until the account's own next GetMyClans, so a member whose clan was disbanded while

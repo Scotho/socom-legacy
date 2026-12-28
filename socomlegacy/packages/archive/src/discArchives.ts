@@ -19,9 +19,9 @@ export const CAMPAIGN_STEMS = ['M51', 'M52', 'M53', 'M61', 'M62', 'M63', 'M71', 
  * `central/test/discArchiveTable.test.ts`), so every archive admitted has a digest to compare a host's with.
  *
  * **The three HDD maps are not on it** (MP54 LAST BASTION, MP63 AFTER HOURS, MP74 LIBERATION): they are named in
- * `MAP_TABLE` (rows `'hdd'`), but the original distributed them as sets of loose files, never as `RUN/MP<n>.ZDB`, so
- * there is no archive of that name to compare with and no digest row for one. They are admitted when a reader for those
- * file sets and a digest per member exist (a later row). Nor is the blank floor's `FLOOR` (no archive in the game) nor
+ * `MAP_TABLE` (rows `'hdd'`), but the original distributed each as one signed package, `MP<n>.CDB`, never as a
+ * `RUN/MP<n>.ZDB` of the disc. `./cdb` reads the packages and `./dlcMaps` pins them; only the test room's mods use them
+ * (`viewer/src/mods/dlcMaps.ts`). Lobbies and hosts still refuse the three names: that is its own ruling (H273, H274). Nor is the blank floor's `FLOOR` (no archive in the game) nor
  * any other name, whatever its shape.
  */
 export const DISC_ARCHIVE_STEMS: readonly string[] = Object.freeze([

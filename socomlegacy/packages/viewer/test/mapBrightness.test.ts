@@ -4,7 +4,7 @@ import { Settings } from '@s2u/card';
 import { brightnessFilter, frameCanvas, setBrightness, setMapBrightnessScale } from '../src/brightness';
 import {
   MAP_BRIGHTNESS_KEY, MAP_BRIGHTNESS_LIST_ADAPTATION, MAP_BRIGHTNESS_LIST_ORDER, MAP_BRIGHTNESS_NEUTRAL_ADAPTATION, MAP_BRIGHTNESS_PERCENTS_ADAPTATION,
-  MAP_BRIGHTNESS_ROW, mapBrightnessArchive, mapBrightnessList, mapInPlay, readMapBrightness, resetAllMapBrightness,
+  MAP_BRIGHTNESS_ROW, mapBrightnessArchive, mapBrightnessKey, mapBrightnessList, mapInPlay, readMapBrightness, resetAllMapBrightness,
   saveMapBrightness, setMapInPlay,
 } from '../src/mapBrightness';
 import { FIRST_RELEASE_MAPS, PLAY_LIST_FIRST_RELEASE_READING } from '@s2u/ui';
@@ -143,10 +143,11 @@ describe('LATER 1913: the list of every offered map\'s own brightness', () => {
     }
   });
 
-  it('lists every FIRST_RELEASE_MAPS map in order, by display name, at 100% with nothing stored', () => {
+  it('lists every FIRST_RELEASE_MAPS map in order, by display name, an offered day version after its map (HS-080), at 100% with nothing stored', () => {
     const list = mapBrightnessList(memory());
-    expect(list.map((r) => r.archive)).toEqual(MAP_BRIGHTNESS_LIST_ORDER.map((n) => `MP${n}`));
-    expect(list.map((r) => r.name)).toEqual(MAP_BRIGHTNESS_LIST_ORDER.map((n) => mapDisplayName(n)));
+    const day = (n: number): boolean => n === 5 || n === 8;
+    expect(list.map((r) => r.archive)).toEqual(MAP_BRIGHTNESS_LIST_ORDER.flatMap((n) => (day(n) ? [`MP${n}`, `MP${n}-day`] : [`MP${n}`])));
+    expect(list.map((r) => r.name)).toEqual(MAP_BRIGHTNESS_LIST_ORDER.flatMap((n) => (day(n) ? [mapDisplayName(n), `${mapDisplayName(n)} (Day)`] : [mapDisplayName(n)])));
   });
 
   // The review's F1: the list is CREATE GAME's own row order (`missionlist.rdr`'s, as `PLAY_LIST_FIRST_RELEASE_READING`
@@ -162,11 +163,16 @@ describe('LATER 1913: the list of every offered map\'s own brightness', () => {
     expect(list.map((r) => r.name)).toContain('Foxhunt');
     expect(list.map((r) => r.name)).toContain('Requiem');                                          // OT.R193
     expect(list.map((r) => r.name)).toContain('Chain Reaction');                                   // R993
-    expect(MAP_BRIGHTNESS_LIST_ORDER.indexOf(81)).toBe(MAP_BRIGHTNESS_LIST_ORDER.indexOf(72) + 1);  // after Crossroads, as CREATE GAME draws it
+    expect(MAP_BRIGHTNESS_LIST_ORDER.indexOf(81)).toBe(MAP_BRIGHTNESS_LIST_ORDER.indexOf(73) + 1);  // after Sandstorm (SS; Crossroads before it), as CREATE GAME draws it
     expect(MAP_BRIGHTNESS_LIST_ORDER.indexOf(83)).toBe(MAP_BRIGHTNESS_LIST_ORDER.indexOf(81) + 1);  // Requiem after Chain Reaction
     expect(list.map((r) => r.name)).toContain('Death Trap');                                       // DT
     expect(MAP_BRIGHTNESS_LIST_ORDER.indexOf(11)).toBe(MAP_BRIGHTNESS_LIST_ORDER.indexOf(8) + 1);   // after Rat's Nest, as CREATE GAME draws it
     expect(MAP_BRIGHTNESS_LIST_ORDER.indexOf(12)).toBe(MAP_BRIGHTNESS_LIST_ORDER.indexOf(11) + 1);  // The Ruins after Death Trap
+    expect(list.map((r) => r.name)).toContain('Sujo');                                             // SJ
+    expect(MAP_BRIGHTNESS_LIST_ORDER.indexOf(61)).toBe(MAP_BRIGHTNESS_LIST_ORDER.indexOf(53) + 1);  // after Foxhunt, as CREATE GAME draws it
+    expect(MAP_BRIGHTNESS_LIST_ORDER.indexOf(64)).toBe(MAP_BRIGHTNESS_LIST_ORDER.indexOf(61) + 1);  // Shadow Falls after Sujo
+    expect(list.map((r) => r.name)).toContain('Sandstorm');                                        // SS
+    expect(MAP_BRIGHTNESS_LIST_ORDER.indexOf(73)).toBe(MAP_BRIGHTNESS_LIST_ORDER.indexOf(72) + 1);  // after Crossroads, as CREATE GAME draws it
     expect(list.every((r) => r.percent === 100)).toBe(true);
   });
 
@@ -203,5 +209,66 @@ describe('LATER 1913: the list of every offered map\'s own brightness', () => {
     for (const raw of ['{not json', '[1,2]', '{"MP1":"bright"}', '{"MP1":101}', '{"MP1":900}']) {
       expect(mapBrightnessList(memory({ [MAP_BRIGHTNESS_KEY]: raw })).every((r) => r.percent === 100)).toBe(true);
     }
+  });
+});
+
+/** HS-080: the day and the night version of a map drew with one saved brightness, so setting one spoiled the other. */
+describe('HS-080: a map\'s day and night versions each keep their own brightness', () => {
+  const stored = (s: Settings): unknown => JSON.parse(s.get(MAP_BRIGHTNESS_KEY) ?? 'null');
+
+  it('a version\'s key is its own; no version, the fan map and a pair off the table are the map\'s', () => {
+    expect(mapBrightnessKey('MP5', 'day')).toBe('MP5-day');
+    expect(mapBrightnessKey('MP6', 'night')).toBe('MP6-night');
+    for (const v of [undefined, null, 'night', 'dusk']) expect(mapBrightnessKey('MP5', v)).toBe('MP5');
+    expect(mapBrightnessKey('MP72', 'xmas')).toBe('MP72');
+    expect(mapBrightnessKey('MP1', 'day')).toBe('MP1');
+  });
+
+  it('a value saved while they shared one counts for both', () => {
+    const s = memory({ [MAP_BRIGHTNESS_KEY]: '{"MP5":130}' });
+    expect(readMapBrightness('MP5', s)).toBe(1.3);
+    expect(readMapBrightness('MP5-day', s)).toBe(1.3);
+    expect(mapBrightnessList(s).filter((r) => r.percent !== 100).map((r) => [r.archive, r.percent])).toEqual([['MP5', 130], ['MP5-day', 130]]);
+  });
+
+  it('setting the day version leaves the night one, also at 100%', () => {
+    const s = memory({ [MAP_BRIGHTNESS_KEY]: '{"MP5":130}' });
+    saveMapBrightness('MP5-day', 0.8, s);
+    expect([readMapBrightness('MP5', s), readMapBrightness('MP5-day', s)]).toEqual([1.3, 0.8]);
+    saveMapBrightness('MP5-day', 1, s);
+    expect([readMapBrightness('MP5', s), readMapBrightness('MP5-day', s)]).toEqual([1.3, 1]);
+    expect(stored(s)).toEqual({ MP5: 130, 'MP5-day': 100 });
+  });
+
+  it('setting the night version leaves the day one what it read, the old shared value too', () => {
+    const s = memory({ [MAP_BRIGHTNESS_KEY]: '{"MP5":130}' });
+    saveMapBrightness('MP5', 1.2, s);
+    expect([readMapBrightness('MP5', s), readMapBrightness('MP5-day', s)]).toEqual([1.2, 1.3]);
+    saveMapBrightness('MP5', 1, s);
+    expect([readMapBrightness('MP5', s), readMapBrightness('MP5-day', s)]).toEqual([1, 1.3]);
+    const fresh = memory();
+    saveMapBrightness('MP5', 0.7, fresh);
+    expect([readMapBrightness('MP5', fresh), readMapBrightness('MP5-day', fresh)]).toEqual([0.7, 1]);
+  });
+
+  it('both back at 100% leaves nothing stored, and a map without versions is stored as before', () => {
+    const s = memory();
+    saveMapBrightness('MP5', 0.7, s);
+    saveMapBrightness('MP5', 1, s);
+    expect(s.get(MAP_BRIGHTNESS_KEY)).toBeNull();
+    saveMapBrightness('MP1', 0.7, s);
+    expect(stored(s)).toEqual({ MP1: 70 });
+  });
+
+  it('the version in play follows its own value, never the other\'s', () => {
+    const a = document.createElement('canvas');
+    document.body.append(a);
+    frameCanvas(a);
+    setMapInPlay('MP5-day');
+    saveMapBrightness('MP5', 1.5);
+    expect(a.style.filter).toBe('');
+    saveMapBrightness('MP5-day', 0.8);
+    expect(a.style.filter).toBe('brightness(0.8)');
+    a.remove();
   });
 });

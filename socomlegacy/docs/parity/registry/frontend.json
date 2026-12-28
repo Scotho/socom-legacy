@@ -646,12 +646,12 @@
   },
   {
    "id": "frontend.clock.step.clamp",
-   "claim": "The shell clamps every step to 0.05 s; the port catches a late frame up in whole ticks, at most 0.05 s of them (CATCHUP_LIMIT_READING), and freezes on a hidden tab (HIDDEN_TAB_READING).",
+   "claim": "The shell clamps every step to r0004's 0.1 s (MENU_STEP_CLAMP_READING; r0001's 0.05 is superseded); the port catches a late frame up in whole ticks, at most 0.1 s of them (CATCHUP_LIMIT_READING), and freezes on a hidden tab (HIDDEN_TAB_READING).",
    "level": "reading",
-   "source": "FUN_003654c0 A2 D:L262270-262273",
+   "source": "r0004:0x003836a0 D4:L284435-284437; r0001 FUN_003654c0 A2 D:L262270-262273",
    "note": "docs/research/110-the-frame-clock.md",
    "tests": [
-    {"file":"packages/ui/test/clock.test.ts","name":"a very late frame: the catch-up is capped at CATCHUP_LIMIT_READING (0.05 s, the shell's step clamp) and the rest is lost","data":"none"},
+    {"file":"packages/ui/test/clock.test.ts","name":"a very late frame: the catch-up is capped at CATCHUP_LIMIT_READING (0.1 s, r0004's step clamp) and the rest is lost","data":"none"},
     {"file":"packages/ui/test/clock.test.ts","name":"the hidden tab (HIDDEN_TAB_READING freeze): no ticks while hidden, no burst on return, the carry kept","data":"none"}
    ]
   },
@@ -1416,7 +1416,7 @@
     {"file":"packages/viewer/test/worldBlendGraded.test.ts","name":"a world built as the menu match builds it, no toggle called, blends a ramp-alpha texture with its bind packet's equation, not the cutout","data":"none"},
     {"file":"packages/viewer/test/worldBlendGraded.test.ts","name":"setBlendGraded(false) still gives the cutout at half for every ramp; true again restores the bind packet's blend","data":"none"}
    ],
-   "owed": "PAR-35 (research 255 s8): the browser look on the menu-launched match beside /testroom's -- Frostfire's lamps, Vigilance's grass -- at PARITY-1's gate (PAR-27), and Craig's check on main; no capture of the original's lamp scored."
+   "owed": "PAR-35 (research 255 s8): the browser look on the menu-launched match beside /testroom's -- Frostfire's lamps, Vigilance's grass -- at PARITY-1's gate (PAR-27), and Scotho's check on main; no capture of the original's lamp scored."
   }
  ]
 }

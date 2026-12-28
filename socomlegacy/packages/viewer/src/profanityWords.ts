@@ -77,7 +77,7 @@ export const PROFANITY_WORDS: readonly string[] = [
 
 /**
  * The slur list: the default's list (`./profanityFilter` `PROFANITY_FILTER_DEFAULT_ADAPTATION`, Slurs only). The owner,
- * Craig, 2026-12-02T15:26:04Z: "Large priority for tonight. The ingame slur filter default on."; then, R416: "Slurs only
+ * Scotho, 2026-12-02T15:26:04Z: "Large priority for tonight. The ingame slur filter default on."; then, R416: "Slurs only
  * and make this a priority." The entries are the controller's, relayed with R416; each is an entry of `PROFANITY_WORDS`
  * (a test holds it), so the matcher's suffixes and `ALLOWED_FORMS` apply unchanged. Not "negro" (the Spanish word).
  * Which list the default masks is this one constant.

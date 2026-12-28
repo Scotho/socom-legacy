@@ -568,6 +568,28 @@ describe('W13 G3 -- the peek read gates of the controller update (atlas G3-contr
     expect(lean()).toBe(-1);
   });
 
+  // HS-153 (reading, pending review): the release reads the side again before the climb is asked (r0004 D4:L494369-494401, then
+  // `FUN_00586110` D4:L482841), so the side held through a tap or a long press refuses the crate and spends the press.
+  it.each([1, 3, 40])('HS-153: at a crate, the side held and Cross held %i frames: refused on its release, the climb prompt out', (frames) => {
+    const { p, walker, moves } = page();
+    walker.place(0, 0, 12); walker.state.yaw = 0;
+    for (let i = 0; i < 200 && p.hudClimb() === null; i++) { p.input(); walker.tick(FORWARD); }
+    expect(p.hudClimb()).toEqual({ visible: true, kind: 'low' });
+    const left = { ...noInput(), leanLeft: true }, act = { ...left, action: true };
+    const frame = (before: typeof left, after: typeof left): void => { p.padLanes(before, after); p.input(); walker.tick(STILL); };
+    frame(noInput(), left);
+    for (let i = 0; i < 5; i++) frame(left, left);
+    expect(moves()?.peeking()).toBe(-1);
+    frame(left, act);
+    for (let i = 1; i < frames; i++) frame(act, act);
+    frame(act, left);
+    expect(p.traversal()?.state().kind).toBe('none');
+    expect(p.hudClimb()).toBeNull();
+    frame(left, left);
+    expect(moves()?.peeking()).toBe(-1);
+    expect(p.hudClimb()).toBeNull();
+  });
+
   it('G3-3 on the mover: a held peek ends while Triangle is down and peeks again only after its release', () => {
     const { p, walker, moves } = page();
     walker.place(0, 0, 50); walker.state.yaw = 0; walker.tick(STILL);

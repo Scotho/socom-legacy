@@ -42,12 +42,12 @@ export const PRESSURE_SETUP_XINPUT_WARN = 'Your controller looks like it is in X
 export const PRESSURE_SETUP_DS4_WARN = 'Your controller looks like it is in DS4Windows mode: switch it to SXS.';
 export const PRESSURE_SETUP_NOT_SXS_WARN = 'Not in SXS mode: switch it to SXS.';
 /**
- * LATER 2013 (ii): the Mode check's words while reports arrive but the button order is not known yet -- the reader's pad
- * is then all zero (`../../pressurePad` `read`), so no button works until one Triangle press settles it. LATER 2018: firmly
+ * LATER 2013 (ii): the Mode check's words while reports arrive but the button order is not known yet -- the normal pad is
+ * read until one Triangle press settles it (B251, `../../controllerInput` `connectedPads`): no pressure yet. LATER 2018: firmly
  * (a light press cannot settle it); and only on a pad whose order is neither preset (SXS) nor saved before -- the one place
  * the press is still asked.
  */
-export const PRESSURE_SETUP_ORDER_PENDING = 'Reports arrive, but no button works yet: press Triangle firmly once to finish.';
+export const PRESSURE_SETUP_ORDER_PENDING = 'Reports arrive, but pressure is not on yet: press Triangle firmly once to finish.';
 
 /** What the walkthrough reads, at one draw. */
 export interface PressureSetupEnv {
@@ -197,20 +197,20 @@ export function pressureSetupSteps(e: PressureSetupEnv): PressureSetupStep[] {
   const test = s('test', 'Test', e.status === 'pressure' ? 'ok' : 'unknown',
     'Press Triangle lightly, then firmly: the bar should stop between the ends for a light press. R1 is shown too.');
 
-  // LATER 2013 R507 (3): what SEPARATE does on this pad -- Prone's button read by pressure while Prone is bound
-  // (`../../controllerInput`: its light press crouches); unbound, Triangle keeps the original's tap and hold. The last
-  // fold (review F1): light / firm only where `ControllerInput.poll` takes its pressure branch (Prone bound, the pad
-  // pressure-capable); else its plain branch, Prone's button held = prone. A pressure-capable pad's Prone on a button
-  // with no pressure byte (L3 / R3 / Start / Select) is not told apart: no predicate in the code names one.
+  // What the stance does on this pad (LATER 2013 R507 (3), LATER 3598), as `../../controllerInput` `poll` reads it: both modes
+  // take a pressure pad's light and firm press as the original does, off Prone's button in SEPARATE, else off the stance's
+  // own. The lines name the buttons without pressure (`PRESSURE_BUTTONS`); this page does not know which one is bound.
   const pressured = e.pressureCapable ?? e.status === 'pressure';
-  const stance = s('stance', 'Stance mode', e.stance === 'separate' ? 'ok' : 'warn',
-    e.proneBound === true
-      ? (pressured ? 'SEPARATE reads the pressure of Prone\'s button: light = crouch, firm = prone.'
-        : 'This controller is not read by pressure, so Prone\'s button is on or off: hold it = prone.')
-      : e.proneBound === false ? 'Prone is not mapped, so Triangle keeps its tap and hold: tap = crouch, hold = prone.'
-        : pressured ? 'SEPARATE: with Prone mapped, its button\'s light press = crouch, firm = prone; unmapped, Triangle\'s tap = crouch, hold = prone.'
-          : 'SEPARATE: with Prone mapped, hold its button = prone; unmapped, Triangle\'s tap = crouch, hold = prone.',
-    'Set Stance mode to SEPARATE: light = crouch, firm = prone. COMBINED reads Triangle as on or off. It is the first row of Button mapping.');
+  const stance = s('stance', 'Stance mode', 'ok',
+    e.stance !== 'separate' ? (pressured ? 'COMBINED reads the pressure of your stance button (Triangle unless you moved it): light = crouch, firm = prone. Start, Select and the stick clicks give none: there, tap = crouch, hold = prone.'
+      : 'COMBINED: tap your stance button (Triangle unless you moved it) = crouch, hold = prone. On a pressure controller, light = crouch and firm = prone.')
+    : e.proneBound === true
+      ? (pressured ? 'SEPARATE reads the pressure of Prone\'s button: light = crouch, firm = prone. Start, Select and the stick clicks give none: with Prone on one of them, pressing it = prone at once; with Crouch on it too, tap = crouch, hold = prone.'
+        : 'This controller is not read by pressure, so Prone\'s button is on or off: pressing it = prone at once. With Crouch on the same button, tap = crouch, hold = prone.')
+      : e.proneBound === false ? (pressured ? 'Prone is not mapped, so SEPARATE reads the pressure of your stance button (Triangle unless you moved it): light = crouch, firm = prone. Start, Select and the stick clicks give none: there, tap = crouch, hold = prone.'
+        : 'Prone is not mapped, so your stance button (Triangle unless you moved it) keeps its tap and hold: tap = crouch, hold = prone.')
+        : pressured ? 'SEPARATE reads the pressure of Prone\'s button, or of your stance button with Prone unmapped: light = crouch, firm = prone.'
+          : 'SEPARATE: with Prone mapped, pressing its button = prone at once; unmapped, your stance button\'s tap = crouch, hold = prone.');
 
   return [browser, system, cable, sxs, connect, mode, test, stance];
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { edgeKey, edgeMap, edgeOfKey, faceNormal, faceVerts, liveFaces, vertPos, type EditMesh } from '../../src/forge/geometry/editMesh';
+import { meshOfPolys } from '../../src/forge/geometry/hullGeometry';
 import { collapseEdgeGroups, collapseFaces, deleteFaces, extendEdges, mergeVerts } from '../../src/forge/geometry/ops';
 import { box, plane } from '../../src/forge/geometry/primitives';
 import { edgeRibs } from '../../src/forge/geometry/selection';
@@ -49,6 +50,35 @@ describe('extendEdges', () => {
     expect(r.faces).toHaveLength(1);
     expect(hasPoint(m, [25, 0, 20]) && hasPoint(m, [25, 0, -20])).toBe(true);
     expect(faceNormal(m, r.faces[0]!)[1]).toBeGreaterThan(0.99);
+  });
+
+  // The Forge review of 2026-12-22, row 4 (GUARDED: what the room makes solid). On the Collision layer a face has words
+  // (its type: a floor's or a wall's, its material, its region). Extend made the new face with its far points on top of
+  // its near ones and chose floor or wall THEN: a face of no area always reads as a wall. The points moved after, the
+  // words were never set again, and players could not stand on the extended floor.
+  it('row 4: on a hull, a floor extended is a floor with the source\'s own words, and a wall extended in its plane is a wall', () => {
+    const floor = plane([0, 0, 0], 40, 40, 1, OPTS);
+    floor.faces[0]!.surface = [3, 19, 4, 2, 8];
+    const e = edgeWhere(floor, (a, b) => a[0] === 20 && b[0] === 20);
+    const r = extendEdges(floor, [e], 5);
+    expect(faceNormal(floor, r.faces[0]!)[1]).toBeGreaterThan(0.99);
+    expect(floor.faces[r.faces[0]!]!.surface).toEqual([3, 19, 4, 2, 8]);
+    expect(floor.faces[r.faces[0]!]!.surface).not.toBe(floor.faces[0]!.surface);   // its own record
+    // All four edges, mitred: four floors.
+    const all = plane([0, 0, 0], 40, 40, 1, OPTS);
+    all.faces[0]!.surface = [3, 19, 4, 2, 8];
+    const four = extendEdges(all, [...edgeMap(all).values()].map((x) => [x.a, x.b] as [number, number]), 5);
+    for (const f of four.faces) expect(all.faces[f]!.surface).toEqual([3, 19, 4, 2, 8]);
+    // An upright wall extended upwards in its own plane stays a wall, the source's material and region kept.
+    const wall = meshOfPolys([{ points: [[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 10, 0]], surface: [2, 19, 4, 2, 8] }]);
+    const top = edgeWhere(wall, (a, b) => a[1] === 10 && b[1] === 10);
+    const up = extendEdges(wall, [top], 5);
+    expect(Math.abs(faceNormal(wall, up.faces[0]!)[1])).toBeLessThan(0.01);
+    expect(wall.faces[up.faces[0]!]!.surface).toEqual([2, 19, 4, 2, 8]);
+    // A face with no words (a drawn face) gets none.
+    const drawn = plane([0, 0, 0], 40, 40, 1, OPTS);
+    const d = extendEdges(drawn, [edgeWhere(drawn, (a, b) => a[0] === 20 && b[0] === 20)], 5);
+    expect(drawn.faces[d.faces[0]!]!.surface).toBeUndefined();
   });
 
   it('extends all four edges of a plane with mitred corners', () => {

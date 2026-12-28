@@ -4,7 +4,7 @@ import { STICK } from '../../src/widgets/pad';
 import {
   SKB_EVENTS, SKB_FN, SKB_KEY_TYPE, SKB_SOUND, readSoftKeyboards, skbRepeats, usbKeyAction, type TextInputRequest,
 } from '../../src/keyboard';
-import { uiParams } from './fixtures';
+import { ACCENT_GRID, nameLayout, uiParams } from './fixtures';
 import { STEP, fnKey, isChar, keyAt, openedOn, pad, press, request, rig as rigOn, typeOnGrid, typeUsb, usb, walkTo, type Rig } from './walk';
 
 /**
@@ -296,6 +296,33 @@ describe('the repeat (FUN_003949c0 D:L288488-288540) and the tick', () => {
     r.kb.input(pad({ RIGHT: 'RISING' }));
     for (let i = 0; i < 10; i++) r.kb.tick(STEP, true);
     expect(r.sounds.length).toBe(n);
+  });
+});
+
+describe('r0004: the chat and clan accent keyboards\' euro and inverted exclamation keys (SKB_CHAT_ACCENT_SUBST_READING)', () => {
+  // r0004 SkbPressKey 0x003ad570 (D4:L308014-308029; names at strings lines 3807-3809); r0001 FUN_0038d200 typed both.
+  const accent = (name: string) => readSoftKeyboards(uiParams([
+    nameLayout('CREATEPLAYERNAME2', ACCENT_GRID, 'CREATEPLAYERNAME', '310', ['SkbEuro_LC.tif', 'SkbEuro.tif']),
+    nameLayout(name, ACCENT_GRID, 'CREATEPLAYERNAME', '400', ['SkbEuro_LC.tif', 'SkbEuro.tif']),
+  ]));
+  const typed = (name: string, raise: boolean): string => {
+    const r = openedOn(accent(name), { skbName: name, maxChars: 30, maxBytes: 61 });
+    if (raise) press(r, 'TRIGGER_R1');                                   // caps lock: the raised state on
+    walkTo(r, (k) => isChar(k, 0x20ac));
+    walkTo(r, (k) => isChar(k, 0xa1));
+    return r.kb.text;
+  };
+
+  it.each(['ChatSkb2', 'PlayerChatSkb2', 'ClanSkb2'])('%s unraised types - for the euro and ? for the inverted mark', (name) => {
+    expect(typed(name, false)).toBe('-?');
+  });
+
+  it.each(['ChatSkb2', 'PlayerChatSkb2', 'ClanSkb2'])('%s raised types both characters as they are', (name) => {
+    expect(typed(name, true)).toBe('\u20ac\u00a1');
+  });
+
+  it('every other keyboard (CREATEPLAYERNAME2) types both characters unraised, as r0001 did', () => {
+    expect(typed('CREATEPLAYERNAME2', false)).toBe('\u20ac\u00a1');
   });
 });
 

@@ -2,12 +2,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildGrid, SEAL_TUNING, type CollisionOwner, type GridParams, type WorldPoly } from '@s2u/scene';
-import { TICK, TURN_IN_PLACE, Walker } from '../src/mover';
+import { buildGrid, GAME_FRAME_DT, SEAL_TUNING, type CollisionOwner, type GridParams, type WorldPoly } from '@s2u/scene';
+import { probeLiftOf, TICK, TURN_IN_PLACE, Walker } from '../src/mover';
 import { MoverSim } from '../src/net/moverSim';
 import { Button, type Command } from '../src/net/protocol';
 import { turnStepSpeed } from '../src/animator';
-import { FootPlant, plantedFoot, setTurnStepClips, stepSpeedStanding, TURN_STEP_CLIP_NAMES } from '../src/footPlant';
+import { FootPlant, plantedFoot, setTurnStepClips, stepSpeedStanding, TURN_STEP_CLIP_NAMES, TURN_STEP_CLIPS_READING } from '../src/footPlant';
 import { clipsFromPack } from '../src/motionTable';
 import { LookLaw } from '../src/look';
 
@@ -200,15 +200,168 @@ describe.skipIf(!HAVE_PACK)(`R4P-301: the standing turn in place slides the feet
     const w = new Walker(g);
     expect(w.place(-60, 60 * Math.tan((55 * Math.PI) / 180) + 5, 0)).toBe(true);
     const sim = new MoverSim(w, null);
-    let yaw = 0, seq = 0, landingBack = 0, landed = false;
+    // R0004-MOVER HandleSliding (research 391 s16), the re-pin.
+    // - *Pinned before*: this ramp meeting the flat at its foot slid the turning body onto the flat and its exit LANDED
+    //   (r0001's exit, over `land_fall_rate`: `FUN_0054edf0` D:L417102-417103); the case measured the landing's ticks
+    //   (each under 0.5 back).
+    // - *Why r0004 no longer lands here*: its floor search zeroes the slide speed the frame the destination reaches the
+    //   walkable flat (`r0004:0x00553be0` D4:L455792-455795), so the next frame's exit (D4:L455699-455703) lands nothing.
+    // - What F1 asks still holds: each exit tick (the tick after a stop, the slide let go) takes the plant's step itself,
+    //   so no other tick draws the body back 0.5 or more. That says nothing of the exit tick's own draw-back.
+    // - NOT PINNED (the controller's ruling on H2; research 391 s16.3): the exit ticks' draw-back and the re-slides it
+    //   causes are the port's plant, run through the slide with its anchor kept (`FOOT_PLANT_SLIDE_READING`); r0004's
+    //   plant does not run under the one-shot `Slide` this speed pushes (D4:L455524-455531, the loop bit D4:L142957-142959),
+    //   and what it does once `Slide` pops is not read to a conclusion (the `it.todo` after this case).
+    // - *The control that still lands*: below.
+    let yaw = 0, seq = 0, landed = false, laterBack = 0, prevSpeed = 0, exit = false;
     for (let i = 0; i < 400; i++) {
       yaw += (FULL_TURN * TICK * 180) / Math.PI;
       const bx = w.state.x;
       sim.apply({ ...BASE, seq: ++seq, yaw: ((yaw % 360) + 360) % 360, turn: FULL_TURN, raised: false });
-      if (w.action?.name.startsWith('land')) { landed = true; landingBack = Math.max(landingBack, bx - w.state.x); }
+      if (w.action?.name.startsWith('land')) landed = true;
+      if (!exit) laterBack = Math.max(laterBack, bx - w.state.x);
+      exit = prevSpeed > 0 && w.slideSpeed === 0;
+      prevSpeed = w.slideSpeed;
     }
-    expect(landed).toBe(true);
+    expect(landed, 'no landing at the foot (r0004: the stop, D4:L455792-455795)').toBe(false);
+    expect(laterBack, 'no tick but an exit tick draws the body back 0.5 or more').toBeLessThan(0.5);
+
+    // The control: the ramp ends on a 3-tall step of its slope (ground only, ditype 1, faces wound up), so the exit lands in
+    // BOTH builds. The step is steep (no stop) and under SLIDE_SPAN_MIN (the exit lands on it); the body starts at x -20, so
+    // it meets the step at about 87 u/s, where a game frame's horizontal slide step (about 1.36 u) is under the step's
+    // width (3 / tan 55 = 2.10 u): r0004's once-a-frame probe meets the step in every phase too. (From x -60, about 160
+    // u/s, a frame's step is about 2.5 u and r0004's probe can reach past the step to the flat and stop: a review lens on
+    // 43be8fe26c; research 391 s16.1.) Ditype 1: on a ditype-3 face wound up, the walk's once-a-frame ground move
+    // (`groundFrameMove`) puts the body back 1.23-1.26 u during the landing, the same with the turn at 0 (no plant) and with
+    // or without the stop (measured 2026-12-14; research 391 s16.3) -- not F1's.
+    const up = (path: string, pts: number[]): WorldPoly => ({ ...poly(path, pts), ditype: 1 });
+    const t55 = Math.tan((55 * Math.PI) / 180), sx = -3 / t55, top = 3 + (200 + sx) * t55;
+    const cg = buildGrid(PARAMS, [], [], [
+      up('worldmodel/flat', [0, 0, 400, 400, 0, 400, 400, 0, -400, 0, 0, -400]),
+      up('worldmodel/step', [sx, 3, 400, 0, 0, 400, 0, 0, -400, sx, 3, -400]),
+      up('worldmodel/ramp', [-200, top, 400, sx, 3, 400, sx, 3, -400, -200, top, -400]),
+    ], [{ modelName: 'worldmodel', path: 'worldmodel/floor0', first: 0, count: 3 }]);
+    const cw = new Walker(cg);
+    expect(cw.place(-20, 3 + (20 + sx) * t55 + 5, 0)).toBe(true);
+    const csim = new MoverSim(cw, null);
+    let cyaw = 0, cseq = 0, clanded = false, landingBack = 0;
+    for (let i = 0; i < 400; i++) {
+      cyaw += (FULL_TURN * TICK * 180) / Math.PI;
+      const bx = cw.state.x;
+      csim.apply({ ...BASE, seq: ++cseq, yaw: ((cyaw % 360) + 360) % 360, turn: FULL_TURN, raised: false });
+      if (cw.action?.name.startsWith('land')) { clanded = true; landingBack = Math.max(landingBack, bx - cw.state.x); }
+    }
+    expect(clanded, 'the control lands').toBe(true);
+    expect(cw.landing!.speed, 'the exit speed: a frame\'s horizontal step under the step\'s width').toBeLessThan(2.1 / (GAME_FRAME_DT * Math.cos((55 * Math.PI) / 180) * Math.sin((55 * Math.PI) / 180)));
+    expect(cw.landing!.speed).toBeGreaterThan(40);
     expect(landingBack).toBeLessThan(0.5);
+  });
+  // R0004-MOVER HandleSliding (research 391 s16.3; the controller's ruling on H2: a fix before landing, STOPPED on the
+  // source). Measured, the port's output on F1's ramp (not pinned): each exit tick draws the turning body back toward the
+  // plant's anchor -- the first by the slide's last move, 1.256 u -- onto the ramp's foot; it re-slides and stops again,
+  // 15 stops in 400 ticks (later draw-backs up to 1.162 u), the body ending on the ramp at x -0.450. r0004, as read: the
+  // plant runs only under a looped play (`0x00553870` D4:L455524-455531; the play's bit is the clip's loop bit,
+  // D4:L142957-142959) and `seal_slide` is a one-shot, so it does not run while `Slide` is on top; its latches (`+0x1060`
+  // bits 6, 7) are written only by the plant (D4:L455542-455554) and TurnSetup `0x005be840` (D4:L512899-512900), which
+  // StandTurning `0x0058b680` calls only when it pushes a new Step, the Step (0x10) not on top (D4:L485327-485354); the
+  // exit pops one play (`0x0058f040`, D4:L455693-455698). Unread: whether the `Slide` push removes the Step (`0x0058e160`
+  // pops to a base only for listed types, D4:L486755-486941; `Slide`'s id is registered by name at load,
+  // r0001 D:L495203), whether the Step's phase moves under `Slide`, and so whether the first foot planted after the pop
+  // reuses the anchor latched before `Slide` (a longer draw-back than the port's) or latches afresh (none).
+  it.todo("after a stop at the slope's foot the turning body is drawn back as r0004's plant does after `Slide` pops (owed: the capture of research 391 s16.5's turning case)");
+  it("R0004-MOVER part (1) (research 391 s16.10): a standing body turning right down a 0.45 face on to a flat reaches the flat with its slide speed KEPT -- the floor search rides the plant's rise; not turning, it stops on the ramp's foot (the search's zero)", () => {
+    // r0004: the caller writes the frame's vector fresh (D4:L455115) and the plant overwrites the whole of it, y included
+    // (D4:L455116-455118 -> D4:L455545-455547, D4:L455556-455558), before HandleSliding, which rewrites only its x and z
+    // (D4:L455757-455758): the search steps from the feet along the plant's y (D4:L455759-455766). The anchor latched up
+    // the face, the search's point stays over the flat as the body reaches it, and its zero (D4:L455791-455794) does not
+    // fire. Under 58.75 throughout (no `Slide`, the plant's looped play stays on top: D4:L455524-455531).
+    const poly = (path: string, pts: number[]): WorldPoly => ({ modelName: 'worldmodel', path, region: 0, ditype: 3, material: 25, ptcount: 4, cameratype: 0, points: Float32Array.from(pts) });
+    const t = Math.tan(Math.acos(0.45));
+    const g = buildGrid(PARAMS, [], [], [
+      poly('worldmodel/flat', [0, 0, 400, 400, 0, 400, 400, 0, -400, 0, 0, -400]),
+      poly('worldmodel/ramp', [-200, 200 * t, -400, 0, 0, -400, 0, 0, 400, -200, 200 * t, 400]),
+    ], [{ modelName: 'worldmodel', path: 'worldmodel/floor0', first: 0, count: 2 }]);
+    const run = (turn: number): { kept: boolean; peak: number } => {
+      const w = new Walker(g);
+      expect(w.place(-4, 4 * t + 2, 0)).toBe(true);
+      const sim = new MoverSim(w, null);
+      let yaw = 0, peak = 0;
+      for (let i = 0; i < 60; i++) {
+        yaw += (turn * TICK * 180) / Math.PI;
+        sim.apply({ ...BASE, seq: i + 1, yaw: ((yaw % 360) + 360) % 360, turn, raised: false });
+        peak = Math.max(peak, w.slideSpeed);
+        if (w.state.x > 0) return { kept: w.slideSpeed > 0, peak };    // the first tick on the flat: the speed kept?
+      }
+      return { kept: false, peak };
+    };
+    const turned = run(-FULL_TURN), still = run(0);
+    expect(turned.peak, 'under g/4: no Slide').toBeLessThan(58.75);
+    expect(still.kept, 'not turning: the search\'s zero on the ramp\'s foot').toBe(false);
+    expect(turned.kept, 'turning: the flat reached with the speed kept').toBe(true);
+  });
+  it("trap (a) (the review of 9e398e541c, L1; of 59e0f235cc, F2): the plant's rise is the search's alone -- a turning body's slide down a 0.45 face under a SHELF takes, tick for tick to the flat, the path of the same slide with no plant, its rise by then enough to reach the shelf", () => {
+    // r0004's driver rewrites `+0xf48` from its hit before the move (D4:L455785): the slide's move never takes the
+    // plant's y. A rise fed into the slide's `move` would lift the floor's pick (`move`'s `lift`) -- with the fall measured
+    // from the frame's start (C112's rule) it shows only where a floor lies within the rise above the face: a shelf at 16
+    // over the face's last 1.5 u, out of the normal pick's reach (the feet + `probeLiftOf('stand')`, at most 14.46 there)
+    // and within a leaked one's (the feet + the rise + the lift). A leak puts the body on the shelf and the two paths part.
+    // (*Was*, at 34510b6af7: "a leak launches the body", true only while the fall was measured from the lifted feet.)
+    const poly = (path: string, pts: number[]): WorldPoly => ({ modelName: 'worldmodel', path, region: 0, ditype: 3, material: 25, ptcount: 4, cameratype: 0, points: Float32Array.from(pts) });
+    const t = Math.tan(Math.acos(0.45)), SHELF = 16;
+    const g = buildGrid(PARAMS, [], [], [
+      poly('worldmodel/flat', [0, 0, 400, 400, 0, 400, 400, 0, -400, 0, 0, -400]),
+      poly('worldmodel/ramp', [-200, 200 * t, -400, 0, 0, -400, 0, 0, 400, -200, 200 * t, 400]),
+      poly('worldmodel/shelf', [-1.5, SHELF, -50, -1.5, SHELF, 50, -0.05, SHELF, 50, -0.05, SHELF, -50]),
+    ], [
+      { modelName: 'worldmodel', path: 'worldmodel/floor0', first: 0, count: 2 },
+      { modelName: 'worldmodel', path: 'worldmodel/shelf0', first: 2, count: 1 },   // its own object: the probe takes one hit an object
+    ]);
+    const path = (turn: number): { at: number[][]; reach: number; normal: number } => {
+      const w = new Walker(g);
+      expect(w.place(-5, 5 * t + 2, 0)).toBe(true);
+      const sim = new MoverSim(w, null);
+      const at: number[][] = [];
+      let yaw = 0, reach = -Infinity, normal = -Infinity;
+      for (let i = 0; i < 60; i++) {
+        yaw += (turn * TICK * 180) / Math.PI;
+        const feet = w.state.y;
+        sim.apply({ ...BASE, seq: i + 1, yaw: ((yaw % 360) + 360) % 360, turn, raised: false });
+        if (w.state.x > 0) break;                                    // the flat
+        at.push([w.state.x, w.state.y, w.state.z, w.airborne ? 1 : 0]);
+        if (w.state.x > -1.5) {                                     // over the shelf's span: the pick's top, normal and leaked
+          normal = Math.max(normal, feet + probeLiftOf('stand'));
+          if (w.footPlant.rise !== null) reach = Math.max(reach, feet + w.footPlant.rise + probeLiftOf('stand'));
+        }
+      }
+      return { at, reach, normal };
+    };
+    const turned = path(-FULL_TURN), still = path(0);
+    expect(turned.at.length, 'slide ticks on the face').toBeGreaterThan(10);
+    expect(turned.normal, 'the normal pick never reaches the shelf').toBeLessThan(SHELF);
+    expect(turned.reach, 'a leaked lift would reach the shelf').toBeGreaterThan(SHELF);
+    expect(turned.at).toEqual(still.at);
+  });
+  it("STEP_PUSH_AFTER_LANDING_READING (SLIDE4-PC1): after a slide exit's landing the phase HOLDS under the landing (the base keeps the popped Step's), and the new Step starts at 0.5 when trunc(phase x 60) is in 17..47, else at that phase", () => {
+    // r0004: the landing's pop hands the Step's phase to the base (the play list's pop `FUN_0028ed90`, D4:L142880-142885,
+    // both looped), frozen while covered; StandTurning's count is trunc(that x 60) (`FUN_0028d5b0`, D4:L141903-141912) and
+    // PushBlend copies it (D4:L142905-142910, D4:L142975-142978) unless the count lies in 17..47 (D4:L485347-485353).
+    // SLIDE4-PC1 t3: land 1 the base 0.6975 (41: the new Step 0.5308 on its first frame), land 2 0.8080 (48: 0.8388);
+    // SLIDE3-PC1 t1's third, 0.225 (13: about 0.256). *Was* the popped Step's phase carried on under the landing.
+    const tick = (p: FootPlant, still: boolean, covered = false): void => {
+      p.tick({ standingStill: still, turn: -FULL_TURN, raised: false, player: true, yaw: 0, prevYaw: 0, x: 0, z: 0, dt: TICK, covered });
+    };
+    const step = stepSpeedStanding(-FULL_TURN) * TURN_STEP_CLIPS_READING.stepRate * TICK;
+    for (const [at, snapped] of [[0.6975, true], [0.8080, false], [0.225, false]] as const) {
+      const p = new FootPlant();
+      tick(p, true);                                                 // the Step pushed
+      expect(p.stepping).toBe(true);
+      p.phase = at;                                                  // the Step's phase on the landing tick
+      p.landed();
+      tick(p, false, true); tick(p, false, true);                    // the landing on top: the phase held
+      expect(p.phase, `${at}: held under the landing`).toBeCloseTo(at, 12);
+      tick(p, true);                                                 // StandTurning's new push, then the tick's advance
+      expect(p.phase, `${at}: ${snapped ? 'snapped to 0.5' : 'the base copied'}`).toBeCloseTo((snapped ? 0.5 : at) + step, 12);
+    }
   });
   it("stick LEFT from a start the push snaps to phase 0.5: IQ-178 A2's low cluster, net and path per degree (the bones' cross-fade)", () => {
     const r = lawRun(600, -1);                                    // 10 s of idle: phase 0.67, trunc(x 60) = 40, snapped

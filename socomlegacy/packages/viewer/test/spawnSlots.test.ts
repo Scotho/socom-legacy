@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseRdr, parseZdb, rdrGet, Zar, zdbMember } from '@s2u/archive';
 import { FsAssetSource } from '@s2u/archive/node';
 import {
-  accountsFor, buildGrid, collisionOwners, fitSlot, parseSceneGraph, parseWorldRoot, probeFloor, spawnsFor, worldCollision,
+  accountsFor, buildGrid, collisionOwners, fitSlot, parseAiMaps, parseSceneGraph, parseWorldRoot, probeFloor, spawnSlots, spawnsFor, worldCollision,
   type CollisionOwner, type Grid, type GridParams, type SpawnSlot, type WorldPoly,
 } from '@s2u/scene';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
@@ -46,7 +46,7 @@ describe('spawnSlotsOf: AIMAPS.MPS read in the worker (synthetic)', () => {
   it('reads the member and places its slots, y from their cells (research 179 §9.14)', () => {
     const zdb = zdbOf([{ name: 'RUN\\MP\\MP2\\MP2.ZED', data: new Uint8Array(4) }, { name: AIMAPS, data: syntheticAiMaps() }]);
     const notes: string[] = [];
-    const slots = spawnSlotsOf(zdb, parseZdb(zdb), { a: [0, 30, 0], b: [0, 40, 0] }, (line) => notes.push(line));
+    const slots = spawnSlotsOf(zdb, parseZdb(zdb), 'SYNTH', { a: [0, 30, 0], b: [0, 40, 0] }, (line) => notes.push(line));
     expect(slots.map((s) => [s.side, s.index, s.position])).toEqual([[1, 0, [135, 37.5, 215]], [0, 0, [115, 25, 205]]]);
     expect(notes).toEqual([]);
     // Plain numbers: the list crosses the worker's postMessage by structured clone, unchanged.
@@ -64,7 +64,7 @@ describe('spawnSlotsOf: AIMAPS.MPS read in the worker (synthetic)', () => {
     const params: GridParams = { atomCount: 8192, posts: 16, cellDim: 100, cellsX: 2, cellsZ: 3, originX: 0, originZ: 0 };
     const grid: Grid = buildGrid(params, [], [], [poly], owners);
     const notes: string[] = [];
-    const slots = spawnSlotsOf(zdb, parseZdb(zdb), { a: [0, 30, 0], b: [0, 40, 0] }, (line) => notes.push(line), grid);
+    const slots = spawnSlotsOf(zdb, parseZdb(zdb), 'SYNTH', { a: [0, 30, 0], b: [0, 40, 0] }, (line) => notes.push(line), grid);
     expect(slots.map((s) => [s.side, s.position, s.onFloor])).toEqual([[1, [135, 37.5, 215], false], [0, [115, 12, 205], true]]);
     expect(notes).toEqual([]);
     expect(structuredClone(slots)).toEqual(slots);
@@ -75,14 +75,14 @@ describe('spawnSlotsOf: AIMAPS.MPS read in the worker (synthetic)', () => {
     bad[0] = 3;                                              // version 3
     const zdb = zdbOf([{ name: AIMAPS, data: bad }]);
     const notes: string[] = [];
-    expect(spawnSlotsOf(zdb, parseZdb(zdb), undefined, (line) => notes.push(line))).toEqual([]);
+    expect(spawnSlotsOf(zdb, parseZdb(zdb), 'SYNTH', undefined, (line) => notes.push(line))).toEqual([]);
     expect(notes).toEqual([expect.stringMatching(/^spawn slots: .*version 3/)]);
   });
 
   it('an archive without AIMAPS.MPS costs the same, and nothing else', () => {
     const zdb = zdbOf([{ name: 'RUN\\MP\\MP2\\MP2.ZED', data: new Uint8Array(4) }]);
     const notes: string[] = [];
-    expect(spawnSlotsOf(zdb, parseZdb(zdb), undefined, (line) => notes.push(line))).toEqual([]);
+    expect(spawnSlotsOf(zdb, parseZdb(zdb), 'SYNTH', undefined, (line) => notes.push(line))).toEqual([]);
     expect(notes).toEqual([expect.stringMatching(/^spawn slots: .*AIMAPS\.MPS/)]);
   });
 });
@@ -157,6 +157,9 @@ describe.skipIf(absent)(`the slots out of loadMap (W1.5b)${absent ? ` (${FIXTURE
 const MAPS = resolve(dirname(fileURLToPath(import.meta.url)), '../../../public/maps/RUN');
 const noMaps = !existsSync(MAPS);
 
+/** Where r0004's load-time sort (75 §12.8) puts the file's side-0 #0 and side-1 #1, on the two maps it sorts: [side 0, side 1]. */
+const SORTED: Readonly<Record<string, readonly [number, number]>> = { MP10: [23, 1], MP73: [23, 2] };
+
 describe.skipIf(noMaps)(`the slots on every map${noMaps ? ' (public/maps absent: run npm run extract-maps)' : ''}`, () => {
   it.skipIf(noMaps)('all 44 measured spawns are accounted for by a slot of their own side, 24 or more a side (W1.R9)', () => {
     const stems = readdirSync(MAPS).filter((f) => /^MP\d+\.ZDB$/i.test(f));
@@ -175,21 +178,25 @@ describe.skipIf(noMaps)(`the slots on every map${noMaps ? ' (public/maps absent:
       const root = parseWorldRoot(Zar.parse(zdbMember(bytes, toc, `${stem}.ZED`)));
       const grid = buildGrid(root.grid, [], [], worldCollision(graph), collisionOwners(graph));
       const notes: string[] = [];
-      const slots = spawnSlotsOf(bytes, toc, spawnsFor(name), (line) => notes.push(line), grid);
+      const slots = spawnSlotsOf(bytes, toc, stem, spawnsFor(name), (line) => notes.push(line), grid);
       expect(notes, file).toEqual([]);
       for (const side of [0, 1] as const) expect(slots.filter((s) => s.side === side).length, `${file} side ${side}`).toBeGreaterThanOrEqual(24);
       oracle(name, slots);
       accounted += 2;
       slotCount += slots.length;
       onFloor += slots.filter((s) => s.onFloor).length;
-      // W1.4b: the slots A and B stood on -- side 0's #0 and side 1's #1 (75 §10). On the two KNOWN section 1 maps
+      // W1.4b: the slots A and B stood on -- side 0's #0 and side 1's #1 (75 §10) of the FILE's list, found here by their
+      // cell: r0004 sorts MP10's and MP73's lists at load (75 §12.8), so there they are other slots (`SORTED`). On the two KNOWN section 1 maps
       // the row is the actor's feet at the slot's centre, and the slot's floor is the one the probe finds under the
       // feet. On the other 20 the row is the orbit camera 20-28 behind the slot (75 §11), and its recorded y stands
       // 18.2-26.6 over the slot's floor (median 25.000; measured 2026-09-28) -- where the floor under the camera
       // itself is 12.7-38.1 under it (W1.4): the camera is 25 over the actor's feet, not over its own ground.
       const measured = spawnsFor(name)!;
       for (const [side, index, [x, y, z]] of [[0, 0, measured.a], [1, 1, measured.b]] as const) {
-        const slot = slots.find((s) => s.side === side && s.index === index)!;
+        const filed = spawnSlots(parseAiMaps(zdbMember(bytes, toc, 'AIMAPS.MPS')), side)[index]!.record.loc;
+        const slot = slots.find((s) => s.side === side && s.loc.map === filed.map && s.loc.x === filed.x && s.loc.z === filed.z)!;
+        const sorted = SORTED[stem]?.[side];
+        expect(slot.index, `${file} side ${side}: ${sorted === undefined ? "the load keeps the file's order there" : "where the load's sort puts it"}`).toBe(sorted ?? index);
         const label = `${file} side ${side} #${index}: recorded ${y}, the slot's floor ${slot.position[1]}`;
         if (name === 'FROSTFIRE' || name === 'VIGILANCE') {
           expect(Math.abs(slot.position[1] - probeFloor(grid, x, y, z)!.y), label).toBeLessThanOrEqual(0.1);
@@ -204,7 +211,8 @@ describe.skipIf(noMaps)(`the slots on every map${noMaps ? ' (public/maps absent:
     overSlot.sort((p, q) => p - q);
     console.log(`W1.4b: ${onFloor} of ${slotCount} spawn slots stand on the probe's floor; the 40 camera rows `
       + `${overSlot[0]!.toFixed(3)}-${overSlot.at(-1)!.toFixed(3)} over their slot's floor, median ${overSlot[19]!.toFixed(3)}`);
-    expect(slotCount).toBe(1058);
-    expect(onFloor).toBe(1058);
+    // the files hold 1058; r0004 makes one record of MP10's a twin at load (75 §12.2's mp10 row): 1057
+    expect(slotCount).toBe(1057);
+    expect(onFloor).toBe(1057);
   }, 30_000);                                                          // 22 maps read: seconds under a loaded suite
 });

@@ -71,9 +71,6 @@
   P:L7391, P:L7405, P:L7660; P:L8148 is the valves list), so where the code resets it is **unread**. Settles it: the
   decompilation's writer of the minor state (the slot record's +0x41) at the lobby's entry and at a match's return, or a
   capture of a READY seat's lobby after a match's return.
-  The room does not refuse a READY seat's switch (`SWITCH_CLOSED_AT_COUNTDOWN_READING`'s note: "A seat already READY
-  has its button disabled too ... the page's script; the room does not refuse that one"); this note does not change
-  that.
 - Why it matters to WM.R21: the owner's rule 3 ("READY ends a queued swap") and the controller's ruling (b) (a press
   while READY does not queue) agree with the screen: a player who pressed READY has no SWITCH TEAMS to press (at an
   entry or a return, unread: above).
@@ -100,6 +97,11 @@ rulings, each named in `gameLobby.ts`:
 The one case where rule 6 does not hold at once: a queued spectator waiting to join takes a freed seat before a queued
 switcher (the controller's ruling, 2026-11-15; pinned in match `test/swapQueue.test.ts`). As far as read a game's join
 at full sides is refused by the services ("Too many players"), so that queue is normally empty in a game's lobby.
+
+A place promised to a player who is still to come back counts as taken (2026-12-22, reading, pending review): r0004
+`FUN_002c6110` (D4:L174352-174379) adds the held reservations to each side's players, and the join's test `FUN_002be260`
+(D4:L170028-170154) decides on that count. The port's hold at a map change follows it: `swapQueue.ts`
+`ROTATION_REJOIN_HOLD_ADAPTATION`, whose gap between two maps the original does not have.
 
 For the owner: a queued asker cannot cancel while the launch countdown runs (every press under it is refused
 `countdown`, ruling (a)), and if the countdown is then called off the queue moves the asker without a fresh press.

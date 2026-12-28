@@ -280,179 +280,11 @@ microcode re-read from the ELF).
 
 ### 5.1 The room's start gate against the lean (LATER 1178 (ii), 2026-11-18; reading, pending review)
 
-The room adds a gate the original has none of (SVC-23b, 2026-10-04, research 169 §7 measure 5 (b): server authority, a
-forged start thrown over a wall its thrower stands behind): `room.ts` `throwGrenade` refuses a throw whose hand is past
-`START_REACH_PLACEHOLDER` (16 units plus the root's slack) from the server's head at the command (`hand far`), or with a
-wall on the head's or the axis's line to it (`hand walled`, `net/startLine.ts` `startWalled`, every polygon). A leaning
-body's posed hand reaches past a wall's face round a corner while its head stays behind it, so the room refused, as
-`hand walled`, a lean throw the original lets go (the lean's exception above, D:L414037-414039, through the release
-request `FUN_005be9a0` D:L475490-475498): the thrower's page drew a grenade that never flew (FINDING-X10, the bugs seat,
-2026-11-18). Since LATER 1178 (ii) a throw whose command frame holds a lean (`Traversal.peeking` not 0 -- the body's
-lean state, the original's state 3; not `peek`, the camera's value easing for about 1.5 s after it, its review's F1)
-skips the wall lines and keeps the reach: the reach is SVC-23b's own (no original) and the ONLY bound left on a lean
-throw's start (its review's F2) -- the original's start is the lean clip's own hand point, the room's any point within 16
-units plus the root's slack of the head, so a forged lean throw may start through a thin wall within that ball, and a
-forged prone lean (no throw in the original, `GetThrowAnim` 0) skips the walls too. A tighter bound (the lean clip's hand
-point, the page's `handPoint`) is owed. Upright throws keep both
-lines. A set charge (`startRefused`'s placed path) and a launched round are unchanged. Tests:
-`packages/match/test/roomEquipment.test.ts` "LATER 1178 (ii)" (the SEAL's lean clips from the fixture disc; skipped
-without them).
+The room asks a gate of its own of a throw's start (`room.ts` `throwGrenade`). The rest of this section is not published.
 
 ### 5.2 The room asks the original's clearance (LANE-KILL B-06, 2026-11-21; reading, pending review)
 
-§5.1's upright wall lines dropped honest throws: the page's posed hand at a standing throw's release sits 4.24 right
-and 6.4 ahead of the feet, so a body standing square to a wall 3.6 off at its right shoulder has the hand past the
-wall's face, and the room refused as `hand walled` a release the original's clearance lets go (its segment runs from
-the clip's hand point, 3.34 right, away from the wall). By the main controller's ruling "D" (2026-11-21) `room.ts`
-`throwGrenade` no longer asks the wall lines for a hand throw: it asks the reach (`hand far`, §5.1's, unchanged), then
-the launch (`throwLaunchAllowed`, `launch`), then this section's clearance -- the page's own `throwClear` (D12; first
-written against r0001's `FUN_005499e0` D:L413977-414063, superseded under OT.R97 by r0004's `0x54e6f0`, §5.3) -- at the
-release request's body (r0001's `FUN_005be9a0` D:L475490-475498 asks it there; r0004's at 0x5c5d6c): the
-`throwStart` command the throw names, else (an older page, or a request gone from the cone) the throw's own frame;
-refused as `unclear`. The lean's exemption (§5.1) is now the clearance's own. The power is not on the wire, so the room
-asks every launch of the family that matches the throw's velocity (`throwLaunches`) and passes it if any clears, in the
-stance the launch's range names or the request's posture (standing, the crouched state too: OBF-23's crouch-run,
-`releaseStance`) -- `THROW_CLEARANCE_PAIRS_ADAPTATION`, the room's leniency, no original. A set charge and a launched
-round are unchanged (their wall lines stay).
-
-**The start-tie** ([adaptation], the lane's decision, 2026-11-21: SVC-23b's wall lines re-anchored to the hand; no
-distance value). Dropping the head and axis lines let a forged `from` past a wall the body faces through (central
-`room.test.ts` BL-3, LEAN-WALLED: the original's segment runs away from that wall, and nothing tied the start to the
-real hand). So, after the launch and before the clearance, `throwGrenade` asks `throwTied` per matching launch: the line
-from some candidate release hand to the sent `from` must cross no wall (every polygon, two-sided, as `startWalled`),
-else `hand untied` (`hand walled` until HAND-WALLED-KEYS, 2026-11-28, the key the placed charges shared). The candidates, each carried to the world by a body's frame (`actorToWorldPoint`; the release
-request's and the throw's own, both the server's mover): `GetThrowAnim`'s table point for the pair (`throwAnim(...)
-.offset`, D:L441731-441772: what a page with no posed body sends) and the page's posed release hand for that clip, the
-frame before, the release frame and the frame after (`ROOM_START_TIE_RENDER_GRID_ADAPTATION`, the page's samples on the render grid, until LATER 1428's page half, then `POSED_RELEASE_HAND_READING`; `@s2u/scene` `projectile.ts`, §7; a
-lean toss's under the held lean; a run's throw plays `seal_throwgrenade`, standThrow's). It refuses no honest input: an
-honest page sends one of these itself, so one candidate line is about zero long (the posed hand within a frame's
-travel, about 4 units at the standing release). The forged start is stopped where every candidate is on the body's
-side. Its window: a wall the candidates themselves pass -- the standing toss's table point is 10.5 ahead, past a wall
-10 ahead whose face the toss's clearance end (10.0 ahead, r0001's D:L414025-414026, superseded under OT.R97) only
-touches -- lets a forged toss start
-anywhere within the reach past it; BL-3's and LEAN-WALLED's forged throws are now sent with a full throw's launch, whose
-candidates are all short of their wall (at most 9.9 ahead). The pistol hand's clips (`PISTOL_HAND_ANIMS`) have no posed
-entry. Tests: `packages/match/test/roomEquipment.test.ts` "LANE-KILL item 1" (the square stand taken from the table hand
-and from each of the three poses; a forged start 15 ahead past a wall 12 ahead `hand walled`; a forged start through a
-wall, a wall ahead, and the request's body against the throw's refused or taken as the clearance says) and "LATER 1178
-(ii)" (its wall turned to face the body, its upright cases now `unclear`); `packages/central/test/room.test.ts` BL-3,
-LEAN-WALLED, SVC-23b measure 5 (b); the table by `packages/viewer/test/posedReleaseHand.disc.test.ts` (dev disc).
-Reading, pending review; a served run of the case is owed before it merges.
-
-*Under r0004 (§5.3) the lean is no longer exempt: the room's clearance casts a held lean's ray from the lean's own hand
-(`roomEquipment.test.ts` "LATER 1178 (ii) under r0004"), and the standing toss's unclamped hand (10.5 ahead) passes a
-wall nearer than it from behind, so a zero-velocity or toss-matching forged start past such a wall is taken
-(`roomEquipment.test.ts` "TAKEN under r0004"; central BL-3 and LEAN-WALLED stay the named honest reds for legs T and T2).*
-
-*The aims past the clamp (the review of c5629fb494, B1; the controller's option A, 2026-11-21; reading, pending review).*
-The velocity holds only the launch's clamped elevation (0..55 degrees, r0004 0x5c9640-0x5c9680), while the page ties
-its hand and casts its clearance along the body's real aim (§5.3), which pressed to a tall wall stands 72-76 degrees up:
-its 25 u ray ends short of the wall's top, the page plays the clip and lets go, and the room -- trying only aims inside
-the clamp -- refused it `unclear` (the clip and no grenade). So `throwRelease` also tries, for a matching pair whose
-elevation sits at a clamp bound (within the search's 1-degree step), every aim past that bound on the same step up to
-the stance's cone (`THROW_AIM_CONE_READING`: above 55 to its `up`, below 0 to its `down`; prone its prone set), the
-start-tie and the clearance each at that aim; refused only when no tried aim ties and clears. Part of
-`THROW_CLEARANCE_PAIRS_ADAPTATION`'s leniency, with no aim filter. `roomEquipment.test.ts` "B1" holds it (walls 35, 40,
-60 and 200 u tall at 3.6 and 4.5 u, and 5.5 u at 35 and 40: the page's aim 75.6, 71.6, 67.2 degrees; each was `unclear`,
-each is taken). Its cost, named: a zero velocity matches a power-0 toss at every aim, and a full throw at the 0-degree
-bound matched aims steeply down, so the room could no longer refuse what nine tests assert, and the delta review of
-7bf7ac69cf (F1) found a tenth: a forged full-power level throw from past a thin wall, taken through a steep-down aim.
-*The floor (the controller's ruling (ii), 2026-11-21; `THROW_AIM_FLOOR_ADAPTATION`, §7).* The aims below the 0-degree
-bound go down only to a floor. At 989575405a it was a fixed sine, the lowest aim the capture logged at rest (prone's
--0.191536). Under it the forged level throw is refused `unclear` again (`roomEquipment.test.ts` "a forged full-power
-level throw through a thin wall is refused"), and so are two of the nine, green again with their assertions unchanged:
-the standing throw at a wall 10 ahead and the request's body against the throw's at the wall 12 ahead. *The pitch floor
-(the review of afd246dfe3, B1; the controller's conditions, 2026-11-21; reading, pending review).* The fixed floor
-refused honest throws: standing with the stick held down to camera pitch -55..-70, a wall 35 u or taller 18-20 u ahead,
-power 0.6-1.0, the page aims -0.317..-0.509, its request and hand-open clear, the launch is clamped level, and the room
-tried nothing below -0.1915 (crouched the same at a wall 20 u ahead at -65..-70; lintels 12-22 u up at -40..-60). The old
-sweep missed it: its four pitches, and its commands all at pitch 0. The floor is now per throw:
-sin(p) - m[posture], where p is the lower of the camera pitches the room's cone holds at the release request and at the
-throw (`AimFrame.pitch`; the room moves it toward the command's at the look's rate, as the page's camera does), within
-the cone's `down`, and nothing below 0 at all when the floor is at or above 0.
-
-*The margin, derived.* The page's aim is unit(T - O) (`throwAimVector`), T on the camera's ray from the placed eye E
-along d, d's elevation p. Take n, the unit normal of the plane holding d and the body's horizontal right axis, with y
-positive. The inequality: if O lies on or under that plane, (O - E)_up cos p - (O - E)_ahead sin p <= 0, then every T
-on the line has (T - O).n >= 0. In the plane of d and n, the direction of T - O then lies in [p, p + 180 degrees]. For
-p in (-90, 0], sin there is no less than sin p, and a sideways part only shrinks |y|. So the aim's sine is at least
-sin p. The cone's clamp (`coneHold`) keeps the sine, or raises a pitch past its bound, so it never lowers it. The
-stance heights:
-- standing: O is 8.808 up and 0.453 ahead (`THROW_AIM_ORIGIN_READING`, replaced 2026-11-21 by the latch,
-  `THROW_AIM_ORIGIN_LATCH_READING`: 13.11 for a standing select, 8.76 for a crouched one, ahead 0); the eye at rest is
-  19.6 up and 24.9 behind;
-- crouched: O is 5.882 up (`THROW_AIM_ORIGIN_STANCE_PLACEHOLDER`, replaced by the latch);
-- prone: O was 0.397 up (the port's posed hand; since KILL-LATCH, 2026-11-21, a prone select latches 1.356,
-  `THROW_AIM_ORIGIN_LATCH_READING.prone`).
-The measurements below were taken under the old origins. The latch's 13.11 still lies under the standing eye, but a
-standing select thrown crouched puts O 13.11 over the feet under a crouched camera; the room's sweeps
-(`throwRoomLeniency.*.sweep`) were re-run on the latch (LANE-KILL B-06, 2026-11-21).
-
-Measured by the sweep at every pitch:
-- standing and crouched on the synthetic walls, the worst aim less sin(p) is +0.00004 and +0.00003 (looking up 60 at
-  the wall 20 u tall, 3.6 ahead), so the geometry's share of the margin is 0;
-- standing on the capture's MP6 legs it is +0.00004;
-- crouched at leg B FAR (pitch 12) it is -0.02656. The cause is the camera's collision pass lifting the eye about 0.7 u,
-  so the ray's own pitch is 10.46 degrees (the origin is 7.0-10.3 u under the camera line); not "O over the line". The
-  aim sits 0.027 under the command's sine;
-- prone it falls short twice, and neither is a failure of the origin's geometry: the cone's 20-degree up-clamp (-0.0806
-  at pitch 25, leg B FAR) and the camera pass (-0.024 at pitch 18). The prone eye 1.98 under the feet (0.445 under sin(p)
-  at pitch 25) occurs only on the sweep's synthetic floor, which does not stop the camera; on MP6 the prone eye is
-  0.68-8 u above the feet.
-
-So:
-- m = 0.0475 standing and crouched: three commands of RECRUIT's full stick, covering the frame sampling, the wire's
-  0.01-degree pitch and the crouched -0.0263 at B FAR. The page reads its aim at its own camera, whose pitch may stand
-  off the frame the room holds. The margin covers `THROW_AIM_PITCH_SAMPLING_COMMANDS` (3) commands of the full-push
-  stick, `MAX_PITCH_RATE` 0.950 rad/s (RECRUIT's look rate, `look.ts:91`; `pitch_rate` 0.85 x 1.118, `FUN_00594600`
-  D:L452783) at 60 commands a second, since |d sin p| <= |dp|: 3 x 0.950 / 60 = 0.0475. Crouched at leg B FAR, 0.027
-  of it is spent, and 0.021 (1.3 commands) is left for the sampling there. The fastest honest preset is 1.462 rad/s
-  (`lookGate.ts:155-159`), where 0.0475 is 1.95 commands, not 3; the value is not changed (the sweep and the probes
-  found 0 honest refusals at both rates). A mouse's pitch, faster than the stick, is not covered past that.
-- m = 2 prone: the prone cone's `down` (20 degrees, the camera's prone limits -20..25) binds. It covers the up-clamp's
-  -0.0806 and the pass's -0.024, so it is safe; on MP6 a tighter bound would hold, and is not taken.
-- Both: 0 honest refusals in the full-pitch sweeps (page-cleared throws: standing 357,402, crouched 294,140, prone
-  78,974).
-
-The forged level throw at pitch 0 meets a floor of -0.0475 standing and crouched (stricter than -0.1915) and -20
-degrees prone. Each is still refused: `roomEquipment.test.ts` standing, and the crouched and prone sweeps'
-"forged full-power level throw" cases. The cost, named: a page holding its pitch down widens the floor for its own
-throws, and a forger may send a low pitch. The pitch is the body's own look and is shown to every other player.
-
-*The sweep* (`throwRoomLeniency.{stand,crouch,prone}.sweep.test.ts`, `throwRoomLeniencySweep.ts`; the controller's
-conditions). The grid:
-- every pitch of the stance's limits at 2-degree steps, the top bound and `init_aim_pitch`, each held by the room's cone
-  before the throw;
-- three wall extents; heights 20, 35, 40, 60, 100 and 200; distances 3.6-24 u (18, 19 and 20 among them); a lintel
-  12-22 u up; yaw 0 and +-30;
-- powers 0, 0.3, 0.6, 0.895 and 1; the table hand and the posed one;
-- the stance taken away from the wall, then the room's posture asserted at the pose (the review's B2);
-- the capture's fifteen legs on MP6, where the fixture is present: FAR, LEFT of FAR, NEAR, LEFT of NEAR, D along-R,
-  along-Rb, T10, T20 and along-L, 10.25 u and 20 u.
-
-The room takes every throw the page lets go:
-
-| Stance | Synthetic grid (throws / page-cleared / refused) | MP6 legs (throws / page-cleared / refused) | Run time |
-|---|---|---|---|
-| standing | 458,280 / 357,402 / 0 | 7,370 / 4,768 / 0 | 230 s |
-| crouched | 458,280 / 294,140 / 0 | 1,340 / 120 / 0 | 214 s |
-| prone | 171,000 / 78,974 / 0 | 500 / 298 / 0 | 76 s |
-
-These are unit tests on the port's page and room. No capture is scored here. *Across the facing (`THROW_AIM_SIDE_ADAPTATION`, §7; LANE-KILL B-06, 2026-11-21).* The cause, traced: not the
-1-degree step of the aims past the bound. The page's prone aim at camera pitch 20 is held at the prone cone's yaw bound
-(`coneHold`, +-45 degrees; the grid's prone aims are 1,350 ahead, 315 at +45, 135 at -45, its standing and crouched
-aims all ahead), so its 25 u clearance ray reaches about 17.7 u ahead and misses a wall 16-24 u ahead; the room cast the
-bare sine straight ahead, and every one of its 196 tied aims met the wall. The velocity holds no sideways term, so the
-room casts each tied aim prone also at the cone's two yaw bounds (for one convex wall the clear yaws, if any, include a
-bound): the sweep's three stances now all taken, and the test requires it. Standing keeps ahead only: the standing
-cone's +-85 would take the forged level throw through a thin wall again (checked: `9.889 ahead, power 0.895` taken).
-Its cost: a prone throw's clearance casts at most three times as many (the 50's example: 196 before, refused; 588 at
-most after; it now clears at the second); the tie's casts and standing and crouched unchanged. The prone walk-down from 55 to the prone cone's 20 (the
-delta review's F3) is left as it is. The seven still refused by nothing are central BL-3 and LEAN-WALLED,
-`roomEquipment.test.ts`'s two honest reds, the two LATER 1178 (ii) cases restored to their original `hand walled`
-(upright at a wall 5 ahead; the review F1) and the lean at a wall 8 ahead. Each is an `it.fails` titled "GAP (LATER 1294)" with its assertions unchanged and
-its line in `tools/test/itFailsRegister.test.ts`: the room's own throw aim is owed (LATER 1294); the capture's leg T (no
-toss faces a wall at 10-10.5 u) and leg T2 (a standing tap refused at 9.0, 10.25 and 12 u, 3/5/3 times; SUMMARY.md) are the nearest evidence.
+This part isn't published.
 
 ### 5.3 The r0004 clearance (OT.R97; LANE-KILL B-06, 2026-11-21; reading of r0004, reviewed by a second reader; scored against the capture of the original (r0004 under PCSX2, PC 3, 2026-11-21), record D:/s2u-captures/kill-item1-20261121T0305Z/kill-item1-20261121T0305Z.zip (sha256 b65866b086c6451ff4093d6f91d8defab9e34070ab72a13c933aa1cfbafeb3de); summary agent-mail/evidence/weekend-mega-2026-11-14/rig/kill-item1-PC3/SUMMARY.md)
 
@@ -527,9 +359,7 @@ hold: B FAR standing thrown (aim y 0.162; it was refused at the pitch's -0.159),
 (0.443). In the open the launch is unchanged (the aim's -0.033 and the pitch's -0.159 both clamp the elevation to 0).
 The page feeds the aim to the release request (the clearance along all three floats, the toss test), the hand-open
 (the elevation; the hand-open cast) and the arc (live each frame; no hull stop). With no camera ray (a test's source)
-the pitch's sine stands. **The room has no aim of its own** (LATER 1294, owed): it tries every launch of the family at
-its sampled sine and, at the clamp's bounds, the aims past them (§5.2, "the aims past the clamp"); §5.2's honest reds
-are `it.fails` under LATER 1294 (the controller's option A).
+the pitch's sine stands. 
 
 *The aim origin's latch (LANE-KILL B-06, 2026-11-21; a capture of the original, r0004, PC 2 KILL-AIMORIGIN and PC 3
 kill-item1; the mechanism a reading pending review; agent-mail pilot/kill/item-1-aim-origin-reconcile.md).* There is one
@@ -554,8 +384,7 @@ at both). PC 2's launches are the thrower's own (`lastThrow`, the page's hand-op
 at 20 u and the default look is refused -- a capture of the original, KILL-LATCH (PC 2, r0004 under PCSX2 2.8.2,
 2026-11-21; record D:/s2u-records/KILL-LATCH-PC2/KILL-LATCH-PC2.zip, sha256
 5bcf4f60b800abcb29c421056a687fa17efce098c6579275d1457fc62670ccc0; RESULTS.md s2: refused 3/3, no throw clip); the
-page's clearance ray passes the wall by about 0.24 u, the port's figure (the original's cast not measured). The room
-forms no aim of its own (LATER 1294) and reads no origin.
+page's clearance ray passes the wall by about 0.24 u, the port's figure (the original's cast not measured). 
 
 *The latch at every change of the held item (the review of 4e26b9ad0e, findings 2, 3 and 7; reading, pending review).*
 The page latches when the hand's item replaces the firearm -- a throwable's select (`equip`), the Detonator
@@ -634,105 +463,21 @@ shape; the aim clamp `0x5b3d60` and its limits (0x44f674-0x44f688, 0x44f638-0x44
 writer and the two callers 0x6169a4, 0x617228; r0004's hand table against `THROW_ANIMS` entry by entry (the stand toss
 and the two lean points checked); the owners `+0xa1` mask 4 skips (LATER 256). The capture DID log the aim vector at
 rest (`actor+0x144c`, the four standing poses and one crouched and one prone, above); a release's own `actor+0x144c`
-is still asked of it; leg T (a toss square to a wall at 10.0-10.5, 12 and 20) and leg T2 (a standing tap refused at 9.0, 10.25 and 12 u, 3/5/3 times; SUMMARY.md) are in the summary.
+is still asked of it; legs T and T2 are in the summary.
 
 ### 5.4 The page and the room cannot disagree on a refusal (LANE-KILL B-06, the ship-named fold, 2026-11-21; unit tests on the port, no capture scored)
 
-The page and the room cannot disagree on a refusal of an honest throw -- as far as the sweeps reach: this is evidence over a grid of still, unleaned bodies (`throwRoomLeniencySweep.ts`, no speed, no peek), not a proof; lean and moving throws are not swept. A throw the page refuses sends nothing: its
-release request refuses before any clip or message when its clearance fails (`packages/viewer/src/grenadeCore.ts:1893`,
-`refuseRelease('clear')`), its hand-open returns before the launch when its own cast meets a wall
-(`grenadeCore.ts:1991`), and only a launched throw emits `throw` (`grenadeCore.ts:2022`), which is what the page sends
-to the room (`packages/viewer/src/matchThrow.ts:578`, `throwEvent`), so the room has nothing to judge. A throw the page
-takes the room judges by option D: past the reach (`packages/match/src/room.ts:8716`, the wall lines not asked of a hand
-throw), `throwRelease` (`room.ts:8724`, refused `unclear` at `room.ts:8726`) runs the page's own `throwClear` over every
-(power, aim) pair whose launch matches the sent velocity (`throwLaunches`, `room.ts:8637`) at the release request's
-frame (`room.ts:8654`), each aim first tied to a real hand (`throwTied`, the start-tie, `room.ts:8649`), the aims below
-the clamp going down only to P's floor (`THROW_AIM_FLOOR_ADAPTATION`, `room.ts:8635`, `room.ts:8647`) and each cast at
-SIDE's yaws (`THROW_AIM_SIDE_ADAPTATION`, `room.ts:8634`). The room does not know H, the page's latched origin
-(`THROW_AIM_ORIGIN_LATCH_READING`; `packages/viewer/src/throwAim.ts:13`, the room's own aim owed), so it tries the aims a
-launch could have had rather than the one the page formed. The evidence is the sweeps
-(`packages/match/test/throwRoomLeniency.{stand,crouch,prone}.sweep.test.ts`, `throwRoomLeniencySweep.ts`), which
-send every throw the page lets go: 0 honest refusals at each stance's own select (§5.2's table), and 0 in the
-cross-latch cases, the M67 selected in one posture and thrown in another, the room told nothing of the select (the
-fold's run, 2026-11-21, unit tests: thrown standing and selected crouched or prone, synthetic 916,560 throws / 748,252
-page-cleared / 0 refused, MP6 legs 14,740 / 9,712 / 0; thrown crouched and selected standing or prone, 916,560 / 587,810 / 0
-and 2,680 / 240 / 0; thrown prone and selected standing or crouched, 342,000 / 166,204 / 0 and 1,000 / 508 / 0; the same
-run at each stance's own select: 314,088 / 278,380 / 78,054 page-cleared, 0 refused). The cross cases print the worst
-aim against sin(pitch) without asserting it: the margin's derivation assumes the stance's own origin under its camera
-(§5.2); prone selected standing reads -0.76 on the synthetic floor, where the prone camera sinks under the feet. What remains is the room's own aim, owed (LATER 1294): a FORGED throw can
-still be taken within the bounds §5.2 names -- the reach (`START_REACH_PLACEHOLDER`, 16 units plus the root's slack of
-the head), the start-tie's window (a forged toss past a wall nearer than its own table hand, 10.5 ahead standing, and a
-zero velocity matching a power-0 toss at every aim; `roomEquipment.test.ts` "TAKEN under r0004"), and the aims the
-floor and SIDE admit -- and the seven forged throws §5.2 names as still taken stay `it.fails` ("GAP (LATER 1294)",
-`tools/test/itFailsRegister.test.ts`).
+This part isn't published.
 
-### 5.5 Desert Glory's jail doorway: an honest hand inside a hollow wall (DG-JAIL-DOORWAY, 2026-11-28; an intentional divergence APPROVED by the owner, OT.R170, 2026-11-29; unit tests on the port, no capture)
+### 5.5 Desert Glory's jail doorway (DG-JAIL-DOORWAY, 2026-11-28; an intentional divergence APPROVED by the owner, OT.R170, 2026-11-29; unit tests on the port, no capture)
 
-**The report.** A player, 2026-11-28: "desert glory where you can lean in the c4 wall and throw nades ... its been a
-glitch since og s2 but we should patch it"; and, of the port on `main` 1ae1ff6a9c, with a recording of a right-lean toss
-in the corner by the wall, "looking into the corner still allow it".
-
-**What the port does, measured** (`viewer/test/dgJailDoorwayThrow.test.ts`: the MP6 fixture's own polygons, the port's
-mover, `throwClear`, `handOpenCast` and `stepGrenade`; a unit run, no browser). The jail is shut at its C4 doorway by
-hollow walls, each a pair of faces wound outward with nothing between them: the C4 wall `access1/good_parts` (research
-175 §5.1; `di_good` at z 1263 facing +z, `di_otherside` at z 1257 facing -z, x 1623-1660, y 50-85: 6 u apart), the
-jail's front wall beside it (`di_outside_jail` z 1260 and `di_jail_1` z 1257 on the left, 3 u; `building_wc2/di_stairwall`
-z 1263 and `di_jail_3` z 1257 on the right) and the partition that meets them (`building_wc2/di_1fl_1` x 1620 and
-`di_stairwall` x 1623, 3 u, running on into the jail between `di_jail_1` and `di_jail_3`), with no face closing the
-partition where it crosses the front wall. A body with a hand grenade up comes to rest 5.28 u or more from the C4 wall's
-faces (the nearest of the spots here). The release hand stands up to 10.5 u out (§5.3: the standing toss's table point 10.5 ahead, its posed hand 10.3; the right
-lean's 7.8 right and 5.3 ahead, posed 8.5 and 5.5; the left lean's table point 8.8 left and 6.5 ahead, posed 3.9 and
-1.4; posed = `POSED_RELEASE_HAND_READING`'s release hand, while the room's start-tie and this row's sweep sample
-`ROOM_START_TIE_RENDER_GRID_ADAPTATION`, e.g. the right lean's 8.9 and 5.0), so the hand is inside the wall, behind both of its faces. The release clearance and the hand-open cast start at
-the hand and count a face entered from its front only (§5.3, LATER 250); the grenade's flight meets a hull face from its
-front only (research 85 §5.1, `GRENADE_FLIGHT_ONE_SIDED_READING`); and the room's start-tie measures from the hand
-itself (§5.2). Nothing asks what stands between the body and the hand -- ruling "D" took those lines from a hand throw
-(§5.2) -- so the grenade leaves by the far face. From 57 spots a standing body reaches near the doorway (walked and
-strafed in from open floor, the wall intact), at every 15 degrees: 6,678 throws let go by the page's own checks, **466
-end across the jail's front wall** where the wall stands -- the standing toss facing it (105 from the posed hand, 101
-from the table point), the right-lean toss turned into it (76 and 98), the left lean from its table point alone (86, by
-way of the partition; none from its posed hand) and no full throw; crouched, 18 of 1,840. From open floor, the hand
-clear of every wall: none. The page's own thrower agrees (`GrenadeThrower` on the fixture: a
-short press at the wall plays `seal_tossgrenade` and throws; a full throw there is refused `clear`, its table point
-being behind the feet), and so does the room (`match/test/roomDgJailDoorway.test.ts`: the same toss, table hand and
-posed, was taken).
-
-**What the original does: not measured.** By this note's reading of r0004 (§5.3: the clearance and the hand-open from
-the table point with no clamp, a lean cast like any state; the hull's one-sided test) the original lets the same
-release go, which agrees with the player's account of the lean at this wall. Against it stands leg T2 of the capture
-(§5.2, §5.3: a standing tap REFUSED at 9.0, 10.25 and 12 u from a wall, 3 / 5 / 3 times -- at 9.0 and 10.25 the toss's
-table point is at or past that wall's face), which this reading does not explain: the standing toss into a wall may be a
-port difference, not the original's. Whether the original's lean toss, its standing toss, or both pass at THIS wall is
-settled by a capture at it (r0004: pressed to MP6's `access1` at about (1632, 50, 1270) facing -z, the M67 up -- a tap,
-and a right lean turned 15-45 degrees left; and the same from inside the jail).
-
-**The rule** (`viewer/src/net/startLine.ts`; built on `agent/c4-wall-throw`, carried on `agent/c4-wall-carry`; the owner
-approved it as an intentional divergence, not parity, on 2026-11-29: OT.R170, as OT.R80 and OT.R140 were ruled). A hand throw whose start has one of the doorway's walls between it and the body is not
-thrown: `throwStartWalled` asks OT.R80's two lines (`startLines`: the kept head's and the axis's) of the seven listed
-owners (`DG_JAIL_DOORWAY_OWNERS_ADAPTATION`), from either side, the crossing inside a box about the doorway
-(`DG_JAIL_DOORWAY_BOX_ADAPTATION`). The page asks it at the hand-open, of the point the grenade would leave from, and
-skips the launch as the hand-open cast's hit does -- the clip played, nothing spent, the item still up
-(`grenadeCore.ts` `letGo`, the abort path `walled`); the room refuses the same start with the same function, `hand
-through wall` (`room.ts` `throwGrenade`, after the reach; told to its thrower as LATER 1407 tells). Measured with it:
-the 466 and the 18 are 0, and throws still leave from those spots (the tests above). Scope: the seven owners are MP6's
-and no other archive's (`viewer/test/dgJailDoorway.disc.test.ts`, 34 of 34 read, the campaign's included); outside the
-box the same owners are walls like any other; the C4 wall blown, its owner is off the model gate and the doorway is
-open. Its cost, named: inside the box a throw with the hand in one of those walls is refused even when its grenade
-would have come back out the same face (a body shoulder-on to the wall throwing along it: ruling "D"'s honest case,
-§5.2) -- it steps half a unit off the wall. Not covered, by choice: a lean from the hostage door's opening round its
-jamb (x 1604, the wall's open end: a corner lean at an open door). Not covered either, and not asked: the room's
-second hand-grenade launch, `deathDrop` (match `room.ts`): a body killed in the throw-start window pressed to the C4
-wall drops its grenade from the clip's table point (a standing toss's 10.5 ahead: inside the hollow wall) with the
-power-0 launch, and nothing asks `throwStartWalled` there (the fresh Fable review of 2026-11-29, F1; read from the
-code, no test stages it). Whether OT.R170 reaches a death drop is the owner's to say; until then the drop is as before.
-
-**What it leaves, and is not this row's: the general case.** Nothing above is special to these walls. Any wall the hand
-reaches into is passed the same way -- the hollow walls of every building here and on other maps, a closed door, cover
-the hand goes through -- by an honest page, not only the forged starts LATER 1294 names. A rule for every wall is a
-change to how a throw starts everywhere, with choices this row does not make: refuse the release (as the capture's T2
-suggests the original may, for a standing toss) or let it leave from the body's side of the wall (as OT.R80 does a
-round), which walls count, and what becomes of a toss over cover the hand passes through. It needs the capture above
-and the sweeps of §5.2 (`throwRoomLeniencySweep`), and is the throws seat's and the owner's.
+**The rule** (`viewer/src/net/startLine.ts`; the owner approved it as an intentional divergence, not parity). A hand
+throw whose start has one of the doorway's walls between it and the body is not thrown: `throwStartWalled` asks OT.R80's
+two lines (`startLines`) of the seven listed owners (`DG_JAIL_DOORWAY_OWNERS_ADAPTATION`), the crossing inside a box
+about the doorway (`DG_JAIL_DOORWAY_BOX_ADAPTATION`). The page asks it at the hand-open and skips the launch as the
+hand-open cast's hit does -- the clip played, nothing spent, the item still up (`grenadeCore.ts` `letGo`, the abort path
+`walled`). The
+C4 wall blown, its owner is off the model gate and the doorway is open.
 
 ## 6. Owed
 
@@ -743,9 +488,7 @@ and the sweeps of §5.2 (`throwRoomLeniencySweep`), and is the throws seat's and
   99 s, or a cancel -- and whether the charge is ever spent. Source investigation (the kit's other writers through
   pointers, the knock's own kit handling) and a capture of a plant knocked before 1.098 s; then the owner's row
   (H156) chooses the policy. `C4_FALLBACK_PLACEHOLDER` until then.
-- **The page and the room**: the room hears C4 through the page's `place` event (`./matchThrow`); the room's own
-  plant check (`room.ts` `placeCharge`) does not time the plant, so nothing in the room changes. Not re-read for
-  this note beyond that.
+- This part isn't published.
 - **The clearance's query class** (§5): the owners `+0xa1` mask 4 (bit 2) marks and the record's `+0x3c` (`DAT_0044d758`
   read 0 at the release request, and the hull test's side, by LATER 247: §5); then whether bodies (the others') stop a throw.
   The mask's writers beyond `CWorld::AddChild` (LATER 256; LATER 247's review, F1): the collider factories `FUN_00317af0`,
@@ -764,12 +507,10 @@ and the sweeps of §5.2 (`throwRoomLeniencySweep`), and is the throws seat's and
   *P36 (the online-parity sweep's TB-12, 2026-11-02; reading, pending review) ports
   `FUN_005a7de0(actor, 1, 1)`'s phase test (D:L457365) on the page -- not its other refusals (the reload lock
   `FUN_005a7ab0`, `FUN_005a7980`, the swap and paired clip lists D:L462620-462678, the `+0x1060`/`+0x1e4`/`+0xeac`
-  terms; the room's 'swapping' is not asked by `startThrow`): every top's `NoFire` through its phase test (D:L462695-462705,
-  `FUN_0058a8c0`), the walk's `fireAllowed` (`net/fireCapability.ts`, research 218 section 1 -- the same function the
-  room's command frame records as `fire`, which `room.ts` `takeThrowStart` refuses as 'nofire', THROW-INTERRUPT, research
-  326 §2.4). Consumer: `grenade.ts` `GrenadeSource.fireAllowed` (wired in `matchThrow.ts` to `WalkMode.fireAllowed`) --
+  terms): every top's `NoFire` through its phase test (D:L462695-462705,
+  `FUN_0058a8c0`), the walk's `fireAllowed` (`net/fireCapability.ts`, research 218 section 1). Consumer: `grenade.ts` `GrenadeSource.fireAllowed` (wired in `matchThrow.ts` to `WalkMode.fireAllowed`) --
   the chase stands under it (`noFireBefore`, D:L453478-453480) and the release request is refused as a short tap
-  (`startThrow`'s `'nofire'`, D:L475497-475498), so the page no longer tells the room a `throwStart` the room refuses. The
+  (`startThrow`'s `'nofire'`, D:L475497-475498). The
   climb is one instance (its own reading kept); the hard landing's 0.3 now holds the chase. The press itself is not
   refused (the plain trigger's branch, D:L453633-453637, research 251 §12.8). Owed still: the `+0xe1` bit, and a capture
   of a frag held through a stance change and let go under it (the power frozen, thrown at the clip's end).*
@@ -795,25 +536,27 @@ from the port with §5.3; the words stay in §5's table.
 | ~~`THROW_AIM_ORIGIN_LATCH_STALE_PLACEHOLDER`~~ (retired 2026-11-21) | §5.3 (LANE-KILL B-06, 2026-11-21; re-worded at KILL-LATCH; retired at the ship-named fold) | ~~`{ up: 8.27, ahead: 0 }`: an early crouch select latches the crouch settle's current height (6.90-8.79), not modelled~~ -- the "settle" was a misreading: KILL-LATCH's `setup.log` holds three steady crouch idle heights, not one crouch settling (agent-mail pilot/kill/item-1-latch-timing.md s3); PC 3's 8.27 latches are the 8.28 idle. The constant and its uses removed | retired 2026-11-21: superseded by `THROW_AIM_ORIGIN_LATCH_POSE_PLACEHOLDER` (its (b)) |
 | `THROW_AIM_SELECT_UNSEEN_PLACEHOLDER` | §5.3 (LANE-KILL B-06, 2026-11-21, the latch's fold) | `'the stance at the read'`: the aim's origin when the page saw no select to latch (`viewer/src/grenadeCore.ts` `GrenadeCore.selectPosture_` null -- the throwable came up while the source gave no snapshot): the origin of the stance now (`THROW_AIM_ORIGIN_LATCH_READING`). The original always holds a latched `actor+0x14a4` (r0004 `0x5e7100`, written while a firearm's record is up, so the last write before the select stands); the port has no such last value -- the port's case, no original | the page carrying the posture of the last frame a firearm was up into the thrower, or a capture of a throw whose select the page cannot see |
 | `THROW_AIM_ORIGIN_STANCE_PLACEHOLDER` | §5.3 (LANE-KILL B-06, 2026-11-21) | `{ crouch: { up: 5.882, ahead: 0 }, prone: { up: 0.397, ahead: 0 } }`: the crouched and prone aim's origin, unknown (the capture logged no T there; a solve against the page's camera gives 10.07 and 8.85, heights no hand reaches). The stand-in: the port's posed right hand at rest in that stance (the fixture SEAL's idle, `throwAimCapture.disc.test.ts`), ahead 0 as r0004's O. The captured crouched and prone verdicts hold under it | replaced (2026-11-21, the latch): crouched by `THROW_AIM_ORIGIN_LATCH_READING`.crouch (a capture), prone by `THROW_AIM_ORIGIN_LATCH_READING`.prone (1.356, KILL-LATCH; the 0.397 placeholder that stood between removed) |
-| `THROW_AIM_CONE_READING` | §5.3 (LANE-KILL B-06, 2026-11-21; LATER 1791, 2026-11-29) | `{ stand: 60 / 70 / 85, prone: 25 / 20 / 45 }` degrees, `SEAL_TUNING`'s aim limits off `dynamics.rdr` (LATER 1791: `CharacterDynamics::Load` -- r0001 `FUN_0059ba80` D:L456717-456743, r0004 the same -- overwrites the BSS words from the file in both builds, atlas-s2d's read, RESULTS.md ac01af47...; the words are READ, no longer an inference; the standing pitch pair stored as cosines, the PRONE pitch pair as SINES (`+0xa0` / `+0xa4`), the yaw a cosine, so `FUN_005df600`'s test (D:L493961-493983) passes a prone aim to ~65 up and never holds it down -- `throwConeLimits`, which the room's search takes; LATER 1791's review F1; reading, pending review); was `{ stand: 85 / 85 / 85, prone: 20 / 20 / 45 }`, the constructor's defaults: the cone `0x5e6dd0` holds the aim to (states 0, 1, 6 one set, state 2 the other); the six bound words lie in BSS, unread, so the constructor's defaults (0x42da3c-0x42da84) stand; `dynamics.rdr`'s pitch and yaw limits may replace them (inference). The clamp `0x5b3d60`'s tail (the rebuild) not read: the port rebuilds the vector from the two held angles. No capture pose reaches either cone | the six words read in a running r0004; `0x5b3d60`'s tail |
+| `THROW_AIM_CONE_READING` | §5.3 (LANE-KILL B-06, 2026-11-21; LATER 1791, 2026-11-29) | `{ stand: 60 / 70 / 85, prone: 25 / 20 / 45 }` degrees, `SEAL_TUNING`'s aim limits off `dynamics.rdr` (LATER 1791: `CharacterDynamics::Load` -- r0001 `FUN_0059ba80` D:L456717-456743, r0004 the same -- overwrites the BSS words from the file in both builds, atlas-s2d's read, RESULTS.md ac01af47...; the words are READ, no longer an inference; the standing pitch pair stored as cosines, the PRONE pitch pair as SINES (`+0xa0` / `+0xa4`), the yaw a cosine, so `FUN_005df600`'s test (D:L493961-493983) passes a prone aim to ~65 up and never holds it down -- `throwConeLimits`; LATER 1791's review F1; reading, pending review); was `{ stand: 85 / 85 / 85, prone: 20 / 20 / 45 }`, the constructor's defaults: the cone `0x5e6dd0` holds the aim to (states 0, 1, 6 one set, state 2 the other); the six bound words lie in BSS, unread, so the constructor's defaults (0x42da3c-0x42da84) stand; `dynamics.rdr`'s pitch and yaw limits may replace them (inference). The clamp `0x5b3d60`'s tail (the rebuild) not read: the port rebuilds the vector from the two held angles. No capture pose reaches either cone | the six words read in a running r0004; `0x5b3d60`'s tail |
 | `THROW_AIM_CAP_PLACEHOLDER` | §5.3 (LANE-KILL B-06, 2026-11-21) | `null`: the camera's `+0xec` cap on the aim ray (0x5b0428-0x5b048c) -- the page's grenade source passes none, so the ray is the M67's range floored at 600; on MP6 every T the capture's poses ask is a hit inside 600 (the MID) | the source handed the camera's far (as `Fire.eyeReach`'s `aimCap`) |
 | `THROW_AIM_BODIES_PLACEHOLDER` | §5.3 (LANE-KILL B-06, 2026-11-21) | `'hull only'`: a body under the crosshair is never T -- the eye query's hits hold bodies (`0x33b770`) and its target lock a locked body's point (0x5b0780-0x5b09cc); the port's grid holds none | the owners `0x33b770` walks read; a capture of a rest aim with a body under the crosshair |
 | `HAND_OPEN_CAST_READING` | §5.3 (LANE-KILL B-06, 2026-11-21) | 25: r0004's hand-open cast (0x5c92b4-0x5c93ac), from the stance's table point along 25 x the aim; any hit, unfiltered, skips the launch and the count's decrement (0x5c93ac to 0x5c98a0); `throwCommit.ts` `handOpenClear`. What a skipped hand-open leaves is not read: the port keeps the item up, unspent | a capture of a release cleared at the request and walled at the hand-open |
 | (*prose, no constant*) the hand-open aim's drift | §5.3 (the review of 4e26b9ad0e, finding 5) | the hand-open aim's drift not modelled: in the original T drops 0.27-0.33 u between the release request and the hand-open at a fixed H, so the hand-open aim sits about 0.5-0.8 degree under the request's at the walls and 0.08 in the canyon (KILL-AIMORIGIN RESULTS point 4); the page's camera ray is the settled rest pose's and does not follow it. Four of PC 2's launches (the level look and the three walls), the thrower's own `lastThrow`, sit 0.13-0.77 degree over the capture (the default look's is clamped to the power term, 11.98, and does not tell the latches apart), within `throwAimCapture.disc.test.ts`'s 1 degree | the page's idle and throw-clip camera bob against T's logged drift |
 | (*prose, no constant*) the aimed launch's speed (`throwVelocity`, scene `projectile.ts`) | §5.3 (LANE-KILL B-06; the controller's ruling (a) on the toss, 2026-11-21) | **reading, re-read at the r0004 ELF by a second reader.** On r0004's aimed launch branch (byte 0x64ed40 = 1 in the file; 0x5c96d0-0x5c9748) the grenade's speed is not the power's speed s0 but the release hand's ground distance to the point `range` ahead of the actor's origin, sqrt(range² + 2·range·z + x² + z²), clamped to [0, ComputeMaxVel]; `range` (0x59d0d0) is where s0 would land from the hand's height at pitch = clamp(asin(aim y), 0, 0.959931) + (10 + 2p) degrees. The speed therefore depends on the aim as well as the power, rising with it only at low pitch and not at all once the clamp binds (a full throw); the toss and the full throw take the same branch (the power is not tested). `throwVelocity` matches it step for step (its comments still cite r0001's addresses). So B-06's aim raises the standing toss to 42.47 u/s (agent/next 39.3; the original 24-25): the gap is the power (LATER 1302). The toss's aim at PC 2's look is UNMEASURED: GRENADES-A did not log the toss's look pitch, so its 24.15-24.82 u/s fits an aim at or below 0 without proving it | the toss's look pitch and aim logged through a capture of the original; sin/cos/asin at 0x1b3720 / 0x1b3548 / 0x1b38c8 decoded |
 | `THROW_CLEARANCE_LENGTH_READING` | §5.3 (2026-11-21) | 25: the clearance ray's length, r0004 `0x54e6f0`'s one float immediate (`lui 0x41c8` at 0x54e798), scaling the aim vector `actor+0x144c` (0, s, -sqrt(1 - s^2)); reading of r0004, two readers; the capture bounds it to at least 19.7 (leg D-T10) | a capture of the two points handed to `0x33b860` (r0004 0x54e884) at a release |
-| `THROW_CLEARANCE_PAIRS_ADAPTATION` | §5.2 (LANE-KILL B-06, 2026-11-21; B1, the review of c5629fb494) | `'any pair, either stance'`: the room (`room.ts` `throwCleared`, `throwRelease`) passes a hand throw's clearance (`throwClear`, r0004 `0x54e6f0` -- r0001's `FUN_005499e0` superseded under OT.R97 -- at the release request's body, r0004 0x5c5d6c) if any launch matching its velocity (`throwLaunches`: a power, an aim, a range's stance) clears, in that stance or the request's posture's (standing, the crouched state too), a pair at the launch clamp's bound tried also at every aim past it to the cone (`THROW_AIM_CONE_READING`; B1), below 0 no lower than `THROW_AIM_FLOOR_ADAPTATION` -- the power and the aim are not on the wire; an adaptation, no original. Its cost: seven `it.fails` under LATER 1294 (§5.2) | the release's power on the wire (a protocol change), then the one pair asked |
-| `THROW_AIM_SIDE_ADAPTATION` | §5.2 (LANE-KILL B-06, 2026-11-21; the prone sweep's 50) | `{ stand: [0], crouch: [0], prone: [0, 45, -45] }` degrees off the facing: the yaws at which the room (`room.ts` `throwRelease`) casts each tied aim's clearance (`throwClear` takes the aim's sideways term); prone's +-45 the prone cone's yaw bound (`THROW_AIM_CONE_READING.prone.yaw`, `coneHold`), at which the page's prone aim is held when its camera looks down past it; standing and crouched ahead only (the grid's aims there all ahead; the standing +-85 would take the delta review's F1); not the original's (r0004 `0x5e6690` computes its own aim); LATER 1294 | the room's own throw aim (LATER 1294), or the sideways term on the wire |
-| `THROW_AIM_FLOOR_ADAPTATION` | §5.2 (LANE-KILL B-06, 2026-11-21; the controller's ruling (ii) and its conditions on the pitch floor; the review of afd246dfe3 B1) | `'sin(the command pitch) - the margin, within the cone'`: the room's B1 leniency below the launch clamp (`room.ts` `throwRelease`, `throwAimFloor`): per throw, the aims below 0 go down to sin(p) less `THROW_AIM_FLOOR_MARGIN_ADAPTATION`, p the lower camera pitch the room's cone holds at the request and the throw, within the cone's `down`. Was the fixed -0.191536 (the lowest rest aim the capture logged), which refused a stick held down at a tall wall. Not the original's (the original computes its own aim, r0004 `0x5e6690`); LATER 1294 | the room's own throw aim (LATER 1294) |
-| `THROW_AIM_FLOOR_MARGIN_ADAPTATION` | §5.2 (LANE-KILL B-06, 2026-11-21; the controller's conditions on the pitch floor) | `{ stand: 0.0475, crouch: 0.0475, prone: 2 }` in sine. Standing and crouched, 0.0475 = 3 commands of RECRUIT's full stick (`THROW_AIM_PITCH_SAMPLING_COMMANDS`; `MAX_PITCH_RATE` 0.950 rad/s, `look.ts:91`, `FUN_00594600` D:L452783, x 3 / 60; 1.95 commands at the fastest preset's 1.462 rad/s, `lookGate.ts:155-159`) for the frame sampling, covering the crouched -0.0263 at MP6's leg B FAR (the camera pass's 0.7 u lift); a mouse faster than that is not covered. Prone, 2 = the cone (`down` 20), covering the 20-degree up-clamp's -0.0806 (pitch 25) and the camera pass's -0.024 (pitch 18); a tighter bound would hold on MP6. Both: 0 honest refusals in the full-pitch sweeps (page-cleared at the latch, 893dd1be9d / a4e99d8a32: standing 314,088, crouched 278,380, prone 78,054; before the latch, 77da3bbe1b: 357,402 / 294,140 / 78,974); an adaptation, no original | the room's own throw aim (LATER 1294); the original's crouched and prone camera logged at rest (the crouched and prone origins are `THROW_AIM_ORIGIN_LATCH_READING`'s, prone since KILL-LATCH) |
-| `POSED_RELEASE_HAND_READING` | §5.2 (LANE-KILL B-06, 2026-11-21) | the page's own posed release hand per `GetThrowAnim` clip, three frames (before, release, after), actor frame: `grenadeCore.ts` `launchOf` with `handPoint('rhand', RELEASE_POINT)`, computed on the fixture disc's SEAL with the page's `Animator` and `ThrowPose` stepped on the game frame and read at each clip's release frame k = ceil(`releaseSeconds` / `GAME_FRAME_DT`) (LATER 1428, 2026-11-24; *was* the first 1/60 s render frame; the sample time from r0001 `FUN_005802b0` D:L441904, `FUN_005c1970` D:L476883-476886 and D:L477060-477067, re-read by LATER 1428's reviewer; r0004 0x5c9538-0x5c9590, the author's read of the r0004 bytes, NOT yet re-read by a reviewer; corroborated by PADR1-PC2 L4, whose clamped speed fits frame k's hand height alone; `standToss` sits at T / `GAME_FRAME_DT` = 31.98, so its k rests on `GAME_FRAME_DT`'s reading to 0.05%) -- a reading of the PORT's pose from the disc's clips, not of the original's code (whose clearance starts at the table point and samples no bone); the room's start-tie takes `ROOM_START_TIE_RENDER_GRID_ADAPTATION` instead until LATER 1428's page half. Exposure: one frame's hand travel (about 4 to 8 units a game frame at the standing release) between a value and the page's sample; the pistol clips and the other SEAL bodies (seal_C within about 0.2) not held | a served run of the page's `from` against the table, frame for frame; a capture of the original's release hand |
-| `ROOM_START_TIE_RENDER_GRID_ADAPTATION` | §5.2 (LATER 1428, the main controller's ruling B, 2026-11-24T01:21Z) | [adaptation] the room's start-tie candidate hands (`room.ts` `throwTied`; no original): the page's posed release hand on the 1/60 s render grid, as `Play.partPoint` samples it today -- `POSED_RELEASE_HAND_READING`'s values before LATER 1428 re-read it at the game frame. No server check is loosened on a reading fix: the room keeps these until the page half moves `Play.partPoint` to k x `GAME_FRAME_DT`, then this goes and the room takes the reading in the same merge; held apart by match `test/roomStartTieHands.test.ts` | LATER 1428's page half (retires it) |
+| `THROW_CLEARANCE_PAIRS_ADAPTATION` | §5.2 (LANE-KILL B-06, 2026-11-21; B1, the review of c5629fb494) | a bound of the room's own; the rest of this row is not published | -- |
+| `THROW_JUDGED_BUDGET_ADAPTATION` | §7 (2026-12-23) | 3: a seat's hand throws the room judges at once (`throwJudged.ts`; `room.ts` `throwGrenade`), taken or refused, one more each `THROW_REPEAT_S`; past it a throw is refused as `rate`. The room's own, no original (the original asks its own hand). `throwJudged.test.ts` holds it | none: a server's rule with no original; an honest page throws no faster than the clip lets it |
+| `THROW_AIM_SIDE_ADAPTATION` | §5.2 (LANE-KILL B-06, 2026-11-21; the prone sweep's 50) | a bound of the room's own; the rest of this row is not published | -- |
+| `THROW_AIM_FLOOR_ADAPTATION` | §5.2 (LANE-KILL B-06, 2026-11-21; the controller's ruling (ii) and its conditions on the pitch floor; the review of afd246dfe3 B1) | a bound of the room's own; the rest of this row is not published | -- |
+| `THROW_AIM_FLOOR_MARGIN_ADAPTATION` | §5.2 (LANE-KILL B-06, 2026-11-21; the controller's conditions on the pitch floor) | a bound of the room's own; the rest of this row is not published | -- |
+| `POSED_RELEASE_HAND_READING` | §5.2 (LANE-KILL B-06, 2026-11-21) | the page's own posed release hand per `GetThrowAnim` clip, three frames (before, release, after), actor frame: `grenadeCore.ts` `launchOf` with `handPoint('rhand', RELEASE_POINT)`, computed on the fixture disc's SEAL with the page's `Animator` and `ThrowPose` stepped on the game frame and read at each clip's release frame k = ceil(`releaseSeconds` / `GAME_FRAME_DT`) (LATER 1428, 2026-11-24; *was* the first 1/60 s render frame; the sample time from r0001 `FUN_005802b0` D:L441904, `FUN_005c1970` D:L476883-476886 and D:L477060-477067, re-read by LATER 1428's reviewer; r0004 0x5c9538-0x5c9590, the author's read of the r0004 bytes, NOT yet re-read by a reviewer; corroborated by PADR1-PC2 L4, whose clamped speed fits frame k's hand height alone; `standToss` sits at T / `GAME_FRAME_DT` = 31.98, so its k rests on `GAME_FRAME_DT`'s reading to 0.05%) -- a reading of the PORT's pose from the disc's clips, not of the original's code (whose clearance starts at the table point and samples no bone); the page throws from the release frame (LATER 1428's page half, 2026-12-24); `peekLeftToss` *was* the right hand's, a wrong reading | a served run of the page's `from` against the table, frame for frame; a capture of the original's release hand |
+| `RECORDED_RELEASE_HAND_READING` | §5.2, research 85 §4.5 (LATER 1428, 2026-12-24) | the hand each of `GetThrowAnim`'s seven clips opens at in the original, recorded (r0004, PCSX2, 2026-12-23; the packs and their sha256 in research 85 §4.5), actor frame. Reading, pending review; the right lean rests on one throw, the left lean on two with a short frame. Held by `match/test/roomThrowBesideWall.test.ts`, `viewer/test/gameFrameHand.disc.test.ts` | the recordings scored by the harness; more throws out of the leans |
+| `LITE_STAND_THROW_HAND_ADAPTATION` | §5.2 (LATER 1428, 2026-12-24) | a hand of the port's own; the rest of this row is not published | -- |
 | `HAND_OPEN_CROUCH_POINT_READING` | §5.3 (the review of c5629fb494, 2026-11-21; flipped 2026-11-28, B3-21(b) CROUCH-THROW-POINT) | `'crouchTable'`: the table point the hand-open's cast (`throwCommit.ts` `handOpenCast`) starts from for a crouched state -- for state 1 (crouch), r0004's `CZKit::TickExplosives` (FUN_005c8860, the branch at 0x5c9158) loads the fixed set at 0x66b080 = `THROW_ANIMS.crouchThrow.offset` (6.05, 15.59, 1.96) with no speed test (D4:L518951-518954; a second read of D4:L518911-518976 agrees; the 0x66b080 table's initialiser D4:L518879-518884; from the ELF's bytes the standing arm 0x66b050 is dead, so a crouch always takes 0x66b080 -- the atlas's re-read, 2026-11-28), so a crouch-run above 15 u/s casts from the crouch point while its release clearance and clip keep `GetThrowAnim`'s standing pick. Level: reading + measured on one console (a PC run, D:/s2u-records/CROUCH-THROW-POINT-r0004 RECORD.md: at MP5's column lane crouch-run x3 played 'Throw grenade' (49) and nothing left the hand, crouch-still x3 refused at the release, standing still and running launched), pending review; not capture-scored. *Was `'throwAnim'` (LOW confidence): the state and speed's point, the standing one for a crouch-run* | the capture scored by the harness (the lane's geometry through the port's grid) |
 | `C4_FALLBACK_PLACEHOLDER` | §3 | `'kitTimer'`: a C4 placing whose clip callback an in-game end removed (a knock, or `replaced`) keeps the kit's 99 s timer, the kit busy, and runs the commit's checks at its end -- the transcription as far as read; no other cleanup found but the death's (`FUN_005b8920`). The two browser-only exits are not this name: `C4_PLANT_LEAVE_CANCEL_ADAPTATION` (`'cancel'`) drops the placing at once, unspent, when there is no walk snapshot or the latched hold vanishes with no end heard | the source investigation and capture of §6, then the owner's row (no permanent cancel or refund of the in-game end decided here) |
 | `CLAYMORE_COUNT_LIVE_READING` | §8.1, §8.5 U1 (PAR-96; the review's F1, 2026-10-14) | `'at rest'`: a claymore counts toward the four (`FUN_003cc1f0` D:L321194-321216) from its set-down until it is removed -- the port's `state === 'rest'` standing for the count's third test, the charge's node `+0x5c` bit 0 (D:L321209), whose setter through the node's vtable `+0x38` is believed (D:L473995, D:L474030; `PTR_PTR_004067b0` unresolved) and whose clearer is not traced; read by the room's and the page's `claymoresDown` (§8.4 B2, B4) through `countsTowardClaymoreLimit` (`@s2u/scene` `projectile.ts`, beside `CLAYMORE_RULES`; carried in code by PAR-96's build, 2026-10-16, reading, pending review -- the settles cell before it read "*note only* until PAR-96's build carries it in code (B2, B4), when this cell becomes the code's; then ...") | the node's vtable `+0x38` read for a charge's node and every caller passing 0, or §8.5 U1's capture |
 | `CLAYMORE_HELD_TRIGGER_READING` | §8.2, §8.5 U2 (PAR-96's build, B6, 2026-10-16; reading, pending review) | `'per press'`: the page (`packages/viewer/src/grenade.ts`, `pull` -> `startPlacing`) asks the claymore's and the PMN's fire once a press -- the refusal's message once a press, no placing started under a held trigger -- where the original re-asks the whole fire every frame while the trigger is held (`+0x818` unraised, D:L475328 against D:L475330-475336; the gate `FUN_005c0ae0` D:L476380-476420, D:L476439-476441): the binoculars (D:L475305), the count, the water's bare return (D:L475318-475320). B6 took the name, not the port: the re-ask runs through the page's trigger (`matchThrow.ts`, the binoculars' `fireRefused`) as well as the thrower's `update` | §8.5 U2's capture: four down, the trigger held 5 s (the message three times or once); held in deep water while stepping out (placed or not); the controller's `+0x118` frame by frame (research 305's owed read of its writer) |
-| `DG_JAIL_DOORWAY_OWNERS_ADAPTATION` (viewer `net/startLine.ts`; 2026-11-28, DG-JAIL-DOORWAY) | §5.5 | the seven collision owners that shut Desert Glory's jail at its C4 doorway, by `CollisionOwner.path` (`access1/good_parts/di_good` and `di_otherside`, `di_outside_jail`, `di_jail_1`, `di_jail_3`, `building_wc2/di_stairwall`, `building_wc2/di_1fl_1`): a hand throw whose start has one of them between it and the body is not thrown (`throwStartWalled`: OT.R80's lines, the page's hand-open and the room's `throwGrenade` alike). An intentional divergence APPROVED by the owner (OT.R170, 2026-11-29), not parity: the original's release there is not measured (by §5.3's reading it lets it go; the capture's T2 stands against it for a standing toss) | an r0004 capture of a tap and of a right-lean toss pressed to MP6's `access1` from each side (does the grenade pass?) |
-| `DG_JAIL_DOORWAY_BOX_ADAPTATION` (viewer `net/startLine.ts`; 2026-11-28, DG-JAIL-DOORWAY) | §5.5 | `{ min: [1604, 50, 1238], max: [1684, 87.5, 1282] }`: the part of those owners the rule reads -- the jail's front wall from 19 u left of the C4 wall to 24 u right of it, floor to lintel, 19 u either side of its faces (the partition where a hand inside it still reaches past the front wall); outside it the same owners are walls like any other. The port's own extent, with no original | the owner's ruling (OT.R170) holds the rule's reach; retired with it if the general start rule (§5.5, the general case) is built |
+| `DG_JAIL_DOORWAY_OWNERS_ADAPTATION` (viewer `net/startLine.ts`; 2026-11-28, DG-JAIL-DOORWAY) | §5.5 | the seven collision owners that shut Desert Glory's jail at its C4 doorway, by `CollisionOwner.path` (`access1/good_parts/di_good` and `di_otherside`, `di_outside_jail`, `di_jail_1`, `di_jail_3`, `building_wc2/di_stairwall`, `building_wc2/di_1fl_1`): a hand throw whose start has one of them between it and the body is not thrown (`throwStartWalled`: OT.R80's lines) | the owner's ruling (OT.R170) |
+| `DG_JAIL_DOORWAY_BOX_ADAPTATION` (viewer `net/startLine.ts`; 2026-11-28, DG-JAIL-DOORWAY) | §5.5 | `{ min: [1604, 50, 1238], max: [1684, 87.5, 1282] }`: the part of those owners the rule reads | the owner's ruling (OT.R170) |
 
 ## 8. The claymore's limit (PARITY-2 PAR-96)
 
@@ -924,10 +667,7 @@ only PMNs and C4 has no limit but its pouch.
   original).
 - The wading refusal comes **before** the count (room.ts:4155, then :4156).
 - `detonate` (room.ts:4177-4192) asks no count (the kit must carry a claymore) and sets off claymores only: as
-  `FUN_005c0130`. The room has no slot selection, so the Detonator's gate is the page's alone.
-- The judgment is at the set-down (the page's `throw` at the placing's end), the original's at the press; since the
-  owner's claymore count cannot rise during the placing (one placing at a time) and can only fall (a claymore set off),
-  the room is never stricter than the original for the same placing (the same argument as research 312 §10.4).
+  `FUN_005c0130`. 
 
 **The page** (`packages/viewer/src/grenade.ts`):
 
@@ -973,7 +713,7 @@ functions (`placeCharge`, `startPlacing`; §8.6): the build rebases on NET-CAP i
 | B3 | **The room's order** (D4): the count before the water | `room.ts:4155-4156` swapped | -- | the same file: four claymores down and wading deeper than `maxWaterDepth`, a claymore -- tallied `charges down` (RED: `wading`) |
 | B4 | **The page counts claymores** (D2, D3): `placedCount` -> `claymoresDown()`, the SEAL's own claymores at rest, for all its uses: `startPlacing`'s refusal, the Detonator's gate (`gate`, `available`, `takeable('detonator')`, `takeDetonator`), and `stats().placed` (the instrument; renamed or documented as claymores); `SlotContext.chargesDown` -> `claymoresDown` (equipment.ts:60, :90) and its comment (equipment.ts:22). *The review's F1*: the page's `claymoresDown()` reads the same `CLAYMORE_COUNT_LIVE_READING` (B2), not a bare `state === 'rest'`. *The review's F3*: the rename reaches every literal caller -- `matchThrow.ts:349`, `:351`, `rocket.ts:151` (each `chargesDown: 0`), `equipment.test.ts:23-24`, `:50`, `:188` -- and turns `matchMount.test.ts:674` red, which pins `matchThrow.ts:351`'s `chargesDown: 0` by regex (its pattern follows the rename). `stats().placed` is **kept and documented** as the SEAL's claymores down, not renamed: four e2e specs read it (`grenade.spec.ts:286`, `remoteCombat.spec.ts:450`, `:525`, `replayEngine.spec.ts:388`), each over a claymore, so the count's change leaves them as they are | -- | `grenade.ts:712`, :718, :902, :912, :1105, :1202; `equipment.ts`; the callers named | `packages/viewer/test/grenade.test.ts`: four PMNs (or two C4 and two PMNs) of the SEAL's down, a claymore placed, no message (RED: refused with the message); one PMN down and no claymore -- `select('Detonator')` false and `takeable('detonator')` null (RED: true / 'Detonator'); controls: four claymores down, a PMN refused with the message; four claymores down, C4 planted. `equipment.test.ts`: the Detonator row under the renamed field; `matchMount.test.ts:674`'s pattern under it |
 | B5 | **Room and page on the same command** | the room's judge | the page's prediction | a bridged case (as `roomNetCap.test.ts`'s bridged block): the same kit and the same placings through the page and the room -- a claymore with four non-claymores down taken by both; a PMN with four claymores down refused by both (RED: both refuse the first) |
-| B6 | **The held trigger** (D5), or its name: either the page re-asks the claymore's and the PMN's fire every update while the trigger is held and the hand is `ready` (the message re-posted when its 2 s are out; the placing started when the count falls), or `CLAYMORE_HELD_TRIGGER_READING` (§8.5, U2) names the once-per-press model. *The review's F4*: the re-ask is not the count's alone -- the binoculars' test (D:L475305) and the water's bare return (D:L475318-475320) leave `+0x818` unraised as well, so a held trigger re-asks them too: held while stepping out of water deeper than `maxWaterDepth`, the original starts the placing with no new press. Ported, the re-ask re-runs the **whole** fire every update (the binoculars, the count, the water, in that order), not the count alone | -- (the room judges a set-down, not a press) | `grenade.ts` `pull`/`update`, `matchThrow.ts` `trigger` | `grenade.test.ts`: four claymores down, the trigger held 4.5 s -- the refusal posted three times (0, 2, 4 s) (RED: once); a fifth claymore's placing starts while held once one of the four is set off (RED); wading deeper than `maxWaterDepth` with the trigger held, then the feet out of the water -- the placing starts while held (RED: not started) |
+| B6 | **The held trigger** (D5), or its name: either the page re-asks the claymore's and the PMN's fire every update while the trigger is held and the hand is `ready` (the message re-posted when its 2 s are out; the placing started when the count falls), or `CLAYMORE_HELD_TRIGGER_READING` (§8.5, U2) names the once-per-press model. *The review's F4*: the re-ask is not the count's alone -- the binoculars' test (D:L475305) and the water's bare return (D:L475318-475320) leave `+0x818` unraised as well, so a held trigger re-asks them too: held while stepping out of water deeper than `maxWaterDepth`, the original starts the placing with no new press. Ported, the re-ask re-runs the **whole** fire every update (the binoculars, the count, the water, in that order), not the count alone | -- | `grenade.ts` `pull`/`update`, `matchThrow.ts` `trigger` | `grenade.test.ts`: four claymores down, the trigger held 4.5 s -- the refusal posted three times (0, 2, 4 s) (RED: once); a fifth claymore's placing starts while held once one of the four is set off (RED); wading deeper than `maxWaterDepth` with the trigger held, then the feet out of the water -- the placing starts while held (RED: not started) |
 | B7 | **The notes** (D6): research 85 §9.7.1's "the SEAL's charges down" and research 94 §C5.3's "four charges of the SEAL's down" corrected to "the SEAL's claymores", with history kept; the code comments with B2 and B4. *The review's F3*: also research 95's two rows that name `chargesDown` as `FUN_003cc1f0`'s count (`95-the-armory.md:1123`, `TAKEOVER_ROW_READING`; `:1125`, `DEPARTED_CHARGES_READING`) and research 231:124 (`placedCount` as the Detonator's gate) -- each to the renamed count and "claymores", history kept | -- | -- | -- |
 
 B1-B5 and B7 are the row; B6 can be split to its own row if the seat prefers (it touches the trigger's path, not the

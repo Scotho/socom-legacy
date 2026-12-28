@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PAGE_RULES, TIERS, at, declsOf, fontSizeOf, rem, ruleApplies, type MediaEnv } from './cascade';
+import { PAGE_RULES, SIGNIN_RULES, TIERS, at, declsOf, fontSizeOf, rem, ruleApplies, type MediaEnv } from './cascade';
 
 /**
  * LATER 284 (ii) and (iii) (the modern UI on phones; product track: a browser adaptation, the launcher's layout, nothing of
@@ -47,7 +47,7 @@ describe('LATER 284 (ii): a short landscape wider than 760 px takes the compact 
 });
 
 describe('LATER 284 (iii): the launcher keyboard hidden on touch only in the phone layouts', () => {
-  const hiding = PAGE_RULES.filter((r) => r.sel.some((s) => /:not\(\[data-input="pad"\]\)(:not\([^)]*\))*\s+\.cx-osk$/.test(s)) && /display:\s*none/.test(r.body));
+  const hiding = PAGE_RULES.filter((r) => r.sel.some((s) => /:not\(\[data-input="pad"\]\)(:not\([^)]*\))*\s+\.cx-osk$/.test(s) && !s.includes('[data-own-keys]')) && /display:\s*none/.test(r.body));   // LATER 3236's, by its button: `./ownKeys.test.ts`
   const hidden = (env: MediaEnv): boolean => hiding.some((r) => ruleApplies(r, env));
   it('the sheet has the rule', () => { expect(hiding.length).toBeGreaterThan(0); });
   // box osk284-2940b9060: hiding the keyboard AT the press reflowed the dialog under the finger and the tap's click landed on
@@ -59,12 +59,34 @@ describe('LATER 284 (iii): the launcher keyboard hidden on touch only in the pho
     expect(hidden({ w: 390, h: 844, pointer: 'coarse' })).toBe(true);
     expect(hidden({ w: 844, h: 390, pointer: 'coarse' })).toBe(true);
   });
-  it('a touch tablet (1024x1366, 1366x1024) keeps the keyboard', () => {
+  it('a touch tablet (1024x1366, 1366x1024) keeps the keyboard (Search, the text field; the sign-in: below)', () => {
     expect(hidden({ w: 1024, h: 1366, pointer: 'coarse' })).toBe(false);
     expect(hidden({ w: 1366, h: 1024, pointer: 'coarse' })).toBe(false);
   });
   it('a fine pointer at a phone size keeps it (a narrow desktop window)', () => {
     expect(hidden({ w: 390, h: 844, pointer: 'fine' })).toBe(false);
     expect(hidden({ w: 844, h: 390, pointer: 'fine' })).toBe(false);
+  });
+});
+
+/**
+ * LATER 2966: the sign-in's own sheet (`src/console/signIn.css`) outranks those rules, which no unit test read, and the owner
+ * accepted what it does on 2026-12-22 ("tablet should use their own keyboards, for sure"; "that one sounds good").
+ */
+describe('LATER 2966: the sign-in sheet', () => {
+  const last = (sel: string, prop: string, env: MediaEnv): string | null => {
+    let v: string | null = null;
+    for (const r of SIGNIN_RULES) if (r.sel.includes(sel) && ruleApplies(r, env)) for (const [n, d] of declsOf(r.body)) if (n === prop) v = d;
+    return v;
+  };
+  it('its on-screen keyboard is a pad\'s only, at every size, and waits for the press that turned the mode', () => {
+    const hiding = SIGNIN_RULES.filter((r) => r.sel.some((s) => s.endsWith(' .cx-signin .cx-osk')) && /display:\s*none/.test(r.body));
+    expect(hiding.map((r) => [r.sel, r.media])).toEqual([[[':root[data-console]:not([data-input="pad"]):not([data-osk-hold]) .cx-signin .cx-osk'], []]]);
+  });
+  it('its keys are 38 px or 2.9rem and its bar thin, on a phone as elsewhere', () => {
+    for (const env of [{ w: 390, h: 844 }, { w: 844, h: 390 }, { w: 1024, h: 1366 }] as MediaEnv[]) {
+      expect(last('.cx-signin .cx-osk__key', 'min-height', env)).toBe('max(38px, 2.9rem)');
+      expect(last('.cx-signin.s2u-sheet', 'scrollbar-width', env)).toBe('thin');
+    }
   });
 });

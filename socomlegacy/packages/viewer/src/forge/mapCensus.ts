@@ -9,7 +9,7 @@ import { doorTemplates } from './placedDoors';
 import { turretTemplates } from './turrets';
 import { flareTemplates } from './placedFlares';
 import { scriptEffectsOf, scriptSoundsOf } from './scriptAssets';
-import { skyPartsOf } from './skyDome';
+import { skyMeshesOf } from './skyDome';
 
 /**
  * Which disc maps hold doors, turrets and hostages (a browser adaptation, FG.R2, no original): the Inspector's Map choice
@@ -52,7 +52,7 @@ export function censusOf(map: Pick<LoadedMap, 'doors' | 'turrets' | 'types'>): M
     flare: 'props' in map ? flareTemplates(map as LoadedMap, (map as LoadedMap).archive).length : 0,
     sound: scriptSoundsOf(programsOf(map)).length, effect: scriptEffectsOf(programsOf(map)).length,
     ambient: 'meta' in map ? ambientProgramsOf(map as LoadedMap).length : 0,
-    sky: 'world' in map ? skyPartsOf(map as LoadedMap).length : 0 };
+    sky: 'world' in map ? skyMeshesOf(map as LoadedMap).length : 0 };
 }
 
 /** A map's mission programs (`MapMeta.scene.programs`), none on a map built by hand. */
@@ -85,8 +85,8 @@ export function copiesOf(map: LoadedMap): MapCopies {
     effect: scriptEffectsOf(programsOf(map)).map((n) => [n, n] as const),
     // Its ambient effects (`./forgeObjects`): each by name, its label what it does and where it sits on its own map.
     ambient: ambientProgramsOf(map).map((a) => [a.name, `${a.name} · ${[a.particles ? 'particles' : '', a.sound ? 'sound' : '', a.light ? 'light' : ''].filter(Boolean).join(' + ')} · ${a.root ?? 'whole map'}`] as const),
-    // Its sky dome's parts (`./skyDome` `skyPartsOf`): a part each, by its texture -- the Sky choice greys a map with none.
-    sky: (map.world ? skyPartsOf(map) : []).map((p, i) => [String(i), p.textureName ?? ''] as const),
+    // Its sky dome's parts, world parts and props (`./skyDome` `skyMeshesOf`): a part each, by its texture -- the Sky choice greys a map with none.
+    sky: (map.world ? skyMeshesOf(map) : []).map((p, i) => [String(i), p.textureName ?? ''] as const),
   };
 }
 

@@ -171,7 +171,7 @@ The state is `seal+0x174` == 5 (reCOM `SEAL_STATE::stateClimbLadder`, `zSeal/zse
 - **At the foot** (the tall quad, `seal+0x1331` = 0), `FUN_005b1c80` (decomp 468183) -> `FUN_0057f880`: "Climb ladder"
   at time 0 and "Stand -> Ladder" over it on layer 5; the SEAL aligned on the midpoint of the quad's horizontal edge
   (consecutive vertices within 0.01 in y), facing -normal, the root's target at feet + 15.6 (`0x4179999a`) -- the
-  climb's key-0 root, 15.58 [data].
+  climb's key-0 root, 15.58 [data]; the mount's end then sets the root at the standing height + 15.3 (section 2.11).
 - **At the head** (the short quad, `0x1331` = 1), `FUN_0057f690`: "Climb off ladder" played backwards (the reverse
   flag: `FUN_0028c160` negates the rate and starts at the end), after "180" (decomp 468243) when facing away.
 - **Climbing**, `FUN_00584240` (decomp 443742; the state-5 case of `FUN_005870e0`, 445180): the clip's rate is the
@@ -183,14 +183,15 @@ The state is `seal+0x174` == 5 (reCOM `SEAL_STATE::stateClimbLadder`, `zSeal/zse
   `actor+0x20` on a climb is owed. This section's earlier 7.59 left K out]. A rung is 5 units (two `ladder_rung`
   callbacks a 10-unit cycle). No turning
   (`NoTurn`, `FUN_0054f7e0` decomp 417605), the lateral stick zeroed (`FUN_00550ef0`, 418157 and 418343).
-- **The head.** At each cycle's end in state 5 (decomp 418140, `FUN_005b10b0`) with the stick at 0.03 or more
-  (`DAT_003f3428`), `FUN_005b0eb0` casts a ray 11 along the facing from the root raised by the climb-off's offset less
-  1; with no `appflags` 2 polygon hit, "Climb off ladder" plays forward and at its end (`FUN_00588bc0`, decomp 446544)
+- **The head** [corrected by section 2.11]. Each frame in state 5 (decomp 418140, `FUN_005b10b0`) with the stick at 0.03 or
+  more (`DAT_003f3428`), `FUN_005b0eb0` casts a one-sided ray 11 along the facing from the root raised by the climb-off's
+  `refPt` y (8.824) less 1; its nearest hit no `appflags` 2 polygon, "Climb off ladder" plays forward and at its end (`FUN_00588bc0`, decomp 446544)
   the SEAL is set on the top and the ladder released (`FUN_0059d750`). A climb off that would collide (radius 15 or
-  19.1, `FUN_0054f7e0`) is reversed back onto the ladder (`FUN_0057f5b0`) -- not modelled. The viewer reads "the
-  offset" as the climb-off's rise (18.91): the ray at root + 17.91 clears the short quad's top exactly when the hips
-  stand 7.9 under the deck, which puts them 11.0 over it at the clip's end -- the standing root [derived].
-- **The foot.** A stick back with the feet under the ground + 1.0 plays "Stand -> Ladder" backwards.
+  19.1, `FUN_0054f7e0`) is reversed back onto the ladder (`FUN_0057f5b0`) -- not modelled. *Was:* asked "at each
+  cycle's end", and "the offset" read as the climb-off's rise (18.91), the ray at root + 17.91 clearing the short quad's
+  top: neither is the original's (section 2.11).
+- **The foot.** A stick back with the original's body (`+0x20`, over the port's feet by section 2.11's frame) under the ground
+  + 1.0 plays "Stand -> Ladder" backwards. *Was:* "the feet".
 - **The slide.** The action button's context action 0x10 (bit `1 << 16` of `seal+0xed4`), labelled "LADDER SLIDE"
   (0x3e4de8) beside ACTION and CLIMB (`FUN_0021ded0`, decomp 73601): `FUN_00592d50` (452108) -> `FUN_0057f530` (only
   while "Climb ladder" plays) -> `FUN_0057f3e0`: "Ladder -> slide" then "Ladderslide", falling at **gravity x 0.8**
@@ -321,7 +322,10 @@ login is back.
 - **U7 proper**: the stick held into the rungs 3 s with no Cross (expect no mount), with a pad log beside the frames.
 - **`LADDER_OCCUPANCY_READING`**: two consoles, one SEAL on the ladder: whether CLIMB shows for the second at its foot.
 
-**R4P-R1 (AS-01): r0004's pending-climb word -- met by construction (2026-11-24) [reading, pending review].** r0004 adds
+**R4P-R1 (AS-01): r0004's pending-climb word -- met by construction (2026-11-24) [reading, pending review]; BUILT
+2026-12-15 (R4-LADDER head 2, research 391 s2.9): a page in a room is the room's guest -- its press asks, the word
+counts down, and the mount waits for the room's grant (`Command.climbTake`); offline, a bot and the solo room's player
+still mount on the press (the grant within the ask), which `ladderWord.test.ts` keeps pinned.** r0004 adds
 a word r0001 lacks: `CZSealBody +0x1334` (`ladder_request_timeout`; r0004's own offset, not the shifted band's). A ladder
 request writes 150 to it (`FUN_005b8920`, D4:L509829 on the offline path, D4:L509838 on the online one); state 1 of
 `FUN_005b76d0` counts it down each tick and at 0 drops the request (D4:L509088-509097); the grant re-checks the mount
@@ -397,8 +401,8 @@ the span).
 (r0004 0x5b6718-0x5b67f4) and its inserted raise is 0 for state 5 (0x5b67f8-0x5b6844); those clips' root translation is
 unread. Settled by the clips' root keys on the disc or one rig read of the query's origin during a climb.
 
-**The foot mount's end** [reading; the capture re-read by a reviewer]: the port's mount ends at the y of the press -- the walk's
-height, its soil offset included. Two reads of r0004 by seat-kill's key jobs (outside the repository; their substance
+**The foot mount's end** [reading; the capture re-read by a reviewer; built by HS-077, section 2.11]: the port's mount ended at
+the y of the press -- the walk's height, its soil offset included. Two reads of r0004 by seat-kill's key jobs (outside the repository; their substance
 here): "Stand -> Ladder" (r0004 0x584de0 = r0001 `FUN_0057f880`) writes no height through the walk-in; the grounded
 floor law runs through it (clip 0x2c is not exempt at 0x5b5660) and lands on the record's y PLUS the floor material's
 soil offset (0x5a1264-0x5a1278), which is the walk's own height; and at the mount's END the pop (0x58f040, r0004
@@ -418,7 +422,8 @@ re-review, which verified the hash and every MP64 row:
   at the step-off. The PS2 has a floor in that column.
 - The port's press height 48.05 at MP64's foot is the PORT's number (the census, `ladderFoot.devdisc.test.ts`, this
   branch), not the capture's; it equals the PS2's standing height there.
-The port does NOT build the pop or the rise before it: its body starts on the rungs at the press height (open (1b)).
+The port builds the pop since HS-077 (section 2.11): its feet end 0.28 under the standing height, the original's body 3.813
+over it. *Was:* "The port does NOT build the pop or the rise before it: its body starts on the rungs at the press height".
 
 The census's ten ladders that fell before the fix (a foot mount pulled straight back): MP2 `ldr/ladderdown`, MP8
 `climb05`, MP10 `myladder` (676.44, 1682.32) and (2083.73, 1691.17), MP53 `ladder`, MP61 `ladder` (434.17, 1448.78)
@@ -433,7 +438,7 @@ missing frame re-runs the put-back, so the body would stay on the record's point
 fold delta F3]. On the miss frame itself the original lands or steps off first (its move task, r0004 0x2a0930: the fall
 law 0x5b5874, the climb 0x58c9c8) and the read task's put-back (0x2a06a0) comes last; the port puts back first so its
 clip starts where the original's frame ends; (1b) the mount's end pop is READ (0x58f2a8-0x58f350, +3.8129, matched 9/9 by
-`LADDER-PC3`) and not built; what it means for the port's ladder height and the foot test's `FOOT_CLEAR` is open, and
+`LADDER-PC3`) and BUILT with the foot test's height (HS-077, section 2.11; closed), while
 U2's `+0x2e4` / `+0x404` per frame through a foot mount stay owed (`+0x20` is in the record); (1c) the miss also zeroes
 `+0x1344` (0x5b6454): READ since (L253 / R4P-240, atlas-parity's second read c2d5527c8e and seat-kill's review): it is the slope slide's speed in r0004 (r0001 `+0x1340`, the shifted band; written by r0004 0x553be0; zeroed by ProcessDownProbe's miss, r0004 `FUN_005b6200` D4:L508319, for every state), zeroed with `+0x111c` (0x5b6480) by the probe's miss for every state, and the port's ladder put-back now stops the slide (`Walker.stopSlopeSlide`), unconditionally as the walk's: the gate byte 0x40a390 reads 1 in the image with no writer and 1 running (IQ-120, Q108-PC2). *Was:* "what it holds is unread, and the port touches no speed on a miss"; (2) the addendum's U1 / U2 (its own list of what it
 did not settle); (3) what a top mount over a floorless column looks like running (the port: each miss puts the body
@@ -476,6 +481,330 @@ the slide, its landing, the climb-off and the step-off refused; the ground not; 
 `test/roomLadderReload.test.ts` (the room's drop, the magazine unchanged, the page's `stale`). The word at 0x409cb0 is "180" (its writer 0x5e97a8 stores the name lookup of
 the string at 0x661528): the 180 before a head mount is refused too; the word at 0x40a0d8 is "dive_to_prone" (the
 gate's test 6 is the dive's).
+
+### 2.9 A disabled ladder and a cached contact (MAPS, 2026-12-10) [reading, pending review; port regression]
+
+Sujo's `RUN/MP61.ZDB` `destroy_strike_2` turns off `worldmodel/ladder_astrike2` (research 174 section 4).
+Guidance's `RUN/MP82.ZDB` `destroy_ladderhit` turns off `worldmodel/ladder_hit` (research 175 section 5.7). The
+dev-disc regression derives each target from the decoded program's inactive operation and its placed references,
+then runs that program against the map's own collision geometry. No radio/menu or damage delivery is involved.
+
+**The source gate.** `FUN_002d3030` D:L175073-175074 tests `m_active` and `m_hasDI` before a node's polygons and its
+children (D:L175383-175389); `FUN_002d2890` D:L174789-174792 has the same gate (research 422 section 2.3; re-read
+2026-12-10). The port already applies it through `modelGate`: fresh rays and the mover's refreshed wall cache find
+no disabled collision. `WorldState` writes effective ancestor activity into each owner's flags. This is the existing
+collision reading, not evidence of another activity test inside the original ladder offer or contact-drop function.
+The inspected retained-contact paths (`FUN_005b3890` D:L468975-469005, `FUN_005b3ce0` D:L469121-469240,
+`FUN_005b4b40` D:L469598-469665) do not establish how a scripted removal clears an original actor's old contact;
+that remains untraced and uncaptured.
+
+**The port defect and repair.** `Traversal` retained both its ladder contact and the previous move's hits after an
+owner was disabled. Distance/facing alone could keep that contact valid, so a new CLIMB offer and Action press
+mounted the cached span even though fresh collision queries rejected it. The cached span list alone was not enough
+to reproduce this: a fresh arrival after removal already found no ladder. `traversal.ts` now checks the held ladder
+contact and the previous hits used for a ladder offer against their live owner's `modelGate`. Its shared per-grid
+index keeps polygon-to-owner associations, never active flags. The stable span geometry stays cached, and a restored
+owner can offer the same ladder again. Two halves, of two confidences (corrected 2026-12-14, the fresh reader's F4;
+*was*: "cache coherence in the port with its existing collision rule", and the carried commit's "not a new rule of the
+original's"): the filter on the previous move's hits is the original's gate in the original's order -- a disabled
+node's polygons are never hit, so the move the original makes after a removal has no such hit; dropping a ladder
+contact the mover ALREADY HOLDS is the port's own reading, `LADDER_CONTACT_REMOVAL_READING` (`traversal.ts`, section
+7.2): the original's handling of a contact stored before a scripted removal is untraced (above), and it may keep it and
+offer a ghost mount. What settles it is in the Unread list below.
+
+**Replay review correction.** The first repair (`4bc5abef5f`) resolved polygon identity alone. `Walker.saveState` /
+`restoreState` deep-copy the hit polygons, and `WalkMode.rerunFrom` resets the traversal before restoring that walker:
+an active ladder's replayed press then failed to mount. The index now also resolves the copied polygon's stable node
+path to its live collision owner (`groundPolygons` writes the owner's path). Both lookup paths read the current
+flags, so a replay mounts an active ladder, refuses an owner or ancestor disabled since the snapshot, and mounts
+after a world reset. No snapshot or replay machinery was changed.
+
+**A rewind with no wall hit on the last move (the review of record's (5), 2026-12-14; reading, pending review).** A
+body backing off the rungs still facing them keeps the walker's stored contact (`FUN_005b3890` D:L468975-469005) with
+no wall hit on its last move and a velocity that skips the still ray; the live offer stands, since `keepContact` copies
+the stored contact into `Traversal` at each tick's end. A rewind resets the traversal, then restores the walker, and
+the first replayed press checked the offer before `keepContact` ran: no copy, no offer, the press lost. The original's
+offer reads the actor's one contact (`+0x1090`, `FUN_005b3ce0` D:L469121-469132), so `offerLadder` now reads the
+walker's stored contact first whenever `Traversal` holds none (`WALL_BODY_READING` 'segments'), then the live owner
+gate. `ladderActivity.test.ts`'s rewind case failed before (the active ladder) and passes; its removed-ladder twin held
+before and holds. No `walk.ts` change. Codex's (5), the same day: the rewind resets the traversal only when it is busy
+or posed (`walk.ts` `rerunFrom`), so an idle traversal keeps a later live tick's copy (a plain wall's, in the test) and
+bypassed the restored contact. `offerLadder` now reads the walker's stored contact on every tick, not only with no
+copy. This is the original's single `+0x1090`; the copy `keepContact` makes stays for the plan. The test drives the
+rewind's own rule on the traversal's predicates. Every `WalkMode` rewind lays something on the body (a knock, a dance,
+a door hold), so none leaves it bare.
+
+**Verification.** `viewer/test/ladderActivity.test.ts` reproduces direct-owner and ancestor removal with a retained
+offer, a press before previous wall hits are replaced, the unaffected neighbouring ladder, restoration, and a fresh
+arrival. Before the repair, the retained offers stayed visible and the next press mounted. The dev-disc pair
+(`viewer/test/ladderActivity.devdisc.test.ts`) also reproduced both stale offers and mounts on MP61 and MP82 before
+the repair; afterward both refuse the new mounts and the same traversals mount after `WorldState.reset`. These are
+port regression tests and disc transcriptions, not measurements of the original running. The standalone program
+runs have no damage hooks, so a blast knock cannot hide the stale-contact failure.
+The unit file also holds the replay review's reset/restore seam with copied contact polygons: the active and
+restored-world mount cases failed before the path lookup, while the disabled-owner and disabled-ancestor refusals
+passed; all pass with it. A lateral input prevents a fresh still-body ray from masking the copied-contact case.
+
+**Occupied ladders are unchanged.** The new gate is asked only before a new offer/mount. No fall, dismount, cancellation,
+or occupied-ladder state was added for removal. The existing blast-knock release (`net/blast.ts`,
+`KNOCK_LADDER_STATE_READING`) is separate evidence: it does not settle removal without a delivered knock. Research
+175's occupied-ladder question remains open.
+
+**Unread** (what the original does, not traced; each a capture of the original running):
+1. A held contact across a scripted removal (`LADDER_CONTACT_REMOVAL_READING`, the port: 'dropped'). Capture: stand
+   offered CLIMB at Foxtrot's ladder (MP61 `worldmodel/ladder_astrike2`) when its strike lands (`destroy_strike_2`),
+   then press Action: is the mount still offered, and taken?
+2. A body already on a ladder, or mounting it, when the ladder is removed (LATER-graded, the fresh reader's F5; research
+   175's open "ladder occupancy" and "mid-ladder interruption", its section 9 table). The port: it stays on and climbs the
+   removed span, or finishes the mount -- those states advance before the new-offer gate (`Traversal.step`) and no
+   removal ends them; only a delivered blast knock does (`KNOCK_LADDER_STATE_READING`). Capture: climb Foxtrot's ladder
+   (MP61) and hold mid-span when `destroy_strike_2` lands, and again pressing Action into the mount at that tick: does
+   the body fall, dismount or keep climbing?
+
+### 2.10 MP62's ladders under `g253` in r0004 (A17, atlas LEADS L115, 2026-12-19) [reading, pending review; the disc read 2026-12-19; a capture owed]
+
+"D" is r0001's export (`game/analysis/socom2_game.elf.decomp.c`), "D4" r0004's (`socom2_game_r0004.elf.decomp.c`).
+r0004 is the specification; r0001's behaviour is r0001, superseded by r0004 (OT.R97). Read only; nothing built.
+
+**What r0004 adds** to the ladder table's builder (r0001 `FUN_002a9260` D:L150355-150394, section 2.1; r0004
+`FUN_002aaa50`). Before the table pass, and only when the mission's name (`+0x1c`) is `mp62` without case
+(`FUN_00198b80` against the string at 0x41c710, D4:L158821-158823), it walks every node: at the node's first class-2
+(ladder) polygon (D4:L158829-158830) it takes the node's parent (`+0x64`) and, when the parent's name (`+0x90`) is
+exactly `g253` (`FUN_00198f18` against 0x41c718, D4:L158832-158833), appends every polygon pointer of the node's list
+(`+0x74`: count `+0x78`, data `+0x7c`) at the end of the parent's list (`FUN_001fe340`, D4:L158834-158841), then
+empties the node's list (D4:L158842-158845) with four r0004-only helpers: `FUN_002ab240` a zeroed temporary list
+(D4:L159083), `FUN_002ab230` the node's count to 0 (D4:L159073), `FUN_002ab1f0` the node's list swapped with the
+temporary (D4:L159047), `FUN_002ab180` the temporary's buffer freed (D4:L159030). The entries are pointers: the same
+polygon objects change lists; no vertex is copied or transformed. The table pass after it (D4:L158854-158893) is
+r0001's: one 0x28-byte record a node with a class-2 polygon, found by node (`FUN_002aa8e0`, D4:L158724, `+0x18`), its
+box the node's OWN bound (`+0x40`, or an ancestor's when `+0x5f`'s bit says so, `FUN_002630c0` D4:L116851; its eight
+corners `FUN_002ab070`, carried by the world matrix composed up to the root `FUN_0032df90` D4:L233197 with
+`FUN_002ab040`, boxed by `FUN_002aaf10`, D4:L158865-158870), occupancy `+0x1c` 0, holder `+0x20` empty, id `+0x24` its
+index (D4:L158872-158884). So after the move `g253` is registered and its children are not.
+
+**What reads the moved pieces.** Two things beside the table read a node's polygon list:
+- **The collision walk** tests a node's list in that node's own frame and names that node the contact's owner: r0001
+  `FUN_002d2890` (the query carried into the node's frame D:L174799-174800, the node's bound tested D:L174801, its
+  polygons D:L174839-174888, the owner written D:L174888, the children D:L174899-174903); r0004 `FUN_002ef7a0` the
+  same (D4:L195289-195292, D4:L195330-195379, D4:L195394). After the move a `climbme` piece is tested in `g253`'s
+  frame, behind `g253`'s bound, and its contact's owner is `g253`. Two gates of the walk hold for `g253`: a node is
+  walked only with flag `+0x5c` bit 0 and `+0x5d` bit 4 set (D4:L195280-195281), and `0x80001051` has both; and the
+  moved quads are tested under the parent list's own byte `+0x80` (its back-face bit 1, D4:L195323-195328; its
+  stop-at-first bit 0, D4:L195381), which the four helpers do not copy. `g253`'s `+0x80` was not read; the span and its
+  cap meet only at an edge, so no effect is expected of it.
+- **The ladder paths** look the record up by the contact's owner node at depth 1 (the offer `FUN_005b3ce0`
+  D:L469165-469173, occupancy under 1; the deep ladder sheet's R4 and O4, `docs/plans/reviews/2026-11-10-fable-seat/
+  second-reader/DEEP-LADDER-RULE-SHEET.md`, which lists r0004's six sites), and the mount walks the record's node's
+  polygons in list order and takes the FIRST whose height extent fits (at most 15 for a head mount, over 15 for a foot
+  mount), its plane and normal from that polygon (`FUN_005b1c80` D:L468088-468183; the sheet's M2, M3; r0004
+  `FUN_005b7f80` D4:L509311 on, the same, read by the landing's reader 2026-12-22).
+
+**The answers.**
+1. **Four nodes named `g253`, one ladder each** (the disc's data through the readers, a reading: `RUN/MP62.ZDB`'s
+   `MP62_GEO.ZED` read by `parseZdb`/`zdbMember`/`Zar.parse` and `parseSceneGraph`, every node of its 36 models walked,
+   placed by `flattenScene`/`placeCollision` and found by `findLadders`; held by the dev-disc test `packages/scene/test/mp62LaddersDisc.test.ts`,
+   2026-12-22). Exactly four nodes are named `g253`, all direct children of `worldmodel`, type 1 (generic), flags
+   `0x80001051`, no polygon of their own. Each has two children in this order, both type 1 with no children, each
+   holding ONE class-2 (`appflags` 2, `m_ditype` 2) quad, each at the IDENTITY local matrix:
+   `g220` (the cap: local y 75.2952 to 85.2453, 9.95 tall) and `climbme` (the span: local y 0 to 75.2952). The planes
+   are local x 3.4957 to 3.5187, z -6.0021 to 1.9978 (8 wide).
+
+   | `g253` | its matrix (rows 0-2; row 3 the translation) | its bound (`bbox`, model space, min / max) | the ladder (2.2's row) |
+   |---|---|---|---|
+   | 1st | identity; (1688.7277, 200.4467, 1903.9259) | (3.4957, 0, -6.0021) / (3.5187, 85.2453, 1.9978) | x 1692.2 z 1901.9, 200.4 to 275.7 |
+   | 2nd | identity; (1345.4843, 201.2859, 1397.6328) | the same | x 1349.0 z 1395.6, 201.3 to 276.6 |
+   | 3rd | identity; (2625.4841, 205.2673, 1395.9561) | the same | x 2629.0 z 1394.0, 205.3 to 280.6 |
+   | 4th | a quarter turn about y (rows `0 0 -1`, `0 1 0`, `1 0 0`); (1856.806, 174.8894, 1100.1571) | (-3.5187, 0, -6.0021) / (-3.4957, 90.2453, 1.9978) | x 1854.8 z 1103.7, 174.9 to 255.2 |
+
+   On the 4th the cap is local y 80.2952 to 90.2453 and the span 0 to 80.2952, at local x -3.4957 to -3.5187. The
+   children's own bounds are their quad's. The reader's `bbox` is `tag_NODE_PARAMS`' box at file offset 64, after the
+   64-byte matrix (`scene/src/sceneGraph.ts:15`); that it is the bound the CNode holds at `+0x40` is the natural layout,
+   not re-read in the constructor. No other node of MP62 holds a class-2 polygon (eight quads in all, all eight under
+   the four `g253`), and r0004's MP62 node edits (`scene/src/r0004MapPatchTable.ts`, `mp62`) add no class-2 polygon
+   and touch no `g253`, `g220` or `climbme`.
+2. **The case: neither (a) nor (b) across ladders; per ladder, the cap joined to its span** (the effect: reading,
+   pending review). For all four `g253` alike:
+   - not (a): both children sit at the identity, so the moved quads are the same quads in the same place, tested in
+     `g253`'s frame, behind `g253`'s bound, which is the union of the two children's;
+   - not (b) as asked: each `g253` holds one ladder's pieces, so no two of the four ladders share a record;
+   - the parenthetical of (b), within one ladder: r0001 registers TWO records per MP62 ladder, the cap's `g220` and the
+     span's `climbme` (eight on the map, `FUN_002a9260` D:L150355-150394), and r0004's pre-pass (`FUN_002aaa50`
+     D4:L158821-158853) joins them into ONE, `g253`'s (four on the map): one occupancy and one holder over the span and
+     its cap, the contact's owner `g253` whichever quad is touched, and a mount that finds the cap for a head mount and
+     the span for a foot mount in the one list (one polygon of each height, so the list's order -- the node
+     registry's, `DAT_0045f668`, D4:L158823-158851, not read -- does not change which is taken). Under r0001 a contact
+     with the cap answered the cap's record, whose list has no span, and a contact with the span the span's, whose list
+     has no cap; a second SEAL could take the other record of the same ladder. Why MP62 alone is not known: the code
+     tests only the two names, and the other maps' cap nodes were not read.
+   **What a player sees differ from the port today: nothing.** `findLadders` already groups each `g253`'s cap and
+   span into one ladder (same plane, within `SAME` + the half width; its path the span's, `worldmodel/g253/climbme`),
+   so the port has four MP62 ladders, each the span with its cap, one SEAL each through `ladderHostHandles` -- r0004's
+   four records. The record's box (`g253`'s bound against r0001's two) is read only by the AI: its nearest-ladder pick
+   (`FUN_002a8f50`, section 2.1) and its ladder climb, which takes the box's two points as the ladder's ends (r0001
+   `CSealCtrlAi::LadderClimbTick`, `docs/atlas/decomp/tree/src/gamez/zseal/seal_ai.cpp:7230-7250`; the r0004 twin not
+   opened). The port's records keep no box.
+3. **What the port does.** `findLadders` (`scene/src/ladder.ts:85-104`) groups the hull's `APP_LADDER` polygons by
+   plane and place in world space, each polygon placed by its own node's world matrix (`placeCollision`,
+   `scene/src/buildScene.ts:365-376`), with no owner node, no record id and no mp62 or `g253` test: MP62 gives four
+   ladders, each with its own plane, mount and occupancy. Its consumers key a ladder by its index in that list: the
+   traversal (viewer `traversal.ts`: its `findLadders` call; its climb offer refuses a ladder whose console count is 1
+   or more, so occupancy is kept per ladder, and `LADDER_OCCUPANCY_READING`'s `'not modelled'` there is a stale leftover
+   to retire on its own), the ladder request and its host records (viewer `ladderRequest.ts` `LadderHostRecords`,
+   `ladderHostHandles`), the room's host (match `room.ts` `ladderHost`), the sight (viewer `ladderSight.ts`), the wire's
+   `climbOk` (viewer `net/protocol.ts`) and the forge (viewer `forge/mapCensus.ts`, `forge/page.ts`). Under (b) the port's four records would have to
+   answer as one in the room's host and on the page (`match/src/room.ts` is the merge seat's); under (a) the port's
+   MP62 planes would move. The Xbox prototype (`viewer/src/xboxPrototype/`) keeps no ladder table or finder of its
+   own: it asks the traversal's `onLadder` (`walkingObjectives.ts`) and plays its ladder sounds
+   (`sound.ts`, `keptSilent.ts`).
+
+**No build.** The disc's read settles it (2026-12-19): the port's `findLadders` already holds MP62 as r0004 does, one
+record a ladder over its span and cap, so nothing is changed and no constant is named; r0001's eight records are
+r0001, superseded by r0004 (OT.R97), and the port never had them. **What a capture would prove** (the lead's, r0004 on
+MP62): one SEAL on a ladder's span and a second offered the same ladder at its cap's height -- refused CLIMB under
+r0004 (one record), offered under r0001 (two); and two SEALs on two different MP62 ladders at once, both offered (four
+records, not one).
+
+### 2.11 The ladder's head test and the heights its mounts end at (HS-077, LATER 2424, 2026-12-22) [reading, pending review; the head and the mounts' ends held to two captures]
+
+The player report: the climb off at a ladder's head comes late, at one phase of the climb whatever the ladder. Read at
+r0004 (reader r1, then re-opened at each line by the builder), the captures LADDER-PC3 (s2.7) and BLAST-LADDER-EXIT-r0004
+(MP5, one console; zip sha256 `0d945469fb506727338d58b4c162d590a9fdbdb8b07f399838fd989f9ef953f2`, external).
+
+**The frame, once.** On the rungs both games hang the same root (15.58, "Climb ladder" at key 0). The original's body
+(`+0x20`) is 11.487 under it (`FUN_005a0af0`, D4:L497477-497485; the cap `HANG_ROOT_CAP_READING` holds), the port's feet
+(`state.y`) 15.58 under it: **the original's body = the port's feet + 4.093** (viewer `ladderBodyUp`). The controller's
+ruling keeps the port's feet where they are, since the camera, the hull, the hit volumes and the wire read them; every
+height below is the original's less 4.093. The slide is in the original's frame (its root 11.44).
+
+- **The head.** Each frame in state 5 with the climb clip playing, before the floor law and the climb (`FUN_00556050`
+  D4:L456832-456837, the floor law D4:L456861), a stick at 0.03 or more (`FUN_005b6f60` D4:L508789-508813) casts a level
+  ray 11 along the facing from the root raised by the climb off's **`refPt` y less 1**: 8.824 - 1 = 7.824
+  (`FUN_005b6d60` D4:L508693-508783; r0001 `FUN_005b0eb0` D:L467450). That is 19.311 over the original's body, 23.404
+  over the port's feet. Blocked only if the **nearest** hit is an `appflags` 2 polygon; a hit on anything else, or none,
+  is clear -- but only a surface a movement query takes is hit at all: bit 1 set, bit 18 (`m_cameratype` bit 0) clear
+  (`FUN_002ef7a0` D4:L195336-195340, the mode word 0 here; viewer `isMoveSurface`), so a pass-through face before the rungs
+  clears nothing. The query is **one-sided** (`FUN_002ef7a0` D4:L195322-195328, side word 0x20; research 281 s4.3): the cap is
+  wound the other way (s2.1), so a climber's ray meets the span alone and clears at the span's top (`Ladder.top`), not
+  at the cap's. Clear, "Climb off ladder" starts that tick from the height the body has: no snap, no end of a cycle,
+  no clamp. The original asks once a 1/30 s frame, the port each 60 Hz tick (MISSION R8), so the port's overshoot is at
+  most 0.225 where the original's is at most 0.45.
+- **The foot mount's end.** The pop writes y = `+0x2e4` + 15.3 - 11.487 (`FUN_0058f040` D4:L487212-487222): the standing
+  height (the floor law `FUN_005a0f60`'s, the record and its soil) under the body where the mount ends, plus 3.813. The
+  port's feet: that standing height + 15.3 - 15.58 = **- 0.28**, at phase 0. The port asks the floor at the rungs, at
+  the start for the path and again as the clip ends.
+- **The step off.** Stick back and the original's body under the record's bare y + 1.0, asked of the height the last
+  frame left (`FUN_00589840` D4:L484404-484440, the test D4:L484424; the bare record for this clip, `FUN_005b5660`
+  D4:L507920-507984): the port's feet under the floor - 3.093. The body then stands on the floor from the step off's
+  first tick. After a foot mount straight back down that is 14 ticks, not the first.
+- **A miss under the rungs** (s2.7) puts the original's BODY on the record's point (`FUN_005b6200` D4:L508319-508322), so
+  the port's feet go 4.093 under it. The probe's origin is that body too (`ladderFloorAt`): from the feet, 3.1 under the
+  floor at the last, the pick could take a floor lying lower.
+- **The mount from the top.** No height is written at its end (D4:L487207-487209 set the climb's phase to 1.0) and the
+  steer's y is zeroed (D4:L510292-510300): it ends at the press's deck height less the reversed clip's own travel.
+  `LADDER_TOP_MOUNT_DROP_READING` = **18.82**: measured on MP5, three runs (86.2233 to 67.401, 67.408, 67.406: 18.822,
+  18.815, 18.817), and taken over the 18.91 between the clip's end keys because it is what the original ran. The 0.09 is
+  not explained (one console, one map; the frame sampling of the one-shot is a guess). The port's feet: deck - 22.913.
+  A stick up straight after it is clear on the first climb tick (67.401 + 19.311 = 86.71 over the span's 86.2)
+  [computed from the rule, not seen].
+
+**The item's text, corrected** (two places):
+1. **After the foot mount the port's hips were 0.28 too HIGH, not 3.8 too low.** The 3.8 (3.8129, s2.7) is the height of the
+   ORIGINAL's body over the standing height. The port has another body point, 4.093 lower, whose root hung at the standing
+   height + 15.58 where the original's hangs at + 15.3 (`FUN_0058f040` D4:L487212-487222; LADDER-PC3, 9 of 9).
+2. **The head test's height and its one-sidedness change together.** The port cast 17.91 (the clip's rise less 1) over the root
+   against both faces, so it cleared at the cap's top; the original casts 7.824 over it against front faces and clears at the
+   span's top, about 10 lower. The two errors nearly cancelled (MP71 159.70 against 159.89, MP5 66.80 against 66.89, in the
+   original's body). The height alone corrected, a climber goes about 10 too far up; the side alone, he leaves about 10
+   too low. What a player saw late was neither, but the test's place at a cycle's end.
+
+**What the captures bracket** (the original's body `+0x20`; the ray at + 19.311 against the span's top):
+
+| ladder | span top | last frame not clear | first frame clear |
+|---|---|---|---|
+| MP71 `ladder01/di_ladder1`, 6 runs | 179.2 | 159.885-159.889 | 160.106-160.34 |
+| MP5, BLAST-LADDER-EXIT-r0004 | 86.2 | 66.886 | 67.336 |
+
+**Held by** viewer `ladderHead.test.ts` (synthetic), `ladderHead.devdisc.test.ts` (the `refPt` read off `motion.rdr`; the two
+brackets; every ladder of the 22 maps from the foot to the deck and off its head, each cap's winding; it prints each
+head's press and every pass-through face a head ray met), match `roomLadderHead.test.ts` (page and room tick for tick), and
+viewer `ladderExit.test.ts`, `ladderKnockReplay.test.ts`, match `roomLadderExit.test.ts`, `roomLadderBomb.test.ts` (the ways
+off). Three of the 39 ladders have no foot mount in that census, MP10 `myladder_1` (1352.2, 1211.0) and MP62
+`g253/climbme` (1692.2, 1901.9) and (1349.0, 1395.6): they had none before HS-077 either (its red run's census, at
+`057b1b5ffa`; section 2.7's three), so they are tried from the head alone. One ladder of the 39 clears lower from the foot:
+MP53's, whose last 10 stand behind an eave (`basillica_model/g122`, 155.82-165.82, `appflags` 0, 0.99 before the rungs, its
+face to the climber). The nearest hit there is no ladder, so by the rule above the climb off starts with the ray at the
+eave's foot, 10 under the span's top; from the head the ray is over both. [data and the rule; not seen running] Where he then ends is open: the port's climb off sets
+him on the deck from any height (`climbOffTop`), here about 10 more of a rise than elsewhere; the original may not carry him
+that far. Owed: a capture of MP53's ladder climbed from its foot. Turned with it: `ladderFoot`, `ladderFoot.devdisc`, `ladderPutBack`, and `walk.test.ts`'s death on
+the rungs.
+
+**Left as it is, named:** (1) the original brings the body down to the floor through the step off by its floor law; the
+port stands it there on the first tick; (2) the climb off's end: the original sets the bare floor record under the body
+(D4:L487195-487205), the port the ladder's `top`; (3) over a floorless column the put-back holds the climber at the record's
+point each tick, so he leaves at the head only if the ray is clear from there, as the original's code reads; not seen
+running; (4), (5): the slide and a body let go on the rungs started 4.093 under the original's -- cured the same day,
+next section; (6) the side test itself runs in
+microcode nobody has read: it rests on the side word, research 281 s4.3 and the two captures; (7) a bot holds the stick and
+reads no ladder height (match `bots/ladderDrive.ts`), so it follows these rules as a player does.
+
+**The ways off the rungs** (HS-077, 2026-12-22) [reading, pending review; the knock's height one capture round]. On the
+rungs the port's feet are up to 3.318 under the foot's floor just before the step off, 0.28 under it at the foot mount's
+end. The body leaves at the original's height, `feet + (drawn root - 11.487)` (viewer `Traversal.rungsUp`, `leaveRungs`),
+so the drawn hips do not jump; at the lowest that is 0.775 over the floor.
+
+| exit | the original's height | the port |
+|---|---|---|
+| death | its own body: `+0x2e4` = `+0x20` (`FUN_005a7d20` D4:L500765) | the same: `reset(w)` (page), `releaseMove` (room) |
+| knock | not settled (below) | the death's height |
+| slide | its own body, as "Ladder -> slide" ends (`FUN_0058f040` D4:L487227-487230) and from the head (D4:L483631) | the same: the clip ends 4.093 over the rungs' feet, the hips 11.44 over that |
+| step off | the floor record (D4:L484424) | the floor, from the first tick |
+| climb off | from the live body to the bare record (D4:L487195-487205) | from the feet to the ladder's `top`; a death or a knock inside it at the body's height, the 4.093 running out with the clip |
+
+The page hears a knock late and lays it on the command the room did, with the commands since run again (viewer `walk.ts`
+`replayKnock`); the move is dropped by then, so the lift is kept with each command (`KeptCommand.rungs`) and laid before
+the knock, once. A re-run that lays no knock keeps the feet.
+
+*Was:* the feet's height for the first three. No fall lost the floor (the air's pick starts 11.48 over the feet, 9.16
+over the floor at the lowest; the slide's 1.77), but the body was JUDGED under it: a dead climber's bomb is looked for
+from 1 over his feet (match `bomb.ts` `BOMB_FLOOR_LIFT`) and his weapons lie at his feet when the floor is over them
+(`worldDrops.ts`), so near the foot both lay under the floor or on one below it.
+
+**The knock** (`KNOCK_LADDER_HEIGHT_READING`, a living climber's). By the code a body whose fall bit is down keeps `+0x2e4`, the floor record on the rungs (`FUN_00583ad0`
+D4:L481570-481574), so it would go on from the record. BLAST-LADDER-EXIT-r0004's one round knocked on the rungs (BX120-3,
+dead on the blast's row) does not show that, nor his own height: `+0x20` 21.615 on that row, the record 20.955, then
+44.392 a frame later, a step of 22.8 at a speed near 20. Rounds knocked off the floor (BX50-1, BX50-2, BX120-4) step 4.3
+to 6.1 in the same frame. What makes the step is not read. The port takes the body's own height, continuous with the
+drawn body; a read of that frame, or a living climber knocked on the rungs, settles it.
+
+**What reads the feet on the rungs.** The hit boxes hang on the feet plus the posed root (15.58), so they are where the
+body is drawn, at the original's height. The blast's distance is from the feet, 4.093 under the original's `+0x20`; that
+was so before HS-077. Its lines end 11.3 and 15.884 over the feet, 8.0 and 12.6 over the floor at the lowest, so the
+floor does not shelter the climber. The rung sound is called at the feet's height, the camera follows the posed root.
+
+**The bomb.** Its rules are given the climber's body, the feet + `rungsUp()` (match `room.ts` `bombActor`), so a carrier who
+drops it by hand, leaves, or is taken out of the world on the rungs drops it from over the floor; a death has lifted the
+body already and adds nothing. *Was:* the feet, up to 3.318 under the floor, the search starting 1 over them. The same
+point is what the three reaches are measured from, and in the original it is the body for each (2026-12-22; both builds;
+reading, pending review; source inspection, no capture), so on the rungs they stand 4.093 over the port's feet:
+- *The pickup*: the position `+0x1c` plus the firepoint's offset `+0x14b0`, 3D under 20 (`FUN_005aa110` D:L463807-463821;
+  r0004 `FUN_005afda0` D4:L504869-504883). The offset is still left out here (`PICKUP_POINT_OFFSET_PLACEHOLDER`). A climber
+  **may** take it: the poll (`FUN_00593da0` D:L452602-452610; r0004 `FUN_00599590` D4:L493467-493475) asks no posture for
+  the bomb and both ends of the controller's tick run it (D:L453705, D:L453912).
+- *The plant*: the same `+0x1c` plus `+0x14b0` to the struck point (`FUN_005aa240` D:L463874-463898; r0004 `FUN_005afed0`
+  D4:L504935-504959).
+- *The defuse*: `+0x1c` bare across and `+0x20` in height (D:L452589-452598; r0004 D4:L493454-493458).
+
+None reads the floor record (`+0x2e4`, `+0x404`); only the placement's end does, for the least height of its ground
+(D:L477005; r0004 D4:L518848). `+0x404` is the bare floor record there too, the floor under the climber and not his body
+(`FUN_005b5660` copies it each frame, D4:L507977-507980), while the port's `plant()` compares with the point it is given, so
+since the raise a plant held with the feet 5.9 to 10 over the floor ends with nothing planted; the original never offers it.
+*The plant, the defuse and the hand drop are refused to a
+climber*: their offers are built behind the prompts' common gate (`FUN_00593500` D:L452277; r0004 `FUN_00598d30`), which
+passes postures 0, 1, 2, 3 and 6 and not the ladder's 5 (`FUN_005a7de0` D:L462612; r0004 `FUN_005adae0`), and a hold counts
+only while its offer heads the list (D:L453256, D:L74303-74307). The port's gate asks no posture yet, so the room still
+takes all three on the rungs: `ACTION_GATE_POSTURE_READING` (research 389 s8, LATER 2707), not built here. *Was:* "which
+point the original's pickup measures from is still `PICKUP_POINT_OFFSET_PLACEHOLDER`'s question": the offset is, the body is
+not. Off a ladder nothing changes. Held by match `roomLadderBomb.test.ts`, on each reach's boundary.
 
 ## 3. The climb
 
@@ -531,7 +860,7 @@ actor is -- in the air too.
 
 From the hang (state 4, `FUN_00581c10` decomp 442605): 0x23 "Hang -> Climb" or 0x24 "Hang jump down". **The viewer**
 plays the heavier of the crate/medium blend (the animator plays one clip), its path stretched to `h` [viewer]; pulls up
-on the stick ahead or the action button and lets go on the stick back, the jump-down clip not played [viewer].
+on the stick ahead and lets go on any other push or Jump, a stance button or Action doing neither (HS-093, section 3.7).
 
 **Round 3: the blend and the height, as the game weighs them** [read]. `FUN_00581110` (decomp 442306-442340) starts a
 "Climb medium" play (`FUN_0028dc90`), then swaps in two nodes without a blend (`FUN_0028bef0` 133999; weights normalised
@@ -613,9 +942,11 @@ container `container_blue01` at x 680-720, z 640-680, top 130 (h 30: the hang). 
 
 The state-4 handler is `FUN_00584390` (decomp 443780; `FUN_00581c10` 442607 only picks the exit clip): the stick at
 rest (0.03) holds the hang with no timer; ahead climbs ("Hang -> Climb", 443810); any other push -- back or aside --
-lets go ("Hang jump down", 443830). The jump latch lets go (`FUN_00581dc0(a, -1)`, 418136-418138), as does an action
-with nothing offered (451991-451994); a stance button climbs on stand and lets go on crouch or prone (`FUN_00581ed0`
-442695-442732, 418877-418906). "Hang jump down" (0x24, `seal_hang_jumpdown`, 1.5 s) is **not** gravity-suspended
+lets go ("Hang jump down", 443830). The jump latch lets go (`FUN_00581dc0(a, -1)`, 418136-418138). A stance button and the
+Action do nothing to the hang: the stance is a request, asked once the climb is over or he has landed (HS-093, 2026-12-22,
+research 313 section 8.25; reading, pending review; *was*: "as does an action with nothing offered (451991-451994); a stance
+button climbs on stand and lets go on crouch or prone (`FUN_00581ed0` 442695-442732, 418877-418906)" -- the first is not
+live for a living local player and the gate refuses the second in state 4). "Hang jump down" (0x24, `seal_hang_jumpdown`, 1.5 s) is **not** gravity-suspended
 (466760-466790): `FUN_0059afd0` (456390-456395) takes the height from the clip's root only for its first 0.2 -- the push,
 the root 18.82 up to 21.30 by key 7 and back from the wall -- and from the fall after; the clip plays on through it.
 The viewer runs that (`hangDown`, `hangDropFall`). *HANG-DROP-RISE (2026-11-24; reading, pending review):* its drawn root keeps the hang's height over the feet through the push and the fall (`HANG_DROP_ROOT_READING`, section 7.2) -- it stood 12 over where the body hung before, the port's own arithmetic. "Ledge -> Hang backwards", "Hop down forward / backwards": **nothing
@@ -823,9 +1154,45 @@ reading + measured on one console (a PC run, capture LEAN-RELOAD-r0004), pending
 (`FUN_005c2400`, `kit+0x820 > 0`, D:L477156-477159), thirteen stack-top reload ids and two overlays only, `Moving rifle
 reload` / `Moving pistol reload` (`DAT_003deb70` / `DAT_003deb68`, D:L462548-462553) -- so a moving shotgun reload or pump
 (`DAT_003df0b0` / `DAT_003df0d0`) past the timer refuses no peek (`./reloadClip` `isReloadingClip`, page and room). A peek
-already held when IsReloading begins to answer is KEPT, the port's behaviour before the fold (the re-review's R1-R3:
-the fold had dropped it; a choice between readings not ruled, so PLAN-2 s.8's default, the behaviour before, stands).
-Both readings, for the owner: (a) kept, the default -- `FUN_005a82e0` pushes a still reload over the lean and pops
+already held when IsReloading begins to answer was kept until 2026-12-22 (the re-review's R1-R3: a choice between readings
+not ruled, so PLAN-2 s.8's default stood); *superseded by HS-059 part 1, below.*
+*Open after HS-059's two reviews (2026-12-23; for after the 29 December release, none of them built):* (1) with NO spare magazine,
+R or the last shell on the 870, the Spas 12 and the JACKHAMMER drops the lean in the original, for the timer is armed
+whatever is left; the port arms none and keeps it (LATER 3535). (2) Page and room can differ briefly around a bolt's or a
+pump's shot with the lean held: a round the room refuses drops the lean on the page alone; the room's lean comes back about
+two commands before the page's; with the stick held too, a small correction of the position may follow. How many corrections
+such a player gets is not measured. (3) `Fire.kitTimer` keeps the newest timer's window alone, so a re-run of commands older
+than it could lean otherwise (not settled).
+*The held peek under the kit's timer (HS-059 part 1, 2026-12-22; r0004, reading, pending review; the owner's word is H506:
+"a bolt or pump shot, or a shotgun reload, drops the player out of a held lean and back in").* Reading (c) is now the
+port's. PreTick `FUN_0059a6e0` resets the request `+0x375` to 2 each frame and writes a side only while IsReloading
+(`FUN_005ad790` D4:L503576-503631) answers 0 (D4:L494367-494399); the peek's update `FUN_005829f0` (called D4:L457314) pops
+the stack in state 3 at request 2 while a lean id is on top (D4:L480974-480991). So a held peek ends on a frame that starts
+with the kit's timer (`FUN_005c98d0` D4:L519157-519163) above 0 and no reload's or pump's clip pushed, and the held key leans
+again once timer and clip are over. WHEN the timer is seen: the countdown (`FUN_005c7ce0` D4:L518305-518325) runs before the
+fire (D4:L518390, D4:L518405), so a shot's timer (`FUN_005ca780` D4:L521393-521414) always lives to the next PreTick, the
+870's 0.01 s among them (a reading of its own: no recording); R is read after the lean in PreTick (D4:L494403-494407) and
+before that frame's countdown, so a 0.01 s `ReloadDelay` is spent unseen and the lean is kept -- on the code's order, not on
+a recording. Drops: a shot of the M40A1 (0.5 s), the M87ELR (0.5 s) or the 870 (0.01 s); R on the 870 (1 s), the Spas 12 or
+the JACKHAMMER (0.5 s). r0001 keeps the lean (no gate, D:L453445, D:L453456). In the port: `Walker.kitTimer`, asked by
+`peekHeld` for the page (`Fire.kitTimer`, dated by the walk's commands) and the room (`shotTimerUntil`, at least one
+command; the press's window).
+A shotgun's LAST shell arms its `ReloadDelay` through its later pellets (the shell spent on the first, D4:L517311-517328;
+the count then 0, D4:L521367-521371, D4:L521389-521391): a shotgun reload, so the lean drops while the port's timer runs. A
+DIFFERENCE KEPT for now: the port arms that last-shell timer only with a spare magazine to take (`fireCore.ts`
+`reloadable`); the original has no such condition. An ordinary gun's last round arms NO timer: the count is asked at the
+call (D4:L517307), before the spend (D4:L517325), and reads 1; the automatic reload is the dry branch's, its clip at once
+(D4:L518332-518403) -- kept, as built. UNKNOWN: what is drawn when an empty gun's automatic reload starts during a held
+lean; an r0004 recording settles it.
+NOT built, a reading (one reader, 2026-12-22): a launched round's timer would drop the lean too -- the M203's, the F2000's
+and the M79's 0.5 s with two or more rounds in the magazine before the shot, the RPG-7's 1 s at every round
+(D4:L521393-521415); none on the MGL (D4:L521394) or the LAW. Kept as before by a condition each: the page's `launch` opens
+no window (`Fire.kitTimer`), the room's launch leaves `shotTimerUntil` unset.
+UNREAD: where the top entry's flag 0x10, which the pop asks beside a clear 0x20, is set on the lean's play; if it means the
+lean-in has played out, a peek still leaning in would not drop. Settles it all: a recording on r0004 of a held lean through
+a shot of the 870, of the M40A1 and an M203 round, an M4A1 emptied on auto, and R on the Spas 12 and the M4A1, `+0x174` and
+`+0x375` each frame.
+Both readings, for the owner: (a) kept (the default until HS-059 part 1; the port is now at (c)) -- `FUN_005a82e0` pushes a still reload over the lean and pops
 nothing (D:L462925-462928); (c) per case -- r0001 `FUN_0057d810` D:L440457-440465 ends a state-3 peek on the request's 2
 only while a lean id (0x1d-0x20, `DAT_003deb00` / `DAT_003deb08`) is the top, and pops nothing once a still reload clip
 is: the drop happens only under the kit's timer with the lean still on top -- a long reload delay (the Spas 12, the
@@ -869,6 +1236,89 @@ the next tick from the held key no longer holds for a stance-button press, and i
 for a press decided with the peek on. The controller's ruling on PF.R39 is pending; the ruling is not edited here.
 
 LATER 1802, the kit-step frame (2026-11-30; reading, pending capture L1802-PEEK-UNDER-SHOT, pilot/CAPTURE-SPEC-1802-peek-under-shot.md; filed on next as docs only while 1802 stays unmerged, v0.4.35, the main controller's R108): two readings stand. ORDER, read at r0004: within one game frame the lean is asked in the body pre-tick (scheduler priority 1.0, D4:L55738-55745; FUN_00557080 -> CSealCtrl::PreTick FUN_0059a6e0 at D4:L457228, which resets the request +0x375 to 2 at D4:L494367 and writes 1 / -1 only when IsReloading FUN_005ad790 = 0, D4:L494382-494399; the peek update FUN_005829f0 at D4:L457314), before the round and its after-shot lock in PrePostTick (6.0; FUN_00555800 -> the kit tick FUN_005c7ce0 D4:L456598 -> HandleFireWeapon FUN_005c5550 D4:L518390 / :518405 -> CZKit::Fire FUN_005cc9d0 D4:L517307 -> the timer FUN_005ca780 D4:L521413); r0001 the same order (D:L418526, D:L418610, D:L417907). So a lean first pressed in the frame a round fires STARTS the peek, and the room's `peekAskedAt > frame.count` (room.ts ~:7550 on 1802) would end it (Codex cx-after-shot-peek's finding). OUTCOME, unsettled: from the next frame the timer makes IsReloading answer 1 (FUN_005c98d0 D4:L519159-519162), PreTick leaves the request at 2 (a release), and the peek update's held arm (D4:L480974-480991) pops a lean-topped peek whose top +0x28 flags have 0x10 set and 0x20 clear -- reading (c) of LEAN_RELOAD_GATE_READING; under (c) the original drops that peek about one frame later and the room's end is right in outcome; under (a) it is a divergence and the fix is on the page (a wire field naming the page's last run command at the round), not `>`. Open: the top entry's flags and whether a fire clip blocks the pop (FUN_0058e160 not read through), the vtable identities, the scheduler's direction, the 30 Hz / 60 Hz mapping. If the capture shows (c), PEEK_HOLD_CONTINUES_READING (L50 / LATER 1801) re-opens (R108). Two side facts: the reload press lays its lock at D4:L494401-494406, AFTER the lean block in the same PreTick (a lean and R first seen on one game frame start the peek: LATER 1801's `>=`, room.ts ~:11525); and r0001 has no IsReloading gate on the lean request at all (D:L453445, D:L453456). Source inspection only (a Fable read, pilot/reads/1802-lean-vs-shot-order.md).
+
+*The Action from a held peek* (HS-153, 2026-12-22; reading, pending review; research 313 section 8.26): a ladder and a climb
+over work and end the peek; a step up, a crate, a medium climb and a hang are refused and the press is spent, though CLIMB is
+shown (r0004 `FUN_00586110` D4:L482841, D4:L482885-482951). *Was:* every press in a peek was lost.
+
+*r0004's kind 1 of the action gate* (the ledger's CanStartAction row, r0001 `FUN_005b4340` / r0004 0x005ba680; 2026-12-14,
+lane-action; reading, pending review). Kind 1 has one caller in each build, the side test (r0004 0x59c800 D4:L494882;
+r0001 `FUN_00596d60` D:L453938): it is the peek's gate, asked every frame the lean is held. Both bodies read whole (r0001
+D:L469305-469559, r0004 D4:L510671-510956) and compared term by term with the names levelled: the state, carrying,
+gives-way, ground, landing, "Jump" and posture tests of kind 1 are r0001's, their helpers the same bodies (r4 0x58d250,
+0x58d580, 0x58d540, 0x583180 against `FUN_00587c20`, `FUN_00587f50`, `FUN_00587f10`, `FUN_0057df10`). r0004 adds two
+refusals. (a) r4 0x554630(actor, 1, 1, 1) before the state test (D4:L510704; the function D4:L455944-455974): the
+ladder's state 5, a posture-5 top, or the current blend 0x2e `Climb off ladder`, `Ladderslide`, `Ladderslide land` or
+`Ladder -> slide` (r4 0x40a120 / 0x40a130 / 0x40a110, registered at D4:L537526-537530). (b) The six climb blends after
+r4 0x583180 (D4:L510728-510741): 0x2a `Climb crate`, r4 0x409e60 `Climb medium`, 0x21 `Stand -> Hang`, r4 0x409e70
+`Climb over`, r4 0x409e50 `Step up` (registered at D4:L537438-537442, the names off the ELF's strings at 0x661988,
+0x6619a0, 0x6619c8; the fixed ids research 313 s1.2) and 0x2c `Stand -> Ladder` -- the six CanFire refuses (LATER
+1742) -- each tested on the current blend `actor+0x534` (r4 0x57d220 D4:L478052-478068: the id, or the anim set's mapping
+of it). r0001's inline throw list (D:L469355-469368: `Throw grenade`, `Crouch throw grenade` twice, `Prone throw
+grenade`, `Toss grenade`, `Pistol toss grenade`, `Prone toss grenade`, `Pistol prone toss grenade`) is r4
+0x5ad9f0(actor, 1) (D4:L510723; the function D4:L503634-503657), the same eight, its 1 skipping the four peek tosses:
+moved, not changed. What (b) adds: a one-shot climb leaves `+0x174` at the state it found until it ends (section 2.8's
+writer), and r0004 refuses the peek for the whole clip whatever its phase; r0001 asked no blend there (whether its other
+terms -- the ground bit, the posture the climb is pushed with -- already refused mid-climb is not read here). (a) adds
+little: every ladder phase holds state 5 (section 2.8), which the prelude refuses in both builds; it refuses more only
+if `+0x534` outlives state 5 (not read). *The port* already refused the peek through all of them: each is a `Traversal`
+move that takes the tick whole -- `step` runs `advance` for a move under way, and returns for the ladder's kinds and the
+hang, before it asks `leanTick` -- so r0004's refusal is carried by the order of `step`, not by a test of the blend.
+Pinned by `viewer/test/peekClimbBlends.test.ts` (the real `Walker` and `Traversal` on synthetic geometry, and the room's
+`MoverSim` from the command's lean bit): the lean held through each clip with the stick at rest, past its `NoInterrupt`,
+peeks on no tick, the camera's peek stays 0, and the held lean peeks once the move is over; and on the dev disc by
+`viewer/test/peekClimbBlends.devdisc.test.ts` (the disc's clips and their `motion.rdr` rows; on Frostfire, MP2, 267 climbs
+from 400 approaches to its climbable faces -- 232 `Climb crate`, 17 `Step up`, 18 `Stand -> Hang` -- peeking on none of
+18,774 climb-clip ticks, 1,810 of them past the clip's `NoInterrupt`, and 229 peeking after; its five ladders mounted at
+the foot and climbed off at the head, none of 1,496 ladder-clip ticks peeking); and through the room by
+`match/test/roomPeekClimbBlends.test.ts` (a `Room` with the committed fixtures' clips loaded, the commands sent as bytes,
+beside the page's `MoverSim` over its own `Walker` and `Traversal` on the same quantised commands: a lean held from the
+crate's push, a lean first pressed past its `NoInterrupt`, and the ladder's foot mount and rungs peek on no command of
+the clip on either side, the two agreeing on the peek, the clip, the move and the feet on every command, and the held
+lean is taken on the same command on both once the clip ends). *A press mid-blend is not dropped* (r0004, read): PreTick
+resets the request `+0x375` to 2 every frame (D4:L494368) and, while the d-pad side is held, asks the side test and so
+kind 1 (D4:L494378, D4:L494392); refused, it calls r4 0x582e60 (D4:L494379, D4:L494393; the function D4:L481084-481096),
+which ends a peek only in state 3 and otherwise changes nothing, so the climb runs on and the first frame the gate
+passes the request is written and the peek starts. *Which* frame that is stays a reading: the peek is taken on the
+first frame after the clip only if the current blend `+0x534` leaves the climb's id when the clip ends (its write at the
+clip's end is not read here); the port takes the held lean on the first command after the move ends, and the capture
+owed below would settle the frame. Green when
+written (no RED: nothing to change); asking `leanTick` before `advance` turns all eleven synthetic, all six dev-disc and
+all three room cases red (run 2026-12-15 on the merge of `agent/next` ccfd3af369). Bots and hostages set no lean bit
+(no bot or hostage driver in `match/src` writes one), so nothing changes for them; no state is added, so nothing new
+rides a rewind, a reconnect or a round's reset; a death ends the lean and the move (`room.ts` `kill`: `moves.lean(0)`,
+the release; `central/test/room.test.ts` 'M-4'). The water test of the same side ray (L107, D4:L494887-494897) is
+`PEEK_WATER_DEPTH_READING` (R4P-108), built before this read. Two more r0004 additions of the gate, outside kind 1
+(traced to the port 2026-12-15, lane-action; source inspection, reading, pending review): kinds 2, 6, 7, 8 and 11 refuse
+a body holding a turret (`actor+0xeb8 != 0`, D4:L510855-510857), where r0001 refused only the turret's anim set
+(D:L469473); kind 4, the swap's (asked by r4 0x5ae9d0, D4:L504237), refuses that set (`+0x528` = r4 0x4507a0, the
+loader's `turret anim set`, ELF string 0x6626f0, D4:L538273; r0001 `DAT_0044d410`; the test D4:L510875-510877). The
+body holds the turret from the mount (`+0xeb8`, r0001 D:L412315) and wears the set from the same function's put-on
+(D:L462190-462198) except with a launcher in hand, which puts none on (research 215 s8.7): the `+0xeb8` term adds over
+r0001 only that mount, which the port refuses at the grant (`mount: launcher`, LATER 205). Kinds 6, 7 and 8 (the
+knife, the restraint, the CQB attack): a player is offered them only offline (r4 0x599050 under the network byte 0,
+D4:L493216, the offers D4:L493233-493243; research 194 A05), but kind 7's asker r4 0x5af190 has two more callers, an
+AI's attack task (D4:L525276 in r4 0x5d31f0, D4:L545897 in r4 0x5f9140), so it is not offline-only; nothing changes for
+the port because it has none of the three actions, for players or bots (`viewer/src/net/actionGate.ts`:14-15, LATER
+494). Kinds 2 (the ladder's offer) and 11 (the jump) on
+a turret: the room's mounted command carries no Action and no jump (`room.ts` `onTurret`, PF.R31; pinned in
+another test) and the page's locked walk sends none. Kind 4: the swap is refused mounted by r4
+0x5ae9d0's own `+0xeb8` test (D4:L504247) and through the mount's and the release's clips by IsChangingWeapons (r4
+0x5ad660, D4:L503537-503573: `Stand -> Turret` and `Pistol stand -> Turret`, 0x662590 / 0x6625a0, among its blends);
+the port refuses it by `onTurret` and the release's strict span (`TURRET_RELEASE_ACTIONS_PLACEHOLDER`). The set's term
+refuses more where the set outlives the reversed release clip, and WHEN r0004 gives the set back is not read: r0001
+gives it back from `+0x52c` at the reversed clip's end (`FUN_00582540` D:L443144, D:L443149; research 215 s7.9's
+`TURRET_RELEASE_TRAVEL_READING`, "the 17th the set's return") and in `FUN_005807d0`
+(from D:L442057; the give-back D:L442073-442087); r0004's release plays the clip through r4 0x5aca70 (called at
+D4:L452188 in r4 0x54a900) and its give-back is unread. If r0004 keeps the set past the span, a swap pressed on the
+first command after it is TAKEN by the port and REFUSED by r0004: an open question, filed on
+`TURRET_RELEASE_ACTIONS_PLACEHOLDER`'s rows (research 215 s4's ledger, research 101), which already govern the span's
+end. So the `+0xeb8` term and kinds 6-8 change nothing the port accepts; kind 4's set term may, at that one command.
+Kind 4 also reads its float one word further on (`+0x1340`, D:L469490, against `+0x1344`, D4:L510872: the same test
+of a field r0004's actor moved by a word -- the fresh review's read, the slide's speed -- not a behaviour change). Owed:
+a capture on r0004 of the d-pad held through a climb crate and a step-up, the stick at rest, `+0x375`, `+0x174` and
+`+0x534` per frame, and the first frame the peek is taken after the clip; and of a turret's release, the frame `+0x528`
+leaves r4 0x4507a0 against the reversed clip's end.
 
 ### 4.2 The camera [read]
 
@@ -1148,6 +1598,125 @@ copy. So the port derives the word from its own dive and its snapshot carries no
 (`match` room.ts) -- take `aimPostureOf` by their owners' hunks. **Open:** whether a WATCHING page can tell a remote body
 is diving from the port's current wire (the pov camera's `scopeEye`, `povCamera.ts`, keeps the body's stance).
 
+**The dive off a ledge (LATER 1816; PR #1110 and its fix-forward, 2026-12-18) [reading, pending review].** A dive
+carried off an edge stays the dive through the fall and lands as the dive. Read: the body's tick (`FUN_00550ef0`) pops
+the dive only while it is the current action, the body is not airborne and the kept velocity `+0x1350` is zero
+(D:L418158-418167); the airborne branch of `FUN_005af930` pushes no `Jump fall` while the dive is current
+(D:L466957-466958); in the air `FUN_0054d9a0` moves the body at the kept `+0x1350` and bleeds it at 150 a second only
+off the airborne bit (D:L416524-416556); at the contact a body with the dive current goes to the dive's landing
+(`FUN_00580360`, the test D:L466887, the call D:L466914) and not to the ordinary one (`FUN_005af590`, D:L466910) -- WHEN
+it is charged is two readings (below, "When a fatal dive landing deals its damage"). The
+dive's landing takes the fall's damage at x 1.2 (D:L441929); alive it pushes nothing and writes no stance (D:L441948),
+dead it pops the stack and pushes its death clip (D:L441930-441946). **Built** (viewer `traversal.ts` `diveTick`,
+`mover.ts` `fall` / `airPushRefused` / `groundEndpoint` / `land` / `retryStance`): the dive stays current in the air with
+its clip drawn, the walker's fall carries the body at the take-off's velocity unbled, no `fall` action and no fall flag
+over it, and a living body lands with no clip, prone, then bleeds and ends at rest on the floor
+(`DIVE_PRONE_TAKE_READING`). **A death in that fall** (the review of record's F1): the death writes neither the kept
+velocity nor the fall speed (`FUN_005a2490` D:L459768-459817, with its pop `FUN_0058a4d0` D:L446751-446781 and the
+overlay completion `FUN_005a5da0` D:L461651-461758), and `FUN_0059b440` runs for a corpse as for a living body (called
+at D:L466809, before the living guard at D:L466816): the corpse falls on. The pop takes the dive off the top
+(`FUN_00577e40` tests the current action, D:L437396-437411; the loop D:L446762-446767), so the contact finds no dive
+and the landing is not the dive's. Built: `Walker.setAirborne(true)` on a body already in its own flight keeps the
+flight (viewer `test/diveEdgeLanding.test.ts`, F1), and `Traversal.reset(w)` leaves a body in its own flight to it,
+where it put it on the floor in mid-air (F1's twins, the main controller's R3180: the dying page's own death,
+`WalkMode.setDead`; and a blast's `Prone cover` on a living diver, `releaseMove(..., false)`; viewer
+`test/diveFallTwins.test.ts`). **A blast on a living diver** (`DIVE_KNOCK_READING`, section 7.2): the original's knock
+`FUN_0057e770` pops the stack first (D:L440997, the dive with it) and lays `Prone cover` only for the posture word 2
+(D:L441003; the push D:L441017-441020, which writes no flight). The dive's press sets that word to 6 (D:L440898), so by
+the reading a diver takes the knock's fall instead: `FUN_005807d0` by the push's side (D:L441046-441051), the knock's
+velocity laid as the kept `+0x1350` and the fall speed (D:L441064-441069). The port's `blastKnock` lays `Prone cover` on
+a diver (its posture prone): a departure older than LATER 1816, named and owed to `blastKnock`, not cured here. **Open**
+(named in the code, section 7.2): `DIVE_AIR_END_READING`
+-- whether the body tick's general end of the action on top (D:L418172-418203: skipped when the top entry's `+0x28`
+word has 0x40, D:L418174; else the clip's end, `FUN_00582540` D:L418193, popped by `FUN_005870e0` D:L418203) ends the
+dive in the air when the fall outlasts `seal_dive2prone`'s 1.406 s. Not read: the dive entry's `+0x28` word (not the
+push's argument: `FUN_0057e540` D:L440896-440897 through `FUN_00588bc0` D:L446053) and what `FUN_00582540` answers for
+the dive's clip. Reachable alive (the review of record: a dive landing is survivable to about 83 u, 0.84 s of air,
+after up to about 1 s of slide). Also open, not built: the original's contact guard skips the ordinary landing for a
+body whose stance word or top entry is 8 (D:L466890-466891), which a death writes (the death's push at 8,
+D:L459804); the port lands every corpse that dies in the air -- the dive's, a ladder's, a jump's -- by the ordinary
+landing (`Land forward` over the hard rate).
+
+**A fatal dive landing (the second reader on 462267b676, F-A; 2026-12-18) [reading, pending review].** Since #1110 the
+dive goes on after its landing (it slides and ends at rest), so the room's fall kill of a dive landing that kills
+(`fallDamage` -> `kill` -> `releaseMove`), and the dying page's `WalkMode.setDead` (the page lands the dive alive; the
+room's kill comes during the slide), found the dive under way and released it: `Walker.setAirborne(true)` took the body
+off the floor afresh and it landed again a tick later in `land`, standing (match `test/roomDiveFatal.test.ts`, viewer
+`test/diveFallTwins.test.ts`: red on 462267b676, the room's corpse `land`/`land`/`stand` where `landDeath`/`landDeath`/
+`prone` was asked). The original never lifts that body: the death writes neither the airborne bit nor the fall speed
+(`FUN_005a2490` D:L459768-459817, its pop taking the dive off the top, D:L446762-446767), and the dive's own landing for
+a dead body pops the stack and pushes its death clip in place (`FUN_00580360` D:L441930-441946). Built: a release of a
+body lying where its dive's landing put it -- prone, not in the air, its last landing the dive's, the floor at its feet
+as the walk's take-off test reads it -- puts nothing in the air (`Walker.setAirborne`; what it ends, N1 below); every other
+release goes into the air as before. Not cured, older than #1110 and outside the claim: a death during an ORDINARY
+dive's slide (the dive never left the floor, so no dive landing marks the body) is still released into the air by
+`releaseMove` (viewer `net/blast.ts`) and `WalkMode.setDead` (viewer `walk.ts`), and the dying page's own corpse of a
+fatal dive landing is not laid in `Land forward` (`Walker.diedOfFall` lays only a hard landing down; the page's dive
+landing pushed no clip), where the room's corpse lies in it.
+**When F-A applies (the stale-landing finding on #1110's forward 62127889ef, BATCH row 8; 2026-12-19) [reading,
+pending review].** As first built the exception keyed on the last landing alone (`Landing.dived`), which lives until the
+body next leaves the floor or is placed; so a body whose dive had ended long ago -- at rest, crawling, stood and dived
+again on the flat -- was still marked, and a death in that second dive's slide (the traversal busy again:
+`WalkMode.setDead`, `Room.kill` -> `releaseMove`) took F-A's return, skipping the slide stop, the action's end and the
+hold's end that the original's death makes (its pop `FUN_0058a4d0` D:L446762-446767, the overlay completion
+`FUN_005a5da0` called at D:L459781), where the same dive by a body never landed from a dive takes the ordinary release.
+Built: F-A holds only while the dive its landing came from is still under way -- `Walker.diveLanding_`, raised at a dive
+landing with the dive current, dropped on the first walker tick after the driver's tick finds no dive current (its end
+down and at rest, decomp 418158-418167; `cancelDive`; `Traversal.reset`). The traversal's own `inDive()` cannot be asked
+at the release: both callers reset the moves before `setAirborne(true)` (viewer `net/blast.ts` `releaseMove`, `walk.ts`
+`WalkMode.setDead`). Not a new reading: the scope is the port's own exception narrowed to the case F-A's cites cover.
+Tests: viewer `test/diveStaleLanding.test.ts`, match `test/roomDiveStale.test.ts` (the stale body against a twin whose
+last landing was no dive's).
+**The page and the room release a killed diver alike (N1 of the fresh review of 911d5902db; 2026-12-19) [reading,
+pending review].** The page's death runs `Traversal.reset(w)` -- `Walker.setAirborne(false)`: the slide stopped, the
+action and the hold ended -- before its release; the room's `releaseMove` (viewer `net/blast.ts`) resets without the
+walker, so F-A's return there left the hold (and any action) running. Built: F-A's return itself stops the slide and
+ends the hold and the action, as the page's reset does, bar the landing's own clip (on a fatal dive
+landing the room's corpse lies in the port's stand-in for `FUN_005a0950`'s pick (`DIVE_LAND_DEATH_CLIP_READING`), where
+the dive's dead landing pushes its clip after the death's pops, `FUN_00580360` D:L441930-441946; the page lands that dive
+alive with no clip). *Corrects* the commit messages of 0b06ec34ca and 5c8c5c8114, which called that clip the original's. With N1-a (the fold's read of 0b06ec34ca) the release matches the page's reset field for field: it also zeroes the
+take-off's carry, `jumpDelay` and `launchPopped_` and forgets the walked frame's height, as `setAirborne(false)` does. The original's death ends the overlay and pops the stack
+(`FUN_005a2490`: `FUN_005a5da0` at D:L459781, `FUN_0058a4d0` at D:L459803). A kit hold can run in the dive's floor slide
+in the port (`Walker.hold` refuses only in the air and a still clip over 20 a second; `Traversal.canDive` refuses an
+action, not a hold); in the original the dive's push pops the stack first (`FUN_0057e540` D:L440882-440885), and whether
+a kit push can land over the dive afterwards is unread. Test: match `test/roomDiveStale.test.ts` (N1: two twins of one
+room, one released by `Room.kill`, one by the page's own lines).
+Not covered by these tests: a respawn during the dive's slide (the placing clears `landing_`, and `diveLanding_` heals on
+the next walker tick, but no test drives it), and a restore across the kill (a rewind whose kept state straddles the
+death: `diveLanding_` is kept with the rest of the walker, untested there).
+- LATER 3095 (DIVE-FATAL-LANDING-CLIP): on a FATAL dive landing the room keeps `landDeath` on the corpse
+  (`Walker.setAirborne`, F-A's clip exception), but the page lands that dive ALIVE with no clip and `Walker.diedOfFall`
+  lays down only a hard landing: the dying player sees his own corpse without the clip the others see.
+- LATER 3096 (DIVE-SLIDE-CORPSE-LIFT): a body killed in a FLAT dive's slide (no dive landing under way, so not F-A)
+  takes `releaseMove` (viewer `net/blast.ts`) into the air, lands a tick later and is stood by `landingStand`, where the
+  original's death writes neither the airborne bit nor the fall speed.
+
+**When a fatal dive landing deals its damage: two readings (LATER 1816; parity clause 7; the main controller's R3183,
+2026-12-18).** Not settled here; the port's timing is unchanged.
+- **At the contact** (the review of record of #1110, the first reader on 462267b676, R4P-104 and the port): the
+  contact's dispatch sends a body with the dive current to the dive's landing (the test D:L466887, the call D:L466914),
+  which charges the fall at x 1.2 (D:L441929) and, for a body that charge kills, takes its dead branch
+  (D:L441930-441946). The port's walker does this at the contact (`Walker.land`'s dive branch,
+  `DIVE_LANDING_SPEED_FACTOR`), kept as a reading pending the capture below.
+- **At the dive's pop** (the second reader on 462267b676, L1): while the dive is current the contact's call is never
+  reached -- `FUN_0059b440`'s dive branch writes the airborne bit back as it was (D:L456558), the bit is cleared only by
+  `FUN_0059b870` (D:L456599-456603) inside `Tick_0` (D:L418454), which runs after `PostCheckDIDown` (D:L418169) -- so
+  the x 1.2 damage and a fatal landing's death come at the dive's pop on the floor (`FUN_00580360` called at D:L418166),
+  with the contact speed kept in `+0x1364` (D:L456550-456553; the port's `DIVE_KEPT_SPEED_READING`, viewer
+  `net/damage.ts`). The difference is when: at the contact, or at rest after the slide.
+
+**Capture owed (spec, for the emulator parity harness; the LATER row is seat-merge-2's).** It settles the two readings
+above, and with them `DIVE_KEPT_SPEED_READING`. r0004 (`--build r0004`, its own saved state; `tools/eph/probe.ts` alone
+is enough, no page): a SEAL runs at a flat floor's edge with a drop of about 83 units onto flat floor (the dive's x 1.2
+landing near the deadly speed; a second case a few units higher, where it kills), presses the full Triangle (the dive)
+so the carry takes it off the edge, and lets go of the stick. Per guest frame from the press to 2 s after the body comes
+to rest: the airborne bit (`+0x105e` 0x20), the current and top action ids (the dive's clip word), the posture word
+`+0x174`, the health parts, `+0x1364`, the feet's height and the speed. Report: the frame the feet reach the lower
+floor, the frame the health drops (and by how much against the contact speed x 1.2), the frame the dive is popped, and
+on the killing case the frame the death clip starts. Health at the contact frame settles "at the contact"; health at the
+pop settles "at the dive's pop". Three trials a case; the place on the map (a drop of that height onto flat floor near
+the state's start) is the running seat's to find, none being read near M51's slot 5.
+
 ### 6.2 What else the game has [read]
 
 The steep-ground **slide** (`DAT_003dead8` "Slide", `FUN_0054edf0` 417032-417205, surface test `FUN_0054f330`): a
@@ -1287,7 +1856,7 @@ pose), and the crouched and prone origins. W2.2c settles it: on PCSX2, walk a SE
 
 ### 7.1 Modelled
 
-The ladder (contact mount at the foot and the head, the climb at 13.5 (research 206 section 2.4), the rungs, the head ray, the foot, the slide at
+The ladder (contact mount at the foot and the head, the climb at 13.5 (research 206 section 2.4), the rungs, the head ray (each tick, s2.11), the foot, the slide at
 0.8 g and its landing), the climb (appflags, contact, table, facing, action press, the automatic step up, the steer,
 the clip's path, the hang and pull-up, the jump-grab), the peek (d-pad/Q/E held, side ray, stance clips,
 camera ease, third- and first-person shifts, the pass's surface mode, no locomotion), the wade (water no floor,
@@ -1310,6 +1879,8 @@ Named in the code:
 | `HANG_DROP_ROOT_READING` | `"the push's rise to the feet; the root no higher over them than the hang held it"` | "Hang jump down"'s drawn root (s3.7; HANG-DROP-RISE, 2026-11-24, a player report: letting go of a hang lifted the body over the ledge before it dropped). The PUSH's height rule, READING (re-read at the source, Fable, the main controller's, 2026-11-27): the height is the clip root's for the first 0.2 (`FUN_0059afd0` D:L456390-456395), the actor taking the rise below 0.2 (D:L456402-456406), the root written or capped at 11.487 over the feet (D:L456438-456461). As built: the push's rise (2.43, the clip root 18.82 to 21.24 at the 0.2 s key) goes to the feet and the drawn root keeps the hang's height over them (`Traversal.hangRootY`: 11.487 since LATER 1631; was 11.35 at a 30 u ledge) through the push and, as a cap on the clip's own root, through the fall. Was: the push moved the drawn root to the clip's 21.30 over the raised feet and the fall drew the clip's own root -- 12.32 over where the body hung, measured with the disc's clips (`traversal.test.ts`, the hang's RED) | placeholder level as a whole: the push's rule a reading (above); the hang's root is the original's cap since LATER 1631, and the fall's cap is not the original's (past 0.2 `FUN_0059afd0` returns without writing the root) -- the merge seat's follow-up LATER row, with the +0x105f bit 0x20, the +0x30 writer and the clip flag 0x20 |
 | `HANG_ROOT_CAP_READING` | `11.48699951171875` | the root's upper cap over the feet on a forward play whose motion carries UseVelY, every frame of a hang among them (s3.7; HANG-ROOT-11487, LATER 1631): `FUN_0059afd0` caps it at 11.487 (0x4137cac0; D:L456455-456456), a reversed play (flag 0x20, `FUN_0028f190` D:L134298) writing it (D:L456460); its exits 0x24 past 0.2 (D:L456390-456391), 0x2c reversed (D:L456396-456400), the dive lookup (D:L456345-456352), `+0x1061` bit 0x02 (D:L456353-456355); "Hang" meets none and `seal_hang`'s root is 18.285 (the disc's clips), so the hang draws 11.487 (the port's feet moved to it, the world's root kept: it held 10.58 / 11.35 / 12.12 / 12.88 at 29 / 30 / 31 / 32 u). r0004 `FUN_005a0af0` the same line for line (D4 = D + 41024; the cap's split D4:L497462-497485, the UseVelY twin `FUN_005806f0` D4:L479739-479748). UseVelY on the disc: `motion.rdr` (`RUN/READERC.ZAR`), set on `seal_hang`, `seal_stand2hang`, `seal_hang_jumpdown`, `seal_hang2climbup`, their `seal_p_` twins and every climb or ladder clip, clear on `seal_ledge2hang_bw` / `seal_p_ledge2hang_bw` | reading, pending review (the r0001 read Fable's; the r0004 re-read an Opus read, Fable re-read owed after the cut -- a difference reverts or holds it). Open, named: the capped float is `+4` of the object the vtable slot `+0x88` returns (D:L456403; D4:L497427), not `this+0xfac` (D:L456368) -- whether it is `this+0xfa8` unchecked, the port naming no field; "Stand -> Hang" and "Hang -> Climb", the crate / medium / over / step-up climbs, the ladder clips (the port's `ladderRoot` 15.58) and the slide are capped the same in the original -- the port caps only the hang |
 | `LADDER_PROBE_COLUMN_PLACEHOLDER` | `{ ahead: 0, lift: 0 }` | the ladder floor probe's column offset and origin lift: whether the issuer's node (r0004 0x5b6718-0x5b674c, the `+0x88` virtual's node) carries the ladder clips' root -- the port holds 15.6 on the rungs (`ladderRoot`) and 11.44 in the slide (`SLIDE_ROOT`) -- or a node at the feet (0); two readings, the smaller change kept (s2.7) | open (B-50): which node the issuer reads, by a rig read of the query's origin during a climb (r0004 0x5b6938-0x5b694c) |
+| `LADDER_TOP_MOUNT_DROP_READING` | `18.82` | how far the original's body goes down through the mount from the top (the climb off reversed), its end written by nothing (s2.11): measured on MP5 (18.815-18.822, three runs, one console), taken over the 18.91 between the clip's end keys | open (HS-077): the 0.09 between them; a second map's top mount, `+0x20` each frame |
+| `KNOCK_LADDER_HEIGHT_READING` | `'body'` | the height a living climber's knock starts at (viewer `net/blast.ts`; s2.11 "The knock"): the original's own body, as its death's (D4:L500765); by the code it may be the floor record (`FUN_00583ad0` D4:L481570-481574) | open (HS-077): a living climber knocked on the rungs, `+0x20` and the record each frame |
 | `LADDER_RELOAD_SLIDE_LAND_PLACEHOLDER` | `'taken'` | the slide's landing's reload (s2.8) | replaced (2026-11-22) by `LADDER_RELOAD_SLIDE_LAND_READING`: the clip's `looped` read off the disc |
 | `LADDER_RELOAD_SLIDE_LAND_READING` | `'refused'` | a reload's start is refused through the ladder slide's landing: its push (`FUN_0057f310`, r0004 0x584830) writes no state and `seal_ladderslide_land` is a one-shot (`motion.rdr` `looped` 0, through `motionTableFromArchive`), so state 5 holds while it plays (s2.8) | open (LATER 562): a capture (R through a slide's landing, the magazine after) |
 | `LADDER_RELOAD_FOOT_READING` | `'refused'` | the foot's step-off (clip 0x2c reversed) refuses a reload while it plays: `seal_stand2ladder` is a one-shot (`motion.rdr` `looped` 0), so state 5 holds through it (s2.8) | open (LATER 562): a capture, R held at the last rung going down |
@@ -1319,9 +1890,10 @@ Named in the code:
 | `LANDING_HIT_DRAW_READING` (`mover.ts`) | `landingHitDraw(seq)`: Knuth's multiplicative hash of the command's `seq` over 2^32 | the heavy landing's coin between `Hit stomach` (at or under 0.5) and `Hit` (`FUN_005af590` 466667-466669, `FUN_00197740`): the game draws from its own generator on one machine; the page's prediction and the match server must land one clip (a 23-unit root-travel apart otherwise, review 2 M-2), so the draw comes from the command both hold (`Walker.commandSeq`, set by `MoverSim.prepare` and by the page's walk, which numbers its ticks as the net client does, pinned by `walk.test.ts`); the coin is for a live mover: a corpse (`Walker.dead`) lands `Hit` on both ends, since its ticks carry no command (`Room.corpse`, the page's locked walk) and no seq is shared (review 3, A2) | open, a reading of the draw's source; the rule (a fair coin, the two clips) is the game's |
 | `PEEK_CUTS_ACTION_READING` (`traversal.ts`) | true | a peek started over an action that gives way (`FUN_00587c20`) ends that action as the stick's cut does (a get-up standing the SEAL): `FUN_0057d810` (440451-440530) pushes the lean over it, and whether the action is popped or left beneath is not read; the mover has one action slot | open (section 4.1) |
 | `LEAN_START_STOP_TICKS_READING` (`traversal.ts`) | 0 | the ticks a SEAL moving when the lean is pressed takes to stop: the web zeroes the walk on the press tick; the original falls below 0.5 within 0-7 frames (measured on the original, capture LEAN-MOVE-r0004 5cabfa5a, not yet capture-scored; its blend out of the walk unread; section 4.1, LEAN-WHILE-MOVING) | open, a reading: settled by scoring the capture's speed per frame after the press |
-| `LEAN_RELOAD_GATE_READING` (`traversal.ts`) | `'start refused'` | L50 (atlas ledger row 102): no peek starts while the kit's IsReloading (r0004 0x5ad790, r0001 `FUN_005a7ab0` D:L462512-462565) answers; a held one is kept. r0004's `CSealCtrl::PreTick` FUN_0059a6e0 writes the lean request `+0x375` only while it answers 0 (D4:L494382-494385, D4:L494396-494399; r0001's D:L453445 / D:L453456 has no gate). IsReloading (the fable review's F1): the kit's timer (`kit+0x820 > 0`, `FUN_005c2400` D:L477156-477159), thirteen stack-top reload ids, and the moving rifle / pistol overlays only (D:L462548-462553): not the moving shotgun reload or pump (`reloadClip.ts` `isReloadingClip`; the page's `Fire.isReloading`, the room's `reloadCounted`). The start: reading + measured on one console (a PC run, capture LEAN-RELOAD-r0004), pending review; not capture-scored: no lean in 19 of 19 reload rounds (still, stick 0.40, stick full), the lean one clock step (+0.0334 s) after the reload's end with the key held (the lag not pinned: owed to the capture's scoring), the moving body stopping then. The held peek, two readings not ruled (section 4.1; the re-review's R1-R3): (a) kept, the port's behaviour and the default (PLAN-2 s.8); (c) per case, r0001 `FUN_0057d810` D:L440457-440465: dropped only while a lean id (0x1d-0x20, `DAT_003deb00` / `DAT_003deb08`) is the top under IsReloading -- a long reload delay (Spas 12, JACKHAMMER, 870) or a bolt / pump after-shot timer -- and kept once a still reload clip is top (the default 0.01 s `ReloadDelay`). Evidence for (a), the atlas G3-control-zanim read (G3-2; reading, pending review): at r0004 the side is set only when IsReloading answers NO, with no ClearPeek then (D4:L494382 / D4:L494396, not re-read here). *Was:* `'start refused, held dropped'` (the L50 fold, retired by the re-review) | open: the capture scored; R pressed mid-peek (standing, crouched), a long-delay shotgun, a bolt's and a pump's shot from a peek, r0004 |
+| `LEAN_RELOAD_GATE_READING` (`traversal.ts`) | `'start refused'` | L50 (atlas ledger row 102): no peek starts while the kit's IsReloading (r0004 0x5ad790, r0001 `FUN_005a7ab0` D:L462512-462565) answers. r0004's `CSealCtrl::PreTick` FUN_0059a6e0 writes the lean request `+0x375` only while it answers 0 (D4:L494382-494385, D4:L494396-494399; r0001's D:L453445 / D:L453456 has no gate). IsReloading (the fable review's F1): the kit's timer (`kit+0x820 > 0`, `FUN_005c2400` D:L477156-477159), thirteen stack-top reload ids, and the moving rifle / pistol overlays only (D:L462548-462553): not the moving shotgun reload or pump (`reloadClip.ts` `isReloadingClip`; the page's `Fire.isReloading`, the room's `reloadCounted`). The start: reading + measured on one console (a PC run, capture LEAN-RELOAD-r0004), pending review; not capture-scored: no lean in 19 of 19 reload rounds (still, stick 0.40, stick full), the lean one clock step (+0.0334 s) after the reload's end with the key held (the lag not pinned: owed to the capture's scoring), the moving body stopping then. The held peek is `PEEK_HOLD_CONTINUES_READING`'s (HS-059 part 1: the old reading (c), taken). *Was:* `'start refused, held dropped'` (the L50 fold, retired by the re-review) | open: the capture scored; R pressed mid-peek (standing, crouched), a long-delay shotgun, a bolt's and a pump's shot from a peek, r0004 |
 | `PEEK_TRIANGLE_ACTION_GATE_READING` (`traversal.ts`) | `'info 12 (Triangle) down or Action held: no side read'` | W13 G3-3 (the atlas G3-control-zanim read, reading pending review): the controller update reads no peek side while the body is dead, the pad's info 12 is down, or Action's slot 0 is in state 2 (r0001 `FUN_00594cf0` D:L453432-453434, `bVar3` D:L453188-453199; r0004 D4:L494369-494371, not re-read here); the request stays 2 and a held peek ends. The page: `TraversalPage.input` (Triangle the pad's `stance` lane, the keyboard's C / Ctrl and the touch C by `WalkMode.stanceButtonDown`; Action the pad's Cross and the X key, state 2 down at two reads running); the room follows by the command's lean bits. Info 12 = Triangle is INFERRED from the profile's order, not read (section 4.1). Named, not fixed (the fable review's G4 / G5): Action's state 2 is counted in page frames (two `input()` reads), not the original's 30 Hz game frames -- an Action tap of ~20-40 ms at 60 Hz or more may end the peek for a frame the original never gates; and the original forces `bVar3` false with the R2 inventory open (D:L453192), the port's `actionHeld` has no such exception (the menu's pass-through of Cross / X not traced). For ATLAS: the read's wording 'the fire slot 0' is the ACTION slot 0 (its release calls the context action, D:L453221-453222) | open: info 12 read off the pad profile; a capture of a held peek with Triangle pressed lightly and with Action held, `+0x375` per frame |
-| `PEEK_HOLD_CONTINUES_READING` (`traversal.ts`) | true | a peek already held goes on through the kit's one-shot -- the lean's own toss and a reload, still or not: `FUN_005b4340` skips `FUN_00587c20` in state 3 (469345) and the toss is thrown from the peek (section 4.4), both read; a reload mid-peek pops nothing (`FUN_005a82e0` D:L462925-462928, `FUN_0057dc20` never 3; review 3, A1). The reload half is reading (a) of `LEAN_RELOAD_GATE_READING`'s held peek; reading (c), the per-case drop under a lean-topped kit timer (`FUN_0057d810` D:L440457-440465), is recorded there, not applied. Unread: whether `FUN_00588bc0`'s mapped-type pops catch a reload's type | open (section 4.1) |
+| `PEEK_HOLD_CONTINUES_READING` (`traversal.ts`) | `'until the kit timer'` | HS-059 part 1 (H506; r0004, reading, pending review): a held peek goes on through the lean's own toss (section 4.4) and a reload's clip once pushed, and ENDS on a tick that starts with the kit's timer above 0 and no such clip on top (`FUN_0059a6e0` D4:L494367-494399, `FUN_005829f0` D4:L480974-480991, `FUN_005c98d0` D4:L519157-519163); the held key leans again once timer and clip are over. A shot of the M40A1, M87ELR, 870 (its 0.01 s pump timer is seen by the next frame's PreTick, D4:L521393-521414: at least one command); R on the 870, Spas 12, JACKHAMMER, and their last shell (each with a spare magazine: section 4.1, open). Kept: R at the 0.01 s `ReloadDelay` (spent in R's own frame) and an ordinary gun's last round (no timer). Not built, a reading: a launched round's timer (section 4.1). Unread: where the lean's play gets flag 0x10. *Was:* true, kept through every reload and shot | open: a recording on r0004 of a held lean through a shot of the 870 and the M40A1, an M203 round, an M4A1 emptied on auto, and R on the Spas 12 and the M4A1 |
+| `LEAN_PRESS_SLACK_ADAPTATION` (match `room.ts`) | 6 | HS-059 part 1, the port's netcode, not the original's: the commands past a reload's press window (the 870's, the Spas 12's, the JACKHAMMER's) through which the room still keeps the lean down while the page's reload is on its way -- the page's timer runs in whole game frames and ends below 0, so its reload is named after the window. Ended by the reload | an adaptation; nothing to settle |
 | `PEEK_STANCE_ENDS_PEEK_READING` (`traversal.ts`) | true | a stance press while peeking ends the peek and its transition plays as for a SEAL not peeking: the presses pop the stack, the lean with it (prone 442452-442467, crouch 442559-442575, stand 442582-442598), and each pop writes `actor+0x174` from the entry left on top (135104), so `state == 3 ||` (469345) no longer holds -- read; the stance functions are handed the state taken before the pop (3), for which `FUN_005817d0`, `FUN_00581c10` and `FUN_00581540` have no case, so whether the game plays a transition clip and which stance it leaves is not read; the web takes any action on the mover under a held peek as leaving state 3 (review 4). Since W13 G3-3 a press the page decides only on its fall (a light tap, the keyboard's C, the touch C, the digital pad's timed hold) ends the peek at the press through `PEEK_TRIANGLE_ACTION_GATE_READING` and plays a normal stance change; 'no transition' holds only for a press decided with the peek on (section 4.1's knock-on; PF.R39 contradicted in part, the controller's ruling pending) | open (section 4.1): the G3-3 capture cell, Triangle pressed lightly then released, `+0x375` per frame |
 | `CROUCH_TOP_READING` (`mover.ts`, `STANCE.crouch.bodyHigh`) | 14 | the crouched body's column top: the standing top 20 x 0.7, the height a crouch keeps, over `min_stand_height` 10 (`dynamics.rdr`, x10; `char_dyn.cpp:421-422` names it, nothing reads it) | retired 2026-10-05 (web sprint 28, PF-16): no column -- the walls meet the size class's probe at the feet + 6.5, r 3.5, and the head line at the idle head + 2 (`WALL_PROBE_READING`, `wallProbeHeights`; `FUN_0054aa30`, research 217 §2) |
 | `PRONE_ROOT_READING` (`mover.ts`, `STANCE.prone.rootY`) | 1.8 | the prone skeleton root over the feet: under the ramp's floor 2.169155 (where the camera stops lowering -- the lowest stance is the one the floor was cut for) and about a body's half-thickness, 0.18 m | retired 2026-10-05 (web sprint 28, PF-21): `seal_prone`'s `skel_root`, 2.1680 = 555/256 (`PRONE_ROOT`; research 180 §1.2, research 217 §4) |
@@ -1339,6 +1911,7 @@ Named in the code:
 | `LADDER_OFFER_MOTION_READING` (`traversal.ts`) | `'not modelled'` | `FUN_005b3ce0` refuses the offer while six motions play (`FUN_00577e40` on 0x2a, 0x21, 0x2c, `DAT_003dec80/90/a0`, D:L469197-469210), beyond `climbOffered`'s gates (section 2.6) | open, a reading; name the six, a capture of CLIMB during each |
 | `LADDER_AIRBORNE_OFFER_READING` (`traversal.ts`) | `'ground only'` | the port offers a ladder on the ground only; `FUN_00593500` offers CLIMB in a jump or landing (D:L452279-452290) and `FUN_00550ef0` has a mount path under the motion flag 0x40 (section 2.6) | open, a reading; a capture: a jump into the rungs, Cross in the air |
 | `LADDER_DROP_FLAG_READING` (`traversal.ts`) | `'never set'` | `FUN_005b3890`'s drop of a ladder contact on bit 1 of `seal+0x1061` (D:L469004-469005): what sets the bit is unread (section 2.5) | open, a reading; read the writers of `+0x1061` |
+| `LADDER_CONTACT_REMOVAL_READING` (`traversal.ts`) | `'dropped'` | a ladder contact the mover already holds (`Traversal`'s copy, or the walker's restored one) is dropped before a new offer when its collision owner or an ancestor was removed since -- the port's own reading: the node gate of `FUN_002d3030` D:L175073-175074 / `FUN_002d2890` D:L174789-174792 covers fresh rays only (the previous move's hits, filtered in `ladderHits`, are that half); the original's held `+0x1090` across a scripted removal is untraced (`FUN_005b3890`, `FUN_005b3ce0`, `FUN_005b4b40` inspected, section 2.9) | open, a reading: the capture of section 2.9's Unread item 1 (Foxtrot's ladder offered when its strike lands, then Action) |
 | `WEAPON_LINE_LENGTH_READING` (`weaponLine.ts`) | 59 lengths by `WEAP_GEO` name; the M4A1 SD 22.9303 | the weapon line's length, `FUN_0054e8f0` D:L416892-416902: 2 x the held model's `|bbox x max - x min|` (its `nparams` +0x40 bounds), unless the model's byte +0x5f has bit 6 (0x40) set (D:L416894), when `FUN_00541510` walks the +100 chain (D:L408768 on) -- no weapon model on the disc sets it (the byte is 0x80 or 0xa0; `weaponLine.test.ts` over `WEAP_GEO`'s 59) (s3.8) | open, a reading (the disc's bounds through the repository's readers, Frostfire's and M51's archives alike); **the M4A1 SD's 22.930 proven** (`WEAPON_LINE_M4A1_SD_PROVEN`: ac's RDRAM read on r0004, 2026-11-04 09:16Z, its bounds x -3.679799 to 7.785366, the flag byte 0x80, bit 6 clear), inside the capture's 22.5-23.4 reach |
 | `WEAPON_LINE_ONE_SIDED_READING` (`weaponLine.ts`) | true | READING (2026-11-23; seat-kill's key-job read pilot/kill/keyjob-weapon-line.md, pending review): the face test's side mask is per collision node (r0004 0x2ef7a0): 0x30, both directions, only where the node's `+0x80` bit 1 is set, else 0x20, one; the bit is set on no map node (stores 0x1ff8f4, 0x348708, 0x559c4c) and clear on the bone boxes, so front-only is the original's for the hull (no hull node two-sided; the particle DI node, two-sided, is dropped by the line's consumer; bone boxes take their own test); r0001's twin: `FUN_002d2890` D:L174831-174837 | a capture with the line starting behind a face (it does not meet it) |
 | `WEAPON_LINE_POLYGON_SET_READING` (`weaponLine.ts`) | `'movement'` | READING (2026-11-23; the same read): the surface word's bit 1 set and, with r0004 0x450b20 at 0 (by brackets around its writer's calls, not a trace), bit 18 (`m_cameratype` bit 0) clear; the ground bit untested (the filter's r0001 twin: `FUN_002d2890` D:L174845-174862), so floors are in -- the port's movement set exactly (22 r0004 maps, 202,305 faces, 0 disagree) | -- (LATER 682 done) |
@@ -1352,6 +1925,9 @@ Named in the code:
 | `DIVE_ROOT_FALL_READING` (`traversal.ts`) | 98.100006 | the dive's hidden timer's speed gained a second on the ground: `FUN_0059b440`'s literal (D:L456552-456557), not the table's 235 (section 6.1, DIVE-ROOT) | open, a reading, pending review; a memory trace of `+0x133c` and `+0xfac` through a dive settles it |
 | `DIVE_ROOT_SEED_READING` (`traversal.ts`) | 235 x 525/15734 (7.84) | the timer's speed at the hold's end: one airborne frame of gravity (D:L456496, after the reset D:L466797-466802) (section 6.1) | open, a reading, pending review; settled by the frame's order (`FUN_005af930` D:L466809, `FUN_005b0420` D:L467105, `FUN_0057a330` D:L439149) and the hold's 6 or 7 frames, or a memory trace |
 | `DIVE_END_BLEND_READING` (`traversal.ts`) | `"the animator's own end"` | the blend from the dive's play to the prone base after the pop at rest (`FUN_00589aa0`, D:L418158-418163), unread (section 6.1); the port's animator cross-fades into its next play -- the prone base's (0.4), a crawl's (0.4) or a turn's (`seal_prone_turn`, 0.9) -- and the seam (`Traversal.rootY`: the room's hit volumes and shot cone, the bots' aim) follows that play's clock (`diveEnd`, `diveEndPlay`; review F2 and the second review) | open, a placeholder; the pop's blend read, or a capture of the root from rest to prone |
+| `DIVE_AIR_END_READING` (`traversal.ts`, read by `Traversal.diveTick`) | `'on the floor'` | where a dive carried off an edge ends (LATER 1816, the review of record of #1110's F2): the port keeps it current through the whole fall, the clip held at its last key once it runs out, the landing the dive's (no clip alive, prone kept) and the end at rest on the floor; whether the body tick's general end of the action on top (D:L418172-418203; the `+0x28` 0x40 skip D:L418174, `FUN_00582540` D:L418193) ends it in the air when the fall outlasts the clip's 1.406 s -- `Jump fall` then pushed (D:L466956-466969) and the landing the ordinary one (D:L466910) -- is unread (section 6.1) | open, a reading, pending review; the dive entry's `+0x28` word and `FUN_00582540` read for the dive's clip, or a capture of a dive off a ledge whose fall outlasts the clip |
+| `DIVE_LAND_DEATH_CLIP_READING` (`mover.ts`, read by `Walker.land`'s dive branch) | `'landDeath'` (`Land forward`) | the clip a fatal dive landing lays on the corpse (LATER 1816): the original's dive landing pushes on its dead branch the clip `FUN_005a0950(actor, 3, 2)` picks (`FUN_00580360` D:L441944). `FUN_005a0950` has two branches, chosen by the actor's controller callback (`+0xc0`, slot `+0x2c`) and a mask test on `+200` (D:L458906-458920): a count at 0x44d054 (D:L458922) and a list at 0x44d058 (D:L458931), falling back to `DAT_0044d0c4` (D:L458933, D:L458936); or a count at `DAT_0044ce74` (D:L458943) and a list at 0x44ce78 (D:L458952), falling back to `DAT_0044cee4` (D:L458954, D:L458959). Both pick AT RANDOM among the entries (`FUN_00197740()` modulo the count, D:L458928-458929, D:L458949-458950). The entries are unread: `Land forward` is the port's stand-in, and with a count over 1 the port's one fixed clip differs from the original's random choice in kind, not only in value | open, a placeholder (named `*_READING` by the main controller); the two lists' entries for (3, 2) read at their data, which branch a dying SEAL's actor takes, and the count -- or a capture of fatal dive landings reading the clip id pushed, over several trials |
+| `DIVE_KNOCK_READING` (`traversal.ts`; the knock's choice in `net/blast.ts` `blastKnock`) | `'prone cover'` | what a blast's knock lays on a living diver (LATER 1816, F1's second twin): the port's `blastKnock` sees the dive's prone posture and lays `Prone cover`, the flight going on under it in the air (`Traversal.reset`); by the reading the original's diver carries the posture word 6 (`FUN_0057e540` D:L440898), the `Prone cover` branch asks for 2 (`FUN_0057e770` D:L441003), so it takes the knock's fall with the knock's velocity (D:L441040-441078) -- a departure of `blastKnock`'s posture test, older than LATER 1816, owed there (section 6.1) | open, a reading, pending review; a read that nothing between the dive's press and the knock writes the word 2, or a capture of a blast on a diver |
 | `RIPPLE_NODE_BASIS_READING` (`traversalPage.ts`) | `'identity, world-rooted'` | the wading ripples' node `actor+0x1380`: `FUN_005b52b0` writes only its translation, the water point (`FUN_003157d0` D:L469859); the basis it is made with and whether it hangs under another node are not read (no other `+0x1380` reference in the decomp), and the port holds it at the identity in the world's frame, so the ripples' 0.8 and 0.2 offsets go straight up (s5.4) | open, a reading, pending review; the actor's constructor read, or a memory read of `+0x1380`'s matrix while wading |
 | `REMOTE_WAKE_PACE_READING` (`remotePlayers.ts`) | `"the snapshot's velocity"` | the pace class (still, walk, run) of another body's ripple: `FUN_005b52b0` takes it from the body's own velocity (`FUN_0058a820`, speed^2 at 0.25 and 400); whether the remote controller (`CRemoteCtrl`) writes that velocity on another console's copy, and from what, is not read; the page takes the room's replicated `vx` / `vy` / `vz` (s5.4) | open, a reading, pending review; a read of `CRemoteCtrl`'s writes to the body's velocity, or a capture of another player wading on a second console |
 | `REMOTE_WAKE_HOSTAGE_READING` (`remotePlayers.ts`) | `'none'` | whether a hostage's body wakes: the probe chain to `FUN_005b52b0` is read for the SEAL bodies; whether the hostages' bodies run it is not, and the page keeps no hostage's wake (s5.4) | open, a reading, pending review; the hostage body's table read for the probe slots |

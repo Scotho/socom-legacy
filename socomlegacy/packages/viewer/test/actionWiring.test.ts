@@ -8,7 +8,7 @@ import { DEFUSE_PROMPT_ICON_READING } from '../src/bombPage';
 import { TICK_HZ, type ClientEvent, type ServerEvent } from '../src/net/protocol';
 import { FrameTime } from '../src/frameTime';
 import { waitFrames } from '../src/accuracy';
-import { GAME_FRAME_DT, type CollisionOwner, type GridParams, type TurretPlacement, type WorldPoly } from '@s2u/scene';
+import { GAME_FRAME_DT, type CollisionOwner, type GridParams, type TurretPlacement, type WeaponRecord, type WorldPoly } from '@s2u/scene';
 import { groundGrid, packGround } from '../src/mover';
 import { TurretPage } from '../src/turretPage';
 
@@ -517,5 +517,41 @@ describe("LATER 588 (b): the turret's cadence on the game-frame clock", () => {
     const rate = (at.length - 1) / at.at(-1)!;
     expect(rate).toBeLessThanOrEqual(1 / q + 1e-6);
     expect(rate).toBeGreaterThan(1 / q * 0.99);
+  });
+});
+
+/**
+ * ROOM_GATE_MIRROR_ADAPTATION for the mounted gun (a browser adaptation: the original has no room gate): a round the room's
+ * 'rate' gate would refuse at the command it names waits for the first later page frame whose command passes, the timer
+ * unspent. The PKM TURRET: 5 commands after the last at least (4.76), its period 6 less the schedule's slack of 2.
+ */
+describe("ROOM_GATE_MIRROR_ADAPTATION: the turret's trigger asks the room's gate", () => {
+  const record = { id: 205, name: 'PKM TURRET', fireWait: 0.12, fireModes: [3] } as unknown as WeaponRecord;
+  /** One page frame of `frames` game frames, the trigger held, a round sent now naming command `seq`. */
+  const ask = (t: TurretTrigger, frames: number, seq: number): boolean => t.frame(frames * GAME_FRAME_DT, true, 0.096, false, false, { record, seq });
+
+  it('a round held back goes on the first frame the gate opens, and the next is still due on the same game-frame clock', () => {
+    const t = new TurretTrigger();
+    expect(ask(t, 1, 10)).toBe(true);
+    expect(ask(t, 3.25, 13), 'the timer spent, 3 commands on: held back').toBe(false);
+    expect(ask(t, 0.5, 16), 'the gate open: at once').toBe(true);
+    // 0.75 of a game frame already run: the third game frame ends 2.25 on, not a full 3 after the late round.
+    expect(ask(t, 2.2, 21)).toBe(false);
+    expect(ask(t, 0.1, 22)).toBe(true);
+  });
+
+  it('a frame off the mount (no interval) clears the gate, the trigger held or not, as the room clears its own at a mount', () => {
+    const t = new TurretTrigger();
+    expect(ask(t, 1, 10)).toBe(true);
+    expect(ask(t, 4, 11), 'still mounted: held back').toBe(false);
+    t.frame(GAME_FRAME_DT, false, null);
+    expect(ask(t, 1, 12), 'a new mount').toBe(true);
+  });
+
+  it('a command below the last one named (a new connection) clears the gate', () => {
+    const t = new TurretTrigger();
+    expect(ask(t, 1, 100)).toBe(true);
+    expect(ask(t, 4, 102), 'the same connection: held back').toBe(false);
+    expect(ask(t, 1, 3)).toBe(true);
   });
 });

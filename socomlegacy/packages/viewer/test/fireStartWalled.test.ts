@@ -8,7 +8,7 @@ import { headEye } from '../src/cameraRig';
 import { headPoint, targetHeight } from '../src/net/shotCone';
 
 /**
- * LATER 366 (OT.R80, Craig's option 1, 2026-10-23): the page asks the room's start lines (`room.ts` `startRefused`,
+ * LATER 366 (OT.R80, Scotho's option 1, 2026-10-23): the page asks the room's start lines (`room.ts` `startRefused`,
  * SVC-23b: the head kept on the body's side along `headEye`, and the axis at the look-at target's height, every polygon)
  * before a round leaves its posed muzzle. A muzzle those lines meet a wall on -- a barrel poked past a post's edge or a
  * low wall's top -- sends its round from the head toward the same aim point instead, so the room takes it and the round

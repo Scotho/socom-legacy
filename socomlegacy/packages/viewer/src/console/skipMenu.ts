@@ -1,8 +1,10 @@
 import { routeCanonicalStack, routeSegments } from '@s2u/ui';
 import type { Settings } from '@s2u/card';
 import { pageSettings } from '../pageStore';
-import { routeUrl } from '../menuRoutes';
+import { menuEntryFollowed, routeSegmentsOfPath, routeUrl } from '../menuRoutes';
+import { wroteMenuAddress } from '../menuAddress';
 import { gamePath } from './adapters/gamePath';
+import { addressOf, carriesInvite, type InviteAddress } from '../inviteAddressHold';
 
 /**
  * SKIP-MENU (LR.R33, the owner, 2026-10-31: "in the before you deploy UI, please add a "skip menu" checkbox in the theme
@@ -22,7 +24,7 @@ export const SKIP_MENU_KEY = 's2u.console.v1.skipMenu';
 
 /** The row's words (`./render/home`): the owner's name for it, and a short line of what it does. */
 export const SKIP_MENU_LABEL = 'Skip menu';
-export const SKIP_MENU_HINT = 'Go straight to the online log-in';
+export const SKIP_MENU_HINT = 'Open ONLINE with your selected profile';
 
 /** LOGIN's route segments (`main/online`), from the route table itself: the canonical stack to `dlgNetLogin`. */
 export const SKIP_MENU_SEGMENTS: readonly string[] = routeSegments(routeCanonicalStack('dlgNetLogin.rdr') ?? []);
@@ -41,23 +43,44 @@ export function setSkipMenu(on: boolean, settings: Settings = pageSettings): voi
  */
 export const SKIP_MENU_ROW = 'skip-menu';
 
+/** An address that names its own destination beside the menu's path: an invite, a lobby link, or `menuflow`. */
+const named = (at: InviteAddress, base: string): boolean => carriesInvite(at, base) || new URLSearchParams(at.search).has('menuflow');
+
+/**
+ * S2U-322: whether the page stands at a menu place this browser's own page left in the address (`../menuAddress`), not at
+ * a link someone followed. An explicit destination is never one. "Skip menu" reads such an address as the plain base.
+ */
+export function leftBehind(win: Pick<Window, 'location' | 'history'>, base: string): boolean {
+  const root = base.endsWith('/') ? base : `${base}/`;
+  const at = addressOf(win.location);
+  if (gamePath(at.pathname, root) === root || named(at, root)) return false;
+  const followed = menuEntryFollowed(win.history.state);
+  return followed === null ? wroteMenuAddress(win, routeSegmentsOfPath(at.pathname, root)) : !followed;
+}
+
 /**
  * The path the hand-over leaves for the front end's router (`./adapters/launch` `gamePage`): a kept menu path (a link, an
- * invite: `./adapters/gamePath`) wins; else, with "Skip menu" on, LOGIN's route; else the base.
+ * invite: `./adapters/gamePath`) wins; else, with "Skip menu" on, LOGIN's route; else the base. `left`: the address is
+ * this browser's own leftover (`leftBehind`), which "Skip menu" reads as the base.
  */
-export function skipMenuEntry(pathname: string, base: string, on: boolean): string {
+export function skipMenuEntry(pathname: string, base: string, on: boolean, left = false): string {
   const root = base.endsWith('/') ? base : `${base}/`;
   const kept = gamePath(pathname, root);
-  return on && kept === root ? routeUrl(root, SKIP_MENU_SEGMENTS, '', '') : kept;
+  return on && (left || kept === root) ? routeUrl(root, SKIP_MENU_SEGMENTS, '', '') : kept;
+}
+
+/** Only an ordinary Deploy can continue through LOGIN, from the base or an address left behind. Keep each explicit destination intact. */
+export function directOnline(at: InviteAddress, base: string, skip: boolean, left = false): boolean {
+  return skip && (left || skipMenuOpens(at.pathname, base, false) === 'title') && !named(at, base);
 }
 
 /**
  * Where the game opens after the hand-over, for the launch screen's note (`./render/overlay`): the title screen (the base),
  * LOGIN (LOGIN's route), or the place a kept link names.
  */
-export function skipMenuOpens(pathname: string, base: string, on: boolean): 'title' | 'login' | 'link' {
+export function skipMenuOpens(pathname: string, base: string, on: boolean, left = false): 'title' | 'login' | 'link' {
   const root = base.endsWith('/') ? base : `${base}/`;
-  const path = skipMenuEntry(pathname, root, on);
+  const path = skipMenuEntry(pathname, root, on, left);
   if (path === root) return 'title';
   return path === routeUrl(root, SKIP_MENU_SEGMENTS, '', '') ? 'login' : 'link';
 }

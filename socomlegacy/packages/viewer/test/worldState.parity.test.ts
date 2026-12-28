@@ -71,7 +71,10 @@ describe.skipIf(!MP72)(`Crossroads' arches through the world's state${MP72 ? '' 
       expect(world.isActive(p.destroyed)).toBe(false);
       expect(world.isActive(p.parts)).toBe(false);
       const healthy = owners.filter((o) => under(o.path, p.healthy)), rubble = owners.filter((o) => under(o.path, p.destroyed));
-      expect(healthy.reduce((n, o) => n + o.count, 0)).toBe(54);                           // research 171 s3
+      expect(healthy.reduce((n, o) => n + o.count - (o.added ?? 0), 0)).toBe(54);          // research 171 s3: the disc's own
+      // CROSSROADS-ARCH-UNDERSIDE (the owner's departure, OT.R236 (1), `scene/src/archUnderside.ts`): the walkway's
+      // six downward twins ride in the healthy owner, so they go off with it when the bridge is blown.
+      expect(healthy.reduce((n, o) => n + (o.added ?? 0), 0)).toBe(6);
       expect(rubble.reduce((n, o) => n + o.count, 0)).toBe(170);                            // 8 at /destroyed, 162 at /dia
       expect(healthy.every((o) => modelGate(o))).toBe(true);
       expect(rubble.some((o) => modelGate(o))).toBe(false);

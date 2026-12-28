@@ -46,6 +46,7 @@ export const PERSONA_TOWN_MAX_CHARS = 20;
 export const PERSONA_NAME_KEYBOARD_BYTES = 31;
 /** The five of a phrase list (research 301 §6, 302 §3). */
 export const PHRASE_SLOTS = 5;
+export const CARD_PROFILE_FULL_WORDS = `${PERSONA_LIST_ROWS} profiles saved for this server on this card`;
 
 export interface PersonaKey { readonly host: string; readonly port: number; readonly name: string }
 export const keyOf = (p: PersonaRecord): PersonaKey => ({ host: p.HOST, port: p.PORT, name: p.NAME });
@@ -72,8 +73,8 @@ export function personaNameProblem(name: string, held: readonly PersonaRecord[],
   if (name.includes('"')) return 'A name cannot hold a double quote';
   if (CONTROL.test(name)) return 'A name cannot hold control characters';
   const here = held.filter((p) => p.HOST === host && p.PORT === port);
-  if (here.some((p) => p.NAME === name)) return 'You already have a persona by that name';
-  if (here.length >= PERSONA_LIST_ROWS) return `A server holds ${PERSONA_LIST_ROWS} personas at most; delete one first`;
+  if (here.some((p) => p.NAME === name)) return 'That profile is already saved on this card';
+  if (here.length >= PERSONA_LIST_ROWS) return CARD_PROFILE_FULL_WORDS;
   return '';
 }
 
@@ -95,9 +96,11 @@ export interface NewPersona { readonly name: string; readonly host: string; read
 
 /** The edits the profile makes on the card. Every write answers false when nothing was written. */
 export interface ProfileCardEdits {
+  /** Launcher adaptation. A separate editor pinned to one card, leaving the default save destination alone. */
+  atSlot(slot: 1 | 2): ProfileCardEdits;
   /** Whether the card can be read and written (a malformed file or a failing card says false). */
   usable(): boolean;
-  /** The personas as the persona form reads them (slot 1's file, else slot 2's). */
+  /** The chosen card's personas, or the persona form's default (slot 1's file, else slot 2's). */
   personas(): PersonaRecord[];
   /** The card slot (1 or 2) whose file is read; null with no card. */
   slot(): 1 | 2 | null;
@@ -134,12 +137,19 @@ export interface ProfileCardEdits {
 
 interface Opened { card: PersonaCard; port: 0 | 1; malformed: boolean; exists: boolean; mc: Libmc }
 
-/** The card as the persona form reads it: slot 1's file, else slot 2's; neither: slot 1, to be made. */
-function open(slots: CardSlots): Opened | null {
+/** Browser adaptation. Read the login picker's explicit card without changing the game's save destination. */
+export function profileNamesAt(slots: CardSlots, slot: 1 | 2): string[] {
+  const record = open(slots, slot === 1 ? 0 : 1);
+  return record && !record.malformed ? record.card.personas().map(p => p.NAME) : [];
+}
+
+/** With no explicit port, use the persona form's search order and the first empty card if neither holds a save. */
+function open(slots: CardSlots, only?: 0 | 1): Opened | null {
   try {
     const mc = new Libmc(slots, { log: () => {} });
     let first: Opened | null = null;
     for (const port of [0, 1] as const) {
+      if (only !== undefined && only !== port) continue;
       const card = new PersonaCard(mc, port);
       const read = card.load();
       if (read.result >= 0) return { card, port, malformed: read.malformed !== undefined, exists: true, mc };
@@ -152,8 +162,9 @@ function open(slots: CardSlots): Opened | null {
 const loginOf = (p: PersonaRecord, over: Partial<PersonaLogin> = {}): PersonaLogin =>
   ({ host: p.HOST, port: p.PORT, name: p.NAME, town: p.TOWN, gender: p.GENDER, savePassword: p.SAVEPASSWORD === 1, password: null, ...over });
 
-export function cardProfileEdits(slots: CardSlots = pageCard): ProfileCardEdits {
-  const read = (over: CardSlots = slots): Opened | null => { const o = open(over); return o && !o.malformed ? o : null; };
+export function cardProfileEdits(slots: CardSlots = pageCard, source?: 1 | 2): ProfileCardEdits {
+  const port = source === undefined ? undefined : source === 1 ? 0 : 1;
+  const read = (over: CardSlots = slots): Opened | null => { const o = open(over, port); return o && !o.malformed ? o : null; };
   let refused = '';
   /**
    * One card per write (the module's note): `change` changes the card in memory and answers whether to save, or a
@@ -193,6 +204,7 @@ export function cardProfileEdits(slots: CardSlots = pageCard): ProfileCardEdits 
   });
 
   return {
+    atSlot: (slot) => cardProfileEdits(slots, slot),
     usable: () => read() !== null,
     personas: () => read()?.card.personas() ?? [],
     slot: () => { const o = read(); return o ? (o.port === 0 ? 1 : 2) : null; },

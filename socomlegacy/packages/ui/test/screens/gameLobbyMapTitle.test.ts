@@ -6,7 +6,7 @@ import type { ZAnimUiCommand } from '../../src/zanimRuntime';
 import { GameLobbyCommands, type GameLobbyView } from '../../src/screens/gameLobbyCommands';
 
 /**
- * LOBBY-ONE-BEHIND (Craig, live v0.4.14: "the in game game lobby shows one match behind when matches change over"), with
+ * LOBBY-ONE-BEHIND (Scotho, live v0.4.14: "the in game game lobby shows one match behind when matches change over"), with
  * no disc: a stub `missionVars` naming each map's `mission_title`. The original's host writes the play list's next map
  * into 0x414e00 before loading it (`FUN_00279490` D:L123863-123877, the load `FUN_002acc10` at D:L123881; research 309
  * §2.2); the port's `AdvanceMPMission` at the returned lobby's entry loads the map just played, so a move of the map while
@@ -91,7 +91,7 @@ describe('LOBBY-ONE-BEHIND: a map moved under the standing lobby loads its varia
 });
 
 /**
- * LOBBY-MAP-STALE (Cobra89's report, relayed by the owner 2026-11-11: "name of last map played seems to still be showing
+ * LOBBY-MAP-STALE (a player's report, relayed by the owner 2026-11-11: "name of last map played seems to still be showing
  * in the lobby, correct map shows in armory"). The real order at a rotation: the returned view's `nextMap` (the room's
  * `game.ts` sends it before it rotates) starts the next map's read -- the page's is asynchronous, the ARMORY's kept
  * `armoryFromDisc` -- then the rotation's 4021 drops the seat, then the new room welcomes it on that same map. The

@@ -19,8 +19,7 @@ and an operator-reviewed resource budget. There is no deploy step or public infr
 `FORGE_AGENT_TRUSTED_PROXIES` (`trustedProxies`, default 0) is the number of reverse-proxy hops in front of the gateway.
 With N > 0 the client address behind the per-address budgets is the Nth entry from the right of `X-Forwarded-For`
 (the socket address when the header is missing or shorter); with 0 the header is ignored entirely, and a production
-start warns that every client behind an edge then shares one address's budget. Never count a hop that does not
-overwrite or append to the header, or clients can choose their own address. With N > 0 the gateway binds only the
+start warns that every client behind an edge then shares one address's budget. Set it to the exact number of proxies in front of the gateway. With N > 0 the gateway binds only the
 loopback (`FORGE_AGENT_BIND` other than `127.0.0.1`, `::1` or `localhost` is refused `TRUSTED_PROXIES_REQUIRE_LOOPBACK`),
 so the edge runs on the same host and no client reaches the gateway around it.
 
@@ -78,14 +77,7 @@ Capture bytes use `image.begin {requestId,transferId,size,mimeType}`, ordered
 checks length/digest and emits a separate MCP image block; it does not place base64 in text or structured MCP results.
 REST returns the completed image in the result's `data.image {mimeType,data:<base64>}`. The application never logs it.
 
-Policies include 128 opted-in targets, at most four live unpaired targets per client address
-(`maxTargetsPerAddress`; one more is refused `ADDRESS_CAPACITY`, and pairing or expiry frees the slot), 64
-pending/paired sessions with at most eight per client address (`maxSessionsPerAddress`, refused `ADDRESS_CAPACITY`),
-32 registered OAuth clients and 32 live bootstrap tokens per client address (`maxClientsPerAddress`,
-`maxTokensPerAddress`) within the 512-entry stores; the SDK's `/authorize`, `/register`, `/token` and `/revoke`
-limiters key on the same client address, 256 HTTP connections, 128 signaling connections, 64 concurrent MCP requests, bounded OAuth
-stores and a bounded 1024-entry IP rate table. HTTP and signaling upgrades admit a global burst of 200/refills 100 per
-second and per-address burst 60/refills 10 per second. Session policy is the shared protocol's
+Targets, sessions, clients, tokens and connections are bounded per address and in all; see `LIMITS`. Session policy is the shared protocol's
 four requests per second, burst eight, queue eight, thirty-second request budget and hard/idle lifetime. Stop and
 disconnect have priority. Expired queued work is not replayed. A lost response may mean a committed edit; request
 receipts are owned by the page adapter. Operations have an explicit metadata allowlist; the page validates their args.
@@ -103,7 +95,7 @@ The RTC probe is two real werift peers on one host, with no external ICE service
 cleanup. On 2026-10-24, Node v24.13.1 Windows x64, its single request/result probe measured 236 ms wall time,
 31 ms process CPU and +143360 bytes RSS after both peers closed. These are one-process test observations after module
 loading, not a capacity plan or cross-network measurement. Direct dependencies SDK 1.32.2, werift 0.25.2, Zod 4.6.7,
-ws 8.22.0 and Express 5.3.0 report MIT licenses. `npm audit` reported zero vulnerabilities after dependency installation.
+ws 8.23.0 and Express 5.3.0 report MIT licenses. `npm audit`, run with ws 8.22.0, reported zero vulnerabilities after dependency installation.
 The npm lock records dependency versions. Actual Codex CLI 0.162.1 and Claude Code 2.1.310 guest OAuth login, and
 native Chromium loopback RTC, are measured in `docs/specs/2026-10-24-forge-agent-compatibility.md`. Complete client
 tool/image/reconnect and onboarding, LAN/separate-network/TURN/TLS-edge probes, the intended production host and

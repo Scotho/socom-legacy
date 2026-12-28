@@ -10,7 +10,8 @@ import {
   GAME_RETOKEN_WAIT_MS_ADAPTATION, gameSeatProvider, pinnedGameDoor, pinnedMatchSocket,
   type GameSeatProvider, type GameTokenReply, type Reseat,
 } from '../src/connectHost';
-import type { ServerEvent } from '../src/net/protocol';
+import { SERVER_CLOSING_RETRY_MS, type ServerEvent } from '../src/net/protocol';
+import { clearNetEnding, netEndingLine, NET_ENDING_TEXTS_ADAPTATION } from '../src/net/netEnding';
 import type { RemotePlayers } from '../src/remotePlayers';
 import type { WalkMode } from '../src/walk';
 
@@ -36,7 +37,7 @@ const TOKEN = ['aGVhZGVy', 'Y2xhaW1z', 'c2ln'].join('.');
 const TOKEN2 = ['aGVhZGVy', 'ZnJlc2g', 'c2ln'].join('.');
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); clearNetEnding(); });
 
 /** Microtasks run out (the provider's and the page's promise chains). */
 const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
@@ -348,7 +349,7 @@ describe('SA-41: a placed seat\'s hello refused before its admit re-tokens once 
     }
   });
 
-  it('a second refusal before a welcome stops with its reason; the two reasons share the one re-token', async () => {
+  it('a second refusal before a welcome stops with its reason and ends the seat once (HS-143); the two reasons share the one re-token', async () => {
     for (const [first, second] of [['no seat in that game', 'no seat in that game'], ['not logged in', 'no seat in that game'], ['no seat in that game', 'not logged in']] as const) {
       const s = scripted(async () => placed());
       const p = page({ pinned: door(), token: TOKEN, reseat: s.p });
@@ -362,13 +363,14 @@ describe('SA-41: a placed seat\'s hello refused before its admit re-tokens once 
       p.run(60_000);
       await settle();
       expect(p.net.status(), `${first} / ${second}`).toMatchObject({ state: 'refused', reason: second });
+      expect(p.ended, `${first} / ${second}`).toEqual([GAME_SOCKET_CLOSED_DIALOG_READING]);
       expect(s.asks()).toBe(1);
       expect(p.sockets).toHaveLength(2);
     }
   });
 
-  it('any other reason stops at once, as before: no re-token; "server closing" stays NET-DRAIN\'s retry, not this one', async () => {
-    for (const reason of ['Closed clan game', 'Too many spectators', 'held elsewhere']) {
+  it('any other reason stops at once and ends the seat once (HS-143): no re-token; "server closing" stays NET-DRAIN\'s retry, not this one', async () => {
+    for (const reason of ['Closed clan game', 'Too many spectators', 'held elsewhere', 'already seated', 'the game has no room yet', 'The game is full.', 'no such game']) {
       const s = scripted(async () => placed());
       const p = page({ pinned: door(), token: TOKEN, reseat: s.p });
       p.last().onopen?.({} as Event);
@@ -376,6 +378,8 @@ describe('SA-41: a placed seat\'s hello refused before its admit re-tokens once 
       p.run(60_000);
       await settle();
       expect(p.net.status(), reason).toMatchObject({ state: 'refused', reason });
+      expect(p.ended, reason).toEqual([reason === 'no such game' ? GAME_ENDED_DIALOG_READING : GAME_SOCKET_CLOSED_DIALOG_READING]);
+      expect(netEndingLine(), reason).toBeNull();                 // as the lobby's refused seat: the disc's own text
       expect(s.asks()).toBe(0);
       expect(p.sockets).toHaveLength(1);
     }
@@ -394,12 +398,13 @@ describe('SA-41: a placed seat\'s hello refused before its admit re-tokens once 
     expect(p.sockets).toHaveLength(3);
   });
 
-  it('a seat with no re-token provider (a local game) stops as before', () => {
+  it('a seat with no re-token provider (a local game) stops, its seat ended once (HS-143)', () => {
     const p = page({ pinned: PINNED, ticket: TICKET });
     p.last().onopen?.({} as Event);
     refuse(p, 'no seat in that game');
     p.run(60_000);
     expect(p.net.status()).toMatchObject({ state: 'refused', reason: 'no seat in that game' });
+    expect(p.ended).toEqual([GAME_SOCKET_CLOSED_DIALOG_READING]);
     expect(p.sockets).toHaveLength(1);
   });
 
@@ -440,6 +445,7 @@ describe('SA-41: a placed seat\'s hello refused before its admit re-tokens once 
     expect(out.asks()).toBe(1);
     expect(p.sockets).toHaveLength(1);
     expect(p.net.status().state).toBe('refused');
+    expect(p.ended).toEqual([]);                                 // signed out: the session's own close ends the match
 
     const s = scripted(async () => placed());
     const q = page({ pinned: door(), token: TOKEN, reseat: s.p });
@@ -454,6 +460,50 @@ describe('SA-41: a placed seat\'s hello refused before its admit re-tokens once 
     expect(s.asks()).toBe(1);
     expect(q.sockets).toHaveLength(2);
     expect(q.net.status()).toMatchObject({ state: 'refused', reason: 'not logged in' });
+    expect(q.ended).toEqual([GAME_SOCKET_CLOSED_DIALOG_READING]);
+  });
+
+  it('HS-143: one "server closing", then only "backoff" answers: the seat ends once past SERVER_CLOSING_RETRY_MS, welcomed before or never', async () => {
+    for (const welcomed of [true, false]) {
+      let down = false;
+      const s = scripted(async () => (down ? { kind: 'backoff' } : placed()));
+      const p = page({ pinned: door(), token: TOKEN, reseat: s.p });
+      if (welcomed) { p.welcomedThenDropped(); await settle(); }
+      p.last().onopen?.({} as Event);
+      refuse(p, 'server closing');
+      down = true;
+      const opened = p.sockets.length;
+      const wait = async (ms: number): Promise<void> => { for (let done = 0; done < ms; done += 10_000) { p.run(10_000); await settle(); } };
+      await wait(SERVER_CLOSING_RETRY_MS - 10_000);
+      expect(p.ended, `welcomed ${welcomed}: inside the limit`).toEqual([]);
+      expect(p.net.status().state).toBe('retrying');
+      expect(s.asks()).toBeGreaterThan(5);
+      await wait(20_000);
+      expect(p.ended, `welcomed ${welcomed}: past it`).toEqual([GAME_SOCKET_CLOSED_DIALOG_READING]);
+      expect(netEndingLine()).toBe(NET_ENDING_TEXTS_ADAPTATION['server-update']);
+      const asked = s.asks();
+      await wait(120_000);
+      expect(p.ended).toHaveLength(1);
+      expect(s.asks()).toBe(asked);
+      expect(p.sockets).toHaveLength(opened);
+      clearNetEnding();
+    }
+  });
+
+  it('HS-143: the limit passing while a re-token is out ends the seat; its late answer opens nothing', async () => {
+    const d = deferred();
+    const p = page({ pinned: door(), token: TOKEN, reseat: d.p });
+    p.last().onopen?.({} as Event);
+    refuse(p, 'server closing');
+    p.run(10_000);
+    expect(d.asks()).toBe(1);
+    p.run(SERVER_CLOSING_RETRY_MS);
+    expect(p.ended).toEqual([GAME_SOCKET_CLOSED_DIALOG_READING]);
+    d.answer(placed());
+    await settle();
+    p.run(10_000);
+    expect(p.sockets).toHaveLength(1);
+    expect(p.ended).toHaveLength(1);
   });
 });
 

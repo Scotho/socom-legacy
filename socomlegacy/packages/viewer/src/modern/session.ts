@@ -1,9 +1,12 @@
 import {
   BANNED_PERMANENT_ADAPTATION, LOBBY_KEEPALIVE_MS, LOGOUT_TIMEOUT_MS, MEDIUS_STATUS, PLAYER_BANNED_STATUS, banWords, localZoneOffset,
-  type LobbyLoginReply, type LobbyService, type ModerationMessage, type ShownBan, type ZoneOffset,
+  type LobbyLoginReply, type LobbyService, type ModerationMessage, type ShownBan, type TooManyTries, type ZoneOffset,
 } from '@s2u/ui';
 import { pageAccountService, type AccountRequestOptions } from '../connectHost';
 import { accountNameRefusal, nameCharLabel } from '../accountName';
+import { linkedWire } from '../linkedWire';
+import { dropForgetMark } from '../rememberForget';
+import { tooManyTriesWords } from '../tooManyTries';
 
 /**
  * The modern UI's session (MU-2 of `docs/plans/2026-10-09-modern-ui-parallel.md`): sign in, create an account, sign
@@ -23,7 +26,7 @@ import { accountNameRefusal, nameCharLabel } from '../accountName';
  *   (`../personaHost`); SAVE PASSWORD: YES is honoured through the server's remember cookie (MISSION OT.R61, the owner,
  *   2026-10-17; the online seat's half): a YES record keeps SAVEPASSWORD 1 and the password's length only;
  * - under NO it posts with `credentials: 'omit'` and `savePassword: false` (`fetchAccountService`), so it neither presents
- *   nor receives the remember cookie (`s2u_remember_<id>`, `HttpOnly; Secure; SameSite=Strict; Path=/account`,
+ *   nor receives the remember cookie (`__Host-s2u_remember_<id>`, `HttpOnly; Secure; SameSite=Strict; Path=/` since R3216,
  *   `accountHttp.ts` / `accounts.ts`); under YES it logs in through the remember service (`AccountRequestOptions`) -- the
  *   cookie is never readable by the page's script;
  * - it keeps the login's ticket in `LobbyClient`'s memory only (`@s2u/ui` lobbyClient's header; `../connectHost`,
@@ -92,7 +95,9 @@ export type SignInErrorCode =
   /** NAMES-MIDDLE: a name central would refuse, said before it is sent (`MU_NAME_CHARACTERS_ADAPTATION`). */
   | 'name-characters' | 'name-spacing'
   /** OPS-A3: central's banned refusal (-972), or a session a ban ended (`MU_BANNED_WORDS_ADAPTATION`). */
-  | 'banned';
+  | 'banned'
+  /** PSYNC-2: an HTTP 429, too many tries (`../tooManyTries` `TOO_MANY_TRIES_ADAPTATION`). */
+  | 'too-many';
 
 export interface SignInError {
   code: SignInErrorCode;
@@ -102,14 +107,24 @@ export interface SignInError {
   message: string;
 }
 
-export interface SessionAccount { name: string }
+export interface SessionAccount { name: string; /** A linked profile's id (`../linkedWire`); absent with a password. */ linked?: number }
 export interface SessionSnapshot { state: SessionState; account: SessionAccount | null; error: SignInError | null }
 /** `messages` (LATER 2042, R551 (d)): what the sign-in's answer told once (`SessionOptions.told`), when any. */
 export type SignInResult = { ok: true; messages?: readonly ModerationMessage[] } | { ok: false; error: SignInError };
 
 export interface SignInRequest { name: string; password: string; remember?: boolean }
 
+/** Browser adaptation. One signed-in launcher session, owned by a single game mount until
+ * ONLINE confirms the ticket or the mount abandons it. Nothing is persisted or sent via a URL. */
+export interface OnlineHandoff extends Readonly<SessionAccount> {
+  pending(): boolean;
+  resume(verify: (ticket: string) => Promise<boolean>,
+    deliver?: (ticket: string, messages: ModerationMessage[]) => void): Promise<LobbyLoginReply>;
+  cancel(): void;
+}
+
 export interface ModernSession {
+  takeOnline?(expected: SessionAccount): OnlineHandoff | null;
   state(): SessionState;
   account(): SessionAccount | null;
   /** The login's ticket, the bearer of the later screens' requests (memory only), or null -- null until the agreement is accepted. */
@@ -127,6 +142,8 @@ export interface ModernSession {
    * success; refused while signing in or signed in). Optional so that a test double need not carry it.
    */
   quickSignIn?(name: string): Promise<SignInResult>;
+  /** `quiet` (ROLLING-SIGN-IN): the load's own, whose refusal shows no line. */
+  linkedLogin?(name: string, id: number, quiet?: boolean): Promise<SignInResult>;
   /** The original's registration chain: AccountRegistration, then the login. */
   create(q: SignInRequest): Promise<SignInResult>;
   /**
@@ -215,6 +232,8 @@ const createError = (status: number): SignInError => {
   const w = CREATE_WORDS[status];
   return w ? { code: w[0], status, message: w[1] } : { code: 'create-failed', status, message: WORDS['create-failed'] };
 };
+/** `TOO_MANY_TRIES_ADAPTATION`: said before the status is read, which says nothing of the name or password here. */
+const tooManyError = (status: number, tooMany: TooManyTries): SignInError => ({ code: 'too-many', status, message: tooManyTriesWords(tooMany.waitS) });
 const plain = (code: keyof typeof WORDS): SignInError => ({ code, status: null, message: WORDS[code] });
 
 /**
@@ -240,7 +259,7 @@ const nameError = (name: string): SignInError | null => {
  * `AccountRequestOptions`, `credentials` `'include'`) for a ticked sign-in and the quick sign-in, `forget`
  * (`{ forget: true }`) for Forget this device. Absent: the session remembers nothing.
  */
-export interface SessionServices { remember?: LobbyService; forget?: LobbyService }
+export interface SessionServices { remember?: LobbyService; forget?: LobbyService; linked?: (id: number, quiet?: boolean) => LobbyService }
 
 export interface SessionOptions {
   /** OT.R61: the remember and forget services (`SessionServices`). */
@@ -273,6 +292,7 @@ export function createSession(service: LobbyService, opts: SessionOptions = {}):
   let state: SessionState = 'signed-out';
   let account: SessionAccount | null = null;
   let ticket: string | null = null;
+  let pendingMessages: ModerationMessage[] = [];
   let error: SignInError | null = null;
   /** Bumped by every sign-out: a reply to an older attempt is dropped (as the original client drops one after a disconnect). */
   let generation = 0;
@@ -291,6 +311,7 @@ export function createSession(service: LobbyService, opts: SessionOptions = {}):
   const snapshot = (): SessionSnapshot => ({ state, account, error });
   const notify = (): void => { const s = snapshot(); for (const cb of [...subs]) cb(s); };
   const set = (next: SessionState, acc: SessionAccount | null, t: string | null, err: SignInError | null): void => {
+    if (!t) pendingMessages = [];
     state = next; account = acc; ticket = t; error = err;
     notify();
   };
@@ -340,7 +361,7 @@ export function createSession(service: LobbyService, opts: SessionOptions = {}):
   };
 
   /** The login, as the original's state 7 sends it; `gen` the attempt's generation; `via` the service (OT.R61). */
-  const login = async (gen: number, name: string, password: string, via: LobbyService = service): Promise<SignInResult> => {
+  const login = async (gen: number, name: string, password: string, via: LobbyService = service, linked?: number): Promise<SignInResult> => {
     let reply: LobbyLoginReply;
     opts.told?.();                                       // R551 (d): nothing an earlier login told is carried into this one
     try {
@@ -357,12 +378,13 @@ export function createSession(service: LobbyService, opts: SessionOptions = {}):
       return { ok: false, error: plain('busy') };
     }
     if (reply.status === MEDIUS_STATUS.Success && reply.ticket) {
-      set('agreement', { name }, reply.ticket, null);   // MU-13a: the USER AGREEMENT before SOCOM II ONLINE (R128.1)
-      startKeepAlive(gen, reply.ticket);
       const told = opts.told?.() ?? [];
+      pendingMessages = told.filter(m => m.kind !== 'password');
+      set('agreement', linked ? { name, linked } : { name }, reply.ticket, null);   // MU-13a: the USER AGREEMENT before SOCOM II ONLINE (R128.1)
+      startKeepAlive(gen, reply.ticket);
       return told.length > 0 ? { ok: true, messages: told } : { ok: true };
     }
-    const e = loginError(reply.status, reply.ban ?? null, zone);
+    const e = reply.tooMany ? tooManyError(reply.status, reply.tooMany) : loginError(reply.status, reply.ban ?? null, zone);
     set('signed-out', null, null, e);
     return { ok: false, error: e };
   };
@@ -397,6 +419,36 @@ export function createSession(service: LobbyService, opts: SessionOptions = {}):
     state: () => state,
     account: () => account,
     ticket: () => (state === 'signed-in' ? ticket : null),
+    takeOnline(expected) {
+      if (state !== 'signed-in' || account !== expected || !ticket) return null;
+      const held = ticket;
+      const { name, linked } = expected;
+      const messages = pendingMessages; // private to this handoff, never part of a snapshot or URL
+      endLocal(null);  // stop the launcher's renewal without logging the player out on the server
+      let live = true;
+      let checking = false;
+      const cancel = (): void => {
+        if (!live) return;
+        live = false;
+        void logOut(held);
+      };
+      return {
+        name, linked, pending: () => live, cancel,
+        async resume(verify, deliver) {
+          if (!live || checking) return { status: MEDIUS_STATUS.Fail };
+          checking = true;
+          try {
+            if (await verify(held) && live) {
+              live = false; // LobbyClient now owns renewal and logout
+              if (messages.length) deliver?.(held, messages);
+              return { status: MEDIUS_STATUS.Success, ticket: held };
+            }
+          } catch { /* Unreachable or expired. Leave the real login available. */ }
+          cancel();
+          return { status: MEDIUS_STATUS.Fail };
+        },
+      };
+    },
     error: () => error,
     remembers: () => MU_REMEMBER_ME_ENABLED && remembering !== null,
     onChange(cb) { subs.add(cb); return () => { subs.delete(cb); }; },
@@ -405,6 +457,12 @@ export function createSession(service: LobbyService, opts: SessionOptions = {}):
       // OT.R61: ticked, through the remember service (step 1); else the plain one (savePassword false, omitted).
       const via = q.remember === true && MU_REMEMBER_ME_ENABLED && remembering ? remembering : service;
       return attempt(q, (gen) => login(gen, q.name, q.password, via));
+    },
+
+    linkedLogin(name, id, quiet = false) {
+      const via = quiet ? opts.services?.linked?.(id, true) : opts.services?.linked?.(id);
+      if (!via) return Promise.resolve({ ok: false, error: plain('unreachable') });
+      return attempt({ name, password: '' }, (gen) => login(gen, name, '', via, id), false);
     },
 
     quickSignIn(name) {
@@ -422,9 +480,24 @@ export function createSession(service: LobbyService, opts: SessionOptions = {}):
     },
 
     async signOut(o) {
+      const name = account?.name ?? null;
       const held = endLocal(null);
+      const forget = o?.forget === true && forgetting !== null;
+      const via = forget && forgetting ? forgetting : service;
+      // LATER 2355 (R3268 (A); L2 of R3275): Forget this device clears the signed-in name's cookie, so its pending forget
+      // (`../rememberForget`) goes -- once the logout ANSWERS: Success with a live ticket, LoginFailed with a dead one
+      // (central's forget clears the presented cookie in both). Unanswered or refused, the mark stays and is asked again
+      // at the next contact. The other names' marks stay.
+      const watched: LobbyService = held !== null && forget && name !== null && via.logout ? {
+        ...via,
+        logout: async (t) => {
+          const r = await via.logout!(t);
+          if (r.status === MEDIUS_STATUS.Success || r.status === MEDIUS_STATUS.LoginFailed) dropForgetMark(name);
+          return r;
+        },
+      } : via;
       // OT.R61: Forget this device through the forget service (step 6); else plain, the token kept (step 5).
-      if (held !== null) await logOut(held, o?.forget === true && forgetting ? forgetting : service);
+      if (held !== null) await logOut(held, watched);
     },
 
     close() {
@@ -452,9 +525,9 @@ export function createSession(service: LobbyService, opts: SessionOptions = {}):
 
   /** The original's registration chain: AccountRegistration, then the login. */
   async function register(gen: number, q: SignInRequest): Promise<SignInResult> {
-    let status: number;
+    let status: number, tooMany: TooManyTries | undefined;
     try {
-      status = (await service.register({ name: q.name, password: q.password })).status;
+      ({ status, tooMany } = await service.register({ name: q.name, password: q.password }));
     } catch {
       if (gen !== generation) return { ok: false, error: plain('busy') };
       const e = plain('unreachable');
@@ -463,7 +536,7 @@ export function createSession(service: LobbyService, opts: SessionOptions = {}):
     }
     if (gen !== generation) return { ok: false, error: plain('busy') };
     if (status !== MEDIUS_STATUS.Success) {
-      const e = createError(status);
+      const e = tooMany ? tooManyError(status, tooMany) : createError(status);
       set('signed-out', null, null, e);
       return { ok: false, error: e };
     }
@@ -495,10 +568,11 @@ const REMEMBER_FETCH_MODE = 'include' as const;
 export function pageSession(win: Window = window): ModernSession {
   if (page) return page;
   const dev = (import.meta.env as Record<string, unknown> | undefined)?.['DEV'] === true;   // as `../frontEnd`'s `devBuild`
+  // Only password feedback is displayed here. Keep moderation rows pending for the game's own toast.
   const box = loginMessagesBox();   // LATER 2042 (R551 (d)): a sign-in's `messages`, to the attempt's result
-  const account = (o: AccountRequestOptions = {}): LobbyService => pageAccountService(win.location.search, win.location, dev, undefined, undefined, undefined, { ...o, modMessages: box.told });
+  const account = (o: AccountRequestOptions = {}): LobbyService => pageAccountService(win.location.search, win.location, dev, undefined, undefined, undefined, { ...o, panel: true, deferMessages: true, modMessages: box.told });
   // OT.R61: the plain service (the original's), the remember one (a ticked and the quick sign-in) and the forget one.
-  const s = createSession(account(), { services: { remember: account({ credentials: REMEMBER_FETCH_MODE }), forget: account({ forget: true }) }, told: box.take });
+  const s = createSession(account(), { services: { ...(linkedWire() ? { linked: (id: number, quiet?: boolean) => account({ linked: id, ...(quiet ? { quiet } : {}) }) } : {}), remember: account({ credentials: REMEMBER_FETCH_MODE }), forget: account({ forget: true }) }, told: box.take });
   win.addEventListener('pagehide', () => { s.close(); });
   page = s;
   return s;

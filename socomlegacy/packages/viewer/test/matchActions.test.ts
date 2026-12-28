@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { noInput, type Input } from '../src/gamepad';
 import { actionHands, mountActions, type MatchActionsDeps } from '../src/matchActions';
-import { PICKUP_PROMPT_COOLDOWN_READING } from '../src/net/pickupRules';
+import { PICKUP_PROMPT_COOLDOWN_READING, PICKUP_SPEED_READING } from '../src/net/pickupRules';
 import type { FireEvent, FireListener, FireState } from '../src/fire';
 import type { LoadedMap } from '../src/loadMap';
 import { BOMB_STATE, type BombWire } from '../src/net/objective';
@@ -374,7 +374,8 @@ describe("PAR-59 (research 215 s8): the MGL turret's trigger -- the claim the ro
       } },
     } as unknown as LoadedMap;
     const sent: ClientEvent[] = [], drawn: number[] = [], order: string[] = [];
-    const client = { state: 'open', role: 'player', id: 1, send: (ev: ClientEvent) => { sent.push(ev); }, lastSeq: () => 7, viewTick: () => 3 };
+    let seq = 7;                                                     // the first frame's command; one more each frame (`run`)
+    const client = { state: 'open', role: 'player', id: 1, send: (ev: ClientEvent) => { sent.push(ev); }, lastSeq: () => seq, viewTick: () => 3 };
     const { acts } = rig({
       map: () => map, net: () => ({ client }) as unknown as NetPage,
       turret: { round: (record) => { drawn.push(record.id); order.push('bloom'); } },   // TURRET-CONE P1: the round's bloom
@@ -385,7 +386,7 @@ describe("PAR-59 (research 215 s8): the MGL turret's trigger -- the claim the ro
     /** `s` seconds of frames at 60 Hz, the trigger `held`. */
     const run = (s: number, held: boolean): void => {
       acts.trigger(held);
-      for (let i = 0; i < Math.round(s * 60); i++) acts.turretFrame(1 / 60, false);
+      for (let i = 0; i < Math.round(s * 60); i++) { acts.turretFrame(1 / 60, false); seq++; }
     };
     return { sent, drawn, run, client, acts, place, order };
   };
@@ -528,6 +529,24 @@ describe("PAR-59 (research 215 s8): the MGL turret's trigger -- the claim the ro
     expect(sent.length).toBeGreaterThan(9);                          // 0.096 s apart: 11 in a second
     expect(new Set(drawn)).toEqual(new Set([205]));
   });
+
+  // ROOM_GATE_MIRROR_ADAPTATION for the mounted gun: the trigger is handed the record and the command the claim will name.
+  it("ROOM_GATE_MIRROR_ADAPTATION: a PKM TURRET's round due at a command the room's rate gate refuses (4 after the last) is not claimed; it goes on the first frame whose command passes (5), drawn once", () => {
+    const { sent, drawn, client, acts } = seated('PKM TURRET');
+    let seq = 7;
+    client.lastSeq = () => seq;
+    const named = (): number[] => sent.map((e) => (e as Extract<ClientEvent, { type: 'fire' }>).seq);
+    acts.trigger(true);
+    acts.turretFrame(1 / 60, false);
+    expect(named()).toEqual([7]);
+    for (let i = 0; i < 7; i++) { seq = Math.min(11, seq + 1); acts.turretFrame(1 / 60, false); }   // the timer's 3 game frames end in the 7th
+    expect(named()).toEqual([7]);                                    // today: [7, 11]
+    expect(drawn).toEqual([205]);                                    // neither drawn nor bloomed while it waits
+    seq = 12;
+    acts.turretFrame(1 / 60, false);
+    expect(named()).toEqual([7, 12]);
+    expect(drawn).toEqual([205, 205]);
+  });
 });
 
 // OBF-31b (research 122 §14, `ROUND_SCREENS_STOP_ALL_READING`; reading, pending review): under the round screens MPExitState
@@ -550,12 +569,13 @@ describe("OBF-31b: a turret trigger held into the round screens is let go as a r
       arsenal: { table: { arsenal: { byName: new Map([['PKM TURRET', pkm]]), items: new Map([[205, pkm]]) }, records: new Map(), turretRecords: new Map([[205, pkmRecord]]) } },
     } as unknown as LoadedMap;
     const sent: ClientEvent[] = [];
-    const client = { state: 'open', role: 'player', id: 1, send: (ev: ClientEvent) => { sent.push(ev); }, lastSeq: () => 7, viewTick: () => 3 };
+    let seq = 7;                                                     // one command a frame (`frames`)
+    const client = { state: 'open', role: 'player', id: 1, send: (ev: ClientEvent) => { sent.push(ev); }, lastSeq: () => seq, viewTick: () => 3 };
     const { acts } = rig({ map: () => map, net: () => ({ client, screenUp: () => up.v }) as unknown as NetPage }, { eye: [0, 10, 0], far: [0, 10, -100] });
     let tell = null as ((ev: unknown) => void) | null;
     acts.follow({ on: (l: (ev: unknown) => void) => { tell = l; return () => {}; } } as never);
     tell!({ type: 'turret', id: 0, occupant, ammo: 750 });
-    const frames = (s: number): void => { for (let i = 0; i < Math.round(s * 60); i++) acts.turretFrame(1 / 60, false); };
+    const frames = (s: number): void => { for (let i = 0; i < Math.round(s * 60); i++) { acts.turretFrame(1 / 60, false); seq++; } };
     return { acts, sent, frames };
   };
 
@@ -648,6 +668,48 @@ describe('PF-34 (research 234 s5, s6): the weapon pickup in the action part', ()
     acts.lanes(cross(false), cross(false), 0.05);
     expect(acts.wiring.lifecycle.pickupHeld()).toBe(false);
   });
+  /**
+   * The speed half of the offer's own gate (the values comparison of 2026-12-22; reading, pending review): the offer's
+   * builder asks `FUN_005adef0` first (r4 D4:L493405), which refuses a body whose 3D speed squared is over 32 x 32
+   * (D4:L503832-503835; r0001's `FUN_005a81d0`, `PICKUP_SPEED_READING`): no weapon is looked for, and the 3 s hold, run
+   * down only while one is found (D4:L493409-493416), stands. Was: offered at any speed, the room refusing the claim.
+   */
+  describe('running past a gun: no TAKE over PICKUP_SPEED_READING (FUN_005adef0)', () => {
+    function runningRig(candidates = false) {
+      const v = { speed: 0 }, claims: number[] = [];
+      const net = { pickup: (did: number) => { claims.push(did); return true; }, client: { role: 'player', state: 'open', id: 1, team: 'seal', serverTick: () => 0, bodies: () => [], lastSeq: () => 0 } };
+      const r = rig({ drops: { ahead: () => 7, second: () => 8, ...(candidates ? { candidates: () => 2 } : {}) }, net: () => net as never });
+      Object.assign(r.walk, { bodySpeed: () => v.speed });
+      const tap = () => { r.acts.lanes(cross(false), cross(true), 1 / 60); r.acts.lanes(cross(true), cross(false), 1 / 60); };
+      return { ...r, v, claims, tap };
+    }
+    it('at 33 no pickup is offered, neither candidate; a press claims nothing and starts no hold', () => {
+      const r = runningRig();
+      r.v.speed = 33;
+      expect(r.acts.pick()).toBeNull();
+      r.tap();
+      expect(r.claims).toEqual([]);
+      expect(r.acts.wiring.lifecycle.pickupHeld()).toBe(false);
+    });
+    it('at exactly 32 it is offered and claimed', () => {
+      const r = runningRig();
+      r.v.speed = PICKUP_SPEED_READING;
+      expect(r.acts.pick()).toBe('pickup');
+      r.tap();
+      expect(r.claims).toEqual([7]);
+    });
+    it.each([['by the one drop ahead', false], ["by the drops' candidate classes", true]])('a running hold does not run down at 33, and does at 32 (counted %s)', (_name, candidates) => {
+      const r = runningRig(candidates);
+      r.tap();
+      expect(r.acts.wiring.lifecycle.pickupHeld()).toBe(true);
+      r.v.speed = 33;
+      r.acts.lanes(cross(false), cross(false), PICKUP_PROMPT_COOLDOWN_READING + 1);
+      expect(r.acts.wiring.lifecycle.pickupHeld()).toBe(true);
+      r.v.speed = 32;
+      r.acts.lanes(cross(false), cross(false), PICKUP_PROMPT_COOLDOWN_READING);
+      expect(r.acts.wiring.lifecycle.pickupHeld()).toBe(false);
+    });
+  });
   it('no drops (a page without the world drops): never the pickup context, nothing claimed', () => {
     const claims: number[] = [];
     const net = { pickup: (did: number) => { claims.push(did); return true; }, client: { role: 'player', state: 'open', id: 1, team: 'seal', serverTick: () => 0, bodies: () => [], lastSeq: () => 0 } };
@@ -673,7 +735,7 @@ describe('one action part: /testroom mounts it and builds none of its pages itse
     expect(src('main.ts')).toMatch(/drops: \{ ahead: \(\) => drops\.promptAt\(walk\.feet\(\), walk\.snapshot\(\)\?\.yaw \?\? 0\), candidates: /);   // PAR-34 group 7: the count beside it
     expect(src('main.ts')).toMatch(/clearAir: \(\) => \{ throws\.roundStart\(\); drops\.reset\(\); exchangePart\.reset\(\); startMenu\.reset\(\); taunts\.reset\(\); startMenu\.roundStart\(\); regionCull\.reset\(\); \},/);   // LATER 12: the air through the throwables' round start (LATER 415 F2: the region cull's too; LATER 1542: the round's reset closes WEAPON EXCHANGE, START and TAUNTS, held by later1542ForcedClose.test.ts)
     expect(src('matchActions.ts')).toMatch(/pickup: \(\) => \{ const did = dropAhead\(\); const sent = did !== null && \(d\.net\(\)\?\.pickup\(did\) \?\? false\); if \(sent\) walk\.pickupClaimed\?\.\(\); return sent; \},/);   // NU-5 review F3
-    expect(src('matchActions.ts')).toMatch(/wiring\.lifecycle\.elapse\(dt, d\.drops\?\.candidates\?\.\(\) \?\? \(dropAhead\(\) !== null\)\);/);   // PAR-34: once per candidate class
+    expect(src('matchActions.ts')).toMatch(/wiring\.lifecycle\.elapse\(dt, runningPast\(\) \? 0 : d\.drops\?\.candidates\?\.\(\) \?\? \(dropAhead\(\) !== null\)\);/);   // PAR-34: once per candidate class
     expect(src('main.ts')).not.toMatch(/pickup: \(\)|lifecycle\.elapse/);
   });
   // ACT-1 (ruling ACT.R1, research 250 s1): the front end mounts the same part with the same deps' shape -- `drops` since
@@ -1032,6 +1094,15 @@ describe("LATER 175 (research 215 s8.6): the mount's kit lock wired from the fir
     expect(deps.gateShut?.()).toBe(false);
     shut = true;
     expect(deps.gateShut?.()).toBe(true);
+  });
+
+  it("PLANT-CLOCK: the bomb page's plant asks the net page's round clock (BombPageDeps.timeLeft); none with no room", () => {
+    let net: NetPage | null = null;
+    const { acts } = rig({ net: () => net });
+    const deps = (acts.bomb as unknown as { deps: { timeLeft?(): number | null } }).deps;
+    expect(deps.timeLeft?.()).toBeNull();
+    net = { roundTimeLeft: () => 0.9 } as unknown as NetPage;
+    expect(deps.timeLeft?.()).toBe(0.9);
   });
 
   it("LATER 221: the kit's lock is asked at the ask's command (`Fire.reloadLocked(cmd)`, LATER 72's press window, as the room's `mountKitLocked` counts it) -- a delay-only lock ended on the page's clock while the press window still covers the ask's command offers no mount (was: offered by `Fire.state`, the room refusing it 'mount: reload')", () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { Rgba } from '@s2u/gs';
 import type { UiDrawItem } from '@s2u/ui';
 import { rasterizeUiDrawList, type RasterOptions, type UiBitmap, type UiTextures } from '../src/uiCompositorView';
@@ -17,6 +17,11 @@ import { UiPerfProbe, UiPerfRing, summarizeUiPerf } from '../src/uiGpuPerf';
 import type { UiGpuHdKeys } from '../src/uiGpuTextures';
 import { fakeGl, type Fake, type FakeGlOptions } from './uiGpuFakeGl';
 import { UI_RASTER_CASES, UI_RASTER_CASE_MODES, caseRasterInputs } from './uiRasterCases';
+import { turn } from './support/equalInTurns';
+
+// These tests run back to back and hold their worker; vitest gives up on a worker silent for 60 s (issue #1108, LATER
+// 3111 and 3000). One turn of the event loop before each test: nothing a test reads or asserts changes.
+beforeEach(() => turn());
 
 // GM-16 (plan 2026-11-01-gpu-menus, row GM-16; GM.R5, GM.R6, GM.R11; the parity contract, research 380 §1; research 380
 // §5): the guard and shadow mode -- PRODUCT TRACK, a browser instrument with no original that decides no pixel of

@@ -171,9 +171,7 @@ export function reloadSeconds(clips: ReloadClipSource | null, table: MotionTable
  * them only for a caller that still lays one (the room's `holdPeriod` from a stale page's command, the Xbox prototype's
  * runtime -- `./xboxPrototype/combatRuntime` keeps the stand-in hold because that fork is FROZEN by the owner's ruling of
  * 2026-11-21: no new features; its techniques fold into the standard engine and the fork is retired). The game scales whichever clip it pushed by its record's `ReloadTime` (D:L462935-462941, no family test).
- * One derivation for the page (on `Fire`'s event) and the room (`room.ts`'s `holdPeriod`), which knows no after-shot or
- * round mode: on every disc record the two agree (`reloadRun.test.ts`) because no after-shot record and no carrier has
- * a `ReloadTime`.
+ * One derivation for the page (on `Fire`'s event) and the room (`room.ts`'s `holdPeriod`): on every disc record the two agree (`reloadRun.test.ts`).
  */
 export function reloadHoldPeriod(family: ReloadItem | undefined, seconds: number | null | undefined): number | undefined {
   if (family !== undefined && family !== 'rifle' && family !== 'pistol') return undefined;

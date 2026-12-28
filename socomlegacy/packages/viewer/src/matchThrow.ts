@@ -1,13 +1,13 @@
 import type { HitBody } from './net/hitVolumes';
-import { Matrix4, type Object3D, type Scene } from 'three';
-import { CLAYMORE_RULES, EMPTY_ITEM, itemClass, launchReportItem, type KitTable, type ThrowableRecord } from '@s2u/scene';
+import { Matrix4, type Camera, type Object3D, type Scene } from 'three';
+import { CLAYMORE_RULES, EMPTY_ITEM, GAME_FRAME_DT, itemClass, launchReportItem, type KitTable, type ThrowableRecord } from '@s2u/scene';
 import { itemReticleOf } from './accuracy';
 import type { GameAudio } from './audio';
 import type { FlyCamera } from './camera';
-import { EQUIPMENT_SLOTS, equipmentKind, launcherLowerSeconds, slotSelectable, throwableOf } from './equipment';
+import { EQUIPMENT_SLOTS, equipmentKind, launcherLowerSeconds, rocketRoundOf, slotSelectable, throwableOf } from './equipment';
 import type { KitRounds } from './firearms';
 import { WhiteOut } from './flash';
-import { GrenadeThrower, type GrenadeItem, type PiercedRecord } from './grenade';
+import { GrenadeThrower, RELEASE_POINT, type GrenadeItem, type PiercedRecord } from './grenade';
 import { InventoryMenu, type InventoryKit, type SlotInfo } from './inventoryMenu';
 import type { LoadedMap } from './loadMap';
 import type { PlayerLoadout } from './loadout';
@@ -22,6 +22,7 @@ import type { Play } from './play';
 import { handGrenade } from './weaponRaise';
 import { meterPower } from './reticle';
 import { launcherMovingLowerSeconds } from './mover';
+import { lockFrames, rocketLockSeconds } from './net/fireGate';
 import { RocketLauncher } from './rocket';
 import type { SceneHealth } from './sceneHealth';
 import type { SurfaceShade } from './surfaceShade';
@@ -83,13 +84,16 @@ export const TAKE_UP_FADE_READING = 'a throwable, the claymore or the PMN' as co
 export const LAUNCH_REPORT_KIT_READING: readonly number[] | null = null;
 
 /**
- * LATER 192 (research 215 s8.5; reading, pending review): a held launcher pull waits out the raise's refusal alone
- * (`FUN_005c0ae0` D:L476423-476438) and launches on the first frame the raise reads 1; a pull the launcher's own wait
- * refuses -- its take-up clip (`launcherRaiseSeconds`), the round's FireWait -- is dropped, as before. Whether the
- * original fires a held trigger at those waits' end for class 0x91 (the kit's `+0x81c`, D:L476446-476448; the take-up
- * clip's gate) is unread. Settles: those read, or a capture of a LAW pressed and held through its take-up.
+ * LATER 192 (research 215 s8.5; reading, pending review): a held launcher pull waits out every refusal and launches on the
+ * first frame none stands -- the raise's (`FUN_005c0ae0` D:L476423-476438), the playing motion's NoFire (LATER 199), and the
+ * launcher's own wait: its take-up clip (`launcherRaiseSeconds`), the round's FireWait. The kit's fire test (r0004
+ * `FUN_005c77f0` D4:L518112-518302) zeroes the pull's count `kit+0x818` only with the trigger idle or just let go (states 0
+ * and 3, D4:L518137-518170); every other refusal, the rate timer `+0x81c` among them, answers no and leaves it
+ * (D4:L518172-518206); a round leaving raises it (D4:L517219), so one rocket a press. Was: 'the raise only', a pull the
+ * launcher's own wait refused dropped. Left as it was: a trigger already held when the launcher comes up needs a new press
+ * (the original keeps that pull too, with the firearm's own count, which the page does not hand over).
  */
-export const LAUNCHER_PULL_WAIT_READING = 'the raise only' as const;
+export const LAUNCHER_PULL_WAIT_READING = 'every refusal but a slot change' as const;
 
 /** The R2 inventory's Detonator slot: after the loadout's five, while the kit holds the Detonator (`FUN_005c74e0` adds it, nothing removes it: LATER 1129). */
 const DETONATOR_SLOT = 5;
@@ -130,6 +134,10 @@ export interface MatchThrowDeps {
   grenadeBodies?(): readonly { id: number; body: HitBody }[];
   /** Research 209 §18: the in-page room's tick, so a C4's fallback counts it. Absent off that room. */
   simTick?(): number | undefined;
+  /** The camera the frame is drawn with, null in the PS2 picture (`GrenadeSource.arcCamera`); absent, the arc is the plain line. */
+  arcCamera?(): Camera | null;
+  /** The rows of the picture drawn, its canvas's (`GrenadeSource.pictureRows`). */
+  pictureRows?(): number;
   /**
    * PAD-DS3 part 5 (research 373, section 7): the pad's Fire pressure for the throw's power (`./controllerInput`
    * `ControllerInput.firePressure`); absent or null, the throw feeds 1 as before (`GrenadeSource.firePressure`).
@@ -331,9 +339,12 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
   const grenade = new GrenadeThrower({
     grid: () => walk.grid(), snapshot: () => walk.snapshot(), view: () => walk.view(),
     hullGrid: () => walk.gridOfGround(),               // PAR-46a (research 283 s8): the throws' hull walking or not
+    // LATER 1428's page half: the hand as the game frame it opens on posed it, at the body's place now
+    openedHand: (part) => { const at = throwPose.openedHand(part); return at && (play.actorPoint?.(at) ?? null); },
     handPoint: (part, p) => play.partPoint(part, p), heldNode: () => play.itemNode(),
     pistol: () => firearm().item() === 'pistol',        // `+0xf79` 2: the throw's and the placing's pistol versions
     viewState: () => firearm().zoom.state(),            // the arc: none in the 9x view or a scope, pale in the night vision
+    ...(d.arcCamera ? { arcCamera: () => d.arcCamera!(), pictureRows: () => d.pictureRows?.() ?? null } : {}),   // and as thick as the original's (`./throwArcRow`)
     attachToNode: (path, mark) => d.view()?.attachToNode(path, mark) ?? null,   // EFFECTS: a scorch rides a door's leaf too
     holdOnNode: (path, gone) => d.view()?.holdOnNode(path, gone) ?? null,        // LATER 277: and goes with a node switched off
     aim: () => walk.fireAim(),                          // SUP-03: C4's target is the destructible under the reticle
@@ -383,6 +394,7 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
   const rocket = new RocketLauncher({
     snapshot: () => walk.snapshot(), grid: () => walk.grid(), aim: () => walk.fireAim(),
     heldNode: () => play.heldNode(), carryNode: () => play.launcherNode(),
+    inHand: () => walk.launcherSetOn?.() === true,       // LATER 2397: in the hand to the still lower's end (PAR-81's set)
     model: (name) => d.view()?.held(name) ?? null, points: (name) => d.map()?.weapons?.[name]?.points ?? [],
   });
   /**
@@ -406,10 +418,13 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
     },
   };
   play.addPoseLayer(bodyLayer);                         // the grenade's throw clip over the locomotion (`./throwPose`), and the take-up's fade
+  play.setPoseMoment?.(throwPose);                    // LATER 1428's page half: the body posed at the hand's opening on the way
   /**
    * NU-8a B1 (research 326 §6 B1): the hand's item to the rifle's raise (`Play.setItemRaise`, `./weaponRaise`): a hand
    * grenade up with one left (the class 'y': down at once with the trigger idle, D:L453598-453600; the last one's launch
-   * brings the firearm back, `THROW_LAST_GRENADE_RAISE_READING`), its wind-up (asks nothing, D:L453507-453517), and a
+   * brings the firearm back only under the quick use's `+0x828`, `THROW_LAST_GRENADE_RAISE_READING`; EMPTY-GRENADE-RAISE:
+   * or with none, the slot still the hand's -- `grenadeSelected`, the class alone, B-01 D1 -- whose press is no wind-up,
+   * `EMPTY_GRENADE_RAISE_READING`), its wind-up (asks nothing, D:L453507-453517), and a
    * claymore's or a PMN's trigger, the firearm's rule (D:L453633-453634; a press shorter than a frame kept). The
    * Detonator's trigger is not fed (research 326 §7: its raise with no envelope is not read, not built), nor C4's
    * Action-button plant (`ACTION_PLANT_RAISE_READING`). The play stand-ins of the part's tests carry no feed.
@@ -420,9 +435,17 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
   let placingDown = false, placingPress = false;
   /**
    * LATER 192 (research 215 s8.5; reading, pending review): the launcher's trigger held, a press since the raise last read
-   * it (a tap shorter than a frame kept, as a placing's), and a pull the raise refused, asked again each frame while held.
+   * it (a tap shorter than a frame kept, as a placing's), and a refused pull, asked again each frame while held
+   * (`LAUNCHER_PULL_WAIT_READING`).
    */
   let launcherDown = false, launcherPress = false, launcherWaits = false;
+  /**
+   * The pull's count `kit+0x818` at its limit (r0004 `FUN_005c77f0` D4:L518112-518302; reading, pending review): a rocket left
+   * on this press, none more until a let-go is seen -- and the RPG round's lock `kit+0x820` hides one, the fire test not
+   * asked while it runs (D4:L518305-518345), so a trigger let go and pressed again inside that second fires nothing until
+   * the next press. `rocketLock`: what is left of it, seconds (`rocketLockSeconds`; the LAW HEAT arms none).
+   */
+  let launcherSpent = false, rocketLock = 0;
   /**
    * TRIGGER-SWAP (2026-11-09; reading, pending review): the kit pull count `kit+0x818` the hands' item raised since the
    * trigger's last press, handed to the firearm with a trigger still held (`FirearmHands.heldPulls`). A hand throw's launch
@@ -449,12 +472,16 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
    * D:L476565-476569, D:L476643-476647, unread for the lower clip).
    */
   let kitTimerEnd = 0;
-  /** TRIGGER-SWAP: a rocket that left raises the hold's count (`holdPulls`), while the trigger is held; the fold: and the kit's timer. */
-  const launch = (): void => {
-    const e = rocket.pull();
-    if (!e) return;
+  /** TRIGGER-SWAP: a rocket that left raises the hold's count (`holdPulls`), while the trigger is held; the fold: and the kit's timer. True when one left. */
+  const launch = (): boolean => {
+    const id = rocket.held(), e = rocket.pull();
+    if (!e) return false;                               // the launcher's own wait (or nothing to fire): the held pull stands
+    const round = id === null ? null : rocketRoundOf(id), keys = round === null ? undefined : loadouts.tables()?.rounds.get(round);
+    launcherSpent = true;
+    rocketLock = round !== null && keys ? lockFrames(rocketLockSeconds(round, keys)) * GAME_FRAME_DT : 0;
     if (launcherDown) holdPulls = 1;
     kitTimerEnd = performance.now() + (e.fireWait ?? 0) * 1000;
+    return true;
   };
   /** TRIGGER-SWAP fold: the firearm's held trigger suspended at a slot change (`MatchFirearm.suspendTrigger`), else let go. */
   const suspendFirearm = (): void => { const f = firearm(); if (f.suspendTrigger) f.suspendTrigger(); else f.fire.release(); };
@@ -502,7 +529,8 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
     const pop = raisePhase === 'throwing' && phase !== 'throwing' && !walk.isDead();
     raisePhase = phase;
     return {
-      // B-01 D1: the class alone drives the idle branch (r0004 0x59bbac-0x59bbc4), the class with a round the wind-up
+      // B-01 D1: the class alone drives the idle branch (r0004 0x59bbac-0x59bbc4), the class with a round the wind-up;
+      // EMPTY-GRENADE-RAISE (`EMPTY_GRENADE_RAISE_READING`): an empty slot is the first without the second
       grenadeSelected: held !== null && handGrenade(grenade.recordOf(held)?.id),
       grenade: held !== null && handGrenade(grenade.recordOf(held)?.id) && grenade.stats().left > 0,
       windUp: phase === 'holding',
@@ -530,7 +558,7 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
     // the night vision, to first person; what a scoped grenade does was not traced -- research 84 section 7]. The
     // binoculars stay (FUN_005c4b10 leaves state 4), and the throw waits for them to come down (FUN_005be9a0).
     if (on && firearm().zoom.state() >= 5) firearm().setZoom(1);
-    // ROOM-HAND (LATER 652; ROOM_HAND_TRUST_ADAPTATION; reading, pending review): the room told the item in the hand, by
+    // ROOM-HAND (LATER 652; ROOM_HAND_ADAPTATION; reading, pending review): the room told the item in the hand, by
     // the id `handItem` gives the reticle, or null for the firearm; the launcher is not this hook's (`Player.held`)
     d.net()?.handEvent?.(on ? handItemId(item) : null);
   }));
@@ -539,7 +567,11 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
   // PAR-85 (research 251 section 12.9, B3): the hold first, then the clip it carries -- a throw on the stack's top pops
   // at its hold's end (`throwPoseEnds`), one the mover refused at its own last key; an end the hold's start heard (a
   // placing it replaced) is the earlier clip's, not this one's.
-  offs.push(grenade.on('throwStart', ({ anim, hold }) => { const held = walk.hold(hold); throwPose.start(anim, held); }));
+  offs.push(grenade.on('throwStart', ({ anim, hold, opensAt }) => {
+    const held = walk.hold(hold);
+    throwPose.start(anim, held);
+    if (opensAt !== undefined) throwPose.openAt(opensAt, RELEASE_POINT);
+  }));
   // PAR-19 D08: the pose ends with its hold. The reason is the thrower's too: a heard end keeps C4's 99 s interim.
   offs.push(walk.onActionEnd((e) => { if (throwPoseEnds(e)) { grenade.noteHoldEnd(e.reason); throwPose.cut(); } }));
   // LATER 529 (F3 of LATER 526's review; research 215 s8.6 "A1"): the turret's take, sent at send time, pops the hold
@@ -936,8 +968,10 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
         // (D:L462594) is a wider gate; only its NoFire part is held here, the rest ledgered (`NOFIRE_STATE_READING`, `LAUNCHER_STICK_LOWER_READING`).
         launcherDown = down;
         if (down) launcherPress = true;
-        launcherWaits = down && (raiseRefused() || !walk.fireAllowed());
-        if (down && !launcherWaits) launch();
+        // The launcher's own wait the same (`LAUNCHER_PULL_WAIT_READING`): `launch` answers false and the pull waits.
+        if (!down && rocketLock <= 0) launcherSpent = false;
+        launcherWaits = down && !launcherSpent;
+        if (launcherWaits && !raiseRefused() && walk.fireAllowed() && launch()) launcherWaits = false;
         return true;
       }
       if (down && performance.now() < firearmReadyAt) return true;   // M7: the firearm still coming back up
@@ -1012,7 +1046,7 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
         if (shot !== undefined) {
           const id = loadouts.tables()?.arsenal.byName.get(kind)?.id;
           if (id !== undefined && itemClass(id) === 'launcherRound') firearm().fire.refundRound(shot);
-          else rocket.refund(shot);
+          else { rocket.refund(shot); rocketLock = 0; }   // the wait goes back with the round, and the lock it set
           return;
         }
         slot === undefined ? grenade.giveBack(kind) : grenade.giveBack(kind, slot);
@@ -1022,6 +1056,8 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
       removeProjectile: (pid) => grenade.removeRemote(pid),                     // R4P-224: a dead owner's mine removed, no blast
       correctProjectile: (u) => grenade.correct(u),                             // LATER 1965: a hand grenade's copy follows the room
       sceneRound: (kind: string, at: [number, number, number]) => grenade.fireScene(kind, at),                    // research 386 §3.2: a scene FIRE_WEAPON's round
+      sceneProjectile: (p) => grenade.sceneProjectile(p),                         // protocol 24: a flying scene round's phase
+      sceneProjectiles: (all, tick) => grenade.hydrateSceneProjectiles(all, tick),   // protocol 24: a join's or a seek's rounds in the air
       // P2 (TB-1; research 85 s9.5): the room's gated blast's level on the page's own SEAL -- with a room the page reckons
       // none of its own (`GrenadeThrower.explode`'s `online()`), so the white-out is the room's alone.
       whiteOut: (level) => whiteOut.start(level),
@@ -1053,7 +1089,8 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
     frame: (dt, real = dt) => {
       grenade.update(dt, real);        // the held throw, the grenades in the air once per game frame (PF-04), the explosions (PAR-34: the timed rules in real time)
       rocket.update(dt);               // M7: the launcher's rate (the room's command clock: PAR-34), its model in the hand or on spinehi
-      // LATER 192 (research 215 s8.5): a held pull the raise refused, asked again after this frame's raise tick (`Play.frame`
+      rocketLock = Math.max(0, rocketLock - dt);        // the RPG round's lock on the same clock
+      // LATER 192 (research 215 s8.5): a refused held pull, asked again after this frame's raise tick (`Play.frame`
       // runs before this part's frame on both pages, as before the firearm's `fire.update`): the rocket on the first frame
       // the raise reads 1 (D:L476433-476438); not for the dead, nor in the binoculars (`FUN_005be9a0` D:L475303-475305).
       launcherLetGo();                                  // F1: a drop or a death lets the held trigger go
@@ -1066,7 +1103,8 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
       // (the raise's feed); a placing's `grenade.release` is not asked -- N3's cancel above is its let-go
       if (up && !screensWere) launcherDown = placingDown = false;
       screensWere = up;
-      if (launcherWaits && !raiseRefused() && walk.fireAllowed() && !fireRefused(firearm().zoom.state())) { launcherWaits = false; launch(); }   // LATER 199: NoFire too
+      if (!launcherDown && rocketLock <= 0) launcherSpent = false;   // the trigger up and seen up: the count 0
+      if (launcherWaits && !raiseRefused() && walk.fireAllowed() && !fireRefused(firearm().zoom.state()) && launch()) launcherWaits = false;   // LATER 199: NoFire too
       whiteOut.update(real);           // the flashbang's wash on the lit colours (PAR-34: its blind in real time), and its glow for this frame's render
       return whiteOut.glow();
     },

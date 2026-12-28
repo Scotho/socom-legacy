@@ -161,6 +161,39 @@ describe('BUTTON: the pad (FUN_00377040, research 117 §2.3-§2.4)', () => {
   });
 });
 
+describe('BUTTON: r0004 swallows set_respawn_valve while create_game runs (BUTTON_RESPAWN_GUARD_READING)', () => {
+  // r0004 C2DButton::HandlePad 0x00395530 (D4:L294532-294539; strings 0x4251a0 / 0x4251b8); r0001 FUN_00377040 started it.
+  class RunningHost extends RecordingHost {
+    constructor(private readonly live: ReadonlySet<string>) { super(); }
+    animationRunning(name: string): boolean { return this.live.has(name); }
+  }
+  const bound = (anim: string): ButtonWidget => {
+    const d = design([rec('b', 'BUTTON', 0, 0, r('XSIZE', '256', 'YSIZE', '30', 'CAPTION', 'AB',
+      'ANIMATIONS', [r('BUTTON', 'CROSS', 'ANIMATION', anim)])) ]);
+    const face = textFace();
+    return WidgetSet.build(d, buildDialogScreen(d), { face: () => face }).get('b') as ButtonWidget;
+  };
+  const respawnButton = () => bound('set_respawn_valve');
+
+  it('create_game running: the press is handled (consumed) and set_respawn_valve is not started', () => {
+    const h = new RunningHost(new Set(['create_game']));
+    expect(respawnButton().input(widgetPad({ CROSS: 'FALLING' }), h)).toBe(true);
+    expect(h.take()).toEqual([]);
+  });
+
+  it('create_game not running: set_respawn_valve starts, handled, as in r0001', () => {
+    const h = new RunningHost(new Set());
+    expect(respawnButton().input(widgetPad({ CROSS: 'FALLING' }), h)).toBe(true);
+    expect(h.take()).toEqual(['anim set_respawn_valve']);
+  });
+
+  it('another binding is started while create_game runs: only set_respawn_valve is compared', () => {
+    const h = new RunningHost(new Set(['create_game']));
+    expect(bound('Go').input(widgetPad({ CROSS: 'FALLING' }), h)).toBe(true);
+    expect(h.take()).toEqual(['anim Go']);
+  });
+});
+
 describe('BUTTON: the ACTIVE glow sampled at 5 fps (research 117 §3.1, R117.6-R117.7)', () => {
   it('dlgMenu\'s RANGE 0.3 1, TIME 0.8: a rectified half-sine on the caption\'s alpha, period 1.6 s, 8 samples a cycle', () => {
     const b = button(), h = new RecordingHost();

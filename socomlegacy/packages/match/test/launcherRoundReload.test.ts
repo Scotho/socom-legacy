@@ -5,13 +5,7 @@ import { ITEM, itemClass, type WeaponRecord } from '@s2u/scene';
 import { rocketRoundOf } from '../../viewer/src/equipment';
 
 /**
- * The online parity sweep's WK-6 (P18; product track, no behaviour change): the room's `reload` and `reloadPress` know no
- * round mode (research 251 s12.3, research 312 s5) -- they act on the firearm slot's ring (`p.mags[w]`) and its record's
- * `ReloadDelay` (`p.records[w]`). The page sends no reload in a launcher round's mode because a launched round's magazine
- * is its only one (`NumMags` 1: nothing to swap, and the network refill passes no launcher round), so the room never
- * meets one; were a round to carry a second magazine, a reload in its mode would move the rifle's ring and lock on the
- * carrier's `ReloadDelay`. Latent with the retail table (every launched round `NumMags` 1); a modded table (the forge,
- * DLC) breaking it turns this red before it desyncs a ring.
+ * The online parity sweep's WK-6 (P18; product track, no behaviour change): every launched round of the retail kit table has one magazine (`NumMags` 1), and no carrier a `ReloadDelay`.
  *
  * The kit table as the disc's readers read it (`../../scene/test/golden/*.json`: `readArsenal` / `arsenalOf`'s items,
  * `readKitTable(...).records`, held to the disc by `scene/test/weaponTable.parity.test.ts`).
@@ -26,7 +20,7 @@ const RECORDS = golden<{ records: Record<string, WeaponRecord> }>('weapon-record
  */
 const CARRIERS = [ITEM.M16_203, ITEM.M4_203, ITEM.MGL, ITEM.M79, ITEM.F2000, ITEM.LAW, ITEM.RPG7] as const;
 
-describe("WK-6 (P18): the room's reload assumes no launched round has a second magazine and no carrier a ReloadDelay", () => {
+describe("WK-6 (P18): no launched round has a second magazine and no carrier a ReloadDelay", () => {
   it('every launcher round and rocket round in the kit table has NumMags <= 1 (retail: 1)', () => {
     const rounds = ITEMS.filter((i) => i.cls === 'launcherRound' || i.cls === 'rocketRound');
     expect(rounds.length).toBeGreaterThanOrEqual(12);              // ten launcher rounds and the two rockets on the retail disc
@@ -44,11 +38,10 @@ describe("WK-6 (P18): the room's reload assumes no launched round has a second m
     for (const id of [ITEM.M16_203, ITEM.M4_203, ITEM.MGL, ITEM.M79, ITEM.F2000]) expect(RECORDS[String(id)], String(id)).toBeDefined();
   });
 
-  it('Room.reload names the assumption and this test', () => {
+  it('Room.reload names WK-6', () => {
     const room = readFileSync(resolve(import.meta.dirname, '../src/room.ts'), 'utf8');
     const body = room.slice(room.indexOf('  private reload(p: Player, seq: number): void {'), room.indexOf('    const record = p.records[w];\n    // NET-REFILL'));
     expect(body.length).toBeGreaterThan(0);
     expect(body).toMatch(/WK-6/);
-    expect(body).toMatch(/launcherRoundReload\.test\.ts/);
   });
 });

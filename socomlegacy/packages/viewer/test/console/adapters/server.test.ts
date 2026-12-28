@@ -87,7 +87,7 @@ describe('the server adapter', () => {
     expect(document.querySelectorAll('#stage .cx-fig')).toHaveLength(0);
   });
 
-  // Craig, 2026-10-20 (the merge controller's seat): "update the home on nightly to show players in all rooms combined".
+  // Scotho, 2026-10-20 (the merge controller's seat): "update the home on nightly to show players in all rooms combined".
   // Home's players are everyone on the server: the universe's USERS (central's live lobby sessions, in a room or a game)
   // plus the hosts' standing rooms' players (`/rooms`, the test room's), two sets that do not overlap -- 12 + 3.
   it('online: Home\'s figures (every player: the universe\'s users and the standing rooms\'), the Server screen\'s status and universe', async () => {

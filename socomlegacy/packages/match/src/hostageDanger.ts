@@ -37,10 +37,12 @@ export const HOSTAGE_DANGER_REMOTE_SATCHEL_READING = 'not in the host list' as c
 
 /**
  * Research 445 s3 (the main controller's ruling, corrected by the re-read's F4): the neighbour list is the members of the
- * world list 0x436330 (`+0xe1` bit 3; `FUN_002a0f70`), no range or perception filter; the room's stand-in: every live seated
- * player and every live hostage. Which paths clear the membership is not all read.
+ * world list 0x436330 (`+0xe1` bit 3; `FUN_002a0f70`), no range or perception filter; the room's stand-in: every seated
+ * player and every hostage, the dead with them. r0004's scan finds the thrower by id (`FUN_005d23d0` D4:L524814) and looks for
+ * that body in the list by pointer alone (D4:L524816; `FUN_002a1690` D4:L153693-153711): neither asks whether he lives. Which
+ * paths clear the membership, and so how long a corpse stays listed, is not all read. (Was, until 2026-12-22: the living only.)
  */
-export const HOSTAGE_DANGER_NEIGHBOUR_READING = 'every live seated player and hostage' as const;
+export const HOSTAGE_DANGER_NEIGHBOUR_READING = 'every seated player and hostage' as const;
 
 /** Research 445 s3 test 4 (way (A), ruled; H478): the room has no local human, so an unseen charge never sends a hostage running. */
 export const HOSTAGE_DANGER_REMOTE_PLANTER_READING = 'notice only' as const;

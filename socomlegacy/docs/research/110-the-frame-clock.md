@@ -18,7 +18,7 @@ dev-disc block that skips without `RUN/UIZANIM.ZAR`).
 | R110.1 | **The menu ticks at 29.97 Hz, not 60.** The shell's tick is the menu state's frame, and the frame ends in `FUN_003aff30`, which waits fields while `elapsed + 1/60 < 1/DAT_003e1400`, then one more; `DAT_003e1400` is 30 in the ELF and the movie path writes 30. Two NTSC fields a frame: `UI_TICK_HZ_READING` = 29.97. The block's "shell tick at 60 Hz" (PC research 09) is contradicted; research 116 §10 read the same | §1 |
 | R110.2 | **The game's dt is 525/15734 s (29.9695 Hz)**: timer 0 counts H-blanks and dt is the count over 15734 -- video mode 0's 15734.25, truncated to an integer before the reciprocal (`FUN_0034f3c0` D:L249327-249333) -- 525 H-blanks for two fields. That is 16 ppm longer than the hardware's two-field frame (30000/1001 = 29.97003 Hz); the clock ticks at 29.97 and hands on 100/2997 s, and no tick count here moves between the two | §2 |
 | R110.3 | **The 0.5 s MENUFADER reaches 0.99 on tick 15**, the code fade (`FUN_003654c0` A4) and the disc's 14 scripted fades (0 -> 0.99 at 1.98 a second for 0.5 s) alike; on tick 30 only at the block's 60 Hz | §2, §6 |
-| R110.4 | **A dropped frame on the console is one long tick**, dt 0.05 s for three fields, and the shell clamps every step to 0.05 s; the clock instead catches a late browser frame up in whole fixed ticks (`DROPPED_FRAME_READING`), at most 0.05 s of them per advance (`CATCHUP_LIMIT_READING`) | §3 |
+| R110.4 | **A dropped frame on the console is one long tick**, dt 0.05 s for three fields, and the shell clamps every step to 0.1 s in r0004 (`MENU_STEP_CLAMP_READING`; r0001's 0.05 superseded, §10); the clock instead catches a late browser frame up in whole fixed ticks (`DROPPED_FRAME_READING`), at most `CATCHUP_LIMIT_READING` of them per advance on a clock that drives the menu's tick (0.1 s, the clamp: the front end's and the in-match Options'), and at most `MOVIE_CATCHUP_LIMIT_ADAPTATION` (0.05 s, a browser adaptation) on the stand-alone movie clock, whose original never takes the clamp (§10's table) | §3, §10 |
 | R110.5 | **A hidden tab freezes the clock** (`HIDDEN_TAB_READING`): no ticks, no burst on return | §4 |
 | R110.6 | **Movies: one picture a tick, the PTS unread** (R121.9, `MOVIE_PACE_READING`): 30 fps streams play 0.1 % slow, 29.97 fps ones at their rate. PTS pacing is kept beside it for comparison | §5 |
 
@@ -74,7 +74,7 @@ the reading level.
   (`GAME_FRAME_DT_SECONDS`, 29.9695 Hz). The clock's tick hands on 100/2997 s (`UI_TICK_SECONDS`), 16 ppm shorter:
   every tick count below holds at either.
 - **The shell's step**: G's tick gives scripts, the fader, the popup and the widgets `min(dt, 0.05)` (`FUN_003654c0`
-  A2, D:L262270-262273; research 115 §3); the menu's suspension alone takes the raw dt (A1). The clock's dt is under
+  A2, D:L262270-262273; research 115 §3) -- r0001's; r0004's is `min(dt, 0.1)` (§10); the menu's suspension alone takes the raw dt (A1). The clock's dt is under
   the clamp, so a caller passes `Math.min(dt, SHELL_STEP_CLAMP_SECONDS)` where the original does and the step is the
   tick's. PLAT-07's runtime is stepped `rt.tick(step)` once a tick (research 106 §2): the clock drives it with no change
   to `zanimRuntime.ts`.
@@ -99,14 +99,15 @@ the reading level.
 
 - **On the console** a frame whose work overruns one field ends after three (the wait skipped, `sceGsSyncV` once
   more): one tick, dt = 0.05 s, and the next frame, having stored a short time, waits again. Script time is kept up to
-  the clamp (0.05 s a frame) and lost beyond it -- research 115 §5's "slower in wall time below 20 Hz"; whatever counts
+  the clamp (0.05 s a frame in r0001; 0.1 s in r0004, §10) and lost beyond it -- research 115 §5's "slower in wall time below 20 Hz"; whatever counts
   frames (the switch countdown, the movie's one picture a tick, the pad's one-frame press state, research 116 R116.1)
   moves one frame. The console's overruns are its own load, which the port does not reproduce.
 - **The clock** (`DROPPED_FRAME_READING` = `fixed-ticks`): a browser frame that comes late is caught up in whole ticks
   of the fixed dt, oldest first, so the tick count for the wall time is the console's steady one and a frame-indexed
-  trace (PLAT-32's goldens) aligns. **The cap** (`CATCHUP_LIMIT_READING` = 0.05 s, the shell's clamp): one advance
-  turns at most 0.05 s into ticks -- with the carry under one tick, at most two ticks -- and the rest is lost
-  (`lostSeconds`). A display at 20 Hz or more loses nothing; a stall loses what the console's clamp would.
+  trace (PLAT-32's goldens) aligns. **The cap** (`CATCHUP_LIMIT_READING` = the shell's clamp, 0.1 s in r0004 since
+  2026-12-19, §10; r0001's 0.05 s before): one advance turns at most 0.1 s into ticks -- with the carry under one tick,
+  at most three ticks (two at r0001's 0.05) -- and the rest is lost (`lostSeconds`). A display at 10 Hz or more loses
+  nothing; a stall loses what the console's clamp would.
 - Not chosen: one tick with the long dt (the console's overrun shape). It would change the tick count against the
   wall time and the frame index of every later event, which the goldens compare.
 
@@ -116,7 +117,7 @@ The console has no hidden tab. A browser stops `requestAnimationFrame` in a hidd
 a second. `HIDDEN_TAB_READING` = `freeze`: the viewer passes the page's visibility (`setHidden(hidden, now)`); while
 hidden nothing ticks (a movie stops on its picture, a fade where it was), and on return the clock re-anchors at that
 `now` with its carry, so nothing bursts. The time hidden is not counted as lost. The alternative -- run on in the
-background at the 1 Hz timer -- would lose all but 0.05 s of every second (the cap) and is not taken.
+background at the 1 Hz timer -- would lose all but the cap of every second (0.1 s on the menu's clock since §10; 0.05 s before) and is not taken.
 
 ## 5. Movie pacing against the tick
 
@@ -182,7 +183,9 @@ last tick's state and `alpha` is there for motion the owner chooses to smooth.
 | name | stands for | searched / reading | status |
 |---|---|---|---|
 | `UI_TICK_HZ_READING` (`packages/ui/src/clock/uiClock.ts`) | the menu's tick rate | `FUN_003aff30` D:L304745-304766 with `DAT_003e1400` = 30 (0x3e1400) and dt's scale 15734 (`(uint)` 15734.25, D:L249327-249333, D:L305383): two fields, 29.97 Hz (the hardware's 30000/1001 to 1 ppm; the game's dt 525/15734 s, 16 ppm off); the block's 60 Hz contradicted (§1, §7); PLAT-36 measures | reading |
-| `CATCHUP_LIMIT_READING` (`packages/ui/src/clock/uiClock.ts`) | the wall time one advance turns into ticks | the shell's clamp `min(dt, 0.05)` (`FUN_003654c0` D:L262270-262273): 0.05 s (§3) | reading |
+| `CATCHUP_LIMIT_READING` (`packages/ui/src/clock/uiClock.ts`) | the wall time one advance turns into ticks | the shell's clamp, `MENU_STEP_CLAMP_READING`: 0.1 s in r0004 (§3, §10); r0001's `min(dt, 0.05)` (`FUN_003654c0` D:L262270-262273) superseded | reading |
+| `MOVIE_CATCHUP_LIMIT_ADAPTATION` (`packages/viewer/src/movieRealtime.ts`) | the stand-alone movie clock's catch-up after a stall | no original (a browser stall policy): the movie player shows one picture a tick and never reads the menu's clamp (§5, §10); kept at the 0.05 s the clock's catch-up had before r0004's clamp moved | adaptation |
+| `MENU_STEP_CLAMP_READING` (`packages/ui/src/clock/uiClock.ts`; `MENU_STEP_CLAMP` in `packages/ui/src/screens/menuShell.ts`) | the most a menu frame steps its scripts, fader and widgets | r0004 CGameMenu::Tick `r0004:0x003836a0` D4:L284435-284437: 0.1 s; r0001 `FUN_003654c0` D:L262270-262273: 0.05, superseded by r0004 (OT.R97); a capture of r0004 at a low frame rate proves it (§10) | reading, pending review |
 | `DROPPED_FRAME_READING` (`packages/ui/src/clock/uiClock.ts`) | a late frame's shape | whole fixed ticks (`fixed-ticks`), not the console's one long tick (§3) | reading |
 | `HIDDEN_TAB_READING` (`packages/ui/src/clock/uiClock.ts`) | the clock in a hidden tab | no original; `freeze` (§4) | reading |
 | `MOVIE_PACE_READING` (`packages/ui/src/clock/moviePace.ts`) | what paces a movie's pictures | one picture a tick, the PTS unread (R121.9; §5) | reading |
@@ -190,3 +193,46 @@ last tick's state and `alpha` is there for motion the owner chooses to smooth.
 | `MENU_TICK_RATE_READING` | research 116's name for the menu's rate | the same read as `UI_TICK_HZ_READING`, which stands for it in code (research 116 §10) | *note only* |
 | `MOVIE_PICTURE_PERIOD_READING` | research 121's name for the time between pictures | one tick, 100/2997 s here (§5); research 121 §9 | *note only* |
 | `MOVIE_HOLD_READING` | what a tick with no new picture shows | research 121 §7; `MoviePacer` returns null and leaves it to the drawer | *note only* |
+
+## 10. r0004's step clamp (2026-12-19, lead L71; reading, pending review)
+
+r0004 is the specification (OT.R97). r0004's CGameMenu::Tick, `r0004:0x003836a0` (the twin of r0001's `FUN_003654c0`),
+clamps the step it hands the scripts, the fader and the widgets at **0.1 s** (D4:L284435-284437; D4 = the r0004 export
+`socom2_game_r0004.elf.decomp.c`), where r0001 clamps at 0.05 (D:L262270-262273). Both exports re-read at the cite.
+`MENU_STEP_CLAMP_READING` = 0.1 carries it; `SHELL_STEP_CLAMP_SECONDS` and the shell's `MENU_STEP_CLAMP` (the f32 of it)
+follow it, and so does `CATCHUP_LIMIT_READING` (§3), which is the clamp by its own reading: a browser frame up to
+0.1 s late now loses nothing and one advance runs at most three ticks. What moves with it: on a frame longer than
+0.05 s the menu's scripts (UIanim's ZANIM steps), the switch's fade to black (+2 x step a frame) and the widgets step
+up to 0.1 s; at the port's steady 29.97 Hz tick (dt 0.0334 s, under both clamps) nothing changes. The instrument
+bound `UI_PERF_COLD_SWITCH_ADAPTATION` (50.0 ms, viewer `uiGpuPerf.ts`) is a plan's number, not the clamp, and stays.
+
+**What moves with it, consumer by consumer** (the review's F1, 2026-12-19; the lane's rule: a parity change moves
+nothing its original never applied it to). A consumer follows the clamp only where its original takes
+`r0004:0x003836a0`'s clamped step; the port's clocks are the three `new UiClock` (viewer `frontEnd.ts`,
+`nativeOptionsHost.ts`, `movieRealtime.ts`), and the clamp's readers are `SHELL_STEP_CLAMP_SECONDS`,
+`MENU_STEP_CLAMP` and `CATCHUP_LIMIT_READING` (grep of `packages/ui/src` and `packages/viewer/src`).
+
+| consumer (port) | its original's path | follows the clamp or its own limit | cite |
+|---|---|---|---|
+| the shell's step A2 (ui `menuShell.ts` `MenuShell.tick`: the scripts A3, the fade to black A4, the popup A6, the widgets A7, the focus A8, the subclass A9) | the clamped step of CGameMenu::Tick | follows: `MENU_STEP_CLAMP` = f32(`MENU_STEP_CLAMP_READING`), 0.1 | `r0004:0x003836a0` D4:L284435-284437 (the clamp), D4:L284443 (the fade), D4:L284515, D4:L284522, D4:L284525 (the steps handed on) |
+| the input suspend A1 (`MenuShell.inputTimer`) | the raw dt, taken before the clamp | neither: the tick's own dt, unchanged (the port's tick, 100/2997 s, is under both clamps) | D4:L284429-284431 |
+| the switch countdown (`MenuShell` switch, `MENU_SWITCH_COUNTDOWN`) | counted in frames: one a call, no dt | neither: one a tick, on the clock that runs it (the front end's, below) | `r0004:0x00383c30` D4:L284624; r0001 D:L262450-262456 |
+| the front end's clock (viewer `frontEnd.ts` `FrontEndSession.clock`) | drives the menu's tick (the three rows above) once a tick | follows: `CATCHUP_LIMIT_READING`, 0.1 s, the clamp by §3's reading; the re-filed late-frame pins stand (viewer `frontEnd.test.ts`, `frontEndMatch.test.ts`'s two ROUND-90 returns) | §3; D4:L284435-284437 |
+| the in-match Options' clock (viewer `nativeOptionsHost.ts` `NativeOptionsHost.clock`) | drives its own `MenuShell.tick` (the rows above) once a tick | follows: the default, `CATCHUP_LIMIT_READING` | as the shell's rows |
+| the stand-alone movie clock (viewer `movieRealtime.ts` `playMovieInRealTime`) | the movie player: one picture a tick whatever the tick's dt; the background player `FUN_00366940` runs from `CMenuState_Tick`, not on the clamped step | its own: `MOVIE_CATCHUP_LIMIT_ADAPTATION`, 0.05 s (a browser stall policy, its value before this change); `movieRealtime.test.ts` put back to 0.45 s lost | §1, §5; research 121 R121.9 (r0001's path; r0004's movie player not re-read here) |
+| the status text's countdown (r0004's, not built) | the clamped step | would follow; not built (below) | D4:L284517-284520 |
+| `UI_PERF_COLD_SWITCH_ADAPTATION` (viewer `uiGpuPerf.ts`) | none: an instrument's bound | neither: 50.0 ms, a plan's number | research 380 §6.2 |
+
+**A browser adaptation, ruled by the main controller on 2026-12-22: the one clock is kept.** The original has no such stall,
+and one clock keeps the menu's parts in step with each other as in the original. The front end's one clock also runs, once a tick, consumers whose original
+never reads the clamp -- the switch countdown above, the front end's own movie host (viewer `frontEnd.ts`
+`MoviePlayerHost`, the menu's background movie: one picture a tick, as the stand-alone clock's), and the lobby's, the
+match's and the friends' frame steps. A stall over 0.05 s now runs them up to three ticks in one browser frame where
+two ran before. They cannot take their own limit without a second clock in the session, which would split them from
+the menu tick they share in the original.
+
+**Not built**, named only: the lead's other half, a status-text widget r0004's tick counts down and switches off at 0
+(D4:L284517-284520), built by `r0004:0x00385b80` (the twin of `FUN_00367950`, LoadFromDesign; D4:L285568 on) and shown
+for 5.0 s by the memory-card loaders (D4:L324307, D4:L324350, D4:L324414, D4:L324638) -- a memory-card screen, out of
+scope (R4B.R1). **What would prove it**: a capture of r0004 of a menu at a low frame rate (the fade's frame count at a
+step between 0.05 and 0.1 s).

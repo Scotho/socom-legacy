@@ -298,6 +298,17 @@ describe('SF-4: storage that refuses every write', () => {
     expect(r.b.drafting()).toBe(false);
   });
 
+  it('LATER 2206: a write refused after one that landed -- the newer draft kept for the visit wins over the older stored one', () => {
+    const r = declined();
+    expect(r.bindRow('Cross')).toBe(true);                               // storage works: the draft (Cross) is stored
+    expect(localStorage.getItem(teachDraftKey(adapter()))).toContain('"button":2');
+    blockWrites();                                                       // then storage refuses (a full or blocked store)
+    expect(r.bindRow('Circle')).toBe(true);
+    expect(r.b.draft().buttons[0], 'Cross kept').toEqual({ button: 2 });
+    expect(r.b.draft().buttons[1], 'Circle, bound after the refusal, is not lost to the older stored draft').toEqual({ button: 1 });
+    expect(r.b.draftMissing()).toEqual(REQUIRED.filter((n) => n !== 'Cross' && n !== 'Circle'));
+  });
+
   it('with storage working, the declined mark and the draft are storage\'s (memory holds nothing past a reload)', () => {
     const r = rig([adapter()]);
     r.rest();

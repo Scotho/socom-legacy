@@ -3,6 +3,7 @@ import { GRAIN, parseBankFile, renderSound, SampleCache, soundNameHash, VoiceScr
 import { GameAudio, type AudioOut, type LoopHandle } from '../src/audio';
 import { OFF_THREAD_SCRATCH_BYTES, renderHost, startRenderWorker, workerRenderer, type OneShotRequest, type RenderHostMessage, type RenderHostReply, type RenderWorker } from '../src/offThreadRender';
 import type { SoundData } from '../src/soundData';
+import { walkingSound } from '../src/xboxPrototype/sound';
 
 /**
  * OFF_THREAD_RENDER_ADAPTATION (`../src/offThreadRender`): the worker's mix is the page's mix, float for float; a play
@@ -12,13 +13,14 @@ import type { SoundData } from '../src/soundData';
 
 /**
  * A 989snd bank file of one-TONE sounds over a one-block sample (`audio.parity.test.ts`'s builder). A sound may name its
- * own grains (`[type, delay in ticks]`; a TONE's operand is the one grain-data entry), and the sample may be longer
+ * own grains (`[type, delay in ticks, tone]`; a TONE's operand is a grain-data entry, the first unless `tone` says which: one
+ * for each of `priorities`, alike but for that byte), and the sample may be longer
  * (`blocks`, 28 samples each) or looping: unset, the bytes are the one-TONE, one-block file's.
  */
-function bankFile(block: string, sounds: readonly { name: string; vol?: number; pan?: number; grains?: readonly (readonly [number, number])[] }[],
-  adsr: readonly [number, number] = [0x000f, 0], sample: { blocks?: number; loop?: boolean } = {}): Uint8Array {
+function bankFile(block: string, sounds: readonly { name: string; vol?: number; pan?: number; grains?: readonly (readonly [number, number, number?])[] }[],
+  adsr: readonly [number, number] = [0x000f, 0], sample: { blocks?: number; loop?: boolean } = {}, priorities: readonly number[] = [0]): Uint8Array {
   const n = sounds.length, grains = sounds.map(s => s.grains ?? [[GRAIN.TONE, 0] as const]), g = grains.reduce((k, l) => k + l.length, 0);
-  const firstSound = 0x40, firstGrain = firstSound + 12 * n, pool = firstGrain + 8 * g, names = pool + 24;
+  const firstSound = 0x40, firstGrain = firstSound + 12 * n, pool = firstGrain + 8 * g, names = pool + 24 * priorities.length;
   const buckets: number[][] = Array.from({ length: 32 }, () => []);
   sounds.forEach((s, i) => buckets[soundNameHash(s.name)]!.push(i));
   const entries = buckets.reduce((k, b) => k + (b.length ? b.length + 1 : 0), 0);
@@ -32,10 +34,13 @@ function bankFile(block: string, sounds: readonly { name: string; vol?: number; 
   sounds.forEach((s, i) => {
     const o = firstSound + 12 * i;
     v.setInt8(o, s.vol ?? 100); v.setInt8(o + 1, 3); v.setInt16(o + 2, s.pan ?? 0, true); v.setInt8(o + 4, grains[i]!.length); v.setInt32(o + 8, 8 * at, true);
-    for (const [type, delay] of grains[i]!) { v.setUint32(firstGrain + 8 * at, type << 24, true); v.setInt32(firstGrain + 8 * at + 4, delay, true); at++; }
+    for (const [type, delay, tone = 0] of grains[i]!) { v.setUint32(firstGrain + 8 * at, type << 24 | 24 * tone, true); v.setInt32(firstGrain + 8 * at + 4, delay, true); at++; }
   });
-  v.setInt8(pool + 1, 127); v.setInt8(pool + 2, -60); v.setInt8(pool + 7, 127); v.setUint16(pool + 10, adsr[0], true); v.setUint16(pool + 12, adsr[1], true);
-  v.setUint16(pool + 14, 1, true);                                    // into the reverb: all four channels
+  priorities.forEach((priority, i) => {
+    const o = pool + 24 * i;
+    v.setInt8(o, priority); v.setInt8(o + 1, 127); v.setInt8(o + 2, -60); v.setInt8(o + 7, 127); v.setUint16(o + 10, adsr[0], true); v.setUint16(o + 12, adsr[1], true);
+    v.setUint16(o + 14, 1, true);                                     // into the reverb: all four channels
+  });
   for (let i = 0; i < Math.min(8, block.length); i++) b[names + i] = block.charCodeAt(i);
   v.setUint32(names + 8, 0x58, true);
   let e = 0;
@@ -90,6 +95,39 @@ describe('the worker\'s render is the page\'s render', () => {
       expect(control.sendLeft).not.toBeNull();
     }
     expect(renderer.stats()).toMatchObject({ asked: 4, played: 4, failed: 0, waitingMax: 1 });
+  });
+  /**
+   * HS-084: what the page's voice budget asks for (`../src/audio` `voiceAsks`: each voice at its own tone's priority until
+   * its own end, LATER 1218) is `RenderedSound.tones`; without it every voice is held at the sound's highest priority to
+   * the mix's end, the form LATER 1218 replaced.
+   */
+  it('answers with the voices the budget weighs, as the render at the call lists them (HS-084)', () => {
+    const { renderer, flush } = link();
+    renderer.setBanks([FILE]);
+    let got = null as RenderedSound | null;                           // cast: assigned in the callback, never narrowed to null
+    renderer.render(request(), sound => { got = sound; });
+    flush();
+    const control = here(request());
+    expect(control.tones!.length).toBeGreaterThan(0);
+    expect(got!.tones).toEqual(control.tones);
+  });
+  /**
+   * HS-084: a field of the render left out of the worker's reply is silently missing on every live page and in no other
+   * test (they have no `Worker`), so the reply is held to the render field by field, copied as a real worker copies it.
+   * `samples` alone is empty by design: nothing on the page reads it.
+   */
+  it('loses no field of the render between the worker and the page (HS-084)', () => {
+    const queue: (() => void)[] = [];
+    const worker: RenderWorker = { onmessage: null, onerror: null, terminate: () => { /* none */ }, postMessage: m => { queue.push(() => host(m)); } };
+    const host = renderHost(reply => { const copy = structuredClone(reply); queue.push(() => worker.onmessage?.({ data: copy })); }, () => 0.5);
+    const renderer = workerRenderer(worker, () => 0);
+    renderer.setBanks([FILE]);
+    let got = null as RenderedSound | null;
+    renderer.render(request(), sound => { got = sound && { ...sound, ...floats(sound) } as never; });
+    while (queue.length) queue.shift()!();
+    const control = here(request());
+    expect(Object.keys(got!).sort()).toEqual(Object.keys(control).sort());
+    expect({ ...got!, samples: null }).toEqual({ ...control, ...floats(control), samples: null });
   });
   it('sends the banks as copies of their own bytes, and the mixes\' storage back for the next render, which is as exact', () => {
     const { renderer, posted, flush } = link();
@@ -269,6 +307,34 @@ describe('GameAudio with a renderer set', () => {
     flush();
     expect(out.played).toHaveLength(3);
     expect(out.played[2]).toEqual(out.played[1]);
+  });
+});
+
+/** HS-084: what a play asks of the 48 voices, on the full pages (`GameAudio` with the renderer set) and the lightweight one. */
+describe('the voices a play asks for are the same with the worker and without (HS-084)', () => {
+  // Two tones of their own priority and end each: the form for a render without the list (both at the higher, to the mix's end) differs.
+  const TWO = bankFile('TEST_AM', [{ name: '.SHOT', grains: [[GRAIN.TONE, 0, 0], [GRAIN.TONE, 40, 1]] }, { name: '.STEP', vol: 60, pan: 40, grains: [[GRAIN.TONE, 0, 1], [GRAIN.TONE, 20, 0]] }],
+    undefined, undefined, [99, 10]);
+  const asks = (mount: (audio: GameAudio, renderer: ReturnType<typeof link>['renderer'] | null) => void, worker: boolean): unknown[] => {
+    const audio = new GameAudio(new Recorder(), () => 0.5, { now: () => 100 });
+    audio.setData({ ...data(), banks: [{ file: 'TEST_am.bnk', bytes: TWO }] } as unknown as SoundData); audio.setListener(IDENTITY);
+    const { renderer, flush } = link(), asked: unknown[] = [];
+    mount(audio, worker ? renderer : null);
+    const voices = (audio as unknown as { voices: { takeVoices(a: readonly unknown[], ...rest: unknown[]): number[] } }).voices, take = voices.takeVoices.bind(voices);
+    voices.takeVoices = (a, ...rest) => { asked.push(structuredClone(a)); return take(a, ...rest); };
+    audio.play('.SHOT', [3, 0, -4]); audio.play('.STEP', null, 'play', 0.5);
+    flush();
+    expect(audio.stats().render?.offThread?.played ?? 0).toBe(worker ? 2 : 0);
+    return asked;
+  };
+  const still = { mode: () => 'walk', drawnFeet: () => [0, 0, 0], posture: () => 0, grid: () => null, gridOfGround: () => null, feet: () => [0, 0, 0] };
+  for (const [page, mount] of [
+    ['the full pages', (audio, renderer) => { if (renderer) audio.setOffThreadRenderer(renderer); }],
+    ['the lightweight page', (audio, renderer) => { walkingSound(audio, still as never, { groundWish: () => ({ forward: 0, right: 0 }) } as never, renderer); }],
+  ] as [string, Parameters<typeof asks>[0]][]) it(page, () => {
+    const call = asks(mount, false);
+    expect(call.map(a => (a as { priority: number }[]).map(v => v.priority))).toEqual([[99, 10], [10, 99]]);
+    expect(asks(mount, true)).toEqual(call);
   });
 });
 

@@ -22,7 +22,7 @@ import { hasPlayerPage, playerHref } from '../site/playerLink';
 import { footerLine } from '../projectSite/components';
 import {
   boardUrl, defaultLadderFetch, findUrl, ladderClient, leadersUrl, weaponsUrl,
-  type BoardAnswer, type BoardBy, type BoardPeriod, type BoardRow, type BoardTab, type ClanRow, type ClansAnswer, type LadderFetch, type LeadersAnswer,
+  type BoardAnswer, type BoardBy, type BoardPeriod, type BoardRow, type BoardTab, type ClanBy, type ClanRow, type ClansAnswer, type LadderFetch, type LeadersAnswer,
   type WeaponsAnswer,
 } from './api';
 import { accText, hsText, int } from '../site/statFormat';
@@ -30,7 +30,8 @@ import { iconEl, padButtonEl } from '../site/glyphs';
 import { FOCUS_START, step, type BoardButton, type FocusState } from './focus';
 import { button, el, hidden, LEADERBOARD_API_ADAPTATION } from './dom';
 import {
-  ago, BOARD_BYS, COLUMN_BOARDS_ADAPTATION, isGameRanking, isRatio, LEADERBOARD_CLANS_FIRST_ROW_ADAPTATION, LEADERBOARD_FIRST_ROW_ADAPTATION,
+  ago, BOARD_BYS, CLAN_SORTS, COLUMN_BOARDS_ADAPTATION, isGameRanking, isRatio, LEADERBOARD_CLAN_MATCH_MIN_MEMBERS_ADAPTATION, LEADERBOARD_CLAN_MIN_WL_GAMES_ADAPTATION,
+  LEADERBOARD_CLANS_FIRST_ROW_ADAPTATION, LEADERBOARD_FIRST_ROW_ADAPTATION, nextClanSort,
   LEADERBOARD_MIN_KILLS_ADAPTATION, LEADERBOARD_MIN_WL_GAMES_ADAPTATION, LEADERBOARD_PAGE_SIZE_ADAPTATION, LEADERBOARD_TOP_CARDS_ADAPTATION,
   pageFromForPos, pageStarts, PERIODS, periodLabel, RAIL, railOf, sinceText, type RailBy,
 } from './model';
@@ -38,7 +39,7 @@ import { rail as makeRail } from './rail';
 import { podium, type CardRow } from './podium';
 import { clanList, LEADERBOARD_PAGER_SPAN_ADAPTATION, list, pager } from './list';
 import { detail } from './detail';
-import { prompt } from './prompt';
+import { prompt, promptSquare } from './prompt';
 import { skeleton, staleChip, statePanel } from './states';
 import { bindKeys, bindPads, browserPads, type KeySource, type PadSource } from './input';
 
@@ -84,7 +85,8 @@ export interface LeaderboardDeps {
   wide?: () => boolean;
 }
 
-interface State { by: RailBy; period: BoardPeriod; from: number; weapon: string | null; mark: number | null }
+/** LATER 1894: `sort` the Clans tab's (Score on every other board). */
+interface State { by: RailBy; period: BoardPeriod; from: number; weapon: string | null; sort: ClanBy; mark: number | null }
 interface Data { leaders: LeadersAnswer; top: CardRow[]; page: BoardAnswer; at: number; weapons: WeaponsAnswer | null }
 /** LATER 1798 stage 6: the Clans tab's answer and when it came (it carries no `at`). */
 interface ClanData { page: ClansAnswer; at: number }
@@ -104,7 +106,7 @@ function queryValue(search: string, key: string): string | null {
   return null;
 }
 
-/** The state an address names (`?by=&period=&from=&weapon=`); anything it does not name, or names badly, the default. */
+/** The state an address names (`?by=&period=&from=&weapon=&sort=`); anything it does not name, or names badly, the default. */
 export function stateOf(search: string): Omit<State, 'mark'> {
   const by = queryValue(search, 'by');
   const period = queryValue(search, 'period');
@@ -113,19 +115,23 @@ export function stateOf(search: string): Omit<State, 'mark'> {
   const from = Number(queryValue(search, 'from') ?? first);
   const page = Number.isInteger(from) && from >= first && (from - first) % LEADERBOARD_PAGE_SIZE_ADAPTATION === 0;
   const weapon = queryValue(search, 'weapon');
+  const sort = queryValue(search, 'sort');
   return {
     by: board,
     // LATER 1894: the Clans tab has the three periods too (all time the game's CLAN RANKING, a week or a day ours)
     period: PERIODS.some((p) => p.period === period) ? period as BoardPeriod : 'all',
     from: page ? from : first,
     weapon: board === 'kills' && weapon ? weapon : null,
+    // LATER 1894: the Clans tab's sort, Score on any other board or a sort it does not know
+    sort: board === 'clans' && CLAN_SORTS.includes(sort as ClanBy) ? sort as ClanBy : 'score',
   };
 }
-/** The query a state writes: only what differs from Score, All time, the first page, all weapons. */
-export function queryOf(s: Omit<State, 'mark'>): string {
+/** The query a state writes: only what differs from Score, All time, the first page, all weapons (LATER 1894: the Clans tab's Score sort). */
+export function queryOf(s: Omit<State, 'mark' | 'sort'> & { sort?: ClanBy }): string {
   const parts = [...(s.by !== 'score' ? [`by=${s.by}`] : []), ...(s.period !== 'all' ? [`period=${s.period}`] : []),
     ...(s.from !== firstRowOf(s.by) ? [`from=${s.from}`] : []),
-    ...(s.by === 'kills' && s.weapon ? [`weapon=${encodeURIComponent(s.weapon)}`] : [])];
+    ...(s.by === 'kills' && s.weapon ? [`weapon=${encodeURIComponent(s.weapon)}`] : []),
+    ...(s.by === 'clans' && s.sort !== undefined && s.sort !== 'score' ? [`sort=${s.sort}`] : [])];
   return parts.length === 0 ? '' : `?${parts.join('&')}`;
 }
 
@@ -285,6 +291,7 @@ function buildLeaderboard(deps: LeaderboardDeps): LeaderboardMount {
   const go = (next: Partial<State>, write: 'push' | 'replace' | null = null, how: Refocus = null): Promise<void> => {
     Object.assign(state, next);
     if (state.by !== 'kills') state.weapon = null;
+    if (state.by !== 'clans') state.sort = 'score';   // LATER 1894: the sort is the Clans tab's
     focus = { ...focus, rail: railIndex(state.by) };
     if (how) refocus = how;
     weaponMsg.textContent = '';
@@ -316,15 +323,26 @@ function buildLeaderboard(deps: LeaderboardDeps): LeaderboardMount {
     const i = railIndex(state.by);
     shEyebrow.textContent = `Board ${String(i + 1).padStart(2, '0')} / ${RAIL.length} · ${periodLabel(state.period)}`;
     shTitleText.textContent = state.weapon !== null ? `${railOf(state.by).label} · ${state.weapon}` : railOf(state.by).label;
-    chip.textContent = isGameRanking(state.by, state.period, state.weapon) ? 'Game ranking' : 'Ours';
-    chip.classList.toggle('is-game', isGameRanking(state.by, state.period, state.weapon));
+    // LATER 1894 (cx-clans 3): the Clans tab's chip by the sort central answered (an older central's: Score)
+    const game = isGameRanking(state.by, state.period, state.weapon, clanData?.page?.by ?? 'score');
+    chip.textContent = game ? 'Game ranking' : 'Ours';
+    chip.classList.toggle('is-game', game);
     const page = data?.page ?? null;
     if (state.by === 'clans') {
       // LATER 1798 stage 6: the Clans tab -- how many, and the page
       const cp = clanData?.page ?? null;
       const starts = cp ? pageStarts(cp.total, LEADERBOARD_CLANS_FIRST_ROW_ADAPTATION) : [];
       const at = cp ? Math.max(0, starts.indexOf(cp.from)) : 0;
-      shCount.textContent = cp ? [`${int(cp.total)} ranked`, ...(starts.length > 1 ? [`page ${at + 1} of ${starts.length}`] : [])].join(' · ') : '';
+      // LATER 1894: under W or W/L, W/L's clan-match minimum, whose clans they are and (all time) since when -- by the
+      // sort central ANSWERED (the review's item 1: an older central ignores by= and answers Score); not clan-against-clan
+      // wars: what counts is a match with 2+ current members on one side (central's BOARD_CLAN_WIN_LOSS_ADAPTATION)
+      const answered = cp?.by ?? 'score';
+      const sorted = answered !== 'score';
+      const since = sorted && state.period === 'all' ? sinceText(cp?.winsSince) : null;
+      shCount.textContent = cp ? [`${int(cp.total)} ranked`, ...(starts.length > 1 ? [`page ${at + 1} of ${starts.length}`] : []),
+        ...(answered === 'wl' ? [`${int(cp.qualifier ?? LEADERBOARD_CLAN_MIN_WL_GAMES_ADAPTATION)}+ matches played as a clan`] : []),
+        ...(sorted ? [`matches with ${int(LEADERBOARD_CLAN_MATCH_MIN_MEMBERS_ADAPTATION)}+ members on one side`, 'current members'] : []),
+        ...(since ? [since] : [])].join(' · ') : '';
     } else if (page && page.by === state.by) {
       const starts = pageStarts(page.total);
       const at = Math.max(0, starts.indexOf(page.from));
@@ -339,6 +357,7 @@ function buildLeaderboard(deps: LeaderboardDeps): LeaderboardMount {
         ...(state.by === 'wl' ? [`${int(page.qualifier ?? LEADERBOARD_MIN_WL_GAMES_ADAPTATION)}+ games`] : []), ...(since ? [since] : [])].join(' · ');
     } else shCount.textContent = '';
     rail.paint(state.by, data?.leaders ?? null);
+    promptSquare(root, state.by === 'clans');   // LATER 1894: Square is Sort on the Clans tab
     for (const b of periodButtons) {
       b.setAttribute('aria-checked', String(b.dataset['period'] === state.period));
     }
@@ -405,13 +424,18 @@ function buildLeaderboard(deps: LeaderboardDeps): LeaderboardMount {
     paintStale();
     items = [...page.rows];
     if (page.total === 0 || page.rows.length === 0) {
-      // LATER 1894: a week or a day with no clan offers all time, as the players' boards do
-      body.replaceChildren(statePanel('No clans ranked yet', state.period === 'all' ? null : { label: 'All time', ghost: true, onClick: () => void go({ period: 'all', from: LEADERBOARD_CLANS_FIRST_ROW_ADAPTATION, mark: null }, 'push') }));
+      // LATER 1894: a week or a day with no clan offers all time, as the players' boards do; an empty W or W/L sort
+      // offers Score back first (the review's item 2: the head that asked it is gone with the table)
+      const answered = page.by ?? 'score';
+      const none = answered === 'wl' ? `No clan has played ${int(page.qualifier ?? LEADERBOARD_CLAN_MIN_WL_GAMES_ADAPTATION)} matches as a clan yet` : 'No clans ranked yet';
+      const toScore = { label: 'Score', ghost: true, onClick: () => void go({ sort: 'score', from: LEADERBOARD_CLANS_FIRST_ROW_ADAPTATION, mark: null }, 'push') };
+      body.replaceChildren(statePanel(none, answered !== 'score' ? toScore : state.period === 'all' ? null : { label: 'All time', ghost: true, onClick: () => void go({ period: 'all', from: LEADERBOARD_CLANS_FIRST_ROW_ADAPTATION, mark: null }, 'push') }));
       return;
     }
     const starts = pageStarts(page.total, LEADERBOARD_CLANS_FIRST_ROW_ADAPTATION);
     const last = page.rows[page.rows.length - 1]!.pos;
-    body.replaceChildren(clanList(page.rows, `Clans, ${periodLabel(state.period)}`),
+    body.replaceChildren(clanList(page.rows, `Clans, ${periodLabel(state.period)}`, page.by ?? 'score',
+      (sort, c) => void go({ sort, from: LEADERBOARD_CLANS_FIRST_ROW_ADAPTATION, mark: null }, 'push', { kind: 'col', c })),
       pager(page.total, page.from, last, (from, label2) => void go({ from, mark: null }, 'replace', { kind: 'page', label: label2 }), starts));
   };
 
@@ -500,7 +524,7 @@ function buildLeaderboard(deps: LeaderboardDeps): LeaderboardMount {
   /** LATER 1798 stage 6: the Clans tab's ask -- a page of `/api/ladder/clans`; `mine` the ask's number. */
   async function loadClans(mine: number): Promise<void> {
     try {
-      const page = await api.clans({ from: state.from, count: LEADERBOARD_PAGE_SIZE_ADAPTATION, period: state.period });   // LATER 1894
+      const page = await api.clans({ from: state.from, count: LEADERBOARD_PAGE_SIZE_ADAPTATION, period: state.period, by: state.sort });   // LATER 1894
       if (mine !== asked || disposed) return;
       if (toLastPage(page.total, page.rows.length, LEADERBOARD_CLANS_FIRST_ROW_ADAPTATION)) return;
       clanData = { page, at: now() };
@@ -632,6 +656,8 @@ function buildLeaderboard(deps: LeaderboardDeps): LeaderboardMount {
         return;
       }
       case 'find':
+        // LATER 1894: on the Clans tab Square walks the sorts (Score, W, W/L) from No. 1
+        if (state.by === 'clans') { void go({ sort: nextClanSort(state.sort), from: LEADERBOARD_CLANS_FIRST_ROW_ADAPTATION, mark: null }, 'push', { kind: 'item' }); return; }
         findInput.focus();
         findInput.select();
         return;

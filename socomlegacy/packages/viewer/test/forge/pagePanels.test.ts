@@ -96,11 +96,12 @@ describe('FUI-22: the Forge\'s panels pass on the mounted page', () => {
   const tipName = (): string | null => tip()?.querySelector('.fx-preview-name')?.textContent ?? null;
   const key = (code: string, k = code): void => { window.dispatchEvent(new KeyboardEvent('keydown', { code, key: k, bubbles: true, cancelable: true })); };
 
-  it("FP-1b, under FC2.R2 (2): the Environment's light rig editor edits a disc map and a blank floor alike; the copied sky is a blank floor's alone", async () => {
+  it("FP-1b, under FC2.R2 (2): the Environment's light rig editor edits a disc map and a blank floor alike; the copied sky is offered on both (the owner, 2026-12-19)", async () => {
     // FC2.R2 (2) (the owner, 2026-11-13: a layout may relight and re-fog a disc map in a Forge-started match): the
     // contributor's page shows the rig editor on a disc map too (`envEditable`, page.ts:3679; `rigEditor.body.hidden`
-    // page.ts:3769, `rigEditor.top.hidden` page.ts:1415), where FP-1b hid it. A disc map's sky stays its own: the copied
-    // dome's choices are a blank floor's alone (`skyChoices`, page.ts:1369) -- a disc map's Sky list holds only None.
+    // page.ts:3769, `rigEditor.top.hidden` page.ts:1415), where FP-1b hid it. The copied dome's choices are a disc map's too
+    // (`skyChoices`; the owner, 2026-12-19: "use blizzards sky and fog"; a browser adaptation): another map's sky in
+    // place of its own.
     const api = await mounted();
     const body = (): HTMLElement => document.querySelector<HTMLElement>('.fx-light-rig')!;
     // PR #6: the rig's top row (its note, Preset and Reset) is gone; each group's Preset and Reset sit in its heading (the
@@ -110,7 +111,7 @@ describe('FUI-22: the Forge\'s panels pass on the mounted page', () => {
     await vi.waitFor(() => expect(body().hidden, 'a disc map is edited too (FC2.R2 (2))').toBe(false));
     expect(top().hidden).toBe(false);
     expect(body().querySelector('[aria-label="Night vision lens alpha"]')).not.toBeNull();
-    expect(skies(), "a disc map keeps its own sky: None alone").toBe(1);
+    await vi.waitFor(() => expect(skies(), "a disc map's Sky list: None, then the disc maps'").toBeGreaterThan(1));
     const blank = await api.execute('layout.base', { base: { kind: 'blank', library: 'MP2' } }, api.read().revision);
     expect(blank, JSON.stringify(blank)).toMatchObject({ ok: true });
     await vi.waitFor(() => expect(skies(), "a blank floor's sky: None, then the disc maps'").toBeGreaterThan(1));
@@ -119,7 +120,7 @@ describe('FUI-22: the Forge\'s panels pass on the mounted page', () => {
     expect(body().querySelector('[aria-label="Night vision lens alpha"]')).not.toBeNull();
     const back = await api.execute('layout.base', { base: { kind: 'map', archive: 'MP2' } }, api.read().revision);
     expect(back, JSON.stringify(back)).toMatchObject({ ok: true });
-    await vi.waitFor(() => expect(skies()).toBe(1));
+    await vi.waitFor(() => expect(skies()).toBeGreaterThan(1));
     expect(body().hidden).toBe(false);
   }, 90_000);
 

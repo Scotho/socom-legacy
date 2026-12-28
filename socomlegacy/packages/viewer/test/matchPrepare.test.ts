@@ -840,6 +840,39 @@ describe('IP3 review folds on the prepare (F1-F3) and 5d\'s N1', () => {
     loader.dispose();
   });
 
+  it('RUN-HIDDEN P1 (LATER 2507): a prepare whose frames never ran (the page hidden, its load ended at the assets) is taken whole by the mount and drawn once the page is shown -- one renderer, one buildWorld, one warm; the first frame at the mount\'s own gate', async () => {
+    const f = rendererFactory(), w = fakeWindow();
+    const { loader } = loaderOf(f, w);
+    const built = vi.mocked(buildWorld).mock.calls.length;
+    let settled = false;
+    void loader.prepare('mp2').then(() => { settled = true; });
+    await flush(); await flush();                                     // the assets in, stage 1 built and warmed: no frame runs (hidden)
+    const p = f.made[0]!;
+    expect(f.made).toHaveLength(1);
+    expect(p.drawn).toHaveLength(0);                                  // nothing drawn while hidden
+    expect(settled).toBe(false);                                      // its gate is two drawn frames: not reached
+    expect(loader.holds('mp2')).toBe('preparing');
+    let firstFrame = 0;
+    const h = handOff('mp2');
+    const m = loader.mount(document.body, mountOptions(h, w, { firstFrame: () => { firstFrame++; } }));   // the release, at the page's return
+    expect(m.canvas).toBe(p.canvas);                                  // taken whole: no second renderer, no second canvas
+    expect(p.canvas.style.visibility).toBe('');
+    expect(loader.holds('mp2')).toBeNull();
+    w.step(1);
+    expect(firstFrame).toBe(0);                                       // one frame: the loading screen still up (BLACK-GAP)
+    w.step(1);
+    expect(firstFrame).toBe(1);                                       // two drawn frames on the shown canvas: no black first frame
+    expect(worldGroup(p.drawn.at(-1))?.children.length).toBeGreaterThan(0);   // the world drawn
+    w.step(3);
+    await flush();
+    expect(firstFrame).toBe(1);
+    expect(f.made, 'no second renderer').toHaveLength(1);
+    expect(vi.mocked(buildWorld).mock.calls.length - built, 'no second buildWorld').toBe(1);
+    expect(p.warms, 'no second warm').toHaveLength(1);
+    m.close();
+    loader.dispose();
+  });
+
   it("L3lsGcIs fix 1: the prepare's scene warm (the page's own renderer) compiles the world under the glow target's context too, before it settles", async () => {
     compiled.length = 0;
     const made: Awaited<ReturnType<typeof createRenderer>>[] = [];

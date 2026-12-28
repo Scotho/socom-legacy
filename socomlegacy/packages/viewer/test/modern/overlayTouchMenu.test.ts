@@ -7,6 +7,8 @@ import { MENU_BELOW_BAR_CLASS, mountOverlay, TOUCH_MENU_BAR_GAP_ADAPTATION, type
 import { overlayAdapters } from '../../src/console/adapters';
 import { fakeLauncher, fakeSession } from './lobbies/fixtures';
 import { decodeLayout, MOBILE_LAYOUT_KEY, readMobileLayout, saveMobileLayout } from '../../src/mobileLayout';
+import type { PadLike } from '../../src/gamepad';
+import { OVERLAY_HOME_BUTTON, saveOverlayButton } from '../../src/modern/overlay/binding';
 
 /**
  * The touch Menu button against the page's `#site-links` bar (the merge controller's B61 re-read; the forge / front-end
@@ -327,5 +329,285 @@ describe('saved touch Menu placement', () => {
     window.dispatchEvent(new Event('resize'));
     expect(menu.style.left).toBe('736px');
     expect(menu.style.top).toBe('548px');
+  });
+});
+
+/**
+ * A player's report (2026-12-09, a photo of the briefing room on a touch-screen laptop played with a controller): the
+ * touch Menu sat over the game list with no way to clear it -- the browser reports touch points, so the button is shown,
+ * and a connected pad hid only the touch pad, never the button. Hiding it while a pad that HAS the opening button is
+ * connected was the first answer; its review's finding: having the button is not its reaching the page (on Windows the
+ * Xbox Guide button is the Game Bar's), so on the report's own set-up that hid the only way in. The rule now (the
+ * controller's product-track call): the last input surface used decides -- hidden only while a pad with the opening
+ * button is connected and the last input was a pad button going down on such a pad; any pointer on the page (touch, pen
+ * or mouse) shows it again. A browser adaptation (OT.R28): nothing of the game.
+ */
+describe('the touch Menu button follows the last input surface used', () => {
+  /**
+   * A connected standard pad of `count` buttons, `held` down: 17 has the centre button (16, the opening button's
+   * default), 16 has none.
+   */
+  const pad = (count = 17, ...held: number[]): PadLike => ({
+    id: 'Xbox 360 Controller (XInput STANDARD GAMEPAD)', index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0],
+    buttons: Array.from({ length: count }, (_, j) => (held.includes(j) ? { pressed: true, value: 1 } : { pressed: false, value: 0 })),
+  });
+  /** A connected standard pad at `index` of `count` buttons, `held` down (value 1), and `set` buttons given as they are. */
+  const padAt = (index: number, count: number, held: number[], set: Record<number, { pressed: boolean; value: number }> = {}): PadLike => ({
+    ...pad(count, ...held), index,
+    buttons: pad(count, ...held).buttons.map((b, j) => set[j] ?? b),
+  });
+  let pads: PadLike[] = [];
+  function mountWithPads(): HTMLButtonElement {
+    overlay = mountOverlay(document, {
+      nav: { getGamepads: () => pads }, session: fakeSession(), state: fakeLauncher('in-game'),
+      adapters: (d, r) => overlayAdapters(d, window, r), frame: () => 0, cancelFrame: () => {}, motion: false,
+    });
+    const menu = document.querySelector<HTMLButtonElement>('.mu-touch-menu');
+    expect(menu, 'the touch Menu button, in a touch page').not.toBeNull();
+    return menu!;
+  }
+  /** A `pointerdown` of `type` on the page's canvas (jsdom has no PointerEvent: a MouseEvent given a `pointerType`). */
+  function pointer(type: 'touch' | 'pen' | 'mouse'): void {
+    const e = new MouseEvent('pointerdown', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'pointerType', { value: type });
+    document.getElementById('front-end')!.dispatchEvent(e);
+  }
+  /** One frame with `next` as the pads' read. */
+  function frame(next: PadLike[]): void { pads = next; overlay!.poll(); }
+  beforeEach(() => { pads = []; });
+
+  it('shown with no controller; still shown once one is connected; hidden at its first button press; shown when unplugged', () => {
+    layout(null, rect(310, 8, 56, 44));
+    const menu = mountWithPads();
+    frame([]);
+    expect(menu.hidden).toBe(false);
+    frame([pad()]);
+    expect(menu.hidden, 'connected, no press yet').toBe(false);
+    frame([pad(17, 0)]);
+    expect(menu.hidden, 'a pad button went down').toBe(true);
+    frame([]);
+    expect(menu.hidden).toBe(false);
+  });
+
+  it('the trap: a pad with the opening button connected but no pad button pressed yet keeps the touch Menu shown', () => {
+    // On the report's own set-up the Guide button is the system's (Game Bar), so the pad cannot open the overlay; the
+    // pad's having that button is no reason to take the screen's way in away.
+    layout(null, rect(310, 8, 56, 44));
+    const menu = mountWithPads();
+    for (let i = 0; i < 5; i++) frame([pad()]);
+    expect(menu.hidden).toBe(false);
+  });
+
+  it('a controller already connected at the mount: the button starts shown, hides at the first press, shows when it goes', () => {
+    layout(null, rect(310, 8, 56, 44));
+    pads = [pad()];
+    const menu = mountWithPads();
+    expect(menu.isConnected).toBe(true);
+    expect(menu.hidden, 'no pad press seen yet').toBe(false);
+    frame([pad()]);
+    expect(menu.hidden).toBe(false);
+    frame([pad(17, 3)]);
+    expect(menu.hidden).toBe(true);
+    frame([]);
+    expect(menu.hidden).toBe(false);
+  });
+
+  it('a pad button going down hides it -- any button, not only the opening one', () => {
+    layout(null, rect(310, 8, 56, 44));
+    const menu = mountWithPads();
+    frame([pad()]);
+    expect(menu.hidden).toBe(false);
+    frame([pad(17, 12)]);                                              // the d-pad's up
+    expect(menu.hidden).toBe(true);
+  });
+
+  it('a touch on the page shows it again (a page handler stopping the event cannot swallow it); the next pad press hides it again', () => {
+    layout(null, rect(310, 8, 56, 44));
+    const menu = mountWithPads();
+    const canvas = document.getElementById('front-end')!;
+    const swallow = (e: Event): void => { e.stopPropagation(); };
+    canvas.addEventListener('pointerdown', swallow);
+    frame([pad()]);
+    frame([pad(17, 0)]);
+    expect(menu.hidden).toBe(true);
+    pointer('touch');
+    expect(menu.hidden, 'shown at once, before the next frame').toBe(false);
+    frame([pad(17, 0)]);                                               // the same button still held: no new press
+    expect(menu.hidden).toBe(false);
+    frame([pad()]);
+    frame([pad(17, 0)]);                                               // pressed again
+    expect(menu.hidden).toBe(true);
+    canvas.removeEventListener('pointerdown', swallow);
+  });
+
+  it('the review\'s F1: a mouse is an input surface too -- a mouse pointerdown shows it, as a pen\'s does', () => {
+    // A page that is a touch page only by `maxTouchPoints` (a touch-screen laptop used by its trackpad), a pad whose centre
+    // button the system takes: a pad press hid the Menu, and a mouse player had no way back but a reload.
+    layout(null, rect(310, 8, 56, 44));
+    const menu = mountWithPads();
+    frame([pad()]);
+    frame([pad(17, 0)]);
+    expect(menu.hidden).toBe(true);
+    pointer('mouse');
+    expect(menu.hidden, 'a mouse pointerdown').toBe(false);
+    frame([pad()]);
+    frame([pad(17, 0)]);
+    expect(menu.hidden).toBe(true);
+    pointer('pen');
+    expect(menu.hidden).toBe(false);
+  });
+
+  it('the review\'s F3: only a press on a pad that has the opening button hides it, not one on a pad beside it without', () => {
+    layout(null, rect(310, 8, 56, 44));
+    const menu = mountWithPads();
+    const both = (small: number[], big: number[]): PadLike[] => [padAt(0, 16, small), padAt(1, 17, big)];
+    frame(both([], []));
+    expect(menu.hidden).toBe(false);
+    frame(both([0], []));                                             // the 16-button pad: it cannot open the overlay
+    expect(menu.hidden, 'a press on the pad without the opening button').toBe(false);
+    frame(both([], []));
+    frame(both([], [0]));                                             // the 17-button pad
+    expect(menu.hidden).toBe(true);
+  });
+
+  it('the review\'s F2: an analogue button flickering at a fraction (1/255) never hides it; a firm analogue press does', () => {
+    // The WebHID pressure pad (`src/pressurePad.ts` `pressureReport`) reports `pressed: value > 0` on its pressure channels.
+    layout(null, rect(310, 8, 56, 44));
+    const menu = mountWithPads();
+    const flick = (on: boolean): PadLike => padAt(0, 17, [], { 7: on ? { pressed: true, value: 1 / 255 } : { pressed: false, value: 0 } });
+    frame([pad()]);
+    frame([pad(17, 0)]);
+    expect(menu.hidden).toBe(true);
+    pointer('touch');
+    expect(menu.hidden).toBe(false);
+    for (let i = 0; i < 6; i++) {
+      frame([flick(i % 2 === 0)]);
+      expect(menu.hidden, `the flicker's frame ${i}`).toBe(false);
+    }
+    frame([padAt(0, 17, [], { 7: { pressed: true, value: 1 } })]);  // a firm press on the same button
+    expect(menu.hidden).toBe(true);
+  });
+
+  it('a button already held at the mount, then a touch: shown, and no re-hide while it stays held', () => {
+    layout(null, rect(310, 8, 56, 44));
+    pads = [pad(17, 0)];
+    const menu = mountWithPads();
+    frame([pad(17, 0)]);
+    expect(menu.hidden, 'held since the mount: no press').toBe(false);
+    pointer('touch');
+    for (let i = 0; i < 3; i++) frame([pad(17, 0)]);
+    expect(menu.hidden).toBe(false);
+    frame([pad()]);
+    frame([pad(17, 0)]);                                              // let go and pressed again: a press
+    expect(menu.hidden).toBe(true);
+  });
+
+  it('a touch on the page while the overlay is open: shown once the overlay closes', () => {
+    layout(null, rect(310, 8, 56, 44));
+    const menu = mountWithPads();
+    frame([pad()]);
+    frame([pad(17, 0)]);
+    frame([pad()]);
+    expect(menu.hidden).toBe(true);
+    overlay!.open();
+    expect(overlay!.isOpen()).toBe(true);
+    pointer('touch');
+    frame([pad()]);
+    overlay!.close();
+    expect(overlay!.isOpen()).toBe(false);
+    frame([pad()]);
+    expect(menu.hidden).toBe(false);
+  });
+
+  it('the pad unplugged: shown, and a re-plug starts shown until a press', () => {
+    layout(null, rect(310, 8, 56, 44));
+    const menu = mountWithPads();
+    frame([pad()]);
+    frame([pad(17, 0)]);
+    expect(menu.hidden).toBe(true);
+    frame([]);
+    expect(menu.hidden).toBe(false);
+    frame([pad()]);
+    expect(menu.hidden, 're-plugged: the last press forgotten').toBe(false);
+    frame([pad(17, 1)]);
+    expect(menu.hidden).toBe(true);
+  });
+
+  it('a controller with no opening button (no centre button: 16 buttons) leaves the button shown, pressed or not', () => {
+    layout(null, rect(310, 8, 56, 44));
+    pads = [pad(16)];
+    const menu = mountWithPads();
+    frame([pad(16)]);
+    expect(menu.hidden).toBe(false);
+    frame([pad(16, 0)]);
+    expect(menu.hidden).toBe(false);
+  });
+
+  it('the opening button rebound beyond the pad\'s buttons: shown at once; rebound back, shown until the next press', () => {
+    layout(null, rect(310, 8, 56, 44));
+    const menu = mountWithPads();
+    frame([pad()]);
+    frame([pad(17, 0)]);
+    expect(menu.hidden).toBe(true);
+    saveOverlayButton(17);                                             // a button this pad has not: it cannot open the overlay
+    expect(menu.hidden, 'the binding change re-evaluated, no frame needed').toBe(false);
+    saveOverlayButton(OVERLAY_HOME_BUTTON);
+    expect(menu.hidden).toBe(false);
+    frame([pad()]);
+    frame([pad(17, 0)]);
+    expect(menu.hidden).toBe(true);
+  });
+
+  it('pushed below a bar: hidden, the page\'s panel goes back up; shown again (unplugged or touched), pushed below the bar again', () => {
+    layout(rect(8, 8, 618, 38), rect(310, 8, 56, 44));
+    const menu = mountWithPads();
+    const pushedTop = 8 + 38 + TOUCH_MENU_BAR_GAP_ADAPTATION;
+    expect(menu.style.top).toBe(`${pushedTop}px`);
+    expect(document.body.classList.contains(MENU_BELOW_BAR_CLASS)).toBe(true);
+    frame([pad()]);
+    frame([pad(17, 0)]);
+    expect(menu.hidden).toBe(true);
+    expect(document.body.classList.contains(MENU_BELOW_BAR_CLASS)).toBe(false);
+    expect(document.documentElement.style.getPropertyValue('--mu-touch-menu-clear')).toBe('');
+    frame([]);
+    expect(menu.hidden).toBe(false);
+    expect(menu.style.top).toBe(`${pushedTop}px`);
+    expect(document.body.classList.contains(MENU_BELOW_BAR_CLASS)).toBe(true);
+    frame([pad()]);
+    frame([pad(17, 0)]);
+    expect(menu.hidden).toBe(true);
+    expect(document.body.classList.contains(MENU_BELOW_BAR_CLASS)).toBe(false);
+    pointer('touch');
+    expect(menu.hidden).toBe(false);
+    expect(menu.style.top).toBe(`${pushedTop}px`);
+    expect(document.body.classList.contains(MENU_BELOW_BAR_CLASS)).toBe(true);
+  });
+
+  it('the dispose removes the page\'s touch listener it added (capture phase)', () => {
+    layout(null, rect(310, 8, 56, 44));
+    const on = vi.spyOn(document, 'addEventListener');
+    const off = vi.spyOn(document, 'removeEventListener');
+    mountWithPads();
+    const added = on.mock.calls.find(([type, , o]) => type === 'pointerdown' && (o === true || (typeof o === 'object' && o?.capture === true)));
+    expect(added, 'a capture-phase pointerdown listener on a touch page').toBeDefined();
+    overlay!.dispose(); overlay = null;
+    expect(off.mock.calls.some(([type, fn, o]) => type === 'pointerdown' && fn === added![1] && (o === true || (typeof o === 'object' && o?.capture === true)))).toBe(true);
+  });
+
+  it('a page with no touch (a fine pointer, no touch points) has no button and listens for no touch, controller or not', () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+    const on = vi.spyOn(document, 'addEventListener');
+    overlay = mountOverlay(document, {
+      nav: { getGamepads: () => pads }, session: fakeSession(), state: fakeLauncher('in-game'),
+      adapters: (d, r) => overlayAdapters(d, window, r), frame: () => 0, cancelFrame: () => {}, motion: false,
+    });
+    overlay.poll();
+    expect(document.querySelector('.mu-touch-menu')).toBeNull();
+    frame([pad()]);
+    frame([pad(17, 0)]);
+    frame([]);
+    pointer('touch');
+    expect(document.querySelector('.mu-touch-menu')).toBeNull();
+    expect(on.mock.calls.some(([type]) => type === 'pointerdown')).toBe(false);
   });
 });

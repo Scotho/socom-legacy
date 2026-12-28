@@ -20,6 +20,20 @@ const GROUPS: readonly { word: string; presses: readonly Press[] }[] = [
   { word: 'Back', presses: [{ btn: 'circle', label: 'Back', glyph: { face: 'circle' }, touch: 'Back' }] },
 ];
 
+/**
+ * LATER 1894: Square's words for the board shown -- Sort on the Clans tab (it walks Score, W, W/L there: a player's find
+ * is the players' boards'), Find on every other. The button presses Square either way; only its label and word change.
+ */
+export function promptSquare(bar: HTMLElement, clans: boolean): void {
+  const word = clans ? 'Sort' : 'Find';
+  const b = bar.querySelector<HTMLElement>('button[data-btn="square"]');
+  b?.setAttribute('aria-label', word);
+  const touch = b?.querySelector('.lb-pt');
+  if (touch) touch.textContent = word;
+  const label = bar.querySelector('.lb-pgp--find .lb-pl');
+  if (label) label.textContent = word;
+}
+
 /** The bar; `onPress` is called with the pad button a click or a tap presses. */
 export function prompt(onPress: (b: BoardButton) => void): HTMLElement {
   const bar = el('div', 'lb-prompt');

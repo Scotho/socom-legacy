@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CardSlots } from '@s2u/card';
 import type { ValveEntry } from '@s2u/ui';
 import { bootConsole, type ConsolePage } from '../../../src/console/app';
-import { liveOptions, type LiveOptions, AMBIENCE_VOLUME_ROW, CONSOLE_KEYS, CROSSHAIR_COLOUR_ROW, DETAIL_DISTANCE_ROW, DEVICE_DETECTED_ROW, DEVICE_MEMORY_ROW, DEVICE_NOT_RIGHT_ROW, CLAN_TAGS_ROW, LIGHTWEIGHT_MATCH_ROW, NAME_TAGS_ROW, JOIN_LEAVE_LINE_ROW, PROFANITY_FILTER_ROW, PERF_LINE_COPIED_MS_ADAPTATION, PERF_LINE_ROW, RANGE_READOUT_ROW, RENDER_SCALE_ROW, SHADOWS_ROW, SHOW_FPS_ROW, VIDEO_PICTURE_ROW, VIDEO_PRESET_ROW, VIDEO_RESTORE_ROW, VIDEO_ROW_IDS, VIDEO_SHAPE_ROW } from '../../../src/console/adapters/options';
+import { liveOptions, type LiveOptions, HUD_FONT_SMOOTHING_ROW, ROUND_SCORE_ROW, AMBIENCE_VOLUME_ROW, CONSOLE_KEYS, CROSSHAIR_COLOUR_ROW, DETAIL_DISTANCE_ROW, DEVICE_DETECTED_ROW, DEVICE_MEMORY_ROW, DEVICE_NOT_RIGHT_ROW, CLAN_TAGS_ROW, LIGHTWEIGHT_MATCH_ROW, NAME_TAGS_ROW, JOIN_LEAVE_LINE_ROW, PROFANITY_FILTER_ROW, PERF_LINE_COPIED_MS_ADAPTATION, PERF_LINE_ROW, RANGE_READOUT_ROW, RENDER_SCALE_ROW, SHADOWS_ROW, SHOW_FPS_ROW, VIDEO_PICTURE_ROW, VIDEO_PRESET_ROW, VIDEO_RESTORE_ROW, VIDEO_ROW_IDS, VIDEO_SHAPE_ROW } from '../../../src/console/adapters/options';
 import { MODS_LINK_ROW, TEXTURE_PACK_ROW, TEXTURES_SECTION } from '../../../src/console/texturePackSetting';
 import { NAME_TAGS_KEY } from '../../../src/nameTags';
 import { CLAN_TAGS_KEY } from '../../../src/clanTagOption';
@@ -12,6 +12,8 @@ import { AMBIENCE_VOLUME_KEY } from '../../../src/ambienceVolume';
 import { RANGE_READOUT_KEY } from '../../../src/rangeReadout';
 import { PROFANITY_FILTER_KEY, PROFANITY_LIST_ATTRIBUTION } from '../../../src/profanityFilter';
 import { JOIN_LEAVE_LINE_KEY } from '../../../src/joinLeaveLine';
+import { ROUND_SCORE_KEY } from '../../../src/roundScore';
+import { readHudPreferences, writeHudPreferences } from '../../../src/hudPreferences';
 import { FPS_SHOWN_KEY } from '../../../src/matchFps';
 import { PRESET_VALUES, VIDEO_SCHEMA, videoSettingsKeeperV2, type VideoSettingsV2 } from '../../../src/videoSettings';
 import { DETAIL_DISTANCE_KEY } from '../../../src/detailDistance';
@@ -876,7 +878,7 @@ describe('Display: the video rows from VIDEO_SCHEMA (VS-2, a browser adaptation)
   });
 });
 
-// SS-2 (H422 answered (a), the owner, Craig, 2026-11-07; product track, a browser adaptation): the card's Teammate names is
+// SS-2 (H422 answered (a), the owner, Scotho, 2026-11-07; product track, a browser adaptation): the card's Teammate names is
 // the original's Off / On (DISPLAY_MP_TEAM_NAMES 0 / 1); the tags' look -- the original's or the port's adapted ones
 // (LATER 671, OT.R101) -- is this browser's `s2u.viewer.nameTags`, Display's "This browser" row Name tags.
 describe('Display: Teammate names Off / On on the card, Name tags Original / Modern in this browser (SS-2)', () => {
@@ -936,7 +938,7 @@ describe('Display: Teammate names Off / On on the card, Name tags Original / Mod
 });
 
 // PSR-6 (R4P.R11; product track, a browser adaptation): Communication's "This browser" row Profanity filter, Off / Slurs
-// only / All listed words, Slurs only by default (the owner, Craig, 2026-12-02: "Large priority for tonight. The ingame slur
+// only / All listed words, Slurs only by default (the owner, Scotho, 2026-12-02: "Large priority for tonight. The ingame slur
 // filter default on.", then "Slurs only and make this a priority."; reversing 2026-11-23's "Open list, default OFF"); its
 // about says what each value does and carries the word list's credit.
 describe('Communication: Profanity filter Off / Slurs only / All listed words in this browser, Slurs only by default (PSR-6)', () => {
@@ -972,7 +974,7 @@ describe('Communication: Profanity filter Off / Slurs only / All listed words in
 });
 
 // HUD-ALIVE C (OT.R117; product track, a browser adaptation): Display's "This browser" row Range readout, Off / On, Off by
-// default (the owner, Craig, 2026-11-09) -- the range finder's metres in the info box's spot, in the consoles' count's place.
+// default (the owner, Scotho, 2026-11-09) -- the range finder's metres in the info box's spot, in the consoles' count's place.
 describe('Display: Range readout Off / On in this browser, Off by default (HUD-ALIVE C)', () => {
   const rowOf = (options: ReturnType<typeof boot>['options'], id: string) => options.categories().flatMap((c) => c.rows).find((r) => r.id === id)!   /* LUI-2: the row on its tab */;
   it('Off / On, Off by default; the row round-trips the browser key; it sits after Name tags', () => {
@@ -1011,6 +1013,51 @@ describe('Display: Join/leave lines Off / On in this browser, On by default (PRS
     expect([options.value(JOIN_LEAVE_LINE_ROW), localStorage.getItem(JOIN_LEAVE_LINE_KEY)]).toEqual([0, 'off']);
     options.reset(JOIN_LEAVE_LINE_ROW);
     expect([options.value(JOIN_LEAVE_LINE_ROW), localStorage.getItem(JOIN_LEAVE_LINE_KEY)]).toEqual([1, 'on']);
+  });
+});
+
+describe('HUD font smoothing (browser adaptation)', () => {
+  it('starts on, works independently of custom scale and resets without moving panels', async () => {
+    const { options } = boot();
+    const id = HUD_FONT_SMOOTHING_ROW;
+    const row = options.categories().find(c => c.id === 'hud')!.rows.find(r => r.id === id)!;
+    expect(row).toMatchObject({ label: 'Font smoothing', values: ['Off', 'On'], def: 1 });
+    expect(row.locked).toBeUndefined();
+    expect(row.about).toMatch(/upscal/i);
+    expect(row.about).toMatch(/menus, the lobby and the match/);   // MENU-FONT-SMOOTHING: no longer the match's alone
+    expect(row.about).toMatch(/main menu's large words and the loading screen do not change/);
+    expect(row.about).toMatch(/original/i);
+    expect(options.value(id)).toBe(1);
+    const saved = { ...readHudPreferences(), enabled: false, percent: 135, groups: { timer: { s: .8, x: .3, y: .4 } } };
+    writeHudPreferences(saved);
+    options.set(id, 0);
+    expect(options.value(id)).toBe(0);
+    expect(readHudPreferences()).toEqual({ ...saved, smoothing: false });
+    options.set('hud-scale-enabled', 1);
+    await options.action('hud-reset-positions');
+    const reset = { ...saved, enabled: true, groups: { timer: { s: .8 } } };
+    expect(readHudPreferences()).toEqual({ ...reset, smoothing: false });
+    options.reset(id);
+    expect(options.value(id)).toBe(1);
+    expect(readHudPreferences()).toEqual(reset);
+  });
+});
+
+// HUD-ROUND-SCORE (product track, a browser adaptation; the owner, OT.R237 (3): "yes as a setting, on by default").
+describe('HUD: Round score Off / On in this browser, On by default (OT.R237 (3))', () => {
+  it('Off / On, On by default; the row round-trips the browser key; it sits after Join/leave lines', () => {
+    const { options } = boot();
+    const row = options.categories().flatMap((c) => c.rows).find((r) => r.id === ROUND_SCORE_ROW)!;
+    expect(row).toMatchObject({ label: 'Round score', values: ['Off', 'On'], def: 1 });
+    expect(row.locked).toBeUndefined();
+    expect(row.note).toMatch(/this browser/i);
+    const ids = options.categories().find((c) => c.id === 'hud')!.rows.map((r) => r.id);
+    expect(ids.indexOf(ROUND_SCORE_ROW)).toBe(ids.indexOf(JOIN_LEAVE_LINE_ROW) + 1);
+    expect(options.value(ROUND_SCORE_ROW)).toBe(1);
+    options.set(ROUND_SCORE_ROW, 0);
+    expect([options.value(ROUND_SCORE_ROW), localStorage.getItem(ROUND_SCORE_KEY)]).toEqual([0, 'off']);
+    options.reset(ROUND_SCORE_ROW);
+    expect([options.value(ROUND_SCORE_ROW), localStorage.getItem(ROUND_SCORE_KEY)]).toEqual([1, 'on']);
   });
 });
 

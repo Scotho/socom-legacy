@@ -72,7 +72,21 @@ describe("OT.R62: the console's Escape ships in a release build, and the keymap 
   it('the keymap (every other key) is still attached only under the literal gate, which a build folds away', () => {
     expect(input.join('\n')).toMatch(/if \(import\.meta\.en[v]\.DEV\) \{[^\n]*\n\s+if \(opts\.keymap\) on\(win, 'keydown', onKey\);\n\s+\}/);
     const attached = input.filter((l) => /on\(win, 'keydown'/.test(l));
-    expect(attached.map((l) => l.trim())).toEqual(["if (opts.keymap) on(win, 'keydown', onKey);", "on(win, 'keydown', onMenuKey);", "on(win, 'keydown', onLauncherStart);"]);   // LR-30: the menu keys, every build
+    // LR-30: the menu keys, every build; OSK-SHIFT (#1111): the held Shift's capitals on the on-screen keyboard, every build.
+    expect(attached.map((l) => l.trim())).toEqual(["if (opts.keymap) on(win, 'keydown', onKey);", "on(win, 'keydown', onMenuKey);", "on(win, 'keydown', onLauncherStart);", "on(win, 'keydown', onShiftDown, true);"]);
+  });
+
+  it('OSK-SHIFT (#1111): the held Shift is read outside the gate, by Shift alone, preventing and stopping nothing', () => {
+    const gate = input.findIndex((l) => /^\s*if \(import\.meta\.en[v]\.DEV\) \{/.test(l));
+    const gateEnd = input.findIndex((l, i) => i > gate && /^\s*\}\s*$/.test(l));
+    for (const [name, line] of [['onShiftDown', "on(win, 'keydown', onShiftDown, true);"], ['onShiftUp', "on(win, 'keyup', onShiftUp, true);"]] as const) {
+      const at = input.findIndex((l) => l.trim() === line);
+      expect(at, line).toBeGreaterThan(0);
+      expect(at < gate || at > gateEnd, `${line} outside the keymap's gate`).toBe(true);
+      const body = input.find((l) => l.includes(`const ${name} = `)) ?? '';
+      expect(body, name).toMatch(/holdShift\((true|false)\)/);
+      expect(body, name).not.toMatch(/preventDefault|stopPropagation|stopImmediatePropagation|keyboardSite\(|KEYMAP/);
+    }
   });
 
   it('the launcher START keys are attached outside that gate (Enter, Space, o, p -- every build; OT.R29 amended 2026-10-20)', () => {
@@ -238,6 +252,13 @@ describe('the kill feed preview hook is a development build only (WM-DATA-FEED r
     const hud = readFileSync(resolve(here, '../src/hud.ts'), 'utf-8');
     expect(hud.split(/\r?\n/).filter((l) => l.includes('seatKillFeedPreview(')).map((l) => l.trim()))
       .toEqual(['constructor() { super(); if (import.meta.env.DEV) seatKillFeedPreview(this, MESSAGE_SCALE); }']);   // #835: Hud extends HudState
+  });
+});
+
+describe.skipIf(!dist.built)(builtTitle('the built viewer carries HUD font smoothing', dist), () => {
+  it('includes the lightweight glyph shader and settings row without the preview query', () => {
+    for (const marker of ['uniform int crispGlyph', 'hud-font-smoothing']) expect(js.includes(marker), marker).toBe(true);
+    expect(js.includes('"hudText"')).toBe(false);
   });
 });
 

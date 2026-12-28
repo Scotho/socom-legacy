@@ -31,7 +31,7 @@
   `remotePlayers.ts` (`setGearVisible`, `teamOf`), `grenade.ts` (`worldBomb`), `soundData.ts`.
 - Tests: `packages/viewer/test/actionContext.test.ts`, `touch.test.ts`, `hud.test.ts`, `roundCues.parity.test.ts` (XR-06),
   `packages/viewer/test/objective.test.ts`, `packages/central/test/roomBomb.test.ts`,
-  `packages/viewer/test/bombPage.test.ts`, the `bombAction` shapes in `roomFuzz.test.ts` and `roomHostile.test.ts`; the
+  `packages/viewer/test/bombPage.test.ts`; the
   registry [`../parity/registry/objective.json`](../parity/registry/objective.json).
 
 ## 1. The state machine and the wire
@@ -45,7 +45,7 @@ records and whose AI maps name StartBomb; any other map has none (`BombAuthority
 |---:|---|---|---|
 | 0 | reset | never held: `reset` goes straight to 1 | D:L164008 |
 | 1 | on the ground | `reset` at StartBomb; a drop (death, leave, a lost seat, the manual drop) at the ground under the carrier | `FUN_002c1a80` D:L163839; `FUN_0059dd30` D:L452153, D:L457560 |
-| 2 | carried | the lowest-id living player within 20 u -- a 3D distance from the feet (`PICKUP_POINT_OFFSET_PLACEHOLDER`), no wall test; was horizontal only until OBF-17 (2026-10-30, Night Stalker's hut roof) -- the cooldown clear (`step`) | `FUN_00593da0` D:L452602 -> `FUN_005aa110` D:L463790-463827 (the search D:L463817, the bound D:L463821) |
+| 2 | carried | the lowest-id living player within 20 u -- a 3D distance from the feet (`PICKUP_POINT_OFFSET_PLACEHOLDER`), no wall test; was horizontal only until OBF-17 (2026-10-30, Night Stalker's hut roof) -- his own 4 s wait clear (`step`) | `FUN_00593da0` D:L452602 -> `FUN_005aa110` D:L463790-463827 (the search D:L463817, the bound D:L463821) |
 | 3 | planted | the placement's end, 2.25 s after the plant's hold committed (`step`) | `FUN_005be9a0` D:L475479-475488; `FUN_005c1970` D:L476883-476886, D:L477003-477010 |
 | 4 | defused | the other side's hold committing within 15 / 20 u (`command`) | `FUN_005920c0` D:L451507-451522; D:L452436-452454, D:L452589-452598 |
 | 5 | detonated | the fuse: 30 s after state 3 (`step`) | `FUN_002c2260` D:L164131 |
@@ -98,7 +98,7 @@ is told as it happens) -- and the welcome's optional `objective` for a joiner; t
 carrier's body, already in `BodyState`, draws it); `carrier`; `planter`; `plantingTeam` (kept apart from the carrier,
 research 173 s3); `defuser`; `hold?` (`{ by, kind: 'plant' | 'defuse' | 'place', sinceTick }`: the placement while it
 runs, else the oldest hold counted); `detonateTick` (the fuse's end as a room tick: the page counts the defuse timer
-against `serverTick()`); `pickupAfterTick` (the cooldown's end); `dropWhy?` (`'manual' | 'death' | 'leave' | 'gone'`:
+against `serverTick()`); `pickupAfterTick` (the end of the last holder's own 4 s wait); `dropWhy?` (`'manual' | 'death' | 'leave' | 'gone'`:
 the last drop's cause -- the carrier's own `bombAction` drop, a death, a leave, a seat lost between ticks -- sent only
 while the bomb lies on the ground, cleared at a pickup and at a round's reset; only `'manual'` plays the drop's clip on
 the dropper's page, s3; additive, written by the online-parity sweep's P25, 2026-11-03). The client's one event is
@@ -109,13 +109,11 @@ the dropper's page, s3; additive, written by the online-parity sweep's P25, 2026
 ground under the body and cancel a placement under way (PF.R30). A session takeover (`takeOver`) hands the seat's bomb
 to its new id (`rekey`); a classic round's takeover seats a ghost (research 91 s12), and a carrier that is no longer a
 living seated player at a tick -- that ghost, a demotion, a replaced connection -- leaves the bomb where it stood at the
-last tick. Every drop starts the 4 s cooldown (`PICKUP_COOLDOWN_S`), and so does a pickup (D:L452610): no pickup and no
-manual drop before `pickupAfterTick`.
+last tick. The 4 s wait (`PICKUP_COOLDOWN_S`, the room's `pickupWaits`) is a player's own, begun by his pickup or his manual drop, never by a death, a leave or
+a lost seat: anyone else in reach takes the bomb at once (B344; sources and what it was: s6, the `FIRST_REQUEST_WINS_READING` row). The holder's manual drop waits for `pickupAfterTick`.
 
-**The manual drop** (`bombAction`, action 6, mask 0x40, `FUN_005937c0` D:L452458-452473): from a living player, shaped
-(a whole `seq`, `action` 'drop') or dropped 'shape'; the bomb carried and no placement under way; the cooldown clear;
-on the last command run no stick and the aim's sine under -0.25 (`canDrop`, `DROP_AIM_READING`), else dropped
-'drop aim'. A spectator's, an unseated id's or one on a map without the bomb is nothing.
+**The manual drop** (`bombAction`, action 6, mask 0x40, `FUN_005937c0` D:L452458-452473): from a living player; the bomb carried and no placement under way; the cooldown clear;
+on the last command run no stick and the aim's sine under -0.25 (`canDrop`, `DROP_AIM_READING`).
 
 **The detonation** hurts the players in MPBOMB's reach (BOMB-DAMAGE, 2026-10-16; research 332: `Room.bombBlast`, each
 victim the owner of his own hit, `MPBOMB_BLAST_OWNER_READING`). *Was* (PF.R32, 2026-10-05): it hurt no player
@@ -130,25 +128,32 @@ nothing itself -- the room's listeners do (section 5, PF-14b).
 ## 2. The holds
 
 The plant and the defuse are a 5 s hold of the Action button (`0x40a00000`; `FUN_00594cf0` D:L453249-453287 (*was* cited `FUN_00594600` D:L453260-453294): the counter
-resets on a release; `FUN_005920c0` D:L451484 commits when it goes below zero). The room measures it on the commands it
-runs (`Room.run` -> `BombAuthority.command`), never a duration a page sends, and it counts **the room's ticks, not the
-commands**: a tick on which the player ran a command with `Button.ActionHeld` set while eligible adds one, however many
-commands that tick runs; any command without it, or out of eligibility, sets it back to 0; the 300th tick commits
-(`HOLD_TICKS` = 5 x 60). Counting commands would let a page bank its credit (`Room.run` runs up to `CREDIT_MAX` = 60
-commands in one tick after a stall) and finish the hold in about 4 s of the room's time, moving PF.R28's races by up to
-a second (the fix round's finding); the tick count keeps the hold on the server's elapsed time (S27 dispatch s1.2). A
-tick on which the player ran no command neither counts nor resets the hold. The test: 300 held commands banked into
-240 ticks leave the hold at 'plant'; the 300th tick with one held command commits it. **Superseded 2026-10-08 (ACT-7,
-ruling ACT.R8 and the merge controller's ruling on its shape):** the hold advances one a room tick while the player's
-held state is live, the original's 60 Hz frames on the room's clock. The latest command with `ActionHeld` while eligible
-sets that state, and it stays live until `HOLD_LIVE_TICKS_PLACEHOLDER` (15) ticks pass with no command. Past that the hold
-pauses, and it resumes without a reset. A release, a step out of reach or the death resets it as before. It commits on
-the 300th live tick whatever the page's frame rate or command rate, and a flood commits on exactly the 300th tick
-(research 250 s7). Eligibility is `holdKind`, one rule for the room and the page: 'plant' for
+resets on a release; `FUN_005920c0` D:L451484 commits when it goes below zero). The room measures the hold on the commands it runs. Eligibility is `holdKind`, one rule for the room and the page: 'plant' for
 the carrier at its side's site with no placement running (`FUN_00594350` / `FUN_00594480` D:L452694+: alive, carrying
 item 0x9a, the opposing site, the round in play); 'defuse' for a living player of the other side within 15 horizontal
 and 20 vertical of the planted bomb (`DAT_00650688` / `DAT_00650690`; `DEFUSE_REACH_READING`). The planting side's hold
 does nothing.
+
+**The plant's clock (PLANT-CLOCK, 2026-12-22; reading, pending review).** On a network game the plant's eligibility
+also fails once the round clock's seconds left, cut to a whole number, are 0 or less: r0004 `FUN_00599e70`
+D4:L493676-493679 over `FUN_002a8210` D4:L157248-157266 (the clock's milliseconds x 0.001, cut); r0001 `FUN_00594480`
+D:L452762-452764 the same. So the last 0.99 s counts as 0:00. The one function answers the offer (`FUN_00599050`
+D4:L493288-493291), the hold's start (D4:L494180-494187) and its commit (`FUN_005978f0` D4:L492370-492378), each through
+`FUN_00599b40`'s MPBOMB case while the bomb is carried (D4:L493596-493599); nothing past the commit asks it, so a
+placement under way at 0:00 completes. The defuse passes by it (the hold's own target, D4:L494189-494193, and
+D4:L492382-492386), and the pickup (`FUN_00599590`) and the drop (`FUN_00599cd0` D4:L493621-493653) hold no clock test. The
+room and both pages ask one rule (viewer `net/objective.ts` `plantClockOpen`): the room of `Room.timeLeft`, the pages of
+the round clock they draw. *Was*: no clock test, so a SEAL could plant through BREACH's 23 s time-out hold, and in any bomb
+round a hold could commit in the last second and stop the time-out. **Offline Play** runs the same room and takes the
+network game's rule, a choice: the original's flag (`DAT_0045d481`) is off outside a network game, where nobody
+picks this bomb up (D4:L493442). **Not ported**: a refusal for any cause also starts a 1.5 s wait (`+0x244`, D4:L493689-493691) that the
+plant and the drop both read (D4:L493680, D4:L493633), so in the original the drop's offer is held back while a
+refused site is in reach.
+**After an elimination** the clock runs on, so the plant closes at 0:00 there too (reading, pending review): the clock
+refreshes while the game's `+0xf8` and `+0xf9` are both set (`FUN_002a7fd0` D4:L157198-157206), and the only writes found
+that clear either are the round's start (`FUN_002a8390` D4:L157328, set again at L157512), the lobby's start countdown
+(`FUN_002a82d0` D4:L157282, L157286), the constructors, and the defuse (`FUN_002c38a0` D4:L172696). A write through another
+base is not excluded; a capture of the clock through a decided round with the bomb carried would prove it.
 
 A plant's committed hold starts the placement: the kit's +0x87c = 2.25 s (`FUN_005be9a0` D:L475479-475488), counted
 down by the kit's tick, which then probes the ground and asks for state 3 (`FUN_005c1970`); the separate 3 s cooldown
@@ -316,30 +321,14 @@ playtest batch's Q2): the faithful aim-pick only, no interim nearest-point zone.
   from the feet -- not changed here (the switches' offset is a follow-up of the same read).
 - *Built.* Page and room share `holdKind` (`./objective` `plantAimAt`: the pick's action among the map's actions is the
   site, the reach from `from`). The page (`BombPage`, `matchActions`) picks along the use prompt's ray (`actionRayPick`,
-  `WalkMode.lookAim`) and names its pick to the room when it changes while carrying (`bombAction` 'aim', additive; null
-  once it stops offering). The room keeps the last pick (`BombAuthority.aim`) and re-picks it on every tick it reads
-  the plant's eligibility -- each held command and each tick of a counted hold (`room.ts` `plantAimSees`): with the
-  page's own pick (`equipment.ts` `plantPickFrom`, `actionRayDetail`: front faces only, the aim's see-through materials
-  passed, the action record first), from the camera as the original's pick leaves from it (`FUN_005aa6e0` with
-  `cam+0xd8`, D:L142028) -- along the newest command's look from the room's eye (`orderOrigin`, toward
-  `ShotCone.lookFar`; one frame for both), else from the page's eye held to the camera's locus (`pageEye`) through the
-  named point -- and it must strike the named node; the room's own point is the reach's. A forge site has no polygon: its
+  `WalkMode.lookAim`). The original's pick leaves from the camera (`FUN_005aa6e0` with `cam+0xd8`, D:L142028). A forge site has no polygon: its
   reach stays the feet near its point (the forge's adaptation, unchanged).
-- *The review's fold (the fresh review of 4a644a442: FAIL, F1-F6; 2026-11-02).* F1: the room's first check
-  (`c4Line` from the eye to the named point) counted every face on the line a wall, where the page's pick looks
-  through INVISIBLE_DI, VOLUMETRIC and LIQUID and meets faces from the front only; over every look the page offers on
-  the eight tents (feet on a 6 u grid over the patch and 14 u about it, every 30 degrees, the standing pitches -70 to
-  -20; `plantAim.devdisc.test.ts`) it refused MP72 `terrorist_tent` 439 of 1706, `seal_tent` 66 of 644, MP83
-  `terrorist_tent` 120 of 928, MP7 155 of 1193 and 204 of 984, MP12 476 of 2985 and 110 of 4278, MP83 `seal_tent` 0 of
-  1652; under the room's re-pick, 0 everywhere. F2: protocol 13 -- a page that cannot name its pick cannot plant, so
-  an older page is refused at the hello. F3: the page names its pick when the struck node changes, else only after a
-  move of 4 u and 6 room ticks (`PLANT_AIM_RESEND_ADAPTATION`, a network adaptation: at most 10 a second, under the
-  room's text bank of 40); the room needs no fresh point, re-picking along its own look. F4 (the firepoint's write at
+- *The review's fold (the fresh review of 4a644a442: FAIL, F1-F6; 2026-11-02).*  F4 (the firepoint's write at
   D:L493890): not taken -- at D:L493889 `FUN_005df450` calls `FUN_005df930` with, as its third argument, the actor's
   word pointer advanced 0x52c words; a word is 4 bytes, so the vector written is at byte offset 0x52c x 4 = `+0x14b0`.
   The call one line before (D:L493888) writes 0x528 words on, `+0x14a0`, the aimpoint; D:L493890 is the function's
   return. The cite stands, with the arithmetic for the reviewer (the re-review agreed). F5: the switches go through `FUN_005aa240` too: research 213 §6, `SWITCH_REACH_POINT_PLACEHOLDER`.
-  F6: the boundary pins (the strict 15 from the firepoint; each refusal's reason), and the covered corner below re-read.
+  F6: the boundary pins (the strict 15 from the firepoint), and the covered corner below re-read.
 - *What it gives, on the dev disc* (`central/test/plantAim.devdisc.test.ts`: the camera as the room places it, the pitch
   within the aim's limits, standing): from 2 u in at each corner and edge middle of MP72's two patches and MP83's
   `seal_tent`, some look at the patch plants -- but at MP72 `seal_tent`'s corner (1996.6, 1442.2), where every look is
@@ -361,6 +350,17 @@ prediction counts one a command, the walk sending one a tick. It does not gate o
 round's hold the page would show a hold the room never counts (owed to XR-06, s6's `DEFUSE_PROMPT_ICON_READING` row).
 
 ## 3. The cues and the drawing (XR-06)
+
+**A joiner's cues** (the coordinator's R2749, `JOINER_KEPT_PRESENTATION_READING`, `viewer/src/net/keptEvents.ts`): a page
+welcomed directly plays no cue of the bomb's history (its welcome draws the bomb as it stands, `BombPage`'s welcome; a
+decided hold marked silently, LATER 155). A page that comes through its lobby's connection is the same: the bomb's
+events the lobby kept during the load -- a pickup's `MUS_BOMB_PU` and TACTICAL lines, a drop's, a plant's "WILL DETONATE
+IN 30 SECONDS" and `MUS_BOMB_PLANTED`, a result's line and win music, a blast, a pickup's `.FOOTBOMB` -- fold into the
+bomb's view and the round's decision and play nothing (the round audio schedules no step while a kept replay runs,
+`RoundAudio.schedule`). The doors are three: the mount's deferred replay, NetPage's constructor replay, and the Xbox lite
+page's runtime (that lane's, H539). The other reading -- each kept cue from its own tick, the passed steps dropped -- and
+what settles it (a console joining during a bomb's result hold, during a plant's fuse, after a pickup) are research 101's
+row.
 
 **The cues** (`viewer/src/roundCues.ts` `RoundCues.bomb`, `BombCues`): the map's own `objectives` script, read at run time
 as the round's other cues are (research 124 s5; W2.R6), five sequences each waiting in its loop on one `mp_bomb` value
@@ -474,17 +474,7 @@ the remote players, the effects, the world bomb -- so `netPage.ts` needs nothing
     reset none) and `bombPage.test.ts`'s source check (an `it.fails` from PB-1 until then). Before it no drop played the
     clip on any page. Not derived with it: the room's mover lays the drop's hold on the code's default pass, after the
     driver, where the page lays it before (`BOMB_DROP_PUSH_PASS_READING`, research 251 s12.5; LATER 659).
-  - *Why the page cannot tell it alone.* PB-1's first fix kept an ask on the page (`dropAsked`, spent by the next bomb
-    event). A refused drop sends no bomb event: `Room.bombAction` hands the refusal to its server-side tally
-    (`dropped('bombAction', why, p)`, room.ts:3188-3195), `BombAuthority.manualDrop` returns before `dropAt`, and
-    `publish` sends nothing when the wire is unchanged (bomb.ts:359-365). The room's drop for a death comes before its
-    `kill` (`Room.kill`), so an unanswered ask reached a later death drop and played the clip on the dead body (the
-    re-review's probe). Spending the ask on the snapshot's command ack (option A) does not close it either: the room
-    judges a `bombAction` on its text frame's arrival (server.ts:820-822 -> `Room.text`, room.ts:1901; its `seq` only
-    shape-checked, room.ts:3191), while it runs commands and sends snapshots on its own clock (`step`, room.ts:2010
-    `snapshots` every `TICK_HZ / SNAPSHOT_HZ` ticks), so a snapshot acking the send's `seq` can precede an accepted
-    drop's event; and a snapshot carries `own.ack` only while the player lives (room.ts:5015-5019), so after a refused
-    ask a death can come before any ack that would spend it.
+  - This part isn't published.
   - *Open:* the death drop (`DEATH_DROP_CLIP_READING`, note only). The carrier's death drops the bomb too
     (`FUN_00547af0` D:L413112 -> `FUN_0059dd30`), and the state-1 handler then runs on the dead actor; `FUN_0057d540`
     pushes only when the actor's +0xe1 bit 4 is set and its current action's +0x2b is not 8 (D:L440342-440343), and
@@ -518,7 +508,14 @@ the remote players, the effects, the world bomb -- so `netPage.ts` needs nothing
   on MP72 its frame runs y 0 to 4.114, its textures `satchel_tex.tif` and `satchel_handle.tif`. C4's placed model stood
   in until 2026-10-07.
 - **`base_explosion1`** (`FUN_002c1c30` D:L163920: context type 3, the bomb's node): `effects.play` at the bomb's point on
-  a live 3 -> 5; a joiner after it sees none.
+  a live 3 -> 5; a joiner after it sees none. A lobby adoption is such a join (Codex C85b (5); the coordinator's rulings
+  R2737, R2749: the adoption is the welcome): a detonation kept from the load plays no blast at any age, nor a kept pickup
+  its `.FOOTBOMB` (`JOINER_KEPT_PRESENTATION_READING`, `viewer/src/net/keptEvents.ts`; `viewer/src/bombPage.ts` `draw`).
+  The original starts no animation mid-way (`FUN_0026ae20`
+  D:L115457-115509 takes the player and the animation only), so a blast still running at the join is not taken up
+  part-way. The joiner sees the after-state as adopted: the bomb gone (the node hidden after the blast), the base swapped
+  to `whats_left` by the room's world, no scorch (RV-7: none from before a join). Settled by: a console joining during a
+  blast.
 - **The explosion it draws and plays**: research 332 section 7 (the source of truth; DBFX-1, with OBF-18 reconciled
   into it 2026-10-31, 332 section 7.1). The program's one `FIRE_WEAPON` (MPBOMB at the caller, timers 0.001 / 0.01) is
   flown by the effects' script round, which goes off one game frame after its fuse -- not on its first `PostTick`, as
@@ -526,10 +523,10 @@ the remote players, the effects, the world bomb -- so `netPage.ts` needs nothing
   `FUN_003c9fb0` D:L320104-320106) -- with the camera's shake by the distance (`FUN_003c8330` D:L319186-319195) and no AI
   noise (MPBOMB's `Sound_Radius` 1, D:L319197-319209). Held by `viewer/test/demolitionBlast.test.ts` and
   `viewer/test/bombBlastEffect.test.ts`.
-- **The HUD** (`hudFrame`, once a frame): `Hud.setExtraMarks` -- `ret_bomb.tif` at the bomb where it lies (states 1
-  and 3; none while carried, for any viewer: OT.R99, "The compass while carried" below) and `ret_base.tif` at the tent
-  the carrier's side must reach, for both sides by type (`COMPASS_BASE_MARK_READING`, "The base mark for both sides"
-  below), drawn by the nav marks' rule (within 200 u at 0.005 x 65 px a unit, beyond it pinned at radius 64 at 1.2x
+- **The HUD** (`hudFrame`, once a frame): `Hud.setExtraMarks` -- `ret_bomb.tif` at the bomb where it lies on the ground
+  (state 1; none while carried, for any viewer: OT.R99, "The compass while carried" below; none once planted, "The
+  compass after a plant" below) and `ret_base.tif` at the tent the carrier's side must reach, for both sides by type,
+  while carried and after the plant (`COMPASS_BASE_MARK_READING`, "The base mark for both sides" below), drawn by the nav marks' rule (within 200 u at 0.005 x 65 px a unit, beyond it pinned at radius 64 at 1.2x
   with `ret_triangle`; never filtered to the nearest) in its type's colour (`BASE_MARK_TYPE_RGB_READING`) -- and
   `Hud.setDefuseTimer`: the fuse's seconds (`defuseTimer()`) in the round timer's place (`DEFUSE_TIMER_LAYOUT_READING`).
   And (PB-8) `Hud.setHoldBar`: the hold bar below, while this page's player holds the plant or the defuse.
@@ -544,16 +541,16 @@ the remote players, the effects, the world bomb -- so `netPage.ts` needs nothing
   (`FUN_0059dab0` D:L457516-457526, its `param_2` 0: the drop and the reset); every other mark maker sets another type
   (`FUN_002a28f0`'s 14 call sites, its definition at D:L146865 apart; `FUN_005434b0` only with 4, 5, 0xc, 0xd,
   D:L432837-434920). `CZMPBombMapItem` (D:L65256) is the map screen's bomb item, named by the ruling; its state-2 skip
-  is the investigator's reading, not re-read here. The port: `BombPage.marks()` draws `ret_bomb` for states 1 and 3 only; held by `bombPage.test.ts`
+  is the investigator's reading, not re-read here. The port: `BombPage.marks()` draws `ret_bomb` for state 1 only (and 3 until 2026-12-22); held by `bombPage.test.ts`
   ("OT.R99: ...") and `replaySeekFold.test.ts` (RE-6).
   Findings left open (out of this task's scope, recorded, not changed):
   - **The other side's base mark.** *Resolved 2026-11-06 by BOMB-MARKS* ("The base mark for both sides" below). Was:
     `FUN_005bbf10` gives every viewer an `ALL_YOUR_BASE` mark at the carrier's side's base, type 2 or 3; the port drew
     `ret_base` for the carrier's side only, none for the other side.
-  - **The planted bomb's mark.** The plant (state 3) calls `FUN_0059dab0(.., 1)` (`FUN_005bc200` D:L473724, or
+  - **The planted bomb's mark.** *Resolved 2026-12-22 by C-2 #10* ("The compass after a plant" below). Was: the plant (state 3) calls `FUN_0059dab0(.., 1)` (`FUN_005bc200` D:L473724, or
     D:L163942-163943 with no planter), whose `param_2` 1 skips the `BOMB_GROUND` maker (D:L457516): the original
-    makes no type-1 mark for the planted bomb, where the port draws `ret_bomb` at it in state 3.
-- **The base mark for both sides** (BOMB-MARKS, the owner, Craig, seat b6, 2026-11-06: "when the bomb is picked up the
+    makes no type-1 mark for the planted bomb, where the port drew `ret_bomb` at it in state 3.
+- **The base mark for both sides** (BOMB-MARKS, the owner, Scotho, seat b6, 2026-11-06: "when the bomb is picked up the
   radar should indicate where the respective bomb plant is depending on if seals or terr have picked it up"; reading,
   pending review). At the pickup `FUN_005bbf10` runs on every console for its local viewer (the carrier himself when
   his controller answers `+0x2c`, else `FUN_002b3580`'s local player, D:L473671-473681). It frees the `BOMB_GROUND`
@@ -569,10 +566,27 @@ the remote players, the effects, the world bomb -- so `netPage.ts` needs nothing
   `BombPage.marks()` draws `ret_base` at `plantSite` of the carrier's side for every viewer with a side while the bomb
   is carried, `type` 2 for the carrier's side, 3 for the other, `pulse` on; `./hud` colours a typed mark by
   `BASE_MARK_TYPE_RGB_READING` (`CompassMark.type`). *Was*: the carrier's side alone, in the nav marks' (32, 62, 32),
-  not pulsing. OT.R99 stands: the carried bomb itself is on nobody's compass. *Not traced*: the base mark after a plant
-  (the port keeps its own, none past the carried state); a side-less viewer's `+200` (`BASE_MARK_SPECTATOR_PLACEHOLDER`,
+  not pulsing. OT.R99 stands: the carried bomb itself is on nobody's compass. *Not traced*: a side-less viewer's `+200`
+  (`BASE_MARK_SPECTATOR_PLACEHOLDER`,
   none, the port's default before). Held by `bombPage.test.ts` ("BOMB-MARKS: ...", and the OT.R99 and carrier tests'
   base marks), `hud.test.ts` ("a typed ret_base ...") and `hostageMarks.test.ts` (the base's row).
+- **The compass after a plant** (C-2 #10, 2026-12-22; r0004, `D4:` the lines of its export; reading, pending review; never
+  seen running). From the plant on the base mark stands and the bomb has none. The pickup, `FUN_005c2a40` (r0001's
+  `FUN_005bbf10`), takes the bomb's mark away (D4:515364) and makes the base's, type 2 or 3 (D4:515371-515383).
+  `FUN_005a3530` (r0001's `FUN_0059dab0`) makes the bomb's mark and takes the base's away only when called with 0
+  (D4:498530-498549): the ground, from the state switch `FUN_002c38a0` (D4:172718) or the drop (`FUN_005a3860`
+  D4:498617). The plant, `FUN_005c2d90`, calls it with 1 (D4:515406), which does neither. The base slot's setter
+  `FUN_00549660` has no other caller, and the slot's one other end is the actor's own removal (`FUN_00558700`
+  D4:457930-457931). A console that joins after the plant hears state 3 alone (D4:172699-172707) and has neither mark;
+  the port follows that. *Open, the joiner alone*: `FUN_005a3530` called before the mission is up (`DAT_00450840` 0, set
+  by the start's `FUN_002a94f0` D4:158048) only keeps the point (D4:498499-498505), and the controller's tick runs it
+  later with 0 (`D4:456768-456770`), which would make him the bomb's mark at the plant. Whether the shared state reaches a
+  joiner before or after that start is not read. Settles: a console joining a round with the bomb planted.
+  *The port*: `BombPage` keeps the last carrier's side at the plant (`plantedBase`; the room's `plantingTeam` when the
+  page does not know him) and draws his base's mark by it, in the viewer's type, until the bomb decides the round, the
+  round starts anew or a welcome comes. So a replay jumped to a moment after the plant, which starts from a welcome,
+  shows no mark there; played through the plant it shows the base's. Held by `bombPage.test.ts` ("C-2 #10: ...", and the
+  carrier's test) and `matchMount.test.ts` ("the bomb's marks and fuse ...").
 - **The scoreboard's satchel** (BOMB-MARKS, the owner, seat b6, 2026-11-06: "qol feature in the scoreboard add a bomb
   next to the player who has it"; OT.R109 as amended 2026-11-06: both teams, as the original; reading, pending review). The original draws it: research 87
   s12's satchel row, built here. `FUN_0022a290` (D:L78976), each row, tests the row's player for item 0x9a
@@ -628,6 +642,11 @@ the remote players, the effects, the world bomb -- so `netPage.ts` needs nothing
     takes the frame's dt; at the console's 60 frames a second the two agree to a frame. Below 60 commands a second the
     page's bar runs slow, as its prediction does: the prediction's real-time basis is owed with the page's other
     timers (research 252 s3, s4); the room's own hold, on room ticks (ACT.R8), is unchanged.
+    **Since 2026-12-22 (B181) the bar draws the room's hold**, once the room's event names one for this page's player: its
+    ticks counted as the room's `step` counts them, the commit on the `HOLD_TICKS`th. The page's own count covers only the
+    gap before that event. In r0004 the same function counts the hold, draws the bar and commits the plant (`FUN_005978f0`
+    D4:L492345-492391; the bar `FUN_00220350` D4:L80483-80500), so one count serves both. Named, not cured: a second player
+    defusing at once still sees the page's own count, and a hold the room pauses isn't said on the wire.
   - Tests: `viewer/test/hud.test.ts` ("the hold bar (PB-8; issue #120)": the rects, colours, alphas, the truncation,
     the fade), `viewer/test/bombPage.test.ts` ("the hold bar fed to the HUD (PB-8; issue #120)": the plant's, the
     defuse's, none off a hold, the release, both pages' wiring).
@@ -802,12 +821,12 @@ the room does not run.
 | Name | What it stands for | Settles it | Status |
 |---|---|---|---|
 | `PLANT_PLACEMENT_CANCEL_READING` | `'runs-to-completion'`: a release inside the 2.25 s placement does not cancel it; the planter's death or leave cancels it and drops the bomb (PF.R30) | capture B items 7b and 7c (research 213 s3) | in code: viewer `net/objective.ts`; open |
-| `DECIDED_HOLD_BOMB_READING` | `'live through a decided hold'`: the room's bomb counts holds, pickups, drops, placements and the fuse in a decided round's hold too (`BombHost.live`, `phase` `play` or `decided`). The original's requests reach the host's state machine with no round test (`FUN_002c1f10` D:L164008-164043) and its commit holds while the game's state is 3 (`FUN_002c20c0` D:L164060-164100), which turns 4 / 6 only after the mission valve `success` / `failure` set at the hold's end (`FUN_002a9b30` D:L150662-150665), when the bomb is torn down (`FUN_002c1970` D:L150616); each transition scores (`FUN_002c1c30`); no detonation fits in a hold. DEMOLITION alone in the room (BREACH: LATER 149). *Was* `DECIDED_HOLD_BOMB_PLACEHOLDER` (LATER 143), replaced 2026-10-19 by LATER 145 | a capture of a pickup or a plant in a decided hold | reading, pending review |
+| `DECIDED_HOLD_BOMB_READING` | `'live through a decided hold'`: the room's bomb counts holds, pickups, drops, placements and the fuse in a decided round's hold too (`BombHost.live`, `phase` `play` or `decided`). The original's requests reach the host's state machine with no round test (`FUN_002c1f10` D:L164008-164043) and its commit holds while the game's state is 3 (`FUN_002c20c0` D:L164060-164100), which turns 4 / 6 only after the mission valve `success` / `failure` set at the hold's end (`FUN_002a9b30` D:L150662-150665), when the bomb is torn down (`FUN_002c1970` D:L150616); each transition scores (`FUN_002c1c30`); no detonation fits in a hold. DEMOLITION and BREACH alike (LATER 149). The plant alone also needs a whole second on the round clock (s2 "The plant's clock"): a time-out's hold takes no new plant. *Was* `DECIDED_HOLD_BOMB_PLACEHOLDER` (LATER 143), replaced 2026-10-19 by LATER 145 | a capture of a pickup or a plant in a decided hold | reading, pending review |
 | `DEM_SAME_TICK_READING` | `'events-first'`: the holds, the placement and the fuse run before the round's clock in a tick, so a plant ending on the clock's last tick stops the time-out and a defuse on the fuse's tick defuses (PF.R28) | capture B items 8 and 10 | in code: viewer `net/objective.ts`; open |
 | `DEFUSE_CLOCK_HELD_READING` | `'held at the defuse'`: from a defuse to the round's end the room's clock holds at the fuse's remainder and every `score` says so (`clockHeld`, additive); the original's state-4 transition clears +0xf5 on every console (`FUN_002c1c30` D:L163937; clients via `FUN_002c23b0` D:L164158), the clock refreshes only while +0xf4 and +0xf5 are set (`FUN_002aa490` D:L151092), nothing in the round sets +0xf5 again (D:L163312-163318; the round's exit, D:L76135) (LATER 152) | a capture of a defuse | reading, pending review |
 | `PLANTED_CLOCK_FUSE_READING` | `'the round clock restarts at the fuse'`: at a plant the room moves the round's end to the fuse's tick and tells every page (`roundTime`); the original's commit sets the game's clock length to the fuse and its base to now (`FUN_002c20c0` D:L164084-164088, `FUN_002a6ac0` D:L148964), the clock the HUD draws (`FUN_001f6b60`) and every console holds (GameState @0xc); the fuse ends with it (D:L164079-164080). *Was* `PLANTED_CLOCK_DISPLAY_READING` (note only), replaced 2026-10-19 by LATER 148 | capture B item 7 | reading, pending review |
 | `DEFUSE_REACH_READING` | `'proximity'`: the defuse is taken within 15 / 20 u of the planted bomb's point, no reticle pick | capture B item 8 | in code: viewer `net/objective.ts`; open |
-| `PLANT_REACH_READING` | `'aim-pick'` (re-filed 2026-11-02, PLANT-AIM): the plant on the reticle's pick of the tent's polygons, the reach 15 / 15 from the struck point (`FUN_005aa240` D:L463830-463905), re-picked every tick of the hold (`FUN_00594cf0` D:L453258-453264, `FUN_005920c0` D:L451495-451509), the page naming its pick, the room holding it to its newest look (s2, "The plant's pick"). *Was* `'proximity'`: the feet within 15 / 15 of the node's origin -- the r0001 stand-in, superseded | capture B item 7 (the plant from the reach's edge) | in code: viewer `net/objective.ts`, match `bomb.ts`, `room.ts`; reading, pending review |
+| `PLANT_REACH_READING` | `'aim-pick'` (re-filed 2026-11-02, PLANT-AIM): the plant on the reticle's pick of the tent's polygons, the reach 15 / 15 from the struck point (`FUN_005aa240` D:L463830-463905), re-picked every tick of the hold (`FUN_00594cf0` D:L453258-453264, `FUN_005920c0` D:L451495-451509) (s2, "The plant's pick"). *Was* `'proximity'`: the feet within 15 / 15 of the node's origin -- the r0001 stand-in, superseded | capture B item 7 (the plant from the reach's edge) | in code: viewer `net/objective.ts`, match `bomb.ts`, `room.ts`; reading, pending review |
 | `PLANT_PICK_FIREPOINT_READING` (PLANT-AIM, 2026-11-02) | the plant's reach measured from the feet plus the stance's posed firepoint offset (`+0x14b0`, D:L463874-463881), research 217 §1.3's port-pose table, turned by the facing (`plantReachFrom`); the pistol's muzzle, an aimed clip and the other models not followed | an RDRAM read of `actor+0x14b0` standing, crouched and prone (research 217 §1.3), with capture B item 7 | in code: viewer `net/objective.ts`; reading, pending review |
 | `DROP_AIM_READING` | -0.25 on the actor's +0x1450 read as the aim's sine (about 14.5 degrees down); what +0x1450 holds is untraced | capture B item 6 | in code: viewer `net/objective.ts`; open |
 | `BOMB_GROUND_READING` | `'cellY'`: StartBomb at its AI cell's quantised height without the optional `FUN_00516920` correction; a dropped or planted bomb at the first surface a charge could rest on under the feet (`restsOn`, searched from 1 over the feet to 1000 u down, the room's own bounds `BOMB_FLOOR_LIFT` and `FLOOR_SEARCH` in `match/src/bomb.ts`). *2026-10-16, web sprint 40 AD-4:* `restsOn` is now the placement's accept test alone (VOLUMETRIC and LIQUID passed, no penetration test: `FUN_005c2430` D:L477228-477230), so the bomb lies on an ACTION, INVISIBLE_DI or ITEM face where it fell through one before; the placement's column and selector (`placeGround`) are not taken -- the original projects the bomb's model (`FUN_0059ddb0`), not read -- and StartBomb is never probed (`roomBomb.test.ts`, "AD-4"). *2026-11-01, B194:* the planted bomb no longer takes this search -- it lies on the ground under the right hand (`BOMB_PLANT_HAND_READING`, s2 "The plant's point"; reading B of two there); the dropped bomb and StartBomb still do | capture B items 5, 11 and 15 (RDRAM: the bomb node's position) | in code: viewer `net/objective.ts`; open |
@@ -816,7 +835,7 @@ the room does not run.
 | `BOMB_RESULT_DELAY_READING` | 3 + 20 + 1 s after a defuse, 2 + 2 + 20 + 1 s after a detonation, as the script sums its WAITs (171 s7, 213 s2.4) | capture B items 8 and 9 (the result screen's timing) | in code: viewer `net/objective.ts`; open |
 | `PICKUP_POINT_OFFSET_PLACEHOLDER` (OBF-17, 2026-10-30) | `[0, 0, 0]`: the automatic pickup's 3D reach (`pickupReach`, under 20) is measured from the feet. The original measures from the actor's position (`+0x1c`) plus `+0x14b0`, the posed `firepoint`'s offset (research 217 §1.3), or plus `DAT_003f64c0` (0, 0, 0) when that vector is zero (`FUN_005aa110` D:L463807-463814); the room poses no weapon, so it takes the zero branch. Standing, the posed muzzle is about 12.7 over the feet (research 217 §1.3), so the original likely reaches less far across and further down than the room. A weapon's offer (`PICKUP_REACH_READING`, `worldDrops.ts`) takes the same point through `FUN_005a9c70` (D:L463676-463683), and the room measures it from the feet as well. AS-26 L15 (2026-11-24; reading, pending review; `FUN_005aa110` D:L463803-463824 re-read at the source): the measure from the fire point is built -- `pickupReach(bomb, feet, yaw, posture)` takes the feet plus the stance's `PLANT_PICK_FIREPOINT_READING` (the `+0x14b0` table, research 217 §1.3), 3D, under 400 -- but the room's ground pickup (`match/src/bomb.ts`) passes the feet alone, its one-line wiring outside AS-26's claim, so the room still measures from the feet. r0004: unchanged by the atlas's mask, not re-read | an RDRAM read of `actor+0x14b0` at a pickup (capture B item 5), standing, crouched and prone; the room's call given the walker's yaw and stance | in code: viewer `net/objective.ts`; open (placeholder) |
 | `AMMO_BUNDLE_MODEL_READING` (AS-26 L11, 2026-11-24; filed here beside L15, its batch-mate, while research 234 §7, the inventory's ledger, still lists the former `AMMO_BUNDLE_MODEL_PLACEHOLDER`) | `'fiftycal_box'`: a dropped ammunition bundle draws the model named at 0x0065f128 (the ELF's string table) -- looked up and built by the replicated bundle `FUN_0059e9e0` (D:L457983-457984) and the local drop `FUN_0059fd50` (D:L458597-458598, called by the death drop `FUN_005a0040`, D:L458686), each with an identity rotation (`FUN_00307360(0, 0, 0)`, D:L457982, D:L458596); the page draws the map's model of that name at the bundle's point, unturned (`WorldDropsDeps.bundle`). r0004: the two builders unchanged by the atlas's mask, the death drop's one changed offset not read | a capture of a death drop with spare rounds (capture B, owner list 5): the box's look Its resting pose is the build's only: both builders then start the `drop_item` zAnim on the box's node (D:L458000-458001, D:L458615-458616), unread (`DROP_ITEM_ZANIM_PLACEHOLDER`, research 323, note only). | in code: viewer `drops.ts`; reading, pending review |
-| `FIRST_REQUEST_WINS_READING` | two players reaching the bomb on one tick: the lower seat id (the host handles one request first, 193 s5) | capture B item 5 with two players | in code: viewer `net/objective.ts`; open |
+| `FIRST_REQUEST_WINS_READING` | two players reaching the bomb on one tick: the lower seat id (the host handles one request first, 193 s5) | capture B item 5 with two players | in code: viewer `net/objective.ts`; open. **B344 (2026-12-22; reading, pending review; the atlas's lead L34 reads it the same): the 4 s wait is the player's own**, his controller's `+0x238`. While it runs his own poll counts it down and gives him no bomb (r0004 0x599590 D4:L493443-493445; r0001 0x593da0 D:L452577-452581). His own request starts it, given the bomb or not, so every player who asks on that tick waits (D4:L493474-493475; D:L452609-452610); so does his own manual drop (D4:L493016-493017; D:L452153-452154). The drop itself writes none (r0004 0x5a37e0 D4:L498576-498590; r0001 0x59dd30 D:L457560), and a death calls that alone (r0004 0x54c650 D4:L453286-453295; r0001 0x547af0 D:L413112). *Was*: one wait for the whole room after every pickup and every drop, the manual drop's branch at D:L452153 read as the drop's own. Still different, not changed here: the room refuses the holder's manual drop for 4 s after his pickup, while the original's drop offer reads `+0x244`, not `+0x238` (r0004 0x599cd0 D4:L493631-493642; r0001 0x5937c0 D:L452458-452470); that test (`canDrop`) is the page's too |
 | `MPBOMB_PLAYER_BLAST_PLACEHOLDER` (retired) | was `'none'`: the detonation hurts no player this sprint (PF.R32); MPBOMB's 50 / 30 u and `base_explosion1`'s overrides were untraced against a body. A visible deviation: the owner row H107 | capture B item 9 | retired 2026-10-16 (BOMB-DAMAGE): research 332 §1 reads the path to the body; `MPBOMB_BLAST_OWNER_READING` |
 | `MPBOMB_BLAST_OWNER_READING` (cross-reference; the row is research 332 §6's) | `'victim'`: the detonation hurts the players in MPBOMB's reach, each the owner of his own hit -- friendly fire spares no one, a death is his own | capture B item 9 | open; in code since BOMB-DAMAGE (viewer `net/objective.ts`, server `room.ts`) |
 | `DEFUSE_PROMPT_ICON_READING` | the defuse's prompt: `bomb_defuse`, the bomb record's own `action_MP_bomb.tif` (read 2026-11-02, LkPaioX5 part 2 (b), research 87 §5 "The action list"; reading, pending review: `FUN_002209c0` D:L74560-74586 -- the map action's icon only while `DAT_0044d4a0` is clear, the plant; the record's own with the node set, the defuse), captioned HudCLOC 60480 BOMB DEFUSAL. Deviation, not ported: D:L74586 copies the icon word onto itself, so after a plant on the same console every later defuse keeps the site's icon until `FUN_0021ded0` sets the records up again (the HUD's init, D:L57421); the port always draws `bomb_defuse`. Was: the generic `action_x.tif` (`ACTION_ICONS.action`), unread. The phase gate this row owed XR-06 is built: `BombPage.tick()` and `prompt()` answer only while the round is in play (s3) | capture B item 8 | in code: viewer `bombPage.ts`; open (reading) |
@@ -824,8 +843,8 @@ the room does not run.
 | `HOLD_BAR_DIRECTION_READING` (PB-8) | `{ plant: 'fills', defuse: 'empties' }`: the fill over the seconds held when `DAT_0044d4a0` is 0, over the timer's seconds left otherwise (D:L74434-74436); `DAT_0044d4a0` read as the world bomb's node (`FUN_0059dab0` D:L457506-457509, D:L457536; cleared at the pickup, `FUN_005bbf10` D:L473669), absent while carried, the planted bomb during a defuse (s3) | capture B items 7 and 8 (the plant's and the defuse's frames) | in code: viewer `bombPage.ts`; open (reading, pending review) |
 | `HOLD_BAR_PLACEMENT_READING` (PB-8) | `'ends-at-commit'`: the plant's bar fades at the commit (bit 5 cleared, `FUN_005920c0` D:L451516) and cannot return in the 2.25 s placement (`FUN_00594480` D:L452769 against the kit's +0x81c, 3.0 from `FUN_005be9a0` D:L475488); the defuse's box stays empty after its commit for 1.0 s (D:L451519-451524, D:L451520-451522; then the hold restarts, D:L452578-452587, D:L453267-453270) (s3) | capture B item 7 (the plant's frames) | in code: viewer `bombPage.ts`; open (reading, pending review) |
 | `HOLD_BAR_OTHER_ACTION_READING` (PB-8) | another action at the head of the list hides the bar at once (D:L74484-74486); the port fades it on every end of the hold instead -- the defuse's prompt is type 7 (bit 4 only for a type-7 head, D:L74304-74307; a hold needs bit 4, D:L453256; `FUN_002209c0` D:L74562-74564), the drop's is not read; no constant | a read of the defuse's and the drop's action records' type; capture B item 8 | *note only*; open |
-| `COMPASS_BASE_MARK_READING` (XR-06; BOMB-MARKS 2026-11-06) | `'both-sides-by-type'`: while the bomb is carried `ret_base` at the tent the carrier's side must reach on every side's compass, `type` 2 for the carrier's side and 3 for the other, pulsing (`FUN_005bbf10` D:L473686-473701; s3 "The base mark for both sides"; *was* `'carrier-side'`, that side alone); `ret_bomb` for everyone where the bomb lies (states 1 and 3); the marks beyond 200 u pinned at the rim as the nav marks are. The carried state's `ret_bomb` is settled (OT.R99 as amended 2026-11-02; reading, pending review, s3 "The compass while carried"): none on a carrier for any viewer (`FUN_005bbf10` D:L473680-473685, the one type-1 maker `FUN_0059dab0` D:L457516-457526). Still open: the planted bomb's mark (none in the original, D:L457516) and the base mark after a plant (not traced; the port draws none past the carried state) | capture B (an enemy's compass while carried: its red base mark; any compass with the bomb planted) | in code: viewer `bombPage.ts`; reading, pending review (the base's audience); open (the planted mark, the base after a plant) |
-| `OBJECTIVE_MARK_RGB_READING` (XR-06) | the bomb's mark in type 1's (62, 62, 32), `FUN_002126f0`'s `+0xac` (D:L68677-68679) -- the bomb's ground mark is type 1 (`FUN_0059dab0` D:L457521-457523, the type field 0x10 >> 4) with no colour of its own (`FUN_002a28f0` sets `+0x18` -1; `FUN_00211510` D:L68188-68198 then takes the table's; no setter of that index found reaching it, a search), and it pulses as types 1-13 do (D:L68125-68130; `BombPage.marks()` `pulse`); *was* the nav marks' (32, 62, 32), not pulsing; the base's row type 2's (40, 62, 36) since BOMB-MARKS (`BASE_MARK_TYPE_RGB_READING`; *was* (32, 62, 32)) | capture B (the bomb on the compass) measures it | in code: viewer `hud.ts`, `bombPage.ts`; resolved 2026-11-13 by the read (2026-11-13, the owner's relay of a report ("The bomb should be yellow colored and not green"), seat 8a's reading re-read at the source by seat e4; reading, pending review; not measured -- no frame of the original with the bomb on the compass scored); still open in s3: the planted bomb's mark (none in the original; the port's own, still drawn, now in the same yellow and pulsing) |
+| `COMPASS_BASE_MARK_READING` (XR-06; BOMB-MARKS 2026-11-06) | `'both-sides-by-type'`: while the bomb is carried `ret_base` at the tent the carrier's side must reach on every side's compass, `type` 2 for the carrier's side and 3 for the other, pulsing (`FUN_005bbf10` D:L473686-473701; s3 "The base mark for both sides"; *was* `'carrier-side'`, that side alone); after a plant that mark stands and the planted bomb has none (C-2 #10, 2026-12-22, r0004: `FUN_005c2d90` D4:515406, `FUN_005a3530` D4:498530-498549; s3 "The compass after a plant"; *was* `ret_bomb` at the planted bomb and no base mark); `ret_bomb` for everyone where the bomb lies on the ground (state 1); the marks beyond 200 u pinned at the rim as the nav marks are. The carried state's `ret_bomb` is settled (OT.R99 as amended 2026-11-02; reading, pending review, s3 "The compass while carried"): none on a carrier for any viewer (`FUN_005bbf10` D:L473680-473685, the one type-1 maker `FUN_0059dab0` D:L457516-457526). | capture B (an enemy's compass while carried: its red base mark; any compass with the bomb planted) | in code: viewer `bombPage.ts`; reading, pending review (the base's audience; the marks after a plant) |
+| `OBJECTIVE_MARK_RGB_READING` (XR-06) | the bomb's mark in type 1's (62, 62, 32), `FUN_002126f0`'s `+0xac` (D:L68677-68679) -- the bomb's ground mark is type 1 (`FUN_0059dab0` D:L457521-457523, the type field 0x10 >> 4) with no colour of its own (`FUN_002a28f0` sets `+0x18` -1; `FUN_00211510` D:L68188-68198 then takes the table's; no setter of that index found reaching it, a search), and it pulses as types 1-13 do (D:L68125-68130; `BombPage.marks()` `pulse`); *was* the nav marks' (32, 62, 32), not pulsing; the base's row type 2's (40, 62, 36) since BOMB-MARKS (`BASE_MARK_TYPE_RGB_READING`; *was* (32, 62, 32)) | capture B (the bomb on the compass) measures it | in code: viewer `hud.ts`, `bombPage.ts`; resolved 2026-11-13 by the read (2026-11-13, the owner's relay of a report ("The bomb should be yellow colored and not green"), seat 8a's reading re-read at the source by seat e4; reading, pending review; not measured -- no frame of the original with the bomb on the compass scored); the planted bomb's mark, open here until 2026-12-22, is gone (C-2 #10, s3 "The compass after a plant") |
 | `BASE_MARK_TYPE_RGB_READING` (BOMB-MARKS, 2026-11-06) | the base mark's types' colours, GS 0-128: type 2 (40, 62, 36) for a viewer on the carrier's side, type 3 (62, 37, 36) for any other -- `FUN_002126f0`'s table, floats at `+0xa0` in threes, type 0 first (`+0xb8..+0xc0` D:L68684-68687; `+0xc4..+0xcc` D:L68680-68683), the type set by `FUN_005bbf10` D:L473696-473700 | capture B (an enemy's compass while carried) | in code: viewer `hud.ts`; reading, pending review |
 | `BASE_MARK_SPECTATOR_PLACEHOLDER` (BOMB-MARKS, 2026-11-06) | `'none'`: a viewer with no side (a watcher's page) sees no base mark while the bomb is carried -- the port's default before BOMB-MARKS. The original's test is the local player's `+200` mask against the carrier's (`FUN_005bbf10` D:L473697); a spectating console's local `+200` is not read | a spectator's compass while the bomb is carried (capture), or a read of the spectator's `+200` | in code: viewer `bombPage.ts`; open (placeholder) |
 | `SCOREBOARD_SATCHEL_RGBA_READING` (BOMB-MARKS, 2026-11-06; cross-reference, research 87 s16) | the scoreboard satchel at the bitmap's own colour, (128, 128, 128) alpha 128 of 128 | research 87 s16 | in code: viewer `scoreboard.ts`; reading, pending review |
@@ -839,7 +858,6 @@ the room does not run.
 | `PLANT_SOUND_READING` (PB-1) | `'script-only'`: the plant makes no sound of its own; its sound is the `objectives` script's `switch_timer` at state 3. Read: MPBOMB's `FireAnimName` is `NOT FOUND`; the `Place claymore` clips have no `zanim_callback`; `FUN_005bc730` returns for the bomb on a network game (D:L473980-473984) before the `FireAnim` play (D:L474051-474059); no script sequence waits on the placement (s3) | capture B item 7 (the plant's frames, with their audio: the 5 s hold and the 2.25 s placement) | in code: viewer `bombPage.ts`; open (reading, reviewed 2026-10-09) |
 | `DROP_CLIP_READING` (PB-1) | the drop's clip with +0x34 unread | +0x34 read as `CRemoteCtrl::IsRemote` (research 193 s12.6) | replaced 2026-10-09 (review F1) by the manual drop's clip, built (s3; its wire, `dropWhy`, landed 2026-11-03 by the online-parity sweep's P25), and `DEATH_DROP_CLIP_READING` |
 | `DEATH_DROP_CLIP_READING` (PB-1, review F1) | the death drop's clip: the state-1 handler's push (`FUN_0059ddb0` D:L457606-457612) on the dead carrier's own console; `FUN_0057d540` pushes only with +0xe1 bit 4 set and the current action's +0x2b not 8 (D:L440342-440343), unread on a dead actor; the port plays no clip at a death drop (s3) | a read of +0xe1 bit 4 and of the death's action type at +0x2b; capture B (a carrier killed: his body's frames) | *note only*, in a comment of viewer `bombPage.ts`; open |
-| `HOLD_LIVE_TICKS_PLACEHOLDER` (ACT-7) | 15 ticks: a hold stays live this long after its last command run; past it the hold pauses (not resets) until the next held command (ACT.R8 and the merge controller's ruling on its shape, 2026-10-08; s2; research 250 s7). Ratified at 15 over the 8 first named: a 5-fps page sends a frame every 12 ticks, and 15 covers it plus jitter. It cannot speed a hold (the hold counts ticks), only decide how long a stalled page keeps holding. A server tolerance, no game value: the original's console never stalls | the owner's number, or a measured frame-gap distribution of real pages | in code: server `bomb.ts`; open |
 
 **Open question for the owner (PB-1 review F3; filed as H163 (`HUMAN_TASKS.md` section 16)): ROOM-AUTHORITY TIMING.** The room is the
 bomb's authority (PF.R27), so what the original's carrier does locally at its own commit comes a round trip later on the
@@ -867,8 +885,7 @@ headless (`viewer/test/actionWiring.test.ts`); `main.ts` lends the pages.
   is `pickContext(actionInputs(...))`: the bomb's `prompt()` split into `bombPlant` (`bomb`), `bombDefuse`
   (`DEFUSE_PROMPT_ICON_READING`) and `bombDrop` (`bomb_drop`); `door` `doors.target()`, `switch` `actions.target()`, `c4`
   `grenade.c4Target()`, `turret` `turrets.prompt()`, `traversal` the climb prompt visible or on a ladder (the slide) --
-  asked lazily in the picker's order. Nothing while dead, off the walk or locked; while mounted the turret alone (the room
-  drops a mounted seat's `door`, `action`, `throw` and `bombAction`: `mountedRefused`, 215 s6). `fire`: `door`
+  asked lazily in the picker's order. Nothing while dead, off the walk or locked; while mounted the turret alone (215 s6). `fire`: `door`
   `doors.action()`, `switch` `actions.action()`, `bombDrop` the `bombAction` drop's send, `c4` `grenade.plantC4()`,
   `turret` `turrets.action()`; the traversal is the walk's own action (the moves' climb or slide).
 - **The edges.** `padFrame` gives Cross's press, its hold each frame, and its release -- which fires the context at once,
@@ -888,7 +905,7 @@ headless (`viewer/test/actionWiring.test.ts`); `main.ts` lends the pages.
   the turret's mount or dismount from `turrets.prompt()`. The world's `call` hook plays the effect at the program's root
   (`pageWorld.placeOf(path)`, XR-04). `bomb.hudFrame()` and `turrets.frame()` once a frame; `bomb.tick` once a command,
   off the command's own `Button.ActionHeld` (`observeCommands` wraps the walk's net tap), whose stick and pitch are also
-  the drop's gate (`BombPageDeps.look`: the room's `canDrop` reads the last command run).
+  the drop's gate (`BombPageDeps.look`).
 
 ## 8. The plant's two animations: `BombPlace` and `Place claymore` (PARITY-2 PAR-40, 2026-10-11)
 

@@ -114,12 +114,16 @@ const headsetOf = (e: Env, page: HeadsetPage, line: (t: string) => void = () => 
   mountHeadset({ line, win: e.win, doc: e.doc, pads: e.source, page });
 
 /** The voice client with a headset: `log` takes the headset's lines and the microphone's calls, in order. */
-function voiceRig(o: { page: HeadsetPage; log: string[]; mic?: 'stream' | 'null' | (() => 'stream' | 'null'); on?: boolean; headset?: (h: Headset) => Headset; captureFails?: boolean | (() => boolean) }) {
+function voiceRig(o: { page: HeadsetPage; log: string[]; mic?: 'stream' | 'null' | (() => 'stream' | 'null'); on?: boolean; headset?: (h: Headset) => Headset; captureFails?: boolean | (() => boolean); label?: string }) {
   /** The release timer (`VOICE_MIC_HOLD_ADAPTATION`), run by hand: `release()` lets a held microphone go. */
   const timers: (() => void)[] = [];
   const release = (): void => { for (const run of timers.splice(0)) run(); };
   const sent: ClientEvent[] = [], frames: Uint8Array[] = [];
-  const stream = { getTracks: () => [{ stop: () => undefined }] } as unknown as MediaStream;
+  const label = o.label;                                                // B308: the track's label, as the browser tells it once allowed
+  const stream = {
+    getTracks: () => [{ stop: () => undefined }],
+    ...(label === undefined ? {} : { getAudioTracks: () => [{ label, stop: () => undefined }] }),
+  } as unknown as MediaStream;
   const nodes: { port: { onmessage: ((e: { data: unknown }) => void) | null } }[] = [];
   const e = env();
   const base = headsetOf(e, o.page, (t) => { o.log.push(`line:${t}`); });
@@ -186,6 +190,53 @@ describe('the microphone notice (VOICE_MIC_NOTICE_PLACEHOLDER; research 170 §6.
     await settle();
     expect(log.filter((l) => l.startsWith('line:'))).toEqual([`line:${VOICE_MIC_NOTICE_PLACEHOLDER.ask}`]);
     expect(log.filter((l) => l === 'mic')).toHaveLength(2);             // the session asks (W20.R15), the page says it once
+  });
+});
+
+describe('B308: the Bluetooth microphone\'s line (a browser adaptation: the console had no such switch)', () => {
+  const ASK = `line:${VOICE_MIC_NOTICE_PLACEHOLDER.ask}`, BLUETOOTH = `line:${VOICE_MIC_NOTICE_PLACEHOLDER.bluetoothMic}`;
+
+  it('1b. an opened microphone whose label says Bluetooth: its line after the ask, once a page -- not at a reopen, nor after a remount -- and the talk still sent', async () => {
+    const page = createHeadsetPage(), log: string[] = [], label = 'Default - Headset (Example) (Bluetooth)';
+    const r = voiceRig({ page, log, label });
+    r.voice.pad(true);
+    await settle();
+    expect(log).toEqual([ASK, 'mic', BLUETOOTH]);
+    expect(r.talks()).toEqual([{ type: 'voiceTalk', on: true }]);        // the stream handed on as it came
+    r.voice.pad(false);
+    r.release();                                                        // the hold ends: the next press opens it again
+    r.voice.pad(true);
+    await settle();
+    expect(log).toEqual([ASK, 'mic', BLUETOOTH, 'mic']);
+    r.voice.dispose(); r.headset.dispose();
+    const again = voiceRig({ page, log, label });
+    again.voice.pad(true);
+    await settle();
+    expect(log).toEqual([ASK, 'mic', BLUETOOTH, 'mic', 'mic']);
+  });
+
+  it('1c. any other label, an empty one, or a stream that tells none: no line', async () => {
+    for (const label of ['Microphone Array (Example)', '', undefined]) {
+      const log: string[] = [];
+      const r = voiceRig({ page: createHeadsetPage(), log, ...(label === undefined ? {} : { label }) });
+      r.voice.pad(true);
+      await settle();
+      expect(log, String(label)).toEqual([ASK, 'mic']);
+      expect(r.talks()).toEqual([{ type: 'voiceTalk', on: true }]);
+    }
+  });
+
+  it('1d. a refused microphone: the refused line as ever, no Bluetooth line', async () => {
+    const log: string[] = [];
+    const r = voiceRig({ page: createHeadsetPage(), log, mic: 'null', label: 'Headset (Example) (Bluetooth)' });
+    r.voice.pad(true);
+    await settle();
+    expect(log).toEqual([ASK, 'mic', `line:${REFUSED_LINE}`]);
+  });
+
+  it('1e. the line names the cause and where the player changes it, by the screen\'s own names (Settings, Voice & chat)', () => {
+    expect(VOICE_MIC_NOTICE_PLACEHOLDER.bluetoothMic).toMatch(/BLUETOOTH/);
+    expect(VOICE_MIC_NOTICE_PLACEHOLDER.bluetoothMic).toMatch(/SETTINGS, VOICE & CHAT/);
   });
 });
 

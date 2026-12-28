@@ -717,7 +717,9 @@ describe('AD-8: the followed player dies, leaves and is deleted (C83; research 3
     r.view.frame();                                                   // deleted
     r.view.frame();
     expect(r.view.retired).toEqual([]);
-    expect(r.poses.length).toBe(posed);                               // no pose handed: the fly camera where it stood
+    // LEAVER-FREECAM (was: no pose handed, and the page's fly camera then flew with the sticks while the mode read
+    // follow): the leaver's last body, not alive, stands the camera every frame -- where it stood, held there.
+    expect(r.poses.slice(posed)).toEqual([followPose(body(5, [20, 0, 20], false)), followPose(body(5, [20, 0, 20], false))]);
     expect([r.view.mode, r.view.target]).toEqual(['follow', 5]);
     r.tap('leanRight');                                               // the cycle as before
     expect(r.view.target).toBe(9);
@@ -727,7 +729,7 @@ describe('AD-8: the followed player dies, leaves and is deleted (C83; research 3
     expect('FOLLOW_OFF_DEAD_READING' in spectatorModule).toBe(false);
   });
 
-  it("LATER 69 (research 314 §5.6): NU-11's ghost and the benched dead keep the watched teammate's body when it dies -- no move until a cycle (FUN_00547350 D:L412733-412750 on a release only; FUN_002980d0 online binds nothing, +0x144 7 D:L141378-141389); a body gone hands no pose", () => {
+  it("LATER 69 (research 314 §5.6): NU-11's ghost and the benched dead keep the watched teammate's body when it dies -- no move until a cycle (FUN_00547350 D:L412733-412750 on a release only; FUN_002980d0 online binds nothing, +0x144 7 D:L141378-141389); a body gone holds the camera at its last body (LEAVER-FREECAM)", () => {
     const teams: [number, Team][] = [[1, 'seal'], [2, 'seal'], [7, 'seal'], [9, 'seal']];
     for (const ghost of [true, false]) {
       const g = rig({ role: 'player', self: 1, team: 'seal', teams, rules: 'classic', ghost, bodies: [body(1, [0, 0, 0], false), body(2, [10, 0, 20]), body(7, [5, 0, 5]), body(9, [7, 0, 7])] });
@@ -741,12 +743,13 @@ describe('AD-8: the followed player dies, leaves and is deleted (C83; research 3
         expect(g.view.watching).toBe(2);
         expect(g.poses.at(-1)).toMatchObject({ x: 10, y: 21.484, z: 20 + 28.75, yaw: 0 });
       }
-      // The body gone from the room's list: watching kept, no pose handed (the fly camera where the last pose stood it;
-      // FOLLOW_RETIRED_BODY_PLACEHOLDER / FOLLOW_AFTER_DELETE_PLACEHOLDER's stand-in, §5.4 items 2-3).
+      // The body gone from the room's list: watching kept, the camera held at its last body (LEAVER-FREECAM; was: no
+      // pose handed, the fly camera flying with the sticks; FOLLOW_RETIRED_BODY_PLACEHOLDER / FOLLOW_AFTER_DELETE_PLACEHOLDER's
+      // stand-in, §5.4 items 2-3).
       g.state.bodies = [body(1, [0, 0, 0], false), body(7, [5, 0, 5]), body(9, [7, 0, 7])];
-      const n = g.poses.length;
       g.view.frame();
-      expect([g.view.watching, g.poses.length]).toEqual([2, n]);
+      expect(g.view.watching).toBe(2);
+      expect(g.poses.at(-1)).toMatchObject({ x: 10, y: 21.484, z: 20 + 28.75, yaw: 0 });
       // Right from the dead (or gone) watched teammate: the walk from its slot (LATER 79, D:L412637), the next living, 7.
       g.state.bodies = [body(1, [0, 0, 0], false), body(2, [10, 0, 20], false), body(7, [5, 0, 5]), body(9, [7, 0, 7])];
       g.tap('leanRight');

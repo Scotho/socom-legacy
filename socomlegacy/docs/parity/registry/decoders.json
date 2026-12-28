@@ -1438,14 +1438,14 @@
     },
     {
       "id": "decoders.render.texture-scroll-rate",
-      "claim": "The engine steps a scroll band by du x param once a frame from the frame time (FUN_003c0120 from FUN_00313c60): du is per second.",
+      "claim": "The engine steps a scroll band by du x param once a frame from the frame time (FUN_003c0120 from FUN_00313c60): du is per second; each frame's move is cut to whole 1/4096ths of a texture, a smaller one carried (r0004 FUN_003e2030 D4:339514-339576).",
       "level": "reading",
       "source": "FUN_003c0120, FUN_00313c60",
       "note": "docs/research/82-map-fidelity-audit.md",
       "tests": [
-        {"file": "packages/viewer/test/worldOrder.test.ts", "name": "steps a band's uv offset by du x the frame time, du per second, kept modulo 1", "data": "none"}
+        {"file": "packages/viewer/test/worldOrder.test.ts", "name": "steps a band's uv offset by the whole 1/4096ths of du x the game frame, once a game frame, kept modulo 1; the draws, the materials and their graphs stand", "data": "none"}
       ],
-      "owed": "None for the unit test (world.ts SCROLL_TICKS_PER_SECOND): worldOrder.test.ts pins a [0.25, 0] band at 0.25 after a 1 s frame, half du after 0.5 s, and the wrap mod 1 (2026-10-10). A capture of the console's scroll rate is still owed for proven."
+      "owed": "None for the unit test (world.ts SKY_SCROLL_TICKS_READING, sceneScroll.ts bandStep): worldOrder.test.ts pins a [0.25, 0] band at 34/4096 a game frame and the wrap mod 1 (2026-12-22, C-4 #4). A capture of the console's scroll rate is still owed for proven."
     },
     {
       "id": "decoders.render.shadow",

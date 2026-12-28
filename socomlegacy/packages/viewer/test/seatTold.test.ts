@@ -7,7 +7,7 @@ import { SeatToldBoard } from '../src/net/seatTold';
  * SVC-07c SEAT-TOLD (web sprint 18, W18.R3; research 264 §2; research 155 §2.3, §4.4): the page's end of the room's
  * `seatTold` -- each seat's last told rating and medal (the original's player state +8 and +0x42, refreshed from the
  * server's record after each round, `FUN_002c5360` D:L166200-166201, D:L166208-166209), kept for the screens (ONL-34 draws the medals),
- * replaced whole by each event, never by anything the page sends (research 169 §4: the page reports no result).
+ * replaced whole by each event, never by anything the page sends (an unpublished note: the page reports no result).
  */
 
 function quietWalk(): NetWalk {

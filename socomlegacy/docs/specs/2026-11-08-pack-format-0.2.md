@@ -214,8 +214,7 @@ new field. Two consequences:
 **Today the manifest carries no licence, author or provenance field** (`TOP_KEYS`, `packs.ts:529`; `ROW_KEYS`, `:530`).
 The sample yard carries its licence as an ordinary member, `LICENSES.txt` (CC0, "no game assets";
 `test-fixtures/MANIFEST.json`, the `creator/sample-yard.forge.zip` row). What binds:
-- **"No game data ships"** (MISSION:26) and its one exception, OT.R34 (the setup page's background video): a
-  build, and so anything we publish, carries no disc data. RS.R8 (MISSION, "Game data in git") is the private
+- **"No game data ships"** (MISSION:26): a pack we publish carries no disc data. RS.R8 (MISSION, "Game data in git") is the private
   repository's permissive rule (disc files as test fixtures), not a licence to ship them.
 - **The public-repo rule** (the `public-release` procedure, `workflow/public_release.sh`): the public export proves it
   holds no game data.
@@ -243,7 +242,7 @@ optional `provenance.archiveSha256` (`packs.ts:277`, `:830`) is the only provena
     player's own disc. A `derived` pack inherits its source's licence terms. The validator accepts `zdb-import` for a
     **local install**; `thunderstoreManifest` and the public listing refuse it (H275's default).
   - `extracted`: game content read off a disc. **Refused by the validator** in every context ("No game data ships",
-    MISSION:26; OT.R34; H275; the public-repo rule), with a new code `pack.PROVENANCE_REFUSED`.
+    MISSION:26; H275; the public-repo rule), with a new code `pack.PROVENANCE_REFUSED`.
 - The validator cannot prove a declaration true. What it can do is refuse a member whose SHA-256 equals a known disc
   file's. That needs a hash list of the disc's files shipped with the build, which RS.R8 allows in the repository (decoded data, not disc
   bytes) but no code holds today. Listed as `later`.
@@ -258,7 +257,7 @@ optional `provenance.archiveSha256` (`packs.ts:277`, `:830`) is the only provena
 | `license` | SPDX expression from a list in the contract | 0.1.2 optional; 0.2 required for export | a public listing must say what a player may do with a pack | packs go up with no stated terms; the fixture's CC0 is invisible to tools |
 | `authors` | 1-16 names, 1-48 printable characters, no contact data | 0.1.2 optional | credit without personal data (the leak rule) | credit drifts into README prose, e-mails included |
 | `files[i].provenance` | `original` / `derived` (+`derivedFrom`) / `extracted` | 0.1.2 optional; 0.2 required on art and collision rows | MISSION:26 ("No game data ships"); H275; XT-13's output must stay local | nothing distinguishes a modder's mesh from a ripped one |
-| `extracted` refused | `pack.PROVENANCE_REFUSED` in every context | 0.1.2 | MISSION:26 ("No game data ships"), OT.R34, H275; the public-repo rule | a declared rip installs and can be re-shared |
+| `extracted` refused | `pack.PROVENANCE_REFUSED` in every context | 0.1.2 | MISSION:26 ("No game data ships"), H275; the public-repo rule | a declared rip installs and can be re-shared |
 | `zdb-import` | accepted locally, refused by the export and the listing | 0.1.2 | H275's default (device-local only) | XT-13's output reaches the store |
 | disc-hash deny list | refuse a member whose SHA-256 is a disc file's | later | catches a rip declared `original` | relies on the declaration alone |
 | store wrapping | README carries licence and authors; wrapped v2 requires `license` | 0.2 | the store's manifest has no licence key | the store page shows no terms |
@@ -355,40 +354,24 @@ data serves another's.
 | GX pack | 256 entries, 192 MiB, 16 MiB one entry | `texturePack.ts:9` |
 | data mod | 32 files, 64 KiB manifest | `mods/manifest.ts:12-15` |
 | zombies pack | 48 MiB zip, 32 MiB model, 2 MiB a sound, 64 sounds, 64 MiB inflated | `zombies/pack.ts:20-29` |
-| GLB parse | outside URIs refused; triangles and texture edge checked **after** three's `GLTFLoader` has decoded the scene | `modelPackRuntime.ts:202-231`, `:350-380` |
+| GLB parse | outside URIs refused; triangles and texture edge checked | `modelPackRuntime.ts:202-231`, `:350-380` |
 | asset hulls | `ASSET_CHECK_BUDGET_ADAPTATION` work units; 255 points a face | `packs/content/assets.ts:43`, `:49`, `:160` |
 
 **What this shows.**
 1. **One member, three bounds.** The v2 contract allows 500 MiB (`packs.ts:45`) and the local zip import 512 MiB
    (`localFiles.ts:170`). The MODS drop reads through the default `ZIP_LIMITS` at 160 MiB (`zipReader.ts:19`), so a
    legal v2 member over 160 MiB is refused when dropped in MODS and accepted from a granted folder.
-2. **Decode is not budgeted before it runs.** The GLB caps are checked on the parsed scene. The v2 `audio` role has no
-   length, sample-rate or decoded-size cap anywhere: zombies call `decodeAudioData` on whatever their pack holds
-   (`zombies/assets.ts:112`). The v2 `texture` role (`.png`/`.ktx2`/`.rgba`, `packs.ts:109`) has no edge cap, because
-   no v2 driver reads one.
-3. **Zip bombs.** Memory is already bounded: declared sizes are summed and checked before inflating (`localFiles.ts:79`;
-   the MODS drop's read), and inflation stops at the declared size (`zipReader.ts:92-94`). **No inflate-to-compressed
-   ratio is checked anywhere.** A 1 KiB member that declares 500 MiB passes the **local import's** preflight (it raises the member bound to 512 MiB,
-   `localFiles.ts:170`) and is inflated in full. The **MODS drop** refuses that member, but only because it is over
-   160 MiB (`zipReader.ts:80`), not for its ratio: a 1 KiB member declaring 150 MiB passes there.
-4. **No glTF validation** beyond what three's loader accepts and the outside-URI refusal (`modelPackRuntime.ts:350`).
+2. This part isn't published.
+3. **No glTF validation** beyond what three's loader accepts and the outside-URI refusal (`modelPackRuntime.ts:350`).
 
 **Proposal.** One module, `creator-contracts/src/budgets.ts`, read by every loader (the v2 validator, the bundle, the
 model pack, the zombies pack, the HD importer):
 - **Bytes.** One member's bound is one value, 500 MiB (`PACK_MEMBER_BYTES_ADAPTATION`), for the MODS drop as for the
   local import. The zip reader's 160 MiB becomes a GX/HD per-image bound inside those formats, not a reader-wide one.
-- **Ratio.** *Proposed* `ZIP_RATIO_ADAPTATION`, the largest inflated/compressed ratio one deflated member may declare.
-  Its value is taken by measuring the sample yard and the HD pack's zip before it is fixed (no number is guessed
-  here). It applies before inflating, from the central directory.
-- **Decode, before the decoder.**
-  - A GLB's accessor counts and image dimensions are read from its JSON chunk and checked against the triangle and
-    texture caps **before** `GLTFLoader.parse`.
-  - Audio: *proposed* `AUDIO_SECONDS_ADAPTATION` and `AUDIO_DECODED_BYTES_ADAPTATION`, from the header (OGG/WAV) before
-    `decodeAudioData`.
-  - Textures: the model pack's 4096 px edge, read from the PNG/KTX2 header.
+- This part isn't published.
 - **glTF validation.** The checks the import tool already makes (`tools/creator-import`, cited in `assets.ts:10-23`)
   run on the page's read too: one GLB, no external buffers, no extensions outside a listed set.
-- **`BUNDLE_MAX_BYTES_ADAPTATION`.** Keep 512 MiB of entries. Add the ratio and the per-member bound above, which FP-4's
+- **`BUNDLE_MAX_BYTES_ADAPTATION`.** Keep 512 MiB of entries. Add the per-member bound above, which FP-4's
   comment asked FP-8 for (`bundle.ts:47-51`).
 - **The asset definition.** Move the reader into the contract with a JSON Schema `schemas/asset-definition.v1.schema.json`.
   `validateForgeBundle` reads every `assets/<id>.json` the base map's props name. Removing the format is not proposed:
@@ -397,8 +380,6 @@ model pack, the zombies pack, the HD importer):
 | field / rule | rule | when | why | what breaks if not |
 |---|---|---|---|---|
 | one member bound | 500 MiB in every reader | any build (changes no format) | a valid pack's acceptance must not depend on how it was dropped | a pack valid from a folder is refused from MODS |
-| `ZIP_RATIO_ADAPTATION` | refuse a member over the ratio, from the central directory | 0.1.2, before it is published (a new refusal); value measured first | the one bomb check missing (`zipReader.ts`) | a tiny zip makes the page inflate 512 MiB |
-| decode before decoder | GLB, audio and texture caps from headers | any build (the same caps, checked earlier) | caps checked after decode do not protect the decode (`modelPackRuntime.ts:202`) | a hostile GLB or OGG costs the page its memory before the cap fires |
 | shared `budgets.ts` | one module, every loader | any build (moves constants; changes no format) | six loaders, six tables today | caps drift between loaders |
 | asset definition | in the contract, with a schema, checked by the bundle | 0.1.2, before it is published (a new refusal) | gap 1 (section 1.6) | a bundle passes and its props draw as boxes |
 
@@ -494,7 +475,6 @@ its verdict and its first code.
 | `bundle/ref-mismatch`, `bundle/file-outside`, `bundle/two-roots`, `bundle/nested-roots` | the envelope's refusals | `PACK_REF_MISMATCH`, `FILE_OUTSIDE`, `ROOT_AMBIGUOUS`, `PACK_ROOT_INVALID` |
 | `bundle/carried-dep-missing` | gap 3: a carried pack's dependency refused, not listed | `bundle.PACK_INVALID` |
 | `map/v1-with-includes-props` | the v2 field on a v1 member | `map.VERSION_FIELD` |
-| `zip/ratio-bomb` | section 6's ratio | (owed with `ZIP_RATIO_ADAPTATION`) |
 | `pack/extensions-unknown`, `pack/license-spdx`, `pack/provenance-extracted` | sections 2 and 3 | (owed with the 0.1.2 fields) pass, pass, `pack.PROVENANCE_REFUSED` |
 
 Several of these exist today as inline cases in `packs.test.ts`, `bundle.test.ts`, `maps.test.ts` and `rules.test.ts`.
@@ -547,7 +527,7 @@ drift test holds those blocks to the contract, as MW.R5 holds the reference):
 | digest without display fields (0.2) | `creator-contracts/src/digest.ts:277-286` | `digest.test.ts` (the golden vectors move, recomputed outside the package) | `anatomy.mdx`, `reference/manifest.mdx` |
 | `bundleDigest` (0.1.2) | `creator-contracts/src/bundle.ts` (new export), `viewer/src/packs/registry.ts` `importBundle` | `bundle.test.ts`; `viewer/test/packs/forgeBundleImport.test.ts` (FP-5's, on `agent/fp-5`) | the Custom Maps kind page (FP-9) |
 | asset definition in the contract | `creator-contracts/src/assets.ts` (new), `bundle.ts`; `viewer/src/packs/content/assets.ts` re-exports it | `bundle.test.ts`; `viewer/test/packs/contentAssets.test.ts` | the Custom Maps kind page; `reference/codes.mdx` |
-| budgets, ratio, decode-before-decoder | `creator-contracts/src/budgets.ts` (new); `viewer/src/zipReader.ts`, `agent/localFiles.ts`, `modelPackRuntime.ts`, `zombies/pack.ts`, `packs/registry.ts` `dropSource` | `viewer/test/zipReader*.test.ts`, `viewer/test/modelPack*.test.ts`; `conformance.test.ts` | `reference/bounds.mdx`, `rules-and-limits.mdx` |
+| budgets | `creator-contracts/src/budgets.ts` (new); `viewer/src/zipReader.ts`, `agent/localFiles.ts`, `modelPackRuntime.ts`, `zombies/pack.ts`, `packs/registry.ts` `dropSource` | `viewer/test/zipReader*.test.ts`, `viewer/test/modelPack*.test.ts`; `conformance.test.ts` | `reference/bounds.mdx`, `rules-and-limits.mdx` |
 | withdrawal, operator allowlist (0.2) | `viewer/src/packs/registry.ts`, `console/adapters/mods.ts`; `match/src/creator/packResolver.ts` (FCW-17's, to be created) | registry tests; FCW-17's RED list | `troubleshooting.mdx`, `publishing/thunderstore.mdx` |
 | v2 texture role (later) | `viewer/src/packs/` (a texture driver), `hdTexturePack*.ts` | the HD tests, kept green | `kinds/earlier-formats.mdx`, a v2 textures page |
 | conformance fixtures | `creator-contracts/conformance/**`, its `MANIFEST.json` | `creator-contracts/test/conformance.test.ts` | `reference/` links the set |

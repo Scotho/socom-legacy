@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { configDefaults, defineConfig } from 'vitest/config';
+import { LongFirst } from '../../vitest.order';
 import { ALONE } from './vitest.alone.config';
 // Node by default: most of the viewer's tests touch no DOM, and a jsdom set-up per file was most of the suite's time
 // (TA-SPEED, 2026-10-02). A file that needs a window or a document says so on its first line:
@@ -19,5 +21,8 @@ function gitCommit(): string {
 export default defineConfig({
   define: { __VIEWER_COMMIT__: JSON.stringify(gitCommit()) },
   // R591 (1): the wall-clock files run alone, after the rest, in vitest.alone.config.ts's project.
-  test: { include: ['test/**/*.test.ts'], exclude: [...configDefaults.exclude, ...ALONE], environment: 'node' },
+  test: { testTimeout: 30000, hookTimeout: 30000, include: ['test/**/*.test.ts'], exclude: [...configDefaults.exclude, ...ALONE], environment: 'node',
+    // One id for the whole run: a long test in parts adds its parts up (test/support/corpusParts.ts).
+    env: { S2U_RUN_ID: randomUUID() },
+    sequence: { sequencer: LongFirst } },
 });

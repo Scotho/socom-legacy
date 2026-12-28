@@ -1,10 +1,12 @@
+import { AUDIO_GATE_LINE } from '../audioGate';
 import { PAD_BUTTON, PAD_PRESS, PadWatch, type PadButton, type PadSource } from '../gamepad';
 import { keyboardSite } from '../keyboardTesting';
 import { createModulator, VOICE_MODULATION_PLACEHOLDER } from './modulation';
 import { VOICE_THROTTLE_NOTICE_PLACEHOLDER } from './voiceThrottle';
-import { VOICE_HEAR_WITHOUT_HEADSET_OWNER } from './voiceHearHold';
+import { isBluetoothMicLabel, VOICE_HEAR_WITHOUT_HEADSET_OWNER } from './voiceHearHold';
 import { devKeysHeld } from '../devKeyHolds';
 import { roundLineTakes } from '../roundLineKeys';
+import { retryableMicrophoneError } from '../gameMicrophone';
 
 /**
  * The headset UX (SVC-22b, web sprint 20; research 226 §5): what the page says and does around the microphone, as the
@@ -19,6 +21,10 @@ import { roundLineTakes } from '../roundLineKeys';
  * - **The no-headset state** (R170.11; H87 VOICE-LISTEN-ONLY, default no): the setup page's switch off, a refusal or a
  *   capture that would not open is the voice client's no-headset state (no voice either way); this says so once a page
  *   (`VOICE_MIC_NOTICE_PLACEHOLDER.noHeadset`), at the press that finds it, and asks for nothing again.
+ * - **The Bluetooth line** (B308; `VOICE_MIC_NOTICE_PLACEHOLDER.bluetoothMic`; a browser adaptation, no original): opening
+ *   a Bluetooth headset's own microphone makes the operating system move the headset to its call mode, which can pause or
+ *   lower the game's sound. The page cannot stop that; it says once a page, after an open whose track says Bluetooth
+ *   (`./voiceHearHold` `isBluetoothMicLabel`; the label is empty until the microphone is allowed), that another one can be picked.
  * - **The throttle warning** (VOICE-LATE-4 row 3, research 226 §3.6; `./voiceThrottle`
  *   `VOICE_THROTTLE_WARNING_ADAPTATION`): the voice client finding its room frames decoded late (`throttled`) is told
  *   here, and the lines of `VOICE_THROTTLE_NOTICE_PLACEHOLDER` are said once a page, in order, in every build.
@@ -58,10 +64,12 @@ export const VOICE_MIC_NOTICE_PLACEHOLDER = {
   ask: 'VOICE: YOUR MICROPHONE IS SENT ONLY WHILE YOU HOLD TALK, ONLY TO YOUR CHANNEL, NEVER STORED',
   noHeadset: 'VOICE: NO HEADSET -- THE MICROPHONE IS OFF OR REFUSED, NO VOICE THIS GAME',
   noCodec: 'VOICE: THIS BROWSER CANNOT SEND OR PLAY VOICE (NO OPUS CODEC) -- NO VOICE THIS GAME',
-  /** VOICE-REFUSAL-LATCH (R448; LATER 1979): a REOPEN after an earlier grant that failed -- the page still hears, the next press asks again. Said at each such press. */
+  /** VOICE-REFUSAL-LATCH: a failed reopen; XBM: also a recoverable device error at the first open. The next talk request asks again. */
   micRetry: 'VOICE: THE MICROPHONE DID NOT OPEN -- PRESS TALK TO TRY AGAIN',
   /** OT.R187 (`./voiceHearHold` `VOICE_HEAR_WITHOUT_HEADSET_OWNER`): a refused microphone's page still hears the room -- said once a page. */
   noMicHear: 'VOICE: NO MICROPHONE -- YOU CAN HEAR THE OTHERS BUT CANNOT TALK THIS GAME',
+  /** B308: the opened microphone is a Bluetooth one; said once a page, the place by its screen's own names (Settings, Voice & chat). */
+  bluetoothMic: 'VOICE: A BLUETOOTH MICROPHONE CAN PAUSE OR LOWER THE GAME\'S SOUND -- PICK ANOTHER IN SETTINGS, VOICE & CHAT',
 } as const;
 
 /**
@@ -101,7 +109,8 @@ export interface Headset {
   /**
    * The microphone, asked through `ask` (`getGameMicrophone`): the notice once first; a null answer at the session's
    * first open said once (no headset); a null answer on a `reopen` (an earlier open granted) says `micRetry` instead,
-   * at each such press (VOICE-REFUSAL-LATCH, R448).
+   * at each such press (VOICE-REFUSAL-LATCH, R448). Recoverable browser device errors propagate to the voice client,
+   * which says the retry line and waits for the next talk request (XBM browser adaptation).
    */
   microphone(ask: () => Promise<MediaStream | null>, reopen?: boolean): Promise<MediaStream | null>;
   /** A talk press with no headset (the switch off, already refused): said once a page. */
@@ -112,6 +121,8 @@ export interface Headset {
   micRetry?(): void;
   /** OT.R187: a refused microphone while the page still hears (`noMicHear`'s line), once a page; absent, `noHeadset`'s. */
   noMicHear?(): void;
+  /** AUDIO-CONSTRUCT-GATE (`../audioGate`): a talk press while the device has not answered: the gate's line, at each such press. */
+  audioWaiting?(): void;
   /** VOICE-LATE-4 row 3: the voice client's room frames read throttled (`./voiceThrottle`): the warning's lines, once a page. */
   throttled(): void;
   /** Each talk-input frame: the phase, for the modulation; back, the two releases' inputs. */
@@ -197,11 +208,15 @@ export function mountHeadset(d: HeadsetDeps): Headset {
   return {
     microphone: async (ask, reopen = false) => {
       once('ask');
-      const s = await ask().catch(() => null);
+      // XBM browser adaptation: retain a device error for the voice client's next talk-request retry.
+      // A permission refusal still follows the session's no-headset path.
+      const s = await ask().catch((error: unknown) => { if (retryableMicrophoneError(error)) throw error; return null; });
       if (!s) { if (reopen) d.line(VOICE_MIC_NOTICE_PLACEHOLDER.micRetry); else once(VOICE_HEAR_WITHOUT_HEADSET_OWNER ? 'noMicHear' : 'noHeadset'); }   // OT.R187
+      else if (isBluetoothMicLabel(s.getAudioTracks?.()[0]?.label)) once('bluetoothMic');   // B308
       return s;
     },
     micRetry: () => { d.line(VOICE_MIC_NOTICE_PLACEHOLDER.micRetry); },
+    audioWaiting: () => { d.line(AUDIO_GATE_LINE); },
     noHeadset: () => { once('noHeadset'); },
     noMicHear: () => { once('noMicHear'); },
     noCodec: () => { once('noCodec'); },

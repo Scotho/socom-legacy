@@ -1,4 +1,4 @@
-import type { EffectOp } from '@s2u/scene';
+import { GAME_FRAME_DT, type EffectOp } from '@s2u/scene';
 import type { OpTick } from './effectRunner';
 
 /**
@@ -152,6 +152,21 @@ export function uvStep(carry: [number, number], du: number, dv: number): [number
   carry[0] = du === 0 || su !== 0 ? 0 : carry[0] + du;
   carry[1] = dv === 0 || sv !== 0 ? 0 : carry[1] + dv;
   return [su, sv];
+}
+
+/**
+ * One game frame of a scrolling band (`TextureScroll_Object`; C-4 #4; r0004, `D4:` its export's lines): `FUN_003e2270`
+ * multiplies the band's `du, dv` by the frame's time (D4:339580-339598) and `FUN_003e2030`, r0004's `uvStep`, moves its
+ * vertices by the whole 1/4096ths of that and drops the rest; a travel too small for one step is carried until it makes
+ * one (D4:339514-339576). The task `FUN_00331200` runs it once a frame (D4:235014-235021, set up at D4:160651). So at 30
+ * frames a second 0.08 drifts 10 steps a frame of the 10.9 it names. `du`, `dv` in texture widths a second; `offset` is
+ * moved in place and kept in 0..1, exact in 1/4096ths. The console's own frame, when it runs long, loses less; the port
+ * steps at the normal frame (`GAME_FRAME_DT`).
+ */
+export function bandStep(offset: { x: number; y: number }, carry: [number, number], du: number, dv: number): void {
+  const [su, sv] = uvStep(carry, du * GAME_FRAME_DT, dv * GAME_FRAME_DT);
+  if (su !== 0) offset.x = (((offset.x + su / 4096) % 1) + 1) % 1;
+  if (sv !== 0) offset.y = (((offset.y + sv / 4096) % 1) + 1) % 1;
 }
 
 /**

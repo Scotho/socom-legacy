@@ -149,11 +149,12 @@ export function drawMenuCFrame(o: { frame: string; dialog: string; hide: string 
     const rec = presenter.gpu.last;
     return rec ? { path: rec.path, why: rec.why.slice() } : { path: 'software', why: ['no GPU present record'] };
   };
-  const kept = s.last;
+  const kept = s.last, text = s.text;
   let presents = 0, before: MenuFrameLevels | null = null, after: MenuFrameLevels | null = null, p = pathOf();
   let shown: Rgba | null = null, undrawn: string[] = [];
   try {
     s.last = items;   // the session's own render call presents `last` with its textures, at scale 1
+    s.text = null;    // the whole list in the frame, as Font smoothing off draws it (MENU-FONT-SMOOTHING): the frame is scored, not the text over it
     do {
       before = levels();
       undrawn = s.render(presenter, undefined, { scale: 1 }).undrawn.slice();
@@ -164,6 +165,7 @@ export function drawMenuCFrame(o: { frame: string; dialog: string; hide: string 
     shown = presenter.readFrame();
   } finally {
     s.last = kept;    // the page's own frame list back for its next tick
+    s.text = text;
   }
   if (!shown) throw Error('uiGpuMenuFrames: the presenter gave no frame back (readFrame null)');
   const ref = rasterizeUiDrawList(items, textures);

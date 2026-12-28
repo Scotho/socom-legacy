@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { Rgba } from '@s2u/gs';
 import type { UiDrawItem } from '@s2u/ui';
 import type { RasterOptions, UiTextures } from '../src/uiCompositorView';
@@ -16,6 +16,11 @@ import { UiQuadRasterCache } from '../src/uiCompositorView';
 import { GL, fakeGl, type Fake, type FakeGlOptions } from './uiGpuFakeGl';
 import { UI_RASTER_CASES, caseRasterInputs } from './uiRasterCases';
 import { UI_GPU_RETRY_MAX_ADAPTATION, UI_GPU_RETRY_REASONS, UI_GPU_RETRY_SETTLE_MS_ADAPTATION } from '../src/uiGpuRetry';
+import { turn } from './support/equalInTurns';
+
+// These tests run back to back and hold their worker; vitest gives up on a worker silent for 60 s (issue #1108, LATER
+// 3111 and 3000). One turn of the event loop before each test: nothing a test reads or asserts changes.
+beforeEach(() => turn());
 
 // GM-12a (plan 2026-11-01-gpu-menus, row GM-12a; "The fallback ladder"; GM.R9, GM.R12, GM.R13; research 380 §5): the GPU
 // surface's lifecycle and loss -- a PRODUCT-TRACK browser adaptation that decides which drawer makes a frame, never a

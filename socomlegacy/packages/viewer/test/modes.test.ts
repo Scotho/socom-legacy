@@ -6,6 +6,7 @@ import { dirname, resolve } from 'node:path';
 import {
   PLAY_ATTRIBUTE, PLAY_KEY, PlayUi, readPlayChoice, writePlayChoice,
 } from '../src/features';
+import { ONLINE_CHOICES } from '../src/online';
 import { Ui } from '../src/ui';
 import { bootSource } from '../src/discIndex';
 import { discLabel, discName, type DiscRequest } from '../src/discSource';
@@ -16,6 +17,8 @@ import { discLabel, discName, type DiscRequest } from '../src/discSource';
  * the Online setting's markup, and the disc page the page opens on without `?devmode`.
  */
 const here = dirname(fileURLToPath(import.meta.url));
+/** Whether this edition's switch offers Shared: the public one has Off and Local. */
+const SHARED = ONLINE_CHOICES.includes('shared');
 const html = readFileSync(resolve(here, '../setup/index.html'), 'utf-8');
 const load = (): void => { document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML; };
 const keys = (): string => [...document.querySelectorAll('#keys-list tbody tr')].map((r) => r.textContent).join(' | ');
@@ -190,11 +193,11 @@ describe('the Online setting in the panel', () => {
   let ui: Ui;
   beforeEach(() => { load(); ui = new Ui(); });
 
-  it('is Off / Shared / Local in the picture switch markup, with a connection line, outside the play', () => {
+  it('is its choices in the picture switch markup, with a connection line, outside the play', () => {
     const online = document.getElementById('online')!;
     expect(online.className).toBe(document.getElementById('look')!.className);
     expect(online.getAttribute('role')).toBe('group');
-    expect([...online.querySelectorAll('button')].map((b) => b.dataset['online'])).toEqual(['off', 'shared', 'local']);
+    expect([...online.querySelectorAll('button')].map((b) => b.dataset['online'])).toEqual([...ONLINE_CHOICES]);
     expect(online.closest(`[${PLAY_ATTRIBUTE}]`)).toBeNull();
     expect(document.getElementById('mp-name')!.closest(`[${PLAY_ATTRIBUTE}]`)).toBeNull();
     expect(document.getElementById('online-lamp')!.classList.contains('s2u-lamp')).toBe(true);
@@ -207,9 +210,10 @@ describe('the Online setting in the panel', () => {
     const button = (c: string): HTMLButtonElement => document.querySelector<HTMLButtonElement>(`#online [data-online="${c}"]`)!;
     button('off').click();
     button('local').click();
-    button('shared').click();
-    expect(heard).toEqual(['local', 'shared']);
-    expect(button('shared').getAttribute('aria-pressed')).toBe('true');
+    const last = SHARED ? 'shared' : 'off';
+    button(last).click();
+    expect(heard).toEqual(['local', last]);
+    expect(button(last).getAttribute('aria-pressed')).toBe('true');
     expect(button('local').getAttribute('aria-pressed')).toBe('false');
     ui.setOnline('url');
     expect([...document.querySelectorAll('#online [aria-pressed="true"]')]).toHaveLength(0);
@@ -228,27 +232,29 @@ describe('the Online setting in the panel', () => {
     expect(button('local').getAttribute('aria-pressed')).toBe('true');
     button('local').click();                                      // already pressed: nobody hears it
     expect(heard).toEqual(['first local', 'second local']);
-    button('shared').click();
-    expect(heard).toEqual(['first local', 'second local', 'first shared', 'second shared']);
+    const next = SHARED ? 'shared' : 'off';
+    button(next).click();
+    expect(heard).toEqual(['first local', 'second local', `first ${next}`, `second ${next}`]);
   });
 
-  it('on a local page keeps all three options', () => {
+  it('on a local page keeps every option', () => {
     ui.offerLocal(true);
-    expect([...document.querySelectorAll('#online button')].map((b) => (b as HTMLElement).dataset['online'])).toEqual(['off', 'shared', 'local']);
+    expect([...document.querySelectorAll('#online button')].map((b) => (b as HTMLElement).dataset['online'])).toEqual([...ONLINE_CHOICES]);
   });
 
-  it('on a page that is not local Local is not rendered at all: two options, one pressed, both working', () => {
+  it('on a page that is not local Local is not rendered at all: the others are, one pressed, all working', () => {
     ui.offerLocal(false);
     const buttons = [...document.querySelectorAll<HTMLButtonElement>('#online button')];
-    expect(buttons.map((b) => b.dataset['online'])).toEqual(['off', 'shared']);
+    const choices = SHARED ? ['off', 'shared'] : ['off'];
+    expect(buttons.map((b) => b.dataset['online'])).toEqual(choices);
     expect(document.querySelector('[data-online="local"]')).toBeNull();
     expect(document.getElementById('online')!.textContent).not.toMatch(/localhost|Local/);
     const heard: string[] = [];
     ui.onOnline((c) => heard.push(c));
     ui.setOnline('off');
-    buttons[1]!.click();
-    expect(heard).toEqual(['shared']);
-    expect(buttons.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset['online'])).toEqual(['shared']);
+    for (const b of buttons.slice(1)) b.click();
+    expect(heard).toEqual(choices.slice(1));
+    expect(buttons.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset['online'])).toEqual(choices.slice(-1));
     ui.setOnline('local');                                        // a server=ws://localhost link: nothing pressed
     expect(buttons.filter((b) => b.getAttribute('aria-pressed') === 'true')).toHaveLength(0);
   });

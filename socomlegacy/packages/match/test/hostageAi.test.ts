@@ -181,13 +181,20 @@ describe('the hostage AI on the server (HX-3)', () => {
     // [0x11] alone (199 s1's replay: the re-rescue replaced 0x17).
     expect(ai.stack.replace(0x11)).toBe(true);
     expect(ai.stack.ids).toEqual([0x11]);
-    expect(ai.stack.canPush(2)).toBe(true);
+    // The mask still admits 2 and refuses 9 and 0x17: read on the mask itself, for the slot below refuses every id but 0x12.
+    expect((ai.stack.allowedMask >>> 2) & 1).toBe(1);
+    expect((ai.stack.allowedMask >>> 9) & 1).toBe(0);
+    expect((ai.stack.allowedMask >>> 0x17) & 1).toBe(0);
     expect(ai.stack.canPush(9)).toBe(false);
     expect(ai.stack.canPush(0x17)).toBe(false);
-    // So HOLD there cannot enter 0x17 and replaces 0x11 by CAiSHold (OnCommand case 5, D:L450478-450482).
+    // r0001 (superseded by r0004, OT.R97): CAiSRescued's slot +0x1c was FUN_00555390 `return 1`, so canPush(2) was
+    // true and HOLD replaced 0x11 by CAiSHold (OnCommand case 5, D:L450478-450482; 199 s1's replay) -- hold(7) 2, [2].
+    // r0004: the slot is FUN_0055e8a0 (D4:L461366-461371), no online (RESCUED_PUSH_ONLINE_R0004_READING; 199 s13): the
+    // Replace by 2 is refused (D4:L491281) and 0x11 stays.
+    expect(ai.stack.canPush(2)).toBe(false);
     expect(ai.enterHostage(2)).toBe(false);
-    expect(ai.hold(7)).toBe(2);
-    expect(ai.stack.ids).toEqual([2]);
+    expect(ai.hold(7)).toBeNull();
+    expect(ai.stack.ids).toEqual([0x11]);
     // CAiSHostage's CanPushAiState (0x601ec0): 0x10 never; 0x13 only in sub-states 5 and 6.
     const h = new HostageAi({ id: 241, random: seq(0.5) });
     for (const sub of [0, 1, 2, 3, 4, 5, 6]) {

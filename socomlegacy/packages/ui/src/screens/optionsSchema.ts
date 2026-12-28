@@ -4,7 +4,7 @@ import { OPTION_VALVES, OPTIONS_AUDIO, OPTIONS_CONTROLLER, OPTIONS_MENU, OPTIONS
 import { ONLINE_OPTIONS } from './worldOfSocomCommands';
 
 /**
- * **The one description of the original's settings** (SS-1; the owner, Craig, 2026-11-07: "our in game video settings
+ * **The one description of the original's settings** (SS-1; the owner, Scotho, 2026-11-07: "our in game video settings
  * and game settings added to the launcher have drifted, we need to bring them back in sync"). Which option valves and
  * system tuners a settings surface offers, the control each one is on the original's OPTIONS pages (the dialog and the
  * strip's or the slider's name in its design), the values each control writes, the box that writes each, and its
@@ -80,7 +80,7 @@ export const OPTIONS_CONTROLS: readonly OptionsControl[] = [
   // Display (dlgOptions_Video: OPT-11)
   { id: 'BRIGHTNESS', group: 'display', label: 'Brightness', kind: 'slider', tuner: 'BRIGHTNESS', dialog: OPTIONS_VIDEO, control: 'brightnessbar' },
   onOff('BOBBING_1ST_PERSON', 'display', 'Head bob', OPTIONS_VIDEO, 'headbobbing', 'headboboff', 'headbobon'),
-  // SS-2 (H422 answered (a), the owner, Craig, 2026-11-07): the original's two values, Disable_ / Enable_TeamNames' 0 / 1,
+  // SS-2 (H422 answered (a), the owner, Scotho, 2026-11-07): the original's two values, Disable_ / Enable_TeamNames' 0 / 1,
   // on VIDEO and ONLINE OPTIONS alike. The look of the tags (the original's or LATER 671's adapted ones, OT.R101) is a
   // browser setting, viewer `nameTags` `s2u.viewer.nameTags`; a card holding v0.4.11-v0.4.12's launcher-only 2 is read as 1.
   { ...onOff('DISPLAY_MP_TEAM_NAMES', 'display', 'Teammate names', OPTIONS_VIDEO, 'TeamMateNames', 'TeamMateNameOff', 'TeamMateNameOn'),

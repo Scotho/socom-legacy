@@ -442,7 +442,7 @@ export class WalkingNavigation {
 
   /**
    * BOT-DOOR-PRESS (OT.R81, the bots' press only): the hull without door `door`'s leaf alone -- `doorlessView` for one
-   * door, so a leg another door's leaf bars is still refused (MP71's door_ft_2 and door_ft_5 overlap, a floor apart).
+   * door, so a leg another door's leaf bars is still refused.
    * Built at its door's first press test; its probe's walls emptied at every door change, as the others'.
    */
   private leafView(door: number): { grid: SimMap['grid']; probe: Walker } {

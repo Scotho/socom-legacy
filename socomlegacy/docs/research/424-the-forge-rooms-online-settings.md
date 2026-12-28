@@ -5,7 +5,7 @@
   `agent/wm-forge-fn1a`, base `agent/wm-forge` 413eeb10df.
 - Track: simulation. Status: **reading, pending review**. Every value the room applies is a reading that already exists
   (research 362, 348, 94, 95), re-used through the code that already transcribes it; what this task adds is the wiring --
-  which code the Forge lobby's room calls -- and one central check over an existing table. **Nothing here is measured on
+  which code the Forge lobby's room calls . **Nothing here is measured on
   the original running.**
 - Evidence kinds, kept apart: **(D)** source inspection of the r0001 decompilation (`socom2_game.elf.decomp.c`, cited
   `FUN_<addr>` and `D:L<line>`), re-read for this note at the lines below; **(R)** the readings of research 362, 348 and 94,
@@ -32,9 +32,7 @@
    - The arsenal is laid over the base's kits by the page's `arsenalWith` (`viewer/src/forge/arsenalSetting.ts`), which
      the room's kits step (`match/src/forgeSimMap.ts` `forgeRoomKits`, called by `MatchServer.makeForgeRoom`) now calls
      on the kits `simKitsFromBytes` reads from the base's archive -- the same function the page's map loader reads them with.
-3. **Central refuses, in words, an arsenal naming a valve or an item the engine's table does not know** (section 3): the
-   main controller's safety rule. The room never throws on what passes: a pick the menu's rules refuse leaves that type its
-   own kit and a `forge: arsenal: ` note.
+3. This part isn't published.
 4. **Nothing persists on a room between matches that did not before** (section 6): the options and kits are fixed at the
    room's construction, from the lobby's settings, for the lobby's life, as the players, rounds, round time and friendly
    fire already were.
@@ -89,16 +87,11 @@ kept on the lobby as FP-1a's are). What it refuses, each the page's behaviour ex
 No arsenal, or an empty one, leaves the kits the very object read. The step reads no game type, so it is the same for
 every game type a base supports.
 
-## 3. Central's check: the safety rule
+## 3. The menu's items and their valves
 
-The main controller's rule (2026-11-15): a layout naming a valve or an arsenal item the room does not know is refused by
-central with words -- never silently dropped, never crashing the room. Central holds no disc, so it checks on the static
-table the engine itself reads, `@s2u/scene` `VALVE_OF_ITEM` (the transcription of `FUN_003cf1f0` D:L322760-322968, R:
-research 94 section A2): `central/src/forgeLobby.ts` `arsenalNameRefusal`.
+This part isn't published.
 
-- Every valve **name** in `settings.arsenal.valves` must be one of the table's values (67 names).
-- Every pick's item **id** must be one of the table's keys. The reading that settles this (D, re-read for this task): the
-  menu offers an item for a slot only through `selectable`, whose last test is `valveAllows` -- the item's valve by
+- What the menu can pick (D, re-read for this task): it offers an item for a slot only through `selectable`, whose last test is `valveAllows` -- the item's valve by
   `FUN_003cf1f0`, then the side's bit (`FUN_0023c390` D:L87468-87478); an id the table maps to no valve reads 0 there and
   is never selectable, so no pick of it is one the menu could make. The items with no valve (the M203 141, the LAW HEAT
   185, `FULL_SLOT` 254, the Detonator 193, and the other internal ids) reach a kit as a launcher's or a cost-2 item's
@@ -106,26 +99,13 @@ research 94 section A2): `central/src/forgeLobby.ts` `arsenalNameRefusal`.
   `FUN_005c74e0` adds it beside a Claymore (153) when the kit holds none (D:L480166-480198) *(corrected 2026-11-24,
   NC-3 r20)* -- never as a pick. No item the menu
   can pick lacks a valve.
-- A layout failing either is refused at the create (`refused: 'layout'`) and at the restart's reload (dropped, `why:
-  'layout'`), before anything is placed or composed, with words naming the valve or the item id (the answer's `words`,
-  and the log's `code: 'forge.ARSENAL_UNKNOWN'`, `words`). The words carry only a valve name (held by `parseLayout` to
-  `Enable[A-Za-z0-9_-]{1,40}`) or an item id (0..253). Since FN-1a's fix round 1 (product track) the words reach the page:
-  the create's 400 answers `{ refused: 'layout', words }` (`central/src/forgeLobbyHttp.ts`), and the page says "the
-  server refused the layout: <words>" when they are 1 to 200 printable ASCII characters, else its 400 line
-  (`viewer/src/forge/lobbyClient.ts` `FORGE_LAYOUT_REFUSED_WORDS`, `FORGE_LAYOUT_WORDS_MAX_ADAPTATION`).
-- Central composes nothing: it refuses or passes. Past it, an item the disc's own table lacks (the table is the disc's;
-  `VALVE_OF_ITEM` is the code's) is the room's `applyPicks` `unknown`: that type keeps its kit, noted, never thrown.
-- Not changed: a pack reference and a switch script are refused as before (`onlineCreatorLayoutRefusal`); a layout
-  carrying lighting, fog or night is admitted and applied as before (H459).
 
 ## 4. What holds each agreement
 
 - (U) `match/test/forgeRoomSettings.test.ts`: `ForgeGame.roomOptions()` equals `roomOptionsOf` in `eqLimit`, `rules`,
   `maxRounds`, `roundSeconds`, `allowFriendlyFire` and `maxPlayers` for eqLimit 1 and 4 and for respawn at 1 / 1200 and at
-  3 / 600; a Forge room made with eqLimit 1 reports `equipmentLimit()` 1, says it in every welcome and refuses a forged
-  M4A1 pick `locked` (the room's own words, as `roomLoadout.test.ts`'s case); one made with respawn plays and tells
-  `respawn`; the kits step equals `arsenalWith` (valves, selectable, every type's loadout), notes its refusals with the
-  `forge:` prefix, never throws on an unknown item id, and leaves the kits the same object with no arsenal.
+  3 / 600; a Forge room made with eqLimit 1 reports `equipmentLimit()` 1 and says it in every welcome; one made with respawn plays and tells
+  `respawn`; the kits step equals `arsenalWith` (valves, selectable, every type's loadout), notes its refusals with the `forge:` prefix, and leaves the kits the same object with no arsenal.
 - (P) `match/test/forgeRoomArsenal.devdisc.test.ts`: each of the three presets (`ARSENAL_PRESETS`) over each MP base the
   disc holds -- every item id in every kit and every selectable id is one the disc's `ZWEAPON.ZAR` table holds (or 254 /
   255), every valve one the map's `mission.rdr` or `VALVE_OF_ITEM` names, and the room's kits step returns what the
@@ -134,8 +114,7 @@ research 94 section A2): `central/src/forgeLobby.ts` `arsenalNameRefusal`.
   this test -- the room reads its base's kits by `simKitsFromBytes` over the base archive's bytes (`makeForgeRoom`), and
   the page's map loader builds `LoadedMap.arsenal` by the same function over the same archive's bytes (`loadMap.ts`). Its
   second case is section 7's (b) over every MP map.
-- (U) `central/test/forgeLobby.test.ts`: the three lifted settings taken, `characters` and `reverb` refused in today's
-  words, the unknown valve and the valveless item refused with words, the reload's three outcomes, a light rig, fog and
+- (U) `central/test/forgeLobby.test.ts`: the three lifted settings taken, `characters` and `reverb` refused in today's words, a light rig, fog and
   night taken (H459), a pack still refused.
 
 ## 5. Constants the applied code reads (none new)
@@ -154,7 +133,6 @@ research 94 section A2): `central/src/forgeLobby.ts` `arsenalNameRefusal`.
   players, rounds, round time and friendly fire already were. A match's abandon reopens the pre-match on the same room;
   nothing is rebuilt or carried. `Room.setEquipmentLimit` (a central world report's refresh of a game's room) has no
   Forge caller.
-- **The refusal's words reach the page** since FN-1a's fix round 1 (section 3); before it the 400 had no body.
 - `characters` stays held (FN-1b).
 - **Not measured on the original.** What would settle the arsenal's online parity is a capture of the original's lobby
   with a map whose valves differ -- not available: the original has no layout arsenal; every value is the disc's own

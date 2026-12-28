@@ -1,23 +1,26 @@
 import { Matrix4, Vector3, type Object3D, type PerspectiveCamera, type Scene } from 'three';
 import { muzzleCarrier } from './effectRules';
-import { ammoDisplayNameOf, GAME_FRAME_DT, ITEM, itemClass, slotKindOf, SEAL_TUNING, surfaceMaterial, tracerRound, UNITS_PER_METRE, type KitRound, type KitTable, type Side, type WeaponRecord, type WeaponRumble, type WeaponStanceName } from '@s2u/scene';
+import { ammoDisplayNameOf, GAME_FRAME_DT, ITEM, itemClass, slotKindOf, surfaceMaterial, tracerRound, UNITS_PER_METRE, type KitRound, type KitTable, type Side, type WeaponRecord, type WeaponRumble, type WeaponStanceName } from '@s2u/scene';
 import { SCOPE_EXIT_AIM_CARRY_ADAPTATION, scopeCarry } from './scopeCarry';
-import { Accuracy, airBloomFeed, defaultFireMode, fireInterval, FIRE_MODE_NAMES, itemReticleOf, kickStarts, kickTicks, lookRates, nextFireMode, perturb, roundsPerPull, worldFov, type Cone } from './accuracy';
+import { Accuracy, airBloomFeed, defaultFireMode, fireInterval, FIRE_MODE_NAMES, itemReticleOf, kickStarts, kickTicks, lookRates, nextFireMode, roundsPerPull, worldFov, type Cone } from './accuracy';
+import { gunRound } from './gunRound';
 import type { BodyView } from './bodyView';
 import type { FlyCamera } from './camera';
 import type { EffectData } from './effectData';
 import { Effects, type Vec3 } from './effects';
+import { clipCallbackEffect, drawClipCallbacks } from './clipEffects';
 import { cameraAimCap, Fire, reloadEndOfBody, type FireEvent } from './fire';
 import { armingGreyOf, KitRounds } from './firearms';
 import { rocketRoundOf, type EquipmentSlotState } from './equipment';
 import type { Input } from './gamepad';
 import { RangeFinder, type Hud, type HudSources } from './hud';
+import { nameGlyphs } from './hudTextNode';
 import { EMPTY_THROWABLE_SWAP_OWNER, SWAP_HELD_EDGE_READING, Kit, pressShoulder, type Firearm } from './kit';
 import type { LensRows } from './lensFx';
 import type { LoadedMap } from './loadMap';
 import { firearmSlotPresent, heldWeaponModels, initialFirearmSlot, kitRecords, wireKit, type FirearmSlot, type PlayerLoadout } from './loadout';
 import { MarkClipper } from './markClip';
-import { pitchStickInView, type Shake } from './look';
+import { pitchStickInView, turnStickOf, type MountRates, type Shake } from './look';
 import { fireWeaponOf, type NetPage } from './netPage';
 import { setLensRows, setNightVision } from './nightVision';
 import type { Play } from './play';
@@ -26,7 +29,7 @@ import { reloadHoldPeriod } from './reloadClip';
 import { reloadPopped, StillReloadLife } from './stillReloadLife';
 import type { HeldRef, RemotePlayers } from './remotePlayers';
 import {
-  handReticleType, hudAim, Perception, perceptionLook, perceptionMagnification, PIP_FADE, PIP_FULL, Reticle, reticleClimbing, reticleShown,
+  handReticleType, hudAim, Perception, perceptionLook, perceptionMagnification, PIP_FADE, PIP_FULL, Reticle, reticleClimbing, reticleShown, scopeMaskKept,
   reticleTargetState, type HudRenderer, type PerceptionLook, type ReticleTarget,
 } from './reticle';
 import { enemyCount, escorteeWord, seatWord } from './reticle';   // ENEMY-RAISE ER-1: the controller's ctrl+0xc0
@@ -41,15 +44,15 @@ import { heldRefOf, sideLoadoutOf } from './matchCore';
 import { isTakenEquipment, takeKit as takeRoomKit, type KitExtras, type ResumedKit, type TakeKitDeps, type TakenEquipment } from './takeKit';
 import { ammoNameOf, pickupLines } from './pickupLine';
 import { launcherKitRounds } from './net/pickupRules';
-import { eyeBob, fireRefused, reloadRefused, Zoom, ZOOM_THROW_CLIP_REFUSED_READING, zoomUpPlacingRefused, type RenderView, type ZoomHold } from './zoom';
+import { BINOCULARS, eyeBob, fireRefused, reloadRefused, Zoom, ZOOM_THROW_CLIP_REFUSED_READING, zoomUpPlacingRefused, type RenderView, type ZoomHold } from './zoom';
 import { shortTurn } from './yaw';
 import { BodyFlag, STANCE_CODES, TICK_HZ, type BodyState } from './net/protocol';
 import { HOSTAGE_PART_MAX } from './net/damage';
 import { POV_MAX_TICKS_ADAPTATION, type PovPose } from './povCamera';
 import { PovLens, type PovLensInput } from './povLens';
-import { TURRET_RETICLE_STANCE_READING } from './net/emplacement';   // AR-6: the one name, headless (the room's too)
+import { mountRatesOf, TURRET_RETICLE_STANCE_READING } from './net/emplacement';   // AR-6: the one name, headless (the room's too)
 import { TURRET_MOUNT_ASK_WINDOW_READING } from './turretPage';
-import { lookContextOf } from './net/lookGate';
+import { lookContextOf, mountedLookContext } from './net/lookGate';
 import { handGrenade, RAISE_TIMES, ZERO_RAISE_TIMES } from './weaponRaise';
 import { deathRumble, hurtRumble, padActuator, Rumble, rumbleOutput, ScopePulse, shotRumble } from './rumble';
 import { recoilAdds } from './recoilBend';
@@ -284,6 +287,8 @@ export interface FirearmSound {
    * `.BUL_PASSING` at its nearest point within 20, `FUN_00598000`). Absent, no passing sound.
    */
   roundPast?(from: readonly [number, number, number], to: readonly [number, number, number], actor: readonly [number, number, number]): void;
+  /** HS-074: the scope's heartbeat at the own body's exertion, asked each frame; null, none (`GameAudio.setHeartbeat`). Absent, none. */
+  heartbeat?(exertion: number | null): void;
 }
 
 /**
@@ -322,7 +327,7 @@ export interface MatchFirearmDeps {
    * The others: a body under the reticle is the aim point (INT-NET-2); another's round's muzzle. NU-3b C4: the bodies the
    * eye's pick ray meets, a player's side and feet -- the reticle's target (`FUN_005aa690`); absent, no target.
    */
-  remote: Pick<RemotePlayers, 'aimDistance' | 'weaponFrame'> & Partial<Pick<RemotePlayers, 'aimBodies' | 'aimRecords' | 'teamOf' | 'feet' | 'neckAt' | 'playerKit' | 'playerType'>>;
+  remote: Pick<RemotePlayers, 'aimDistance' | 'weaponFrame'> & Partial<Pick<RemotePlayers, 'aimBodies' | 'aimRecords' | 'teamOf' | 'feet' | 'neckAt' | 'playerKit' | 'playerType' | 'setClipCallbacks'>>;
   hud: Hud;
   loadouts: PlayerLoadout;
   view(): WorldView | null;
@@ -331,8 +336,10 @@ export interface MatchFirearmDeps {
   net(): NetPage | null;
   /** The game's input held (the loading screen's hold, `/testroom`'s open ARMORY or WEAPON EXCHANGE): no trigger pressed. */
   blocked(): boolean;
-  /** The goggles' lens write to the camera's fog colour (`./matchCore` `CameraFog.lens`): the tint, or null with them off. */
+  /** The zoom tick's own write to the camera's fog colour at a view-state change (`./matchCore` `CameraFog.lens`): null, the base. */
   refreshFog(lens: readonly number[] | null): void;
+  /** PRODUCT-TRACK ADAPTATION: the goggles' tint for the rooms' fog-off grey (`./matchCore` `CameraFog.setTint`). Absent: none. */
+  fogTint?(lens: readonly number[] | null): void;
   /**
    * The round end's write to the camera's fog colour, the base, UNGATED (`FUN_002ac270` D4:L159790-159797; `./matchCore`
    * `CameraFog.roundEnd`; MP62-LENS-FOG fold 3, W9). Absent: no fog store on the page.
@@ -352,7 +359,7 @@ export interface MatchFirearmDeps {
   mountedMuzzle?(id: number): ArrayLike<number> | null;
   /** CTL-2: VIBRATION (`DAT_00650698`) as the START menu and the card leave it, asked each frame; absent, off. */
   vibration?(): boolean;
-  /** CTL-2 (`RUMBLE_MENU_STOP_READING`): the START menu open now, asked each frame (never at the mount); absent, never. */
+  /** CTL-2, HS-074 (`RUMBLE_MENU_STOP_READING`): the START menu or the tactical map open now, asked each frame (never at the mount); absent, never. */
   menuOpen?(): boolean;
   /**
    * A browser adaptation (`./effects` `MAX_EFFECT_RUNS_ADAPTATION`): the page's visibility. Hidden, another player's
@@ -498,6 +505,22 @@ export interface MatchFirearm {
   shotRumble(rumble: WeaponRumble | undefined): void;
   roundEffects: NonNullable<import('./netPage').NetPageDeps['roundEffects']>;
   roundImpact: NonNullable<import('./netPage').NetPageDeps['roundImpact']>;
+  /**
+   * Research 91 s23.2 (`./clipEffects`): a clip callback another's body crossed, drawn on that body -- a head-shot
+   * death's blood squirt. `RemotePlayers.setClipCallbacks`'s hook: set here on a `remote` that has it, else by the page
+   * once its bodies are made (`./main` lends its own through closures).
+   */
+  clipCallback: (body: Object3D, name: string) => void;
+  /**
+   * PR 1103's review: another's body gone (`RemotePlayers.setClipCallbacks`' `gone`) -- the effects rooted on it stopped
+   * and their particles gone at once (`Effects.stopUsingNode`; the original's `FUN_00270570`). Lent with `clipCallback`.
+   */
+  clipBodyGone: (body: Object3D) => void;
+  /**
+   * The hub review of 6bb85cf4fe, F2 (a browser adaptation): every effect rooted on a body stopped, its particles gone
+   * (`Effects.stopRooted`) -- a replay's seek (`./matchActions`' seek listener).
+   */
+  stopBodyEffects: () => void;
   /** THREAT-MARKS (`./threatMarks`): the actor's threat state and the HUD's eight alphas, stepped in `aimReticle`. */
   readonly threat: ThreatMarks;
   /**
@@ -560,8 +583,14 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
   const screens = (): boolean => d.net()?.screenUp?.() ?? false;   // no NetPage (offline), never
   /** The two firearm slots' records on the body, 2X applied: `rifle` slot 0 (L1), `pistol` slot 1 (L2). */
   let kitRecs = loadouts.records();
-  // NET-LOOK's review (finding 1): the page's look gate on the room's context, the held weapon's record (`lookContextOf`).
-  walk.setLookContext?.((w) => lookContextOf(kitRecs[w]));
+  /** The held turret's rates (`./look` `MountRates`), or null on foot. */
+  const mountRates = (): MountRates | null => {
+    const id = hands?.turret?.() ?? null, place = id === null ? undefined : d.map()?.turrets?.find((t) => t.id === id);
+    return place ? mountRatesOf(place) : null;
+  };
+  // NET-LOOK's review (finding 1): the page's look gate on the room's context, the held weapon's record (`lookContextOf`),
+  // and on a turret its pitch rate (`mountedLookContext`).
+  walk.setLookContext?.((w) => mountedLookContext(lookContextOf(kitRecs[w]), mountRates()));
   let kitItem: Firearm = 'rifle';
   const kitRecord = (item: Firearm) => kitRecs[SLOT_OF[item]];
   /** The HUD weapon box's icon for a firearm: its record's `IconTextureName` (research 94 §C9). */
@@ -572,6 +601,7 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
    */
   const fire: Fire = new Fire({
     grid: () => walk.grid(), aim: () => walk.fireAim(), tickAim: (at) => walk.tickAim(at),   // LATER 338
+    command: () => walk.nextCommand() - 1,                                    // HS-059 part 1: `Fire.kitTimer`'s commands
     roundSeq: (own) => d.net()?.roundSeq(own) ?? null,                      // LATER 587's second fold: the room's gate, mirrored
     startBody: () => walk.startBody?.() ?? null,                              // LATER 366 (OT.R80): the room's start lines
     muzzle: () => play.muzzle(), reloadSeconds:(family, reloadTime) => play.reloadSeconds(family ?? null, reloadTime ?? 0),   // WEAPON: the rifle in hand (`./play`)
@@ -583,7 +613,7 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
     ...(remote.aimRecords ? { bodyDistances: (from: Vec3, ray: Vec3, reach: number) => remote.aimRecords!(from, ray, reach) }
       : remote.aimBodies ? { bodyDistances: (from: Vec3, ray: Vec3, reach: number) => remote.aimBodies!(from, ray, reach).map((b) => b.distance) } : {}),
     // AD-1 (research 232 section 8): the eye's aim ray's cap, the camera's +0xec -- the map's MID with the view's extension.
-    aimCap: () => cameraAimCap(d.map()?.camera?.mid, zoom.renderView().farExtra),
+    aimCap: () => cameraAimCap(d.map()?.camera?.mid, zoom.renderView(thermalLens()).farExtra),
     launchPoint: () => play.launchPoint(),                                    // M4: a round mode's `firepoint_203`
     look: () => (walk.mode() === 'walk' ? { pitch: (fly.pose().pitch * Math.PI) / 180, stance: walk.posture(), pitchPush: fly.pitchPush() } : null),
     kickPitch: (radians) => fly.addPitch(radians),                             // WEAPON: the kick (`./rifleKick`)
@@ -600,12 +630,14 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
     // D:L476423-476438; `RAISE_ENVELOPE_STEP_READING`). Mounted the turret takes the trigger (`TurretTrigger`'s latch).
     raiseRefused: (): boolean => play.weaponStats().raise.weight < 1,
     inHand: (): boolean => !hands?.itemUp() && !hands?.launcherUp(),   // LATER 179's review (F1): the dry branch reads the hand's item (D:L476574-476590)
+    alive: (): boolean => !walk.isDead(),                              // A02: r0004's dry branch asks the alive bit (FUN_005c7ce0 D4:L518375-518376)
     itemUp: (): boolean => hands?.itemUp() ?? false,                   // GRENADE-RELOAD (research 361 §5): R is the item's slot, not the firearm's
     launcherUp: (): boolean => hands?.launcherUp() ?? false,           // GRENADE-RELOAD fold (research 361 §5): R is the round's slot, not the firearm's
     reloadRefused: (): boolean => reloadRefused(zoom.state()),
     reloadTaken: (): boolean => hands?.reload?.() ?? false,                  // TURRET-AMMO: mounted, R is the turret's (every binding's)
-    // PF-18 (research 218 §2): no reload in the page's own flinch; PF-19 (218 §3): nor inside `Prone cover`.
-    flinching: (): boolean => walk.flinching() || walk.knockCovered(),
+    // PF-18 (research 218 §2): no reload in the page's own flinch; HS-064 part 2 (218 §3.2): nor, offline, in `Prone cover`.
+    flinching: (): boolean => walk.flinching(),
+    knockCovered: (): boolean => walk.knockCovered(),
     climbHolds: (): boolean => walk.climbHolds(),                             // NU-1b B5: no reload begins under a climb (D:L477404)
     reloadCut: () => play.takeReloadCut(),                                    // PF-18 (218 §2.2): the lock ends at the clip's cut
     attachToNode: (path, mark) => d.view()?.attachToNode(path, mark) ?? null,  // EFFECTS: a mark rides a door's leaf
@@ -614,6 +646,7 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
   scene.add(fire.object);
   walk.setReloadLock((cmd) => fire.reloadLocked(cmd));                              // NU-1b B1: the climb's offer asks FUN_005a7ab0
   walk.setReloadingLock((cmd) => fire.isReloading(cmd));                           // L50: the lean's gate asks IsReloading
+  walk.setKitTimer((cmd) => fire.kitTimer(cmd));                                   // HS-059 part 1: a held lean ends under the kit's timer
   /**
    * Research 84 (`./accuracy`, `./zoom`): the gunplay of the firearm in the hand -- its reticle's bloom and climb, where
    * each round goes inside it, its fire modes, and the view states the scope steps through -- each the record's own.
@@ -635,15 +668,9 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
     roundsPerPull: () => roundsPerPull(fireMode),
     interval: (fireWait) => fireInterval(fireWait, fireMode),
     round: (dir, depth) => {
-      // The round goes by the cone sampled as the frame BEGAN, before its reticle tick (SWAPFIRE-CONE-ORDER: FUN_005bd100
-      // caches it into body+0x5dc in the pre-tick pass, `gunFrame`'s `sampleCone`; research 321), then counts. LATER 1141:
-      // `dir` the firepoint-to-aim line and `depth` its depth ratio f (`./fire`): the cone's offsets x 1 / (scale x f), the
-      // climb's cap x f (`./accuracy` `depthRatio`).
-      const out = perturb(dir, accuracy.roundCone(zoom.state(), zoom.magnification(), depth));
-      // The round's row is the body in use, FUN_0058a720(body, 1) (477722): a crouch run knocks the stand row's, and so
-      // does the crouched stop played forward (SWAPFIRE-CROUCH, `WalkMode.stanceInUse`; the room's `ShotCone.round` alike).
-      const stance = walk.stanceInUse();
-      if (accuracy.round(zoom.state(), stance, undefined, depth, zoom.magnification()).dropZoom) dropScope();  // FUN_005c5340: back to first person, the knock kept
+      // The cone's draw and the round's step, the one rule of both pages (`./gunRound`); the drop is this page's own.
+      const { dir: out, dropZoom } = gunRound({ accuracy, zoom, walk }, dir, depth);
+      if (dropZoom) dropScope();                             // FUN_005c5340: back to first person, the knock kept
       // FUN_005c3360 D:L477739-477751: the fired record's motors -- in a round mode the round's (FUN_005c6600 moves the slot
       // to the round's, as `armingRecord` reads it: the M203 HE, not the rifle; the review's F1), else the rifle's.
       const mode = fire.roundMode();
@@ -889,6 +916,8 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
    */
   const handSlotItem = (): number | null =>
     mountedId() ?? (hands?.launcherUp() ? ITEM.LAW : hands?.itemUp() ? hands.handItem?.() ?? null : slotRecord().id);
+  /** Whether a scope on this page's body shows the thermal lens now: its lens, its view range and its aim's cap ask it. */
+  const thermalLens = (): boolean => thermalLensFitted(loadouts.loadout(), handSlotItem());
   /**
    * The zoom's record and hold to the new slot at the switch's press (`Zoom.switchWeapon`; `FUN_005c4b10` writes
    * `+0x824`, D:L478842): a step taken since the last tick goes again against it; the view's effects follow the replay
@@ -1044,7 +1073,7 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
    */
   let mountedTrigger = false;
   /**
-   * TRIGGER-SWAP (Craig's report, 2026-11-09; reading, pending review): a press the hands took (a throwable's, the
+   * TRIGGER-SWAP (Scotho's report, 2026-11-09; reading, pending review): a press the hands took (a throwable's, the
    * launcher's) and not let go since -- the firearm takes it on the first frame they hand it over (`heldPulls`, in
    * `fireFrame`), no new press asked. The original's trigger is the pad's level, stepped every frame whatever is in the
    * hand (`FUN_00594cf0` D:L453543-453567: the controller's +0x118, 2 pressed, 1 held, 3 let go, 0 up), and the firearm's
@@ -1211,8 +1240,17 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
   const pageHidden = (): boolean => page?.hidden === true;
   const onVisibility = (): void => { if (!pageHidden()) effects.retireRounds(); };
   page?.addEventListener('visibilitychange', onVisibility);
+  // Research 91 s23.2 (`./clipEffects`): a clip callback's drawing on its body -- a head-shot death's blood squirt
+  // (`knife_blood_squirt` on `death_stand_head01`-`04`) -- the others' bodies' through their hook, the page's own below;
+  // a hidden tab draws none, as it plays no round's impact.
+  const clipCallback = (body: Object3D, name: string): void => { if (!pageHidden()) clipCallbackEffect(effects, body, name); };
+  const clipBodyGone = (body: Object3D): void => { effects.stopUsingNode(body); };   // PR 1103's review: a gone body's runs stop with it
+  remote.setClipCallbacks?.(clipCallback, clipBodyGone);
+  const stopBodyEffects = (): void => { effects.stopRooted(); };   // the hub review of 6bb85cf4fe, F2: a replay's seek
   const offs = [
     () => page?.removeEventListener('visibilitychange', onVisibility),
+    drawClipCallbacks(play, () => effects, pageHidden),
+    () => remote.setClipCallbacks?.(null),
     () => walk.setStillClip(null),
     fire.subscribe((e) => {
       // PAR-79's review F1 (research 251 s12.3, "PAR-79"): `Fire`'s completed end is its own timer, not the clip's pop --
@@ -1235,6 +1273,7 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
     // on the reload's own clock (`seconds`: the record's ReloadTime still, else the clip's playback; research 150 F2).
     // B-18 (research 150 s5): the rifle's and the pistol's families only (`reloadHolds`) -- the shotgun reload (the bolt's
     // after-shot), the pump and `Rifle m203 reload` hold no mover; the stance waits on their still clip's life instead.
+    fire.subscribe((e) => { if (e.type === 'reloadStart') walk.reloadStarted?.(); }),   // HS-064 part 2: it pops `Prone cover`
     fire.subscribe((e) => { if (e.type === 'reloadStart' || e.type === 'afterShot') walk.holdReload(reloadHoldPeriod(e.family, e.seconds), e.family); }),
     // PAR-19 D04 (research 251 s4.2): a reaction that pops the still reload's clip ends it, the magazine kept
     // (`reloadEndOfBody` maps a knock, a death or a flinch; the hold's `replaced` end -- off the floor -- ends none).
@@ -1274,7 +1313,7 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
     }),
   ];
   /** W2.4 (`./reticle`): the game's rifle reticle, a HUD pass over the world, in walk mode only; the range finder. */
-  const reticle = new Reticle();
+  const reticle = new Reticle({ nameGlyphs });
   // CROSSHAIR-COLOUR (`./crosshairColour`, a browser adaptation, proposed for the owner's ruling): this browser's resting
   // colour for the arms -- Original hands none, the game's own; a named colour or the player's own hex code its tint --
   // read where the reticle is made, so every surface that mounts a firearm draws it (the front end's match, the test
@@ -1428,15 +1467,21 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
     // item 195 and a sniper is at the hand slot (R4P-110, r0004 0x547e50: `thermalLensFitted`), else the scope's own -- one owner, one write a change; none with an item up. PV-7b: the subject's from
     // his state, kit and hand (`PovLens.lens`).
     reticle.setNight(lens ? lens.reticle().night : zoom.view() === 'nightvision');
-    const want = lens ? lens.lens().lens : viewLens(zoom.state(), thermalLensFitted(loadouts.loadout(), handSlotItem()), !!d.map()?.night?.mission, walking && !hands?.itemUp());
+    const want = lens ? lens.lens().lens : viewLens(zoom.state(), thermalLens(), !!d.map()?.night?.mission, walking && !hands?.itemUp());
     // MP62-LENS-FOG's carry (research 456 s5; reading, pending review): a view-state change starts that state's lens animation
     // (`./sights` `lensAnimationOf`; the zoom tick FUN_001f0750 D:L52941-53172), of which the port runs the stops and calls
-    // (`Effects.lensAnimation`): on mp62 the goggles' and the thermal's stop the fog script, the others call it again.
+    // (`Effects.lensAnimation`): on mp62 the goggles' and the thermal's stop the fog script, the others call it again; and
+    // the camera's fog colour (r0004 parity A11): the goggles' (0, 0.02, 0) and the thermal's (0, 0, 0.01), the goggles' seen in one forced capture.
     // When: LENS_ANIM_TRIGGER_PLACEHOLDER; a watched player's view, SUBJECT_LENS_ANIM_ADAPTATION (`lensAnimStart`).
     const lensFrom: LensAnimFrom = lens && subject ? subject.id : 'own';
+    let lensAnimated = false;
     if (!lensAnim || lensFrom !== lensAnim.from || state !== lensAnim.state) {
-      const name = lensAnimationOf(state, lens ? want === THERMAL_LENS : thermalLensFitted(loadouts.loadout(), handSlotItem()), lens ? want === 'to_starlight_scope_lens_fx' : !!d.map()?.night?.mission);
-      if (lensAnimStart(lensAnim, lensFrom, state, name)) effects.lensAnimation(name);
+      const name = lensAnimationOf(state, lens ? want === THERMAL_LENS : thermalLens(), lens ? want === 'to_starlight_scope_lens_fx' : !!d.map()?.night?.mission);
+      if (lensAnimStart(lensAnim, lensFrom, state, name)) {
+        d.refreshFog(null);            // the zoom tick's own write first: `FUN_002d2060(0, 0)`, the base (D4:L57905, D4:L181894-181909)
+        effects.lensAnimation(name);   // then the animation's 69 and 28 (`Effects.setCameraFog`)
+        lensAnimated = true;
+      }
       lensAnim = { from: lensFrom, state, name };
     }
     const step = lensStep(lensOn, want);
@@ -1445,11 +1490,12 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
       if (step.apply === 'goggles') setNightVision(nightLens);   // the lit colours through VU1 command 0x5c (`./nightVision`)
       else setLensRows(step.apply ? lensRows.get(step.apply)?.rows ?? null : null);
       if (step.goggles) {
-        d.refreshFog(step.apply === 'goggles' ? nightLens : null);   // and the fog's colour times the lens's (`cam+0xd0`)
         // Without a place: vtable+0xc (decomp 410944). PV-7b: a subject's only on his own switch while drawn (`voiced`).
         if (!quiet && (lens ? voiced : walking)) sound?.goggles(step.apply === 'goggles');
       }
     }
+    // The rooms' fog-off grey takes the goggles' tint again: a fog write above dropped it (`CameraFog.setTint`; an adaptation).
+    if (lensAnimated || step?.goggles) d.fogTint?.(lensOn === 'goggles' ? nightLens : null);
   };
   /**
    * PV-7b: the reticle pass for the subject (`aimReticle` while one is set) -- the existing setters fed the subject's:
@@ -1668,7 +1714,7 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
     roundEndView: () => { zoom.endRoundView(); },
     // The mode in the hand kept with its firearm first (`spawnKit`'s first line): `renew` re-reads it after a claim.
     takeKit: (l, s, r, f, resumed, added) => {
-      fireModes[kitItem] = fireMode; takeRoomKit(kitTaker, l, s, r, f, added);
+      fireModes[kitItem] = fireMode; takeRoomKit(kitTaker, l, s, r, f, added, isTakenEquipment(resumed) ? undefined : resumed);
       walk.setHeldModels?.(heldWeaponModels(loadouts.tables(), loadouts.loadout()));   // SEGMENT-BODY part 4 (F1): the pickup's kit
       // PICKUP-LINE (`./pickupLine` PICKUP_TEXT_READING): a walk-over's take posts its ammo records' DisplayNames on the small window.
       const table = loadouts.tables();
@@ -1756,8 +1802,8 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
         const wish = fly.groundWish(), slow = zoom.moveScale();
         const sticks = {
           forward: wish.forward * slow, right: wish.right * slow,
-          turn: yawRate / SEAL_TUNING.turnMaxRate,
-          pitch: pitchStickInView(pitchRate, zoom),   // LATER 351, 476: v.y at the look's own scale, no stick gain in the divisor
+          turn: turnStickOf(yawRate, mountRates()),
+          pitch: pitchStickInView(pitchRate, zoom, mountRates()),   // LATER 351, 476: v.y at the look's own scale, no stick gain in the divisor
         };
         accuracy.update(dt, {
           stance: turret ? TURRET_RETICLE_STANCE_READING : (snap.stanceInUse ?? snap.stance), rawStance: turret ? TURRET_RETICLE_STANCE_READING : walk.stance(),
@@ -1768,12 +1814,17 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
       zoom.update(dt);
       recordKnock();                                             // LATER 237: the knock at this frame's command
       // CTL-2: the START menu's open resets the motors and stops the pulse (FUN_00204a40: FUN_00592ac0 D:L61940, the
-      // +0x5e1 bit D:L62000; RUMBLE_MENU_STOP_READING); the scope's pulse (FUN_005b9280 runs only scoped: state >= 4); the
+      // +0x5e1 bit D:L62000; RUMBLE_MENU_STOP_READING), and so does the tactical map's (FUN_0020a780: D:L64810, D:L64829;
+      // set again at its close, FUN_0020a470 D:L64745; r0004 D4:L70326, D4:L70345); the scope's pulse (FUN_005b9280 runs only scoped: state >= 4); the
       // frame's two motor bytes (FUN_005929a0) to the pad (RUMBLE_OUTPUT_ADAPTATION).
       const menuOpen = d.menuOpen?.() ?? false;
       if (menuOpen && !menuWasOpen) rumble.reset();
       menuWasOpen = menuOpen;
       if (snap && !menuOpen && zoom.state() >= 4) pulse.tick(dt, accuracy.state().exertion, zoom.state(), rumble);
+      // HS-074 (research 81 s18): the heartbeat, the pulse's gates but the view's -- strictly over the binoculars' 4
+      // (`FUN_005b9990`, D:L418395-418405); the own body's alone, never a watched subject's (the block is a local
+      // controller's), and stopped by the death (`FUN_00547af0` D:L413074-413079).
+      sound?.heartbeat?.(snap && !walk.isDead() && subject === null && !menuOpen && zoom.state() > BINOCULARS ? accuracy.state().exertion : null);
       rumbleOut(rumble.frame(dt), padActuator());
       // PV-7b: a subject not handed since the last frame (no net's frame ran: PV-5b's undraw never came) is let go here.
       const left = subject !== null && !subjectHanded;
@@ -1906,8 +1957,9 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
         if (f.height > 0) pip = [(bx - nx) * f.width * (448 / f.height), (by - ny) * 448];
       }
       // NU-3b C4, C5 (research 321 sections 4.1-4.2; `FUN_00215c10` D:L69908-70292): the blocked muzzle's grey (the pip's
-      // offset against the bloom's unhalved size), the empty black, the target's colour, its name and a teammate's bar, the
-      // arming grey, the climbing grey. Was: `armingColour('rest', ...)`, the rest and the arming grey alone.
+      // offset against the bloom's unhalved size), the empty dark grey (LATER 2040), the target's colour, its name and a
+      // teammate's bar, the arming grey, the climbing grey. Was: `armingColour('rest', ...)`, the rest and the arming
+      // grey alone.
       // AD-3: the perception's pass first (the controller's, every frame), then the target with its mark; the round's type
       // and the page's side for the ESCORT rule (`FUN_002c30b0`).
       const pick = aimPick();
@@ -1934,6 +1986,9 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
       // (`blocked`: the ARMORY that `pageSpawned` folds into `spawnedOwn`, WEAPON EXCHANGE, the taunts, the loading hold).
       const viewing = subject !== null, walking = walker || viewing, spawned = spawnedOwn || (viewing && !d.blocked());
       reticle.setVisible(reticleShown({ walking, spawned, dead: walk.isDead() && !viewing, tacMap, scoreboard, screenUp }));
+      // SCOREBOARD-SCOPE-MASK (`SCOREBOARD_SCOPE_MASK_OWNER`, the owner's departure, OT.R225): the scope's or the binoculars'
+      // black kept under the scoreboard, where the original hides it with the reticle.
+      reticle.setMaskKept(scopeMaskKept({ walking, spawned, dead: walk.isDead() && !viewing, tacMap, scoreboard, screenUp }));
       // THREAT-MARKS (THREAT_DEAD_FADE_READING): the marks' gate is the reticle's but the death, which hides quads 0-3 only;
       // under the tactical map, the scoreboard and a round screen, hidden with the reticle (THREAT_SCREENS_HIDE_READING).
       // PV-7b: the marks are the watcher's own knowledge: hidden while a subject's view is drawn.
@@ -2032,7 +2087,7 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
     died: () => { zoom.reset(); accuracy.leaveScope(); deathRumble(rumble); },   // CTL-2: FUN_00547af0's motors
     // R4P-234: the base colour into the camera's fog colour (D4:L159790-159797), the goggles still on; UNGATED (MP62-LENS-FOG
     // fold 3, W9: no goggles test, no mp62 test; with the goggles off the capture saw it unchanged, 3/3, as the store
-    // already held the base). `lensOn` stays 'goggles', so `viewFrame` re-tints only on the next change.
+    // already held the base). `lensOn` stays 'goggles', so `viewFrame` writes the fog only on the next change.
     roundEndFog: () => { d.fogRoundEnd?.(); },
     hurt: () => { hurtRumble(rumble); },                                          // j5t3o2iU: FUN_00597b00's motors
     shotRumble: (r) => { shotRumble(rumble, r); },
@@ -2081,6 +2136,9 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
       if (record) threatRelease(from, owner, record.soundRadius * UNITS_PER_METRE);
     },
     roundImpact: (e) => { if (!pageHidden()) effects.onRound(e, null, false); },   // INT-NET-2: the own round's blood, the room's body hit (a hidden tab's: none, `onVisibility`)
+    clipCallback,
+    clipBodyGone,
+    stopBodyEffects,
     turretCone: () => {
       const turret = mountedRecord();
       if (turret) accuracy.setWeapon(turret);                    // the turret slot's record, as `gunFrame` names it each frame
@@ -2117,7 +2175,7 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
       const e: Extract<FireEvent, { type: 'round' }> = {
         type: 'round', weapon: fireWeaponOf(record), from: [...from], to: drawn.to, hit: drawn.hit !== null, rounds: 0,
         normal: drawn.hit ? [...drawn.hit.normal] : null, material: drawn.hit?.material ?? null,
-        ...(drawn.tracer ? { tracer: true as const, tracerKind: 'turret' as const } : {}),
+        ...(drawn.tracer ? { tracer: true as const, tracerKind: 'ally' as const } : {}),
       };
       // R4P-239: the turret's round draws no muzzle flash (r0004 clears the fire point; MOUNTED_MUZZLE_FLASH_READING).
       effects.onRound(e, muzzleCarrier(true, frame ? { node: new Matrix4().fromArray(Array.from(frame)), muzzle: [0, 0, 0] } : null), false);
@@ -2138,7 +2196,7 @@ export function mountFirearm(d: MatchFirearmDeps): MatchFirearm {
       const fresh = tickSubject(s);
       viewFrame(false, same && !fresh);
     },
-    renderView: () => (subject && subjectLens ? subjectLens.renderView() : zoom.renderView()),
+    renderView: () => (subject && subjectLens ? subjectLens.renderView() : zoom.renderView(thermalLens())),
     dispose: () => {
       rumble.reset(); rumbleOut(rumble.bytes(), padActuator());   // CTL-2: no motor left running past the match
       hud.setC4FuseBar(null);

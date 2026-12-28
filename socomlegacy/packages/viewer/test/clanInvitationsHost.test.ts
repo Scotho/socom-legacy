@@ -2,10 +2,10 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { ClanInvitationCommands, DIALOG_EVENTS, LobbyClan, MyClanInvitations, PLAYER_INVITE_NAME_VAR, UiCommandHost, UiVarManager, type ZAnimUiCommand } from '@s2u/ui';
+import { CLAN_INVITE_LIMIT_WORDS, ClanInvitationCommands, DIALOG_EVENTS, LobbyClan, MyClanInvitations, PLAYER_INVITE_NAME_VAR, UiCommandHost, UiVarManager, type ZAnimUiCommand } from '@s2u/ui';
 import { type BriefingRoomTransport, chatReplyOf } from '../src/briefingRoomHost';
 import {
-  CLAN_INVITATIONS_SESSION_LOST, CLAN_INVITE_LIVE_DIALOGS, connectClanInvitations, fetchClanMembershipService, sessionClanMembership, withClanInvitationNotice,
+  CLAN_INVITATIONS_SESSION_LOST, CLAN_INVITE_LIVE_DIALOGS, CLAN_INVITE_LIVE_TRIES, connectClanInvitations, fetchClanMembershipService, sessionClanMembership, withClanInvitationNotice,
 } from '../src/clanInvitationsHost';
 
 /**
@@ -110,6 +110,25 @@ describe('connectClanInvitations: the rows on the session over the transport', (
     expect([events, c.invited.records().map((r) => r.name), clan.member]).toEqual([[], ['bob'], true]);                // an accept leaves the client's clan as it was
   });
 
+  it('a refusal that names a limit reaches the page\'s words; a limit the page does not know, or none, says nothing', async () => {
+    for (const [limit, want] of [['week', CLAN_INVITE_LIMIT_WORDS.week], ['player', CLAN_INVITE_LIMIT_WORDS.player], ['other', null], ['constructor', null], [7, null], [undefined, null]] as const) {
+      const host = new UiCommandHost(), uiVars = new UiVarManager(), clan = new LobbyClan(), events: number[] = [], said: string[] = [];
+      clan.clanId = 12; clan.leader = 'mine'; clan.name = 'Tide';
+      const fetchFn = (async (url: string) => {
+        const op = url.slice(url.lastIndexOf('/') + 1);
+        return new Response(op === 'chat' ? null : JSON.stringify(op === 'account-id' ? { status: 0, accountId: 42 } : { status: -985, limit }), { status: op === 'chat' ? 204 : 200 });
+      }) as unknown as typeof fetch;
+      connectClanInvitations(host, {
+        uiVars, clan, invitations: new MyClanInvitations({ uiVars }), service: fetchClanMembershipService('http://own', fetchFn), ticket: () => 'T1',
+        sessionLost: () => {}, event: (k) => { events.push(k); }, inputString: () => null, say: (text) => { said.push(text); },
+      });
+      uiVars.set(uiVars.add(PLAYER_INVITE_NAME_VAR, null, 1), { type: 'string', value: 'bob' });
+      host.dispatch(cmd('InvitePlayerToClan'));
+      await flush();
+      expect([events, said], String(limit)).toEqual([[], want === null ? [] : [want]]);
+    }
+  });
+
   it('NU-14, the owner\'s case: a known player in no briefing room -- the services\' FindPlayer answers AccountNotFound for him, AccountGetID his account -- is invited: the lookup is AccountGetID, the invitation and its whisper sent, no MP_PLAYER_NOT_FOUND', async () => {
     const host = new UiCommandHost(), uiVars = new UiVarManager(), clan = new LobbyClan(), calls: Call[] = [], events: number[] = [];
     clan.clanId = 12; clan.leader = 'mine'; clan.name = 'Tide';
@@ -179,7 +198,7 @@ describe('frontEnd.ts mounts it (ONL-28; the seat\'s claim of the four lines, HA
     const call = 'connectClanInvitations(this.host, { uiVars: this.uiVars, clan: this.world.commands.clan, invitations: this.world.invitations, service: o.clanMembership, '
       + 'ticket: () => this.lobby?.ticket() ?? null, sessionLost: (t) => { this.lobby?.sessionLost(t); }, event: lobbyEventInto(() => this.machine, this.parts), '
       + 'inputString: (cmd) => this.machine.shell()?.inputString(cmd.anim) ?? null, lobby: this.connect?.lobby ?? null, '
-      + 'dialog: () => this.machine.shell()?.currentName ?? null });';
+      + 'dialog: () => this.machine.shell()?.currentName ?? null, say: (text) => { if (typeof document !== \'undefined\') showPageLine(document, text); } });';
     expect(src).toContain(call);
     expect(src.indexOf(call)).toBeGreaterThan(src.indexOf('connectCreateClan(this.host, {'));
     // INVITE-TICKETLESS: after the world's ticketless registration, so the ticketed rows are the ones the page dispatches
@@ -280,6 +299,45 @@ describe('CLAN_INVITE_LIVE_ADAPTATION, the review\'s F2: the live refresh only o
     r.host.dispatch(cmd('CheckMyInvites'));                                          // the menu's ONSTART init_screen (FUN_0027a3c0)
     await flush();
     expect([r.calls.length, r.events, r.invitations.count, r.c.livePending()]).toEqual([1, [DIALOG_EVENTS['MP_MEDIUS_HAS_INVITES']], 1, false]);
+  });
+
+  it('HS-214: a mark whose request fails is asked again, three times in all; then it stays pending for the menu\'s own ask; not after another login', async () => {
+    let failing = 1, sent = 0, ticket: string | null = 'T8';
+    const invitations = new MyClanInvitations({ uiVars: new UiVarManager() });
+    const answer = fetching(200, { replies: [INVITE] }, []);
+    const fetchFn = ((url: string, init: RequestInit) => (sent++ < failing ? Promise.reject(new TypeError('no network')) : answer(url, init))) as unknown as typeof fetch;
+    const c = connectClanInvitations(new UiCommandHost(), {
+      uiVars: new UiVarManager(), clan: new LobbyClan(), invitations, service: fetchClanMembershipService('http://own', fetchFn), ticket: () => ticket, sessionLost: () => {},
+      event: () => {}, inputString: () => null, dialog: () => 'dlgWorldOfSOCOM.rdr',
+    });
+    c.live();
+    await flush();
+    expect([sent, invitations.count, c.livePending()]).toEqual([2, 1, false]);
+    [failing, sent] = [99, 0];
+    c.live();
+    await flush();
+    expect([sent, invitations.count, c.livePending()]).toEqual([CLAN_INVITE_LIVE_TRIES, 1, true]);
+    sent = 0;
+    c.live();
+    ticket = 'T9';
+    await flush();
+    expect(sent).toBe(1);
+  });
+
+  it('HS-214: an answer that lands after another login never reaches the new session\'s list', async () => {
+    let ticket: string | null = 'T8';
+    const invitations = new MyClanInvitations({ uiVars: new UiVarManager() });
+    const c = connectClanInvitations(new UiCommandHost(), {
+      uiVars: new UiVarManager(), clan: new LobbyClan(), invitations, service: fetchClanMembershipService('http://own', fetching(200, { replies: [INVITE] }, [])), ticket: () => ticket, sessionLost: () => {},
+      event: () => {}, inputString: () => null, dialog: () => 'dlgWorldOfSOCOM.rdr',
+    });
+    c.live();
+    ticket = 'T9';
+    await flush();
+    expect(invitations.count).toBe(0);
+    c.live();
+    await flush();
+    expect(invitations.count).toBe(1);
   });
 
   it('on SOCOM II ONLINE or RESPOND TO INVITES a mark asks the list at once', async () => {

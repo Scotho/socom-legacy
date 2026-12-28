@@ -2,7 +2,7 @@
 
 LATER 294, card (the private board).
 
-**Decided:** layout A, by Dustin, 2026-10-28 at 19:43 Central Time. B and C stay below as the layouts that were considered. Craig's review of this layout is still open.
+**Decided:** layout A, by Dustin, 2026-10-28 at 19:43 Central Time. B and C stay below as the layouts that were considered. Scotho's review of this layout is still open.
 
 The first player-visible slice is in. The Settings list is Game and Launcher (the Theme drop-up is still there; question 7 is open). Game's tabs are Display, Audio, Communication. Launcher's tabs are Controller, Appearance, App, Account, and Mobile when the browser has touch. Controller is the first Launcher tab. Its rows lead with Controller, Stick dead zone, Button mapping and Stance mode, then Overlay button when the overlay supplies it, then the same card rows as before. Nothing else moved: Detail distance is still on Display, the microphone rows are still on Communication, and there is no separate Controls tab. Slice 3 adds three headings and moves no row: This browser above Detail distance on Display and above the microphone rows on Communication, In the game above Controller's card rows. Ids, storage keys and what a row writes are unchanged.
 
@@ -113,11 +113,11 @@ Client and Game as the only two tabs is option C. Dustin chose A. B and C were c
 
 A is the layout Dustin chose. Controller, the browser dead zone, Button mapping and Stance mode are the first rows of the Launcher's Controller tab, and the shoulder buttons stay inside one family. B would only reorder today's one strip. C would make Game one long page.
 
-Craig has not reviewed the choice. Detail distance staying on Display, and the microphone staying on Communication, are the first slice. Moving either is still question 2 and question 3.
+Scotho has not reviewed the choice. Detail distance staying on Display, and the microphone staying on Communication, are the first slice. Moving either is still question 2 and question 3.
 
-## Questions for Dustin and Craig
+## Questions for Dustin and Scotho
 
-1. The Settings list words. Dustin's choice of A uses Game and Launcher. Craig has not confirmed the words.
+1. The Settings list words. Dustin's choice of A uses Game and Launcher. Scotho has not confirmed the words.
 2. Detail distance: stay on Display under a browser heading, or move to the Launcher side?
 3. The microphone rows: on Controller under Voice (as in A), their own Launcher tab, or left beside External whispers?
 4. Stick dead zone and Stance mode are on Controller and on Button mapping. Keep both copies, or keep them only on the mapping screen? Crouch and Prone stay on the mapping screen either way.
@@ -152,7 +152,7 @@ The video lane's rows, from its plan `docs/plans/2026-11-07-video-settings-page.
 
 Against the questions above:
 
-- **Question 2 (Detail distance) is answered by building it, not by a ruling.** Detail distance stays on Display under This browser, as one of `VIDEO_SCHEMA`'s rows, on the launcher and in the overlay (the spec's §4.2 table; VS-2). None of VS.R1-R10 rules on where it sits, so Craig's review of layout A can still move it.
+- **Question 2 (Detail distance) is answered by building it, not by a ruling.** Detail distance stays on Display under This browser, as one of `VIDEO_SCHEMA`'s rows, on the launcher and in the overlay (the spec's §4.2 table; VS-2). None of VS.R1-R10 rules on where it sits, so Scotho's review of layout A can still move it.
 - **Left open:** questions 1, 3, 4, 6, 7 and 8. The video page touches no family, the microphone, the mapping screen, Account, the Theme drop-up or Mobile. Question 5 was answered on 2026-11-07, before the video lane.
 - **The rulings' reach here.** VS.R1-R8 decide which rows exist and how they act. VS.R2 amends CX.R5 and H193's "no frame-rate rows". The frame rate the Inventory lists among `SAMPLE_OPT_CATS`' old prototype rows is still not drawn. Frame cap is the schema's own row. VS.R9 and VS.R10 decide the presets' numbers and the dynamic scale, not where any row sits.
 - **The slice plan is unchanged.** Slices 4 and 5 still wait on their questions. When slice 4 splits the families, the video rows move as one group with Display.

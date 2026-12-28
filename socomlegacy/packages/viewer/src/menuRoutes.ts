@@ -1,7 +1,8 @@
 import {
-  INVITE_ROUTE, NO_ROUTE_SESSION, PREVIOUS_SCREEN, ROUTE_PASS_THROUGH, lobbyInviteOf, menuRouteOf, routeForwardBlocked, routeKey, routePlan, routeReplay,
+  INVITE_ROUTE, NO_ROUTE_SESSION, PREVIOUS_SCREEN, ROUTE_PASS_THROUGH, lobbyInviteOf, menuRouteOf, routeCanonicalStack, routeForwardBlocked, routeKey, routePlan, routeReplay,
   routeSegments, routeStackOfKey, type FrontEndMachine, type RouteGuards, type RoutePlan, type ZAnimUiCommand,
 } from '@s2u/ui';
+import { rememberMenuAddress, wroteMenuAddress } from './menuAddress';
 
 /**
  * The menu flow's routes in the page (ROUTE-01; the online path's plan, OT.R10; web research 129): the browser half of
@@ -32,6 +33,10 @@ import {
  *
  * - **Back cannot leave a game** (`HISTORY_TRAP_IN_GAME_ADAPTATION`): while `inGame` answers true, a Back or a Forward
  *   is refused -- the entry put back, nothing switched, `refused` told.
+ *
+ * - **An entry says whether it was followed** (S2U-322, `./menuAddress`): the entry a page was opened on keeps `followed`
+ *   until the menus move on; every place the router itself writes is remembered, so the launcher can tell a leftover
+ *   address from a link.
  *
  * At `<base>/testroom` the page never reaches this module (`./pageEntry` loads the viewer there, OT.R19).
  */
@@ -88,6 +93,10 @@ export interface MenuRoutesOptions {
   guards?: RouteGuards;
   /** False once the front end is gone: the adapter stops (no write, its listener removed). */
   alive?: () => boolean;
+  /** Browser adaptation. True only while a signed-in Deploy owns the loading screen. */
+  directOnline?: () => boolean;
+  /** An accepted history change invalidates a pending CONNECT before the next game frame. */
+  navigating?: () => void;
   /** `HISTORY_TRAP_IN_GAME_ADAPTATION`: a game is on, so the browser's Back and Forward are refused; absent, never. */
   inGame?: () => boolean;
   /** `HISTORY_TRAP_IN_GAME_ADAPTATION`: told at each refused Back or Forward (the page's notice). */
@@ -127,6 +136,18 @@ function readState(state: unknown): MenuRouteState | null {
   if (!Array.isArray(s.trail) || !s.trail.every(isList)) return null;
   return { depth: s.depth, trail: (s.trail as string[][]).map((t) => [...t]) };
 }
+
+/**
+ * S2U-322: whether the entry of `state` was opened on a followed address (true) or written by the router's own moves
+ * (false; an entry of an earlier build, which has no mark, too); null when the router never wrote it.
+ */
+export function menuEntryFollowed(state: unknown): boolean | null {
+  const s = isRecord(state) ? state[MENU_ROUTE_STATE_KEY] : null;
+  return isRecord(s) ? s.followed === true : null;
+}
+
+/** S2U-322: the state of an entry this page writes for the router to start on, before the router itself does: not followed. */
+export const ownMenuEntry = (): Record<string, MenuRouteState> => ({ [MENU_ROUTE_STATE_KEY]: { depth: 0, trail: [] } });
 
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 const startsWith = (long: readonly string[], short: readonly string[]): boolean => short.length < long.length && short.every((x, i) => x === long[i]);
@@ -180,6 +201,8 @@ export class MenuRouter {
     // replayed when it names the same place and could be entered directly (its dialogs on the disc, no guard refusing).
     const prior = readState(win.history.state);
     const priorKey = prior?.trail[prior.depth];
+    // S2U-322: an address opened from outside is a link's until the menus move on; the hand-over's own is not.
+    const followed = lobby !== null || (menuEntryFollowed(win.history.state) ?? (raw.length > 0 && !wroteMenuAddress(win, raw)));
     if (prior && priorKey && priorKey.length && same(routeSegments(priorKey), plan.segments)) {
       this.depth = prior.depth;
       this.trail = prior.trail;
@@ -188,6 +211,14 @@ export class MenuRouter {
       if (plan.landed === 'exact' && plan.segments.length && stack.every(exists) && !routeForwardBlocked([], priorKey, this.guards)) {
         plan = { ...plan, stack };
       }
+    }
+    // A launcher session can start at the game's persona form. A URL alone never grants this.
+    // Keep the normal LOGIN address until the first visible screen replaces it.
+    if (!lobby && this.o.directOnline?.() && plan.stack.at(-1) === 'dlgNetLogin.rdr') {
+      const stack = routeCanonicalStack('dlgNetPlayerName.rdr');
+      if (stack?.every(exists)) plan = { ...plan, stack };
+      // S2U-322: at an address left behind the entries behind this one are still the browser's: Back counts from here.
+      if (prior) { this.depth = prior.depth; this.trail = prior.trail; }
     }
     this.plan = plan;
     const replay = routeReplay(plan);
@@ -199,7 +230,7 @@ export class MenuRouter {
       this.current = routeKey(plan.stack);
       this.trail[this.depth] = this.current;
     }
-    this.write('replace', lobby ? raw : plan.segments);
+    this.write('replace', lobby ? raw : plan.segments, followed);
     win.addEventListener('popstate', this.onPop);
     return plan;
   }
@@ -228,9 +259,10 @@ export class MenuRouter {
     return [...m.queue.history, shell.currentName];
   }
 
-  private write(kind: 'push' | 'replace', segments: readonly string[]): void {
+  private write(kind: 'push' | 'replace', segments: readonly string[], followed = false): void {
     const { win } = this.o;
-    const ours = { [MENU_ROUTE_STATE_KEY]: { depth: this.depth, trail: this.trail.map((t) => [...t]) } };
+    const ours = { [MENU_ROUTE_STATE_KEY]: { depth: this.depth, trail: this.trail.map((t) => [...t]), ...(followed ? { followed } : {}) } };
+    if (!followed) rememberMenuAddress(win, segments);
     const url = routeUrl(this.base, segments, win.location.search, win.location.hash);
     if (kind === 'push') win.history.pushState(ours, '', url);
     else win.history.replaceState({ ...(isRecord(win.history.state) ? win.history.state : {}), ...ours }, '', url);
@@ -246,6 +278,7 @@ export class MenuRouter {
   /** After each frame: drive the manager towards a Back / Forward entry, else mirror its stack into the address. */
   sync(): void {
     if (!this.live()) return;
+    if (this.o.directOnline?.()) { this.current = null; return; }
     const obs = this.observe();
     if (!obs) return;
     const key = routeKey(obs);
@@ -359,6 +392,7 @@ export class MenuRouter {
     this.trail = st.trail;
     if (this.current && same(target, this.current)) { this.pending = null; return; }
     this.pending = { target, last: null };
+    this.o.navigating?.();
   }
 
   /**

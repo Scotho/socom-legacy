@@ -34,7 +34,7 @@ async function frostfire() {
   const clips = simClipsFromBytes(MOTION!, READERC);
   let now = 0;
   const room = new Room(map, clips, { rules: 'respawn', heldLaunch: true, now: () => now, random: () => 0.5 }, null, kits);
-  room.hello(1, { send: () => {}, close: () => {} }, { type: 'hello', version: PROTOCOL_VERSION, name: 'Craig', map: map.stem }, '', { host: true, side: 'terrorist' });
+  room.hello(1, { send: () => {}, close: () => {} }, { type: 'hello', version: PROTOCOL_VERSION, name: 'Scotho', map: map.stem }, '', { host: true, side: 'terrorist' });
   room.hello(2, { send: () => {}, close: () => {} }, { type: 'hello', version: PROTOCOL_VERSION, name: 'Seal', map: map.stem }, '', { side: 'seal' });
   const navigation = new WalkingNavigation(map, undefined, true);
   const tactics = new TeamTactics(navigation, () => 0.5, { seal: [], terrorist: [] });

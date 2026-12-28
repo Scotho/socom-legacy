@@ -120,13 +120,19 @@ export function wheelAllNumbers(root: Document | HTMLElement): () => void {
   let travel = 0;
   let active: HTMLInputElement | null = null;
   let settle: ReturnType<typeof setTimeout> | null = null;
+  // The wheel has stepped the field's value since it came to it (the Forge review of 2026-12-22, row 44): only then is
+  // there an edit to commit. Travel too small to make a step used to end in a `change` all the same, and a field that
+  // shows a rounded number (a position) was then written back rounded: a prop at 100.4 moved to 100, an undo step
+  // recorded, by scrolling the Inspector across it.
+  let stepped = false;
   const commit = (): void => {
     if (settle !== null) { clearTimeout(settle); settle = null; }
-    const field = active;
+    const field = active, edited = stepped;
     active = null;
     travel = 0;
+    stepped = false;
     field?.removeEventListener('pointerleave', commit);
-    field?.dispatchEvent(new Event('change', { bubbles: true }));
+    if (edited) field?.dispatchEvent(new Event('change', { bubbles: true }));
   };
   const onWheel = (e: Event): void => {
     const w = e as WheelEvent;
@@ -136,9 +142,13 @@ export function wheelAllNumbers(root: Document | HTMLElement): () => void {
     if (doc.activeElement === t) return;                        // being typed in: the browser's own
     const start = scrubStartOf(t);
     if (start === null) return;
+    // Up and down; and sideways where Shift is held (a browser that turns Shift and the wheel sideways, so that "Shift a
+    // tenth" works there too). Sideways travel without Shift is the page's own scroll: not taken.
+    const delta = w.deltaY || (w.shiftKey ? w.deltaX : 0);
+    if (delta === 0) return;
     w.preventDefault();
     if (active !== t) { if (active) commit(); active = t; t.addEventListener('pointerleave', commit); }
-    travel += w.deltaMode === 1 ? w.deltaY * WHEEL_LINE_PX : w.deltaY;
+    travel += w.deltaMode === 1 ? delta * WHEEL_LINE_PX : delta;
     if (settle !== null) clearTimeout(settle);
     settle = setTimeout(commit, WHEEL_SETTLE_MS);
     if (Math.abs(travel) < WHEEL_NOTCH_PX) return;
@@ -152,6 +162,7 @@ export function wheelAllNumbers(root: Document | HTMLElement): () => void {
     const min = t.min === '' ? -Infinity : Number(t.min), max = t.max === '' ? Infinity : Number(t.max);
     const next = Math.min(max, Math.max(min, start + dir * unit * factor));
     t.value = String(Number(next.toFixed(digits)));
+    stepped = true;
     t.dispatchEvent(new CustomEvent<ScrubDetail>('fx-scrub', { detail: { value: Number(t.value) } }));
     t.dispatchEvent(new Event('input', { bubbles: true }));
   };

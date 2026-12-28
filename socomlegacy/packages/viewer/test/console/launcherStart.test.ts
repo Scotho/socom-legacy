@@ -9,7 +9,7 @@ import { prompts } from '../../src/console/render/legend';
 import { mountShell } from './shell';
 
 /**
- * The launcher's START on a normal build (OT.R29, amended 2026-10-20 by Craig: the launcher is excluded from
+ * The launcher's START on a normal build (OT.R29, amended 2026-10-20 by Scotho: the launcher is excluded from
  * controller-only). Enter, Space, the console's OPTIONS key (o) and the original menu START (P, `MENU_KEYS_READING`)
  * press START, and a click on the START button does too, including a release. The development keymap is unchanged:
  * there Enter is still Cross. In-game controls stay a development build's. A browser adaptation (OT.R28).

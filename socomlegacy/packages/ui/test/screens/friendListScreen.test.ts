@@ -163,6 +163,22 @@ describe('GetFriendsList (FUN_00301750, its reply FUN_003017a0, the draw FUN_003
     expect(friendConfirmationRows([{ accountId: 9, accountName: 'y', addType: 0 }])).toEqual([askRow(9, 'y')]);
   });
 
+  it('HS-214 (REQUEST_FAILED_ADAPTATION): a list request that failed keeps the records of the last answer, the ones still drawn; not another session\'s', async () => {
+    let ticket: string | null = 'T1';
+    const r = rows({ friends: [{ id: 7, name: 'Nomad' }] }, { ticket: () => ticket });
+    r.run('GetFriendsList');
+    await flush();
+    r.service.list = () => Promise.reject(new Error('503'));
+    for (let i = 0; i < 2; i++) { r.run('GetFriendsList'); r.run('GetFriendsList'); await flush(); }
+    expect(r.c.records().map((f) => f.accountName)).toEqual(['Nomad']);
+    r.run('GetFriendInfo', '7');
+    expect(r.value('FriendInfoName')).toEqual(str('Nomad'));
+    ticket = 'T2';
+    r.run('GetFriendsList');
+    await flush();
+    expect(r.c.records()).toEqual([]);
+  });
+
   it('FRIEND_LIST_LATEST_REPLY_ADAPTATION: a reply under a ticket no longer held is dropped', async () => {
     let ticket: string | null = 'T1';
     const r = rows({ friends: [{ id: 42, name: 'bob' }] }, { ticket: () => ticket });
@@ -334,6 +350,30 @@ describe('the requests to me: GetFriendInvitations (FUN_003012f0, FUN_00301350),
     await flush();
     expect(r.requests.slice(1)).toEqual([{ op: 'friend-add', body: { accountId: 43 } }, { op: 'friend-list', body: {} }]);
     expect(r.value(FRIEND_LIST_VAR)).toEqual({ type: 'array', value: [friendRow(43, 'Carol', '\xaa', '', '')] });
+  });
+
+  it('r0004: a non-numeric ID sends no add, shows nothing and still answers 1; "0..." sends account 0 (FRIEND_ADD_NUMERIC_READING)', async () => {
+    // r0004 UIAddFriendDirectly 0x0027b050 (D4:L131190-131193); r0001 FUN_00279fb0 (D:L124246-124248) sent atoi of any text.
+    for (const text of ['Carol', '', ' 0', 'x7']) {
+      const r = rows({ invitations: [{ id: 43, name: 'Carol' }] });
+      expect(r.run('AddFriendDirectly', text)).toBe(true);
+      await flush();
+      expect([text, r.ops(), r.events, r.lines]).toEqual([text, [], [], []]);
+    }
+    for (const [text, id] of [['0', 0], ['007', 7], [' 43', 43], ['43abc', 43]] as const) {
+      const r = rows({ invitations: [{ id: 43, name: 'Carol' }] });
+      expect(r.run('AddFriendDirectly', text)).toBe(true);
+      await flush();
+      expect(r.requests[0]).toEqual({ op: 'friend-add', body: { accountId: id } });
+    }
+  });
+
+  it('the port\'s atoi at the edges (FRIEND_ADD_NUMERIC_READING names how r0004\'s strtol differs): "4294967296" wraps to 0, no add', async () => {
+    // The port's answer, not r0004's: r0004 0x00191490 clamps (D4:L17669-17688); its 32-bit view is not settled.
+    const r = rows({ invitations: [{ id: 43, name: 'Carol' }] });
+    expect(r.run('AddFriendDirectly', '4294967296')).toBe(true);
+    await flush();
+    expect(r.ops()).toEqual([]);
   });
 
   it('a refused add back says nothing and asks no list; REJECT: -985, the request dropped, nothing else', async () => {
@@ -566,6 +606,20 @@ describe.skipIf(!HAVE)(`FRIENDS over the machine${HAVE ? '' : ' (no disc and no 
     expect(items(r, 'FriendList')).toEqual([['43', 'Carol', '\xaa', '', '']]);
   });
 
+  // r0004 (lead L380): OnConfirmationListUpdate tests the bare ConfirmationListVar, which r0004's TestUIVar
+  // (0x00279180 D4:L130128-130132, D4:L130150-130152) answers by the requests pending (0x0031eb30). r0001's
+  // (FUN_00278200 D:L123344-123364) found no such variable, so every update returned the open list to CONFIRM FRIEND.
+  it('CONFIRM\'s list open, a second request arrives: the list stays open while a request is pending (FRIEND_INVITATION_TEST_READING)', async () => {
+    const { r } = await friendsPage({ invitations: [{ id: 43, name: 'Carol' }] }, { invitations: true });
+    go(r, 'ConfirmFriend');
+    r.press('CROSS', 6);
+    expect([r.focused(), r.valve('ConfirmListPurpose'), r.valve('ConfirmationListActive')]).toEqual(['ConfirmationList', 1, 1]);
+    r.friends()!.pushed({ kind: 'forward', accountId: 44, accountName: 'dave', addType: 0 });   // the forward: drawn, the list's var updated
+    await r.settle(10);
+    expect(items(r, 'ConfirmationList')).toEqual([['43', 'Carol'], ['44', 'dave']]);
+    expect([r.focused(), listbox(r, 'ConfirmationList').enabled]).toEqual(['ConfirmationList', true]);   // r0001: back on ConfirmFriend
+  });
+
   it('CONFIRM, then NO to #336: no add back', async () => {
     const { r, requests } = await friendsPage({ invitations: [{ id: 43, name: 'Carol' }] }, { invitations: true });
     go(r, 'ConfirmFriend');
@@ -649,6 +703,20 @@ describe.skipIf(!HAVE)(`FRIENDS over the machine${HAVE ? '' : ' (no disc and no 
     r.type('hello');
     await r.settle(10);
     expect(sent).toEqual([{ find: 'bob' }, { messageType: 1, targetId: 42, message: 'hello' }]);
+  });
+
+  it('MESSAGE, then a click on the second friend (LISTBOX_ROW_TAP_ADAPTATION, a NOSELECT list): the focus event fills FriendInfoName first, so the text goes to the friend clicked', async () => {
+    const sent: unknown[] = [];
+    const { r } = await friendsPage({ friends: [{ id: 42, name: 'bob', state: IN_ROOM }, { id: 43, name: 'Carol', state: IN_ROOM }] }, { keyboard: true, whispers: { found: { bob: 42, Carol: 43 }, sent } });
+    go(r, 'MessageFriend');
+    r.press('CROSS', 6);
+    const l = listbox(r, 'FriendList'), first = l.placed.highlight!;
+    expect(r.input.tap(first.x + 100, first.y + first.h / 2 + l.spec.spacing)).toBe('FriendList');
+    r.run(8);
+    expect([l.focus, r.skb!.keyboard.isOpen]).toEqual([1, true]);
+    r.type('hello');
+    await r.settle(10);
+    expect(sent).toEqual([{ find: 'Carol' }, { messageType: 1, targetId: 43, message: 'hello' }]);
   });
 
   it('the way back: TRIANGLE runs goto_menu(PREVIOUS_SCREEN) with SND_DINK; RETURN\'s CROSS switches back with no sound of its own', async () => {

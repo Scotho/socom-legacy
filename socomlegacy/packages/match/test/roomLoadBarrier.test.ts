@@ -326,7 +326,7 @@ describe('ONL-18b: round 1 of a launched game waits for every seated player\'s `
     g.steps(8);
     expect(g.rounds).toEqual([]);
     const second = wire(8);                                        // `NetPage.retry`'s next client, the load carried
-    const back = new NetClient({ url: 'mem', map: 'MP99', name: 'Lima', rules: 'classic', session, socket: () => second, ...(page.loadReported() ? { loaded: true } : {}) }, walk);
+    const back = new NetClient({ url: 'mem', map: 'MP99', name: 'Lima', rules: 'classic', session, socket: () => second, ...(page.loadReported() ? { loaded: page.loadReported()! } : {}) }, walk);
     second.onopen?.({});
     expect(back.id).toBe(8);
     g.steps(COUNT);
@@ -475,8 +475,8 @@ describe('the welcome\'s additive `phase` (the room\'s state; JOIN_DECIDED_PHASE
  * that never sent `loaded` or a command is spawned at round 1 (the ceiling releases the hold; `startRound` spawns every
  * seat), alive, so it counts as living and no elimination decides the round while it stands. Killed (here forced, the
  * line carries no kill events), the round is decided for the SEALs by elimination; the SEAL leaving in the decided hold
- * empties its side, and the one report names the decided winner (`reportEmptied`) with only the terrorist seated --
- * game 14's line exactly. The original's host has no load ceiling (research 179 §6.23: the load state has no timer),
+ * emptied its side, and the one report named the decided winner with only the terrorist seated -- game 14's line exactly.
+ * Since LATER 3320 (`DECIDED_SIDE_EMPTIED_READING`) that report is the round's own, at its end, no longer marked emptied. The original's host has no load ceiling (research 179 §6.23: the load state has no timer),
  * so a console that never loads is never in a started round there: the ceiling's start is the port's adaptation
  * (`LOAD_BARRIER_TIMEOUT_PLACEHOLDER`), and game 14's death cause is not in the line.
  */
@@ -493,7 +493,7 @@ describe('LATER 258: a seat that never loads or sends a command, at the ceiling 
     expect(g.phase()).toBe('play');
   });
 
-  it("killed, the round is decided for the SEALs; the SEAL's leave in the hold gives game 14's one emptied report", () => {
+  it("killed, the round is decided for the SEALs; after the SEAL's leave in the hold the one report, at the round's end, has game 14's winner and seat (LATER 3320: not emptied)", () => {
     type Seat = { account: number; side: string; ghost: boolean };
     const reports: { wins: unknown; emptied?: boolean; seats: { id: number; team: string }[]; signals: { seat: number; commands: number; input: boolean }[]; results?: { winner?: unknown; seats?: Seat[] }[] }[] = [];
     // The bridge's hand-over (its review's F2): seat 1 account 19, seat 2 account 20, as game 14's.
@@ -508,13 +508,16 @@ describe('LATER 258: a seat that never loads or sends a command, at the ceiling 
     expect([room.state.phase, room.state.winner, room.state.reason]).toEqual(['decided', 'seal', 'elimination']);
     expect(reports).toEqual([]);
     g.room.leave(1);                                               // the SEAL leaves inside the decided hold
+    expect([g.phase(), reports.length]).toEqual(['decided', 0]);   // LATER 3320: the result stands; nothing reported yet
+    for (let i = 0; i < TICK_HZ * 60 && g.phase() !== 'over'; i++) g.steps(1);
     expect(reports).toHaveLength(1);
     const [r] = reports;
-    expect([r!.emptied, r!.wins, r!.seats.map((x) => [x.id, x.team])]).toEqual([true, { seal: 1, terrorist: 0 }, [[2, 'terrorist']]]);
+    expect([r!.emptied, r!.wins, r!.seats.map((x) => [x.id, x.team])]).toEqual([undefined, { seal: 1, terrorist: 0 }, [[2, 'terrorist']]]);
     expect(r!.signals.map((x) => [x.seat, x.commands, x.input])).toEqual([[2, 0, false]]);
-    // The line's own words: the decided winner handed over (`reportEmptied`'s decided branch), and the seat seated at the
-    // round's start -- `ghost` false (a takeover's new seat in play would be a ghost: `takeOver` keeps no `playsRound`).
+    // The line's own words: the decided winner handed over, and the seat seated at the
+    // round's start -- `ghost` false (a new seat that had not been in the round would be a ghost of it).
     const round = r!.results![0]!;
-    expect([round.winner, round.seats!.map((x) => [x.account, x.side, x.ghost])]).toEqual(['seal', [[20, 'terrorist', false]]]);
+    // OT.R293: the SEAL, who left after the decision, is in the round's result as if he had stayed.
+    expect([round.winner, round.seats!.map((x) => [x.account, x.side, x.ghost])]).toEqual(['seal', [[20, 'terrorist', false], [19, 'seal', false]]]);
   });
 });

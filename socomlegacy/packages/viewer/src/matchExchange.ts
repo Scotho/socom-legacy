@@ -12,6 +12,7 @@ import { compactPicks, ExchangeStick, WeaponExchange, type MatchGate } from './w
 import type { InputDevice, PromptInfo } from './weaponSelect';
 import type { MenuContext, MenuState } from './weaponSelectState';
 import { equipmentLimitValves } from './equipmentLimit';
+import { bansValves, NO_BANS, pickWithinLimit } from './roomBans';
 
 /**
  * PAR-1 (web research 253): WEAPON EXCHANGE and the dead's prompt as one part both pages mount -- `/testroom`
@@ -38,7 +39,7 @@ export interface MatchExchangeDeps {
   /** The page's side in the match (`./matchCore` `matchSide`). */
   side(): Side;
   /** The runtime kit (`./loadout`): the side's list confirmed, the kit it is replayed from, the pick held, the body's kit. */
-  loadouts: Pick<PlayerLoadout, 'confirm' | 'base' | 'pending' | 'loadout' | 'picks'> & Partial<Pick<PlayerLoadout, 'equipmentLimit'>>;
+  loadouts: Pick<PlayerLoadout, 'confirm' | 'base' | 'pending' | 'loadout' | 'picks'> & Partial<Pick<PlayerLoadout, 'equipmentLimit' | 'roomBans'>>;
   /** On foot in the game (`/testroom`: `playOn && walk.mode() === 'walk'`; the front end: `walk.mode() === 'walk'`): the prompt's only place. */
   walking(): boolean;
   /** The device the prompt's `%c` is drawn for (`./weaponSelect` `InputDevice`). */
@@ -138,9 +139,15 @@ export function mountExchange(d: MatchExchangeDeps): MatchExchange {
     },
     confirm: (pick) => {
       const side = d.side(), ctx = menu.context();
-      const list = d.loadouts.confirm(side, pick, (l) => (ctx ? compactPicks(ctx, d.loadouts.base(side), l) : [...l]));
+      // ROOM-BANS-REFILL: what the pick itself refilled kept within the room's grenade limit, by picks added to the list.
+      const was = ctx ? replayPicks(ctx.arsenal, ctx.valves, ctx.side, d.loadouts.base(side), d.loadouts.picks(side)) : null;
+      const fit = ctx && was && !('refused' in was)
+        ? pickWithinLimit(ctx.arsenal, ctx.valves, ctx.side, was.loadout, pick.slot, pick.id, d.loadouts.roomBans?.() ?? NO_BANS, was.remembered) : null;
+      const refills = fit?.picks.slice(1) ?? [];
+      const list = d.loadouts.confirm(side, pick, (l) => (ctx ? compactPicks(ctx, d.loadouts.base(side), [...l, ...refills]) : [...l]));
       // A list past MAX_LOADOUT_PICKS is not taken: the menu shows the kit held again.
       if (!list) { menu.answer(d.loadouts.pending(side) ?? d.loadouts.base(side)); return; }
+      if (fit && refills.length) menu.answer(fit.loadout);
       d.net()?.requestLoadout(list);
     },
     // QSP-3: the player's own quick slots, and the body's kit for the tags' stale cue (QSP.R5).
@@ -150,14 +157,15 @@ export function mountExchange(d: MatchExchangeDeps): MatchExchange {
   // main.ts:301-304: the menu's world -- the map's arsenal and valves, the page's side; none without the kit tables or a match.
   const context = (): MenuContext | null => {
     const a = d.map()?.arsenal;
-    return a && d.net() ? { arsenal: a.table.arsenal, valves: equipmentLimitValves(a.map?.valves ?? new Map(), d.loadouts.equipmentLimit?.() ?? 0), side: d.side() } : null;
+    // ROOM-BANS: the banned valves closed too (the room refuses a grenade picked past the limit; the menu answers its refusal)
+    return a && d.net() ? { arsenal: a.table.arsenal, valves: bansValves(equipmentLimitValves(a.map?.valves ?? new Map(), d.loadouts.equipmentLimit?.() ?? 0), d.loadouts.roomBans?.() ?? NO_BANS), side: d.side() } : null;
   };
   // main.ts:305-312: kept current on the map, the match and the side.
   let key: unknown[] = [];
   let gone = false;
   const refresh = (): void => {
     if (gone) return;                                  // let go: no context set again (the front end's teardown)
-    const now = [d.map(), d.net(), d.side(), d.loadouts.equipmentLimit?.() ?? 0];
+    const now = [d.map(), d.net(), d.side(), d.loadouts.equipmentLimit?.() ?? 0, d.loadouts.roomBans?.() ?? NO_BANS];
     if (now.every((k, i) => k === key[i])) return;
     key = now;
     menu.setContext(context());

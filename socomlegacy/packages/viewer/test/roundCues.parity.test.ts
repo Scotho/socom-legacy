@@ -9,7 +9,7 @@ import { missionSoundBlocks, parseStreamEntries, streamFile, streamFor } from '.
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import type { StreamPlay } from '../src/audio';
 import type { Team } from '../src/net/protocol';
-import { ownerRespawnRoom } from '../src/net/rules';
+import { authoredRules, ownerRespawnRoom } from '../src/net/rules';
 import { RoundAudio } from '../src/roundAudio';
 import { readTacticalSoundGroups } from '../src/tacticalSounds';
 import { cueNames, roundCuesFromArchive, withObjectiveTexts, type BombStep, type CueStep, type RoundCues } from '../src/roundCues';
@@ -184,16 +184,33 @@ describe('RoundAudio driven by the pinned cues, every map (research 124 §6)', (
       a.setCues(c);
       a.roundStart('terrorist', true, 0);
       run(a, now, 0, 12);
-      // DGR A2 (MISSION OT.R137, DESERT_GLORY_RESPAWN_ADAPTATION): the original never plays a respawn round on Desert Glory
-      // (FUN_002a7560 D:L149405-149431), its script has no start2 and its start is EXTRACTION's -- the owner's respawn room
+      // OT.R137, OT.R282 (RESPAWN_EVERY_MAP_ADAPTATION): the original never plays a respawn round on a map with a mission of its
+      // own (FUN_002a7560 D:L149405-149431): its script has no start2 and its start is the mission's -- the owner's respawn room
       // there plays no intro (none invented). Its classic round's intro is the case above's, unchanged.
       const owners = !c.introRespawn && ownerRespawnRoom(c.map, 'respawn');
+      expect(owners, `${map} is the owner's`).toBe(c.introRespawn === null);
       expect(calls, `${map} intro`).toEqual(owners ? [] : expected((c.introRespawn ?? c.intro)[8]!, 0));
       calls.length = 0;
       now.t = 300;
       a.timeExpired(300);
       run(a, now, 300, 310);
       expect(calls, map).toEqual(expected(c.timeExpired, 300));
+    }
+  });
+
+  it('the Forge (OT.R282 changes what a layout says, never its rules or places): a Suppression layout with respawn on is not told the base map\'s bomb, hostages or VIPs; every other layout keeps its intro', () => {
+    for (const [map, c] of Object.entries(maps())) {
+      if (c.introRespawn) continue;                               // the maps with a respawn intro of their own keep it
+      for (const type of [1, 2, 3, 4, 5]) for (const asked of ['classic', 'respawn'] as const) {
+        const rules = authoredRules(asked, type, map);            // as the Forge's room is made (forge/match.ts, server makeForgeRoom)
+        const { out, calls, now } = recorder(), a = new RoundAudio(out);
+        a.setCues(c);
+        a.roundStart('seal', rules === 'respawn', 0);
+        run(a, now, 0, 12);
+        // MP6 over its own hostages (type 4) already played respawn without its briefing (OT.R137)
+        const silent = asked === 'respawn' && (type === 5 || (map === 'MP6' && type === 4));
+        expect(calls, `${map}, layout type ${type}, ${asked}`).toEqual(silent ? [] : expected(c.intro[0]!, 0));
+      }
     }
   });
 

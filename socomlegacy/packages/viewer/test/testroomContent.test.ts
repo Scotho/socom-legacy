@@ -184,6 +184,15 @@ describe('FP-6 item 5: the test room loads a content map under the load hold', (
 const MAIN = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf-8');
 const body = (from: string, to: string): string => { const a = MAIN.indexOf(from); const b = MAIN.indexOf(to, a + from.length); return a < 0 || b < 0 ? '' : MAIN.slice(a, b); };
 
+describe("XMAS-FIRE-AUDIO: the test room's sound request carries the map reply's borrowed sounds", () => {
+  it("the shown map's askSound passes them and askSound puts them on the request as lend and emitters, as the match's", () => {
+    expect(MAIN).toContain('askSound(mapSource, message.map.path, message.map.archive, message.map.snowFootsteps, message.borrowedSounds);');
+    // SNOW-STEPS-LEND: one lend list with the snow steps' (`soundLendRequest`); a second spread replaced the first.
+    expect(body('function askSound(', '\n}\n')).toContain('...soundLendRequest(snowFootsteps, borrowed)');
+    expect(body('function askSound(', '\n}\n')).not.toContain('snowStepRequest(');
+  });
+});
+
 describe('FP-6 item 5: main.ts wires loadContent beside load', () => {
   const content = body('const loadContent = ', '\n  }, layout);\n};\n');
   it('the content path is a chunk of its own: main.ts imports its values only dynamically (S3b item 8\'s reason)', () => {

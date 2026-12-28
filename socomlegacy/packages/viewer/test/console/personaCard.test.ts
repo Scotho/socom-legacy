@@ -299,7 +299,7 @@ describe("the card's states through the console's adapter, over the real store (
     await flush();
     const v = a.personas();
     if (v.kind !== 'ok') throw new Error(v.kind);
-    expect([v.empty, v.slotLine, v.create.kind]).toEqual(['No persona on the card yet', 'Personas from memory card slot 1', 'ready']);
+    expect([v.empty, v.slotLine, v.create.kind]).toEqual(['No profiles saved on this card', 'Memory card 1', 'ready']);
     const made = a.create({ name: 'Viper', town: '', gender: 0 });
     expect(made.ok).toBe(true);
     const e = a.editor(made.id!);
@@ -327,6 +327,12 @@ describe("the card's states through the console's adapter, over the real store (
     expect(a.personas().kind).toBe('unreadable');
     expect(a.setPhrase('taunts', 0, 'x').ok).toBe(false);
     expect(a.create({ name: 'Viper', town: '', gender: 0 }).ok).toBe(false);
+    a.open('persona', 2);
+    expect(a.create({ name: 'Viper', town: '', gender: 0 }).ok).toBe(true);
+    a.open('persona', 1);
+    expect(a.personas().kind).toBe('unreadable');
+    expect(a.create({ name: 'Hawk', town: '', gender: 0 }).ok).toBe(false);
+    expect(cardProfileEdits(slots).atSlot(2).personas().map(p => p.NAME)).toEqual(['Viper']);
     expect(reread(slots).result.malformed).toBeDefined();
     a.dispose();
   });

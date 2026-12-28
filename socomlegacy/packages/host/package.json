@@ -1,0 +1,10 @@
+{
+  "name": "@s2u/host",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The host's supervisor (the server split, SA-5): its manifest only until SA-5 fills it",
+  "engines": {
+    "node": ">=22"
+  }
+}

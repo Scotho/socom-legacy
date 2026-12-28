@@ -70,9 +70,7 @@ As built: the room keeps its drops in `WorldDrops` (`match/src/worldDrops.ts`), 
 (`'weapon'` / `'ammo'`), `item` (a weapon's id) or `entries` (a bundle's), `at`, `yaw` (degrees, the walker's), `from`
 (the dropper's id). `did` is a serial from 0 at each cleared air, never given twice within it -- `PROJECTILE_ID_READING`'s
 rule for `pid` (PF.R15, 231 s2): the room is the one owner of every drop, so the original's owner-and-serial packing has
-no work to do. A claim cannot reach a later round's drop of the same `did`: the claim names its command (`seq`), and a
-command from before the round's spawn is past `FIRE_ARRIVAL_JITTER_TICKS` (`'stale'`); a `did` given this round and gone
-is `'taken'`, one never given `'gone'`. Every page is told each drop (`drop`), its removal (`taken`) and a bundle's
+no work to do.  Every page is told each drop (`drop`), its removal (`taken`) and a bundle's
 residual (`drop` again under its `did`, which the page replaces).
 
 ## 2. The death's drops
@@ -186,16 +184,10 @@ to the 400 bound measured from that position plus `+0x14b0` (the add D:L463683; 
 D:L463779, D:L463783-463784) -- not from the feet
 *(corrected 2026-11-23, NC-3 r73)*.
 
-As built (`WorldDrops.judge`, in order; each refusal tallied `pickup: <why>`, INT.R5's report to the requester): the seat
-alive (`'not alive'`), the round in play (`'over'`), not mounted (`'mounted'`), the command within
-`FIRE_ARRIVAL_JITTER_TICKS` of the seat's latest and in the cone's frames (`'stale'`), the drop lying (`'taken'` /
-`'gone'`), a weapon (`'kind'`: a bundle is walked over), the frame's feet within 20 u of the drop (`'reach'`,
-`PICKUP_REACH_READING`; the original's measure is the actor plus `+0x14b0` and the aimed point, above: a port
-departure, routed, NC-3 r73), its velocity under 32 u/s (`'speed'`, `PICKUP_SPEED_READING`), the frame may fire (`'nofire'`),
-not swapping (`'swapping'`), not behind the binoculars (`'binoculars'`; the original's test is a rocket launcher in
-hand, fire class 4, not the binoculars: a port departure, routed *(corrected 2026-11-23, NC-3 r17)*) -- `PICKUP_MOTION_GATE_READING`: PF-17's
-`AimFrame.fire` stands for `FUN_005a7de0`, and the rest of `FUN_005a81d0`'s state map is A02's owed. One predicate,
-shared with the fire: no second `alive && near` (194 L74). The family last (`'family'`, s3.3).
+The original's measure is the actor plus `+0x14b0` and the aimed point, above; its hand test is a rocket launcher in hand,
+fire class 4, not the binoculars *(corrected 2026-11-23, NC-3 r17)*.
+
+This part isn't published.
 
 ### 3.3 The same-family replacement
 
@@ -316,6 +308,71 @@ page's equipment rings on the wire and the line a take posts (`PICKUP_TEXT_PLACE
 entries keep the port's remainder (`AMMO_TRANSFER_PLACEHOLDER`). Held by `bundleEquipment.test.ts`: the rig's three walks
 of 2026-11-15 (capture, pending review: the same-item top-up, the HE into a spent M203 FRAG slot, no slot for the HE)
 and the rules (unit tests).
+
+### 4.1 r0004's launcher-round gate (R0004-GATES row 1, 2026-12-14; reading, re-read by its fresh review)
+
+The r0004 parity ledger's section 6 item 9 (CanPickup `r0004:0x005c1280`, HasLauncherForPickup `r0004:0x005c1040`,
+both MISSING at v0.4.42). Read on both exports by the lane's builder; re-read whole at the r0004 source (and r0001's
+`FUN_005ba770`) by the row's fresh reviewer, 2026-12-14: PASS WITH FINDINGS, every constant, the order and the return
+matching -- a reading.
+
+- **r0001.** The ask `FUN_005ba770` takes the same-item slot's room test when the kit holds the entry's item
+  (D:L472871-472897, D:L473003), else goes straight to the free-slot search (D:L472898).
+- **r0004.** CanPickup `FUN_005c1280` keeps the same-item branch (D4:L514540-514566, its room test `FUN_005c0e40`), but
+  before the free-slot search asks HasLauncherForPickup (D4:L514567) and returns 0 when it refuses (D4:L514673). It is
+  CanPickup's one caller of it, and CanPickup's one caller is the ask over a stash's entries (`FUN_005c24c0`, D4:L515258):
+  the take (r0004 0x5c1b30) does not call it.
+- **HasLauncherForPickup** (D4:L514420-514503) reads the entry's item (`+0x7c`) and tests only an item whose class
+  (`FUN_003f3cb0`, r0001's `FUN_003d1a60`) is 0xab -- the launcher rounds 171-184 -- or the item 0xba, the RPG round
+  (D4:L514430-514432). Such a round passes when one of four tests holds, each a walk of the kit's slots below its count
+  (`+0x82c`) for a record of one item: the M79 (0x8f) and the round in group 1 of `FUN_003e7ca0`; the MGL (0x8e) and
+  group 2; the RPG-7 (0x92) and the round 0xba; the F2000 (0x3f) and group 5 (D4:L514435-514497). Otherwise it refuses
+  (D4:L514496). Every other item passes (D4:L514502). `FUN_003e7ca0` (D4:L342952-342984; identical to r0001's
+  `FUN_003c5b20` by the revision map) puts group 1 at 176-179, group 2 at 171-175, group 5 at 181-183 -- viewer
+  `firearms.ts` `roundFits` for those three carriers.
+- **What follows, as decompiled.** A kit with none of the four takes no launcher round it holds no slot of: the entry
+  is not asked for, so it is not granted and stays in the stash. The rounds 180 and 184 are in no group: refused to
+  every kit without a same-item slot. The LAW HEAT (0xb9) is not this gate's (class 0xb9; r0004's take has its own
+  0xb9 test, the LATENT note in `pickups.ts`). And the M203 rifles (52, 61) are not among the four: a kit whose only
+  carrier is the M16A2-M203 or the M4A1-M203 is refused an M203 round of a kind it holds no slot of (in r0004 its own
+  FRAG in slot 3 still takes the same-item branch). That last reading is unexpected enough that a capture should check it.
+- **The port.** `hasLauncherForPickup` and the ask's test in `takeEquipment` (`PICKUP_LAUNCHER_ROUND_GATE_READING`,
+  server `pickups.ts`). Today no stash the port builds carries a launcher round (`BUNDLE_SLOTS_PLACEHOLDER`), so the gate
+  holds the take's rule for when one does; before it, such an entry would have been asked, granted and cleared whole
+  (no throwable record to install), losing the round. Held by `pickupLauncherRoundGate.test.ts` (unit, synthetic).
+  **The round's own ring (Codex's review C62, F1, fix before landing, 2026-12-14; reading, pending review).** The first
+  build left two older gaps under the gate: the same-item test asked `EquipmentSlots`, where a launcher round has no ring
+  (`equipmentSlotsOf` keeps throwable, placed and C4 slots only), so a refill with room was refused where r0004 runs its
+  room test on that slot's ring (`FUN_005c1280` D4:L514540-514566 -> `FUN_005c0e40` D4:L514398-514404); and a new
+  compatible round was granted but never installed (no throwable record), the walk then clearing the entry -- the round
+  lost. Now `takeEquipment` takes a taker's `RoundRings` (server `pickups.ts`; the walk lends the seat's `KitRounds` by
+  slot, `KitRounds.slotRing`): the same-item room test is `EquipmentSlots.room`'s rule on the round's ring (its own
+  NumMags, the loaded magazine passed over from 2), and a new round is installed (the record at the slot, an empty ring:
+  a fresh ring is full) and poured (`pourMagazines`). A round installed over a spent throwable or charge slot drops that
+  item's ring (the walk rebuilds `EquipmentSlots` as the claim does). A taker with no `RoundRings` takes no launcher
+  round. Held by `pickupLauncherRoundGate.test.ts` (unit: the kit, the ring's rounds and the stash asserted, through
+  `takeEquipment` and through `WorldDrops`' walk).
+  **Codex's review C82 of H1 (2026-12-14; reading, pending review).** (Item 3) a new round is asked only where its
+  ring can be made -- the arsenal's record of a round class, as `KitRounds` builds one -- so a granted entry always has a
+  ring; and the walk rebuilds the round rings BY SLOT (`roundsKeptBySlot`), so two slots of one round keep their own
+  counts (the by-item rebuild gave both the first's ring). (Item 4) r0004's take refuses a rocket round (category 0xb9)
+  to a kit holding no rocket launcher after the ask passed it (`FUN_005c1b30` D4:L514859-514878): nothing is installed,
+  and the caller clears the granted entry as every granted one. (Item 2, NOT changed, for the main controller's ruling)
+  two compatible rounds asked against one free slot are both granted; the first installs, the second finds no slot and
+  is cleared whole: that is the original's flow as R142 read it (the grant `FUN_0059e580`, the whole clear `FUN_003cfc40`
+  after the take, with `PICKUP_CLEAR_INDEX_GUARD_PLACEHOLDER`'s caveat), where Codex reads it as a defect; pinned as it
+  stands. Held by `pickupLauncherRoundGate.test.ts` through `WorldDrops`' walk (the kit, each slot's rounds, the stash).
+  **Still latent, and why.** No stash on any shipped map can offer a launcher round today: stashes come only from a death
+  (`dropsOf`: the firearm rings and the throwable and charge rings, `BUNDLE_SLOTS_PLACEHOLDER`; the MISSILE class left out)
+  and from a claim's replaced slot (its firearm ammunition). **Named, not built:** the page is not told a round ring's
+  count after a walk-over take -- the room's `kit` carries the loadout, the firearm rings and the equipment rings, not the
+  round rings, and the page rebuilds its `KitRounds` only at a spawn and a launcher claim -- so when a stash first carries
+  a round, the page's count would lag the room's. Telling it is a wire field (a guarded class); owed with the bundle that
+  first carries a round (`PICKUP_ROUND_RING_TOLD_PLACEHOLDER`, note only).
+- **Settles to proven.** A capture on r0004 (any map): a rifleman with no launcher walks over a stash holding a GL or
+  M203 round -- the round stays; an M79 holder over the same stash takes it; and an M4A1-M203 carrier whose slot 3 holds
+  an M203 FRAG over a stash holding an M203 HE -- the reading says the HE stays. Record the kit before and after (the
+  HUD's equipment) and the stash's entries.
 
 On the page, `Fire.takeWeapon(record, rounds)` sets the record in the hand and exactly the ring the room sent
 (`MagazineRing.from`), forgetting the replaced weapon's stowed ring; `Fire.setRing(record, slots, replaced?, only?)` sets a
@@ -445,6 +502,7 @@ lines), `matchCore.test.ts` (the pinned switch). The browser run from the lobby 
 
 | name | where | status |
 |---|---|---|
+| `DROPPED_SCOPE_PLACEHOLDER` | viewer `sights.ts` (`dropCopy`) | `'the plain scope'` (2026-12-22), for another player's dropped sniper rifle. The original puts the held weapon's own node into the world (`FUN_0059f730` D:L458417-458438; r0004 the same), so a dropped rifle keeps its thermal scope (reading, pending review); the page's own is drawn so, from its own kit. The port's drop message doesn't carry the dropper's kit. Every other part goes by the item (`FUN_005b82e0`, `FUN_005c0250`: the 552SD its suppressor, the 552 none). Owed: the dropper's thermal scope in the drop's message |
 | `DROP_RESPAWN_RULE_READING` | server `pickups.ts` (`room.ts` `kill`) | `'classic only'`: `FUN_005a0040` returns on game `+0xdc` (D:L458657-458659), set only by the respawn option on type 5 (`FUN_002a7560` D:L149415-149433); a classic waiting room drops nothing. Owed: capture B (a respawn-mode death) |
 | `DROP_CONTENTS_READING` | server `pickups.ts` | `'weapons + one bundle of the ten entries, cleared'`: `FUN_005a0040` D:L458686-458702, `FUN_005ba040` D:L472580-472672 (the sum to `FUN_003cfef0` D:L472624; the port keeps the sum, by ammunition, since 2026-11-13: s2.3, `PICKUP_AMMO_MATCH_READING`; was the split). Owed: capture B (the pickup object's ten slots) |
 | `LAUNCHER_DROP_READING` | server `pickups.ts` | `'with its round'`: the launcher only with 0xb9/0xba present (D:L458675-458683, the drop D:L458705-458706); not claimable this sprint (194 L76). Owed: the launcher's own case |
@@ -460,6 +518,8 @@ lines), `matchCore.test.ts` (the pinned switch). The browser run from the lobby 
 | `PICKUP_SLOTCOST_SECOND_SLOT_PLACEHOLDER` | server `pickups.ts` | `'a second slot 2-4 other than the first, left as it is'` (R142): `FUN_005bb000` D:L473286-473340 (SlotCost `+0x27c`, `FUN_003c5960` D:L322610-322614); whether the second may be the first (D:L473293 against D:L472952; the review F5) and that nothing is written into it are unread. Owed: 0x5bb338-0x5bb4c8 against 0x5ba9f8-0x5bab88, or a rig take of a Satchel bundle with one and two free slots |
 | `PICKUP_EQUIPMENT_SLOT_PLACEHOLDER` | server `pickups.ts` | `'the five-slot kit, EQUIP_NONE a record'` (R142): past the count the search answers the count (the review F1); left: a count-4 kit whose slot 4 is neither spent-and-unprotected nor EQUIP_NONE finds none (D:L473245), and whether the original's empty slots hold 0xff records. Owed: the disassembly at 0x5bb2xx, a rig take by a kit with an empty slot |
 | `PICKUP_EQUIPMENT_POUR_READING` | server `pickups.ts` (`takeEquipment`; viewer `equipmentSlots.ts` `room`, `pour`) | `"as a firearm's: the loaded one skipped from 2 magazines"` (R4P-219, 2026-11-24; reading -- r0004 cites CONFIRMED by atlas-parity 2026-11-24 -- was pending review; *was* `PICKUP_EQUIPMENT_POUR_PLACEHOLDER`, R142): r0004's pour `FUN_005c0c20` D4:L514322-514323 and its ask `FUN_005c0e40` D4:L514401-514403 (r0001's `FUN_005ba3d0` D:L472718-472773 and `FUN_005ba5b0` D:L472779-472837 have no skip) pass over the slot's current magazine (`+0x684`) when the record's own `NumMags` is 2 or more, with no class test, so an equipment slot's ring takes it as a firearm's; the port's ask (`room`'s `skipLoaded`) and its take agree. That `+0x684` is every slot's current-magazine word is inferred from the slot-generic index. No throwable or charge record has `NumMags` 2. Owed: a fresh reviewer's re-read at r0004 |
+| `PICKUP_ROUND_RING_TOLD_PLACEHOLDER` (*note only*) | server `worldDrops.ts` `tellKit`; viewer `matchFirearm.ts` `takeKit` | the page not told a launcher round ring's count after a walk-over take (s4.1, C62 F1): the room's `kit` carries no round rings and the page rebuilds `KitRounds` only at a spawn and a launcher claim. Latent: no stash carries a round. Owed: a wire field with the bundle that first carries one |
+| `PICKUP_LAUNCHER_ROUND_GATE_READING` | server `pickups.ts` (`hasLauncherForPickup`, `takeEquipment`'s ask) | `'a launcher round or the RPG round only with its launcher in the kit'` (R0004-GATES row 1, 2026-12-14; reading -- re-read at the source by the row's fresh review, 2026-12-14, PASS WITH FINDINGS; was pending review; s4.1): r0004's CanPickup `FUN_005c1280` asks HasLauncherForPickup `FUN_005c1040` (D4:L514420-514503) with no same-item slot (D4:L514567-514568) and refuses on 0 (D4:L514673); a class-0xab round or 0xba passes only with the M79 and `FUN_003e7ca0` group 1, the MGL and group 2, the RPG-7 and 0xba, or the F2000 and group 5 (D4:L342952-342984); r0001's `FUN_005ba770` has no such ask (D:L472898). The M203 rifles are not among the four. The same-item room test and the new round's install now use the round's own ring (C62 F1, s4.1). Owed: the capture of s4.1 |
 | `PICKUP_TEXT_PLACEHOLDER` | viewer `pickupLine.ts` (`pickupLines`, posted by `matchFirearm.ts` `takeKit` through `Hud.postSmallMessage`) | `'no take sound; the +0xc0 gate read as the room telling only the taker its kit'` (PICKUP-LINE correction 1, 2026-11-22: the string is `PICKUP_TEXT_READING`; *was* `'the taken entry's ammo name on the small window, not the window's latest line again; no sound'`, PICKUP-LINE 2026-11-20, and before that `'no line posted'` in server `pickups.ts`, R142): `FUN_005bb000` returns when nothing was taken (D:L473356-473358), plays the kit's `+0x888` sound for every character's take (D:L473359-473362), and posts on the small message window `0x437060`, colour 0, only when the character's `+0xc0` answers its virtual `+0x2c` (D:L473363-473374); the page posts from the room's `kit`, which only the taker's page is told. The sound is not played; the gate's vtable is unread. Owed: the `+0x888` object's set-up and vtable `+0x14`, the `+0xc0` object's vtable `+0x2c`; the rig's audio for a take |
 | `PICKUP_TEXT_READING` | viewer `pickupLine.ts` (`ammoNameOf`, `pickupLines`; scene `arsenal.ts` `ammoDisplayNames`) | `"the ZAMMO record's DisplayName (ammo +4, FUN_003cedb0), the disc's bytes"` (PICKUP-LINE correction 1, 2026-11-22; reading, pending review): the post reads the ammo record's `+4` (`FUN_003d4550` D:L326665-326669), filled by the ammo loader `FUN_003cedb0` from `DisplayName` (D:L322655-322659, `FUN_003d4650` D:L326753-326765; its `InternalName`, key 0x3fc638, goes to `+0` by `FUN_003d46b0`, D:L322650-322654); 7 of the disc's 39 `ZAMMO` records differ from their `InternalName` (research 101 PF-34 lists them), the rig's "M67 Ammo" and "HE Grenade Ammo" the same in both. A record without `DisplayName` gets the loader's own default "NOT FOUND" (D:L322642-322643, the fallback D:L322655-322658; scene `AMMO_DISPLAY_NAME_DEFAULT_READING`, its own row, re-read 2026-11-22); `ammoDisplayNameOf`'s `InternalName` fallback is the port's own, for an arsenal with no name table (hand-built tests). Owed: a rig frame of a smoke or M79 take |
 | `AMMO_DISPLAY_NAME_DEFAULT_READING` | scene `arsenal.ts` (`arsenalOf`, `ammoDisplayNames`) | `"NOT FOUND"` (PICKUP-LINE's re-read, 2026-11-22; reading, pending review): the ammo loader `FUN_003cedb0` copies its own default string "NOT FOUND" into a local (D:L322642-322643) and, when a `ZAMMO` record lacks the `DisplayName` key (0x3fc648), stores that default at the record's `+4` (D:L322655-322658); `arsenalOf` maps such a record to "NOT FOUND". Unreachable on the disc if all 39 records carry the key (scene `test/arsenal.test.ts`, 39 names read). `ammoDisplayNameOf`'s `InternalName` fallback is the port's own, for an arsenal with no name table (hand-built tests). Owed: a fresh reviewer's re-read |
@@ -472,7 +532,7 @@ lines), `matchCore.test.ts` (the pinned switch). The browser run from the lobby 
 | `DROP_LIFETIME_READING` (was `DROP_LIFETIME_PLACEHOLDER`, renamed by NU-4 D1, 2026-10-14) | server `worldDrops.ts` | `'round'`: no expiry online -- the 60 s timer laid and run offline only (research 317 R317.6: `FUN_00541700` D:L408887-408888, D:L408909-408910; `FUN_002aa490` D:L151163-151165); swept at the result (`DROP_SWEEP_AT_RESULT_READING`, research 317 §6) and cleared with the air (a round's start, the abandon). Was: "expiry not read (194 L78). Owed: capture B (a drop watched through a long round)". Owed: research 317's capture A (H224) |
 | `DROP_OWNER_DEPARTURE_PLACEHOLDER` | server `worldDrops.ts` | `'stays'`: a departed dropper's drops stay claimable under his id; the original's routing to a departed owner not read (194 s2). Owed: capture B (a quitter's drops) |
 | `PICKUP_REACH_READING` | viewer `net/pickupRules.ts` | 20 units, 3D from the feet (the port's; the original's measure is in s3.1: a departure, NC-3 r73) (`FUN_00541f10(20.0)` D:L452526, D:L452533; `FUN_005a9c70` / `FUN_005a9f40`, bound 400). The weapon candidates are held to that bound from the actor's position plus `+0x14b0`, not the feet; the reticle's is searched around the aimed point `+0x3c0` (D:L463660, D:L463693, D:L463673-463679, D:L463752-463769; s3.1 *(corrected 2026-11-23, NC-3 r73)*) |
-| `PICKUP_SPEED_READING` | viewer `net/pickupRules.ts` | 32 u/s, squared 3D (`FUN_005a81d0` D:L462753-462767, ELF 0x6508a0) |
+| `PICKUP_SPEED_READING` | viewer `net/pickupRules.ts` | 32 u/s, squared 3D, exactly 32 allowed (`FUN_005a81d0` D:L462753-462767, ELF 0x6508a0; r0004 `FUN_005adef0` D4:L503832-503835). The page's prompt asks it too since 2026-12-22 (reading, pending review): over it the offer's builder looks for no weapon (D4:L493405), so no TAKE shows, neither candidate, and the 3 s hold does not run down (D4:L493409-493416). *Was:* the room's judge alone, the prompt shown to a running player and the press refused |
 | `PICKUP_MOTION_GATE_READING` | viewer `net/pickupRules.ts` (`worldDrops.ts`) | `'fire capability'`: PF-17's `AimFrame.fire` for `FUN_005a7de0(actor, 1, 0)`, plus not swapping, not the binoculars, not mounted (the original's is a rocket launcher in hand, fire class 4, not the binoculars: a port departure, s3.1, NC-3 r17). Owed: A02's full state map |
 | `PICKUP_ROUTE_READING` | viewer `net/pickupRules.ts` | `'owner routed (original); the room (port)'`: `FUN_0059f610` D:L458314-458332, `FUN_002ba2c0` D:L159878-159892; 194 L70, L74 |
 | `DROP_SAME_TICK_READING` | viewer `net/pickupRules.ts` | `'lower seat id'` (= `FIRST_REQUEST_WINS_READING`, PF.R28). Owed: capture B (two simultaneous requests) |

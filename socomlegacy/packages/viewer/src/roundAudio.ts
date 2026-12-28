@@ -1,7 +1,11 @@
 import type { StreamPlay } from './audio';
 import type { DecidedWire, EscortLine, Team } from './net/protocol';
+import { TICK_HZ } from './net/protocol';
 import type { BombCueKind, BombStep, CueStep, HostageCueKind, RoundCues, TeamCode } from './roundCues';
+import { resultLinesOf } from './resultLineMix';
 import { ownerRespawnRoom } from './net/rules';
+import { replayingKept } from './net/keptEvents';
+import type { PerimeterCue, PerimeterStop } from './perimeterCues';
 
 /**
  * The round's streamed audio (socomlegacy/docs/research/124 §6; an interim slice of PLAT-22): the team intro, the
@@ -44,6 +48,12 @@ export interface RoundAudioOut {
   music(name: string): StreamPlay;
   /** A stream on a voice of its own (the result line, a plain 0x80 play). */
   voice(name: string): StreamPlay;
+  /**
+   * H48 (`./resultLineMix`; the owner's word, a recorded preference): the round-result announcement -- the winner speech,
+   * the map's elimination lines (`resultLinesOf`) wherever a branch speaks them -- for its level and the slot's duck
+   * (`GameAudio.playResultLine`); absent, `voice`.
+   */
+  resultVoice?(name: string): StreamPlay;
   stopMusic(): void;
 }
 
@@ -135,6 +145,8 @@ export class RoundAudio {
    */
   forgeEscortLines = false;
   private cues: RoundCues | null = null;
+  /** H48: the map's round-result announcement lines (`resultLinesOf`), handed to `RoundAudioOut.resultVoice`. */
+  private resultLines: ReadonlySet<string> = new Set();
   private queue: Due[] = [];
   private decided = false;
   /** LATER 125 (F1): each kill one-shot's count this round -- the copy it plays (`HostageCue.copies`). */
@@ -152,7 +164,32 @@ export class RoundAudio {
    * output or let go (null: none, or closed by `reset`). The record is the round's own: cues that go and come back
    * (`setCues(null)` then cues) never give a round a second intro, whatever the page's wiring.
    */
-  private round: { team: Team | null; respawn: boolean; at: number; introDone: boolean } | null = null;
+  private round: { team: Team | null; respawn: boolean; at: number; introDone: boolean; variant: string | undefined } | null = null;
+  /** LATER 2303 (`./perimeterCues`): the map's perimeter watchers by their valve, and the valves breached this round. */
+  private perimeterByValve = new Map<string, PerimeterCue>();
+  private breached = new Set<string>();
+  /**
+   * LATER 2303, the review's (1) and (4): the round decided for the watchers, and a bomb result's moment, side and local
+   * team (`PerimeterCue.afterBomb`). With `breached`, kept through `reset`'s stop-all (the round's screens) until the next
+   * `roundStart`: the round's closure and its valve history are the round's own.
+   */
+  private perimeterClosed = false;
+  private perimeterResult: { kind: 'defused' | 'detonated'; owner: Team; team: Team | null; at: number; tick: number | null } | null = null;
+  /**
+   * Codex C85 (1): the room's simulation tick a decision is reflected in (`setPerimeterClock`; the page's: the snapshot
+   * after the newest in hand), so a breach's own snapshot tick is compared with it on the room's clock, not the render's.
+   */
+  private perimeterClock: ((what: 'bomb' | 'decision') => number | null) | null = null;
+  private perimeterDecidedTick: number | null = null;
+  /**
+   * Codex C85 (3), late sound data: the valves made non-zero while the map's cues were not yet in (`setPerimeter(null)`),
+   * by valve, at their moment -- taken once the cues come (`setPerimeter`), as a late intro is: what is still to come
+   * plays, what has passed is not played (`LATE_STREAM_DATA_READING`; the delta review's item 2).
+   */
+  private perimeterPending = new Map<string, { at: number; tick?: number; post?: (text: string, scale: number) => void }>();
+  private perimeterKnown = false;
+  /** Codex (1): when the round was decided (the deciding call's `frame`; -Infinity for a welcome into a hold), null before. */
+  private perimeterDecidedAt: number | null = null;
 
   constructor(private readonly out: RoundAudioOut, private readonly retry: { every: number; within: number } = UNLOCK_RETRY_PLACEHOLDER) {}
 
@@ -164,26 +201,144 @@ export class RoundAudio {
   setCues(cues: RoundCues | null, now?: number): void {
     const first = this.cues === null;
     this.cues = cues;
+    this.resultLines = resultLinesOf(cues);                                 // H48
     this.queue = [];
     this.out.stopMusic();
     const r = this.round;
     if (first && cues && r && !this.decided && !r.introDone && now !== undefined) {
-      this.schedule(this.intro(cues, r.team, r.respawn), r.at, true);
-      this.queue = this.queue.filter((d) => { if (d.at >= now) return true; this.introOver(d); return false; });
+      this.startIntro(cues, r, now);
       this.frame(now);
     }
   }
 
-  /** A round begins: the last round's music stops and this one's intro is scheduled for the local team (null: a spectator). */
-  roundStart(team: Team | null, respawn: boolean, now: number): void {
+  /**
+   * A round begins: the last round's music stops and this one's intro is scheduled for the local team (null: a spectator).
+   * `keptAge` (read inside a kept replay alone): the seconds since this seat's own round start, kept by the loading screen it
+   * ended (`./net/keptEvents` `LAUNCH_KEPT_START_READING`); null for every other kept start, whose intro is counted heard.
+   */
+  roundStart(team: Team | null, respawn: boolean, now: number, variant?: string, keptAge: number | null = null): void {
     this.queue = [];
     this.decided = false; this.reason = null;
     this.kills.clear(); this.killsBy = null;
-    this.round = { team, respawn, at: now, introDone: false };
+    this.breached.clear(); this.perimeterClosed = false; this.perimeterResult = null; this.perimeterDecidedAt = null; this.perimeterDecidedTick = null;   // LATER 2303: the watchers start again with the round
+    this.perimeterPending.clear();
+    // The second reader's (3) on C85c (JOINER_KEPT_PRESENTATION_READING): a kept round start (the round began before this
+    // page came) has its intro counted heard whether or not the map's cues are in -- data that comes after the adoption
+    // schedules nothing of it, as a page welcomed mid-round hears none (`setCues`'s late intro is a live round's alone).
+    // ROUND1-INTRO: a launch's own kept start is no such joiner's -- it began `keptAge` ago, and its steps still to come play.
+    const age = replayingKept() ? keptAge : 0;
+    this.round = { team, respawn, variant, at: now - (age ?? 0), introDone: age === null };
     this.out.stopMusic();
-    const c = this.cues;
-    if (c) this.schedule(this.intro(c, team, respawn), now, true);
+    if (this.cues) this.startIntro(this.cues, this.round, now);
     this.frame(now);
+  }
+
+  /**
+   * LATER 2303: the map's perimeter watchers (`./perimeterCues`; none: null or empty), by their valve's name spelled
+   * exactly: the original matches a valve by name byte for byte (`FUN_00351ef0` D:L251006-251014 through `FUN_00198f18`,
+   * research 104 R104.4), and the action an `EXECUTE_ACTION` runs by its valve's name the same way (`FUN_002b4e80`
+   * D:L157219-157226) -- a spelling that differs in case is another valve, which no watcher waits on (the review's F2;
+   * the disc's three breach maps spell every one alike, `perimeterCues.devdisc.test.ts`).
+   */
+  setPerimeter(cues: readonly PerimeterCue[] | null, now?: number): void {
+    this.perimeterByValve = new Map((cues ?? []).map((c) => [c.valve, c]));
+    this.perimeterKnown = cues !== null;
+    if (!this.perimeterKnown) return;
+    // Codex C85 (3), the delta review's item 2: the valves heard before the cues, each its watcher's from its moment (once
+    // a round, as if the data had been in) -- a step whose moment has passed by `now` is let go, as `setCues` lets a late
+    // intro's go (`LATE_STREAM_DATA_READING`: not played late); one still to come plays at its moment.
+    const pending = [...this.perimeterPending];
+    this.perimeterPending.clear();
+    if (!pending.length) return;
+    const before = new Set(this.queue);
+    for (const [valve, p] of pending) this.perimeterAt(valve, p.at, p.post, p.tick);
+    if (now === undefined) return;
+    this.queue = this.queue.filter((d) => before.has(d) || d.at >= now);
+    this.frame(now);
+  }
+
+  /**
+   * LATER 2303 (research 174 s10.11): `valve` (a barrier's `set_accessN`) became non-zero -- its watcher's voice, music and
+   * line (`post`) now, once a round (the watcher stops itself), and none once its stoppers have stopped it
+   * (`perimeterStopped`). A valve no watcher waits on: nothing.
+   */
+  perimeter(valve: string, now: number, post?: (text: string, scale: number) => void, tick?: number): void {
+    if (!this.perimeterKnown) {
+      if (!this.perimeterPending.has(valve)) this.perimeterPending.set(valve, { at: now, ...(tick !== undefined ? { tick } : {}), ...(post ? { post } : {}) });
+      return;
+    }
+    if (this.perimeterAt(valve, now, post, tick)) this.frame(now);
+  }
+
+  /**
+   * Codex C85 (4): a welcome into a bomb's decided hold (after `markDecided`): the result it was -- defused or detonated, by
+   * whose side -- and the room's tick it came at, where the welcome names one (a detonation's `detonateTick`; a replay's
+   * fold its own tick). With a tick, the watchers' window left runs from it as in play; with none
+   * (`REJOIN_DEFUSE_MOMENT_PLACEHOLDER`: a live rejoin into a defuse hold before, or without, the joiner's held score,
+   * `PerimeterWatch.score`, `./perimeterWatch`), it is taken as past; called again with the tick, the window left runs from it.
+   */
+  perimeterHold(result: { kind: 'defused' | 'detonated'; owner: Team; team: Team | null; tick: number | null }): void {
+    if (!this.perimeterClosed) return;
+    this.perimeterResult = { ...result, at: -Infinity, tick: result.tick ?? -Infinity };
+  }
+
+  /** Codex C85 (1): the room's tick a decision is stamped with (null: none in hand, the render's clock then). */
+  setPerimeterClock(clock: ((what: 'bomb' | 'decision') => number | null) | null): void { this.perimeterClock = clock; }
+
+  /**
+   * A watcher's steps scheduled from `at` (its valve turned non-zero then; `tick`, the room's snapshot tick that laid it),
+   * once a round, none once stopped; true when.
+   */
+  private perimeterAt(valve: string, at: number, post?: (text: string, scale: number) => void, tick?: number): boolean {
+    const c = this.perimeterByValve.get(valve);
+    if (!c || this.breached.has(valve) || this.perimeterStopped(c, at, tick)) return false;
+    this.breached.add(valve);
+    this.schedule(c.steps, at, false, post);
+    return true;
+  }
+
+  /**
+   * LATER 2303, the review's F1: a welcome (a join, a rejoin after a dropped connection, a replay seek's target) -- the
+   * round it names is the page's now: its breached valves forgotten and its watchers open unless this round audio holds
+   * the round decided (a welcome into a decided hold closes them again through `markDecided`). The valves already non-zero
+   * at the welcome stay silent: the page's valve view takes the welcome's world as its baseline (`./perimeterCues`
+   * `PerimeterValves.rebaseline`). The results screen's stop-all (`reset`, no welcome) keeps the closure (the review's (4)).
+   */
+  perimeterWelcome(): void {
+    this.breached.clear();
+    this.perimeterPending.clear();                     // Codex C85b (4): a held breach is the old connection's or timeline's
+    this.perimeterResult = null;
+    this.perimeterClosed = this.decided;
+    if (!this.decided) { this.perimeterDecidedAt = null; this.perimeterDecidedTick = null; }
+  }
+
+  /**
+   * The review's (1) and Codex's (1) (research 174 s10.11, the stop timing): whether watcher `c` is stopped at `now`. Not
+   * before the round is decided (a plant stops none). Each decision's stop is the script's own (`PerimeterStop`): `after`
+   * seconds on, and on that tick before the watcher's turn (`start`'s, `bomb_timer`'s: stopped from that moment) or after
+   * it (`breach_success`'s: a watcher still fires on that tick) -- a bomb result's by `PerimeterCue.afterBomb` (the SEAL
+   * detonation 2 s, before; the defenders' defuse 3 s, after; a path that stops none, never), the time-out's and a
+   * Terrorist elimination's by `afterDecision` (0, after). Every other decision -- a SEAL elimination (`start`'s, 0, before),
+   * the round's end, a welcome into a decided hold -- stops it at once, and so does any decision for a cue built by hand.
+   */
+  private perimeterStopped(c: PerimeterCue, now: number, tick?: number): boolean {
+    if (!this.perimeterClosed) return false;
+    const r = this.perimeterResult;
+    let stop: PerimeterStop | null | undefined;       // undefined: at once; null: this path stops none
+    if (r) stop = c.afterBomb ? c.afterBomb[r.kind][r.owner][code(r.team)] ?? null : undefined;
+    else if (this.reason === 'timeout') stop = c.afterDecision ? c.afterDecision.timeout[code(this.killsBy?.team ?? null)] ?? null : undefined;
+    else if (this.killsBy?.path === 'terroristElimination') stop = c.afterDecision ? c.afterDecision.terroristElimination[code(this.killsBy.team)] ?? null : undefined;
+    if (stop === null) return false;
+    const after = stop?.after ?? 0, turn = stop?.turn ?? 'before';
+    // Codex C85 (1): on the room's simulation tick when both the breach's and the decision's are in hand -- the stop's tick
+    // the decision's plus its seconds, the turn by the disc's sequence order (`FUN_00270220` D:L118639-118647).
+    const decided = r ? r.tick : this.perimeterDecidedTick;
+    if (tick !== undefined && decided !== null) {
+      const stopTick = decided + Math.round(after * TICK_HZ);
+      return turn === 'after' ? tick > stopTick : tick >= stopTick;
+    }
+    const at = (r ? r.at : this.perimeterDecidedAt ?? now) + after;
+    return turn === 'after' ? now > at : now >= at;
   }
 
   /** Classic: a side has no living player -- the result, as the local team's branch of the script plays it. */
@@ -217,7 +372,11 @@ export class RoundAudio {
       this.frame(now);
       return;
     }
-    if (kind === 'defused' || kind === 'detonated') { if (!this.decide()) return; } else if (this.decided && kind === 'planted' && !live) return;
+    if (kind === 'defused' || kind === 'detonated') {
+      if (!this.decide()) return;
+      const tick = this.perimeterClock?.('bomb') ?? null;   // Codex C85b: -Infinity for a result before the page joined, with no tick of its own
+      this.perimeterResult = { kind, owner, team, at: tick === -Infinity ? -Infinity : now, tick };
+    } else if (this.decided && kind === 'planted' && !live) return;
     this.schedule(this.cues?.bomb?.[kind][owner][code(team)], now, false, post);
     this.frame(now);
   }
@@ -231,17 +390,18 @@ export class RoundAudio {
     if (!c) return;
     // LATER 125: a cue with copies (ESCORT's kill one-shots) plays the copy its count this round names (F1), and none
     // once the deciding path stopped them (F2); EXTRACTION's play `sound` then `lines` in any round, as before.
-    let steps: BombStep[];
+    let steps: BombStep[], stays: Due['escort'];
     if (c.copies && c.copies.length > 0) {
       if (this.decided && this.killsStopped()) return;
       const n = (this.kills.get(kind) ?? 0) + 1;
       this.kills.set(kind, n);
       steps = [...c.copies[Math.min(n, c.copies.length) - 1]!];
     } else {
+      stays = 'kept';   // the script's one-shots run beside `start`: their second line outlasts the decision
       steps = c.sound ? [{ sound: c.sound, slot: false }] : [];
       for (const l of c.lines) steps.push({ wait: l.waitBefore }, { message: l.text, locId: l.locId, scale: l.scale });
     }
-    this.schedule(steps, now, false, post);
+    this.schedule(steps, now, false, post, stays);
     this.frame(now);
   }
 
@@ -272,6 +432,7 @@ export class RoundAudio {
     if (!this.decide(reason)) return;
     this.reason = reason;
     this.killsBy = reason !== 'other' ? { path: reason, team } : null;
+    this.perimeterDecidedAt = -Infinity; this.perimeterDecidedTick = -Infinity;   // LATER 2303: decided before the welcome
   }
 
   /**
@@ -303,18 +464,24 @@ export class RoundAudio {
     this.queue = [];
     this.decided = false; this.reason = null;
     this.kills.clear(); this.killsBy = null;
+    // LATER 2303, the review's (4): the watchers' closure and the valves breached stay the round's (to `roundStart`, or a
+    // welcome's `perimeterWelcome`: a rejoin or a seek names its own round). Codex C85b (4): a breach held for late sound
+    // data does not -- after a reset (a dropped connection, a seek) it would spend the next round's watcher or replay an
+    // old timeline's line.
+    this.perimeterPending.clear();
     this.round = null;
     this.out.stopMusic();
   }
 
   /** Runs what is due, in order; a play the lock refused is tried again (`UNLOCK_RETRY_PLACEHOLDER`), a stale one dropped. */
   frame(now: number): void {
+    if (this.perimeterClosed && this.perimeterDecidedAt === null) this.perimeterDecidedAt = now;   // LATER 2303: the decision's moment
     const keep: Due[] = [];
     for (const d of this.queue) {
       if (d.at > now) { keep.push(d); continue; }
       if (now > d.until) { this.introOver(d); continue; }
       if (d.line) { d.line.post(d.line.text, d.line.scale); continue; }
-      const got = d.slot ? this.out.music(d.sound) : this.out.voice(d.sound);
+      const got = d.slot ? this.out.music(d.sound) : this.resultLines.has(d.sound) && this.out.resultVoice ? this.out.resultVoice(d.sound) : this.out.voice(d.sound);   // H48
       if (got === 'locked' && now + this.retry.every <= d.until) keep.push({ ...d, at: now + this.retry.every });
       else this.introOver(d);
     }
@@ -322,10 +489,9 @@ export class RoundAudio {
   }
 
   /** `start`'s cue for the local team, `start2`'s in a respawn room (the classic one where a map has no start2). */
-  private intro(c: RoundCues, team: Team | null, respawn: boolean): readonly CueStep[] | undefined {
-    // DGR A2 (OT.R137, DESERT_GLORY_RESPAWN_ADAPTATION): Desert Glory's script has no start2 (`introRespawn: null`) and
-    // its `start` is EXTRACTION's -- in the owner's respawn room no intro is invented and none is played.
-    if (respawn && !c.introRespawn && ownerRespawnRoom(c.map, 'respawn')) return undefined;
+  private intro(c: RoundCues, team: Team | null, respawn: boolean, variant?: string): readonly CueStep[] | undefined {
+    // Never fall back to the classic VIP, hostage or bomb briefing in a Suppression adaptation.
+    if (respawn && !c.introRespawn && ownerRespawnRoom(c.map, 'respawn', variant)) return undefined;
     return (respawn ? c.introRespawn ?? c.intro : c.intro)[code(team)];
   }
 
@@ -346,6 +512,8 @@ export class RoundAudio {
   private decide(reason: DecidedReason | 'other' = 'other'): boolean {
     if (this.decided) return false;
     this.decided = true; this.reason = 'other';
+    this.perimeterClosed = true; this.perimeterDecidedAt = null; this.perimeterDecidedTick = this.perimeterClock?.('decision') ?? null;   // LATER 2303: kept through `reset`; its moment at `frame`, its tick now
+    if (this.perimeterDecidedTick === -Infinity) this.perimeterDecidedAt = -Infinity;   // Codex C85b: decided before the page joined
     this.queue = this.queue.filter((d) => d.escort === 'kept' || (d.escort === 'vipcheck' && reason === 'timeout'));
     return true;
   }
@@ -355,7 +523,18 @@ export class RoundAudio {
     if (d.intro && this.round) this.round.introDone = true;
   }
 
+  /** Round `r`'s intro scheduled from its own start; a step whose moment has passed by `now` is let go (`LATE_STREAM_DATA_READING`). */
+  private startIntro(cues: RoundCues, r: { team: Team | null; respawn: boolean; at: number; variant: string | undefined }, now: number): void {
+    this.schedule(this.intro(cues, r.team, r.respawn, r.variant), r.at, true);
+    this.queue = this.queue.filter((d) => { if (d.at >= now) return true; this.introOver(d); return false; });
+  }
+
   private schedule(steps: readonly BombStep[] | undefined, now: number, intro = false, post?: (text: string, scale: number) => void, escort?: Due['escort']): void {
+    // JOINER_KEPT_PRESENTATION_READING (`./net/keptEvents`; R2749, the adoption is the welcome): a kept event's cue is
+    // scheduled never -- its decision, round and closure are folded by the caller as they are, its steps not (an intro
+    // counted heard, so late sound data does not bring it back: a page welcomed mid-round hears none) -- but the intro of
+    // a launch's own start, which `roundStart` left open (`LAUNCH_KEPT_START_READING`).
+    if (replayingKept() && !(intro && this.round && !this.round.introDone)) return;
     let t = now;
     const kept = escort ? { escort } : {};                                          // LATER 131
     for (const s of steps ?? []) {

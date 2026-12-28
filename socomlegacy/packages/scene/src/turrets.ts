@@ -37,9 +37,10 @@ const DEG_TO_RAD = 0.017453292;
 
 /**
  * [reading] `RATES` YAW/PITCH (1.5 on every manual definition) are stored as written, no degree conversion beside the
- * limits' (D:L301542-301545): their unit -- radians a second or a step a frame -- is unread (no consumer traced). The data
- * layer keeps the raw number (`TurretDef.rates`); MAP-10b applies it as radians a second to the clamp's approach and
- * leaves the look itself unslowed (S27-DISPATCH s8). Owed: the consumer's read, or capture B 13 (both stops' timing).
+ * limits' (D:L301542-301545): radians a second. The consumer is r0004's turret tick `FUN_003cb550` (D4:L326018-326026):
+ * the gun's yaw speed is YAW x the player's turn axis, its pitch speed PITCH x the player's pitch speed, applied each tick
+ * by `FUN_003c94b0`. The port turns a mounted look at them (`viewer` look.ts `MountRates`); at a stop the aim is still
+ * clamped, not slowed. Reading, pending review (research 215 section 4); owed: capture B 13 (both stops' timing).
  */
 export const TURRET_RATE_UNITS_READING = 'rad/s' as const;
 

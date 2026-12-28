@@ -162,6 +162,15 @@ describe('the view range', () => {
     expect([u.scale.value, u.offset.value]).toEqual([params(840).scale, params(840).offset]);
     expect(camera.far).toBe(840);
 
+    // B343 (research 232 s2; reading, pending review): a THERMAL scope ends at the map's own far, its lens's restore
+    // (r0004 FUN_00292980 D4:L145289) having taken the +300 back: fogged whole at 640, where a plain scope still sees.
+    extendFog(scene, viewRangeExtra(5, true));
+    extendFar(camera, viewRangeExtra(5, true));
+    expect([u.scale.value, u.offset.value]).toEqual([params(640).scale, params(640).offset]);
+    expect(camera.far).toBe(640);
+    expect(fogCoefficient(640, 200, 640 + viewRangeExtra(5, true))).toBe(0);
+    expect(fogCoefficient(640, 200, 640 + viewRangeExtra(5))).toBeGreaterThan(0);
+
     extendFog(scene, 0);                                             // out: restored
     extendFar(camera, 0);
     expect([u.scale.value, u.offset.value]).toEqual([params(640).scale, params(640).offset]);

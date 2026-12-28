@@ -20,6 +20,14 @@ export interface RigShading {
   lit: Node<'vec3'>;
   /** Puts a rig on the uniforms (the fallback when the map has none, as `applyLighting` does). */
   set(rig: GlobalLighting | null): void;
+  /**
+   * BODY-SHADE (R1824 (1)(b); research 200; reading, pending review): the body's AI-map shade scale on the three
+   * DIRECTIONAL colours (`FUN_003b6d10` D:L308333-308357: byte / 127, `@s2u/scene` `AiBodyShade`); the ambient untouched
+   * (`FUN_003b6680` D:L308114-308124). 1 by default: a body with no AI map lit exactly as before.
+   */
+  setShade(scale: number): void;
+  /** The shade's uniform (this body's own; the tests read it). */
+  readonly shade: { value: number };
 }
 
 /** Optional gains reuse the original rig; callers that omit them keep the original graph. */
@@ -32,6 +40,8 @@ export function rigShading(rig: GlobalLighting | null, strength?: RigStrength): 
   const dirs = [0, 1, 2].map((k) => vector(`rigDir${k}`));
   const colours = [0, 1, 2].map((k) => vector(`rigColour${k}`));
   const ambient = vector('rigAmbient');
+  // One per body, as the rig is (the render group: compared once a render, the value this body's own uniform's).
+  const shade = uniform(1).setName('rigShade').setGroup(renderGroup);
   const set = (next: GlobalLighting | null): void => {
     const r = next ?? FALLBACK_RIG;
     for (let k = 0; k < 3; k++) {
@@ -44,8 +54,9 @@ export function rigShading(rig: GlobalLighting | null, strength?: RigStrength): 
   const n = normalWorld;
   let sum: Node<'vec3'> = strength ? vec3(ambient).mul(strength.ambient) : vec3(ambient);
   for (let k = 0; k < 3; k++) {
-    const directional = vec3(colours[k]!).mul(n.dot(dirs[k]!).max(0));
+    const directional = vec3(colours[k]!).mul(shade).mul(n.dot(dirs[k]!).max(0));
     sum = sum.add(strength ? directional.mul(strength.directional) : directional);
   }
-  return { lit: varying(sum) as unknown as Node<'vec3'>, set };
+  const setShade = (scale: number): void => { shade.value = scale; };
+  return { lit: varying(sum) as unknown as Node<'vec3'>, set, setShade, shade: shade as unknown as { value: number } };
 }

@@ -1,16 +1,17 @@
 // @vitest-environment node
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { parseZdb, Zar, zdbMember } from '@s2u/archive';
 import { Matrix4 } from 'three';
-import { collisionOwners, DEFAULT_GRID_PARAMS, parseSceneGraph, placeInstances, polygonNormal, worldCollision, type SceneNode, type WorldPoly } from '@s2u/scene';
+import { archUndersidePatch, collisionOwners, DEFAULT_GRID_PARAMS, parseSceneGraph, placeInstances, polygonNormal, worldCollision, type SceneNode, type WorldPoly } from '@s2u/scene';
 import { contactOf, crossSection } from '../../src/climb';
 import { groundPolygons, packGround } from '../../src/mover';
 import { simMapFromBytes, stemOf } from '../../src/simMap';
 import type { LoadedMap } from '../../src/loadMap';
 import { layoutGround, prototypePolygons } from '../../src/forge/ground';
 import { walkOrder } from '../../src/forge/hide';
+import { pacer, turn } from '../support/equalInTurns';
 
 /**
  * LATER 146 (research 313 section 8.10; reading, pending review): a forge piece of a tilted prototype, placed at the
@@ -22,6 +23,12 @@ import { walkOrder } from '../../src/forge/hide';
  */
 
 const DISC = process.env.SOCOM_DISC ? resolve(process.env.SOCOM_DISC) : '';
+/**
+ * Issue #1108: one turn of the event loop before each test, and inside the census over every map a turn each 100 ms
+ * (`pacer`): its tests are synchronous, and the file held vitest's worker 18.1 s in one stretch on the hub (60 s is the
+ * worker's RPC timeout). The same maps, prototypes and polygons in the same order, the same expectations.
+ */
+beforeEach(async () => { await turn(); });
 /** LATER 142's census of the tilted climb owners (`climbFrame.disc.test.ts`): the placement node's own, and a sub-node's. */
 const CASES = [
   ['MP1', 'alaska4d_fence01'], ['MP1', 'alaska4d_fence02'], ['MP2', 'container_blue01'],
@@ -135,11 +142,17 @@ describe.skipIf(!HAVE_DISC)("LATER 146's review (F1): a door prototype's piece, 
     }
   });
 
-  it('every prototype on the disc placed as a moved piece: each polygon\'s up axis is its collider\'s, from the scene graph', () => {
+  it('every prototype on the disc placed as a moved piece: each polygon\'s up axis is its collider\'s, from the scene graph', async () => {
     let checked = 0, worst = 0;
+    const pace = pacer();
     for (const file of readdirSync(join(DISC, 'RUN')).filter((n) => /\.ZDB$/i.test(n)).sort()) {
-      const stem = stemOf(file), map = archive(stem), raw = collisionOwners(map.models, 'worldmodel');
+      // The raw owners as the page's hull holds them: MP72's carry the owner's downward twins (CROSSROADS-ARCH-UNDERSIDE,
+      // MISSION OT.R236 (1)), put in as `mapCollision` puts them in (`archUndersidePatch`); every other map's are as read.
+      await turn();
+      const stem = stemOf(file), map = archive(stem);
+      const raw = archUndersidePatch(worldCollision(map.models, 'worldmodel'), collisionOwners(map.models, 'worldmodel'), stem).owners;
       for (const { modelName } of map.props) {
+        await pace();
         const polys = prototypePolygons(map, modelName);
         if (!polys) continue;
         const M = firstPlacement(map, modelName), m = moved(M);

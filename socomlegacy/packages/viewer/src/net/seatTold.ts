@@ -7,7 +7,7 @@ import type { ServerEvent } from './protocol';
  * D:L166208-166209), both set after each round by `FUN_002c5360` -- from the room's
  * `seatTold` server event (`./protocol`; the server's `Room.tellRatings`, the results queue's values). Each event replaces
  * the board whole: the room names every account seated in the game (after a round and at each seat's join), so a seat
- * it leaves out holds no stale value. Only the room's events are heard: nothing the page sends reaches it (research 169 §4: the page reports
+ * it leaves out holds no stale value. Only the room's events are heard: nothing the page sends reaches it (an unpublished note: the page reports
  * no result; no `ClientEvent` carries a rating). The screens read it (ONL-34 draws the medals); nothing draws it here.
  *
  * The page's `NetClient` holds one (`NetClient.told`, closed with the client), and so does a replay's `ReplayClient`

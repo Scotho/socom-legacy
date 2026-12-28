@@ -1,7 +1,7 @@
 /**
  * The Forge's map-still cameras (FP-15, FP.R15: the owner, 2026-11-09 -- "yes the forge should use those as the starting
  * locations"; product track, OT.R53: a Forge start view, the Forge has no original and nothing the game does changes).
- * Reads a folder of Craig's map stills (2026-11-08, taken in the Forge at build c7c4cf31e: one `<MAPID>-<slug>.json` a
+ * Reads a folder of Scotho's map stills (2026-11-08, taken in the Forge at build c7c4cf31e: one `<MAPID>-<slug>.json` a
  * map, its `mapId` and its `camera` -- `{ x, y, z, yaw, pitch }`, the page's own `cameraNow()`, so `fly.setPose`'s terms
  * -- and a `manifest.json` listing them) and writes `packages/viewer/src/forge/mapStills.ts`: each map id and its camera
  * exactly as the file gives it, unrounded, its file named in a comment. The stills' PNGs are never read.
@@ -66,7 +66,7 @@ export function renderTable(stills: readonly Still[]): string {
   return `/**
  * The Forge's starting camera on a disc map's base (FP-15, FP.R15: the owner, 2026-11-09; product track, a Forge start
  * view -- the Forge has no original, and nothing the game does reads this).
- * Source: Craig's map stills, 2026-11-08, build c7c4cf31e -- each map's \`<MAPID>-<slug>.json\` \`camera\`, the page's
+ * Source: Scotho's map stills, 2026-11-08, build c7c4cf31e -- each map's \`<MAPID>-<slug>.json\` \`camera\`, the page's
  * own \`cameraNow()\` (\`fly.pose()\`) when the still was taken, so in \`fly.setPose\`'s terms (game units, degrees, the
  * port's yaw), unrounded.
  *

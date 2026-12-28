@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Hud } from '../src/hud';
 import { NetPage, type NetPageDeps } from '../src/netPage';
-import type { WebSocketLike } from '../src/net/client';
+import { NetClient, type WebSocketLike } from '../src/net/client';
 import { FLINCH_CLIPS, flinchClip, flinchLoopedTop, flinchRefused, flinchStartRefused, MP_LONG_FLINCHES } from '../src/net/deaths';
 import { PART } from '../src/net/damage';
 import type { ServerEvent } from '../src/net/protocol';
@@ -18,6 +18,9 @@ import {
   FLINCH_CUT_COMMANDS, FLINCH_CUT_DELAY_READING, flinchCommands, flinchCovered, flinchCutAt, flinchCutIn, flinchCutWindow, flinchLanded, type FlinchCut,
 } from '../src/net/flinchReload';
 import type { FireEvent } from '../src/fire';
+import { flat } from './parity/world';
+import { SEAL_TUNING } from '@s2u/scene';
+import type { Stance } from '../src/mover';
 
 /**
  * The hit reaction seen by the others (the owner, 2026-10-02: "Other players do not see a hit animation on somebody.
@@ -270,6 +273,92 @@ describe('a body\'s frame plays its flinch (RemotePlayers.frame -> stepFlinch; F
     expect(s.traversal?.clip).toBe('seal_flinch_rarm');
   });
 
+  // HS-064 part 1 (research 179 s11.4; reading, pending review): a turn in place plays 0x10 standing, 0x15 crouched, 0x1c
+  // prone (r0004 FUN_0058b680 D4:L485328-485343, FUN_0058a290 D4:L484861-484877, FUN_00589bc0 D4:L484574-484586), looped
+  // on the disc and none of the three idles, so FUN_005a8200's looped test (D4:L501048, D4:L501070-501072) refuses the flinch.
+  describe('HS-064: a hit while turning in place', () => {
+    const still = { forward: 0, right: 0, boost: false };
+    const refused = (w: ReturnType<typeof flat>['walker']): boolean =>
+      flinchStartRefused({ action: w.action, overlay: w.overlay, traversal: null, looped: flinchLoopedTop(w, null) });
+    const settled = (stance: Stance) => {
+      const w = flat().walker;
+      w.stance = stance;
+      for (let i = 0; i < 10; i++) w.tick(still);
+      return w;
+    };
+    for (const stance of ['stand', 'crouch', 'prone'] as const) {
+      it(`${stance}: turning either way starts no flinch; still, and once the turn stops, it flinches`, () => {
+        const w = settled(stance);
+        expect(refused(w)).toBe(false);
+        for (const turn of [0.2, -0.2, SEAL_TUNING.turnMaxRate]) {
+          w.turn = turn;
+          for (let i = 0; i < 3; i++) w.tick(still);
+          expect(w.ground.state).toBe('idle');
+          expect(refused(w), `turn ${turn}`).toBe(true);
+          w.turn = 0;
+          w.tick(still);
+          expect(refused(w), `stopped after ${turn}`).toBe(false);
+        }
+      });
+    }
+
+    it('a turn asked and not yet run by a ground step has not taken the top from the idle: it flinches; a step later it does not', () => {
+      const w = settled('stand');
+      w.turn = 1;
+      expect(w.turnMemory).toBe('none');
+      expect(refused(w)).toBe(false);
+      w.tick(still);
+      expect(refused(w)).toBe(true);
+    });
+
+    it('a turn within the 0.025 gate keeps the idle on top: it flinches', () => {
+      const w = settled('stand');
+      w.turn = 0.02 * SEAL_TUNING.turnMaxRate;
+      for (let i = 0; i < 3; i++) w.tick(still);
+      expect(refused(w)).toBe(false);
+    });
+
+    it('a one-shot over the turn (a still reload clip, an open flinch) is on top: it flinches', () => {
+      const w = settled('stand');
+      w.turn = 0.2;
+      w.tick(still);
+      w.oneShotOnTop = () => true;
+      expect(refused(w)).toBe(false);
+    });
+
+    for (const separate of [true, false]) {
+      it(`the stop after a crouch run flinches, turning before and during the run (${separate ? 'separate' : 'combined'})`, () => {
+        const w = settled('crouch');
+        w.stanceSeparate = separate;
+        w.turn = 1;
+        for (let i = 0; i < 5; i++) w.tick(still);
+        for (let i = 0; i < 40; i++) w.tick({ forward: 1, right: 0, boost: false });
+        expect(w.posture).toBe('stand');                              // the crouch run
+        expect(refused(w)).toBe(true);
+        w.turn = 0;
+        w.tick(still);
+        while (w.ground.state !== 'idle') w.tick(still);
+        expect(refused(w)).toBe(false);
+      });
+    }
+
+    it('a turn memory kept past the turn (`+0x105e` bit 0x10 under a crouch run let go) is not a turn: it flinches', () => {
+      const w = settled('crouch');
+      w.turn = 1;
+      w.tick(still);
+      expect(w.turnMemory).toBe('turning');
+      w.turn = 0;
+      expect(refused(w)).toBe(false);
+    });
+
+    it.skipIf(!fixture('RUN/READERC.ZAR'))('the disc: the turns\' clips, the launcher\'s crouch step among them, are looped', () => {
+      const table = motionTableFromArchive(fixture('RUN/READERC.ZAR')!)!;
+      for (const clip of ['seal_step', 'seal_p_step', 'seal_crouch_step', 'seal_p_crouch_step', 'seal_prone_turn', 'seal_launcher_step']) {
+        expect(table.get(clip)?.looped, clip).toBe(true);
+      }
+    });
+  });
+
   it('a dead body: the flinch reset, its death clip left as it is', () => {
     const death = { clip: 'seal_death', frame: 4, loop: false, rootY: null };
     const r = { flinch: { clip: 'seal_flinch_rarm', t: 0.1 } }, s = ground({ alive: false, traversal: death });
@@ -307,7 +396,7 @@ describe('a body\'s frame plays its flinch (RemotePlayers.frame -> stepFlinch; F
     rp.flinch(2, 'seal_flinch_rarm');
     rp.frame(0.4, [body], {} as never);
     expect(drawn).toEqual(['seal_flinch_rarm']);
-    expect(stub.flinch).toEqual({ clip: 'seal_flinch_rarm', t: 0.4 });
+    expect(stub.flinch).toEqual({ clip: 'seal_flinch_rarm', t: 0.4, serial: expect.any(Number) });   // HS-111: a push names itself (`FUN_0028dc90` D:L135215-135220: every push cross-fades)
     rp.frame(0.5, [body], {} as never);
     expect(drawn).toEqual(['seal_flinch_rarm', null]);
     expect(stub.flinch).toBeNull();
@@ -400,6 +489,15 @@ describe('the page plays the room\'s flinch on the victim\'s body, its own inclu
     expect(flinches).toEqual([]);
     expect(own.sets).toBe(1);
     expect(own.pose!()).toMatchObject({ clip: 'seal_flinch_larm', loop: false });
+  });
+
+  // JUMP-POP (an unpublished note): the commands the walk runs again off the popped jump are told to the net client.
+  it("the own flinch hands the walk the net client's `replayed`", () => {
+    const { server, own } = page(), told = vi.spyOn(NetClient.prototype, 'replayed');
+    server({ type: 'flinch', id: 1, clip: 'seal_flinch_larm' } as ServerEvent);
+    (own.opts[0] as { replayed?: (after: number) => void }).replayed?.(7);
+    expect(told.mock.calls).toEqual([[7]]);
+    told.mockRestore();
   });
 
   // LATER 512's review F6: the own flinch's pose carries its settable clock (`PhasedPose.at`), which the walk sets when it

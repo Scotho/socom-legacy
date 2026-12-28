@@ -31,6 +31,7 @@ import { skipFreedCompiles, type FreedAttachmentsBackend } from './freedAttachme
 import { holdDestroysToSubmit, type HeldDestroysBackend } from './heldDestroys';
 import { guardOrphanAttributeDestroys, type OrphanAttributesBackend } from './orphanAttributes';
 import { restoreRenderStateOnThrow, type RenderDepthRenderer } from './renderDepth';
+import { installNodeOrderSort } from './bodyNodeOrder';
 import { reuseUniformStorage, type UniformStorageBackend } from './reuseUniformStorage';
 import { GLOW_FRAME_WINDOW_ADAPTATION, glowScale, glowScaleLine, glowScaleOverride, readGlowScale, softwareAdapterOf, type AdapterBackend } from './glowScale';
 import { pageFrameSampler } from './frameSampler';
@@ -293,6 +294,10 @@ export async function createRenderer(canvas: HTMLCanvasElement, options: Rendere
   // RENDER-DEPTH-RESTORE (LATER 859, a renderer adaptation, `./renderDepth`): a throw inside a render puts the renderer's
   // depth and per-call state back, so later frames keep their render objects (three r186 has no try/finally there).
   restoreRenderStateOnThrow(renderer as unknown as RenderDepthRenderer);
+  // P-1b (`./bodyNodeOrder`): a body's tagged opaque pieces drawn in stored node order (research 459, reading); an untagged
+  // object keeps three's own opaque order exactly, so a scene with no tagged body sorts as before. three r186's renderer
+  // always has `setOpaqueSort` (`test/bodyNodeOrder.test.ts` holds it); the guard is for the tests' stand-in renderers.
+  if (typeof (renderer as { setOpaqueSort?: unknown }).setOpaqueSort === 'function') installNodeOrderSort(renderer as unknown as Parameters<typeof installNodeOrderSort>[0]);
   let ratio = Math.min(globalThis.devicePixelRatio, 2);
   let mode: Presentation = 'native';
   let cssWidth = 1;

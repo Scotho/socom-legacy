@@ -24,7 +24,9 @@ interface Slab { x0: number; x1: number; z0: number; z1: number; y: number; regi
 function world(slabs: Slab[]): Grid {
   const polys: WorldPoly[] = slabs.map((s) => ({
     modelName: 'worldmodel', path: s.path, region: s.region, ditype: 3, material: 25, ptcount: 4, cameratype: 0,
-    points: Float32Array.from([s.x0, s.y, s.z0, s.x1, s.y, s.z0, s.x1, s.y, s.z1, s.x0, s.y, s.z1]),
+    // Wound with its own normal up, as the disc's floors are: each owner carries a node's flag word, and the down probe is
+    // one-sided on a node (research 281 s8, `@s2u/scene` probe.ts `firstHit`). (Was x0 z0, x1 z0, x1 z1, x0 z1: face down.)
+    points: Float32Array.from([s.x0, s.y, s.z0, s.x0, s.y, s.z1, s.x1, s.y, s.z1, s.x1, s.y, s.z0]),
   }));
   const owners: CollisionOwner[] = slabs.map((s, i) => ({ modelName: 'worldmodel', path: s.path, first: i, count: 1, flags: flagsOf(s.shift) }));
   return buildGrid({ atomCount: 8192, posts: 16, cellDim: 100, cellsX: 4, cellsZ: 4, originX: -200, originZ: -200 }, [], [], polys, owners);

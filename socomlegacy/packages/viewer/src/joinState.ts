@@ -1,5 +1,6 @@
 import { corpseShownS } from './net/deaths';
-import { JOIN_STATE_VERSION, TICK_HZ, type DropWire, type JoinResultWire, type JoinWire, type MatchStats, type Rules, type Team } from './net/protocol';
+import { JOIN_STATE_VERSION, TICK_HZ, type DropWire, type JoinResultWire, type JoinWire, type MatchStats, type Rules, type SceneProjectileWire, type ScenePresentationWire, type Team } from './net/protocol';
+import { soundScenePhase } from './sceneProjectile';
 
 /**
  * PF-28 (ruling PF.R47; web research 231 s2-s4): the page's half of the join envelope (`welcome.join`, the room's
@@ -56,6 +57,19 @@ export interface JoinSinks {
    * every envelope, an empty set when none lie. Optional: a page wired before PF-34 reads the envelope as before.
    */
   drops?(all: readonly DropWire[]): void;
+  /**
+   * Protocol 24 (lane MAPS; `SCENE_FLIGHT_WIRE_ADAPTATION`): the flying scene rounds, the envelope's whole set, each pid
+   * once, and the welcome's room tick to bring each to (`../sceneProjectile` `advanceSceneProjectile`). Called with every
+   * envelope, an empty set when none fly, so a rejoin's set replaces the page's. Optional: a page wired before it reads
+   * the envelope as before.
+   */
+  sceneProjectiles?(all: readonly SceneProjectileWire[], tick: number): void;
+  /**
+   * Protocol 24 (lane MAPS; `SCENE_PRESENTATION_JOURNAL_ADAPTATION`): the room's journal of running aircraft action trees
+   * and the welcome's room tick it stands at, for the page's world to rebuild (`WorldState.hydratePresentation`). Called
+   * only when the envelope carries one. Optional: a page wired before it reads the envelope as before.
+   */
+  scenePresentation?(state: ScenePresentationWire, tick: number): void;
 }
 
 /**
@@ -85,4 +99,8 @@ export function applyJoinState(join: JoinWire, nowMs: number, tick: number, sink
   for (const id of join.ghosts) sinks.ghost(id);
   const laid = new Set<number>();
   sinks.drops?.((join.drops ?? []).filter((d) => !laid.has(d.did) && laid.add(d.did)));
+  const flown = new Set<number>();
+  const rounds: unknown = join.sceneProjectiles;                 // a host's word: what is no phase is left out, never a throw
+  sinks.sceneProjectiles?.((Array.isArray(rounds) ? rounds as SceneProjectileWire[] : []).filter((p) => soundScenePhase(p) && !flown.has(p.pid) && flown.add(p.pid)), tick);
+  if (join.scenePresentation) sinks.scenePresentation?.(join.scenePresentation, tick);
 }

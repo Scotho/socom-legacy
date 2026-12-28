@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
-import { SCRUB_THRESHOLD_PX, scrubLive, scrubNumber, type ScrubDetail } from '../../src/forge/scrub';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SCRUB_THRESHOLD_PX, scrubLive, scrubNumber, wheelAllNumbers, type ScrubDetail } from '../../src/forge/scrub';
 
 /**
  * The dock's number scrub (a browser adaptation, FG.R2 -- the game has no editor): drag a number field left or right to
@@ -138,3 +138,76 @@ describe('scrubNumber', () => {
     expect(scrubLive(document), 'the release ended it').toBe(false);
   });
 });
+
+/**
+ * The wheel over a number field (`wheelAllNumbers`; the Forge review of 2026-12-22, row 44; a browser adaptation). Wheel
+ * travel too small to make a step still ended in a `change`, and a position field shows a rounded number, so the page
+ * wrote the rounded value back: scrolling the Inspector with a trackpad while the pointer crossed X, Y or Z moved a prop
+ * at 100.4 to 100 and recorded an undo step, silently. A `change` is sent only for a wheel that stepped the value. And
+ * where the browser reports Shift with the wheel as sideways travel, "Shift a tenth" never worked: only the downward
+ * travel was read.
+ */
+describe('wheelAllNumbers (row 44)', () => {
+  let field: HTMLInputElement;
+  let off: () => void = () => undefined;
+  const mount = (value: string): { inputs: number; changes: number } => {
+    vi.useFakeTimers();
+    field = document.createElement('input');
+    field.type = 'number';
+    field.value = value;
+    document.body.append(field);
+    const seen = { inputs: 0, changes: 0 };
+    field.addEventListener('input', () => { seen.inputs++; });
+    field.addEventListener('change', () => { seen.changes++; });
+    off = wheelAllNumbers(document);
+    return seen;
+  };
+  const wheel = (init: WheelEventInit): boolean => field.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, ...init }));
+  afterEach(() => { off(); field.remove(); vi.useRealTimers(); });
+
+  it('travel too small to make a step changes nothing and sends no change: not when the wheel rests, not when the pointer leaves', () => {
+    const seen = mount('100');
+    wheel({ deltaY: 10 });
+    wheel({ deltaY: 12 });
+    vi.advanceTimersByTime(1000);                                   // the wheel has rested
+    expect(field.value).toBe('100');
+    expect(seen).toEqual({ inputs: 0, changes: 0 });
+    wheel({ deltaY: -8 });
+    field.dispatchEvent(new Event('pointerleave'));
+    expect(seen).toEqual({ inputs: 0, changes: 0 });
+    off();                                                          // and not when the listener is taken away
+    expect(seen.changes).toBe(0);
+  });
+
+  it('one notch up steps the value once, heard live, and is one change once the wheel rests', () => {
+    const seen = mount('100');
+    wheel({ deltaY: -50 });
+    expect(field.value).toBe('101');
+    expect(seen).toEqual({ inputs: 1, changes: 0 });
+    vi.advanceTimersByTime(1000);
+    expect(seen).toEqual({ inputs: 1, changes: 1 });
+    vi.advanceTimersByTime(1000);
+    expect(seen.changes).toBe(1);                                    // one turn, one edit
+    // A second turn that makes no step sends no second change.
+    wheel({ deltaY: 5 });
+    vi.advanceTimersByTime(1000);
+    expect(seen.changes).toBe(1);
+  });
+
+  it('Shift with sideways travel alone steps a tenth (a browser that turns Shift and the wheel sideways)', () => {
+    const seen = mount('100');
+    wheel({ deltaX: -50, deltaY: 0, shiftKey: true });
+    expect(field.value).toBe('100.1');
+    vi.advanceTimersByTime(1000);
+    expect(seen).toEqual({ inputs: 1, changes: 1 });
+  });
+
+  it('sideways travel without Shift is the page\'s own: the field is left alone and the scroll is not taken', () => {
+    const seen = mount('100');
+    expect(wheel({ deltaX: -80, deltaY: 0 })).toBe(true);            // not prevented
+    vi.advanceTimersByTime(1000);
+    expect(field.value).toBe('100');
+    expect(seen).toEqual({ inputs: 0, changes: 0 });
+  });
+});
+

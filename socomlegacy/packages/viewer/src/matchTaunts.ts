@@ -9,7 +9,7 @@ import type { NetPage, NetPageDeps } from './netPage';
 import type { SoundData } from './soundData';
 import type { TauntData } from './tauntData';
 import { drawTaunts } from './tauntLayout';
-import type { ChatColumn, ChatEntry, TauntMenu } from './tauntMenu';
+import type { ChatColumn, ChatEntry, NodeActionMenu, TauntMenu } from './tauntMenu';
 import { tauntText } from './tauntSettings';
 import { TAUNT_SLOTS } from './taunts';
 import { botDisplayName, plainBotText } from './botPresentation';
@@ -74,6 +74,12 @@ export interface MatchTauntsDeps {
   clock?(): number;
   /** The rows of the menu's other roots (`./matchChat` `entries`: TACTICAL ORDERS, MESSAGES); absent, none. */
   entries?(root: number): ChatEntry[];
+  /**
+   * Lane SJ R3 (research 174 section 10): the map's NODEACTION root and rows and the tcm press's ask, the action part's
+   * (`./actionPage` `ActionPage.nodeAction`, `takeNodeActionAsk`); absent, no NODEACTION root (`./tauntMenu`).
+   */
+  nodeAction?(): NodeActionMenu | null;
+  takeNodeActionAsk?(): boolean;
   /** The headset UX (SVC-22b); absent, the part's own on the page's window, document and pads, its lines on `hud`. */
   headset?: Headset;
   /**
@@ -188,6 +194,8 @@ export function mountTaunts(d: MatchTauntsDeps): MatchTaunts {
   const menuDeps: ConstructorParameters<typeof TalkInput>[0] = {
     custom: texts,
     ...(d.entries ? { entries: (root: number) => d.entries!(root) } : {}),
+    ...(d.nodeAction ? { nodeAction: () => d.nodeAction!() } : {}),             // lane SJ R3
+    ...(d.takeNodeActionAsk ? { takeNodeActionAsk: () => d.takeNodeActionAsk!() } : {}),
     // AD-10: the roots drawn by the page's role (`./tauntMenu` `rootEnabled`), read at each opening.
     role: () => { const g = d.net()?.gate(); return { alive: !!g?.alive, spectator: !!g?.spectator }; },
     // OBF-20 (the review's F1): on from the resume's last request (`NetClient.requestFloor`), never under it.
@@ -225,7 +233,12 @@ export function mountTaunts(d: MatchTauntsDeps): MatchTaunts {
     talk,
     headset,
     isOpen: () => menu.isOpen(),
-    setData: (s) => { data = s?.taunts ?? null; menu.reset(); guard.reset(); },   // WM-STICK: every close resets the guard (the review's F1)
+    setData: (s) => {
+      data = s?.taunts ?? null; menu.reset(); guard.reset();   // WM-STICK: every close resets the guard (the review's F1)
+      // LANE SJ-CARRY round 7: the map's data dropped (no map) ends the match's radio ask -- the port's own housekeeping,
+      // labelled (no original: a map's replacement is the page's); the rule kept is `../tauntMenu` `RADIO_ASK_KEPT_READING`.
+      if (!s) d.takeNodeActionAsk?.();
+    },
     texts,
     netDeps: () => ({ taunt }),
     pad: (held, input) => {
@@ -294,6 +307,9 @@ export function mountTaunts(d: MatchTauntsDeps): MatchTaunts {
     // The taunt dev editor's opening is a browser tool (`hold: false`, no hold on an idle menu).
     reset: (o) => { talk.closeMenu(clock(), o?.hold ?? true); if (menu.isOpen()) menu.reset(); guard.reset(); },   // Codex cx-318-voice: a closed menu's pending press kept (`TalkInput.closeMenu`)
     state: () => ({ ...menu.state(), defaults: [...(data?.defaults ?? [])], custom: texts(), received: [...heard], teamCommandHold: talk.holdLeft(clock()), forcedHeldCloses: talk.forcedHeldCloses() }),
-    dispose: () => { menu.reset(); guard.reset(); consume.blur(); data = null; heard.length = 0; if (!d.headset) headset.dispose(); d.talk?.release?.(menuDeps); },   // `LobbyTalk.release`: the lobby's talk input keeps no finished match
+    // LANE SJ-CARRY round 7: the teardown ends a pending radio ask (`d.takeNodeActionAsk`), so no menu opens from it in the
+    // next match -- the port's own housekeeping, labelled (a match's teardown has no original); while the match lives the
+    // ask is kept as the original keeps its bit, cleared only by its reader (D:L84265, `RADIO_ASK_KEPT_READING`).
+    dispose: () => { d.takeNodeActionAsk?.(); menu.reset(); guard.reset(); consume.blur(); data = null; heard.length = 0; if (!d.headset) headset.dispose(); d.talk?.release?.(menuDeps); },   // `LobbyTalk.release`: the lobby's talk input keeps no finished match
   };
 }

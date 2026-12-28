@@ -135,7 +135,7 @@ import { mountReport, type ReportDialog } from '../report';
 import { focusables } from '../dialog';
 import { adoptPageWindow } from '../pageWindow';
 import { overlaySession, type GameAccount, type OverlaySession } from './session';
-import { overlayEnabled, overlayPageReads, videoPictureFollows, type OverlayPage, type OverlayPageKind } from './page';
+import { overlayEnabled, overlayPageReads, videoPictureFollows, type OverlayPage, type OverlayPageKind, type OverlayPageReads } from './page';
 import { OVERLAY_HOME_BUTTON, onOverlayButtonChange, overlayButtonCap, overlayButtonName, overlayOpensBy, readOverlayButton, saveOverlayButton } from './binding';
 import { GamePad } from '../../setupPad';
 import { connectedPads } from '../../controllerInput';
@@ -145,13 +145,20 @@ import type { ControllerConfig } from '../../startupSettings';
 import { keyboardSite } from '../../keyboardTesting';
 import { bootConsole, type ConsolePage } from '../../console/app';
 import { overlayAdapters } from '../../console/adapters';
+import { launchProfile, type OnlinePicker } from '../../launchProfile';
+import type { OnlineLogin } from '../../loginPrivacy';
+import { privacyNotice } from '../../console/adapters/session';
+import type { UniverseHost } from '../../console/universe';
+import { domToast } from '../../streamerMode';
 import { claimSettingsEditor } from '../../settingsEditorOwnership';
-import type { Adapters, ConsolePageReads } from '../../console/state';
+import type { Adapters, ConsolePageReads, PrivacyNotice } from '../../console/state';
 import CONSOLE_SHEET from '../../console/console.css?url';
 import { UI_POPUP_SOUND } from '@s2u/sound';
 import type { UiSoundCues } from '@s2u/ui';
 import { OVERLAY_ROUND_CUE_VOLUME_ADAPTATION, overlayRamp } from './motion';
+import { FIRST_LOAD_MARK_DELAY_MS_ADAPTATION, firstLayoutPending, whenFirstLayoutSettled } from '../../firstLoadVeil';
 import { lobbyLinkCoverUp } from '../../lobbyLinkCover';
+import { linkedPart } from '../../console/linkedPart';
 import './overlay.css';
 
 /**
@@ -254,6 +261,10 @@ export interface OverlayOptions {
   servedTree?: () => boolean;
   /** CX-25's review F2: the game's front end runs under the overlay (`./page` `frontEndRuns`); absent, never. */
   frontEndRuns?: () => boolean;
+  onlinePicker?: OverlayPageReads['onlinePicker'];
+  onlineServer?: OverlayPageReads['onlineServer'];
+  onlineGuard?: OverlayPageReads['onlineGuard'];
+  onlineLogin?: OverlayPageReads['onlineLogin'];
   /**
    * OT.R60 (e): the page's game audio's menu cues (`./page` `overlayPageReads.sounds`: the front end's `UiSoundCues`),
    * or null while none is loaded; absent, none -- the open and the close are silent then.
@@ -270,6 +281,8 @@ export interface OverlayOptions {
 
 /** What the overlay hands the console's adapters (OVERLAY-CONSOLE). */
 export interface OverlayAdapterReads {
+  privacyOnly?: boolean;
+  cardChoice?: boolean;
   session: ModernSession;
   state: LauncherState;
   pads: PadSource;
@@ -300,6 +313,8 @@ export interface Overlay {
 
 /** WM-6A (a browser adaptation): where the open lands -- `settings`, the console's Settings tab (an options group id). */
 export interface OverlayOpenTarget {
+  online?: boolean;
+  missingName?: string;
   settings?: string;
 }
 
@@ -353,10 +368,10 @@ function trapTab(root: HTMLElement): () => void {
  * `doc` unless the page is the console (`./page` `overlayEnabled`), told what the page holds -- the game's account, a
  * round, the START boundary (`./page` `overlayPageReads`). Null over the console.
  */
-export function mountPageOverlay(doc: Document, page: OverlayPage, extra: Omit<OverlayOptions, 'game' | 'roundRunning' | 'startBoundary' | 'servedTree' | 'sounds' | 'frontEndRuns'> = {}): Overlay | null {
+export function mountPageOverlay(doc: Document, page: OverlayPage, extra: Omit<OverlayOptions, 'game' | 'roundRunning' | 'startBoundary' | 'servedTree' | 'sounds' | 'frontEndRuns' | 'onlinePicker' | 'onlineServer' | 'onlineLogin'> = {}): Overlay | null {
   if (!overlayEnabled(page.kind)) return null;
   const reads = overlayPageReads(page, doc.defaultView);
-  return mountOverlay(doc, { ...extra, pageKind: page.kind, game: reads.game, roundRunning: reads.roundRunning, startBoundary: reads.startBoundary, servedTree: reads.servedTree, sounds: reads.sounds, frontEndRuns: reads.frontEndRuns });
+  return mountOverlay(doc, { ...extra, pageKind: page.kind, game: reads.game, roundRunning: reads.roundRunning, startBoundary: reads.startBoundary, servedTree: reads.servedTree, sounds: reads.sounds, frontEndRuns: reads.frontEndRuns, onlinePicker: reads.onlinePicker, onlineServer: reads.onlineServer, onlineLogin: reads.onlineLogin, onlineGuard: reads.onlineGuard });
 }
 
 /**
@@ -499,8 +514,8 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
     if (doc.activeElement === frame) frame.blur();
   };
   /**
-   * The frame, made at the first open and kept (stowed at each close): its document marked, the sheets copied (the frames'
-   * F-D: the console's own linked sheet loads under the first open's ramp), its body the modal dialog, the page's address
+   * The frame, made at the first open and kept (stowed at each close): its document marked, the sheets copied (they
+   * load after it: the first open waits for them, `rampOpen`), its body the modal dialog, the page's address
    * adopted for its requests, and a development build's F9 on its window.
    */
   const ensureFrame = (): Document => {
@@ -599,9 +614,20 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
     roundWas = now;
     if (page) { try { page.render(); } catch (e) { console.error('overlay: the console failed to follow the round', e); } }
   };
+  // The probe for linked profiles covers this site's first open universe.
+  const ownServer = (previous?: UniverseHost) => {
+    const server = opts.game?.()?.connectedTo?.();
+    const own = opts.onlineServer?.();
+    if (!own || server?.host !== own.host || server.port !== own.port) return null;
+    return !previous || (server.host === previous.host && server.port === previous.port) ? server : null;
+  };
+  const onlinePicker = () => {
+    const picker = opts.onlinePicker?.();
+    return picker && ownServer() ? picker : null;
+  };
   /** OVERLAY-CONSOLE: what the console's overlay mode reads of the page, at each draw. */
   // Batch B's review F2: on the disc page (the START boundary's page) an empty disc store is a disc not chosen yet.
-  const pageReads: ConsolePageReads = { gameHolds: () => persona?.gameHolds() ?? false, roundRunning: readRound, gamePage: () => true, toggleName, toggleCap, discOnPage: () => !!opts.startBoundary, frontEndRuns: () => opts.frontEndRuns?.() ?? false };
+  const pageReads: ConsolePageReads = { gameHolds: () => persona?.gameHolds() ?? false, roundRunning: readRound, gamePage: () => true, onlinePicker, toggleName, toggleCap, discOnPage: () => !!opts.startBoundary, frontEndRuns: () => opts.frontEndRuns?.() ?? false };
   let adapters: (Adapters & { dispose?(): void }) | null = null;
   let report: ReportDialog | null = null;
   let trap: (() => void) | null = null;
@@ -614,7 +640,7 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
     isOpen: reportOpen,
   };
   const makeAdapters = opts.adapters ?? ((d: Document, r: OverlayAdapterReads) => overlayAdapters(d, win ?? window, r));
-  const mountContent = (inner: Document): void => {
+  const mountContent = (inner: Document, requestedPicker = false): void => {
     const { session } = ensureSession();
     roundWas = readRound();
     inner.body.innerHTML = OVERLAY_CONSOLE_BODY;
@@ -625,7 +651,12 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
     reportHost.className = 'mu-overlay__report-host';
     reportHost.setAttribute('data-modern', '');
     inner.body.append(reportHost);
+    // Home, Guide and both name controls share one rule. A form mounts anonymously
+    // until its named receipt is current. A foreign or unconfigured form gets no reader.
+    const form = opts.onlinePicker?.();
+    const cardChoice = !!form && !!ownServer() && (requestedPicker || !!profiles?.wasEnabled());
     adapters = makeAdapters(inner, {
+      privacyOnly: !!policy || !!opts.onlineLogin?.() || (!!form && !cardChoice), cardChoice,
       session, state, pads: realSource, report: reportAdapter, ...(opts.servedTree ? { servedTree: opts.servedTree } : {}),
       overlayButton: { home: OVERLAY_HOME_BUTTON, read: readOverlayButton, save: saveOverlayButton, name: (b) => overlayButtonName(b, readReal()[0]?.id) },
       videoPicture: videoPictureFollows(opts.pageKind ?? 'viewer'),
@@ -640,9 +671,47 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
     report = mountReport(reportHost, ctx, { inertRoot: app });
     trap = trapTab(inner.body);                                   // MU2-10: Tab comes round inside the overlay
   };
+  // Remember the form and server the player opened the linked profiles on. Never cache its list.
+  let linkedForm: { picker: OnlinePicker; server: UniverseHost; name: string } | undefined;
+  // A card action can clear the selection before the sheet closes. Capture the receipt name
+  // on both ways into the sheet, then follow a new choice there on the way out.
+  const rememberLinkedForm = () => {
+    const picker = onlinePicker();
+    if (!picker || !adapters?.linked) return;
+    const name = launchProfile()?.name ?? (linkedForm?.picker === picker ? linkedForm.name : undefined);
+    const server = ownServer();
+    linkedForm = adapters.linked.connected && server && name ? { picker, server, name } : undefined;
+  };
   /** WM-6A: the console at Settings on the target's tab (its own `opt:<id>` act), drawn; no target, nothing. */
   const showTarget = (target: OverlayOpenTarget | undefined): void => {
-    if (!target?.settings || !page) return;
+    if (!page) return;
+    const picker = target?.online && onlinePicker();
+    if (picker && target) {
+      const mounted = page;
+      const accounts = adapters?.linked;
+      // Reversing the closing animation reuses the same sheet, including an open notice.
+      if (!accounts?.enabled || mounted.ctl.S.overlay) return;
+      const selected = launchProfile();
+      const known = linkedForm?.picker === picker && ownServer(linkedForm.server) ? linkedForm : undefined;
+      const name = selected?.name ?? known?.name;
+      const current = () => mounted === page && open && !mounted.ctl.S.overlay && picker === onlinePicker();
+      const show = () => {
+        if (!current()) return;
+        rememberLinkedForm();
+        if (accounts.enabled) mounted.ctl.openSignIn(target.missingName);
+        else { doClose(); picker.showCard?.(); }
+        page?.render();
+      };
+      if (!name) show();
+      else void (async () => {
+        if (await mayReadLinked(name) && current() && selected === launchProfile()) {
+          await accounts.loadLinkedChoice();
+        }
+        show();
+      })();
+      return;
+    }
+    if (!target?.settings) return;
     page.ctl.doAct(`opt:${target.settings}`);
     page.render();
   };
@@ -711,6 +780,58 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
     rampTimer = setTimeout(() => { rampTimer = null; done(); }, r.ms);
   };
 
+  // ---- FIRST-LOAD-VEIL (LATER 3151): the first open waits for the console's own look ----
+  /** The console has been shown with its look on (or at the limit) once: no later open waits. */
+  let looked = false;
+  /** Ends the wait under way; null with none. */
+  let endWait: (() => void) | null = null;
+  /**
+   * The console, drawn but not shown, and no pointer to it: inline, since the rules that would hide it may be the very ones
+   * still coming. Out of sight at once -- the body's own transition (`./overlay.css`) had faded it out, bare, over 220 ms --
+   * and back by that transition, the open's fade.
+   */
+  const conceal = (on: boolean): void => {
+    if (!inner) return;
+    const s = inner.body.style;
+    s.transition = on ? 'none' : '';
+    s.opacity = on ? '0' : '';
+    s.pointerEvents = on ? 'none' : '';
+  };
+  /**
+   * The open's ramp. The frame's sheets are links put into it at its first open, so nothing holds the browser's drawing
+   * for them: the console stood unstyled and unplaced over the game until they came. While any sheet or font of its own is
+   * still coming (`../../firstLoadVeil`), the game behind dims and blurs at once, the press answered, and the console
+   * stays out of sight, with a spinner over the frame once the wait is worth one; then it is drawn again, measured with its
+   * look on, and the ramp runs from its start. Nothing coming -- every later open -- is the ramp at once, as it was.
+   */
+  const rampOpen = (): void => {
+    const d = inner!;
+    /** Drawn again, so what it measures is measured with its look on; the closed end's styles read; then in sight. */
+    const show = (): void => { looked = true; page?.render(); void d.documentElement.offsetWidth; conceal(false); };
+    if (looked || !firstLayoutPending(d)) {
+      if (d.body.style.opacity) show();                              // reopened mid-close, its look come meanwhile
+      looked = true;
+      startRamp('open', openDone);
+      return;
+    }
+    conceal(true);
+    startRamp('open', () => undefined);
+    d.documentElement.dataset['overlayPhase'] = 'closed';
+    const veil = doc.createElement('div');
+    veil.className = 'mu-overlay-veil';
+    veil.setAttribute('role', 'status');
+    doc.body.append(veil);
+    const spin = setTimeout(() => { veil.innerHTML = '<i class="mu-overlay-veil__ring" aria-hidden="true"></i><span class="mu-overlay-veil__word">Loading</span>'; }, FIRST_LOAD_MARK_DELAY_MS_ADAPTATION);
+    const end = (): void => { endWait = null; stopWaiting(); clearTimeout(spin); veil.remove(); };
+    const stopWaiting = whenFirstLayoutSettled(d, () => {
+      end();
+      ramp = { from: 0, to: 0, at: Date.now(), ms: 0 };
+      show();
+      startRamp('open', openDone);
+    });
+    endWait = end;
+  };
+
   let returnFocus: HTMLElement | null = null;
   let disposed = false;
   const editorOwner = {};
@@ -737,7 +858,7 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
     if (phase === 'closing') {                                       // OT.R60 (e): reversed mid-way, nothing remounted
       phase = 'opening';
       showTarget(target);                                            // WM-6A: onto the tab asked
-      startRamp('open', openDone);
+      rampOpen();
       cue('open');
       say();
       return;
@@ -752,7 +873,7 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
       d = ensureFrame();                                             // the first open makes the frame (the closed overlay is inert)
       copyStyles(d);                                                 // any sheet the page added since
       settling(true);
-      mountContent(d);
+      mountContent(d, target?.online);
       showTarget(target);                                            // WM-6A: the console at Settings on the tab asked
     } catch (e) {
       // OV-2 review 3: a failed mount undoes the open -- the pad the game's again at once, nothing left drawn.
@@ -777,8 +898,9 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
     void f.offsetWidth;
     void d.documentElement.offsetWidth;
     f.focus();
-    (d.querySelector<HTMLElement>('#stage .is-focused') ?? d.querySelector<HTMLElement>('#stage button'))?.focus();
-    startRamp('open', openDone);
+    if (page?.ctl.S.overlay === 'linked') page.render();
+    else (d.querySelector<HTMLElement>('#stage .is-focused') ?? d.querySelector<HTMLElement>('#stage button'))?.focus();
+    rampOpen();
     cue('open');
     say();
   };
@@ -787,6 +909,8 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
    * go -- and the console taken down.
    */
   const closeDone = (): void => {
+    endWait?.();
+    conceal(false);
     phase = 'closed';
     mark('closed');
     // The buttons held now stay released to the game until they are let go -- START excepted (MU2-10: the game's START
@@ -808,18 +932,123 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
     returnFocus?.focus?.();
     returnFocus = null;
   };
+  // Browser adaptation. A receipt or Continue releases only this pending CONNECT request.
+  type Visit = { login: OnlineLogin; read: PrivacyNotice | null; shown?: ConsolePage };
+  let policy: Visit | null = null;
+  const current = (v: Visit) => policy === v && opts.onlineLogin?.() === v.login;
   const doClose = (): void => {
     if (!open) return;
+    rememberLinkedForm();
+    if (policy?.shown && page === policy.shown) {
+      policy.login.cancel();
+      policy = null;
+    }
     open = false;
     phase = 'closing';
+    endWait?.();                                                     // LATER 3151: closed before it showed, so it stays out of sight
     startRamp('closed', closeDone);
     cue('close');
     say();
   };
 
   // ---- the toggles: the opening button each frame (MU2-16: 16 unless rebound), the development build's key ----
+  const mayReadLinked = async (name: string) => {
+    const server = ownServer();
+    if (!server || await privacyNotice(name, server)) return false;
+    return !!ownServer(server) && !!opts.onlinePicker?.() && !opts.onlineLogin?.();
+  };
+  const openProfiles = () => {
+    if (!onlinePicker()) return false;
+    try { doOpen({ online: true }); }
+    catch { domToast(doc)(linkedPart()!.openFailed, 6000); }
+    return open;
+  };
+  const profiles = opts.onlinePicker ? linkedPart()?.shortcut(doc, () => phase === 'closed' && openProfiles(), mayReadLinked) ?? null : null;
+  let guard: ReturnType<NonNullable<OverlayPageReads['onlineGuard']>>;
+  let missing: (UniverseHost & { name: string; blocked?: { picker: OnlinePicker; by: string } }) | undefined;
+  const clearMissing = () => {
+    missing = undefined;
+    win?.removeEventListener('popstate', clearMissing);
+  };
+  // Check the same gates as doOpen without holding an editor across CONNECT's menu switch.
+  const canPresentCreation = () => {
+    if (disposed || open || lobbyLinkCoverUp(doc)) return false;
+    if (releaseEditor) return true; // our privacy sheet is finishing its close
+    const release = claimSettingsEditor(doc, editorOwner);
+    release?.();
+    return !!release;
+  };
+  const offerCreation = (name: string) => {
+    const server = ownServer();
+    // Product adaptation: where central leaves registration open, the game's own
+    // registration question follows the unknown name as before; PLAYER NAME keeps its profiles button.
+    if (!server || !profiles?.wasEnabled() || profiles.registrationOpen() || !canPresentCreation()) return false;
+    missing = { name, host: server.host, port: server.port };
+    // Back cancels only the pending CONNECT → PLAYER NAME handoff. Until then the overlay is inert.
+    win?.addEventListener('popstate', clearMissing);
+    return true;
+  };
+  const release = (v: Visit): void => {
+    if (!current(v)) return;
+    policy = null;
+    v.login.continue();
+    if (v.shown && page === v.shown) doClose();
+  };
+  const present = (v: Visit) => {
+    if (!v.shown || !current(v)) return;
+    v.shown.ctl.gamePrivacy(v.read, () => current(v), () => release(v));
+    v.login.shown();
+  };
+  const followPrivacy = () => {
+    const login = opts.onlineLogin?.() ?? null;
+    if (login !== (policy?.login ?? null)) {
+      if (policy?.shown && page === policy.shown) doClose();
+      policy = login ? { login, read: null } : null;
+      const visit = policy;
+      if (visit) void privacyNotice(visit.login.name, visit.login.server).then(read => {
+        if (!current(visit)) return;
+        if (!read) { release(visit); return; }
+        visit.read = read;
+        visit.login.reveal();
+        present(visit);
+      });
+    }
+    if (!policy || policy.shown || phase !== 'closed') return;
+    doOpen();
+    if (!page || !open) return;
+    policy.shown = page;
+    present(policy);
+  };
   const poll = (): void => {
     if (disposed) return;
+    followPrivacy();
+    const next = opts.onlineGuard?.();
+    if (guard !== next) {
+      guard?.setMissingNameHandler?.();
+      clearMissing();
+      guard = next;
+      guard?.setMissingNameHandler?.(offerCreation);
+    }
+    const picker = onlinePicker();
+    if (picker !== linkedForm?.picker || (linkedForm && !ownServer(linkedForm.server))) linkedForm = undefined;
+    profiles?.sync(picker ?? null, phase !== 'closed');
+    if (missing && phase === 'closed') {
+      if (!ownServer(missing) || opts.onlineLogin?.()) clearMissing();
+      else if (missing.blocked) {
+        // Don't spend a notice behind a loading cover or surprise the player with a delayed open.
+        if (picker !== missing.blocked.picker) clearMissing();
+        else if (canPresentCreation()) {
+          domToast(doc)(`${missing.blocked.by} interrupted profile creation. Return to PLAYER NAME to try again.`, 6000);
+          clearMissing();
+        }
+      } else if (picker) {
+        let by = lobbyLinkCoverUp(doc) ? 'Loading' : 'Settings';
+        try { doOpen({ online: true, missingName: missing.name }); }
+        catch { by = 'A menu error'; } // doOpen released input and the editor. Wait for an explicit retry.
+        if (open) clearMissing();
+        else missing.blocked = { picker, by };
+      }
+    }
     persona?.sync();                                               // MU2-10 (a): the game's persona followed, each frame, once made
     if (page) followRound();                                       // MU2-12: the round followed while the console is drawn
     const now = clock();
@@ -828,10 +1057,15 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
     const reads: Pads[] = [readReal()];
     const innerNav = innerWin?.navigator as PadSource | undefined;
     if (open && typeof innerNav?.getGamepads === 'function') { try { reads.push(innerNav.getGamepads() ?? []); } catch { /* none */ } }
+    followPad(reads[0]!);                                          // the touch Menu follows the last input surface used
     let isDown = false;
     for (const pads of reads) for (let i = 0; i < pads.length; i++) if (down(pads[i]?.buttons[bound])) isDown = true;
     const toggled = boundActs(isDown, now);                         // spent before the toggle: a failed open waits for a new press
-    if (toggled) { if (open) doClose(); else doOpen(); }
+    if (toggled) {
+      if (open) doClose();
+      else if (picker && profiles?.wasEnabled()) openProfiles();
+      else doOpen();
+    }
     if (phase === 'closed' && shadowed) settle(readReal());
     if (phase === 'open' && !toggled) padFrame(now);              // OT.R60 (e): the pad the console's once the open completed
   };
@@ -855,7 +1089,50 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
   // Browser adaptation: the same menu is reachable on a phone without a physical Home button.
   const touchTemplate = doc.createElement('template'); touchTemplate.innerHTML = TOUCH_MENU_MARKUP;
   const touchMenu = touchTemplate.content.firstElementChild as HTMLButtonElement;
-  touchMenu.hidden = !wantsTouchControls() && !(win?.navigator.maxTouchPoints);
+  const touchPage = wantsTouchControls() || !!win?.navigator.maxTouchPoints;
+  /**
+   * A player's report (2026-12-09): on a touch-screen laptop played with a controller, the button sat over the game with
+   * no way to clear it. Hiding it while a connected pad HAS the opening button (`bound`) was the first answer, and a trap:
+   * having the button is not its reaching the page (on Windows the Xbox Guide button is the Game Bar's, the header above),
+   * nor is a pad connected one in the player's hands (switched off, out of reach, a phone's phantom pad) -- and the
+   * setting that rebinds the opening button is inside the overlay, so a hidden button left no way in at all. The rule
+   * (the controller's product-track call): the last input surface used decides. The button is hidden only while a pad
+   * that has the opening button is connected AND the last input was a button going down on such a pad (any of its
+   * buttons: `followPad`; a press on a pad without it -- beside a phantom or duplicate device that has it -- is no reason
+   * to hide the only way in); any pointer on the page, touch, pen or mouse, shows it again at once (`onPagePointer`: a
+   * page that is a touch page only by its touch points may be played by trackpad), so a pad that cannot open the overlay
+   * is never the end of the way in. At the mount nothing has been pressed, so it starts shown; with no such pad left it
+   * is shown and the last press forgotten. A pad without that button (no centre button, the binding not moved to one it
+   * has) keeps the button: it is that pad's way in.
+   */
+  const padOpens = (pads: Pads): boolean => {
+    for (let i = 0; i < pads.length; i++) if ((pads[i]?.buttons.length ?? 0) > bound) return true;
+    return false;
+  };
+  /** The pad buttons down at the last read (`<pad index>:<button>`): a press is one going down since. */
+  let padHeld = new Set<string>();
+  /** The player's last input was a pad button going down (forgotten when no pad that opens the overlay is left). */
+  let padLast = false;
+  /**
+   * Down, for the Menu's press alone (the review's F2; the game's reads and the opening button's keep `down`): a firm
+   * value (>= 0.5), or `pressed` where the button reports no fractional value (0, or none). `down` takes `pressed`
+   * whatever the value, and the WebHID pressure pad (`../../pressurePad` `pressureReport`) reports `pressed: value > 0`
+   * on its pressure channels, so a byte jittering at 1/255 would be a new press each flicker and re-hide the Menu a frame
+   * after the touch that showed it.
+   */
+  const menuDown = (b: { pressed: boolean; value: number } | undefined): boolean =>
+    !!b && (b.value >= 0.5 || (b.pressed && !(b.value > 0)));
+  /** The buttons down on each pad that has the opening button (the review's F3: only such a pad's press counts). */
+  const heldOf = (pads: Pads): Set<string> => {
+    const set = new Set<string>();
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i];
+      if (p && p.buttons.length > bound) p.buttons.forEach((b, j) => { if (menuDown(b)) set.add(`${p.index}:${j}`); });
+    }
+    return set;
+  };
+  if (touchPage) padHeld = heldOf(readReal());                      // a button held at the mount is no press
+  touchMenu.hidden = !touchPage;
   touchMenu.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
   touchMenu.addEventListener('pointerup', (e) => {
     if (e.pointerType !== 'touch') return;
@@ -870,7 +1147,7 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
     }
   });
   touchMenu.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); doOpen(); });
-  if (!touchMenu.hidden) doc.body.append(touchMenu);
+  if (touchPage) doc.body.append(touchMenu);
   // The page's bar along the top (`TOUCH_MENU_BAR_SELECTOR`: the test room's #site-links, or a marked bar such as the
   // forge's toolbar): a shown bar the button would cover pushes it below the bar, measured at the mount, at each resize,
   // and whenever the bar's own box changes (a ResizeObserver on it: the test room's map dropdown is shown after the mount,
@@ -910,8 +1187,46 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
   // shown) and back to the top otherwise -- a class change, no resize -- so a change there measures again; the
   // measure's own class toggles on the body are taken off the watch's queue (`takeRecords`), never measured again.
   const placeMenu = (): void => { measureMenu(); layerWatch?.takeRecords(); };
-  // Every shown touch Menu follows saved placement and rotation. Bar observation is still only needed with a bar.
-  const watchesLayout = !touchMenu.hidden;
+  /** Hidden or shown: the page's panel and the rest go back up when it hides, measured again when it shows. */
+  const showMenu = (show: boolean): void => {
+    if (touchMenu.hidden === !show) return;
+    touchMenu.hidden = !show;
+    if (show) placeMenu();
+    else setClear(null);
+  };
+  /** The rule on `pads`: hidden only while a pad that opens the overlay is in and the last input was a pad press. */
+  const followLast = (pads: Pads): void => {
+    if (!padOpens(pads)) padLast = false;                           // none left: the last press forgotten
+    showMenu(!padLast);
+  };
+  /** Each frame, the page's pad read: a pad button going down makes the pad the last input surface. */
+  const followPad = (pads: Pads): void => {
+    if (!touchPage) return;
+    const now = heldOf(pads);
+    for (const k of now) if (!padHeld.has(k)) { padLast = true; break; }
+    padHeld = now;
+    followLast(pads);
+  };
+  /**
+   * Any pointer on the page -- touch, pen or mouse (the review's F1) -- in the capture phase (no page handler can swallow
+   * it) makes the screen the last input surface.
+   */
+  const onPagePointer = (): void => {
+    padLast = false;
+    showMenu(true);
+  };
+  if (touchPage) doc.addEventListener('pointerdown', onPagePointer, { capture: true });
+  /**
+   * A new opening button: whether a connected pad has it is read again at once, and the buttons held now are taken as
+   * held (a pad that counts only from now on brings no press with it).
+   */
+  const offMenuBinding = touchPage ? onOverlayButtonChange(() => {
+    const pads = readReal();
+    padHeld = heldOf(pads);
+    followLast(pads);
+  }) : () => {};
+  // Every touch page's Menu follows saved placement and rotation. Bar observation is still only needed with a bar.
+  const watchesLayout = touchPage;
   const watchesBar = watchesLayout && doc.querySelector(TOUCH_MENU_BAR_SELECTOR) !== null;
   const RO = (win as (Window & { ResizeObserver?: typeof ResizeObserver }) | null)?.ResizeObserver;
   const barWatch = watchesBar && RO ? new RO(() => placeMenu()) : null;
@@ -953,6 +1268,8 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
     console: () => page,
     dispose(): void {
       if (disposed) return;
+      policy?.login.cancel();
+      policy = null;
       // Taken down at once, with no cue and no transition (a dispose is no player's close).
       if (rampTimer !== null) { clearTimeout(rampTimer); rampTimer = null; }
       const was = open;
@@ -961,12 +1278,17 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
       releaseOwnership();
       if (was) say();
       disposed = true;
+      guard?.setMissingNameHandler?.();
+      clearMissing();
+      profiles?.dispose();
       offLayout();
       if (watchesLayout) {
         win?.removeEventListener('resize', placeMenu);
         win?.visualViewport?.removeEventListener('resize', placeMenu);
         win?.removeEventListener('storage', onLayoutStorage);
       }
+      if (touchPage) doc.removeEventListener('pointerdown', onPagePointer, { capture: true });
+      offMenuBinding();
       barWatch?.disconnect();
       layerWatch?.disconnect();
       if (watchesBar) setClear(null);

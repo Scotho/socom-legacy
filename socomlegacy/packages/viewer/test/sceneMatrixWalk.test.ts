@@ -164,6 +164,7 @@ describe('CPS H13: the scene composed once -- every matrixWorld the auto-updatin
     expect(src('matchMount.ts')).toMatch(/const scene = new Scene\(\);\r?\n\s*freezeSceneMatrix\(scene\);/);
     expect(src('main.ts')).toMatch(/const scene = new Scene\(\);\r?\nfreezeSceneMatrix\(scene\);/);
     expect(src('world.ts')).toContain('queue.push(() => { group.add(object); object.matrixWorldNeedsUpdate = true; });');
-    expect(src('effectLights.ts')).toContain('if (!m.matrixAutoUpdate) { o.matrix.copy(m.matrix); o.matrixWorldNeedsUpdate = true; }');
+    // XBOX-PERF piece 5: the copy is from where the overlay stands (`at`: the receiver, or a merged run's member's run).
+    expect(src('effectLights.ts')).toContain('if (!at.matrixAutoUpdate) { o.matrix.copy(at.matrix); o.matrixWorldNeedsUpdate = true; }');
   });
 });

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { Zar, parseRdr, rdrGet, type RdrNode } from '@s2u/archive';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import {
-  AN_M8, BOUNCE_LIFT, CLAYMORE, CLAYMORE_RULES, decalSetRows, explosionDamage, GRENADE_BLAST, HE, heldPower,
+  AN_M8, BOUNCE_LIFT, BURST_STILL_FRAMES_READING, CLAYMORE, CLAYMORE_RULES, decalSetRows, explosionDamage, GRENADE_BLAST, HE, heldPower,
   launchGrenade, M67, MARK141, materialAnim, materialTable, maxThrowSpeed, parseMotionZar, PLACE_CLAYMORE_ANIM, releaseSeconds, SOILS,
   soilsTable, stepGrenade, surfaceMaterial, THROW_ANIMS, throwableRecord, throwClipSeconds, throwVelocity, impactRange,
   type Grenade, type GrenadeEvent, type HullCast, type SurfaceMaterial, type ThrowableRecord, type ThrowAnim,
@@ -64,8 +64,11 @@ describe('the throwables\' records (zweapon.rdr, pinned)', () => {
         expect(boom.t, name).toBeGreaterThanOrEqual(r.fuse - 1e-9);
         expect(boom.t, name).toBeLessThan(r.fuse + 1 / 60 + 1e-9);
         const gone = ev.find((x) => x.e.kind === 'remove')!;
-        expect(gone.t, name).toBeGreaterThanOrEqual(r.removal - 1e-9);
-        expect(gone.t, name).toBeLessThan(r.removal + 1 / 60 + 1e-9);
+        // HS-049 (reading, pending review; not timed): a burst smoke stands `BURST_STILL_FRAMES_READING` frames, and `Timer2` is
+        // counted past those early returns (r0004 D4:L345899-345913, L345937): the AN-M8 goes that many steps later.
+        const late = name === 'AN-M8' ? BURST_STILL_FRAMES_READING / 60 : 0;
+        expect(gone.t, name).toBeGreaterThanOrEqual(r.removal + late - 1e-9);
+        expect(gone.t, name).toBeLessThan(r.removal + late + 1 / 60 + 1e-9);
       }
     }
     // The pinned fuses themselves: 3 s (M67, HE, the smoke), 1.5 s (the flashbang); removal 3.1, 3.1, 40, 1.6.

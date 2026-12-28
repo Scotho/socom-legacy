@@ -197,9 +197,9 @@ export function recordEdit(history: History<string>, text: string, before: reado
  * Bug 20: a geometry edit, a step of its own (one undo, one geometry operation): the layout and its selection as the
  * current step has them, the geometry's new revision `geo`, tagged `geometry` and named `label`.
  */
-export function recordGeometryEdit(history: History<string>, geo: number, label: string): void {
+export function recordGeometryEdit(history: History<string>, geo: number, label: string, meta: Partial<HistoryMeta> = { actor: HUMAN_ACTOR, domain: 'geometry' }): void {
   const cur = decodeHistoryStep(history.current());
-  history.record(encodeHistoryStep(cur.text, cur.picked, { label, actor: HUMAN_ACTOR, domain: 'geometry' }, geo, cur.sel));
+  history.record(encodeHistoryStep(cur.text, cur.picked, { ...meta, label }, geo, cur.sel));
 }
 
 /**

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MEDIUS_STATUS, moderationWords, type UsagePolicyService, USAGE_POLICY_RETRIEVING } from '@s2u/ui';
+import { MEDIUS_STATUS, moderationWords, type UsagePolicyService } from '@s2u/ui';
 import { bootConsole, type ConsolePage } from '../../../src/console/app';
 import { liveSession } from '../../../src/console/adapters/session';
 import { SIGNIN_ADD_NEW_WORDS } from '../../../src/console/render/overlay';
@@ -43,7 +43,7 @@ afterEach(() => { page?.dispose(); page = null; sessionStorage.clear(); });
 function boot(answers: Partial<Record<string, Answer[]>> = {}, policy: UsagePolicyService = POLICY) {
   const f = fakeFetch(answers);
   const modern: ModernSession = createSession(fetchAccountService(BASE, f.fetch), NO_TIMERS);
-  const session = liveSession(() => { page?.render(); }, { session: modern, policy });
+  const session = liveSession(() => { page?.render(); }, { session: modern, policy: { policy: q => q.type === 1 ? POLICY.policy(q) : policy.policy(q) } });
   const card = { ...sampleAdapters().card, persona: () => 'RANGER7', personas: () => 2, names: () => ['RANGER7', 'NIGHTOWL'] };
   page = bootConsole(document, window, { ...sampleAdapters(), data: 'live', states: undefined, card, session }, { keymap: true });
   return { f, modern, ctl: page.ctl };
@@ -93,17 +93,18 @@ describe('the session adapter: signing in', () => {
     ctl.press('r2');
     await flush();
     expect(ctl.S.overlay).toBe('agreement');
+    ctl.press('cross');                                      // Privacy notice → User agreement
     return ctl;
   }
 
-  it('CX-26 review F3: a policy that never answers leaves the original\'s first line, "Retrieving Usage Policy....."', async () => {
+  it('an unavailable agreement offers Retry', async () => {
     await toAgreement({ policy: async () => { throw new Error('offline'); } });
-    expect(text('#overlay [data-agreement-text]')).toBe(USAGE_POLICY_RETRIEVING);
+    expect(text('#overlay [data-act="agree"]')).toBe('Retry');
   });
 
-  it('CX-26 review F3: a policy that answers with no text leaves the same line', async () => {
-    await toAgreement({ policy: async () => [] });
-    expect(text('#overlay [data-agreement-text]')).toBe(USAGE_POLICY_RETRIEVING);
+  it('a policy without a complete successful text cannot be accepted', async () => {
+    await toAgreement({ policy: async () => [{ status: 0, policy: '  ', endOfText: true }] });
+    expect(text('#overlay [data-act="agree"]')).toBe('Retry');
   });
 
   it('CX-26 review F3: the policy\'s text is set as text, never as markup', async () => {
@@ -124,6 +125,8 @@ describe('the session adapter: signing in', () => {
     expect(f.calls.find((c) => c.path === '/account/login')!.body).toMatchObject({ name: 'RANGER7', password: 't' });
     expect(modern.state()).toBe('agreement');
     expect(ctl.S.overlay).toBe('agreement');
+    expect(text('#overlay .cx-dialog__title')).toBe('Privacy notice');
+    ctl.press('cross');
     expect(text('#overlay .cx-dialog__title')).toBe('User agreement');
     expect(text('#overlay [data-agreement-text]')).toBe('PLAY FAIR. NO CHEATING.');
     expect(document.querySelectorAll('#overlay .cx-toggle')[0]!.classList.contains('is-focused')).toBe(true);
@@ -152,6 +155,7 @@ describe('the session adapter: signing in', () => {
     ctl.press('cross');
     ctl.press('r2');
     await flush();
+    ctl.press('cross');                                   // Continue
     ctl.press('right');                                   // Decline
     ctl.press('cross');
     expect(ctl.S.overlay).toBe('confirm');
@@ -200,6 +204,7 @@ describe('the session adapter: signing out', () => {
     ctl.press('cross');
     ctl.press('r2');
     await flush();
+    ctl.press('cross');                                   // Continue
     ctl.press('cross');
     expect(modern.state()).toBe('signed-in');
     ctl.doAct('signout');
@@ -258,15 +263,19 @@ describe('LATER 2042 (R551 (d)): a sign-in whose typed password just became the 
     expect(ctl.S.toast).toBe('');
   });
 
-  it("pageSession wires the box: a sign-in through the page's session carries the answer's `password` message", async () => {
-    const answered = vi.fn(async (input: RequestInfo | URL) => new Response(JSON.stringify(String(input).endsWith('/account/login')
-      ? { status: MEDIUS_STATUS.Success, ticket: gen('t'), messages: [PASSWORD_SET] } : { status: 0 }), { status: 200 }));
+  it('pageSession carries the password notification and warning without acknowledging the warning', async () => {
+    const warning = { id: 3, kind: 'warn', at: AT - 1000, until: null };
+    const answered = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify(String(input).endsWith('/account/login')
+      ? { status: MEDIUS_STATUS.Success, ticket: gen('t'), messages: [PASSWORD_SET, warning] } : { status: 0 }), { status: 200 }));
     vi.stubGlobal('fetch', answered);
     const s = pageSession(window);
     try {
       const r = await s.signIn({ name: 'RANGER7', password: gen('p') });
-      expect(answered.mock.calls.some(([u]) => String(u).endsWith('/account/login'))).toBe(true);
-      expect(r).toEqual({ ok: true, messages: [PASSWORD_SET] });
+      const login = answered.mock.calls.find(([u]) => String(u).endsWith('/account/login'));
+      // The launcher shows password feedback only. Leave private notices pending for in-game delivery.
+      expect(JSON.parse(String(login?.[1]?.body))).toMatchObject({ deferMessages: true });
+      expect(answered.mock.calls.some(([u]) => String(u).endsWith('/account/ack-messages'))).toBe(false);
+      expect(r).toEqual({ ok: true, messages: [PASSWORD_SET, warning] });
     } finally {
       s.close();
       await flush();

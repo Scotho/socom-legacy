@@ -103,7 +103,7 @@ describe("FX-3 the member path and the slug rule", () => {
 });
 
 describe("FX-3 buildMapPack and readMapPack: a disc-only layout", () => {
-  const input = { id: "craig.crate-yard", version: "1.0.0", name: "Crate Yard", description: "Two crates and a barrel.", layout: discLayout() };
+  const input = { id: "scotho.crate-yard", version: "1.0.0", name: "Crate Yard", description: "Two crates and a barrel.", layout: discLayout() };
 
   it("builds one content pack of one gameplay member, no dependency; validatePack passes it with the same reference", async () => {
     const b = await built(buildMapPack(input));
@@ -115,7 +115,7 @@ describe("FX-3 buildMapPack and readMapPack: a disc-only layout", () => {
     expect(v.report.diagnostics).toEqual([]);
     expect(v.ok).toBe(true);
     expect(v.ok && v.ref).toEqual(b.ref);
-    expect(b.ref.id).toBe("craig.crate-yard");
+    expect(b.ref.id).toBe("scotho.crate-yard");
     expect(b.ref.version).toBe("1.0.0");
   });
 
@@ -143,7 +143,7 @@ describe("FX-3 buildMapPack and readMapPack: a disc-only layout", () => {
   it("keeps its hash and passes with the store root files beside it (manifest.json, icon.png, README.md)", async () => {
     const b = await built(buildMapPack(input));
     const store: BufferedPackFile[] = [
-      { path: "manifest.json", bytes: enc.encode(JSON.stringify({ name: "craig_crate_yard", version_number: "1.0.0" })) },
+      { path: "manifest.json", bytes: enc.encode(JSON.stringify({ name: "scotho_crate_yard", version_number: "1.0.0" })) },
       { path: "icon.png", bytes: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]) },
       { path: "README.md", bytes: enc.encode("# Crate Yard\n") },
     ];
@@ -158,7 +158,7 @@ describe("FX-3 buildMapPack and readMapPack: a disc-only layout", () => {
 
 describe("FX-3 a layout with its own rules draft: one content + rules pack", () => {
   const layout = discLayout({ mode: { id: "test.mode", version: DRAFT.version, params: {} }, requires: [DRAFT] });
-  const input = { id: "craig.crate-yard", version: "1.2.0", name: "Crate Yard", layout, rules: SPEC, rulesPack: DRAFT };
+  const input = { id: "scotho.crate-yard", version: "1.2.0", name: "Crate Yard", layout, rules: SPEC, rulesPack: DRAFT };
 
   it("folds the draft in as rules/mode.json: kinds content and rules, the draft pack out of requires, the mode at the pack version", async () => {
     const b = await built(buildMapPack(input));
@@ -194,7 +194,7 @@ describe("FX-3 a layout with its own rules draft: one content + rules pack", () 
 });
 
 describe("FX-3 a layout that needs another pack", () => {
-  const input = { id: "craig.crate-yard", version: "1.0.0", name: "Crate Yard", layout: discLayout({ requires: [OTHER] }) };
+  const input = { id: "scotho.crate-yard", version: "1.0.0", name: "Crate Yard", layout: discLayout({ requires: [OTHER] }) };
 
   it("lists it in dependencies at its exact version, keeping it (with its hash) in the layout requires", async () => {
     const b = await built(buildMapPack(input));
@@ -216,7 +216,7 @@ describe("FX-3 a layout that needs another pack", () => {
 });
 
 describe("FX-3 refusals at build, by name", () => {
-  const base = { id: "craig.crate-yard", version: "1.0.0", name: "Crate Yard", layout: discLayout() };
+  const base = { id: "scotho.crate-yard", version: "1.0.0", name: "Crate Yard", layout: discLayout() };
 
   it("refuses a layout whose requires names the pack being built (its id and version, whatever hash)", async () => {
     const self: PackRef = { id: base.id, version: base.version, hash: "e".repeat(64) };
@@ -226,7 +226,7 @@ describe("FX-3 refusals at build, by name", () => {
   });
 
   it("refuses an id validatePack would refuse (upper case, an underscore, a reserved legacy prefix)", async () => {
-    for (const id of ["Craig.Yard", "craig_yard", "mod.yard", "", "-yard"]) {
+    for (const id of ["Scotho.Yard", "scotho_yard", "mod.yard", "", "-yard"]) {
       const v = await buildMapPack({ ...base, id });
       expect(v.ok, id).toBe(false);
       expect(codes(v), id).toContain(MAP_PACK_CODES.idInvalid);
@@ -270,7 +270,7 @@ describe("FX-3 refusals at read, by name", () => {
     // Expected RED at the RED commit: `buildMapPack`'s record check refuses version 4 ("not a forge record of version 2
     // or 3"), and the reader takes version 3 alone (`mapPack.ts`). GREEN from the readers' commit.
     const fine = discLayout({ version: 4, pieces: [[0, 1, 0, 2, 12.34], [1, -3.5, 0, 4, 90]] } as unknown as Partial<CreatorLayoutRecord>);
-    const b = await built(buildMapPack({ id: "craig.fine-yard", version: "1.0.0", name: "Fine Yard", layout: fine }));
+    const b = await built(buildMapPack({ id: "scotho.fine-yard", version: "1.0.0", name: "Fine Yard", layout: fine }));
     const r = await read(readMapPack(entriesOf(b.files)));
     expect(r.pack.layouts[0]!.record).toEqual(fine);
     expect(r.pack.layouts[0]!.record.version).toBe(4);
@@ -319,7 +319,7 @@ describe("FX-3 refusals at read, by name", () => {
   });
 
   it("refuses a pack that does not validate, its own pack. findings forwarded", async () => {
-    const b = await built(buildMapPack({ id: "craig.crate-yard", version: "1.0.0", name: "Crate Yard", layout: discLayout() }));
+    const b = await built(buildMapPack({ id: "scotho.crate-yard", version: "1.0.0", name: "Crate Yard", layout: discLayout() }));
     const tampered = entriesOf(b.files).map((e) => (e.path === "layouts/crate-yard.json" ? { path: e.path, bytes: enc.encode(JSON.stringify(discLayout({ name: "Other" }))) } : e));
     const v = await readMapPack(tampered);
     expect(v.ok).toBe(false);

@@ -97,5 +97,27 @@ describe('B2-19 (L66): a second throw start under a pistol peek toss, in the roo
   // FINDING (the fable review's P3; not fixed here): measured, the room TAKES a second throwStart 39 ticks in, the hold
   // still playing to tick 70 (the header). The original refuses through the whole clip (CanStartThrow's IsThrowing(actor,
   // 0)); a page that honours it never sends one (the page's pin), so only a page that does not reaches the gap.
-  it.todo("a throwStart under the pistol peek toss's whole clip is refused (r0004 0x005a3350 -> 0x005ad9f0 arg 0, D4:L498360-498393, D4:L503634-503657): the room refuses only within THROW_REPEAT_S / THROW_TAIL_S and on the frame's NoFire, and takes one 39 ticks into the 70-tick hold");
+  // LATER 2576 (the main controller's hold, 2026-12-14; Codex C82 (3), (4)): the refusal is HELD -- `takeThrowStart` keeps
+  // the code (`Room.THROW_START_PEEK_TOSS_HOLD_READING` 'held') and the match dispatch admits the throw as the release
+  // branch does: a second start taken 39 ticks into the 70-tick hold, none refused 'throwing'.
+  it("HELD (LATER 2576): through the match's dispatch a throwStart under the pistol peek toss is taken past THROW_REPEAT_S, as at the release branch -- 39 ticks into the hold, never refused 'throwing'", () => {
+    expect((Room as unknown as { THROW_START_PEEK_TOSS_HOLD_READING: string }).THROW_START_PEEK_TOSS_HOLD_READING).toBe('held');
+    const { room, p, step } = setup();
+    step(Button.LeanRight | holdBits('seal_toss_rlean'));
+    room.text(1, { type: 'throwStart', seq: p.sim.seq, kind: 'M67' });
+    expect(p.throwStart?.seq, 'the first start taken').toBe(p.sim.seq);
+    room.takeDrops();
+    let takenAt: number | null = null, throwing = 0;
+    for (let i = 1; i <= 69 && takenAt === null; i++) {
+      step(Button.LeanRight);
+      expect(p.sim.walker.holding?.clip, `${i}: the toss's hold playing`).toBe('seal_toss_rlean');
+      room.text(1, { type: 'throwStart', seq: p.sim.seq, kind: 'M67' });
+      if (room.takeDrops()?.['throwStart: throwing']) throwing++;
+      if (p.throwStart?.seq === p.sim.seq) takenAt = i;
+    }
+    expect(throwing, "none refused 'throwing'").toBe(0);
+    expect(takenAt, 'taken 39 ticks in, the hold still playing (the release branch)').toBe(39);
+  });
+
+  it.todo("LATER 2576 (applied, not for this release; Codex C82): refuse a throwStart under a throw clip on the command the request rides, not the one before -- the page stamps the request with its last sent command and queues the new hold for the NEXT (throwWire.ts, walk.ts), so seq - 1 can refuse the first clear frame after a toss and a missing predecessor admits one during it; and the predicate is IsThrowing's whole list on the top action (FUN_005a3350 D4:L498370-498386 -> FUN_005ad9f0 D4:L503643-503651: the grenade throws and both hands' peek tosses), not two clip names beside rate delays that a longer standing throw outlasts");
 });

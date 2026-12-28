@@ -61,9 +61,9 @@ counts whenever a body dies to a teammate's credited hit.
 ## 3. A team's score at the next match: the replay file's cut (LATER 349)
 
 **Game 195's record** (the deploy seat, 2026-10-23: FIREHUGE1's recording, replay analysis only). The carry is at
-**match 4's** start, not match 2's. Match 4's file (`2026-10-22T20-57-59.558Z.s2r`: MP72, classic, DEMOLITION, build
-`4a0f4f215`) opens at 20:57:59.54, the moment match 3 ended. Its first `score` is match 3's end state -- every row's
-kills, deaths and score (e.g. 7/6/42), every row dead, teamScore SEAL 4 -- and the next, at 20:58:22.54 (23 s later,
+**match 4's** start, not match 2's. Match 4's file (MP72, classic, DEMOLITION, build
+`4a0f4f215`) opens the moment match 3 ended. Its first `score` is match 3's end state -- every row's
+kills, deaths and score (e.g. 7/6/42), every row dead, teamScore SEAL 4 -- and the next (23 s later,
 with the round's spawns), is zeroed.
 
 **The mechanism** (source inspection, `match/src/replay/files.ts` `RoomRecording`, at `5704735c5`). A room's recording
@@ -71,14 +71,14 @@ closes its file on the room's own broadcast of a `roundOver` whose `matchOver` i
 file at the room's **next snapshot**, writing the events broadcast since the close first. The room steps on through
 GAME COMPLETE's hold, so the next file opens at once and begins with the match's final `score` (broadcast right after
 the `roundOver`: `roundOver > score`, the probe's order) and the hold's snapshots. A placed game's held room returns to
-its lobby after the hold (`returnToLobby`: `resetMatch`, then a zeroed `score` -- game 195's 20:58:22) and the lobby's
+its lobby after the hold (`returnToLobby`: `resetMatch`, then a zeroed `score`) and the lobby's
 launch starts the next match (`launch` -> `resetMatch`). On the room's unheld path the next match's first `roundStart`
 is followed in the same tick by a zeroed `score` (a unit probe on `central/test/helpers/flatRoom`: classic, one round a
 match).
 
 **What players saw.** Live, the pages show match 3's results through the hold (GAME COMPLETE) -- the original's -- and
 every match opens zeroed: nothing carries into play. The carry is only at the head of the next match's replay file: a
-replay viewer opening match 4 shows match 3's end scoreboard until 20:58:22. So it is no scoring rule; it leaves
+replay viewer opening match 4 shows match 3's end scoreboard until that zeroed `score`. So it is no scoring rule; it leaves
 LATER 328 as **LATER 349** (product track, the match server's replay recording; the merge controller's number and
 owner, 2026-10-23).
 

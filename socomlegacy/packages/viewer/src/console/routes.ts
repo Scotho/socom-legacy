@@ -41,7 +41,9 @@ export function classifyLauncherPath(pathname: string, base: string, state: unkn
   if (segs.length > 0 && GAME_FIRST.includes(segs[0]!)) return 'foreign';
   // LINK-2: a share link boots the game the way `/main/online?invite=` does, and the address stays.
   if (isLobbyLinkPath(segs)) return 'foreign';
-  if (segs.some((s) => s.includes('.'))) return 'skip';
+  // LATER 923: a dot is a file's -- but in the persona editor's own address, whose one segment holds a HOST and a NAME.
+  const persona = segs.length === 3 && segs[0] === 'profile' && segs[1] === 'personas';
+  if (!persona && segs.some((s) => s.includes('.'))) return 'skip';
   if (segs.length > 0 && RESERVED.has(segs[0]!)) return 'skip';
   if (segs.length === 0 || OURS.has(segs[0]!)) return 'ours';
   return 'unknown';

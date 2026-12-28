@@ -125,6 +125,7 @@ function rig(opts: { data?: SoundData; out?: AudioOut } = {}) {
     sound.firearm.roundFired(ROUND);
     const n = sound.netDeps();
     n.reloadSound({ name: 'M4A1' } as never, [1, 2, 3]);
+    n.afterShotSound({ name: '870' } as never, [1, 2, 3]);
     n.deathVoice('shot' as never, 'seal', 1, [1, 2, 3]);
     n.hurtVoice('seal', 1, [1, 2, 3]);
     n.escorteeVoice(9, 'yes', [1, 2, 3], 'mp_fem1');   // R4P-254: the placed character names its YES
@@ -385,7 +386,7 @@ function throwRig(up: { v: boolean }, weight = { v: 1 }) {
   const t = mountThrowables(deps);
   (t.rocket as unknown as { held_: number | null }).held_ = 145;                         // a LAW up
   const pulls: number[] = [];
-  vi.spyOn(t.rocket, 'pull').mockImplementation(() => { pulls.push(1); return null; });
+  vi.spyOn(t.rocket, 'pull').mockImplementation(() => { pulls.push(1); return {} as never; });   // one left (null is the launcher's own refusal, asked again while held)
   return { t, hands: t.hands(), pulls, asked, raiseTrigger: (): boolean => itemRaise?.().trigger ?? false };
 }
 

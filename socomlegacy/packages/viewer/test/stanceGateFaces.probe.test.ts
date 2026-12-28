@@ -16,7 +16,7 @@ import { Traversal } from '../src/traversal';
  *  A. M51's fence `worldmodel/noreg_343344/g15582` (segmentBody.test.ts "M51's fence" (a)) -- every polygon;
  *  B. that case's six distances, set up as it is: each cast's hits, then the stance after `changeStance('prone')`;
  *  C. MP72's planters (planterStance.devdisc.test.ts, STANCE-PLANTER-r0004): the crouch and prone casts at its spots;
- *  D. MP72 behind turret 1 (roomMountWord.test.ts RED 14's `BEHIND`, roomTurrets.test.ts :1815's place): the crouch
+ *  D. MP72 behind turret 1 (another test RED 14's `BEHIND`, another test :1815's place): the crouch
  *     casts from stand, on a BARE Walker over the map's grid at the test's own coordinates (no room set up), settled 10 ticks.
  * The raw packed word is not kept on a `WorldPoly`: the line prints its fields (ditype, material = bits 10-17 as
  * `FUN_002dc1d0` reads, cameratype) and the word rebuilt from them (bits 0-1, 10-17, 18-19 only). The flags are the
@@ -106,7 +106,7 @@ describe.skipIf(!ON)(`PROBE: the stance gates' faces (M51's fence, MP72's plante
       casts(`C prone x=${x} z=${z.toFixed(2)}`, w, prone.ahead, prone.behind, SEAL_TUNING.stepHeight * prone.lift);
       console.log(`PROBE C prone x=${x} z=${z.toFixed(2)} yaw=${yaw} refused=${w.stanceRefused('stand', 'prone')}`);
     }
-    // D: roomMountWord.test.ts :37 `BEHIND` (600.394, 50, 1608), yaw 0, `stand`'s 10 steps -- a bare Walker, not the room
+    // D: another test :37 `BEHIND` (600.394, 50, 1608), yaw 0, `stand`'s 10 steps -- a bare Walker, not the room
     const w = at(600.394, 50, 1608, 0, 10);
     casts('D turret1 crouch', w, CROUCH_GATE_REACH_READING.stand * crouch.scale, crouch.behind, SEAL_TUNING.stepHeight * crouch.lift);
     console.log(`PROBE D turret1 crouch refused=${w.stanceRefused('stand', 'crouch')} stance=${w.stance}`);

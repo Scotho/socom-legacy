@@ -1,3 +1,5 @@
+import { archUndersidePatch } from './archUnderside';
+import { ruinsTerraceWedgePatch } from './ruinsTerraceWedge';
 import { flattenScene, worldDi } from './buildScene';
 import { isAffineRowVector, type ClutterInstance } from './clutter';
 import { worldCollision, type WorldPoly } from './collision';
@@ -170,10 +172,18 @@ export function clutterInstanceCollision(proto: ClutterPrototype, modelName: str
  * the two stay identical: the worldmodel's polygons and owners (`worldCollision`, `collisionOwners`; a failure there
  * throws, as before), then the clutter's appended (CLT.R2). `readClutter` returns CLUTTER.ZAR's instances
  * (`parseClutter`); when it throws, the hull is the worldmodel's alone and a note says why -- never a throw.
+ * CROSSROADS-ARCH-UNDERSIDE (`./archUnderside`, the owner's departure, MISSION OT.R236 (1),
+ * `CROSSROADS_ARCH_UNDERSIDE_OWNER`): MP72's two arch walkways and the SEAL flat's passage ceiling get their downward
+ * twins before the clutter is appended. RUINS-TERRACE-WEDGE (`./ruinsTerraceWedge`, the owner's departure, HUMAN_TASKS
+ * H543, `RUINS_TERRACE_WEDGE_OWNER`): MP12's terrace gets the one face that holds a body over the wedge the original drops
+ * it through. `divergences: false` builds the hull as read, the original's (tests).
  */
-export function mapCollision(models: SceneNode[], stem: string, readClutter: () => ClutterInstance[], rootName = 'worldmodel'): { polys: WorldPoly[]; owners: CollisionOwner[]; notes: string[] } {
-  const polys = worldCollision(models, rootName);
-  const owners = collisionOwners(models, rootName);
+export function mapCollision(
+  models: SceneNode[], stem: string, readClutter: () => ClutterInstance[], rootName = 'worldmodel', options: { divergences?: boolean } = {},
+): { polys: WorldPoly[]; owners: CollisionOwner[]; notes: string[] } {
+  const read = { polys: worldCollision(models, rootName), owners: collisionOwners(models, rootName) };
+  const arch = options.divergences === false ? read : archUndersidePatch(read.polys, read.owners, stem);
+  const { polys, owners } = options.divergences === false ? read : ruinsTerraceWedgePatch(arch.polys, arch.owners, stem);
   const notes: string[] = [];
   let instances: ClutterInstance[];
   try {

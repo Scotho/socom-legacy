@@ -216,7 +216,7 @@ only FAILED lines are the nine NoEntry deletes of files not there yet (`optionsS
 | a folder renamed onto a folder | DeniedPermit | Windows refuses it, POSIX takes an empty one; `cardSlots.ts` `rename` already follows Windows (research 99) | note only |
 
 `MC_ENT_SPACE` (1024) is a value with its cite (`:1173`), not a reading: the brief named `*_READING` only for a call
-the game makes, and it makes none. Research 101 §5 gains no row: `tools/test/roundLedger.test.ts` walks only the
+the game makes, and it makes none. Research 101 §5 gains no row: another test walks only the
 round's packages (`viewer`, `server`, `scene`, `sound`), and research 101 §5 leaves `card` to its own task's note (this
 one). (Research 101 §5's sentence "none of the six holds a `*_PLACEHOLDER` / `*_READING` name today" is stale for
 `card`, which held seventeen such names before this task; left for the ledger's owner.)

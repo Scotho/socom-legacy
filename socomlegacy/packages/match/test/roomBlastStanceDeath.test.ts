@@ -6,7 +6,7 @@ import {
 import { Room, type Conn } from '../src/room';
 
 /**
- * LATER 1014 (Craig's blast list, 2026-11-19; simulation track, reading, pending review): the blast's death pick on a
+ * LATER 1014 (Scotho's blast list, 2026-11-19; simulation track, reading, pending review): the blast's death pick on a
  * stance transition. `FUN_0057e770`'s prone branch (D:L441003-441013) tests the low byte of the actor's RAW stance word
  * `+0x174` against 2 -- the word `FUN_0058a720(actor, 0)` returns (D:L446840-446842), not the size class -- and, prone,
  * plays the BODY list's prone death (`FUN_005a0950(actor, 3, 2)`); any other word throws the body (`FUN_005807d0`).

@@ -818,7 +818,6 @@
       "tests": [
         { "file": "packages/viewer/test/cameraPassFrontOnly.test.ts", "name": "the main probe: a face behind the camera met from behind (its normal toward the eye) does not pull the boom in nor set the hold", "data": "none" },
         { "file": "packages/viewer/test/cameraPassFrontOnly.test.ts", "name": "a side probe: a face 0.5 beside the eye met from behind (its normal away from the eye) does not shift the eye nor set the hold", "data": "none" },
-        { "file": "packages/viewer/test/shotConeViewLine.test.ts", "name": "LATER 1057: a wall behind the camera met from behind (its normal toward the eye) pulls neither the page's eye nor the room's reproduction", "data": "none" },
         { "file": "packages/viewer/test/cameraPassTentDisc.test.ts", "name": "walking in under tent_gray's front valance and back out, standing: the boom stays 26.80 and the hold 0 at every tick", "data": "disc" }
       ],
       "owed": "Reading, pending review; no capture. A trace of the original reading DAT_003de268 and cam+0x4c as a standing SEAL's boom leaves a one-sided camera face from behind (not at the r0004 gray tent, whose own 0x2d8500 quads are camera-class) would make it proven; whether FUN_0032ad20's two-sided collider (D:L227610-227611) is any hull owner's is unread (research 382 s8)."
@@ -959,13 +958,13 @@
     },
     {
       "id": "movement.climb.hang",
-      "claim": "Hanging, the stick at rest holds with no timer, ahead climbs (Hang -> Climb), back or aside lets go (Hang jump down: the clip's root for its first 0.2, then the fall); the jump and a crouch let go, a stand climbs.",
+      "claim": "Hanging, the stick at rest holds with no timer, ahead climbs (Hang -> Climb), back or aside lets go (Hang jump down: the clip's root for its first 0.2, then the fall); the jump lets go, and a stance button neither lets go nor climbs (HS-093).",
       "level": "reading",
-      "source": "FUN_00584390 D:L443780-443830; FUN_00581ed0 D:L442695-442732; FUN_0059afd0 D:L456390-456395",
+      "source": "FUN_00584390 D:L443780-443830; FUN_00581ed0 D:L442695-442732; FUN_0059afd0 D:L456390-456395; r0004 D4:L456828-456831 (the jump), FUN_00589990 D4:L484444-484497 (the hang reads no stance)",
       "note": "docs/research/86-traversal.md",
       "tests": [
         { "file": "packages/viewer/test/traversal.test.ts", "name": "holds with the stick at rest, and lets go on the stick back: the push off the wall, then the walk's fall", "data": "none" },
-        { "file": "packages/viewer/test/traversal.test.ts", "name": "lets go on the jump and on a crouch; climbs on a stand", "data": "none" },
+        { "file": "packages/viewer/test/traversal.test.ts", "name": "lets go on the jump; hangs on under a crouch and a stand", "data": "none" },
         { "file": "packages/viewer/test/traversal.test.ts", "name": "hangs from a 30-high ledge, and the stick ahead pulls up onto it", "data": "none" }
       ]
     },
@@ -1187,7 +1186,7 @@
     },
     {
       "id": "movement.stance.room-mirrors-gates",
-      "claim": "The room refuses the stance changes the page refuses, by the same rows of the shared gate table: one mover (Walker through MoverSim) on both ends.",
+      "claim": "The stance changes follow the one shared gate table: one mover (Walker through MoverSim) on both ends.",
       "level": "reading",
       "source": "FUN_00552ec0 D:L418914-419025; ruling PF.R35",
       "note": "docs/research/217-the-body-as-built.md",
@@ -1228,14 +1227,12 @@
     },
     {
       "id": "movement.stance.change-ticks",
-      "claim": "The server's stance-change tolerance is the transition's clip run to its last key in 60 Hz ticks, rounded up: 37 stand<->crouch, 51 crouch<->prone, 57 stand<->prone (playback x ((n-1)/n)^2 of motion.rdr's playback and MOTION_P.ZAR's keys); getting up the same (STANCE_REVERSE_TICKS_READING). The tolerance itself is the port's (the game has no server); the lengths are the disc's.",
+      "claim": "A stance change lasts the transition's clip run to its last key in 60 Hz ticks, rounded up: 37 stand<->crouch, 51 crouch<->prone, 57 stand<->prone (playback x ((n-1)/n)^2 of motion.rdr's playback and MOTION_P.ZAR's keys); getting up the same (STANCE_REVERSE_TICKS_READING). The lengths are the disc's.",
       "level": "reading",
       "source": "FUN_0028c4f0 (oneShotSeconds); disc READERC.ZAR motion.rdr playback, MOTION_P.ZAR key counts; research 179 STANCE_CHANGE_TICKS_PLACEHOLDER (L695-710)",
       "note": "docs/research/236-the-shotgun-guard-the-stance-window-and-the-wading-rules.md",
-      "tests": [
-        {"file": "packages/viewer/test/shotCone.test.ts", "name": "the stance window is the transition's clip in ticks (ACTION_SECONDS x 60, FUN_0028c4f0; research 179): a frame's own slack holds the span to +37 / +51 / +57 and drops it at +38 / +52 / +58, getting up the same (STANCE_REVERSE_TICKS_READING); a round with the root at the midpoint 58 ticks after stand->prone is still taken (the frame before still holds it) and 59 is refused", "data": "none"},
-        {"file": "packages/viewer/test/shotCone.test.ts", "name": "the page's own frames at 144 and 30 Hz, the round after gunFrame on the last command: every honest first-person round is accepted", "data": "none"}
-      ]
+      "tests": [],
+      "owed": "held by another test"
     },
     {
       "id": "movement.water.stance-fallback",

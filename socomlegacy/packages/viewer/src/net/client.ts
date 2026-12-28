@@ -1,28 +1,33 @@
+import { CROSSROADS_XMAS_REVISION } from '@s2u/archive/mapNames';
 import { seatKeptInThisUnload } from '../seatKeep';
 import { decodeSnapshot, encodeCommands, frameKind } from './codec';
 import { shortTurn, wrapYaw } from '../yaw';
 import type { Knock } from './blast';
 import { LookGate, LookLog, OPEN_LOOK_CONTEXT } from './lookGate';
 import {
-  BodyFlag, BUILT_AT_PATTERN, COMMAND_REDUNDANCY, epochNewer, Frame, INTERP_DELAY_MS, partHealthOf, partHealthWire, PROTOCOL_VERSION, SNAPSHOT_HZ, TICK_HZ,
-  type BodyState, type ClientEvent, type CombatReport, type Command, type CraneWire, type DoorWire, type EnvWire, type PageKind, type Role, type Rules, type ServerEvent, type Snapshot, type Team,
+  BodyFlag, BUILT_AT_PATTERN, Button, COMMAND_REDUNDANCY, epochNewer, Frame, INTERP_DELAY_MS, partHealthOf, partHealthWire, PROTOCOL_VERSION, SNAPSHOT_HZ, TICK_HZ,
+  type BodyState, type ClientEvent, type CombatReport, type Command, type CraneWire, type DoorWire, type EnvWire, type OwnPosture, type PageKind, type Role, type Rules, type ServerEvent, type Snapshot, type Team,
 } from './protocol';
 import type { WorldState } from '../worldState';
 import type { GameType } from '@s2u/scene';
 import { decodeVoiceDown, type VoiceDown } from './voiceWire';
-import { sealKey, unsealFrame } from './seal';   // THE SNAPSHOT SEAL, a browser adaptation (obfuscation, not cryptography)
+import { sealKey, unsealFrame } from './seal';   // THE SNAPSHOT SEAL, a browser adaptation
 import { PlayoutClock } from './playoutClock';
+import { spawnAlpha } from './deaths';                   // LATER 1843: the own body's alpha at its death
 import { CommandClock } from './commandClock';
 import { SeatToldBoard } from './seatTold';
 import { SeatClanBoard } from './seatClans';
 import { equipmentLimit } from '../equipmentLimit';
+import { NO_BANS, roomBans, type RoomBans } from '../roomBans';
 import { markLoad } from '../loadMarks';
 import { viewerBuiltAt, viewerRev } from '../revision';
 import { pageLightweightMatch } from '../lightweightMatchOptIn';   // LATER 2031: the hello's page kind (an instrument)
 import { StallMeter } from './stallMeter';
 import { doorRoutes, type DoorRoutes } from './doorRoute';
 import { checkDoorRoute } from '../doorPing';
+import type { SeenBody } from '../ladderSight';
 import type { PageShot, PageShotReport } from './shotLedger';   // SHOT-LEDGER, an adaptation (B-16; it never changes the game)
+import { noteHeard } from './keptEvents';
 
 /** NCW-8 (`NetClient.beginFrame`): a command frame held for its frame's end, and its newest command's number. */
 type HeldOut = { frame: Uint8Array; cmd: number };
@@ -46,6 +51,18 @@ export interface NetWalk {
    */
   setNetTap(tap: ((cmd: Omit<Command, 'seq'>, feet: [number, number, number], facing?: readonly [number, number]) => void) | null, sent?: number): void;
   /**
+   * R4-LADDER head 2 (`ServerEvent` `climbOk`; head 2's review F1): the room granted this page's ladder request -- taken on
+   * the walk's next command (`../walk` `WalkMode.climbGranted`). Called by this client for every page that drives a walk
+   * through it (the main page's and the Xbox Lite page's alike), never by a page's own handler. Absent: no ladder grants.
+   */
+  climbGranted?(ladder: number, seq: number): void;
+  /**
+   * R4-LADDER head 2's review F4 (`../ladderSight`, the main controller's R2836: no new wire): the bodies this client
+   * draws at the command the walk is making (`NetClient.ladderSeen`), for its ladder's one-SEAL count; null when the
+   * client stops. Given by this client to every page's walk (the main page's and the Xbox Lite page's alike). Absent: no count.
+   */
+  setLadderSight?(seen: ((seq: number) => readonly SeenBody[]) | null): void;
+  /**
    * `told` (L208): a spawn the room told -- with `seed`, the page seeds there and runs the room's first frame; without, it
    * adopts the body at `at`. Absent, a page-initiated spawn seeds at `at` and runs its frame.
    */
@@ -61,6 +78,52 @@ export interface NetWalk {
    * predictions there were the hold's). A walk may ignore `ack`.
    */
   nudge(dx: number, dy: number, dz: number, ack?: number): void;
+  /**
+   * R0004-MOVER row 2 (e), the third delta of 8abc30cf08 (OT.R27): the correction this client has yet to lay -- the sum
+   * of its `nudge` installments still to come -- told whenever it changes: heard (merged with one still being spread),
+   * before each installment is laid (the remainder after it), and zero wherever the client drops it (a respawn, a
+   * placing, a resume, a reseat, a replay's drop of LATER 528) or gives the walk back (`release`). The walk judges its
+   * predicted floor contact where the whole will leave the feet and holds a rise to a floor above for it, so every
+   * correction is spread (`../walk` `WalkMode.correctionPending`).
+   */
+  correctionPending?(dx: number, dy: number, dz: number): void;
+  /**
+   * The third delta's reds at fc7629e346 (OT.R27): the part of the pending rise the walk laid itself since last asked
+   * (its own step onto the floor the correction carries it to), handed over once (`../walk`
+   * `WalkMode.correctionRiseTaken`); the client lays only the rest (`absorbRise`). Absent: zero.
+   */
+  correctionRiseTaken?(): number;
+  /**
+   * CORRECTION-BLOCKED-CONVERGES (OT.R27): whether the body was grounded and in no motion of its own -- not in the air, no
+   * action, slide, foot-plant step or traversal -- on every command from `from` to `to` (`../walk` `WalkMode.stillOver`,
+   * from the states it keeps per command); false when any of them is not kept. Absent: false (nothing is laid whole).
+   */
+  stillOver?(from: number, to: number): boolean;
+  /**
+   * The second reader of d2af430fb1, (1) (OT.R27): every acknowledged command heard, told with the room's feet `room` there
+   * and this page's prediction `page` there -- like with like -- so the walk sets aside a predicted floor contact the
+   * room's body did not have at that command, and lays it back at a later one the room had crossed by (`../walk`
+   * `WalkMode.correctionRoomAt`). Absent: nothing judged.
+   */
+  correctionRoomAt?(room: readonly [number, number, number], page: readonly [number, number, number]): void;
+  /**
+   * CORRECTION-UNDER-FLOOR (a browser adaptation, OT.R27): the walk's mover stood on the floor at the room's feet `at` in
+   * place of a correction's translation, when at the acked command it stood at `was` -- a place recorded only while it
+   * was in the air over a column with no floor it could land on (`fallMark`, asked as that command was recorded) --
+   * under the room's body, it is still the body that record was taken from (`mark`), and it is still in the air over no
+   * floor now; false, and nothing moved, otherwise (`RESEAT_ERROR`; `WalkMode.reseat`). Absent: the walk takes the
+   * correction as it comes.
+   */
+  reseat?(at: readonly [number, number, number], was: readonly [number, number, number], mark: number): boolean;
+  /**
+   * CORRECTION-UNDER-FLOOR: null unless the walk's mover is, NOW, in the air over a column with no floor it could land
+   * on (`WalkMode.overNoFloor`); then the walk's MARK of the body it holds -- a number the walk changes wherever it makes
+   * or places a mover (a spawn, a resume, a teleport, a new ground, a stand), and no two walks share. Asked once as each
+   * command is recorded: the finding is of the ground of that moment (the readers' finding 2), and the record can stand
+   * only the body it was taken from, whatever boundary lies between (round 3: the client need not know them all).
+   * Absent: no command carries the evidence, and `reseat` is never asked.
+   */
+  fallMark?(): number | null;
   /**
    * Protocol 11 (NET-WIRE): a facing correction from the room -- the mover turned by (dyaw, dpitch) degrees now, where
    * the look gate's next step starts (`./lookGate`). Absent: the walk takes none.
@@ -81,6 +144,12 @@ export interface NetWalk {
    */
   knock?(knock: Knock, after?: number, replayed?: (after: number) => void): boolean;
   /**
+   * lane-stance PART 3 (`../walk` `POSTURE_RECONCILE_ADAPTATION`): the room's own posture after a command (`ownPosture`),
+   * compared with the walk's after the same command and, where they differ, adopted; `replayed` hears the command the
+   * walk re-ran from. Returns what it did (`'adopted'`, `'capped'`, a skip's reason). Absent (an older walk): ignored.
+   */
+  reconcilePosture?(report: OwnPosture, replayed?: (after: number) => void, hurt?: boolean): string;
+  /**
    * Dead as the server has it (`kill` or `deadAtLoad`) until the next `spawn`: the mover's death landing stays down.
    * `fall` (FALL-DEATH-LAND): the kill was the body's own fall (`Walker.diedOfFall`).
    */
@@ -99,6 +168,9 @@ export interface Simulate {
   /** The share of frames lost each way (commands and snapshots; the JSON events ride a reliable socket). */
   loss?: number;
 }
+
+/** A room's map as a page has loaded it: its name, and its light where the welcome names one (day or night). */
+const mapKey = (map: string, variant?: string): string => (variant ? `${map}|${variant}` : map);
 
 export interface NetOptions {
   url: string;
@@ -177,8 +249,11 @@ export interface NetOptions {
    * `waiting`) sends it again, under every rule and role (NET-RES.R8, the controller's RC0 ruling). The room owns what
    * follows: a fresh late respawn seat is published dead at load (VRJ-1); a seat already placed, a spectator or a
    * duplicate changes nothing there but the seat's late mark.
+   * WHICH load: the map it was, with its light (`mapKey`), and said only to a room that plays that one. In a game it goes with
+   * the lobby's first view: one that sends the page out of the match before (`nextMap`, not launched) is no match this
+   * page stands in, though it be the same map again -- the page loads anew there, and says so then (HS-033).
    */
-  loaded?: boolean;
+  loaded?: string;
 }
 
 /**
@@ -189,6 +264,16 @@ export interface NetOptions {
  * repeats nothing or carries a later change. [reading: the original
  * replays every non-zero valve to a joiner (`FUN_002b4440` D:L156767, research 92 s1); whether that replay runs its
  * sequences' sounds and effects or only their end state is not traced. Research 209 s11.]
+ * Traced further 2026-12-19 (lane MAPS; research 174 s11.7; reading, pending review): the replay is the press's own
+ * message (`FUN_002bb5b0` D:L160626, sent to the joiner alone), for each action flagged +0x3f bit 0 whose valve is
+ * non-zero (D:L156776-156778); the joiner's handler `FUN_002bb310` runs the action's use, `FUN_002b44e0`, at once
+ * (D:L160543) when its game is ready (+0x113 == 3, +0xda set; D:L160523-160524), else parks it in sixteen slots
+ * (D:L160582) until `FUN_002bb0c0` marks the game ready and replays them (D:L160398-160401). So the original's joiner
+ * re-runs such an action's program from its start; whether `skip_effects` silences that run is still untraced. So this
+ * reading is right only where those valves stay 0 (MP73's radios through a strike, on the port's runner of the disc);
+ * for an action left non-zero (MP62's and MP82's radios after their use) the original's joiner re-runs it. The cure is
+ * LATER 3100 (JOINER-REPLAY-NONZERO-VALVE-ACTIONS; the main controller's choice between readings, in favour of the
+ * trace), built after the protocol 24 head lands.
  */
 export const JOIN_SILENT_READING = true;
 
@@ -249,6 +334,37 @@ export const CORRECTION_FLOOR = 0.001;
 /** Ticks over which a small correction is spread (100 ms). */
 export const SMOOTH_TICKS = 6;
 /**
+ * The guarantee (a correction always converges; a browser adaptation, OT.R27, no original; the room never lays one): when
+ * the room's first measurement past a spread's last installment still finds the page this far (units) from its feet, and
+ * the page made no move of its own meanwhile, the walk took the spread back (its walls, its own pick) and spreading again
+ * would be taken back again: the remainder is laid whole (`judgeSpread`). A quarter unit: well under a body's radius (3.5)
+ * and over the walls' and picks' rounding.
+ */
+export const CORRECTION_BLOCKED_EPSILON_ADAPTATION = 0.25;
+/**
+ * CORRECTION-BLOCKED-CONVERGES's gate (the review of 2c31f6550e, C1; a browser adaptation, OT.R27): a whole lay is exact
+ * only while the ROOM's body rests -- its feet at the ack are its feet now -- so it is made only when the room's own state
+ * in every snapshot acking a command from the spread's start to the deciding ack shows the same feet, within this
+ * (units), and no velocity. Whatever moves the room's body (a contact's push, a door, a knock, a clip, a slide, a fall)
+ * shows there, whether or not the page's walk knows it as a motion of its own.
+ */
+export const CORRECTION_ROOM_REST_EPSILON_ADAPTATION = 0.01;
+/**
+ * The gate's span: at least this many of the room's snapshots acking from the spread's start to the deciding ack (the
+ * deciding one with them). At 30 snapshots a second acking every other command, the `SMOOTH_TICKS` + 1 commands from a
+ * spread's start to its judgement hold about four; two is the floor below which the room's rest is not measured at all.
+ */
+export const CORRECTION_ROOM_REST_SNAPSHOTS_ADAPTATION = 2;
+/**
+ * CORRECTION-UNDER-FLOOR (a page policy with no original, like `SNAP_DISTANCE`; OT.R27: the port's own netcode): a
+ * prediction error of this size or more (units), at a snapshot where the room's own body has no vertical speed, asks
+ * the walk whether its mover was falling over no floor at that acked command and still is (`NetWalk.reseat`) -- a fall
+ * the room's body is not making, which no translation ends. Under it the page and the room agree to within a correction's noise, and a body in the air over
+ * a column with no face (a hull's floorless strip, crossed in flight by both movers alike) is left to its own rule
+ * (AIR-PROBE). The field case's error at its first snapshots was 2 to 8 u.
+ */
+export const RESEAT_ERROR = 1;
+/**
  * Protocol 11 (NET-WIRE; research 224 §4): a facing error under this many degrees is the float32's noise (3e-5 on a yaw
  * near 360), not a correction. A page policy with no original, like `CORRECTION_FLOOR`.
  */
@@ -293,10 +409,25 @@ const LAUNCHED_PHASES: ReadonlySet<string> = new Set(['loading', 'play', 'expire
 /** Snapshots kept for the others' interpolation. */
 const SNAPSHOTS = 32;
 
-interface Sent { cmd: Command; feet: [number, number, number] | null; facing: [number, number] | null }
+/**
+ * A command sent: its prediction (`feet`: the mover's feet plus the correction still to be spread, moved by every later
+ * correction), its facing, and `was` -- CORRECTION-UNDER-FLOOR: where the mover itself stood after that command, never
+ * moved afterwards (what the page's body really did at that command, for `NetWalk.reseat`'s like-with-like test),
+ * kept ONLY when the walk said, as the command was recorded, that the mover was in the air over a column with no floor
+ * (`NetWalk.fallMark`: the ground of that moment), with the walk's `mark` of the body it was taken from; null for a
+ * command at which it stood or could land, for a dead body's, and for every command of a body that is no longer the
+ * mover's (`NetClient.forgetStands`).
+ */
+/** `view` (R4-LADDER head 2's second review L3): the view tick the command's batch carried, its ladder count's (`ladderSeen`); `body` (CORRECTION-BLOCKED-CONVERGES): the page's own feet as the command was sent (`judgeSpread`). */
+interface Sent { cmd: Command; feet: [number, number, number] | null; facing: [number, number] | null; was?: [number, number, number] | null; mark?: number; view?: number; body?: [number, number, number] | null }
 interface Received { snap: Snapshot; at: number }
 
 export type NetState = 'connecting' | 'open' | 'closed' | 'refused';
+
+/** The point `f` (0..1) of the way from `a` to `b`. */
+export function placeBetween(a: readonly [number, number, number], b: readonly [number, number, number], f: number): [number, number, number] {
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
 
 export class NetClient {
   id = 0;
@@ -310,6 +441,8 @@ export class NetClient {
   team: Team | null = null;
   /** The room's trusted CREATE GAME restriction (research 362 §3); older welcomes mean unrestricted. */
   eqLimit = 0;
+  /** ROOM-BANS: the room's bans, from its welcome and its staging pushes (`roomBans`); none until told. */
+  bans: RoomBans = NO_BANS;
   /**
    * HUD-ALIVE B (`../hud` `INFO_SESSION_MASTER_READING`): this seat wears the game lobby's host star (its last `gameLobby`
    * word), the stand-in for the original's session master (`DAT_0045a0c0`) -- the info box's "%dm". False before a word.
@@ -353,6 +486,31 @@ export class NetClient {
    * facing corrections and the largest facing error (degrees) beside them.
    */
   readonly corrections = { small: 0, snapped: 0, largest: 0, facing: 0, largestFacing: 0 };
+  /**
+   * CORRECTION-UNDER-FLOOR: the times the walk's mover was stood at the room's feet in place of a correction
+   * (`NetWalk.reseat`); beside `corrections`, whose shape its readers keep.
+   */
+  reseats = 0;
+  /** The guarantee: spreads the room found taken back by the walk, their remainder laid whole (`judgeSpread`); beside `corrections`, whose shape its readers keep. */
+  blockedCorrections = 0;
+  /**
+   * lane-stance PART 3: the room's posture reports the walk adopted (`NetWalk.reconcilePosture`), and those the cap made
+   * it wait out; beside `corrections`, whose shape its readers keep (as `reseats`). For playtests.
+   */
+  readonly postureCorrections = { adopted: 0, capped: 0 };
+  private hurtHeard = false;
+  /**
+   * lane-stance (the review of record of 8eb8652866, finding 7): the round is over on this client's own knowledge -- a
+   * `roundOver` heard, its `roundStart` not yet -- when no posture report is passed to the walk: the next round's spawn
+   * stands both bodies anyway, and a page that lays no round hold (the lightweight page on this base) would otherwise snap
+   * its body, hidden under the screens, up to the cap. Held here, so it does not depend on which page laid a hold.
+   * C103-2: also from a welcome under the round screens (`phase: 'over'`), and ended by an `abandoned` (the waiting room).
+   */
+  private roundOver_ = false;
+  /** Whether the round is over on this client's own knowledge (`roundOver` heard, or a welcome under the round screens; the next `roundStart` or an `abandoned` not yet). */
+  roundIsOver(): boolean { return this.roundOver_; }
+  /** CORRECTION-UNDER-FLOOR: the room's own body's vertical speed at the snapshot being reconciled (`OwnState.vy`); null before one. */
+  private ownRise: number | null = null;
   private readonly socket: WebSocketLike;
   private seq = 0;
   /** OBF-20 (the review's F1): the resume's last taunt and communication requests (`requestFloor`). */
@@ -429,7 +587,7 @@ export class NetClient {
    */
   private readonly partHealth = new Map<number, readonly number[]>();
   /**
-   * THE SNAPSHOT SEAL (`./seal`; a BROWSER ADAPTATION with no original, obfuscation, not cryptography): this socket's key,
+   * THE SNAPSHOT SEAL (`./seal`; a BROWSER ADAPTATION with no original): this socket's key,
    * from the welcome's `seal` nonce; null before a welcome, after one without it (an older room, the loopback), and at
    * each hello. A sealed snapshot is unsealed with it; one heard without it is dropped.
    */
@@ -476,7 +634,8 @@ export class NetClient {
       // key is the welcome's, so none is held from before this hello.
       this.sealKey_ = null;
       this.out(JSON.stringify({
-        type: 'hello', version: PROTOCOL_VERSION, name: opts.name, map: opts.map, cranes: true, variants: true, seal: true, ...(opts.watch ? { watch: true } : {}), ...(opts.rules ? { rules: opts.rules } : {}),
+        type: 'hello', version: PROTOCOL_VERSION, name: opts.name, map: opts.map, cranes: true, variants: true, seal: true,
+        ...(CROSSROADS_XMAS_REVISION ? { xmasRevision: CROSSROADS_XMAS_REVISION } : {}), ...(opts.watch ? { watch: true } : {}), ...(opts.rules ? { rules: opts.rules } : {}),
         ...(types ? { types: { seal: types.seal, terrorist: types.terrorist } } : {}), ...(opts.session ? { session: opts.session } : {}),
         ...(opts.armory && !opts.watch ? { armory: true, ...(opts.armoryOpen?.() ? { armoryOpen: true } : {}) } : {}),
         ...(opts.room ? { token: opts.room.token } : opts.forge
@@ -503,6 +662,7 @@ export class NetClient {
     if (!this.watching) {
       walk.setNetTap((cmd, feet, facing) => this.tick(cmd, feet, facing), this.seq);
       walk.setLocked(true);                                    // until the server stands the mover somewhere
+      walk.setLadderSight?.((seq) => this.ladderSeen(seq));    // R4-LADDER head 2's review F4: the drawn climbers
     }
     this.meterFrames();
   }
@@ -522,6 +682,7 @@ export class NetClient {
     this.watching = false;
     this.walk.setNetTap((cmd, feet, facing) => this.tick(cmd, feet, facing), this.seq);
     this.walk.setLocked(true);
+    this.walk.setLadderSight?.((seq) => this.ladderSeen(seq)); // R4-LADDER head 2's review F4
   }
 
   /**
@@ -564,9 +725,17 @@ export class NetClient {
    */
   rebind(walk: NetWalk): void {
     if (walk === this.walk || this.watching || this.released) return;
+    // The third reader of 171f8c9fce: nor is the old body's spread laid on the new walk by the next command (`applyCorrection`).
+    this.correction = [0, 0, 0]; this.correctionTicks = 0;
+    this.tellPending();                                          // the review of e036f3b903, (5): the old walk keeps no pending rise of this client's
     this.walk.setNetTap(null);
+    this.walk.setLadderSight?.(null);                            // R4-LADDER head 2's second review FB1: the old walk counts no more
     this.walk = walk;
+    this.forgetStands();                                         // CORRECTION-UNDER-FLOOR: another walk's mover is another body (R2123 (1)(a))
+    this.judgeAt = null;                                         // (5): nor is the old body's spread judged, on its kept commands or its room states
+    this.roomSeen.length = 0;
     walk.setNetTap((cmd, feet, facing) => this.tick(cmd, feet, facing), this.seq);
+    walk.setLadderSight?.((seq) => this.ladderSeen(seq));          // FB1: the adopting walk counts the climbers this client draws
     // LATER 498: a spawn the old walk refused (the game lobby's idle walk refuses every one) is stood on the new walk
     // at the spawn's own point (`retrySpawn`), once -- not respawned again below.
     const stood = this.pendingSpawn !== null && this.lastSpawn !== null && (this.retrySpawn(this.lastSpawn.at, this.lastSpawn.seed), this.pendingSpawn === null);
@@ -668,8 +837,14 @@ export class NetClient {
    */
   reportLoaded(): void {
     this.loadDone = true;
-    if (this.welcomed && this.state === 'open') { this.send({ type: 'loaded' }); markLoad('loaded-sent'); }   // IP3 (`../loadMarks`)
+    this.loadDoneOf = this.welcomedKey;
+    if (this.welcomed && this.state === 'open') this.sendLoaded();
     else this.loadedOwed = true;
+  }
+  /** The `loaded` itself. */
+  private sendLoaded(): void {
+    this.send({ type: 'loaded' });
+    markLoad('loaded-sent');                                     // IP3 (`../loadMarks`)
   }
   /**
    * LATER 64: a late seat's load started (its READY in the lobby, `LobbyMatch.start`), told once to a welcomed, open
@@ -685,8 +860,14 @@ export class NetClient {
   /** LATER 64's review F4: a `lateLoad` asked before the welcome, sent with it. */
   private lateLoadOwed = false;
   /** LOW-3: whether this page's load has been reported, on this socket or (carried, `NetOptions.loaded`) an earlier one. */
-  loadReported(): boolean { return this.loadDone || this.opts.loaded === true; }
+  loadReported(): string | null { return this.loadDone ? this.loadDoneOf ?? mapKey(this.opts.map) : this.opts.loaded ?? null; }
   private loadDone = false;
+  /** The map that load was of (`mapKey`); null: reported before any welcome. */
+  private loadDoneOf: string | null = null;
+  /** The map this socket's welcome named (`mapKey`), null before it. */
+  private welcomedKey: string | null = null;
+  /** A carried load, this room's map, still to be said: with the lobby's first view (`NetOptions.loaded`). */
+  private carriedOwed = false;
   /** ONL-18b: this socket's welcome came; a `loaded` asked before it (`reportLoaded`). */
   private welcomed = false;
   private loadedOwed = false;
@@ -740,6 +921,8 @@ export class NetClient {
   private release(): void {
     if (this.released) return;
     this.released = true;
+    if (this.correctionTicks > 0) { this.correction = [0, 0, 0]; this.correctionTicks = 0; this.tellPending(); }   // the third delta: none left to lay
+    this.judgeAt = null;                                         // the guarantee: and nothing to judge
     if (this.stallFrame !== null && typeof globalThis.cancelAnimationFrame === 'function') globalThis.cancelAnimationFrame(this.stallFrame);
     this.stallFrame = null;
     if (this.stallVisibility && typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.stallVisibility);
@@ -765,7 +948,7 @@ export class NetClient {
    */
   private deathTick: number | null = null;
   private deathTickPending = false;
-  /** The seconds since this seat's death on the room's ticks as heard (never ahead of the room); null with no death or no snapshot. */
+  /** The seconds since this seat's death on the room's ticks as heard (never past the room's at a press sent now); null with no death or no snapshot. */
   roomSecondsDead(): number | null {
     const heard = this.snaps[this.snaps.length - 1]?.snap.tick;
     return this.deathTick === null || heard === undefined ? null : Math.max(0, heard - this.deathTick) / TICK_HZ;
@@ -775,7 +958,47 @@ export class NetClient {
     this.deathTick = heard === undefined ? null : heard - Math.max(0, age);
     this.deathTickPending = heard === undefined;
   }
-  private clearDeathTick(): void { this.deathTick = null; this.deathTickPending = false; }
+  private clearDeathTick(): void { this.deathTick = null; this.deathTickPending = false; this.killRedate = false; }
+  /**
+   * LATER 1843 (atlas LEADS L204): the room's tick this seat's own spawn is dated by (null: a resume that stood an
+   * existing body), and the body's alpha when it last died (`deaths.ts` `spawnAlpha`; 1 whole). The spawn and the kill
+   * carry no tick. The room sends each inside its tick, before that tick's snapshot (`room.ts` `stepRoom`), so the last
+   * snapshot heard before the spawn is never after it; with none heard yet, the welcome's tick (`welcomeTick`: the room's
+   * tick at the hello, where `start` spawns the seat in the same call; every later spawn is at it or after; the cure's
+   * review of LATER 1843's, finding 2). The kill is dated, until the next snapshot comes, by the newest tick known before
+   * it and one snapshot interval more; then (`redateKill`) by the first snapshot heard after it, which is never before it
+   * however many were lost between (finding 1): the page's alpha is never under the room's (`room.ts` `deathAlpha`), its
+   * ready never early. That holds on an ORDERED stream, the real socket. The latency instrument (`simulate`, `?lag=` with
+   * jitter: `delayed`) gives each inbound message its own timer, so a snapshot sent before the kill can arrive after it
+   * and date the death early by a tick or a few -- an instrument's error, not the game's.
+   */
+  private spawnHeard: number | null = null;
+  private deathAlpha_ = 1;
+  /** The cure's review of LATER 1843's (finding 2): the welcome's `tick`, the room's at this socket's hello. */
+  private welcomeTick: number | null = null;
+  /** LATER 1843's review (finding 1): the own kill waits for the first snapshot heard after it (`redateKill`). */
+  private killRedate = false;
+  /** The own body's alpha at its last death (LATER 1843): under 1 when killed inside its spawn's fade-in. */
+  deathAlpha(): number { return this.deathAlpha_; }
+  /** The newest room tick this socket knows: its newest snapshot's, else the welcome's (null before either). */
+  private knownTick(): number | null { return this.snaps[this.snaps.length - 1]?.snap.tick ?? this.welcomeTick; }
+  private markDeathAlpha(): void {
+    const heard = this.knownTick();
+    this.deathAlpha_ = this.spawnHeard === null || heard === null ? 1
+      : spawnAlpha((Math.max(0, heard - this.spawnHeard) + Math.round(TICK_HZ / SNAPSHOT_HZ)) / TICK_HZ);
+    this.killRedate = true;                                     // with no snapshot heard yet, B138's `deathTickPending` dates the death
+  }
+  /**
+   * LATER 1843's review (finding 1): the first snapshot heard after the own kill, at `heard`, the room's tick of the kill
+   * or later. The alpha is taken from it (never lowered: one interval was already counted); the death is dated at
+   * `heard` - 1, since a press the page sends on a snapshot at H runs at the room's H + 1 at the earliest -- so its
+   * `roomSecondsDead` at H never passes the room's own count at the press. Without a loss this is the old dating's ready.
+   */
+  private redateKill(heard: number): void {
+    this.killRedate = false;
+    if (this.deathTick !== null) this.deathTick = Math.max(this.deathTick, heard - 1);
+    if (this.spawnHeard !== null) this.deathAlpha_ = Math.max(this.deathAlpha_, spawnAlpha(Math.max(0, heard - this.spawnHeard) / TICK_HZ));
+  }
   /** The original's key0/2 transform before the load death, kept across the lobby's idle-walk adoption. */
   private loadDeathPose: { at: readonly [number, number, number]; yaw: number } | null = null;
   private placeLoadDeath(): void {
@@ -794,20 +1017,27 @@ export class NetClient {
   // ---- up ----
 
   private tick(partial: Omit<Command, 'seq'>, feet: [number, number, number], facing?: readonly [number, number]): void {
+    this.absorbRise();
     const cmd: Command = { ...partial, seq: ++this.seq };
     // The prediction is where the mover is plus the correction still to be spread: the two sum to where it should be,
     // and each step of `applyCorrection` moves the one into the other. The facing is laid at once, so it is as it is.
     const c = this.correction;
+    const mark = this.alive ? this.walk.fallMark?.() ?? null : null;   // CORRECTION-UNDER-FLOOR: falling over no floor NOW, and whose body
+    // R4-LADDER head 2's review F4: the view tick the walk's ladder count read for this command (`ladderSeen`), so the room
+    // reads the snapshot the page did; else the clock now (32-bit, as the wire carries it). Kept with the command (L3).
+    const view = this.commandView?.seq === cmd.seq ? this.commandView.tick : Math.fround(this.viewTick());
     this.history.push({
       cmd, feet: this.alive ? [feet[0] + c[0], feet[1] + c[1], feet[2] + c[2]] : null,
       facing: this.alive && facing ? [facing[0], facing[1]] : null,
+      was: mark !== null ? [feet[0], feet[1], feet[2]] : null, ...(mark !== null ? { mark } : {}), view,
+      body: this.alive ? [feet[0], feet[1], feet[2]] : null,     // CORRECTION-BLOCKED-CONVERGES: the page's own feet here (`judgeSpread`)
     });
     this.shadowStep(cmd, this.alive && facing ? facing : null);
     if (this.history.length > HISTORY) this.history.shift();
     this.applyCorrection();
     if (this.state !== 'open' || this.role !== 'player' || this.resuming) return;
     const batch = this.history.slice(-COMMAND_REDUNDANCY).map((h) => h.cmd);
-    const frame = encodeCommands({ viewTick: this.viewTick(), commands: batch });
+    const frame = encodeCommands({ viewTick: view, commands: batch });
     // NCW-8 (`beginFrame`): the frame's first command at once, the rest held until an event names them or the task ends.
     if (this.frameOut?.sent) this.frameOut.held.push({ frame, cmd: cmd.seq });
     else { this.out(frame, false); if (this.frameOut) this.frameOut.sent = true; }
@@ -875,7 +1105,7 @@ export class NetClient {
   private receive(data: unknown): void {
     if (typeof data === 'string') { this.event(JSON.parse(data) as ServerEvent); return; }
     let bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data instanceof Uint8Array ? data : null;
-    // THE SNAPSHOT SEAL (`./seal`; a BROWSER ADAPTATION, obfuscation, not cryptography): a sealed frame is unsealed with
+    // THE SNAPSHOT SEAL (`./seal`; a BROWSER ADAPTATION): a sealed frame is unsealed with
     // the welcome's key and read as the clear frame it holds; with no key, or malformed, it is dropped, nothing thrown. A
     // clear snapshot (an older room, the loopback, a hello the server did not seal) is taken as before.
     if (bytes && frameKind(bytes) === Frame.Sealed) {
@@ -896,6 +1126,7 @@ export class NetClient {
     if (this.opts.simulate?.loss && this.random() < this.opts.simulate.loss) return;
     let snap: Snapshot;
     try { snap = decodeSnapshot(bytes); } catch { return; }
+    this.hurtHeard = false;                                     // HS-064 part 4
     const at = performance.now();
     this.snaps.push({ snap, at });
     this.playout.hear(at, snap.tick);
@@ -905,8 +1136,9 @@ export class NetClient {
       if (b) this.cmdClock.hear(at, snap.tick, b.clock ?? 0, b, this.spawnsAt(b.id, snap.tick));
     }
     if (this.deathTickPending) { this.deathTick = snap.tick; this.deathTickPending = false; }   // B138: no tick heard at the death
+    if (this.killRedate) this.redateKill(snap.tick);           // LATER 1843's review (1): the first snapshot after the own kill
     if (this.snaps.length > SNAPSHOTS) this.snaps.shift();
-    // HARD-FLOOD (research 169 measure 8): a watcher sends no commands, so its snapshots carry the player's 2 s ping up
+    // HARD-FLOOD (an unpublished note): a watcher sends no commands, so its snapshots carry the player's 2 s ping up
     // -- the room closes a watcher that sends nothing for its idle time (`Room.idle`). A transport keep-alive, no original.
     if (this.role !== 'player' && this.state === 'open') {
       const now = performance.now();
@@ -916,7 +1148,12 @@ export class NetClient {
     // snapshot whose environment changed for this connection names it; one without keeps the page's last.
     if (snap.env) this.takeEnv(snap.env, false);
     if (snap.own && this.pendingSpawn) this.retrySpawn([snap.own.x, snap.own.y, snap.own.z]);   // LATER 496
-    else if (snap.own) this.reconcile(snap.own.ack, [snap.own.x, snap.own.y, snap.own.z], snap.own.facing);
+    else if (snap.own) {
+      this.ownRise = snap.own.vy;                                // CORRECTION-UNDER-FLOOR: the room's body's vertical speed there
+      this.roomSeen.push({ ack: snap.own.ack, at: [snap.own.x, snap.own.y, snap.own.z], v: [snap.own.vx, snap.own.vy, snap.own.vz] });
+      if (this.roomSeen.length > 32) this.roomSeen.shift();      // CORRECTION-BLOCKED-CONVERGES: the room's rest (`roomAtRest`)
+      this.reconcile(snap.own.ack, [snap.own.x, snap.own.y, snap.own.z], snap.own.facing);
+    }
   }
 
   /** The round epoch this page is in (the welcome's, a round start's, or a newer snapshot's); null before the welcome. */
@@ -937,7 +1174,7 @@ export class NetClient {
     if (this.epoch !== null && epochNewer(this.epoch, env.epoch)) return;
     const held = this.lastEnv;
     if (!welcome && held && this.epoch === (env.epoch & 0xffff) && !revisionNewer(env.revision, held.revision)) return;
-    if (this.epoch === null) this.epoch = env.epoch & 0xffff;
+    if (this.epoch === null) { this.epoch = env.epoch & 0xffff; this.journalRound(); }
     else this.newEpoch(env.epoch);
     // Protocol 11: the room names no environment the welcome already gave (`Room.envSent`), and a repeat of the held
     // revision is dropped above -- so the joiner's silent one is the first this socket takes (the welcome's, or a snapshot's
@@ -947,6 +1184,11 @@ export class NetClient {
     this.namedEnv = env;
     const world = this.worldNow();
     if (world) applySnapshotWorld({ env }, world, JOIN_SILENT_READING && silent);
+  }
+
+  /** Protocol 24: the page's world told its round (`WorldState.presentationRound`); a test's stub world may have none. */
+  private journalRound(): void {
+    if (this.epoch !== null) this.worldNow()?.presentationRound?.(this.epoch);
   }
 
   /** The environment last taken (the welcome's or a snapshot's, of the page's round): what `setWorld` lays on at once. */
@@ -968,6 +1210,7 @@ export class NetClient {
   setWorld(world: (() => WorldState | null) | null): void {
     this.handedWorld = { get: world };
     const w = this.worldNow();
+    this.journalRound();                               // protocol 24: another round's aircraft journal dropped
     if (w && this.lastEnv) applySnapshotWorld({ env: this.lastEnv }, w, JOIN_SILENT_READING);
     if (w) for (const id of this.toldDead) applySceneDeath({ id }, w, JOIN_SILENT_READING);   // V13-3c
   }
@@ -1002,6 +1245,12 @@ export class NetClient {
     this.lastEnv = null;                               // the round's opening state: nothing of the last round to lay on
     this.toldDead.clear();                             // V13-3c: nor its told deaths
     this.worldNow()?.reset();
+    this.journalRound();                               // protocol 24: the aircraft journal's round
+    this.forgetStands();                               // CORRECTION-UNDER-FLOOR: nor a fall of the last round's body
+    this.judgeAt = null;                               // the review of e036f3b903, (5): nor a judgement of its spread,
+    this.roomSeen.length = 0;                          // nor the room's states heard of it (`roomAtRest`),
+    this.correction = [0, 0, 0]; this.correctionTicks = 0;   // nor the spread itself, laid by the next command (the third
+    this.tellPending();                                // reader of 171f8c9fce): the walk told nothing is pending
     return true;
   }
 
@@ -1023,29 +1272,43 @@ export class NetClient {
   private event(ev: ServerEvent): void {
     switch (ev.type) {
       case 'welcome':
+        this.hurtHeard = false;
         this.id = ev.id; this.seatName = ev.name; this.role = ev.role; this.team = ev.team; this.queue = ev.queue;
         this.eqLimit = equipmentLimit(ev.eqLimit);
         // THE SNAPSHOT SEAL (a browser adaptation): the connection's nonce, when the server seals; else the clear frames.
         this.sealKey_ = typeof ev.seal === 'string' ? sealKey(ev.seal) : null;
+        this.bans = roomBans(ev.bans);                      // ROOM-BANS
         // Protocol 10: this socket's round and world (a client is one socket: a rejoin is a new client, `NetPage`).
         // NET-WIRE's independent review (finding 2): under the injector's jitter a snapshot sent after the welcome can land
         // before it; a welcome no newer than the environment this socket already took (`envNewer`: the epoch, then the
         // revision) keeps that environment and its round -- the room never names it again -- while the rest applies.
         if (!(ev.env && this.namedEnv && !envNewer(ev.env, this.namedEnv))) {
           this.epoch = typeof ev.epoch === 'number' ? ev.epoch & 0xffff : null;
+          // Protocol 24: a reconnect is a new client on the page's old world, and its round comes from here, not from
+          // `newEpoch`: the aircraft journal of another round (its ids start at 1 in each) is dropped.
+          this.journalRound();
           if (ev.env) this.takeEnv(ev.env, true);
           // V13-3c: the round's deaths so far, silently (a joiner's `skip_effects`).
           if (Array.isArray(ev.sceneDead) && this.epoch !== null) for (const id of ev.sceneDead) this.takeSceneDeath(id, this.epoch, true);
+          // C103-2 (lane-stance; the round guard, `roundOver_`): a join or a resume under the round screens hears no
+          // `roundOver` -- the welcome names the phase (`RoomPhase` 'over', the room's state from its `endRound` to the next
+          // round's start) -- so it is set here. Not 'decided': a page there through the round hears `roundOver` only at
+          // its end. A welcome older than the round this socket already took (above) keeps that round's.
+          if (ev.phase === 'over') this.roundOver_ = true;
         }
         this.type = ev.gameType ?? null;                // PF-40: the room's mode, a new socket's own
         this.welcomed = true;
+        this.welcomedKey = mapKey(ev.map, ev.variant);
+        this.welcomeTick = ev.tick;                     // LATER 1843 (the cure's review, finding 2): a spawn at the hello's date
         this.resuming = ev.resumed === true;           // NCW-8 (b): nothing named at a command until its `resume`
         if (this.lateLoadOwed && !this.lateLoadSent) { this.lateLoadOwed = false; this.lateLoadSent = true; this.send({ type: 'lateLoad' }); }   // LATER 64's review F4
-        if (this.loadedOwed) { this.loadedOwed = false; this.send({ type: 'loaded' }); markLoad('loaded-sent'); }   // ONL-18b: `reportLoaded`; IP3's mark
+        if (this.loadedOwed) { this.loadedOwed = false; this.loadDoneOf = this.welcomedKey; this.sendLoaded(); }   // ONL-18b: `reportLoaded`
         // LOW-3 (research 223 s6): a load reported on a dropped socket, the room still holding round 1 for it; and (NET-RES.R8,
         // RC0) to a round in any phase, every rule and role -- the room publishes a fresh late respawn seat dead at load
         // (VRJ-1) and ignores the rest. Never to the lobby ('waiting').
-        else if (this.opts.loaded === true && ev.phase !== undefined && LAUNCHED_PHASES.has(ev.phase)) { this.send({ type: 'loaded' }); markLoad('loaded-sent'); }
+        else if (this.opts.loaded?.toUpperCase() === this.welcomedKey.toUpperCase() && ev.phase !== undefined && LAUNCHED_PHASES.has(ev.phase)) {
+          if (this.opts.game) this.carriedOwed = true; else this.sendLoaded();
+        }
         break;
       case 'refused': this.state = 'refused'; this.refusal = { reason: ev.reason, map: this.opts.map }; break;
       case 'queue': this.queue = ev.position; break;
@@ -1062,7 +1325,9 @@ export class NetClient {
       // (`Room.switchTeam`, `FUN_002c4290` D:L165538-165568) and tells it so only here (`left` and `joined` go to the
       // others). Set before the listeners hear the view: the lobby's hand-off, made on it, hands on the side it names.
       case 'gameLobby': {
+        if (this.carriedOwed) { this.carriedOwed = false; if (ev.launched || ev.nextMap === undefined) this.sendLoaded(); }
         this.eqLimit = equipmentLimit(ev.eqLimit);
+        this.bans = roomBans(ev.bans);                      // ROOM-BANS
         this.sessionMaster = this.welcomed && ev.seats.some((s) => s.id === this.id && s.host);   // HUD-ALIVE B
         const seat = this.role === 'player' && this.welcomed ? ev.seats.find((s) => s.id === this.id) : undefined;
         if (seat?.team) this.team = seat.team;
@@ -1072,11 +1337,12 @@ export class NetClient {
       case 'demoted': this.role = 'spectator'; this.team = null; this.queue = ev.position; this.alive = false; this.walk.setLocked(true); break;
       case 'pong': this.rtt = performance.now() - ev.t; break;
       case 'spawn':
+        if (ev.id === this.id) this.hurtHeard = false;
         if (ev.id === this.id) this.spawned(ev.at, ev.yaw, ev.after, ev.seed);
         else this.markSpawn(ev.id);                     // NU-12 B2: another seat's, counted on the bodies drawn
         break;
       case 'kill':
-        if (ev.victim === this.id) { this.loadDeathAt = null; this.loadDeathPose = null; this.alive = false; this.walk.setLocked(true); this.markedDead = true; this.walk.setDead?.(true, { fall: ev.how === 'fall' }); this.markDeathTick(); }
+        if (ev.victim === this.id) { this.loadDeathAt = null; this.loadDeathPose = null; this.alive = false; this.walk.setLocked(true); this.markedDead = true; this.walk.setDead?.(true, { fall: ev.how === 'fall' }); this.markDeathAlpha(); this.markDeathTick(); }
         break;
       case 'deadAtLoad':
         if (ev.id === this.id && this.role === 'player') {
@@ -1094,6 +1360,24 @@ export class NetClient {
       // The walk replays from the kept mover there when it still has it, and then the predictions after it are the run's.
       case 'blast':
         if (ev.knock && this.alive) this.walk.knock?.(ev.knock, ev.after, (after) => this.replayed(after));
+        break;
+      // lane-stance PART 3: the room's own posture after a command, to the walk's prediction (not while waiting for a resume).
+      case 'roundOver': this.roundOver_ = true; break;
+      case 'roundStart': this.roundOver_ = false; break;
+      // C103-2: the room abandoned the round (`room.ts` `abandon`): the waiting room, every seat spawned again -- no round is
+      // over there, and the full page clears its screens (`../netPage` `abandoned`).
+      case 'abandoned': this.roundOver_ = false; break;
+      // HS-064 part 4: a posture report after a `hurt` in the same step, no flinch of the page's between, may be the hit's own
+      // (the walk tells it by the report itself); a snapshot, which ends a step, a new body or a resume forgets the `hurt`.
+      case 'hurt': this.hurtHeard = true; break;
+      case 'flinch': if (ev.id === this.id) this.hurtHeard = false; break;
+      case 'ownPosture':
+        if (this.alive && !this.resuming && !this.roundOver_) {
+          const did = this.walk.reconcilePosture?.({ seq: ev.seq, stance: ev.stance, pending: ev.pending ?? null, clip: ev.clip === true }, (after) => this.replayed(after), this.hurtHeard);
+          if (did === 'adopted') this.postureCorrections.adopted++;
+          else if (did === 'capped') this.postureCorrections.capped++;
+        }
+        this.hurtHeard = false;
         break;
       // INT.R5: a playtest instrument's report, kept for the playtest report only; nothing in the match reads it.
       case 'combat':
@@ -1127,12 +1411,17 @@ export class NetClient {
         break;
       // V13-3c (`SCENE_DEATH_ON_WIRE_READING`): a scene object's death the room ran, laid on the page's world.
       case 'sceneDeath': this.takeSceneDeath(ev.id, ev.epoch & 0xffff, false); break;
+      // R4-LADDER head 2 (its review F1): the room's grant of this page's ladder request, to the walk on every page.
+      case 'climbOk':
+        if (!this.watching && Number.isInteger(ev.ladder) && Number.isInteger(ev.seq)) this.walk.climbGranted?.(ev.ladder, ev.seq);
+        break;
       // LATER 362: the room's pick for a door's use, for the page's next followed swing (`takeDoorPicks`).
       case 'doorUse':
         if (Number.isInteger(ev.door) && (ev.pick === 0 || ev.pick === 1)) { this.doorPicks.push({ door: ev.door, pick: ev.pick }); if (this.doorPicks.length > 64) this.doorPicks.shift(); }
         break;
       default: break;
     }
+    noteHeard(ev, this.heardTick());
     for (const l of this.listeners) l(ev);
   }
 
@@ -1195,7 +1484,11 @@ export class NetClient {
     // `WalkMode.mountUntake`), so it is dropped -- else it goes on nudging the run's body off the room's. One found at or
     // before `after` stands: the run started from the state the part already spread moved (`WalkMode.nudge`), and the
     // rest still follows it. Where two were merged, the newer's command decides (`correctionAck`).
-    if (this.correctionTicks > 0 && this.correctionAck > after) { this.correction = [0, 0, 0]; this.correctionTicks = 0; }
+    if (this.correctionTicks > 0 && this.correctionAck > after) { this.correction = [0, 0, 0]; this.correctionTicks = 0; this.tellPending(); }
+    // The guarantee's judgement goes with ANY replay (the review of e036f3b903, (4)): the predictions it compares from
+    // the spread's start on are the run's now -- after the spread's sixth installment too, before its deciding ack,
+    // when no correction is left to drop -- or the first comparable snapshot after the run had its new error laid whole.
+    this.judgeAt = null;
   }
 
   /**
@@ -1234,6 +1527,8 @@ export class NetClient {
   private spawned(at: readonly [number, number, number], yaw: number, after: number, seed?: readonly [number, number, number]): void {
     this.loadDeathAt = null;
     this.clearDeathTick();
+    this.spawnHeard = this.knownTick();                         // LATER 1843: the fade-in counts from here (the welcome's tick, none heard)
+    this.deathAlpha_ = 1;
     this.loadDeathPose = null;
     this.pendingSpawn = null;
     const replay = this.history.filter((h) => h.cmd.seq > after).map((h) => h.cmd);
@@ -1271,16 +1566,31 @@ export class NetClient {
     for (const fn of [...this.spawnHeldListeners]) fn();      // LATER 498: the page's held spawn handling
   }
 
+  /**
+   * CORRECTION-UNDER-FLOOR (the readers' second pass, R2115 (1)): the evidence for a stand (`Sent.was`) is one LIFE's, in
+   * one round. A respawn keeps the history's entries from before it comparable (`spawnedAfter` forgets the predictions at
+   * or after the spawn alone), and a round's turn keeps them all; a snapshot delayed on the line that acks one of them
+   * would hand the walk the old body's fall and the old body's place in the room, and stand the new body there. So at
+   * every boundary that makes the mover another body -- a spawn stood, a teleport, a round's turn -- every entry's `was`
+   * goes, whatever its number. The entry's prediction stays as it was (the ordinary correction is not this lane's).
+   */
+  private forgetStands(): void {
+    for (const h of this.history) h.was = null;
+  }
+
   /** What follows a spawn the walk stood (`spawned`, `retrySpawn`): its replayed predictions and the shadow gate new. */
   private spawnedAfter(after: number): void {
     // The replayed ticks' predictions are the new mover's now: they are not compared (the next snapshots are). Nor is
     // the one at `after` itself: a snapshot taken in the spawn's tick acks it with the new mover's feet.
     for (const h of this.history) if (h.cmd.seq >= after) { h.feet = null; h.facing = null; }
+    this.forgetStands();                                           // every entry, the ones BEFORE the spawn too: see there
     this.shadow = new LookGate('law', true);                       // a new mover: its gate new (NET-WIRE's shadow, `shadowStep`)
     this.shadowLog.clear();
     this.shadowRef = null;
     this.correction = [0, 0, 0];
     this.correctionTicks = 0;
+    this.tellPending();
+    this.judgeAt = null;                                         // the guarantee: its judgement goes with it
   }
 
   /**
@@ -1293,11 +1603,14 @@ export class NetClient {
    */
   placedAfter(): void {
     for (const h of this.history) { h.feet = null; h.facing = null; }
+    this.forgetStands();
     this.shadow = new LookGate('law', true);            // the shadow gate new, as `spawnedAfter` (its review's F3; trusted, LATER 1632 F2)
     this.shadowLog.clear();
     this.shadowRef = null;
     this.correction = [0, 0, 0];
     this.correctionTicks = 0;
+    this.tellPending();
+    this.judgeAt = null;                                         // the guarantee: its judgement goes with it
   }
 
   /**
@@ -1308,6 +1621,7 @@ export class NetClient {
    * which the room never ran, are forgotten. RESUME-MOUNTED: alive, and unlocked unless it holds a turret (`turret`).
    */
   private resumed(ev: Extract<ServerEvent, { type: 'resume' }>): void {
+    this.hurtHeard = false;
     this.resuming = false;                                      // NCW-8 (b): the commands number on from the room's count
     // OBF-20 (the review's F1): the Chat menu's sends number on from the room's last taken, as the commands from `seq`.
     this.floors.taunt = Math.max(this.floors.taunt, ev.taunt ?? 0);
@@ -1315,13 +1629,21 @@ export class NetClient {
     this.pendingSpawn = null;                                   // LATER 496: the room's resume stands the seat instead
     this.loadDeathPose = null;
     this.clearDeathTick();
+    // LATER 1843's review (finding 2): the room lays a returning seat's kept kit on its fresh spawn with a `resume` sent in
+    // the spawn's own call (`room.ts` `spawn`, NET-RES.R11 (b)): its `seq` is that spawn's `after`, no snapshot between
+    // (the room's main return path spawns it inside the hello, before any snapshot: `knownTick` is still the welcome's).
+    // That body fades in from its spawn, so the spawn's dating stays; a resume that stands an existing body (OT.R59's,
+    // after a welcome) counts it whole.
+    const kitOfSpawn = this.spawnHeard !== null && ev.seq === this.lastSpawnAfter && this.knownTick() === this.spawnHeard;
+    if (!kitOfSpawn) this.spawnHeard = null;
+    this.deathAlpha_ = 1;                                        // LATER 1843: alive again, no death's alpha
     this.seq = Math.max(this.seq, ev.seq);
     this.history.length = 0;
     this.alive = true;
     this.markedDead = false;
     this.lastSpawn = { at: ev.at, yaw: ev.yaw };
     this.lastSpawnAfter = this.seq;                              // LATER 498: the resume's commands start here
-    this.correction = [0, 0, 0]; this.correctionTicks = 0;
+    this.correction = [0, 0, 0]; this.correctionTicks = 0; this.tellPending(); this.judgeAt = null;
     this.shadow = new LookGate('law', true); this.shadowLog.clear(); this.shadowRef = null;
     if (this.watching || this.released) return;
     // The review's F3: a walk that could not stand it at once is respawned there, then given the posture and the firearm.
@@ -1342,11 +1664,17 @@ export class NetClient {
    * `SMOOTH_TICKS` (smoothed).
    */
   private reconcile(ack: number, server: [number, number, number], facing?: { yaw: number; pitch: number }): void {
+    // CORRECTION-UNDER-FLOOR: whether this is the newest acknowledgement heard (a snapshot overtaken on the line
+    // acknowledges an older command and is not refused here: its correction is taken as before; it never stands the mover).
+    const newest = ack >= this.heardAck;
+    if (newest) this.heardAck = ack;
     const i = this.history.findIndex((h) => h.cmd.seq === ack);
     if (i < 0) return;
     if (facing) this.reconcileFacing(i, facing);
-    this.reconcileFeet(i, server);
+    this.reconcileFeet(i, server, newest);
   }
+  /** CORRECTION-UNDER-FLOOR: the highest command number any own-body snapshot has acknowledged (the numbering never restarts). */
+  private heardAck = 0;
 
   /**
    * Protocol 11 (NET-WIRE; NET-LOOK's design call, research 223 §8; research 224 §4): the room's facing after command
@@ -1407,16 +1735,53 @@ export class NetClient {
    * the correction: carried by every later prediction, and applied to the mover now (snapped) or over `SMOOTH_TICKS`
    * (smoothed).
    */
-  private reconcileFeet(i: number, server: [number, number, number]): void {
+  private reconcileFeet(i: number, server: [number, number, number], newest = true): void {
     const at = this.history[i]!;
     if (!at.feet) return;
     const e: [number, number, number] = [server[0] - at.feet[0], server[1] - at.feet[1], server[2] - at.feet[2]];
     const size = Math.hypot(e[0], e[1], e[2]);
+    // The second reader of d2af430fb1, (1), and the blind reader's mirror of it: the walk's floor contact judged at the ACK
+    // -- the room's feet against the page's own prediction there -- on every ack heard, before any correction is laid or
+    // told (`nudge` and `correctionPending` judge at the page's feet now, which a delayed acknowledgement has moved on
+    // since, the contact's push among it): an ack the room stood behind it at sets it aside, a later one with the room in
+    // front too lays it back -- under `CORRECTION_FLOOR` as well, so a room that crossed exactly as predicted lifts it.
+    // Mail 10559 (1): only on the NEWEST ack heard (`reconcile`'s `heardAck`) -- an older snapshot overtaken on the line
+    // speaks of a command before the one already judged, and its room behind the lip says nothing against a newer
+    // ack's room in front (the room crossed between them): judged, it set aside the contact the newer ack confirmed.
+    // Mail 10559 (2): the page's side is its walker's OWN feet as the command was sent (`Sent.body`, never shifted) --
+    // where the walker crossed the lip and stored its contact -- not the prediction `feet` (the feet plus the correction
+    // then pending, shifted again by every later ack's error): an earlier ack's correction moved that point behind the
+    // lip though the walker had crossed, and the ack there judged nothing and left a push the room never had.
+    const page = at.body ?? at.feet;
+    if (newest) this.walk.correctionRoomAt?.(server, [page[0], page[1], page[2]]);
     // The error is taken out of every prediction from `ack` on (they all stood on the wrong place).
     for (let k = i; k < this.history.length; k++) {
       const f = this.history[k]!.feet;
       if (f) { f[0] += e[0]; f[1] += e[1]; f[2] += e[2]; }
     }
+    // CORRECTION-UNDER-FLOOR (`RESEAT_ERROR`): the room's body is not rising or falling and the page's disagrees with it
+    // -- a mover that was ALREADY falling over no floor, under the room's body, at this same acked command (`at.was`:
+    // like with like, the readers' finding on the first build, which compared the page's mover NOW with the room's older
+    // body and so could stand an honest flight back on its take-off ledge) and still is, is stood at the room's feet
+    // (`NetWalk.reseat`), not moved by the error: no translation ends that fall. The predictions from `ack` on stood on
+    // it, so they are not compared (as a spawn's, `spawnedAfter`; their facings are the look's own and stay), and a
+    // correction still being spread is dropped. No largest distance bounds the stand: the page is already wrong by that
+    // much and the room's body is where the player is (a snapped correction has none either); a bound would leave him there.
+    // THE RULE, IN ONE SENTENCE (R2127; each clause's one place is listed at `WalkMode.fallMark`): evidence lives from the
+    // tick a body is found in the air over no floor until that body lands, is placed, is replaced or is stood, and only
+    // the newest ack heard may use it. Here: `newest` (`reconcile`'s `heardAck`); `at.was` with `at.mark`, the record
+    // `tick` made and the walk alone can honour (it refuses a mark that is not its body's now).
+    if (newest && size >= RESEAT_ERROR && this.ownRise === 0 && at.was && at.mark !== undefined && this.walk.reseat?.(server, at.was, at.mark)) {
+      for (let k = i; k < this.history.length; k++) this.history[k]!.feet = null;
+      this.forgetStands();                                       // the fall is over: nothing recorded of it stands the mover again (R2123 (1)(b))
+      this.correction = [0, 0, 0];
+      this.correctionTicks = 0;
+      this.tellPending();
+      this.judgeAt = null;                                       // the guarantee: its judgement goes with it
+      this.reseats++;
+      return;
+    }
+    if (this.judgeSpread(i, e)) return;                          // the guarantee: a still body's spread the walk took back, laid whole
     if (size < CORRECTION_FLOOR) return;
     this.corrections.largest = Math.max(this.corrections.largest, size);
     if (size > SNAP_DISTANCE) {
@@ -1425,9 +1790,126 @@ export class NetClient {
       return;
     }
     this.corrections.small++;
+    if (this.correctionTicks <= 0 && this.judgeAt === null) {     // a new spread: the guarantee judges it once, past its last installment
+      this.spreadHeard = this.seq;
+      this.judgeAt = this.seq + SMOOTH_TICKS + 1;
+    }
     this.correction = [this.correction[0] + e[0], this.correction[1] + e[1], this.correction[2] + e[2]];
     this.correctionTicks = SMOOTH_TICKS;
     this.correctionAck = at.cmd.seq;
+    this.tellPending();                                          // the third delta: heard, merged with any still being spread
+  }
+
+  /**
+   * The third delta's reds at fc7629e346 (`NetWalk.correctionRiseTaken`): the rise the walk laid itself since the last
+   * command, taken off the correction still being spread before this command's prediction is recorded -- never laid
+   * twice -- and the walk told the rest.
+   */
+  private absorbRise(): void {
+    const t = this.walk.correctionRiseTaken?.() ?? 0;
+    if (!(t > 0) || this.correctionTicks <= 0 || !(this.correction[1] > 0)) return;
+    this.correction = [this.correction[0], Math.max(0, this.correction[1] - t), this.correction[2]];
+    this.tellPending();
+  }
+
+  /**
+   * The guarantee (a correction always converges; OT.R27, approved by part): the room's first snapshot whose ack is at or
+   * past `judgeAt` -- the first command whose prediction shows every installment of the spread heard at `spreadHeard`
+   * (the walls take an installment back on the tick after it is laid) -- measures what that spread achieved. If none of
+   * the commands since the spread was heard moved the page itself (the stick at rest; no jump, action, lean or stance
+   * press; the stance word unchanged), the body was grounded and in no motion of its own over the span to the ack
+   * (`NetWalk.stillOver`), and the page's own feet AT THE ACK (the mover's as that command was sent, `Sent.body`) are
+   * still more than `CORRECTION_BLOCKED_EPSILON_ADAPTATION` from the room's feet there, the walk took the
+   * spread back and spreading again would be taken back again: that remainder is laid
+   * whole in one nudge, the correction still being spread dropped (the lay covers it), the predictions recorded after the
+   * ack no longer compared, counted. A moving page is spread as before (the room re-measures a moving body every
+   * snapshot). Snapshots acking a command before `judgeAt` say nothing about the spread and do not move the judgement:
+   * the corrections they bring are spread and judged with it (their acks lie inside the judged spread, so they measure
+   * the same take-back), which is what lets acks later than the spread's length be judged at all. A spread still running
+   * after its judgement declined is judged again (armed here). True when it laid one.
+   * `i`: the acked entry; `e`: the error found there (already taken out of the predictions from `i` on).
+   */
+  private judgeSpread(i: number, e: readonly [number, number, number]): boolean {
+    const at = this.history[i]!;
+    // The review of e036f3b903, (1): a spread whose judgement declined goes on running while the room keeps finding the
+    // page short -- each correction merges into it and restarts its installments, so it never ends and `reconcileFeet`
+    // (which arms a judgement for a spread that starts with none running) never arms another: a still page its walls
+    // hold stayed short of a room come to rest for good. Such a spread is judged again, armed at the first snapshot
+    // that finds it running with no judgement pending.
+    if (this.judgeAt === null) {
+      if (this.correctionTicks > 0) { this.spreadHeard = this.seq; this.judgeAt = this.seq + SMOOTH_TICKS + 1; }
+      return false;
+    }
+    if (at.cmd.seq < this.judgeAt) return false;
+    this.judgeAt = null;
+    // G1 (the fourth delta of f207e91d8f): judged and laid ON THE ACK -- the room's feet at the acked command (its
+    // prediction there, `e` taken out of it) against the page's own feet at that same command, never the newest feet,
+    // so nothing the body did after the ack is counted as taken back. The review of e036f3b903, (2): the page's own feet
+    // there are the mover's as the command was sent (`body`), not "the prediction less the correction owed at the
+    // send": the corrections merged after the send shift the prediction (`reconcileFeet`) and were owed there too, so
+    // that difference overstated the feet by them, the remainder measured shrank as the lag grew, and at acks 6 behind
+    // a page held 0.3-1.2 u short never had it laid.
+    const body = at.body;
+    if (!body || !at.feet) return false;
+    const size = Math.hypot(at.feet[0] - body[0], at.feet[1] - body[1], at.feet[2] - body[2]);
+    if (!(size > CORRECTION_BLOCKED_EPSILON_ADAPTATION) || size > SNAP_DISTANCE) return false;
+    const MOVES = Button.Jump | Button.Action | Button.ActionHeld | Button.LeanLeft | Button.LeanRight | Button.Stance;
+    let stance: number | null = null;
+    for (const h of this.history) {
+      if (h.cmd.seq <= this.spreadHeard) continue;                // the spread's commands to the newest: the page still all along
+      if (h.cmd.forward !== 0 || h.cmd.right !== 0 || (h.cmd.buttons & MOVES) !== 0) return false;
+      if (stance !== null && h.cmd.stance !== stance) return false;
+      stance = h.cmd.stance;
+    }
+    if (stance === null) return false;                           // no command of the spread kept: nothing to judge by
+    // G1, G2: and the body itself grounded and in no motion of its own over the judged span (a fall, a knock's flight, a
+    // landing, a slide, a foot plant's turn step move it under still commands), read from the states the walk keeps.
+    const last = this.history[this.history.length - 1]!;
+    if (!at.feet || !last.feet || this.walk.stillOver?.(this.spreadHeard + 1, last.cmd.seq) !== true) return false;
+    // C1: the ROOM's body at rest from the spread's start to the deciding ack -- the premise of the amount below, made true
+    // by measurement (whatever moves the room's body shows in its own state), not by the page's list of its own motions.
+    if (!this.roomAtRest(this.spreadHeard, at.cmd.seq, at.feet)) return false;
+    // The amount: still grounded with no motion of its own from the spread's start to the newest command, the body moved
+    // since the ack only as its walls rocked it (and the installments laid), and the room's body is still at the ack's
+    // feet: so the remainder is laid from the page's feet now (the newest prediction, shifted by `e`, less `e` and the
+    // correction still owed), which lands it at the room's feet whatever the walls did after the ack.
+    const c = this.correctionTicks > 0 ? this.correction : [0, 0, 0];
+    const r: [number, number, number] = [0, 1, 2].map((k) => at.feet![k]! - (last.feet![k]! - e[k]! - c[k]!)) as [number, number, number];
+    this.correction = [0, 0, 0];
+    this.correctionTicks = 0;
+    this.tellPending();
+    // The predictions recorded after the ack carried the correction dropped here (owed), which the lay replaced: they no
+    // longer predict the page and are not compared (as a reseat's), or their snapshots would correct it again.
+    for (const h of this.history) if (h.cmd.seq > at.cmd.seq) h.feet = null;
+    this.blockedCorrections++;
+    this.walk.nudge(r[0], r[1], r[2], at.cmd.seq);
+    return true;
+  }
+  private spreadHeard = 0;
+  private judgeAt: number | null = null;
+  /** CORRECTION-BLOCKED-CONVERGES: the room's own states lately heard (ack, feet, velocity), newest last, at most 32. */
+  private readonly roomSeen: { ack: number; at: [number, number, number]; v: [number, number, number] }[] = [];
+
+  /**
+   * The gate of `judgeSpread` (C1): the room's body at rest over the span -- every own state heard acking a command from
+   * `from` to `to` shows the feet `at` (within `CORRECTION_ROOM_REST_EPSILON_ADAPTATION`) and no velocity, and there are
+   * at least `CORRECTION_ROOM_REST_SNAPSHOTS_ADAPTATION` of them.
+   */
+  private roomAtRest(from: number, to: number, at: readonly [number, number, number]): boolean {
+    let n = 0;
+    for (const s of this.roomSeen) {
+      if (s.ack < from || s.ack > to) continue;
+      if (Math.hypot(s.at[0] - at[0], s.at[1] - at[1], s.at[2] - at[2]) > CORRECTION_ROOM_REST_EPSILON_ADAPTATION) return false;
+      if (s.v[0] !== 0 || s.v[1] !== 0 || s.v[2] !== 0) return false;
+      n++;
+    }
+    return n >= CORRECTION_ROOM_REST_SNAPSHOTS_ADAPTATION;
+  }
+
+  /** The third delta of 8abc30cf08 (`NetWalk.correctionPending`): the walk told the correction still to lay, zero when none. */
+  private tellPending(): void {
+    const c = this.correctionTicks > 0 ? this.correction : [0, 0, 0];
+    this.walk.correctionPending?.(c[0]!, c[1]!, c[2]!);
   }
 
   /**
@@ -1457,9 +1939,10 @@ export class NetClient {
     if (this.correctionTicks <= 0) return;
     const f = 1 / this.correctionTicks;
     const step: [number, number, number] = [this.correction[0] * f, this.correction[1] * f, this.correction[2] * f];
-    this.walk.nudge(step[0], step[1], step[2], this.correctionAck);
     this.correction = [this.correction[0] - step[0], this.correction[1] - step[1], this.correction[2] - step[2]];
     this.correctionTicks--;
+    this.tellPending();                                          // the third delta: the remainder told before the installment is laid
+    this.walk.nudge(step[0], step[1], step[2], this.correctionAck);
   }
 
   // ---- the clock and the others ----
@@ -1479,6 +1962,48 @@ export class NetClient {
    */
   viewTick(now = performance.now()): number {
     return Math.max(0, this.playout.tick(now) - (INTERP_DELAY_MS / 1000) * TICK_HZ);
+  }
+
+  /**
+   * R4-LADDER head 2's review F4: the view tick of the command the walk is making (`seq`, the next this client numbers),
+   * fixed at its first read and carried by that command's batch (`tick`) -- one number for the page's count and the room's.
+   */
+  private commandView: { seq: number; tick: number } | null = null;
+
+  /**
+   * R4-LADDER head 2's review F4 (`../ladderSight` `SEEN_LADDER_HOLD_ADAPTATION`; the main controller's R2836): the other
+   * bodies as the walk's ladder count reads them for command `seq` -- each body's traversal clip and feet in the snapshot
+   * that command's view stands on (`ladderViewOf`: the command being made, or one run again): the oldest snapshot at or
+   * after the view tick, else the newest. The room reads the same snapshot of its body history for that command (match
+   * `room.ts` `seenLadders`, at the batch's `viewTick`). Nothing before a snapshot or while watching.
+   */
+  private ladderSeen(seq: number): SeenBody[] {
+    const n = this.snaps.length;
+    if (!n || this.watching) return [];
+    const v = this.ladderViewOf(seq);
+    let b = n - 1;
+    while (b > 0 && this.snaps[b - 1]!.snap.tick >= v) b--;
+    return this.snaps[b]!.snap.bodies.map((x) => ({ id: x.id, trav: x.trav, feet: x.feet }));
+  }
+
+  /**
+   * R4-LADDER head 2's second review (L1, L3): the view tick of command `seq` as its batch carries it. The command being
+   * made (the next this client numbers): fixed at its first read, the 32-bit value `encodeCommands` writes and the room
+   * reads (L1). A command already sent and run again (a respawn's or a resume's replay, a knock's or a dance's re-run): the
+   * view its own batch carried (`Sent.view`), as the room ran it (L3); one no longer kept (past `HISTORY`), the command
+   * being made's.
+   */
+  private ladderViewOf(seq: number): number {
+    const next = this.seq + 1;
+    if (seq < next) {
+      for (let i = this.history.length - 1; i >= 0; i--) {
+        const h = this.history[i]!;
+        if (h.cmd.seq === seq && h.view !== undefined) return h.view;
+        if (h.cmd.seq < seq) break;
+      }
+    }
+    if (this.commandView?.seq !== next) this.commandView = { seq: next, tick: Math.fround(this.viewTick()) };
+    return this.commandView.tick;
   }
 
   /**
@@ -1555,6 +2080,24 @@ export class NetClient {
         yaw: wrapYaw(o.yaw + turn * f), pitch: o.pitch + (x.pitch - o.pitch) * f,
       };
     });
+  }
+
+  /**
+   * BODY-SHADE (`../bodyShade` `BODY_SHADE_TICK_ORDER_READING`): where body `id` stood at the room's `tick` by the snapshots
+   * in hand, by `bodies`' own law (between two, the line; spawned between them, the newer's whole), whatever was drawn; null
+   * when no snapshot in hand is that old, or the body is in none there. Always the room's place, a command clock's body too.
+   */
+  placeAt(id: number, tick: number): [number, number, number] | null {
+    let b = this.snaps.length - 1;
+    while (b > 0 && this.snaps[b - 1]!.snap.tick > tick) b--;
+    const newer = this.snaps[b]?.snap, older = b > 0 ? this.snaps[b - 1]!.snap : null;
+    const x = newer?.bodies.find((q) => q.id === id);
+    if (!newer || !x) return null;
+    if (newer.tick <= tick) return [x.feet[0], x.feet[1], x.feet[2]];
+    if (!older) return null;
+    const o = older.bodies.find((q) => q.id === id);
+    if (!o || this.spawnsAt(id, newer.tick) !== this.spawnsAt(id, older.tick)) return [x.feet[0], x.feet[1], x.feet[2]];
+    return placeBetween(o.feet, x.feet, (tick - older.tick) / (newer.tick - older.tick));
   }
 
   /**

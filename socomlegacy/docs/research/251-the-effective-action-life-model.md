@@ -367,8 +367,7 @@ Unchanged by the first unit: the natural reload lock's tail and the axis-cut mar
     (b) the kept command and every later one run on the room's event clock, which the drop leaves alone (PF-18's, as the
     rounds' and the reloads'), so a life that straddles the drop ends that many commands later in the room than on the
     page -- at most the dropped commands, and never past the clip's length; the kept command's own jump (`run`) is
-    unchanged. (c) A forged burst past the room's observed ticks holds the count where the drop's ticks end: the jump is
-    refused longer, never taken sooner.
+    unchanged.
 - **The dive during a pending kit change** (review F5, §3): `FUN_005a7980(actor, 1)` refuses on the kit's change flag
   (D:L462482; set by `FUN_005c50b0`, D:L478992-479008) as well as on the swap clips; the port's dive asks the clips
   only. Owed: the flag's life (when `FUN_005c50b0` sets it and what clears it) read, then a shared query the page and
@@ -449,12 +448,12 @@ Unchanged by the first unit: the natural reload lock's tail and the axis-cut mar
 | `THROW_LOW_STANCE_POP_READING` | §12.9 | `{ stand: 'kept', crouch: 'beneath', prone: 'beneath' }` (PAR-85, 2026-10-14; reading, pending review): the play under a throw's hold, by stance. Standing, read and built (B2): kept, its clock stopped, handed back at its kept phase. Crouched and prone the pop runs the state's own case, `FUN_00584c60` (crouched, from D:L444037: a pop-all at D:L444094-444106, a push of 0x14 at D:L444148-444154) or `FUN_005845c0` (prone, from D:L443839), not read: the port's play beneath stands (`animator.ts`: the walker's ground idle, covered by the throw, no cross-fade of its own) | those two read whole for a looped top after a throw's pop, or a capture of a crouch-walk throw cut by the held stick |
 | `THROW_RELEASED_STICK_END_READING` | §12.9 | no constant (named in `animator.ts`'s comment on the layer cross-fade): a running throw whose stick is let go before its end pops, and the standing state pushes its own play on the same tick (`FUN_00586570` -> `FUN_00586240` / `FUN_00586050`, D:L444891-444896, D:L444918-444923, D:L444943-444948): a second snapshot, of the throw's last drawn pose (the pop's blend running, D:L135215-135216), over that play's `BlendTime` (`seal_stand`'s 0.5). Inferred, not traced. The port: the idle's play started on the pop's frame takes the cross-fade, the pop's own (the run's 0.4) giving way to it | `FUN_00586240` and `FUN_00586050` read whole for a top of type Walk/Jog/Run, or a capture of a running throw with the stick let go mid-throw |
 | `TURN_BAND_READING` | §7 (R4P-208) | `'slewed-state'` (was `'raw-stick'`; FINDING-R4P208-slew, seat-movement 2026-11-24, reading, pending review): the ground start's turn band (`./mover` `bandHolds`; R4P-208, FEELMV-C7B-PC2) -- after a turn the forward must pass `0.03 + t^2 x 0.27` (backing up `-(0.045 + t^2 x 0.455)`), t the turn word `actor+0x23c`, squared raw, no clamp (FINDING-R4P208-turnword s1, an Opus read, reading, pending review: r0004 controller 0x59c140 stores -(the look stick's processed x) x 1.72 (0x64eda8) / the scope's magnification to controller+0x10 at 0x59c798, the actor pass 0x557080 copies it to `+0x23c` at 0x5575ec, the band squares it at 0x58bf78-0x58bfac; 1.118 at a full push, no slew past the pad reader's ramp; the port's `LookLaw.axis()[0]`, `Walker.turn / turnMaxRate` = its negation, networked the look gate's per-tick inverse, `TURN_BAND_TURN_SOURCE_READING`); the right axis past 0.03 always starts. Standing only while the turn memory `actor+0x105e` 0x10 is set (`FUN_00586570` D:L444899-444901); crouched and prone through `FUN_00586f00` (D:L445057-445082). EVERY stance writes the memory (the fresh review's F1): a start 0x08 from any memory (standing D:L444887-444888 / 444914-444915 / 444939-444940, crouch D:L444167-444168 / 444190-444191, prone D:L443902-443903), a held turn past 0.025 0x10 (standing `FUN_00586050` D:L444696, crouch D:L444231-444232, prone D:L443930-443931), a hold at rest clears both (standing `FUN_00586240` D:L444783-444788, crouch D:L444322-444323 but not under `+0x21c` bit 2, prone D:L443967). r0004 `FUN_0058bba0` / `FUN_0058c530` the same (the review, from the ELF). The band's forward, standing, is the one the control stores back to `+0x244` / `+0x240` after `FUN_005b56c0`'s stick scale (r0004 0x5bbb00; R4P208-third-read-stickscale, atlas-s2d and a fresh Fable worker reading from the code alone, agreeing line for line; reading, pending review: under one gate, the whole function only while `+0x105e` bit 5 (0x20) is clear, D4:L511364 -- the SLOPE per axis first, D4:L511374-511554: an axis within 0.03 of 0 untouched, else `1 - c^2` with c the floor normal . the axis turned by the body's matrix when -1 < c < 0 (uphill), 0 at c <= -1, 1 otherwise; then the WATER, common to both axes, D4:L511365-511373 applied D4:L511555-511556: 1, or max(floor, 1 - k x depth) when `+0xf88` > 0, k and the floor from the dynamics script's `water_factor_slope` / `min_water_factor`, `FUN_005a15a0` D4:L497709-497710; `+0xf88` zeroed every altitude pass, D4:L511600, so on dry ground the water is exactly 1. Both earlier readings are recorded: the slew finding's (the slope term and the bit-5 gate) and the Fable re-read's (the water half, relayed alone as water "rather than slope", the relay's error); each is the other's half. FEELMV-C7B-PC2's M51 match is the slope term with water = 1. The port's `stickScale` (`./traversal`) takes the slope, then the water's `stickFactor`; it always scales, `SLEW_SKIP_PLACEHOLDER`) and `FUN_00586c10`'s slew (r0004 0x58c240; rates 2.0 / 5.0, `FUN_00400870` D:L328378-328382; law D:L444987-445022) -- D:L444864-444869, r0004 0x58be20 / 0x58be2c, before the branches; the per-tick copy at the head of `FUN_0057a330` (D:L438704-438706; r0004 0x57f5c0-0x57f5dc) keeps it, and neither standing hold (`FUN_00586050` / `FUN_00586240`) writes it, so the slew advances during the hold; at rest the scale and slew are skipped and the raw pair kept (D:L444864). The right's and the plain 0.03 tests read the raw stick; crouch and prone the raw stick (`FUN_00584c60` D:L444142). The port (`./mover` `locomote`): standing with a raw axis off rest, `Walker.throttle` runs on the scaled pair before the band, which compares `state.stickForward` (not RAMP-LEAD's read); a hold keeps it. FEELMV-C7B-PC2's 0.87 s at byte 66 is the slope scale on M51's 11.8-degree insertion (the floor normal 0.1909, 0.9790, -0.0711), not the slew: the simulation closes on every frame read (a capture comparison, unscored); on flat ground a 0.3684 held walks on game frame 3 (the port's tick 5). The kept value at a placing: the constructor `FUN_00553ea0` zeroes `+0x248` / `+0x24c` (D:L419426-419427); r0004's TeleportTo writes neither; the port's `reset` (`place`, `seed`, `adopt`) zeroes `state.stickForward` / `stickRight` and the snap's reference (a departure after a teleport: at most the slew's first frames), and keeps the turn memory. Departures: the port's standing rest tests read the stick after the slope scale (the original's before it); the memory's writes skip a refused push in the original (the flip under `+0x105d` bit 2, D:L444904-444911; the set under the push of 0x10, D:L444678-444681 / D:L444218-444221), the port writes on every start and turning hold. Reading, pending review | a port-side run of byte 66 on M51 (`zz-c7t-byte66`) and a score against FEELMV-C7B-PC2's distances (bytes 60 / 64 / 65); whether a respawn's `ReCreate` clears `+0x248` / `+0x24c` or `+0x105e` (the port's memory survives a placing, as r0004's `TeleportTo` leaves it); the control's early exits (`+0xeac`, D:L444816-444827; D:L444854-444860) |
-| `TURN_BAND_TURN_SOURCE_READING` | §7 (R4P-208 fix 2) | `'look-law-word'` (viewer `net/lookGate.ts`; the controller's ruling (B), FINDING-R4P208-turnword s1 / s5, reading, pending review): the turn the band reads, networked. The room keeps deriving it from the look the gate let move (OT.R38; the wire unchanged, `Command.turn` never read), now the law's exact per-tick inverse -- the tick's let yaw move / TICK = `turn_maxrate` x the turn word, `-LookLaw.axis()[0]` at the page, to within the wire's yaw step (0.0029 of the word at a full push) -- and the page samples each tick's look at the tick's own time (`walk.ts` `WalkMode.frame`), so a held full push reads 1.118 on every tick whatever the frames' lengths. R4P-208 fold 3 (re-review 2 of fix 2, finding 2): the derived turn is clamped to the view's full push, `LOOK_RATE_MAX_ADAPTATION.yaw` x the tick's view scale (the allowance's, the looser of a zoom step's two) rad/s -- the word at most 1.72 x the stick's top (1.0, the fastest gain) / the magnification -- because the original's word is one tick's post-gain look axis (stored 0x59c798 with the gain word 0x64eda8, copied 0x5575e8 / 0x5575ec) and never exceeds that push; the yaw the gate allows and the slack bank are unchanged, so a tick that spends the bank (a page's frame of two ticks laid on its first) still catches the facing up but reads the full word, not up to 5x it (lookGate.test, "fold 3"). R4P-208 fold 4: the clamp bounds at the FASTEST gain (1.72) because the room cannot know the player's preset (OT.R38), so on a tick that spends the look bank a player on a slower preset can read up to ~1.54x their own full word (1.72 / 1.118 at the default gain); the real page no longer produces such ticks -- it samples each tick at its own time, 30 and 20 fps included (turnWordGate.test, "(iii)") -- so only a dishonest or pre-fix-2 page could. The copy is CONDITIONAL (patches-contrib's second read, C2; reading, pending review): it needs a controller at `+0xc0`, a state other than 8 and `+0x105c` bit 0x40 set by the controller's vtable+0xc tick; in state 10 with a partner at `+0xeac` it takes the partner's controller. After it the word is scaled by `+0x136c` (`TURN_WORD_LINK_SCALE_READING`, the row below). C1 (the same read): the r0004 turn / pitch throttle gate byte is 0x66ad68 (lbu 0x59c434, D4:L494722; r0001 `DAT_0066b3e8`), not 0x66ad58 as the turn-word finding's claim line had it (0x66ad58 is stored just before, at 0x59c42c). Free mode (the offline room's `LookGateMode` `'free'`, an instrument with no original): with a mouse, a tick with no mouse move reads a word of 0 and clears the turn memory mid-turn (re-review 2, finding 6) -- an effect of the instrument, noted for the owner, no code. Was `'gate-mean'`: the mean of the last `LOOK_SLACK_TICKS_PLACEHOLDER` ticks' moves, which swung 0.85-1.40 about a push on uneven frames (R4P208-RESCORE-PC2) and let byte 66 / 67 / 74 walk under the band. Page and room run the one `LookGate`. | the finding's Fable re-read; a capture re-score of bytes 66 / 67 / 74 on M51 (EPH) with the bytes' own axes; the `+0x136c` scale: `TURN_WORD_LINK_SCALE_READING`'s row |
+| `TURN_BAND_TURN_SOURCE_READING` | §7 (R4P-208 fix 2) | `'look-law-word'` (viewer `net/lookGate.ts`; the controller's ruling (B), FINDING-R4P208-turnword s1 / s5, reading, pending review): the turn the band reads, networked. The room keeps deriving it from the look the gate let move (OT.R38; the wire unchanged, `Command.turn` never read), now the law's exact per-tick inverse -- the tick's let yaw move / TICK = `turn_maxrate` x the turn word, `-LookLaw.axis()[0]` at the page, to within the wire's yaw step (0.0029 of the word at a full push) -- and the page samples each tick's look at the tick's own time (`walk.ts` `WalkMode.frame`), so a held full push reads 1.118 on every tick whatever the frames' lengths. R4P-208 fold 3 (re-review 2 of fix 2, finding 2): the derived turn is clamped to the view's full push, `LOOK_RATE_MAX_ADAPTATION.yaw` x the tick's view scale (the allowance's, the looser of a zoom step's two) rad/s -- the word at most 1.72 x the stick's top (1.0, the fastest gain) / the magnification -- because the original's word is one tick's post-gain look axis (stored 0x59c798 with the gain word 0x64eda8, copied 0x5575e8 / 0x5575ec) and never exceeds that push; the yaw the gate allows and the slack bank are unchanged, so a tick that spends the bank (a page's frame of two ticks laid on its first) still catches the facing up but reads the full word, not up to 5x it (another test, "fold 3"). The copy is CONDITIONAL (patches-contrib's second read, C2; reading, pending review): it needs a controller at `+0xc0`, a state other than 8 and `+0x105c` bit 0x40 set by the controller's vtable+0xc tick; in state 10 with a partner at `+0xeac` it takes the partner's controller. After it the word is scaled by `+0x136c` (`TURN_WORD_LINK_SCALE_READING`, the row below). C1 (the same read): the r0004 turn / pitch throttle gate byte is 0x66ad68 (lbu 0x59c434, D4:L494722; r0001 `DAT_0066b3e8`), not 0x66ad58 as the turn-word finding's claim line had it (0x66ad58 is stored just before, at 0x59c42c). Free mode (the offline room's `LookGateMode` `'free'`, an instrument with no original): with a mouse, a tick with no mouse move reads a word of 0 and clears the turn memory mid-turn (re-review 2, finding 6) -- an effect of the instrument, noted for the owner, no code. Was `'gate-mean'`: the mean of the last `LOOK_SLACK_TICKS_PLACEHOLDER` ticks' moves, which swung 0.85-1.40 about a push on uneven frames (R4P208-RESCORE-PC2) and let byte 66 / 67 / 74 walk under the band. Page and room run the one `LookGate`. | the finding's Fable re-read; a capture re-score of bytes 66 / 67 / 74 on M51 (EPH) with the bytes' own axes; the `+0x136c` scale: `TURN_WORD_LINK_SCALE_READING`'s row |
 | `TURN_WORD_LINK_SCALE_READING` | §7 (R4P-208) | `1.0` (viewer `net/lookGate.ts`, multiplied into `tickTurn`'s derived turn; R4P208-0x136c-read, atlas-parity, a non-author read; reading, pending review): after the copy into `+0x23c`, r0004 `FUN_00557080` (CZSealBody::PreTick) multiplies the turn word and both sticks (`+0x23c`, `+0x240`, `+0x244`) by `actor+0x136c` when the body's own controller's vtable+0x2c (IsPlayer) answers nonzero (D4:L457320-457328; CSealCtrl and CSealCtrlSquirm answer 1, CSealCtrlAi, CRemoteCtrl and CSealCtrlCopy 0). `+0x136c` is 1.0 from the constructor `FUN_005591c0` (D4:L458607); its one setter `FUN_005590e0` (D4:L458140-458152: stores an argument >= 0, clamped to 1) is called only by CSealCtrl::PreTick `FUN_0059a6e0` (D4:L494022-494036), only online: 1.0 when the link state's age is <= 1500 or the LAN lobby is active, else (5000 - (age - 1500)) x 0.001 saturated to [0, 1]. A scan of the r0004 image finds no other writer (counted; a computed pointer would escape it). So 1.0 for a player's SEAL offline, in LAN and online on a healthy link; a remote SEAL's words are not multiplied. It drops only for the LOCAL player, ONLINE, during a link stall: the online stall fade, out of R4P-208's scope (LATER 1535). r0001 the same at `+0x1368` (`FUN_00551ec0` D:L418618-418623). FEELMV-C7B-PC2's -1.118 (0.65 x 1.72) shows 1.0 in that run: any value below 1 is <= 0.999 and would cap the word at 1.11688 (inferred; the run's mode is not recorded). x 1.0 changes nothing; the port's move sticks take no such factor (1.0 wherever the port plays). | a capture: r0004, two LAN consoles and once offline, per frame the local body's `+0x136c` and `+0x23c` against controller `+0x10`, and the remote copy's; the link-age clock's unit (the stall window in seconds), owed to the stall fade's port |
 | `TURN_BAND_SLOPE_HEADING_READING` (*note only*) | §7 (R4P-208) | no constant: the heading the band's slope scale reads. The original's `FUN_005b56c0` turns the body's axis by the heading BEFORE the tick's turn is integrated (FINDING-R4P208-slew §2: of the conventions tried only the previous frame's logged quaternion fits FEELMV-C7B-PC2, a capture fit, unscored); the port's `stickScale` (`./traversal`) reads `state.yaw` as the page wrote it before `Walker.tick` (`walk.ts` lays the look's yaw first), i.e. after the tick's look turn. At most one frame of a slope crossing. | a reading of the port's tick order against the look's, and a port-side run of `zz-c7t-byte66` on M51 |
 | `SLEW_SKIP_PLACEHOLDER` (*note only*) | §7 (R4P-208) | no constant: the slew `FUN_00586c10` (r0004 0x58c240) is skipped whole when the object at `+0xc0` answers true through its slot +0x30 (r0004 0x58c288-0x58c2b8), and the slope scale when `+0x105e` bit 5 (0x20) is set (r0004 0x5bbb20-0x5bbb2c); neither's writer is read. The port always slews and always scales. | that vtable slot and the bit's writer read at r0004 |
 
-**R4P-208's capture score (re-score 2, 2026-11-24; a capture-scored comparison, the page at 0f932cd8c3 against the kept originals, R4P208-RESCORE2-PC2).** Walk or no-walk agrees with the original in 57 of 57 trials (the turn while pushing 36/36, where IQ-165 had 16 wrong walks and IQ-153 13). One pass line FAILS and is recorded as a miss, not a pass: at byte 66, the band's edge (the original's plateau 0.3684 against the threshold 0.3675), the page walks at frames 22.0-23.0 against the original's 26 (gaps -3.0 to -4.0, tolerance 2; -24 before this change). Its cause is outside this reading and unchanged by it (R4P208-RAMP66-PC2 and source inspection, pilot/movement/FINDING-R4P208-byte66.md): the page's slewed ramp has the original's shape and rates; its top is the command's stick step, `qStick` = round(v x 127) / 127 (viewer `net/codec.ts`:111), which reproduces every logged page value for bytes 60-87 to 4 places; and the per-tick turn word alternates by the command's yaw step (1/65536 turn: 388 / 389 steps a tick at a full push), so the threshold jitters by 0.0017 where the original's holds. The command's stick and yaw resolution is LATER 1540, Craig's to name before any build (it changes our wire).
+**R4P-208's capture score (re-score 2, 2026-11-24; a capture-scored comparison, the page at 0f932cd8c3 against the kept originals, R4P208-RESCORE2-PC2).** Walk or no-walk agrees with the original in 57 of 57 trials (the turn while pushing 36/36, where IQ-165 had 16 wrong walks and IQ-153 13). One pass line FAILS and is recorded as a miss, not a pass: at byte 66, the band's edge (the original's plateau 0.3684 against the threshold 0.3675), the page walks at frames 22.0-23.0 against the original's 26 (gaps -3.0 to -4.0, tolerance 2; -24 before this change). Its cause is outside this reading and unchanged by it (R4P208-RAMP66-PC2 and source inspection, pilot/movement/FINDING-R4P208-byte66.md): the page's slewed ramp has the original's shape and rates; its top is the command's stick step, `qStick` = round(v x 127) / 127 (viewer `net/codec.ts`:111), which reproduces every logged page value for bytes 60-87 to 4 places; and the per-tick turn word alternates by the command's yaw step (1/65536 turn: 388 / 389 steps a tick at a full push), so the threshold jitters by 0.0017 where the original's holds. The command's stick and yaw resolution is LATER 1540, Scotho's to name before any build (it changes our wire).
 
 ## 8. The wave-4 hunks (PAR.R3: written by the integrator, not here)
 
@@ -1532,9 +1531,9 @@ command clock), not a measurement of the original.
 
 #### PAR-87: a round mode's reload by hand, the ring's own, a full ring -- read; nothing to build (PARITY-2, 2026-10-13)
 
-Reads the row PAR-87 filed from PAR-82's review: "the room's reload has no round mode" -- a reload by hand in a launcher
+Reads the row PAR-87 filed from PAR-82's review: a reload by hand in a launcher
 round mode, or the automatic one at the round's last, would be the m203's on the page (`Fire.family(false)` passes the
-round mode) and the rifle's in the room (`reload` calls `reloadFamily` without it). Status: **reading, pending review.**
+round mode). Status: **reading, pending review.**
 Source inspection of the decompilation (the bytes the header pins) and the disc's kit table (`ZWEAPON.ZAR`,
 `zweapon.rdr`, through `readKitTable`); no game, capture or browser was run. The tests are port contracts on the disc's
 records, not a measurement of the original. **The read finds no reload to model: in the original neither reload plays a
@@ -1589,13 +1588,11 @@ clip or turns a ring, the page starts none, and so the room is never asked.** No
     `reloadStart` is ever emitted, `beginReload` and its `family(false)` are never reached, and `NetPage.fireEvent`
     sends the room no `reload`. A reload asked in the rifle's mode and landing after a switch into a round mode is
     refused at its landing (`beginReload` reads `this.ring` then, as D:L477408-477445 reads the mode then).
-  - The room: `reload` (room.ts L4629-4678) and `holdPeriod` (L2668-2673) have no round mode and are reached in a round
-    mode by no reload the page sends. `holdPeriod`'s rifle family for an m203 after-shot's stand-in hold gives the
+  - The room: `holdPeriod`'s rifle family for an m203 after-shot's stand-in hold gives the
     stand-in's own period, which the page's undefined period also gives (the comment there, `reloadHoldPeriod`).
     `launchRound` keeps its own ring per round (`KitRounds`) and arms the after-shot with `roundMode: true` (L4160-4166).
   - So the row's two sides never meet on the match server: room and page agree with each other and with the original
-    on the three cases (no clip, no ring, no life, no lock) and on PAR-82's landing. **The room cannot know a round mode
-    from what it holds** (the brief's stop); it does not need to, since no page reload reaches it in one.
+    on the three cases (no clip, no ring, no life, no lock) and on PAR-82's landing.
 - **Differences named, not built (none of them the room's, none this row's):**
   - *R refused outright, not a timer.* The original arms the 0.01 s timer even when the walk will find nothing, which
     refuses the fire on the next kit frame (`FUN_005c0fd0` D:L476549-476566) and lands in the mode then current; the
@@ -1978,7 +1975,8 @@ above; no game, capture or browser was run.
     on the stack (D:L462526-462544) or a moving reload on the overlay (D:L462548-462555), and after the uncut pop none
     holds. The port's is its own timer -- the start's length (`reloadSeconds`, 1.6 s for the M4A1, 96 commands less a
     tick), research 218 §2.2's owed "uncut lock as the clip's last key". **Left**, as the brief says: that owed row's
-    end is this pop (the 93rd command for `seal_reload`), not the last key 218 names.
+    end is this pop (the 93rd command for `seal_reload`), not the last key 218 names. *Built 2026-11-25 by
+    RELOAD-LOCK-POP (below): the lock ends at this pop and a game frame.*
   - *Extended 2026-10-16 (PB-2c, research 215 s7.1 "The seat, re-read and built"; reading, pending review):* **the turret's
     mount clip** (`Stand -> Turret`, `Pistol stand -> Turret`; 26 keys, playback 0.3, no `ReloadTime`) comes off at the same
     test, asked by the same driver before the advance (`FUN_00582540` D:L418193; its forward end the plain one, the reversed
@@ -2256,10 +2254,118 @@ or browser was run.
   page's `Fire` one margin tick after (105, not 107; uncut 107, the room's own command), the uncut pose at key 25 and weight 1 on the 100th and
   the 101st (the pop), fading from the 102nd; the shotgun's (the room's 86th, the page's 87th, not 95) and the standing
   rifle's control (95 either way, room and page). The uncut still reload's fade test now holds the last key at full weight with the
-  twist off on the 92nd frame and fades from the 93rd.
+  twist off on the 92nd frame and fades from the 93rd. *The "uncut" column moved by RELOAD-LOCK-POP (below): the pop
+  and a game frame -- the pistol's 103rd, the shotgun's 89th (crouched 88th, prone 86th), the pump's 52nd from its first
+  command, the m203's 77th and the standing rifle's 95th unmoved.*
 - **Found, not built:** where a cross-fade's first frame lands against the pop (progress 0 on the pop's frame or one
   frame's advance, `FUN_0057a330` D:L418454 runs after the pop) is the animator's, not read here; the pose follows the
   cut's existing convention (the snapshot on its own frame, `blendElapsed` 0).
+
+#### RELOAD-LOCK-POP: the uncut lock at the still clip's pop -- built (2026-11-25; joined 2026-12-23, HS-095)
+
+Builds research 218 §2.2's owed row and PAR-69's "the reload's lock" bullet (above, kept as written and marked built).
+Status: **reading, pending review** -- the pop (PAR-69's, reviewed), the frame order from the decompilation, and the
+2 commands a reading backed by a capture summary (AUTORELOAD-ORIG-PC2, record 397ffcb2 in the bucket; the frame totals proven for the standing rifle and pistol). Source inspection and that capture's summary as the coordinator relayed it; no game,
+capture or browser was run in this task, and no test was run on its host (the owner's rule: the box runs them).
+
+- **The lock.** `FUN_005a7ab0` (D:L462510-462565) answers while a reload type is on the body's stack (the top or any
+  entry, D:L462526-462544) or a moving reload on the overlay (D:L462548-462555); the kit's timer term is 0 once the clip
+  is pushed (D:L476550-476560). An uncut still clip comes off at the driver's end test (`FUN_00582540` D:L418193 ->
+  `FUN_0028c6e0` D:L134281-134308, PAR-69's lagged end), and none holds after it.
+- **The original fires in the pop's own frame.** `FUN_001ec480` (D:L50920-50935) runs the driver's tick (priority 4.6)
+  before the post-tick (4.7); the kit's frame is in the post-tick (`FUN_005506a0` D:L417907 -> `FUN_005c0ae0` D:L476442
+  -> `FUN_005a7de0` D:L462636 -> `FUN_005a7ab0`), which finds the reload type already gone, so a held trigger fires on
+  the frame the clip pops. (This task's first text said the pop's own command was refused; the review's F2 corrected it.)
+- **The 2 commands: the port's 60 Hz pop against the original's frame-grid pop.** What the capture gives is the push to
+  the round: PC 2 held R1 through an uncut standing rifle reload, action 252 on 47 game frames (33208-33254) and the
+  first round on 33255, then every 3 frames; the pistol's 252 on 51 (held, nothing more: semi-automatic, a fresh press is
+  needed). On the commands from the clip's first: 47 x G = 94.1 commands, the 95th; 51 x G = 102.1, the 103rd. The
+  port's pop runs on 60 Hz commands (`reloadEnded` at k / 60: the 93rd, the 101st), the original's on its game frames,
+  which end later: the gap is 2 commands for both. Built as `RELOAD_POP_ROUND_COMMANDS` (`viewer/src/reloadLock.ts`):
+  `GAME_FRAME_DT` on the commands, rounded -- 2.002, 2. The level: a reading backed by a capture summary (AUTORELOAD-ORIG-PC2, record 397ffcb2 in the bucket; the frame totals proven for the standing rifle and pistol).
+- **The families** (the port's pop from the clip's first command, PAR-69's and PAR-73's tables; the lock there plus 2,
+  against the start's length laid, `round(P x 60) - 1`): rifle standing 93 -> 95 (95, unmoved), crouched 108 -> 110
+  (113), prone 97 -> 99 (101); pistol standing 101 -> 103 (107; the capture summary's), crouched and prone 97 -> 99
+  (101); the shotgun reload (the 870, the bolts' after-shot) standing 87 -> 89 (95), crouched 86 -> 88, prone 84 -> 86;
+  the pump (after-shot, its first command the timer's last) standing 50 -> 52 (54), crouched 48 -> 50, prone 51 -> 53;
+  the m203 (a round mode's) 75 -> 77 (77, unmoved in every stance); a `ReloadTime` -- the M60E3's 3 over `seal_reload`
+  173 -> 175 (179), crouched 168 -> 170, the Spas 12's and the JACKHAMMER's 2 over `seal_reload_shotgun` 108 -> 110
+  (119). Every family's pop is cited (PAR-69's test on its disc fields), so none waits behind a `*_READING`. A covered
+  clip's pop comes the flight's commands later (PAR-79), past the start's end for a flight of a few commands: the lock
+  is then the start's, as the cut's never lengthens it.
+- **The frame-grid alternative, for the families the capture did not measure.** Built, each family's lock is the port's
+  pop + 2; were the end read on the original's own frame grid (the first game frame past the end test, from the push),
+  it would come 1-2 commands earlier for some -- the build is late there, never early: the crouched rifle 110 against
+  109, the crouched pistol 99 against 97, the crouched 870 88 against 87, the prone 870 86 against 85, the pump standing
+  52 against 51 and crouched 50 against 49, the M60E3 crouched 170 against 169, the Spas 12 standing 110 against 109.
+  The standing rifle and pistol agree on both (95, 103), as the capture summary has them. **Settles it:** a capture of a
+  crouched pistol reload, the push to the first round: 48 game frames (the frame grid) against 49 (the build).
+- **Built.** `match/src/room.ts` `cutAt`: the played-out branch (asked before the push and the cut's wait) ends
+  `reloadUntil` at the pop's command plus `RELOAD_POP_ROUND_COMMANDS` and moves `lockClock` by the same shift, only when
+  earlier than the lock laid; `lockTimer`, `lockKind` untouched, the life cleared as before. `viewer/src/weaponPose.ts`
+  `step`: at the uncut still clip's pop the pose hands `Fire` `poppedLockNote()` (`viewer/src/reloadLock.ts`: nothing
+  carried, the lock's life left `RELOAD_POP_ROUND_COMMANDS`), and `Fire` adds its cut margin as for any cut, so it frees
+  a margin tick past the room's lock, never before it. *The review's F1:* the first build took the margin off (the page
+  on the room's command at dt = a command); but the pose and `Fire` run on the render frame's dt (`play.ts`,
+  `main.ts`), so at 120 / 144 Hz or with jitter the page could free a command before the room and its round was refused
+  'reload or empty' and spent (`room.ts` `fire`, LATER 169). Where the start's own timer is the earlier (the standing
+  rifle) `Fire` frees on it, the room's command, with the tick of slack `lockTicks` lays.
+- **The clipless gap (existing).** A room started without `MOTION_P.ZAR` holds no still clip's life (`lockLife`:
+  `reloadLifeSpec` null, `room.ts` ~:7942-7943), so its uncut lock stays the start's length, while a page with the
+  clips now frees at the pop + 2 and a margin: earlier than that room, which refuses the round. The same gap as before
+  for the cut (research 251 section 6's named gap: no clips, no life); not changed here.
+- **Tests.** `roomReloadLock.test.ts` "RELOAD-LOCK-POP" (the pistol pressed on its 102nd refused, its 103rd taken; the
+  M4A1 and the m203 unmoved; the 870's reload, the pump, a ReloadTime of 3; a pop inside a clipless landing's game-frame
+  wait, PAR-79) and its moved pins (PAR-69, PAR-72, PF-17's crouched 870, PAR-88's M40A1 and 870); `reloadRun.test.ts`
+  "RELOAD-LOCK-POP" (the room's ends, the page a margin tick after where the pop ends it) and "RELOAD-LOCK-POP review F1"
+  (the page on 60 Hz, 144 Hz and 144 Hz +-2% jittered frames, the standing and crouched M4A1, the pistol and the M60E3
+  standing and crouched: never before the room), and its moved pins (PAR-73's uncut column, the crouched uncut
+  `lockRun`).
+- **Below 60 frames a second (LATER 1599; built 2026-12-23, HS-095).** The page's own timing, no value of the original:
+  a page frame longer than a command ends more than one kit step, and the page (a) counted a reload's lock from that
+  frame's start while it names the reload at the frame's last command (`viewer/src/net/firearmWire.ts`), and (b) took the
+  lock as spent for every step of the frame it ended in, though each step's round is named at its own command (LATER
+  338). A round held through a standing M4A1's reload was named on the 92nd command at 30 a second, the 90th at 20,
+  before the room's 95th, so the room refused it 'reload or empty' and it was spent; at 60 and above neither shows.
+  `viewer/src/fireCore.ts` now counts from the named command (at most a tick behind the frame's end) and lets no step
+  before the lock's end take a round (`lockOpen`), as the console's kit asks `FUN_005a7ab0` in each of its own frames.
+  `reloadRun.test.ts` "LATER 1599" holds it at 20 to 144 frames a second, even and uneven (+-20%), for the standing and
+  crouched M4A1, the pistol, the crouched M60E3, the 870's reload and pump and the prone M40A1's bolt.
+- **After the two reviews of 2026-12-23 (HS-095).** (1) Commands lost on the way are charged at once, so the room may ask
+  the clip's end past the command it popped on; `cutAt` now goes back to the first command past the end (a pistol's 101st
+  to 103rd lost: the lock ended on the 106th, the page was free on the 104th, two rounds refused). (2) A reload begun at a
+  frame's top, after a refused turret's take, is counted as any other. (3) The frame of a clipless landing advances the
+  handed-back clip by one command, not by the whole frame.
+- **Where the page can still name a round before the room's lock ends** (not cured).
+  - Older: a landing that plays a clip ends the page's at the frame's start (one command early at 30 frames a second, two
+    at 20).
+  - New with this change, for before it both sides laid the start's own length: a flight that lies whole between two of
+    the page's frames never stands the page's clock, and on uneven frames the page may be a command early after a flight
+    without a landing clip (the 870; LATER 3520).
+- **A flinch ends no reload in the port, on either side** (LATER 3519): page and room keep the lock to the clip's end, so no
+  round is lost between them, but the player waits. In the original an accepted flinch pops the still clip for good, in any
+  stance, the magazine kept, and the fire is free the next frame (`FUN_005a8200` D4:L501055-501056; r0001 `FUN_0058a4d0`
+  D:L460018; reading, pending review). The page's `cancelReload('flinch')` is reached by no reload today: the mover's
+  `flinch` end comes off a standing jump alone (`Walker.flinchPopsJump`).
+- **Where the room's lock still ends late** (a round refused, never an early one): the clip's end on a lost command with a
+  ledge right after it, and a lost command that first pushes the stick or lands.
+- **What else moves with it.** The room's bots read `reloadUntil` itself, so they fire a command sooner than a person,
+  whose page keeps its margin; a game without a server gains as the page does. A room without `MOTION_P.ZAR` has no clip to
+  end and keeps the start's whole length. A clip covered by a fall ends the lock at the start's own length, EARLIER than the
+  original, whose clip stands through the flight (a pistol's 107 against about 133). Rooms are updated before the pages or
+  with them: a new page in an old room names rounds the room still refuses (a pistol's 104th to 106th).
+- **Gain of the room, in commands sooner** (a person's page one less where the clip's end decides): standing M4A1 0,
+  crouched 3, pistol 4, 870 6 (its pump 2), crouched M60E3 9, prone M40A1's bolt 10 (167 ms).
+- **The newer build** asks the same: IsReloading is `FUN_005ad790` (D4:L503578-503632), asked by the fire's gate
+  `FUN_005adae0` (D4:L503690).
+- **Found, not built (for the controller):**
+  - The other ends of the lock -- a no-carry cut (`until` = the cut's command), a landing's or a knock's pop
+    (`reloadUntil` = that command) -- end it on the pop's own command, on the port's 60 Hz commands; not changed here
+    (rows of their own).
+  - The bots' reload waits (`tools/mp-bots.ts` :775, `botReloadLockTicks`; `central/test/botAim.test.ts` ~:159) count
+    the start's length, not the pop: named, not changed (out of this task's scope).
+  - A reload started moving keeps the start's length on both sides (the overlay's last key, 1.164 s against 1.2):
+    unchanged.
 
 #### PAR-80: the standing swap on its end's tick -- read and built (PARITY-2, 2026-10-13)
 

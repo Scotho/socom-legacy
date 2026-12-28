@@ -116,6 +116,36 @@ describe.skipIf(!HAVE)(`WM-OPTIONS-EXIT: in a round the hidden waits are not wai
     for (const [key, value] of slow.data) expect(timeless(fast.data.get(key)), key).toBe(timeless(value));
   });
 
+  // HS-213: a store with no room for the save. The disc's own `DisplayErrorSaving` (#840) is what the player sees.
+  it.each([[true, 'in a round'], [false, 'in the front end']])('HS-213: the browser refuses the save (saveOnReturn %s, %s): the profile saved before is still there, and #840 says it', (saveOnReturn) => {
+    const storage = new Storage();
+    const seed = new PersonaCard(new Libmc(new CardSlots(() => storage, () => {}), { log: () => {} }), 0);
+    seed.load();
+    expect(seed.saveLogin({ host: 'a.example', name: 'Kestrel', password: null, savePassword: false, gender: 0 }).result).toBeGreaterThanOrEqual(0);
+    const r = rig(saveOnReturn, storage);
+    r.changeVideo();
+    const before = [...storage.data];
+    const real = storage.setItem.bind(storage);
+    storage.setItem = (key, value) => { if (value.includes('"BOBBING_1ST_PERSON":0')) throw new DOMException('full', 'QuotaExceededError'); real(key, value); };
+    r.focus('SaveAndLeaveBtn');
+    const asked: number[] = [];
+    const question = (): { textId: number; answer: number } | null => (r.s.popups.shown(r.s.shell.screen) ? r.s.parts.current?.popup()?.popup as unknown as { textId: number; answer: number } : null);
+    /** YES: the first button of #831 and #830 (slot 1), the second of #857 (overwrite?), reached with RIGHT. */
+    const yes = (q: { textId: number; answer: number } | null): PadSlotName[] => (q === null || ![830, 831, 857].includes(q.textId) ? [] : q.textId === 857 && q.answer !== 2 ? ['RIGHT'] : ['CROSS']);
+    let down = false;
+    r.frame(['CROSS']);
+    for (let i = 0; i < 900 && asked.at(-1) !== 840; i++) {                       // the front end's questions answered YES as they come
+      const q = r.s.popupDrawn() ? question() : null, t = q?.textId ?? null;
+      if (t !== null && asked.at(-1) !== t) asked.push(t);
+      down = !down;
+      r.frame(!saveOnReturn && down ? yes(q) : []);
+    }
+    expect(asked.at(-1), JSON.stringify(asked)).toBe(840);
+    expect([...storage.data]).toEqual(before);
+    expect(card(r.slots)?.personas().map((p) => p.NAME)).toEqual(['Kestrel']);
+    r.s.close();
+  });
+
   it('a second press does nothing extra: one save, no second close; the round\'s close after it is clean', () => {
     const storage = new Storage();
     const r = rig(true, storage);

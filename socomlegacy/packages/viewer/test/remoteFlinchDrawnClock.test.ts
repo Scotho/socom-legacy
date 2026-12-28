@@ -37,7 +37,7 @@ vi.mock('../src/play', async () => { const { Group: G } = await import('three');
   launcherNode() { return this.launcher; }
   heldNode() { return this.hand; }
   setRifleStowed() {} stopVictory() {}
-  setBody() {} setFlyToggle() {} setAnimSet() {} setClips() {} setWeaponInput() {} setItem() {} setMounts() {}
+  setBody() {} setShadeMap() {} setFlyToggle() {} setAnimSet() {} setClips() {} setWeaponInput() {} setItem() {} setMounts() {}
   setWeapon() {} setSidearm() {} addPoseLayer() {} motionSource() { return null; } onEvent() {}
   respawn() {} remoteReload() {} stopRemoteReload() {}
   frame() {}

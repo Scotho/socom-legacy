@@ -1,8 +1,10 @@
 import { onInstallClick } from '../pwa/install';
 import { PAD_REPEAT_ATTR, PAD_REPEAT_EVENT, REPEAT_DELAY, REPEAT_EVERY } from './padRepeat';
 import { NARROW_PX } from './fit';
+import { firstLoadVeilStands } from '../firstLoadVeil';
 import type { ConsoleController } from './grammar';
 import { createMenuRumble, menuVibrationEnabled } from './menuRumble';
+import { hasDeviceKeyboard, onDeviceKeyboardChange, onDeviceKeyboardClosed, plainDeviceText } from '../deviceKeyboard';
 import { FIELD_ID, NAME_ID, PASSWORD_ID, SEARCH_ID } from './render/overlay';
 import { roundRunning, type Button } from './state';
 import { hasScrollRegion, overLongList, WheelRoute, WheelTabs, wheelMainMenu, wheelPlace, wheelZone, type ScrollTree } from './wheelTabs';
@@ -51,7 +53,7 @@ export const KEYMAP: Readonly<Record<string, Button>> = {
  * Cross, Escape and Backspace the back button. (LR.R24 (a) says Triangle; the legend's back is Circle everywhere
  * (`render/legend.ts`) and Triangle opens the account menu on Profile screens, so Circle -- the dispatcher's reading,
  * flagged in the report.) A launcher adaptation, the console's menus only: the game's keys stay OT.R29's, and the
- * overlay over a game reads none of these. START stays `o` / `p` (`launcherStartKey`).
+ * overlay over a game reads none of these outside the browser's linked-profiles sheet. START stays `o` / `p` (`launcherStartKey`).
  */
 export const MENU_KEYMAP: Readonly<Record<string, Button>> = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', w: 'up', s: 'down', a: 'left', d: 'right',
@@ -160,9 +162,18 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
   const onKey = (ev: Event): void => keyPress(ev as KeyboardEvent, KEYMAP);
   const keyPress = (e: KeyboardEvent, map: Readonly<Record<string, Button>>): void => {
     if (e.metaKey || e.ctrlKey || e.altKey || typeof e.key !== 'string') return;   // LATER 1268: a keydown with no key is no key
-    if (S.accountOpen || ((e.key === 'Enter' || e.key === ' ') && actOf(e.target, '[data-act="accountmenu"], .cx-cat'))) return;
+    // ONLINE mounts Home first. A key targeting a stale background control belongs to the active
+    // linked-profiles dialog, never to a native button or link behind it.
+    const target = S.overlay === 'linked' && !actOf(e.target, ctl.A.linked?.sheet ?? '#overlay') ? null : e.target;
+    if (S.overlay === 'linked') {
+      if (actOf(target, 'input')) return;
+      if (e.repeat && menuCross(e)) { e.preventDefault(); return; }
+      if (menuCross(e) && actOf(target, 'button,a[href]')) return;
+    }
+    if (S.overlay === 'signin' && (e.key === 'Enter' || e.key === ' ') && actOf(target, '.cx-signin button:not(.cx-osk__key)')) return;
+    if (S.accountOpen || ((e.key === 'Enter' || e.key === ' ') && actOf(target, '[data-act="accountmenu"], .cx-cat'))) return;
     if (ctl.A.report?.isOpen()) return;                            // OVERLAY-CONSOLE: the Report's own keys
-    const id = (e.target as Element | null)?.id;
+    const id = (target as Element | null)?.id;
     if (id === PASSWORD_ID || id === NAME_ID || id === SEARCH_ID || id === FIELD_ID) return;   // the real fields type natively
     if (S.overlay === 'search' && printable(e, S.q.typing)) return;  // to the Search field (`onFieldKey`)
     if (S.overlay === 'field' && printable(e, S.fd.typing)) return;  // CX-PERSONA: to the Profile's field
@@ -185,17 +196,17 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
     if (map === MENU_KEYMAP && e.repeat && !REPEATS.includes(b)) return;                    // a held key repeats only where the pad's does
     // LATER 291: Enter on the Discord link is the link's own activation (one new tab). Not a hotkey. Space stays Cross.
     const enterOnLink = b === 'cross' && (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter')
-      && (e.target as Element | null)?.closest?.('a[href]');
+      && actOf(target, 'a[href]');
     if (enterOnLink) return;
     // LR-27: Enter and Space on a focused device mark are the mark's own activation (its native click), not Cross on the
     // focused row. The disc mark with its menu open is the menu's: Cross there chooses the highlighted source. A browser adaptation.
     const onMark = b === 'cross' && (e.key === 'Enter' || e.key === ' ' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space')
-      ? (e.target as Element | null)?.closest?.('.cx-legend .cx-mark') ?? null : null;
+      ? actOf(target, '.cx-legend .cx-mark') : null;
     if (onMark && !(S.src.open && onMark.getAttribute('data-mark') === 'disc')) return;
     // R681 (the review of c8523cdb99, finding 4): Enter and Space on the focused privacy button are its own activation (its
     // native click toggles the privacy view), as LR-27's marks -- never Cross on the agreement's row, which is Accept.
     if (b === 'cross' && (e.key === 'Enter' || e.key === ' ' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space')
-      && (e.target as Element | null)?.closest?.('[data-act="ag-privacy"]')) return;
+      && actOf(target, '[data-act="ag-privacy"], [data-act="ag-cancel"]')) return;
     e.preventDefault();
     S.input = 'pad';
     if (b === 'options' || map === MENU_KEYMAP) ctl.A.controls?.note?.('keyboard');   // START's press, or a menu key (LR-30): the keyboard seen
@@ -209,7 +220,7 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
   /* ---------- LR-30: the launcher's menu keys, every build (the dev keymap above owns them where attached) ---------- */
   const onMenuKey = (ev: Event): void => {
     if (import.meta.env.DEV && opts.keymap) return;
-    if (S.mode === 'overlay') return;                                // the overlay over a game: the game's keys
+    if (S.mode === 'overlay' && S.overlay !== 'linked') return;       // only the browser sheet uses the launcher map in ONLINE
     if (ctl.capturing()) return;                                     // a button awaited: the capture is the pad's
     keyPress(ev as KeyboardEvent, MENU_KEYMAP);
   };
@@ -246,11 +257,13 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
   // at the document's capture -- neither the keymap above (a development build's second Circle), nor a dialog's own field
   // or the replay viewer, nor anything of the page hears it. A held key's repeats are taken and do nothing (one layer a
   // press); a modified Escape is not read. With nothing open Escape is not read at all. The launcher's START keys are
-  // the other every-build keys (Craig, 2026-10-20: the launcher is excluded from OT.R29); the rest of the map stays OT.R29's.
+  // the other every-build keys (Scotho, 2026-10-20: the launcher is excluded from OT.R29); the rest of the map stays OT.R29's.
   const onEscape = (ev: Event): void => {
     const e = ev as KeyboardEvent;
     if (e.key !== 'Escape' || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
     if (!ctl.popupOpen()) return;
+    // BXR-2: let the viewer route Escape to the clip, the keys list or the bound menu before Back.
+    if (S.overlay === 'viewer' && actOf(e.target, '[data-cx-viewer][data-viewer-keys]')) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (!e.repeat) {
@@ -261,6 +274,19 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
   };
   doc.addEventListener('keydown', onEscape, true);
   off.push(() => { doc.removeEventListener('keydown', onEscape, true); });
+
+  // Keep keyboard traversal on the active account sheet. The native controls handle all other keys.
+  const onSignInTab = (event: Event): void => {
+    const e = event as KeyboardEvent;
+    if (e.key !== 'Tab' || (S.overlay !== 'linked' && S.overlay !== 'signin')) return;
+    const controls = [...doc.querySelectorAll<HTMLElement>('#overlay .cx-signin :is(button:enabled,input:enabled,a[href]):not([tabindex="-1"]):not(.cx-osk__key)')];
+    const current = controls.indexOf(doc.activeElement as HTMLElement);
+    if (current < 0 || current === (e.shiftKey ? 0 : controls.length - 1)) {
+      e.preventDefault();
+      controls[e.shiftKey ? controls.length - 1 : 0]?.focus();
+    }
+  };
+  on(doc, 'keydown', onSignInTab, true);
 
   /* Browser account disclosure: native Tab/activation inside; global shortcuts never reach the underlying stage. */
   let dismissedAccountPointer = false;
@@ -306,6 +332,38 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
     e.preventDefault(); e.stopImmediatePropagation(); closeAccount(true);
   }, true);
 
+  /* ---------- OSK-SHIFT: the physical Shift held shows capitals on the on-screen keyboard (every build) ---------- */
+  // A browser adaptation (the owner, 2026-12-14: "when held it should uppercase letters"): a player on a keyboard sees
+  // that Shift works in the real fields, and an on-screen key pressed meanwhile types a capital (`../grammar`). A keyup
+  // with no Shift left down lets it go (the event's modifier state after the release: with both Shift keys held, letting
+  // one go keeps it, the review's F2); so does the window losing focus (its keyup never comes). Not game input
+  // (`test/keyboardGate.test.ts`, LR.R24's group): they read the Shift state only, prevent and stop nothing.
+  // The fresh reader's finding 1 (the fix-forward at 17888b2f4a): no whole draw here -- in pad mode a draw hands the focus
+  // to the pad's key (`./render/frame`), so Shift+Tab and Shift+Enter lost the control Tab had reached. Only the open
+  // sheet's on-screen keyboard changes, in place, as its next draw has it (`./render/keyboard`: the letters, SHIFT's
+  // `is-on`); the rows are ASCII lower case, so the case maps both ways.
+  const holdShift = (held: boolean): void => {
+    if ((S.shiftHeld === true) === held) return;
+    S.shiftHeld = held;
+    const own = S.overlay === 'signin' ? S.si.shift : S.overlay === 'search' ? S.q.shift : S.overlay === 'field' ? S.fd.shift : null;
+    const osk = own === null ? null : doc.querySelector('#overlay .cx-osk');
+    if (!osk) return;
+    const shown = own === true || held;
+    for (const k of osk.querySelectorAll<HTMLElement>('.cx-osk__row:not(.is-wide) .cx-osk__key')) {
+      const ch = k.textContent ?? '';
+      k.textContent = shown ? ch.toUpperCase() : ch.toLowerCase();
+    }
+    osk.querySelector('.cx-osk__row.is-wide .cx-osk__key')?.classList.toggle('is-on', shown);
+  };
+  const onShiftDown = (ev: Event): void => { if ((ev as KeyboardEvent).key === 'Shift') holdShift(true); };
+  const onShiftUp = (ev: Event): void => { if (!(ev as KeyboardEvent).shiftKey) holdShift(false); };
+  on(win, 'keydown', onShiftDown, true);
+  on(win, 'keyup', onShiftUp, true);
+  on(win, 'blur', () => { holdShift(false); });
+  // The input closing lets it go too (#1111's review, later item 1): the donations dialog, the touch layout editor and a
+  // launched page close it (`./app`), and a Shift let go meanwhile is heard by nobody. No draw here: each reopens with one.
+  off.push(() => { S.shiftHeld = false; });
+
   /* ---------- the password field: typing on a keyboard (every build: a field, not navigation) ---------- */
   // The review's F4: in pad mode the render gives the focused on-screen key the document's focus, so a physical key
   // typed then would be lost (the keymap above is a development build's only). A printable key pressed in the sign-in
@@ -320,6 +378,7 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
   const typing = (): boolean => (S.overlay === 'search' ? S.q.typing : S.overlay === 'field' ? S.fd.typing : S.si.typing);
   const onFieldKey = (ev: Event): void => {
     const e = ev as KeyboardEvent;
+    if (S.overlay === 'signin' && actOf(e.target, '.cx-signin button:not(.cx-osk__key)') && e.key === ' ') return;
     const field = fieldOf();
     const dialog = S.overlay === 'search' || S.overlay === 'field' || (S.overlay === 'signin' && !S.si.busy);
     if (!field || !dialog || e.target === field || !printable(e, typing())) return;
@@ -327,9 +386,20 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
     field.focus();                                                 // the character lands in the field, as typed
   };
   on(doc, 'keydown', onFieldKey, true);
+  // Arrow navigation also works outside the launcher's menu map (the overlay and physical keyboards).
+  const onProfileArrow = (event: Event): void => {
+    const e = event as KeyboardEvent;
+    if (S.overlay !== 'signin' || S.si.busy || !actOf(e.target, '[data-act="persona"]') || e.altKey || e.ctrlKey || e.metaKey) return;
+    const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : 0;
+    if (!step) return;
+    e.preventDefault(); e.stopPropagation();
+    ctl.selectSignInProfile(S.si.persona + step);
+    ctl.render();
+    doc.querySelector<HTMLElement>('#overlay [role="radio"][aria-checked="true"]')?.focus();
+  };
+  on(doc, 'keydown', onProfileArrow);
   // CX-24 (the merge controller's MU2-9 spec run, 2026-10-13): Enter in the sign-in's real field sends, as the modern UI's
-  // sign-in form did (retired with the modern shell, CX-25). The form holds two text fields and no submit button, so a browser's
-  // implicit submission does nothing there, and the keyboard map above leaves the fields alone: this is the field's Enter,
+  // sign-in form did (retired with the modern shell, CX-25). The submit button shares that transition
   // in every build (the field types natively in every build, CX.R6). On Add new's name field it moves to the password,
   // as the keyboard's NEXT does, and the password field takes the focus.
   const onFieldEnter = (ev: Event): void => {
@@ -385,6 +455,7 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
   on(doc, 'focusin', () => { fieldInView(); });
   on(doc, 'focusin', (e) => {
     const id = (e.target as Element | null)?.id;
+    if (S.overlay === 'linked' && ctl.A.linked?.focusIn(e.target)) return;
     if (S.overlay === 'search' && id === SEARCH_ID) { S.q.typing = true; return; }
     if (S.overlay === 'field' && id === FIELD_ID) { S.fd.typing = true; return; }
     if (S.overlay !== 'signin' || (id !== PASSWORD_ID && id !== NAME_ID)) return;
@@ -655,7 +726,7 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
   // game or on the launchers main menu ... when the mouse is over the horizontal row, it should scroll between horizontal
   // items. when the mouse is anywhere else (besides within a popup that has a scrollable region), it should scroll up and
   // down between the menu items in the vertical row". It REPLACES R908 (2) (the owner's R764: on a settings list the wheel
-  // was the game menus' gate pressed as DOWN / UP, the native scroll prevented) and AMENDS LATER 335 (Craig's ask of
+  // was the game menus' gate pressed as DOWN / UP, the native scroll prevented) and AMENDS LATER 335 (Scotho's ask of
   // 2026-10-22: a notch anywhere on Home was a tab). The launched game's own menus keep theirs (`../menuWheel`, unchanged).
   // (a) Off the main menu -- Options and its tabs, Button mapping, every screen opened from Home, every dialog or layer,
   //     the console over a game page -- nothing here reads the wheel: the browser scrolls what is under the pointer, no
@@ -704,11 +775,43 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
   doc.addEventListener('wheel', onWheel, { passive: false });
   off.push(() => { doc.removeEventListener('wheel', onWheel); });
 
+  /* ---------- LATER 3236 (`../deviceKeyboard`, a browser adaptation): the device's own keyboard, in Search and the text field ---------- */
+  // The sign-in forms never show a finger the on-screen keyboard (`./signIn.css`), so they have no button.
+  let unwatchKeys: (() => void) | null = null;
+  const useOwnKeys = (own: boolean): void => {
+    unwatchKeys?.();
+    unwatchKeys = null;
+    S.ownKeys = own;
+    ctl.render();
+    const field = S.overlay === 'search' || S.overlay === 'field' ? doc.getElementById(S.overlay === 'search' ? SEARCH_ID : FIELD_ID) : null;
+    if (!field) return;
+    if (!own) { field.blur(); return; }
+    field.focus();                                                   // inside the tap: a phone raises its keyboard for no other focus
+    unwatchKeys = onDeviceKeyboardClosed(win, field, () => null, () => { unwatchKeys = null; if (S.ownKeys) useOwnKeys(false); });
+  };
+  off.push(() => { unwatchKeys?.(); });
+  const readDeviceKeys = (): void => {
+    const on = hasDeviceKeyboard();
+    if ((S.deviceKeys === true) === on) return;
+    S.deviceKeys = on;
+    if (!on) S.ownKeys = false;
+    ctl.render();
+  };
+  off.push(onDeviceKeyboardChange(win, readDeviceKeys));
+  readDeviceKeys();
+  on(doc, 'mousedown', (e) => { if (actOf(e.target, '[data-act="own-keys"]')) e.preventDefault(); });   // the field keeps its keyboard until told
+  on(doc, 'click', (e) => {
+    if (!S.deviceKeys || (S.overlay !== 'search' && S.overlay !== 'field')) return;
+    if (actOf(e.target, '[data-act="own-keys"]')) useOwnKeys(!S.ownKeys);
+    else if (!S.ownKeys && actOf(e.target, '.cx-dialog .cx-field__box')) useOwnKeys(true);   // a tap on the field raises it too: never both
+  });
+
   /* ---------- the password field (every build: a field, not navigation) ---------- */
   on(doc, 'input', (e) => {
     const t = e.target as HTMLInputElement | null;
-    if (t?.id === SEARCH_ID && S.overlay === 'search') { S.q.text = t.value.slice(0, 64); ctl.render(); return; }
-    if (t?.id === FIELD_ID && S.overlay === 'field') { S.fd.text = t.value; ctl.fClip(); S.fd.error = ''; ctl.render(); return; }
+    const plain = (s: string): string => (S.deviceKeys ? plainDeviceText(s) : s);   // a touch device's own keyboard; anywhere else as typed
+    if (t?.id === SEARCH_ID && S.overlay === 'search') { S.q.text = plain(t.value).slice(0, 64); ctl.render(); return; }
+    if (t?.id === FIELD_ID && S.overlay === 'field') { S.fd.text = plain(t.value); ctl.fClip(); S.fd.error = ''; ctl.render(); return; }
     if ((t?.id !== PASSWORD_ID && t?.id !== NAME_ID) || S.overlay !== 'signin' || S.si.busy) return;
     if (t.id === NAME_ID) S.si.name = t.value; else S.si.text = t.value;
     ctl.siClip();
@@ -717,11 +820,17 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
   });
   on(doc, 'submit', (e) => {
     const f = e.target as HTMLElement | null;
+    if (ctl.A.linked?.isForm(f)) { e.preventDefault(); if (S.overlay === 'linked') ctl.A.linked.submit(); return; }
     if (f?.dataset.form === 'search') { e.preventDefault(); if (S.overlay === 'search') { ctl.applySearch(); ctl.render(); } return; }
     if (f?.dataset.form === 'field') { e.preventDefault(); if (S.overlay === 'field') { ctl.fDone(); ctl.render(); } return; }
     if (f?.dataset.form !== 'signin') return;
     e.preventDefault();
-    if (S.overlay === 'signin' && !S.si.busy) { ctl.siSubmit(); ctl.render(); }
+    if (S.overlay === 'signin' && !S.si.busy) {
+      const from = S.si.target;
+      ctl.siSubmit();
+      ctl.render();
+      if (from === 'name' && S.si.target === 'password') fieldOf()?.focus();
+    }
   });
 
   /* ---------- the gamepad ---------- */
@@ -729,6 +838,8 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
   /** LUI-20 (B): who held the replay viewer's pad at the last frame's end (`ConsoleController.padOwner`; null elsewhere). */
   let owner: string | null = null;
   let settling = opts.settle === true;
+  /** LATER 3151: the page's first load still covered it at the last frame, so what the pad does up to this one is unseen. */
+  let veiled = firstLoadVeilStands(doc);
   let padsOK = true;
   let raf = 0;
   const poll = (now: number): void => {
@@ -738,8 +849,11 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
     // through the listen is no fresh press after it, but its presses are dropped -- in the frame the binding is taken or
     // the question asked too (`standDown`, read before the machine's frame) -- so the press meant for the binding neither
     // moves the focus nor acts.
-    const standDown = ctl.capturing();
-    ctl.remapFrame(now);
+    // LATER 3151: so does it while nobody can see the page: a press then does nothing, and one held on counts once let go.
+    const unseen = veiled;
+    veiled &&= firstLoadVeilStands(doc);
+    const standDown = unseen || ctl.capturing();
+    if (!unseen) ctl.remapFrame(now);
     if (padsOK) {
       let pads: readonly PadLike[] = [];
       const read = ctl.A.pad.read;
@@ -758,7 +872,7 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
       const repeater = (doc.activeElement as Element | null)?.closest?.(`[${PAD_REPEAT_ATTR}]`) ?? null;
       const crossHeld = held['cross'] !== undefined;
       // LUI-20 (B, the reviewers' fix-before-landing): the replay viewer's pad changes owner -- the world, the viewer's
-      // controls, the replay menu. Changed since the last frame (START held in `remapFrame` above, a click on the world or
+      // controls, the replay menu. Changed since the last frame (a keyboard menu press, a click on the world or
       // a hint): what was held across the change is spent before this frame reads its repeats, this frame's fresh presses
       // counting. Changed by a press below (Circle handing the world back): the frame's later presses are dropped and every
       // control held is spent (below), as a stand-down's. So a stick held through the hand-back never walks or seeks.

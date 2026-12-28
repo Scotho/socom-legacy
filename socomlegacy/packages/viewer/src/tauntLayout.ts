@@ -1,5 +1,5 @@
 import { drawWeaponSelect, type WeaponSelectItem, type Rgb } from './weaponSelect';
-import { ROOT_HELP, ROOTS, type TauntMenu } from './tauntMenu';
+import { NODEACTION_ROOT, ROOT_HELP, ROOTS, type TauntMenu } from './tauntMenu';
 import { plainBotText, sliceBotText } from './botPresentation';
 /** ISO ELF 230870/231310/3ff490: native 640x448 geometry. Research301.
  * Column-opening interpolation is still unmeasured; this draws the verified fully open positions. */
@@ -23,12 +23,14 @@ export function tauntLayout(state: ReturnType<TauntMenu['state']>, custom: reado
   };
   // Literal captions in the ISO's game ELF (00232bc0), not screenshot artwork; the drawn roots only, in the tree's order
   // (SVC-23f: SPECTATORS while a spectator is present, a disabled node not drawn, `FUN_00230870` D:L82151).
-  state.roots.forEach((id, i) => row(ROOTS[id]!, 0, i, state.root === id, true));
+  // Lane SJ R3: NODEACTION ROOT drawn with the map's root name (`TauntMenu.state` `nodeActionLabel`, D:L83648-83663).
+  const rootLabel = (id: number): string => (id === NODEACTION_ROOT ? state.nodeActionLabel ?? ROOTS[NODEACTION_ROOT] : ROOTS[id]!);
+  state.roots.forEach((id, i) => row(rootLabel(id), 0, i, state.root === id, true));
   if (state.depth && state.root===1) ['CHARACTER TAUNT', ...custom.map(t => t.length >= 32 ? `${t.slice(0, 30)}-` : t)].forEach((label, i) => row(label, 1, i, state.row === i));
   if(state.depth && state.root!==1) state.columns.forEach((c,j)=>c.rows.forEach((r,i)=>row(plainBotText(r.label).length>=32?`${sliceBotText(r.label,30)}-`:r.label,j+1,i,c.selected===i,r.arrow)));
   panel(20, 20, 600, 27, helpColour, true);
   const help = state.depth ? state.root!==1 ? state.columns.at(-1)?.rows[state.row]?.help??'' : state.row === 0 ? 'Your character will taunt the enemies' : 'Send a custom taunt to your enemies'
-    : ROOT_HELP[state.root]!;
+    : state.root === NODEACTION_ROOT ? rootLabel(NODEACTION_ROOT) : ROOT_HELP[state.root]!;   // NODEACTION_HELP_PLACEHOLDER: its label
   text(help, 30, 41, 1);
   return items;
 }

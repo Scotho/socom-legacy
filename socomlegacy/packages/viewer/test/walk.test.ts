@@ -955,7 +955,7 @@ describe('the mover, continued (W1.4)', () => {
     expect(counts.double).toBeGreaterThan(0);                      // the sweep meets the 2-tick frame's 2.17 step
     expect(counts.heldTwo).toBeGreaterThan(0);                     // and the 3-tick frame's two held ticks
     expect(counts.triple).toBeGreaterThan(0);                      // and its 3.25 step
-  });
+  }, 60_000);   // a sweep of frame rates and phases: 9-12 s on the owner's hub, past the 5 s default (host speed)
 
   it('LATER 1148: at a floorless crack no tick shows a position the next frame end puts back: the body never steps back (no held-edge jitter)', () => {
     // The main controller's ruling (09:3xZ): the original makes one move a frame (`FUN_005483d0` D:L413918), so no tick
@@ -2891,8 +2891,18 @@ describe("the running jump's clips: the launch over the flight, the fall only pa
     let ticks = 0;
     while (w.airborne && ticks < 2000) { w.tick(FORWARD); seq.push(shown(w)); ticks++; }
     const runs = seq.filter((x, i) => i === 0 || x !== seq[i - 1]);
-    expect(runs.slice(0, 2)).toEqual(['launch', 'fall']);
-    expect(seq.indexOf('fall')).toBe(Math.ceil(ACTION_SECONDS.launch / TICK - 1e-6) - 1);
+    // The second reader's (1) on C105 (research 151 s10.10): the driver tests the push (`FUN_005af930`, D:L418169) before
+    // it ends the launch (`FUN_00582540`, D:L418193), so the push comes on the game frame AFTER the pop's. The pop's tick
+    // (133) ends game frame 66 (from the take-off the port's frames end on its odd ticks), so that tick shows the bare
+    // ground play and the next game frame pushes `Jump fall`. *Was* ['launch', 'fall'], the fall pushed on the pop's own
+    // tick. The stricter reader's action timing (2026-12-16, on 51e748f689): the push is decided after that frame's floor
+    // test (D:L466809 before D:L466956-466969), so it shows on the tick ENDING game frame 67 (135), not on its first tick
+    // (134, *was*): that tick still shows the bare ground play frame 66 left.
+    const pop = Math.ceil(ACTION_SECONDS.launch / TICK - 1e-6) - 1;
+    expect(runs.slice(0, 3)).toEqual(['launch', 'ground:idle', 'fall']);
+    expect(seq[pop]).toBe('ground:idle');
+    expect(seq[pop + 1]).toBe('ground:idle');
+    expect(seq.indexOf('fall')).toBe(pop + 2);
   });
 
   it('a walk-off still falls in Jump fall, and lands on the run with the stick held', () => {
@@ -3481,7 +3491,9 @@ describe('the death drops a move (review 2, M-4: FUN_005af590 L466696-466699, FU
     t.action();                                                                            // mounted on the press
     for (let i = 0; i < 600 && t.state().kind !== 'ladder'; i++) w.tick(FORWARD);
     expect(t.state().kind).toBe('ladder');
-    for (let i = 0; i < 120; i++) w.tick(FORWARD);                   // two seconds up the rungs
+    // One second up the rungs: a 40-high ladder is left 16.9 up (HS-077, r0004 `FUN_005b6d60`; *was* two seconds, 27 up).
+    for (let i = 0; i < 60; i++) w.tick(FORWARD);
+    expect(t.state().kind).toBe('ladder');
     expect(w.state.y).toBeGreaterThan(10);
     m.setLocked(true);
     m.setDead(true);
@@ -3561,7 +3573,7 @@ describe('the page\'s own flinch on its body (walk.setFlinchPose, as setDeathPos
     const m = walking();
     let left: ReturnType<typeof pose> | null = pose('seal_flinch_rarm');
     m.setFlinchPose(() => left);
-    expect(m.snapshot()!.traversal).toEqual(pose('seal_flinch_rarm'));
+    expect(m.snapshot()!.traversal).toEqual({ ...pose('seal_flinch_rarm'), serial: expect.any(Number) });   // HS-111: a push names itself (`FUN_0028dc90` D:L135215-135220: every push cross-fades)
     left = null;                                                         // played through
     expect(m.snapshot()!.traversal).toBeNull();
     left = pose('seal_flinch_rarm');
@@ -3636,6 +3648,16 @@ describe('the page\'s fire permission from its own mover (PF-17, WalkMode.fireAl
     expect(open).toBe(Math.floor((0.8 * c.playback * ((c.frames - 1) / c.frames)) / TICK));
     expect(seen.slice(open).every(Boolean)).toBe(true);
   });
+
+  it("WalkMode.bodySpeed is the 3D speed, the height counted, as the pickup's gate squares it (FUN_005adef0, r4 D4:L503832-503835); 0 in fly mode", () => {
+    const m = walking();
+    Object.assign(m['walker']!.state, { vx: 3, vy: -4, vz: 12 });
+    expect(m.bodySpeed()).toBe(13);
+    Object.assign(m['walker']!.state, { vx: 0, vy: -40, vz: 0 });
+    expect([m.speed(), m.bodySpeed()]).toEqual([0, 40]);
+    m.setMode('fly');
+    expect(m.bodySpeed()).toBe(0);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -3684,12 +3706,19 @@ describe("the stance-change gates (PF-15): FUN_00552ec0, FUN_0054d620 and FUN_00
     // prone gate's (FUN_0054d620), cast at the feet + step_height x 1.2 (7.8).
     expect(CROUCH_GATE_READING).toEqual({ scale: 1.2, pronePad: 0.5, behind: 7, lift: 1.2 });
     expect(CROUCH_GATE_REACH_READING).toEqual({ stand: 9.03, prone: 14.59 });
-    /** A bar across x at `x` from 7 to 9 over the floor: at the gate's height 7.8. */
+    /** A bar across x at `x` from 7 to 9 over the floor: at the gate's height 7.8, its own normal -x (facing a body ahead of it). */
     const bar = (x: number): WorldPoly => wallX(x, -150, 150, 7, 9);
+    /**
+     * The same bar wound the other way, its own normal +x: facing a body that has it BEHIND. The gate's segments meet a
+     * face only from its front (the hull's one-sided test: `r0004:0x002eff40` D4:L195766-195774, research 281 s4.3; Codex
+     * C59 (1), `test/stanceRefusal.test.ts`), so `bar` behind the body is a back face and refuses nothing.
+     */
+    const barFacingBack = (x: number): WorldPoly => wallX(x, 150, -150, 7, 9);
     expect(press(body('stand', [bar(10.5)]), 'crouch')).toBe('stand');       // 10.5 ahead: inside 9.03 x 1.2 = 10.84
     expect(press(body('stand', [bar(11.2)]), 'crouch')).toBe('crouch');      // past it: taken
-    expect(press(body('stand', [bar(-6.8)]), 'crouch')).toBe('stand');       // 6.8 behind: inside 7.0
-    expect(press(body('stand', [bar(-7.3)]), 'crouch')).toBe('crouch');
+    expect(press(body('stand', [barFacingBack(-6.8)]), 'crouch')).toBe('stand');   // 6.8 behind: inside 7.0
+    expect(press(body('stand', [barFacingBack(-7.3)]), 'crouch')).toBe('crouch');
+    expect(press(body('stand', [bar(-6.8)]), 'crouch')).toBe('crouch');      // 6.8 behind, met from its back: no hit
     expect(press(body('stand', [wallX(6, -150, 150, 2, 3)]), 'crouch')).toBe('crouch');   // under the segments' 7.8
     expect(press(body('prone', [bar(15)]), 'crouch')).toBe('prone');         // from prone: 14.59 + 0.5 = 15.09 ahead
     expect(press(body('prone', [bar(15.3)]), 'crouch')).toBe('crouch');
@@ -4013,6 +4042,12 @@ describe("LATER 220's review F2: WalkMode.actionGateShut asks the kit's lock on 
     mode.setReloadingLock((cmd) => { asked.push(cmd); return false; });   // IsReloading: the clip not counted
     expect(walker.reloading?.()).toBe(false);                      // RED before the fold: the lock answered
     expect(asked).toEqual([(mode as unknown as { taps: number }).taps + 1]);
+    // HS-059 part 1: a held lean's end asks the kit's timer (`setKitTimer`, `Fire.kitTimer`) on the same command.
+    const timer = (mode as unknown as { walker: { kitTimer?: () => boolean } }).walker, at: number[] = [];
+    expect(timer.kitTimer?.()).toBe(false);
+    mode.setKitTimer((cmd) => { at.push(cmd); return true; });
+    expect(timer.kitTimer?.()).toBe(true);
+    expect(at).toEqual([mode.nextCommand()]);
   });
 
   // LATER 220's last head: the climb's lock (`Walker.climbLock`, `FUN_005b4340(actor, 2)`) asks `FUN_005a7980` too

@@ -538,6 +538,8 @@ export const START_MENU_PARKED_TYPES: ReadonlySet<number> = new Set<number>();
 
 /** What the menu reads and tells. */
 export interface StartMenuDeps {
+  /** Browser adaptation. Only the framed replay receives input from a parent viewer. */
+  replay?: boolean;
   options: StartMenuOptions;
   /** The page's globals; absent, the module's (one page, the console's boot). */
   page?: StartMenuPage;
@@ -798,6 +800,35 @@ export class StartMenu {
     return { quads: this.open_ || this.fading ? drawStartMenu(frame, sizes, drawn) : [], tris: [] };
   }
 
+  /** Browser adaptation. The parent owns replay input, even on a paused first frame.
+   * Use the existing menu and its release actions. The live pad keeps its own timing and gates. Accept and Back ask the
+   * page's gate (`allowed`) at each press, as `openTick` does; a focus moves the cursor ungated, as the live d-pad does. */
+  replayAction(action: 'open' | 'close' | 'back' | 'accept' | number): void {
+    if (!this.d.replay || this.d.settings?.isOpen()) return;
+    if (action === 'open') {
+      if (!this.open_ && !this.aborted_ && this.d.allowed()) this.openMenu();
+      return;
+    }
+    if (!this.open_) return;
+    if (action === 'close') { this.close(); return; }
+    if (typeof action === 'number') {
+      if (this.confirm) {
+        if ((action !== 0 && action !== 1) || this.confirm.yes === (action === 0)) return;
+        this.confirm.yes = action === 0;
+      } else {
+        const row = this.placed[action];
+        if (row === undefined || row === this.cursor) return;
+        this.cursor = row;
+        this.rowAlpha.fill(START_MENU_LAYOUT.rows.alpha);
+      }
+      this.d.sound(START_MENU_SOUNDS.slide);
+      return;
+    }
+    if (!this.d.allowed()) return;                             // C98-5: the gate at each press, as `openTick`'s
+    this.press({ Start: 0, Up: 0, Down: 0, Left: 0, Right: 0,
+      Cross: action === 'accept' ? 3 : 0, Triangle: action === 'back' ? 3 : 0 });
+  }
+
   /** Everything let go. */
   dispose(): void { this.teardown(); this.consume.blur(); this.last.clear(); }
 
@@ -889,6 +920,13 @@ export class StartMenu {
     if (!this.d.seat().multiplayer) this.d.pause?.(false);
     this.open_ = false;
     this.notice = null;                                        // cq41E0VR
+    if (this.d.replay) {
+      // The viewer releases focus synchronously, even at tick zero. Its very next frame can be a clip.
+      this.fading = this.showOwed = false;
+      this.confirm = null;
+      this.d.hud?.setStartMenu(false);
+      return;
+    }
     this.showOwed = true;                                      // +0xbc1 (D:L62207)
     this.fading = true;                                        // DAT_00409080 (D:L62208): LATER 40's fade
     this.confirm = null;                                       // +0xbdc 0, +0xbe4 0, +0xbe0 -1 (D:L62209-62211)
@@ -935,7 +973,7 @@ export class StartMenu {
       if (!act) return;
       if (!this.confirm.yes) this.confirm = null;              // NO: back to the menu, the round unchanged (D:L61884-61888)
       else {
-        if (this.confirm.choice === 2) this.d.abort?.();      // `mission_abort` 1, the controller's reset (D:L61890-61897)
+        if (this.confirm.choice === 2 && !this.d.replay) this.d.abort?.();      // `mission_abort` 1, the controller's reset (D:L61890-61897)
         // choice 1 (REPLAY MISSION, `mission_abort` 2, D:L61899-61902) is offline's: START_MENU_OFFLINE_ROWS_READING
         this.aborted_ = true;                                  // DAT_00409070 (D:L61904)
         this.confirm = null;                                   // D:L61905-61907

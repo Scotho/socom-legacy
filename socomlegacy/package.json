@@ -1,6 +1,6 @@
 {
   "name": "@s2u/socomlegacy",
-  "version": "0.4.41",
+  "version": "0.4.46",
   "description": "redotcom: SOCOM II's multiplayer maps decoded from the disc and drawn in a browser, walked and played online (reCOM mode) -- a spin-off of SOCOM Unzipped",
   "license": "GPL-3.0",
   "repository": {
@@ -13,12 +13,15 @@
   "scripts": {
     "test": "vitest run",
     "test:changed": "vitest run --changed origin/main",
-    "typecheck": "tsc -b packages/archive packages/gs packages/mesh packages/scene packages/sound packages/ui packages/fmv packages/card && node --max-old-space-size=6144 ../node_modules/typescript/bin/tsc --noEmit -p packages/viewer && tsc --noEmit -p tools && tsc --noEmit -p packages/match && tsc --noEmit -p packages/forge-agent-protocol && tsc --noEmit -p packages/forge-agent && tsc --noEmit -p packages/creator-contracts",
+    "typecheck": "tsc -b packages/archive packages/gs packages/mesh packages/scene packages/sound packages/ui packages/fmv packages/card && node --max-old-space-size=6144 ../node_modules/typescript/bin/tsc --noEmit -p packages/viewer && tsc --noEmit -p tools && tsc --noEmit -p packages/central && tsc --noEmit -p packages/match && tsc --noEmit -p packages/host && tsc --noEmit -p packages/forge-agent-protocol && tsc --noEmit -p packages/forge-agent && tsc --noEmit -p packages/creator-contracts",
     "extract-maps": "tsx tools/extract-maps.ts",
     "dump-textures": "tsx tools/dump-textures.ts",
     "export-gltf": "tsx tools/export-gltf.ts",
     "dev": "vite --config packages/viewer/vite.config.ts",
+    "local": "tsx tools/local-stack.ts",
     "forge:agent": "tsx tools/forge-agent-dev.ts",
+    "play:all": "tsx tools/play-all.ts",
+    "dev:stack": "tsx tools/local-stack.ts --split",
     "build": "node tools/page-build.mjs --config packages/viewer/vite.config.ts",
     "dump-sounds": "tsx tools/dump-sounds.ts"
   },

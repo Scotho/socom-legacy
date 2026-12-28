@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { readKitTable, type Grid } from '@s2u/scene';
@@ -13,6 +13,7 @@ import { LoopbackMatch } from '../src/net/loopback';
 import { simClipsFromBytes, simMapFromBytes } from '../src/simMap';
 import { TurretPage } from '../src/turretPage';
 import { holdPlace, mountRootVelocity, mountShape, SeatSteer } from '../src/net/emplacement';
+import { turn } from './support/equalInTurns';
 
 /**
  * Issue #93 (PB-2, PB.R4): `e2e/turretMount.spec.ts`'s mounted hold, headless -- the page's real `WalkMode` and
@@ -39,6 +40,16 @@ const READERC = fixture('RUN/READERC.ZAR'), ZWEAPON = fixture('RUN/ZWEAPON.ZAR')
 const HAVE = !!DISC && existsSync(resolve(DISC, 'RUN/MP51.ZDB')) && READERC !== null && ZWEAPON !== null && PACK !== null;
 const flush = async (): Promise<void> => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
 type V3 = [number, number, number];
+
+/**
+ * Issue #1108: one turn of the event loop before each test. `flush` awaits microtasks only, which never let the loop
+ * turn, so this file's 92 tests (none over about 0.5 s) ran as one stretch -- 26 s on the hub, past vitest's 60 s RPC
+ * timeout under a box's load. The turn falls between tests only, never inside one, so no frame's order changes. What
+ * may run in it: the jsdom `requestAnimationFrame` stall meters of the clients built so far (their app pings' stall
+ * fields, which the room stores and never reads for play: `Room.storePageStalls`); no other real timer is pending (the
+ * loopback room is made with `auto: false`, its delay 0 runs at once, and the latency rigs fake `setTimeout`).
+ */
+beforeEach(async () => { await turn(); });
 
 /**
  * `olderRoom`: the `turret` event's `steer` taken off before the page hears it, as a room before LATER 91 sends it; `'after'`:
@@ -100,7 +111,7 @@ async function rig(olderRoom: boolean | 'after' = false) {
     return true;
   };
   const feet = (): V3 => walk.feet()!;
-  /** Whether the room's mount steer still runs (`Player.seat`, the room's private steer, as `roomTurrets.test.ts` reads it). */
+  /** Whether the room's mount steer still runs (`Player.seat`, the room's private steer, as another test reads it). */
   const steering = (): boolean => (player() as unknown as { seat: unknown }).seat !== null;
   const key = (code: string, down: boolean): void => { globalThis.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code, key: code === 'KeyW' ? 'w' : code })); };
   return { map, match, walk, fly, client, turrets, t, player, run, teleport, feet, steering, key, clips };
@@ -890,7 +901,7 @@ describe.skipIf(!HAVE)('A1: the mount on the word -- page = room through the tri
       room.records[room.sim.weapon] = { ...room.records[room.sim.weapon]!, reloadDelay: 1 };   // the Spas 12's class of delay (1 s: the 870's)
       // The room's own decision at the take (`room.ts` `mountKit`, private; read here as the rig reads `settle`): the press's
       // window there and the carry it returned. This loopback's MP51 turret has no weapon record (`TurretState.mags` null),
-      // so the carry's landing on the turret's slot is not observable here: `roomMountWord.test.ts` (branch A, RED 3) holds it.
+      // so the carry's landing on the turret's slot is not observable here: another test (branch A, RED 3) holds it.
       const kit: { seq: number; press: number | null; carry: unknown }[] = [];
       const ra = r.match.room as unknown as { mountKit(p: { pressLock: { from: number } | null }, seq: number, count: number): unknown };
       const mountKit = ra.mountKit.bind(ra);

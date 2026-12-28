@@ -156,7 +156,7 @@ The owner, 2026-10-30 (seat 20): "they often aim and shoot at players without en
 
 ## 10. Doors: a CPU presses one only on its way through (BOT-DOOR, 2026-11-01)
 
-- **The report.** Craig's live game 2755 (24/7 RESPAWN, MP2, v0.3.36): he shut an open door near the terrorists' spawn
+- **The report.** Scotho's live game 2755 (24/7 RESPAWN, MP2, v0.3.36): he shut an open door near the terrorists' spawn
   and could not use it after -- a CPU beside it reopened it the tick its swing ended, the door stayed busy and the
   prompt went. The replay was not on this host; the headless repro (`match/test/botDoorBystander.test.ts`, MP2
   fixtures) is `bdoor_4`, 43 units from the nearest terrorist slot: a CPU standing 32 units off its leaf, its walk
@@ -210,9 +210,9 @@ The owner, 2026-10-30 (seat 20): "they often aim and shoot at players without en
 - **Held (2026-11-01).** f9's second check (head cc39619e5 alone against main 08cb24485's stored records, 10 seeds a
   map, `agent-mail/evidence/bot-door-2/`) found no stall at a door or a leaf, but MP2's routes completed 15 % lower
   (lower on 8 of 10 seeds) and MP51's stair chokepoint about 2.2 times main's stuck ticks; the botNavBudget and botTrace
-  pins move and are not re-pinned. Controller 5d holds BOT-DOOR out of B194 for the batch after and Craig's word; the
+  pins move and are not re-pinned. Controller 5d holds BOT-DOOR out of B194 for the batch after and Scotho's word; the
   plan's Log (2026-11-01T04:08Z) has the numbers.
-- **Accepted (5d, 2026-11-01)**, no longer held: for the batch after B194, for Craig to overturn; the pins re-pinned (plan's Log 2026-11-01T07:36Z). B195 (2026-11-02): BOP-S S3 (a)'s INERT_HASH moved again, `74f57d61…` to `a40028b0…`, at the PEN-MATERIAL merge 58f58353e (rounds cut by the struck material), on MP2's graph addeb2bc…; the gate box skips it, so the lane's run and f9's hold it (`agent-mail/evidence/gameplay/b195-navpin/LOG.txt`).
+- **Accepted (5d, 2026-11-01)**, no longer held: for the batch after B194, for Scotho to overturn; the pins re-pinned (plan's Log 2026-11-01T07:36Z). B195 (2026-11-02): BOP-S S3 (a)'s INERT_HASH moved again, `74f57d61…` to `a40028b0…`, at the PEN-MATERIAL merge 58f58353e (rounds cut by the struck material), on MP2's graph addeb2bc…; the gate box skips it, so the lane's run and f9's hold it (`agent-mail/evidence/gameplay/b195-navpin/LOG.txt`).
 - **Doorway attach (2026-11-02; product track, OT.R81).** BCMP MP51 seed 43: a CPU stood 25.5k of 36k ticks with no
   route in `door_ft_2`'s swing box, in a niche whose one way out the leaf seals when open at rest -- shut in by its own
   press (finding 3: every route from inside the box crosses it). `nearestSteps` now retries a point inside an unlocked
@@ -226,8 +226,7 @@ The owner, 2026-10-30 (seat 20): "they often aim and shoot at players without en
   its route's legs meeting the box that the walk test refuses on the hull as it stands passes on the hull without that
   leaf alone (`leafView`), not without every leaf. The leg from its feet to its first point counts only when it is shut
   in (`shutIn`: no attachment from where it stands); a planned leg counts as it is. The press's walk tests are charged
-  to the navigation budget. This settles finding 3 and the review's: MP71's door_ft_2 and door_ft_5 overlap a floor
-  apart, every door's `elevation` -1, and a CPU upstairs pressed the lower one first by index; MP51's niche CPU shut
+  to the navigation budget. This settles finding 3 and the review's: MP71's door_ft_2 and door_ft_5: a CPU pressed the wrong one first by index; MP51's niche CPU shut
   door_ft_2 and reopened it at once (any route from inside the box crossed it) -- the reviewer's probe toward (960,
   945), reproduced headless (shut t356, reopened t465); a CPU off its line could shut an open door its plan cleared.
   Held by `match/test/botDoorPress.test.ts` and `botDoorAttach.test.ts` (c2: the niche CPU no longer opens the door

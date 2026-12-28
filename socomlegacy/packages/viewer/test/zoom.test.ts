@@ -336,7 +336,7 @@ describe('the fire, the reload and the HUD in the binoculars', () => {
 describe('the render view (PF-29, research 232 §2)', () => {
   it("the view range's extension by state (FUN_001f0750 D:L52939, 53049, 53075, 53159; FUN_001f1470 D:L53202-53255): 0 in states 0-2, +200 in night vision and the binoculars, +300 in every scope, 0 again on exit (VIEW_RANGE_EXTRA_READING); renderView carries the magnification on screen", () => {
     expect(VIEW_RANGE_EXTRA_READING).toEqual({ nightvision: 200, binoculars: 200, scope: 300 });
-    expect([0, 1, 2].map(viewRangeExtra)).toEqual([0, 0, 0]);
+    expect([0, 1, 2].map((s) => viewRangeExtra(s))).toEqual([0, 0, 0]);
     expect(viewRangeExtra(3)).toBe(200);                              // DAT_003dc368, 200.0 in .data (D:L53049)
     // DAT_0043666c / DAT_00436670: CMission +0x18c / +0x190, 200.0 / 300.0 written by its constructor FUN_002adbc0
     // (D:L152890-152891); SEEFARTHER_BINOCS / SEEFARTHER_WEAPZOOM may override them (FUN_002aab20 D:L151383-151384),
@@ -373,6 +373,23 @@ describe('the render view (PF-29, research 232 §2)', () => {
     expect([n.state(), n.renderView().farExtra]).toEqual([3, 200]);
     n.zoomOut();
     expect([n.state(), n.renderView().farExtra]).toEqual([1, 0]);
+  });
+
+  /**
+   * B343 (research 232 s2; reading, pending review): r0004 gives every scope its +300 (`FUN_002d2060` D4:L58125), then the
+   * thermal lens's animation (`to_thermal_lens_fx`, started at D4:L58111-58118) runs CAMERA_PARAMS 69 with flag 2 on its
+   * first tick, which writes the map's own mid, far clip and fog far back (`FUN_00292980` D4:L145289). No other scope lens
+   * has the command, nor have the binoculars.
+   */
+  it('a THERMAL scope keeps no extension, at every level; a plain scope its +300; the binoculars their +200 either way', () => {
+    for (let s = 5; s <= 12; s++) expect([s, viewRangeExtra(s, true), viewRangeExtra(s, false)]).toEqual([s, 0, 300]);
+    expect([0, 1, 2, 3, BINOCULARS].map((s) => viewRangeExtra(s, true))).toEqual([0, 0, 0, 200, 200]);
+
+    const z = new Zoom(sniper);
+    z.zoomIn(); z.zoomIn(); z.settle();
+    expect([z.state(), z.renderView(true), z.renderView(false)]).toEqual([5, { magnification: 6, farExtra: 0 }, { magnification: 6, farExtra: 300 }]);
+    z.zoomIn(); z.settle();                                           // the second level: the change starts the animation again
+    expect([z.state(), z.renderView(true), z.renderView(false)]).toEqual([6, { magnification: 12, farExtra: 0 }, { magnification: 12, farExtra: 300 }]);
   });
 });
 

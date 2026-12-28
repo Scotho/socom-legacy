@@ -74,7 +74,8 @@ test('icon navigation, account disclosure and the single Loadouts entry share th
   await expect(page.getByText(`v${version}`, { exact: true })).toBeVisible();
   await page.locator('.cx-account-menu .cx-player').click();
   await expect(page.locator('.cx-account-menu nav button')).toHaveText(profileOrder);
-  await page.locator('.cx-account-menu nav button').filter({ hasText: /^Loadouts$/ }).click();
+  // By the row's label (the title alone): the button's raw text carries its template's whitespace (`../src/console/render/header.ts`).
+  await page.locator('.cx-account-menu nav button').filter({ has: page.locator('.cx-account-menu__label', { hasText: /^Loadouts$/ }) }).click();
   await expect(page.locator('#stage h1')).toHaveText('Loadouts');
   await expect(page.locator('#stage .cx-rlist .cx-r__label')).toHaveText(['SEAL', 'Terrorist']);
   await lxRow(page, 'Terrorist').hover();

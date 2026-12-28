@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BACKSOLID_RGB, counterShown, countdownText, heldScreen, hitPct, pickMvp, READERX_LAYOUT, revealedRows, ROUND_ASSISTS_HEADER_ADAPTATION,
   ROUND_COLUMNS_SQUEEZE_ADAPTATION, ROUND_COUNTERS, ROUND_LIST_COLUMNS, ROUND_LIST_COLUMNS_ADAPTATION, squeezedColumnX, squeezedX,
-  ROUND_NAME_CUT_READING, ROUND_SCREEN_TIMEOUT_DIALOG, ROUND_SCREEN_TIMEOUT_S, ROUND_SCREENS_AFTER_S, roundScreenBitmaps, roundScreenFrame, roundScreenLayout, ROW_REVEAL, screenTimedOut, sortRows, timePlayedText, yourStatsOf,
+  ROUND_NAME_CUT_READING, ROUND_SCREEN_SCORE_ADAPTATION, ROUND_SCREEN_TIMEOUT_DIALOG, ROUND_SCREEN_TIMEOUT_S, ROUND_SCREENS_AFTER_S, roundScreenBitmaps, roundScreenFrame, roundScreenLayout, ROW_REVEAL, screenTimedOut, sortRows, timePlayedText, yourStatsOf,
   type RoundScreen, type RoundText,
 } from '../src/roundScreens';
 import type { ScoreRowInfo } from '../src/scoreboard';
@@ -300,6 +300,60 @@ describe('GAME COMPLETE (dlgMultiplayerFinalReally.rdr; research 179 s10 s6, s7,
     expect(byRole(texts, 'row')).toEqual([]);
     expect(byRole(texts, 'countdown')).toEqual([]);
     expect(READERX_LAYOUT.gameComplete.panels.filter((p) => p.name.startsWith('YourStatsRow')).map((p) => p.y)).toEqual([208, 231, 254, 277, 300, 323, 346, 369, 392]);
+  });
+});
+
+/**
+ * ROUND-SCREEN-SCORE (a browser adaptation, no original; the owner's departure with HUD-ROUND-SCORE, OT.R237 (3)): the rounds
+ * each side has won on ROUND COMPLETE and FINAL ROUND, which show only the round's WINNER / LOSER. Each side's number on
+ * its caption's line, just after the caption ("SEALS 3"); GAME COMPLETE keeps its own round counters.
+ */
+describe('ROUND-SCREEN-SCORE: the rounds won beside each side\'s caption (a browser adaptation)', () => {
+  // The captions' ends in the font: SEALS 20 + 43, TERRORISTS 20 + 85 (FONT_TEXT_01 at scale 1).
+  const after = (caption: string): number => 20 + textWidth(caption, 1) + ROUND_SCREEN_SCORE_ADAPTATION.gap;
+
+  it('ROUND COMPLETE: SEALS 3 / TERRORISTS 2 -- white, 10 after each caption\'s end (x 73 / 115), on the captions\' lines (70 / 270), the captions\' scale', () => {
+    expect(ROUND_SCREEN_SCORE_ADAPTATION).toEqual({ gap: 10, scale: 1 });
+    expect([after('SEALS'), after('TERRORISTS')]).toEqual([73, 115]);
+    const texts = roundScreenLayout(screen({ roundScore: true, wins: { seal: 3, terrorist: 2 } })).texts;
+    expect(byRole(texts, 'roundScore').map((t) => [t.text, t.x, t.y, t.scale, t.align])).toEqual([['3', 73, 70, 1, 'left'], ['2', 115, 270, 1, 'left']]);
+    expect(byRole(texts, 'roundScore').every((t) => t.rgba.join() === WHITE.join())).toBe(true);
+  });
+
+  it('FINAL ROUND shows it on the same lines; GAME COMPLETE does not (its SEAL / TERRORIST ROUNDS counters say it)', () => {
+    const fin = roundScreenLayout(screen({ roundScore: true, kind: 'finalRound', winner: 'terrorist', wins: { seal: 4, terrorist: 6 } })).texts;
+    expect(byRole(fin, 'roundScore').map((t) => [t.text, t.x, t.y])).toEqual([['4', 73, 70], ['6', 115, 270]]);
+    expect(byRole(final({ roundScore: true, wins: { seal: 4, terrorist: 6 } }), 'roundScore')).toEqual([]);
+  });
+
+  it('not told (the setting off, an offline room): no numbers, every other string as it was', () => {
+    for (const kind of ['roundComplete', 'finalRound'] as const) {
+      const on = roundScreenLayout(screen({ kind, roundScore: true })).texts, off = roundScreenLayout(screen({ kind })).texts;
+      expect(byRole(off, 'roundScore')).toEqual([]);
+      expect(off).toEqual(on.filter((t) => t.role !== 'roundScore'));
+    }
+  });
+
+  it('a side with no round won reads 0; the numbers are up from the screen\'s open, not revealed with the lists', () => {
+    const texts = roundScreenLayout(screen({ roundScore: true, elapsed: 0, winner: 'terrorist', wins: { seal: 0, terrorist: 1 } })).texts;
+    expect(byRole(texts, 'row')).toEqual([]);
+    expect(words(texts, 'roundScore')).toEqual(['0', '1']);
+  });
+
+  it('every count up to two digits clears its own caption and the result word on both screens (the font\'s widths)', () => {
+    for (const kind of ['roundComplete', 'finalRound'] as const) {
+      for (const n of [0, 1, 7, 10, 15, 99]) {
+        const texts = roundScreenLayout(screen({ roundScore: true, kind, winner: null, wins: { seal: n, terrorist: n } })).texts;
+        const scores = byRole(texts, 'roundScore');
+        byRole(texts, 'team').forEach((cap, i) => {
+          const s = scores[i]!, result = byRole(texts, 'result')[i]!;
+          const w = textWidth(s.text, s.scale);
+          expect(s.y, `${kind} ${cap.text}: on the caption's line`).toBe(cap.y);
+          expect(s.x - (cap.x + textWidth(cap.text, cap.scale)), `${kind} ${cap.text} ${n}: just after the caption`).toBe(10);
+          expect(s.x + w, `${kind} ${cap.text} ${n}: left of ${result.text}`).toBeLessThan(result.x - 8);
+        });
+      }
+    }
   });
 });
 

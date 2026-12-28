@@ -11,7 +11,7 @@
 
 ## 1. Intent
 
-The owner (Craig, 2026-11-07, seat redotcom-ab), the brief in his words, lightly ordered:
+The owner (Scotho, 2026-11-07, seat redotcom-ab), the brief in his words, lightly ordered:
 
 > scope out a full forge path that may span a few releases (crispys work, mod loader ui, pack extensions and
 > confirmation for the HD pack and the test sample yard forge file, and then the wiki extensions to match it come

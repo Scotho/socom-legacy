@@ -47,8 +47,8 @@ export interface BombWire {
   /** The room tick the fuse ends on (state 3), else null: the page counts the defuse timer from its server tick. */
   detonateTick: number | null;
   /**
-   * The room tick the 4 s cooldown ends on (`PICKUP_COOLDOWN_S`): no pickup and no manual drop before it. A drop sets it
-   * (`FUN_0059dd30` D:L452153) and so does a pickup (D:L452610).
+   * The room tick the last holder's own 4 s wait ends on (`PICKUP_COOLDOWN_S`), set by his pickup and by his manual drop:
+   * the room refuses his manual drop before it. It says nothing about another player's pickup (B344; research 214 s6).
    */
   pickupAfterTick: number;
   /**
@@ -99,7 +99,11 @@ export const PLANTED_CLOCK_FUSE_READING = 'the round clock restarts at the fuse'
  * room holds `timeLeft` and says so (`score.clockHeld`). Owed: a capture of a defuse.
  */
 export const DEFUSE_CLOCK_HELD_READING = 'held at the defuse' as const;
-/** No pickup for 4 s after a drop (`FUN_0059dd30` D:L452153); a pickup sets the same cooldown (D:L452610). */
+/**
+ * A player's own 4 s pickup wait, on his controller's `+0x238`: his poll starts it as it asks for the bomb (r0001
+ * `FUN_00593da0` D:L452609-452610; r0004 `FUN_00599590` D4:L493474-493475) and his manual drop starts it (D:L452153-452154;
+ * D4:L493016-493017). A death drop or a leaver's starts none (B344; reading, pending review; research 214 s6).
+ */
 export const PICKUP_COOLDOWN_S = 4;
 /**
  * The automatic pickup: item type 0xb within a squared 3D distance under 400 -- 20 u (`FUN_00593da0` D:L452602 ->
@@ -338,7 +342,7 @@ export interface BombHoldState {
  * carrier whose pick (`a.pick`) offers its side's site (`site`, `plantSite`; `plantAimAt` over the map's `actions`, the reach
  * from `a.from`, `plantReachFrom`, else the feet; PLANT-AIM) while no placement runs (`FUN_00594350` / `FUN_00594480`
  * D:L452694+); 'defuse' for a player of the other side within `DEFUSE_REACH` of the planted bomb (D:L452436-452454,
- * D:L452589-452598); else null. Whether the player is alive and the round in play is the caller's.
+ * D:L452589-452598); else null. Whether the player is alive, the round in play and the clock open to a plant (`plantClockOpen`) is the caller's.
  */
 export function holdKind(
   b: BombHoldState, a: { id: number; team: Team; feet: readonly number[]; pick?: PlantPick | null; from?: readonly number[] },
@@ -347,6 +351,24 @@ export function holdKind(
   if (b.state === BOMB_STATE.carried && b.carrier === a.id && !b.placing && site && plantAimAt(site, a.feet, a.pick ?? null, actions, a.from ?? a.feet)) return 'plant';
   if (b.state === BOMB_STATE.planted && a.team !== b.plantingTeam && defuseReach(b.pos, a.feet)) return 'defuse';
   return null;
+}
+
+/**
+ * PLANT-CLOCK [reading, pending review] (research 214 s2): whether the round clock lets a plant be offered, held or
+ * committed -- while its seconds left, cut to a whole number, are above 0, so the last 0.99 s counts as 0:00. r0004's
+ * "can this player plant" (`FUN_00599e70` D4:L493656-493694, the clock at D4:L493676-493679) refuses, on a network game,
+ * at 0 or less whole seconds of the game's clock (`FUN_002a8210` D4:L157248-157266: its milliseconds left x 0.001, cut);
+ * r0001's `FUN_00594480` D:L452762-452764 is the same. One test at three moments, through `FUN_00599b40`'s MPBOMB case with
+ * the bomb carried (D4:L493596-493599): the offer (`FUN_00599050` D4:L493288-493291), the hold's start
+ * (D4:L494180-494187) and its commit (`FUN_005978f0` D4:L492370-492378). Nothing past the commit asks it, so a
+ * placement under way completes; the defuse's branches, the pickup and the drop ask no clock.
+ *
+ * The room and the page both ask it. The original's test is the network game's alone (`DAT_0045d481`); Offline Play here
+ * is the same room running the same multiplayer round, so it takes the network game's rule: the original has no
+ * offline round with this bomb to differ from (its pickup is the network game's alone, D4:L493442). `timeLeft` null (no round clock running or heard) refuses nothing.
+ */
+export function plantClockOpen(timeLeft: number | null): boolean {
+  return timeLeft === null || Math.floor(timeLeft) > 0;
 }
 
 /** What a manual drop reads: the bomb carried, the room tick, the cooldown's end, the stick and the look's pitch (degrees, up positive). */

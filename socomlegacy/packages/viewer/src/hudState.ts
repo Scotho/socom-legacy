@@ -1,4 +1,8 @@
 // Shared original HUD state and timing, independent of the graphics backend.
+import { HudHistory } from './hudHistory';
+import { visibleHudGroups } from './hudGroups';
+import type { HudFrameStorage } from './hudFrameStorage';
+import type { HudPreferences } from './hudPreferences';
 
 import {
   GAME_FRAME_DT,
@@ -33,12 +37,13 @@ import type {
 import {
   plainBotText,
 } from './botPresentation';
+import { HealthBarLoss } from './healthBarLoss';
 import {
   TEXT_LINE_LAYOUT, windowLines, MESSAGE_SCALE, capLines, ACTION_COLOURS, ACTION_PULSE_RATE,
   ACTION_PROMPT_COLOUR, MAP_ACTION_PROMPTS, ACTION_ICON_FADE, actionCaptionOf, HOLD_BAR_FADE, TIMER_BAR_FADE, SPAWN_FADE,
   STANCE_FADE, ROUND_START, DEFAULT_ROUND, roundStartAt, messageAlpha, OBJECTIVE_MARK_PULSE_READING,
   gameCaption, SCOREBOARD_HIDES, ROUND_SCREEN_HIDES, DEFAULT_MODEL, DEAD_HELP_GHOST_CLOCK_READING, helpAlpha,
-  hudLayout, hudPass, boardLayout, boardFit, SMALL_MESSAGES, SMALL_MESSAGE_WRAP_WIDTH,
+  hudLayout, hudPass, infoBarOf, boardLayout, boardFit, SMALL_MESSAGES, SMALL_MESSAGE_WRAP_WIDTH,
 } from './hudLayout';
 import type {
   FireMode, ActionPrompt, ClimbPrompt, HudStance, BannerLine, ActionEntry,
@@ -55,11 +60,32 @@ export abstract class HudState {
   layoutFrame(frame: { width: number; height: number }, real: number): ReturnType<typeof hudPass> {
     this.step(Math.min(0.1, Math.max(0, real)), Math.max(0, real));
     this.frame = frame;
-    if ((!this.on && !this.model.spectator) || !this.hasDrawables()) return { quads: [], tris: [] };
-    return hudPass(frame, this.model, this.sizes(), this.timing(), this.tacOpen, this.overlay, this.presentation);
+    if ((!this.on && !this.model.spectator) || !this.hasDrawables()) {
+      this.drawnGroups = 0;
+      return { quads: [], tris: [] };
+    }
+    return this.drawPass();
   }
 
+  protected drawnGroups = 0;
+  protected drawPass(storage?: HudFrameStorage, sizes = this.sizes()) {
+    const pass = hudPass(this.frame, this.model, sizes, this.timing(), this.tacOpen, this.overlay, this.presentation, storage);
+    this.drawnGroups = visibleHudGroups(this.frame, pass.quads);
+    return pass;
+  }
   protected model: HudModel = { ...DEFAULT_MODEL };
+  private readonly healthLoss = new HealthBarLoss();
+  /** Browser controls share the actual buffer with the pass. No second layout or hit-test draw. */
+  customize(prefs: HudPreferences): void {
+    if ((!prefs.enabled || prefs.percent === 100) && !Object.keys(prefs.groups).length) delete this.model.customHud;
+    else this.model.customHud = prefs;
+  }
+  editableFrame() {
+    const m = this.model;
+    if ((!this.on && !m.spectator) || !this.hasDrawables() || this.lineOpen || this.lineText || this.tacOpen ||
+        m.scoreboard || m.roundScreen || m.startMenu || m.commandMenu || (m.spectator && m.spectatorHud === false)) return null;
+    return { ...this.frame, visible: this.drawnGroups, spectator: !!m.spectator, path: m.spectator?.path, binoculars: !!m.binoculars };
+  }
   protected on = false;
   protected frame = { width: 0, height: 0 };
   /**
@@ -87,6 +113,7 @@ export abstract class HudState {
   protected voiceIconAlpha: number = VOICE_ICON_RAMP.from;
   protected voiceTalkAlpha: number = VOICE_ICON_RAMP.from;
   protected messageLeft = 0;
+  readonly history = new HudHistory();
   protected posts: { at: number; lines: BannerLine[] }[] = [];
   /** PICKUP-LINE: the small message window's posts (`postSmallMessage`), each with the text it was posted as. */
   protected smallPosts: { at: number; text: string; lines: BannerLine[] }[] = [];
@@ -117,6 +144,15 @@ export abstract class HudState {
     const now = performance.now() / 1000;
     if (this.on || this.model.spectator) this.sinceOn += Math.max(0, now - this.last);
     this.last = now;
+  }
+  /**
+   * C108-1 (product track, the chat recall's stamp; a browser adaptation): the HUD's clock (`sinceOn`) now, read only --
+   * what `catchUp` would bring it to, with neither it nor the frame clock (`last`) moved, so a stamp taken between frames
+   * leaves the next frame's step whole (the animations' clamped `dt` included).
+   */
+  protected sinceNow(): number {
+    if (this.last < 0 || (!this.on && !this.model.spectator)) return this.sinceOn;
+    return this.sinceOn + Math.max(0, performance.now() / 1000 - this.last);
   }
   protected manual: ActionPrompt | null = null;
   protected round: RoundInfo = DEFAULT_ROUND;
@@ -167,7 +203,32 @@ export abstract class HudState {
    * as well, empty or not, so a line opened empty shows at once; the original line has no open state (its box shows only
    * while it holds text), and a line that never opens (touch, the Xbox class, absent) is drawn as the original draws it.
    */
-  setTextLine(text: string, open = false): void { this.lineText = text; this.lineOpen = open; }
+  setTextLine(text: string, open = false): void {
+    if (open !== this.lineOpen) {
+      this.history.checkPrivacy?.(true);
+      this.history.setOpen(open, this.sinceNow(), this.model.banner);
+    }
+    this.lineText = text;
+    this.lineOpen = open;
+  }
+
+  /**
+   * A privacy change clears recall alone. Leaving the game (`close`) also retires the composer and, with `live` (its
+   * default), the live queue. A dropped connection passes `live` false: the ordinary window's posts keep their own
+   * clocks, as without the recall (/testroom's abort posts its lines just before its close).
+   */
+  clearMessageHistory(close = false, live = close): void {
+    this.history.clear(close);
+    if (live) this.posts = [];
+    if (live || this.model.recalling) this.model.banner = [];
+    this.model.recalling = false;
+    if (close) {
+      // The touch and controller composers have text and a fade without a keyboard opener.
+      if (this.lineOpen) this.starts++;  // invalidate RoundTextLine's opener when leaving the map or connection
+      this.lineText = ''; this.lineBox = 0; this.lineInk = 0; this.model.textLine = null;
+      this.lineOpen = false;
+    }
+  }
   /** OT.R82: the page's touch controls over the picture (`./hudMessagePanel` `touchKeepClear`), the message panel kept off them. */
   setKeepClear(clear: readonly KeepClear[]): void { this.model.keepClear = clear; }
   /** KEYBOARD-WHISPER: the text line's text now (the line's own, `./roundTextLine`, reads it here). */
@@ -188,10 +249,12 @@ export abstract class HudState {
    * teardown call, so the new map's init clears them.
    */
   setBitmaps(bitmaps: HudBitmaps | null | undefined): void {
+    this.drawnGroups = 0;
     this.base = bitmaps ?? null;
     this.build();
+    this.clearMessageHistory(true);
     if (!bitmaps) return;
-    this.posts = []; this.smallPosts = [];
+    this.smallPosts = [];
     this.sinceOn = 0; this.fadeFrom = 0; this.roundFrom = 0; this.roundBegun = false; this.lastRound = 0;
   }
 
@@ -293,6 +356,9 @@ export abstract class HudState {
     this.lastRound = round.round;
     this.setRound(round);
     this.roundFrom = this.sinceOn;
+    this.history.startRound(this.round, this.sinceOn);
+    if (this.model.recalling) this.model.banner = [];
+    this.model.recalling = false;
     this.posts = []; this.smallPosts = [];
     this.helpAt = 0;                                    // PAR-48: the help lines' clock (`FUN_001fb420` D:L57663)
     // KEYBOARD-WHISPER: `FUN_001fb420` clears the text line (`FUN_002ca0b0(0x437540)` D:L57631: the text set to none,
@@ -421,6 +487,14 @@ export abstract class HudState {
       return Math.min(this.actionAlpha.get(p) ?? 0, f.cap) / 128;
     });
   }
+  /**
+   * POV_HUD_ADAPTATION (`./povHud`): the watched player's stance `age` seconds after he took it, its word as far faded as it
+   * would be then (null: gone) -- set each frame from the recording, so a seek or a pause shows it as playing does.
+   */
+  setStanceAt(stance: HudStance, age: number | null): void {
+    this.model.stance = stance;
+    this.stanceAlpha = age === null ? 0 : Math.max(0, STANCE_FADE.start - STANCE_FADE.perSecond * Math.max(0, age));
+  }
   /** The stance: a change shows its word (`STANCE_FADE`). */
   setStance(stance: HudStance): void {
     if (stance !== this.model.stance) this.stanceAlpha = STANCE_FADE.start;
@@ -452,6 +526,8 @@ export abstract class HudState {
   setScoreRows(rows: ScoreRowInfo[] | null, spectators: string[], wins?: { seal: number; terrorist: number }): void {
     this.model.scoreRows = { rows, spectators, wins };
   }
+  /** HUD-ROUND-SCORE (`./hudLayout` `HUD_ROUND_SCORE_ADAPTATION`, a browser adaptation): the rounds won on the in-round HUD too. */
+  setRoundScore(on: boolean): void { this.model.roundScore = on; }
   /**
    * BOMB-MARKS (`./bombPage` `hudFrame`, once a frame): the bomb carrier's id, or null -- his scoreboard row takes the
    * satchel (`./scoreboard` `SCOREBOARD_SATCHEL_RECT`), for every viewer as the original (OT.R109 as amended).
@@ -563,7 +639,12 @@ export abstract class HudState {
       typeof lines === 'string' && scale !== undefined
         ? wrapMessageLine(l.text, messageMeasureScale(scale)).map((text) => ({ ...l, text }))
         : windowLines(l));
-    if (list.length > 0) { this.catchUp(); this.posts.push({ at: this.sinceOn, lines: list }); }   // a break at 0 posts nothing (D:L158034)
+    if (list.length > 0) {   // a break at 0 posts nothing (D:L158034)
+      this.catchUp();
+      this.history.checkPrivacy?.(true);
+      this.posts.push({ at: this.sinceOn, lines: list });
+      this.history.add(list, this.sinceOn);
+    }
   }
   /**
    * PICKUP-LINE (research 234 §7 `PICKUP_TEXT_READING`; research 87 §14): a line on the small message window
@@ -596,7 +677,7 @@ export abstract class HudState {
    * copied at the call. Read only; a browser adaptation, changing nothing drawn.
    */
   /** ROUND-CHAT's look sheet (a test instrument, `./main` `roundChatPreviewLines`, devmode only): the window's posts let go. */
-  clearPostsForDev(): void { this.posts = []; this.smallPosts = []; }
+  clearPostsForDev(): void { this.clearMessageHistory(); this.posts = []; this.smallPosts = []; }
   postsForDev(): { text: string; age: number }[] {
     return this.posts.map((p) => ({ text: p.lines.map((l) => plainBotText(l.text)).join('\n'), age: this.sinceOn - p.at }));
   }
@@ -657,7 +738,7 @@ export abstract class HudState {
       this.pulse = 0;
       this.model.banner = []; this.model.fader = 0;
       if (this.model.smallBanner !== undefined) this.model.smallBanner = [];
-      this.posts = []; this.smallPosts = [];
+      this.clearMessageHistory(); this.posts = []; this.smallPosts = [];
     }
     if (p.roundTime !== undefined) {
       this.sinceOn = p.roundTime; this.roundFrom = 0;    // PAR-94d: the level's and the round's clocks together
@@ -713,8 +794,12 @@ export abstract class HudState {
     this.helpAt += dt;
     // PAR-94d: the banner on the round's clock, the fader on the level's (one fade a level, R322.8).
     const start = roundStartAt(this.sinceOn - this.roundFrom, this.round), fader = Math.max(0, 1 - this.sinceOn / ROUND_START.fader);
+    this.history.checkPrivacy?.(false);
     this.posts = this.posts.filter((m) => messageAlpha(this.sinceOn - m.at) !== null);
-    const posted = this.posts.map((m) => ({ lines: m.lines, alpha: messageAlpha(this.sinceOn - m.at)! }));
+    const notice = this.notice ? windowLines({ text: this.notice, scale: MESSAGE_SCALE }) : null;
+    const history = this.history.view(this.sinceOn, (notice?.length ?? 0) + (this.model.message ? 1 : 0));
+    this.model.recalling = !!history;
+    const posted = history ?? this.posts.map((m) => ({ lines: m.lines, alpha: messageAlpha(this.sinceOn - m.at)! }));
     // PICKUP-LINE: the small window's posts on its own fadetime (`SMALL_MESSAGES`), its newest `maxsize` lines. Only
     // while a post is held or a line is still on the model: with neither, nothing is made and the model is not touched.
     if (this.smallPosts.length > 0 || (this.model.smallBanner !== undefined && this.model.smallBanner.length > 0)) {
@@ -723,15 +808,21 @@ export abstract class HudState {
       this.model.smallBanner = capLines(this.smallPosts.map((m) => ({ lines: m.lines, alpha: messageAlpha(this.sinceOn - m.at, fade)! })));
     }
     // OT.R59: held; wrapped as a post is (TAUNT-WRAP), so it stays in the window too.
-    if (this.notice) posted.push({ lines: windowLines({ text: this.notice, scale: MESSAGE_SCALE }), alpha: 1 });
+    if (notice) posted.push({ lines: notice, alpha: 1 });
     // PAR-94c: the round start's banner once a round has started (`roundBegun`). PAR-94d (research 322 D7): a spectator's
     // view too -- `FUN_001fb420` posts it on every console at a round's start (D:L57632-57649; no seat tested), and the
     // page starts a spectator's round as a player's (`NetPage.roundBanner`). Was (PAR-48): a spectator's view drew the
     // banner off the HUD's own clock with no round begun, so a map's init (`setBitmaps`) replayed the last round's.
-    const banner = this.roundBegun ? start.banner : [];
+    const banner = this.roundBegun && !history ? start.banner : [];
     this.model.banner = capLines([...banner, ...posted]);
     this.model.fader = fader;
     this.stanceAlpha = Math.max(0, this.stanceAlpha - STANCE_FADE.perSecond * dt);
+    // The info box's bar, its lost part: updated, then ticked, once a frame (`FUN_00238500` D:L85555-85557); the clamped `dt`.
+    const shown = infoBarOf(this.model);
+    this.healthLoss.update(shown.owner, Math.min(1, Math.max(0, shown.health ?? 0)));
+    this.healthLoss.tick(dt);
+    const lossTo = this.healthLoss.right();
+    if (lossTo !== null || this.model.healthLoss != null) this.model.healthLoss = lossTo;
     // HX-5: the marks' pulse, as the compass's update moves it (D:L68043-68050): up, then down, clamped at each end.
     const M = OBJECTIVE_MARK_PULSE_READING;
     this.markPulse += M.rate * dt * (this.markPulseDown ? -1 : 1);
@@ -791,5 +882,5 @@ export abstract class HudState {
   }
 
   /** ONL-18c: the HUD's textures, materials and buffers freed (the front end's match lets its HUD go at the match's end). */
-  dispose(): void { this.clear(); }
+  dispose(): void { this.clearMessageHistory(true); this.clear(); }
 }

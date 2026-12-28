@@ -20,7 +20,13 @@ import { replayQueryPairs } from './query';
 export const REPLAY_LINK_TIME_ADAPTATION = 'a replay link opens at its tick= or its readable t= (14m16s, 14:16, 856), the viewer\'s own match clock; a bad value is ignored' as const;
 
 /** A link's start: the client's tick, or seconds of the match clock from the replay's start; empty for none. */
-export interface ReplayStart { tick?: number; seconds?: number }
+export interface ReplayStart {
+  tick?: number;
+  seconds?: number;
+  /** Browser adaptation. Absolute, exclusive Out tick and an optional recorded seat at In. */
+  out?: number;
+  follow?: number;
+}
 
 const TICK = /^(0|[1-9][0-9]*)$/;                                      // `./embed` `startTick`'s rule, the same text
 const PLAIN = /^([0-9]+)$/;
@@ -60,14 +66,19 @@ export function parseReplayStart(search: string): ReplayStart {
   const pairs = replayQueryPairs(search);
   if (!pairs) return {};
   const first = (name: string): string | null => pairs.find(([k]) => k === name)?.[1] ?? null;
-  const tickRaw = first('tick');
-  if (tickRaw !== null && TICK.test(tickRaw)) {
-    const tick = safe(Number(tickRaw));
-    if (tick !== null) return { tick };
-  }
+  const whole = (name: string): number | null => {
+    const raw = first(name);
+    return raw !== null && TICK.test(raw) ? safe(Number(raw)) : null;
+  };
+  const tick = whole('tick');
   const tRaw = first('t');
   const seconds = tRaw === null ? null : secondsOf(tRaw);
-  return seconds === null ? {} : { seconds };
+  const start: ReplayStart = tick !== null ? { tick } : seconds !== null ? { seconds } : {};
+  if (!hasReplayStart(start)) return {};
+  const out = whole('out'), follow = whole('follow');
+  if (out !== null && out > (tick ?? 0)) start.out = out;
+  if (follow !== null) start.follow = follow;
+  return start;
 }
 
 /** Whether a start names anything. */
@@ -98,4 +109,11 @@ export function replayStartTick(start: ReplayStart, span: { start: number; end: 
   if (start.seconds === undefined) return null;
   const hz = tickHz > 0 ? tickHz : 1;
   return span.start + Math.round(start.seconds * hz);
+}
+
+/** Validate the half-open clip only once the recording's own span and tick rate are known. */
+export function replayLinkRange(start: ReplayStart, span: { start: number; end: number }, tickHz: number): { start: number; end: number } | null {
+  const tick = replayStartTick(start, span, tickHz), end = start.out;
+  return tick !== null && Number.isSafeInteger(tick) && tick >= span.start && end !== undefined &&
+    Number.isSafeInteger(end) && tick < end && end <= span.end ? { start: tick, end } : null;
 }

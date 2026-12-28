@@ -132,7 +132,7 @@ describe.skipIf(!HAVE)('CREATE GAME respawn playlist toggle over the original sc
     expect(list(r)).toEqual(selected);
   });
 
-  it('prunes by the mission table TYPE without widening the sixteen-map offer', async () => {
+  it('prunes by the mission table TYPE without widening the eighteen-map offer', async () => {
     const r = createGameRig();
     await r.enter();
     // Only missionlist.rdr is read: seeded rows exercise the handler without offering any additional map.
@@ -146,8 +146,8 @@ describe.skipIf(!HAVE)('CREATE GAME respawn playlist toggle over the original sc
     // The offer's SUPPRESSION rows with RESPAWN on: VIGILANCE, SHADOW FALLS, CHAIN REACTION (R993, 2026-12-06), FROSTFIRE, ABANDONED (B5, 2026-11-21),
     // ABANDONED (DAY) after ABANDONED under ABANDONED's filter (DAY-4; DAY-R1 accepted MP5 day), RAT'S NEST (RN-1, 2026-11-24),
     // RAT'S NEST (DAY) after RAT'S NEST under its filter (OT.R158, 2026-11-25: the owner accepted Rat's Nest (Day)). THE MIXER
-    // and FOXHUNT (R41, 2026-11-29) are ESCORT, REQUIEM (OT.R193, 2026-12-04) DEMOLITION and DEATH TRAP (DT, 2026-12-09)
-    // EXTRACTION, so left out with RESPAWN on (FUN_00274940 D:L121528-121530).
+    // and FOXHUNT (R41, 2026-11-29) are ESCORT, REQUIEM (OT.R193, 2026-12-04) DEMOLITION, DEATH TRAP (DT, 2026-12-09)
+    // EXTRACTION and SUJO (SJ, 2026-12-13) and SANDSTORM (SS, 2026-12-19) BREACH, so left out with RESPAWN on (FUN_00274940 D:L121528-121530).
     expect(r.list('AVAILABLE_MISSIONS').items.map((row) => Number(row.captions[0]))).toEqual([51, 64, 81, 2, 5, 5, 8, 8]);
   });
 });

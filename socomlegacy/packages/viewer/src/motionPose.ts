@@ -23,8 +23,36 @@ function keyAt(clip: string, seconds: number, clips: PlayClips | null, run: (pla
  * D:L133349-133366) and samples key `phase x n` (`FUN_0028d670` D:L134881-134901): the last key n - 1 at
  * `T x ((n - 1) / n)^2` (`oneShotSeconds`).
  */
-export function deathPose(clip: string, seconds: number, clips: PlayClips | null): TraversalPose | null {
-  return keyAt(clip, seconds, clips, oneShotSeconds);
+export function deathPose(clip: string, seconds: number, clips: PlayClips | null, live: boolean | object = false, relaid?: object): TraversalPose | null {
+  const key = keyAt(clip, seconds, clips, oneShotSeconds);
+  if (!key) return key;
+  // The delta review of fe2b66d431, D-F2: a death is played forward only (the original pushes it as a one-shot that
+  // only advances): a key that goes back -- a replay's seek re-laying the corpse younger -- fires nothing.
+  const dead: TraversalPose = { ...key, forwardOnly: true };
+  // Codex C93b-3 (a browser adaptation: the original has no replay): `relaid`, a seek's re-lay of a corpse already drawn
+  // (`./remotePlayers` `hydrateCorpse`), is a fresh viewing whichever way the playhead went -- its token, untaken, makes
+  // the first key an animator steps with it cross nothing behind it, as a joiner's corpse (`TraversalPose.start`).
+  if (live === false) return relaid === undefined ? dead : { ...dead, start: relaid };
+  // Codex C93 and the delta review of fe2b66d431 (research 91 s23.2): a death the page saw begin crosses its first step
+  // from phase 0 however late that first key comes, as the original's first ADVANCING tick of a pushed one-shot does --
+  // the new play held one advance (`FUN_0028dc90` D:L135209-135212, consumed by `FUN_0028c4f0` D:L134241 / D:L134257),
+  // then crossed from 0 by that tick's dt (`FUN_0057a330` D:L438871-439009), measured with no upper clamp (RCNT0,
+  // D:L304762-304764; stored as given, `FUN_00551ec0` D:L418488): a long first frame fires every callback up to it, late.
+  // An object for `live` is the death's token (`TraversalPose.start`): its first step crossed once.
+  return { ...dead, from: 0, ...(typeof live === 'object' ? { start: live } : {}) };
+}
+
+let pushes = 0;
+/**
+ * HS-111 (research 91 section 21.2; reading, pending review): the serial of a one-shot pushed on a body now, no other
+ * push's -- a flinch heard or a door's push (`./remotePoseRules` `pushFlinch`, `pushOver`; `./walk` `setFlinchPose`).
+ * The original cross-fades on every push, whatever clip was on top (`FUN_0028dc90` D:L135215-135220), so the push, not
+ * the clip, is what the animator starts a play for (`./animator` `TraversalPose.serial`). It is compared and never
+ * counted. It stays with its push through every cover, hand-back, save, restore and fork; a re-run that lays the hit
+ * anew on a state from before it takes a new one, still one fade. It goes on no wire.
+ */
+export function pushSerial(): number {
+  return ++pushes;
 }
 
 /**
@@ -39,13 +67,15 @@ export function deathPose(clip: string, seconds: number, clips: PlayClips | null
  * (D:L418180-418185 with `FUN_00587c20`; PAR-60, research 230 section 5.2.1) ends the victim's own (`room.ts`
  * `flinchCut`, `./walk` `setFlinchPose`); another's body here is cut the same way by the victim's replicated stick
  * (`stepFlinch`; LATER 404, research 230 section 5.2.12: FLINCH_CUT_REMOTE_READING read), else plays to this end. The
- * legs' blend is FLINCH_LAYER_PLACEHOLDER's, a capture's.
+ * legs' blend is FLINCH_LAYER_PLACEHOLDER's, a capture's. `serial`: which push of the clip it is (`pushSerial`).
  */
-export function flinchPose(clip: string, seconds: number, clips: PlayClips | null): TraversalPose | null {
+export function flinchPose(clip: string, seconds: number, clips: PlayClips | null, serial?: number): TraversalPose | null {
   const c = clips?.clips.find((k) => k.name === clip);
   if (!c) return null;
   const playback = clips?.table?.find(([name]) => name === clip)?.[1]?.playback ?? c.frameCount / 30;
-  return seconds < oneShotSeconds(playback, c.frameCount) ? keyAt(clip, seconds, clips, oneShotSeconds) : null;
+  const pose = seconds < oneShotSeconds(playback, c.frameCount) ? keyAt(clip, seconds, clips, oneShotSeconds) : null;
+  if (pose && serial !== undefined) pose.serial = serial;
+  return pose;
 }
 
 

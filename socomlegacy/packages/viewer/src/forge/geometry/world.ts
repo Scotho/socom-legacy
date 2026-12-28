@@ -168,13 +168,22 @@ export const GEOMETRY_OWNER_MODEL = 'forge.geometry';
  */
 export function compileDraws(g: WorldGeometry, sources?: DrawSources, grid?: GridParams, cache?: DrawCache): LoadedMesh[] {
   // Each mesh once, named by the first object on it (`DrawCache`: a mesh put back by an undo is a new mesh, its name the same).
+  // One pass over the objects (reader 3's third reread, S2: every object was read again for every mesh, and nothing
+  // bounds how many of either a geometry holds): each mesh's name, and what is hidden on it.
   const meshes = new Map<EditMesh, string>();
-  for (const o of g.objects) if (!meshes.has(o.mesh)) meshes.set(o.mesh, o.id);
+  const hiddenOn = new Map<EditMesh, Set<number | null>>();
+  for (const o of g.objects) {
+    const m = o.mesh;
+    if (!meshes.has(m)) meshes.set(m, o.id);
+    if (!o.hidden) continue;
+    const h = hiddenOn.get(m);
+    if (h) h.add(o.group ?? null); else hiddenOn.set(m, new Set([o.group ?? null]));
+  }
   cache?.begin();
   const out = [...meshes].flatMap(([m, key]) => {
-    const hidden = new Set(g.objects.filter((o) => o.mesh === m && o.hidden).map((o) => o.group ?? null));
-    if (hidden.has(null)) return [];
-    return compileMesh(m, hidden.size ? (f) => hidden.has(f.group ?? -1) : undefined, sources, grid, cache, key);
+    const hidden = hiddenOn.get(m);
+    if (hidden?.has(null)) return [];
+    return compileMesh(m, hidden ? (f) => hidden.has(f.group ?? -1) : undefined, sources, grid, cache, key);
   });
   cache?.end();
   return out;
@@ -192,6 +201,15 @@ export function ownersOf(g: WorldGeometry, o: GeoObject): number[] {
   g.ownerNodes.forEach((n, i) => { if (n === o.group) out.push(i); });
   return out;
 }
+
+/** The world model's name: an owner of its own nodes carries it, one of a prop placed under them the prop's model. */
+const WORLD_MODEL = 'worldmodel';
+
+/**
+ * A hull owner off for good: its flag word's bit 0 (`m_active`) clear, and `switchedOff`, without which a match's start
+ * and each reset turn it on again (`WorldState.sync`).
+ */
+export const ownerOff = (o: CollisionOwner): CollisionOwner => ({ ...o, flags: (o.flags ?? 0) & ~1, switchedOff: true });
 
 /** The commonest surface words among a node's own hull: what its rebuilt hull, or a copy of it, stands on. */
 export function nodeSurface(g: WorldGeometry, o: GeoObject): Surface | null {
@@ -241,31 +259,69 @@ export function buildHullMesh(g: WorldGeometry): CollisionMesh | null {
   if (!g.collision) return null;
   // FLE-2 (ours): the spread keeps the layer's default soil (`CollisionMesh.defaultMaterial`) with its grid.
   const c: CollisionMesh = { ...g.collision, owners: g.collision.owners.map((o) => ({ ...o })), polys: [...g.collision.polys] };
-  for (const o of g.objects) {
-    if (o.group === undefined || (!o.moved && !o.reshaped)) continue;
-    const owners = new Set(ownersOf(g, o));
-    if (!owners.size) continue;
-    if (o.reshaped) {
-      reshapedHull(g, c, o, owners);
-      continue;
-    }
-    const m = o.moved!;
-    if (m.every((x, i) => x === IDENTITY[i])) continue;
-    c.polys = c.polys.map((p) => (owners.has(p.owner) ? { ...p, points: p.points.map((q) => applyMat(m, q)) } : p));
-    for (const i of owners) {
+  // ONE PASS over what a geometry's objects name (LATER 3152, reader 4's H2; Build runs by itself 100 ms after an open,
+  // and nothing bounds how many objects a file holds): the owners' nodes are read once, each mesh's faces once
+  // (`objectFacesIndex`), and the collision polygons once for all the moves -- where this walked every owner and every
+  // polygon again for each object of a group, and a whole mesh again for each solid object. A save of the Forge's has
+  // one object a node, and builds exactly as before.
+  const nodeOf: number[] = [];
+  const ownersByNode = new Map<number, number[]>();
+  if (g.ownerNodes) for (let i = 0; i < g.ownerNodes.length; i++) {
+    const n = g.ownerNodes[i]!;
+    nodeOf.push(n);
+    const l = ownersByNode.get(n);
+    if (l) l.push(i); else ownersByNode.set(n, [i]);
+  }
+  const ownersOfNode = (o: GeoObject): readonly number[] => (o.group === undefined ? [] : ownersByNode.get(o.group) ?? []);
+  const facesOf = objectFacesIndex();
+  // The moves waiting, by node: every object naming a node moves it, one after the other (composed in their order;
+  // one object's move is its own matrix, untouched). Applied in one pass over the polygons, at the end -- or, for one
+  // node, just before an object rebuilds its hull (`reshapedHull` reads that node's polygons where they then stand).
+  const waiting = new Map<number, readonly number[]>();
+  const applyMoves = (moves: ReadonlyMap<number, readonly number[]>): void => {
+    if (!moves.size) return;
+    c.polys = c.polys.map((p) => {
+      // A polygon whose owner has no known node (no owner at all, or one Build has just added for a rebuilt node) is
+      // never moved. No default: -1 is a real node, the World root's own (reader 4's closing read, C1).
+      const node = nodeOf[p.owner];
+      const m = node === undefined ? undefined : moves.get(node);
+      return m ? { ...p, points: p.points.map((q) => applyMat(m, q)) } : p;
+    });
+    for (const [node, m] of moves) for (const i of ownersByNode.get(node) ?? []) {
       const frame = c.owners[i]!.frame;
       // A frame is row-major (`CollisionOwner.frame`): the move's transpose times it.
       if (frame) c.owners[i] = { ...c.owners[i]!, frame: Float32Array.from(transpose4(mul4(m, transpose4(Array.from(frame))))) };
     }
+  };
+  const rebuilt = new Set<number>();
+  for (const o of g.objects) {
+    if (o.group === undefined || (!o.moved && !o.reshaped)) continue;
+    const owners = ownersOfNode(o);
+    if (!owners.length) continue;
+    if (o.reshaped) {
+      // A node's hull is rebuilt once: by the first reshaped object naming it (no save of the Forge's has two).
+      if (rebuilt.has(o.group)) continue;
+      rebuilt.add(o.group);
+      const before = waiting.get(o.group);
+      if (before) { waiting.delete(o.group); applyMoves(new Map([[o.group, before]])); }
+      reshapedHull(g, c, o, new Set(owners), facesOf(o));
+      continue;
+    }
+    const m = o.moved!;
+    if (m.every((x, i) => x === IDENTITY[i])) continue;
+    const before = waiting.get(o.group);
+    waiting.set(o.group, before ? mul4(m, before) : m);
   }
-  // A hidden world node's owners off (`m_active`, bit 0 of the flag word), the word's other bits as the disc has them.
+  applyMoves(waiting);
+  // A hidden world node's own owners off (`m_active`, bit 0 of the flag word), the word's other bits as the disc has them.
+  // A prop placed under the node keeps its owner: hiding geometry leaves it drawn, and what is drawn stays solid.
   for (const o of g.objects) {
     if (!o.hidden || o.group === undefined) continue;
-    for (const i of ownersOf(g, o)) c.owners[i] = { ...c.owners[i]!, flags: (c.owners[i]!.flags ?? 0) & ~1 };
+    for (const i of ownersOfNode(o)) if (c.owners[i]!.modelName === WORLD_MODEL) c.owners[i] = ownerOff(c.owners[i]!);
   }
   // Each Build starts from the read layer, so a solid object's hull is made anew, never found from the last one.
   // Its faces floors facing up, walls else (`floorOrWall`; the Forge's owner (crispy, OT.R112), 2026-11-17: "wall collision for walls and floor for floors").
-  for (const o of g.objects) if (o.solid && !o.hidden) appendOwnedPolys(c, hullOfMesh(o.mesh, floorOrWall(o.solid), objectFaces(o)), { modelName: GEOMETRY_OWNER_MODEL, path: `forge/${o.id}`, first: 0, count: 0 });
+  for (const o of g.objects) if (o.solid && !o.hidden) appendOwnedPolys(c, hullOfMesh(o.mesh, floorOrWall(o.solid), facesOf(o)), { modelName: GEOMETRY_OWNER_MODEL, path: `forge/${o.id}`, first: 0, count: 0 });
   return c;
 }
 
@@ -298,7 +354,7 @@ const near = (a: Slab, b: Slab): boolean => onSlab(a, b.c) || onSlab(b, a.c);
  * polygon covered more than the faces changed. Each triangle's words are the node's disc polygon's it lies on
  * (`surfaceMatcher`, bug 16). Untouched stairs keep their ramp; drawn-only detail (railings, trim) stays without a hull.
  */
-function reshapedHull(g: WorldGeometry, c: CollisionMesh, o: GeoObject, owners: ReadonlySet<number>): void {
+function reshapedHull(g: WorldGeometry, c: CollisionMesh, o: GeoObject, owners: ReadonlySet<number>, live: readonly number[]): void {
   const base = o.moved && !o.moved.every((x, i) => x === IDENTITY[i]) ? o.moved : null;
   const carry = (q: Vec3): Vec3 => (base ? applyMat(base, q) : q);
   // The node's disc polygons, carried by its whole move.
@@ -309,7 +365,6 @@ function reshapedHull(g: WorldGeometry, c: CollisionMesh, o: GeoObject, owners: 
   }
   // The faces changed (new, or a point moved off its read place) and the read faces gone (deleted, or changed: as read).
   const orig = g.original;
-  const live = objectFaces(o);
   const changed: number[] = [], kept: number[] = [];
   const goneSlabs: Slab[] = [];
   const triSlabs = (pts: Vec3[]): Slab[] => triangulate(pts).flatMap(([a, b, d]) => { const s = slabOf([pts[a]!, pts[b]!, pts[d]!]); return s ? [s] : []; });
@@ -346,7 +401,8 @@ function reshapedHull(g: WorldGeometry, c: CollisionMesh, o: GeoObject, owners: 
   const fill = kept.filter((f) => triSlabs(facePoints(o.mesh, f)).some((t) => dropped.some((s) => near(s, t))));
   const faces = [...changed, ...fill];
   if (!faces.length || !disc.length) return;
-  const template = c.owners[Math.min(...owners)]!;
+  const read = c.owners[Math.min(...owners)]!;
+  const template = o.hidden ? ownerOff(read) : read;         // hidden: the hull made here is off as the node's own is
   appendOwnedPolys(c, hullOfMesh(o.mesh, surfaceMatcher(disc, commonGroundSurface(c)), faces), { ...template, path: `${template.path}#edit` });
 }
 
@@ -437,7 +493,10 @@ export type GeoObjectCopy = Omit<GeoObject, 'id'>;
 /** A whole object's copy (`objectCopy`'s), not yet added: a node of the world's faces alone, a plain mesh then. */
 export function objectCopy(g: WorldGeometry, o: GeoObject, name = `${o.name} copy`): GeoObjectCopy {
   const mesh = o.group === undefined ? cloneMesh(o.mesh) : compact(cloneMesh({ ...o.mesh, faces: o.mesh.faces.map((f) => (f && f.group === o.group ? f : null)) }));
-  for (const f of mesh.faces) if (f) delete f.group;
+  // A copy is NEW: it belongs to no node, and on a hull it came from no owner (`Face.owner`, `Face.origin`). With them
+  // kept, the delete of a map section took the section's copied collision -- an invisible wall the maker had put
+  // elsewhere -- for the section's own, and a copy merged back into its original gave one owner two polygons.
+  for (const f of mesh.faces) if (f) { delete f.group; delete f.owner; delete f.origin; }
   // A copy of a node of the world is solid on the node's own commonest surface (its hull made from its faces at Build).
   const surface = o.solid ? [...o.solid] as Surface : o.group !== undefined ? nodeSurface(g, o) : null;
   return { name, kind: o.kind === 'world' ? 'mesh' : o.kind, mesh, ...(surface ? { solid: surface } : {}) };
@@ -477,6 +536,11 @@ export function facesCopy(g: WorldGeometry, from: GeoObject, faces: readonly num
     const copy = m.faces[nf]!;
     if (face.mapping) copy.mapping = { ...face.mapping };
     if (face.disp) copy.disp = { power: face.disp.power, heights: [...face.disp.heights] };
+    // A collision face's words go with it (the Forge review of 2026-12-22, row 3): its type (a ladder's climb,
+    // pass-through), its material, its region and indoors flags. Without them Build gave the copy the map's commonest
+    // ground words or plain wall words, so a separated ladder could not be climbed and a pass-through face blocked.
+    // Not its owner: a separated piece is meant to have its own. A drawn face carries no words, so nothing changes there.
+    if (face.surface) copy.surface = [...face.surface] as Surface;
   }
   // Solid on the source's surface (a node's commonest), as a separated piece is.
   const surface = from.solid ? [...from.solid] as Surface : from.group !== undefined ? nodeSurface(g, from) : null;

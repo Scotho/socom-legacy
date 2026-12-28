@@ -1,15 +1,30 @@
 import { describe, expect, it } from 'vitest';
 import { MAP_VARIANTS, variantName, type MapInfo } from '@s2u/archive';
-import { loadVariantSearch, pickedVariant, pickerEntries, shownPickValue, variantPickValue, variantSearch, type VariantPick } from '../../src/variants/pickerOptions';
+import { christmasTestroomLoad, loadVariantSearch, pickedVariant, pickerEntries, shownPickValue, variantPickValue, variantSearch, type VariantPick } from '../../src/variants/pickerOptions';
 
 /**
  * DAY-PICK (product track: a browser adaptation, VARIANT_TESTROOM_ADAPTATION): the test room's map picker lists one more
  * option per accepted `MAP_VARIANTS` row, after its parent, whose value carries the pair; picking it loads the parent with
  * `?variant=` (`../../src/main` `onMapChange`), picking a plain map clears it. Read generically off the table: no stem here.
  */
-const maps: MapInfo[] = [2, 5, 6, 8, 64].map((n) => ({ archive: `MP${n}`, path: `RUN/MP${n}.ZDB`, name: `MAP${n}` }));
+const maps: MapInfo[] = [2, 5, 6, 8, 64, 72].map((n) => ({ archive: `MP${n}`, path: `RUN/MP${n}.ZDB`, name: `MAP${n}` }));
 const accepted = MAP_VARIANTS.filter((v) => v.accepted);
 const unaccepted = MAP_VARIANTS.filter((v) => !v.accepted);
+
+describe('Christmas testroom selection', () => {
+  const revision = 'a'.repeat(64);
+  it('requires an open event for an offline preview, and refuses the online testroom', () => {
+    expect(christmasTestroomLoad(false, true, null, revision)).toEqual({});
+    expect(christmasTestroomLoad(true, false, null, revision)).toEqual({ revision });
+    expect(christmasTestroomLoad(true, true, null, revision)).toHaveProperty('refuse');
+    expect(christmasTestroomLoad(true, false, null, null)).toHaveProperty('refuse');
+  });
+
+  it('uses the recording pin even after retirement or with Online selected', () => {
+    expect(christmasTestroomLoad(true, true, { crossroadsXmasRevision: revision }, null)).toEqual({ revision });
+    expect(christmasTestroomLoad(true, false, {}, revision)).toHaveProperty('refuse');
+  });
+});
 
 describe('pickerEntries (DAY-PICK)', () => {
   it('lists every plain map once, in order, with no variant', () => {

@@ -1,4 +1,5 @@
 import { VOICE_FRAME_SAMPLES_READING, VOICE_SAMPLE_RATE_READING } from './voiceCodec';
+import { rms, VoiceLevel } from './voiceLevel';
 
 /**
  * The page's voice playback (SVC-20b-page, web sprint 20; research 226 §3): the room's decoded 80 ms frames put on a
@@ -10,6 +11,7 @@ import { VOICE_FRAME_SAMPLES_READING, VOICE_SAMPLE_RATE_READING } from './voiceC
  *   (`../audio` `TUNER_VARS.headset`, default `HEADSET_VOLUME_DEFAULT` 0.75) clamped to 0..1, not truncated, and read at
  *   each frame so it follows the OPTIONS slider -- that follow is W20.R10's, not the original's -- times the owner's
  *   `VOICE_PLAYBACK_GAIN_OWNER` (OT.R44).
+ * - **The levelling** of each speaker before that gain is ours (`./voiceLevel`, a browser adaptation; B024).
  * - **The mute** is the listener's (R170.6): the original skips a muted speaker's frames at playback (`FUN_0030f7e0`
  *   D:L211411-211415) and tells the room nothing; `isMuted` is asked before a frame is decoded.
  * - **The jitter buffer** is ours (`VOICE_JITTER_MS_PLACEHOLDER`): the original decoded each message straight into the
@@ -164,13 +166,6 @@ export interface VoicePlaybackDrops {
   ahead: number;
 }
 
-/** RMS of a block. */
-const rms = (block: Float32Array): number => {
-  let sum = 0;
-  for (let i = 0; i < block.length; i++) sum += block[i]! * block[i]!;
-  return block.length ? Math.sqrt(sum / block.length) : 0;
-};
-
 /**
  * The playback: the context of its output (`output`: the page's one, VOICE-LATE; or a factory's of its own, made at the
  * first frame), one gain node at the headset tuner (`headset`), the jitter buffer, the mute list. `play` schedules a
@@ -187,6 +182,8 @@ export class VoicePlayback {
   private ctx: VoiceAudioContext | null = null;
   private gain: VoiceGain | null = null;
   private readonly jitter = new VoiceJitter();
+  /** Each speaker's level, kept across `restart`: a talk after the first does not begin quiet. */
+  private readonly level = new VoiceLevel();
   private readonly muted = new Set<number>();
   private readonly output: VoiceOutput;
   private tone = 0;
@@ -230,7 +227,7 @@ export class VoicePlayback {
     }
     this.last.at = at;
     const buffer = ctx.createBuffer(1, samples.length, VOICE_SAMPLE_RATE_READING);
-    buffer.getChannelData(0).set(samples);
+    this.level.apply(speaker, samples, this.voiceGain(), buffer.getChannelData(0));
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(this.gain!);
@@ -290,9 +287,12 @@ export class VoicePlayback {
   private dropsShot: Readonly<VoicePlaybackDrops> | null = null;
   private dropsShotAt = -1;
 
-  /** Each frame: the gain follows the headset tuner (W20.R10), times the owner's (OT.R44). */
+  /** The room's voice's gain: the headset tuner's (W20.R10) times the owner's (OT.R44). */
+  private voiceGain(): number { return headsetGain(this.headset()) * VOICE_PLAYBACK_GAIN_OWNER; }
+
+  /** Each frame: the gain follows the headset tuner. */
   frame(): void {
-    if (this.gain) this.gain.gain.value = headsetGain(this.headset()) * VOICE_PLAYBACK_GAIN_OWNER;
+    if (this.gain) this.gain.gain.value = this.voiceGain();
   }
 
   /**
@@ -326,7 +326,7 @@ export class VoicePlayback {
   /** The floor entry's holder changed: the next frame starts a new run (a new talk, perhaps a new page on a reused id). */
   restart(): void { this.jitter.reset(); }
 
-  /** RMS of the last block played (0 before any): the spec's tone check. */
+  /** RMS of the last block played, as it came, before the levelling (0 before any): the spec's tone check. */
   toneLevel(): number { return this.tone; }
 
   /** The playback let go: its gain node off the context; a context of its own closed, the page's never (VOICE-LATE). */
@@ -351,7 +351,7 @@ export class VoicePlayback {
     const ctx = this.output.context();
     if (!ctx) return null;
     const gain = ctx.createGain();
-    gain.gain.value = headsetGain(this.headset()) * VOICE_PLAYBACK_GAIN_OWNER;
+    gain.gain.value = this.voiceGain();
     gain.connect(ctx.destination);
     if (this.output.owned && ctx.state === 'suspended') void ctx.resume?.().catch(() => undefined);
     this.ctx = ctx;

@@ -4,13 +4,14 @@ import { ACTION_CLIPS, moverSnapshot, playedOutCommand, TICK } from '../mover';
 import { Button, COMMAND_STANCE_CODES, holdOf, STANCE_CODES, type Command } from './protocol';
 import { popStance } from '../stanceButton';
 import { aimPitchLimitsOf, LookGate, OPEN_LOOK_CONTEXT, type LookContext, type Looked, type LookLog, type RepitchExpect } from './lookGate';
+import { cacheLookStep } from './cacheLook';
 
 /**
  * One command applied to a mover (web sprint 3, W3.R8): the page's prediction and the server run every tick through
  * this one function, so the two movers see the same look, the same buttons in the same order and the same stick.
  * The steep-ground slide is the mover's own step (`../steepSlide`), so both take it.
- * The rules are `WalkMode`'s own (`./walk`): a stance button while a move holds the mover goes to the move (hanging:
- * stand climbs, crouch/prone let go), prone from a run is the dive, the jump while hanging lets go, the swap is refused
+ * The rules are `WalkMode`'s own (`./walk`): a stance button while a move holds the mover goes to the move (a climb
+ * or a hang: the request kept, HS-093), prone from a run is the dive, the jump while hanging lets go, the swap is refused
  * while a move holds; the action and lean buttons go to the moves.
  */
 
@@ -183,6 +184,9 @@ export class MoverSim {
     // every tick. Laid on every command from the seat's kind, so an adoption or a release switches it on its next command.
     w.idleFrame = !this.ai;
     w.commandSeq = cmd.seq;                                      // the heavy landing's coin (LANDING_HIT_DRAW_READING)
+    // R4-LADDER head 2 (`Command.climbTake`): the room's grant arrives before the command's presses and tick, as ClimbOK
+    // reaches the console between frames (`FUN_005b6fe0`); the tick (`Traversal.step`'s top) mounts on this command.
+    if (cmd.climbTake === true) m?.ladderTake?.(cmd.seq);
     // OT.R38: the look held to the stick's law from where the mover faces, its turn derived (`./lookGate`); a move that
     // holds the yaw (a ladder, its "180") lays its own in the tick, as before.
     const ctx = this.lookContext?.(this.weapon) ?? OPEN_LOOK_CONTEXT, held = (m?.yaw() ?? null) !== null, limits = aimPitchLimitsOf(w);
@@ -195,6 +199,9 @@ export class MoverSim {
     this.turn = looked.turn;
     w.state.yaw = looked.yaw;
     w.state.pitch = looked.pitch;
+    // LATER 1578 (`WEAPON_CACHE_LOOK_ADAPTATION`; the controller's ruling on C112's finding (5)): the cache's own look, the
+    // law's pitch step from its last toward the pitch the command states, no re-pitch -- the page's tick steps the same.
+    w.lookPitch = cacheLookStep(w.lookPitch, cmd.pitch, cmd.buttons, ctx, limits);
     w.turn = looked.turn;
     const b = cmd.buttons;
     const lean = (): void => m?.lean((b & Button.LeanLeft) ? -1 : (b & Button.LeanRight) ? 1 : 0);

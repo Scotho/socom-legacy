@@ -13,10 +13,12 @@ import { Room, type Conn } from '../src/room';
  * the original: no server refuses the console's round, research 91; it spends every round it fires, `FUN_005be9a0`,
  * `FUN_005c5340`). A round the room refuses is told to its page ONCE per seq
  * as `{ type: 'roundRefused', request: 'fire', seq, why }`, `why` the word the room's drop log keeps; the round stays SPENT
- * on the page (no refund) and the room's own magazine is what it was (the room spends only a taken round, `fireAt`);
- * a refusal already told `stale` (`refuseRound`, the stale bound, the mount clip's NoFire) is not told twice.
+ * on the page (no refund), and since ROOM-KEEPS-REFUSED-ROUND-SPENT (S6's room half, 2026-12-16) on the room's own ring
+ * too, once a seq (`Room.keepSpent`; was: the room's magazine as it was, which parted the two rings by the round --
+ * another test); a refusal already told `stale` (`refuseRound`, the stale bound, the mount clip's
+ * NoFire) is not told twice, and spends nothing on the room's ring (the page gives it back).
  *
- * The flat floor and the seat as `roomHandCone.test.ts` stage them (copied, not imported). Each refusal is made by
+ * The flat floor and the seat as another test stages them (copied, not imported). Each refusal is made by
  * setting the one field that refuses it, on its own command's frame, then `fire` is called as `decide` calls it.
  */
 
@@ -142,11 +144,11 @@ describe("LATER 876: a round the room refuses is told to its page ('roundRefused
       const f = s.pp.cone.frame(s.newest() - 3)!;
       return { set: () => { s.pp.reloadUntil[0] = f.count + 100; }, undo: () => { s.pp.reloadUntil[0] = -1; } };
     }, /^reload or empty$/],
-    ["the deep 'rate' (a second round at the last round's own count)", (s: ReturnType<typeof seat>) => {
+    ["the deep 'rate' (a round a command after the last round's: a drift of the cadence)", (s: ReturnType<typeof seat>) => {
       const f = s.pp.cone.frame(s.newest() - 3)!;
-      return { set: () => { s.pp.lastFire[0] = f.count; }, undo: () => undefined };
+      return { set: () => { s.pp.lastFire[0] = f.count - 1; }, undo: () => undefined };
     }, /^rate$/],
-  ] as const)("%s: one 'roundRefused' with the round's seq and the drop log's word, no 'stale'; the room's magazine as it was", (_name, make, why) => {
+  ] as const)("%s: one 'roundRefused' with the round's seq and the drop log's word, no 'stale'; the round spent on the room's ring as on the page", (_name, make, why) => {
     const s = seat(M4A1);
     const at = s.newest() - 3;
     const { set, undo } = make(s);
@@ -154,17 +156,27 @@ describe("LATER 876: a round the room refuses is told to its page ('roundRefused
     expect(r.told).toHaveLength(1);
     expect(r.told[0]).toMatchObject({ type: 'roundRefused', request: 'fire', seq: at });
     expect(r.told[0]!.why).toMatch(why);
+    expect(r.roundsAfter).toBe(r.roundsBefore - 1);                  // ROOM-KEEPS-REFUSED-ROUND-SPENT: kept spent, as on the page
+  });
+
+  it("the deep 'rate' at gap 0 (a second round at the last round's own count): one 'roundRefused', nothing more spent -- that command's round is the room's already", () => {
+    const s = seat(M4A1);
+    const at = s.newest() - 3;
+    const f = s.pp.cone.frame(at)!;
+    const r = refuse(s, at, () => { s.pp.lastFire[0] = f.count; }, () => undefined);
+    expect(r.told).toHaveLength(1);
+    expect(r.told[0]).toMatchObject({ type: 'roundRefused', request: 'fire', seq: at, why: 'rate' });
     expect(r.roundsAfter).toBe(r.roundsBefore);
   });
 
-  it("the cone: a claim aimed far off the room's cone -- one 'roundRefused' ('cone: <verdict>'), no 'stale'; the magazine as it was", () => {
+  it("the cone: a claim aimed far off the room's cone -- one 'roundRefused' ('cone: <verdict>'), no 'stale'; the round spent on the room's ring as on the page", () => {
     const s = seat(M4A1);
     const at = s.newest() - 3;
     const r = refuse(s, at, () => undefined, () => undefined, [0.4, 0.2, 0]);
     expect(r.told).toHaveLength(1);
     expect(r.told[0]).toMatchObject({ type: 'roundRefused', request: 'fire', seq: at });
     expect(r.told[0]!.why).toMatch(/^cone: /);
-    expect(r.roundsAfter).toBe(r.roundsBefore);
+    expect(r.roundsAfter).toBe(r.roundsBefore - 1);                  // ROOM-KEEPS-REFUSED-ROUND-SPENT
   });
 
   // LOCK-END-RELIEF (Phase 1; the owner's word 2026-11-22, handoff HANDOFF-lock-end-relief-and-b16 s4): a round the lock
@@ -198,7 +210,7 @@ describe("LATER 876: a round the room refuses is told to its page ('roundRefused
     expect(r.roundsAfter).toBe(r.roundsBefore);
   });
 
-  it("a shotgun pull refused at the cone: its rays share one seq -- one 'roundRefused'", () => {
+  it("a shotgun pull refused at the cone: its rays share one seq -- one 'roundRefused', one shell off the room's ring", () => {
     const s = seat(SPAS);
     const at = s.newest() - 3;
     const before = s.pp.mags[0]!.rounds();
@@ -208,7 +220,7 @@ describe("LATER 876: a round the room refuses is told to its page ('roundRefused
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({ type: 'roundRefused', request: 'fire', seq: at });
     expect(told[0]!.why).toMatch(/^cone: /);
-    expect(s.pp.mags[0]!.rounds()).toBe(before);
+    expect(s.pp.mags[0]!.rounds()).toBe(before - 1);                 // ROOM-KEEPS-REFUSED-ROUND-SPENT: the pull's one shell
   });
 
   it("a shotgun pull whose first ray went through `refuseRound`: its later rays refused at the cone tell nothing more (the 'stale' told it)", () => {

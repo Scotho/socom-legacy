@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { parseZdb, Zar, zdbMember } from '@s2u/archive';
 import { archivePositionForm, interpretChainPartsAs, walkChain, type PositionForm } from '@s2u/mesh';
 import {
@@ -14,6 +14,7 @@ import { assetLibStems } from '../../viewer/src/mapTextures';
 import { roundAdmits } from '../../viewer/src/round';
 import { reachGate } from '../../viewer/src/sceneHealth';
 import { roomOn, surfacesOver } from './sceneRoundsDisc';
+import { LOOP_HELD_MAX_MS, pacer, turn, watchLoop } from '../../viewer/test/support/equalInTurns';
 
 /**
  * NADE-BLAST geometry census (the owner's reports of 2026-11-11: grenades through walls, mostly on DESERT GLORY (MP6,
@@ -247,6 +248,7 @@ interface Case {
 const report: Record<string, unknown> = {};
 
 describe.skipIf(!DISC)(`NADE-BLAST geometry census: MP6, MP2 against MP51, MP72 (dev disc${DISC ? '' : ': SOCOM_DISC / SOCOM_PC_ROOT absent -- skipped'})`, () => {
+  beforeEach(() => turn());                   // between two maps' censuses too
   const cases: Case[] = [];
   const facesBy: Record<string, FaceRow[]> = {};
   const coverBy: Record<string, CoverRow[]> = {};
@@ -254,6 +256,7 @@ describe.skipIf(!DISC)(`NADE-BLAST geometry census: MP6, MP2 against MP51, MP72 
 
   for (const stem of MAPS) {
     it(`${stem}: the census and the sweep ran`, async () => {
+      const loop = watchLoop(), pace = pacer();
       const s = await roomOn(DISC!, stem);
       const grid = s.map.grid, def = s.map.defaultMaterial ?? '', ground = s.map.ground;
       const faces: FaceRow[] = [];
@@ -338,6 +341,7 @@ describe.skipIf(!DISC)(`NADE-BLAST geometry census: MP6, MP2 against MP51, MP72 
       // --- 2. The sweep. ---
       const seen = new Set<string>();
       for (const { poly, owner, n, type } of wallFaces) {
+        await pace();
         const p = poly.points;
         let ymin = Infinity, ymax = -Infinity;
         for (let i = 1; i < p.length; i += 3) { ymin = Math.min(ymin, p[i]!); ymax = Math.max(ymax, p[i]!); }
@@ -405,6 +409,7 @@ describe.skipIf(!DISC)(`NADE-BLAST geometry census: MP6, MP2 against MP51, MP72 
       }
       expect(faces.length).toBeGreaterThan(0);
       expect(cases.filter((r) => r.stem === stem).length).toBeGreaterThan(0);
+      expect(await loop.longest(), 'the longest the census held the event loop, ms').toBeLessThan(LOOP_HELD_MAX_MS);
     }, 900_000);
   }
 

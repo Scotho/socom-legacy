@@ -92,7 +92,7 @@ the only gate; only `room.ts` calls it. Re-derived at 8e78f9ecb7 (it agrees with
 | `blastPlayers` from a projectile's `blast` (M67, HE, M203, rocket, claymore, PMN, C4, satchel, a chained charge) | `Room.thrower(f)`: the same player object still seated, else null | refused while the owner is seated |
 | `blastPlayers` from `fireSceneRounds` (a scene program's `FIRE_WEAPON`) | the presser | passed (`localRound`, WM-SWITCH, proven by Q18) |
 | `blastPlayers` from `bombBlast` (the planted bomb; a Forge script blast) | each victim himself (`MPBOMB_BLAST_OWNER_READING`) | lands: the bomb spares no one |
-| `hostageRefuses` | the thrower | a hostage is never refused (`HOSTAGE_FF_READING`) |
+| `hostageRefuses` | the thrower | a hostage is refused only its own side's Backblast (`HOSTAGE_FF_READING`; since 2026-12-22) |
 
 - **The owner at the hit.** `Room.thrower` answers the projectile's owner only while that same player object is in
   `players`; a respawn and a death keep the object. The paths that remove it mid-fuse -- a leave or a held seat's end, a

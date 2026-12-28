@@ -585,7 +585,9 @@ describe('ONL-18: closes and the way back', () => {
       join: { v: 1, result, projectiles: [], corpses: [], ghosts: [] },
     } as unknown as ServerEvent);
     r.server(lobbyView(false));
-    expect(r.backs).toEqual([{ dialog: MATCH_END_RETURN_READING, why: 'match-over', client: h.client }]);
+    // The third read of b179262263 (3): the welcome the match heard rides the return -- the room's turrets then, for the
+    // lobby's returned welcome (`LobbyMatchReturn.heard`).
+    expect(r.backs).toEqual([{ dialog: MATCH_END_RETURN_READING, why: 'match-over', client: h.client, heard: [expect.objectContaining({ type: 'welcome', id: 2 })] }]);
   });
 
   it('ONL-20b (review): a page not late still loading when the returned view comes leaves from the loading screen -- the screen hidden, no `loaded` sent, the client open and handed back', async () => {

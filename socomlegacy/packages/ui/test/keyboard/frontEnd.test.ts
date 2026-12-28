@@ -289,3 +289,46 @@ describe('STREAMER-P1: the page\'s display mask over a UI variable', () => {
     } finally { setUiVarDisplayMask(null); }
   });
 });
+
+describe('shelved (SKB_DEVICE_EDIT_ADAPTATION, LATER 3236): the page types on the device\'s own keyboard', () => {
+  it('up but not drawn; a tap, CROSS and the directions press nothing unseen; the menu under it still hears nothing', () => {
+    const t = rig(new UiVarManager());
+    t.press('CROSS');
+    t.run(8);
+    const drawn = t.items().length;
+    t.skb.shelved = true;
+    t.run();
+    expect(t.items().length).toBeLessThan(drawn);
+    t.take();
+    const at = [t.skb.keyboard.col, t.skb.keyboard.row];
+    t.press('UP');
+    t.press('CROSS');
+    expect(t.skb.tap(100, 300)).toBe('lost');
+    expect([[t.skb.keyboard.col, t.skb.keyboard.row], t.skb.keyboard.text, t.take()]).toEqual([at, '', []]);
+    t.skb.shelved = false;
+    t.run();
+    expect(t.items().length).toBe(drawn);
+  });
+
+  it('CIRCLE still applies the text the device typed, with the events ENTER sends; TRIANGLE still cancels', () => {
+    const vars = new UiVarManager();
+    const t = rig(vars);
+    t.press('CROSS');
+    t.run(8);
+    t.skb.shelved = true;
+    t.skb.keyboard.deviceEdit([0x67, 0x6f]);
+    t.take();
+    t.press('CIRCLE');
+    t.run(8);
+    expect(vars.find('PLAYERNAMEVAR')?.value).toEqual({ type: 'string', value: 'go' });
+    expect(t.take()).toEqual(expect.arrayContaining(['.applied', '.closed']));
+    t.skb.shelved = false;
+    t.press('CROSS');
+    t.run(8);
+    t.skb.shelved = true;
+    t.press('TRIANGLE');
+    t.run(8);
+    expect(t.skb.keyboard.isOpen).toBe(false);
+    expect(t.take()).toContain('.cancelled');
+  });
+});

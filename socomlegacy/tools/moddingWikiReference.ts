@@ -94,7 +94,7 @@ export function readDescriptions(file: string = DESCRIPTIONS_FILE): Descriptions
 
 /** What owns a reference page's status (MW.R6): repository paths the public export ships, a line or range after `:`. */
 const SPEC = 'socomlegacy/docs/specs/2026-10-25-pack-framework.md';
-const REGISTRY_REFUSES_APPLY = 'socomlegacy/packages/viewer/src/packs/registry.ts:612-620';
+const REGISTRY_REFUSES_APPLY = 'socomlegacy/packages/viewer/src/packs/registry.ts:616-624';
 const PACKS = 'socomlegacy/packages/creator-contracts/src/packs.ts';
 const THUNDERSTORE_NOTE = 'socomlegacy/docs/research/370-the-thunderstore-package-format.md';
 

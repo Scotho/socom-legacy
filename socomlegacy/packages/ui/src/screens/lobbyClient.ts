@@ -221,9 +221,12 @@ export type LobbyStateHandler = (phase: LobbyStatePhase) => void;
 
 /**
  * The service's answer to a login: the Medius status and, on success, the session's ticket. OPS-A3: with
- * PLAYER_BANNED_STATUS, what central shows of the ban (`./banWords` `ShownBan`), when it shows it.
+ * PLAYER_BANNED_STATUS, what central shows of the ban (`./banWords` `ShownBan`), when it shows it. PSYNC-2:
+ * `tooMany`, an answer that was no verdict on the name or password but too many tries (the page's words; never read here).
  */
-export interface LobbyLoginReply { status: number; ticket?: string; ban?: ShownBan }
+export interface LobbyLoginReply { status: number; ticket?: string; ban?: ShownBan; tooMany?: TooManyTries }
+/** PSYNC-2 (a browser adaptation): the wait the service named in whole seconds, null where it named none. */
+export interface TooManyTries { waitS: number | null }
 
 /**
  * The requests the states send, as the page's service answers them (the transport is ours; each status is the Medius
@@ -237,7 +240,7 @@ export interface LobbyService {
   /** State 3's text filter on the name: `result` below 0 refuses it. Absent: `NAME_FILTER_PLACEHOLDER`. */
   filterName?(name: string): Promise<{ result: number }>;
   /** State 3's AccountRegistration. */
-  register(q: { name: string; password: string }): Promise<{ status: number }>;
+  register(q: { name: string; password: string }): Promise<{ status: number; tooMany?: TooManyTries }>;
   /** State 16's connection to the lobby server with the session's ticket: false is the callback's -1. Absent: `LOBBY_SERVER_ADAPTATION`. */
   enterLobby?(ticket: string | null): Promise<boolean>;
   /** State 0x12's SessionEnd for a session that holds a ticket. Absent: ended here only. */

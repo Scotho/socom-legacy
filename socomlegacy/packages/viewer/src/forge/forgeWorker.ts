@@ -1,3 +1,4 @@
+import '../threeMeetingPlacesInstall';   // FIRST: three's meeting places closed before any three code runs (XBOX-PERF piece 3, a browser adaptation)
 import { libraryProps, type LibraryProp } from './library';
 import { HttpAssetSource, mapName, parseZdb, type AssetSource } from '@s2u/archive';
 import type { Rgba } from '@s2u/gs';

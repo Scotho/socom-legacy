@@ -47,7 +47,7 @@ the source and the instructions (pass with findings).
 | R155.12 | **Our Horizon is no evidence of the ladder**: it stores the record (`MLS.cs:500-537`), acknowledges and drops the ladder post and answers the ranking page empty (the live checkout's `Medius150Replies.cs`; at the pin both were unhandled, research 97 R97.3), and its simulated position is a constant (`DbController.cs:1071-1079`: index 1 of 1). What Sony's server did with a post -- whether it checked one -- is unobservable | nothing of our service is copied from it | §1.4 |
 | R155.13 | **The plan for our server**: the match server reports each round's and each match's result itself, from the room's own events; the services compute the rating and the counters with the original's arithmetic and write record and ladder entry in one atomic change that carries each account's high-water mark (match, round) and last audit entry, so a result is applied once and in order, queued off the rooms' ticks; the ranking is an in-memory order over the store. The record, the arithmetic, the ranks, the icons and the pages stay the original's; who computes, and when it is written, change | SVC-07, SVC-12c, SVC-13 brought to it; six new blocks | §4 |
 | R155.14 | **The build order**: three sprints after the match's start -- (A) a match adds to the record, (B) the ladder and the ranks show, (C) gates, limits and the proven level -- 19, 14 and 10 points, six new blocks (SVC-12d, SVC-13a, SVC-15a, SVC-23a, ONL-30a, ONL-34) | for the controller to carry into SPRINTS.md | §5 |
-| R155.15 | **Twelve owner's calls**, each with its options, a recommendation and the default the build takes meanwhile | HUMAN_TASKS H86 | §6 |
+| R155.15 | **The owner's calls**, each with its options, a recommendation and the default the build takes meanwhile | HUMAN_TASKS H86 | §6 |
 
 ## 1. What the original records
 
@@ -407,7 +407,7 @@ a page    my position | the podium | a page of the ladder | a player's info   --
 - **A page never reports a result.** The console's posts of §1.3 are not operations a page can use to move a rating
   or a counter. What a player owns in his record -- the hometown, the description, the gender (ONLINE OPTIONS, OPT-15)
   -- is a separate operation that can write those fields only; the tag and the clan's name are the clan service's.
-  This is the one deliberate departure from the original (SVC-07's standing owner call; §6 call 1): on the console
+  This is the one deliberate departure from the original (SVC-07's standing owner call): on the console
   each client computed and posted its own rating, and nothing in the client shows a server checking it.
 - **Which rooms report**: a game made through the game list (SVC-06, SVC-07a) whose every seat is an account. The
   rooms a page joins directly by map (the entry OT.R9 keeps; guests) never report.
@@ -460,40 +460,13 @@ a page    my position | the podium | a page of the ladder | a player's info   --
   document: a bug) -- move the result to a dead-letter file beside the journal, tell the operator, and go on. A retry
   is safe because of the mark: a result that was in fact written before the failure was reported is refused as
   already applied. Tests: each of the three, with a stub store that throws it once.
-- **The audit ledger**: one line a result and account in an append-only file beside the store, which the game never reads;
-  moderation does (a match voided, §4.5), and it answers "what happened to my rating". How long it is kept is SVC-04's
-  retention call. **It must not drift from the store**: the line is outside the store's atomic change, so a crash
-  between the commit and the append would leave an applied result with no line, and the void works from the ledger.
-  The plan closes it this way: each account also holds, inside the same change as its mark, its **last audit
-  entry** (the entry of the result that set the mark, below); the line is appended after the commit; and when the
-  server opens, every account whose last audit entry's mark is not the ledger's last line for it has that line
-  appended from the stored entry. One entry an account keeps the document bounded. Test: a crash injected between the
-  commit and the append, then an open: the ledger holds the line exactly once.
-- **What a line holds**, so that a void is defined (§4.5): the result's mark, the account's own part of the result's
-  input (its seat of the `RoundResult` with the sides' values, or of the `MatchResult`) and everything needed to put
-  its record back -- for a round, the
-  rating before and after; for a fold, every counter's value **before** and the amount added, and for the two fields
-  that are not sums their before-values: the bonus objectives (**replaced** by the fold, §1.1) and the hit percentage
-  (a **running mean**, recomputed from the games count) -- and the games count before.
-- **What a void can and cannot restore.** A void takes a named match's results out, newest first. If no later result
-  touched any of its accounts, it restores them exactly: each rating, counter, bonus-objectives field and hit
-  percentage to its before-value. If later results did, it can restore exactly only what is a sum -- the counters, by
-  subtracting the match's amounts -- and it **cannot** give back "the ladder as if the match never happened": the
-  later rounds' expectations were computed from ratings that included the voided changes, a later fold has replaced
-  the bonus objectives, and a later hit percentage averaged over the voided match's value with a rounding that cannot
-  be undone. For those the void subtracts the match's own rating changes, keeps the later bonus objectives, and leaves
-  the hit percentage as it stands -- each noted in the void's own audit line. A full recomputation (replaying every
-  later result from the ledger's inputs, which moves other players' ratings too) is possible from what a line holds,
-  and is the owner's to ask for (§6 call 12).
+- This part isn't published.
 
 ### 4.3 A leave, a disconnect, a late joiner
 
 The original (§1.3, §2.1): a player gone before a round's end is in no calculator -- no loss for that round, the
 earlier rounds' changes kept -- and a player gone before the match's end never folds its counters; a player who
-joins a running game is a ghost until the next round (left out), and from then on his changes are halved. Reproduced
-exactly, quitting a lost round costs nothing. The room can do better without changing the arithmetic: it knows who
-held a seat when the round began, and `Room.takeOver` already hands a returning player his seat and row. Which of the
-two the ladder follows is the owner's (§6 call 7); the late joiner's half and the ghost's exclusion are kept as read.
+joins a running game is a ghost until the next round (left out), and from then on his changes are halved. The late joiner's half and the ghost's exclusion are kept as read.
 
 ### 4.4 The store
 
@@ -504,7 +477,7 @@ two the ladder follows is the owner's (§6 call 7); the late joiner's half and t
   and their last audit entries, in one change; (2) the record's codec (SVC-12c): read a record (a blob that is not
   `'E'` is the default of R155.1), write one; (3) on each account, two new fields -- `lastResult` (the high-water mark)
   and the last audit entry (§4.2) -- under a schema version 2 with its migration; (4) beside the store, two
-  append-only files, the results journal and the audit ledger (§4.2); nothing else on disk. *(Corrected 2026-10-04, on
+  append-only files, the results journal and the audit ledger; nothing else on disk. *(Corrected 2026-10-04, on
   review: it read "nothing else on disk" while §4.2 wrote a mark beside the records.)* **The ladder's order is not stored**: it is an array in memory of the ranked
   accounts by rating, descending, rebuilt when a result made it stale. A position is an index, the total its length,
   a page a slice. At 10,000 accounts a rebuild sorts 10,000 pairs -- a few milliseconds.
@@ -515,8 +488,7 @@ two the ladder follows is the owner's (§6 call 7); the late joiner's half and t
   the lower account id first; an account ranked from its first login at 1000, as the client's own behaviour had it
   (§1.1) -- the second is the owner's call 5.
 - **Scale.** The document is rewritten whole per change (research 131 §7): with results, one change a round a room.
-  An account was estimated here at about 0.6 KB of JSON; its mark adds some 60 bytes and its last audit entry -- a
-  fold's before-values and amounts, about forty numbers with their keys -- about 1 KB more, so an account is about
+  An account was estimated here at about 0.6 KB of JSON; its mark adds some 60 bytes and its last audit entry about 1 KB more, so an account is about
   1.6 KB and 5,000 accounts about 8 MB a write (estimates, not measured). Research 131 §7 moves the store to an
   embedded database behind the same methods "past a few megabytes": with the results' fields that comes at some
   2,000 accounts rather than 5,000 -- and the queue of §4.2 keeps that write off the rooms' ticks either way. The marks and entries are bounded (one
@@ -525,23 +497,7 @@ two the ladder follows is the owner's (§6 call 7); the late joiner's half and t
 - **The lobby's medal and rating** (the player state's +0x42 and +8, §2.3) come from the server's record when a seat
   joins and after each round, not from the page.
 
-### 4.5 Abuse limits
-
-What the original did, all of it in the client (R155.3, R155.5, R155.7): respawn and LAN games change nothing; K is 3
-a player, so a one-on-one moves a rating by less than 6 a round (3 between equal ratings), while uneven sides move
-more -- one player beating three at equal ratings gains 18 (§2.1); the expectation makes beating a much weaker friend worth 1; the
-floor is 200; a late joiner gets half. **And no more**: the counters have no guard (two friends in a password game
-can trade kills for the KILLS line, which is not the ladder's key); a loss can be dodged by leaving; and each console
-posted its own record, so a modified client could post any rating. The last is closed by §4.1. For the rest the
-options are the owner's (§6 calls 2, 3, 7), each a rule the results operation applies before it computes -- a
-password game not counted, a minimum of players a side, a minimum round length -- plus two that change no rule: the
-audit ledger notes when both sides' seats share an address (noted, not refused: a household is legitimate), and the
-operator can void a match, taking its own changes back out (SVC-23a) -- exactly only while no later result has touched
-its players (§4.2, "What a void can and cannot restore"); who may void, and on what evidence, is §6 call 12. The `oop9` medal (§2.3) is cosmetic and kept
-with the port of the player state unless the owner says otherwise.
-
-*([2026-10-05, OT.R22] What these limits do not stop, and where the round, the result's path, the accounts and the
-services are otherwise weak, is web research 169 -- its §5 for boosting and collusion; the owner's row is H89.)*
+This part isn't published.
 
 ### 4.6 What a profile shows
 
@@ -569,7 +525,6 @@ practical point: the ladder will hold test matches before the first release open
 | position, total, the ranking page's requests and rows (§2.2) | the order is the services' memory; ties and who is ranked are named stand-ins |
 | the five ranks, their names, bands and images; the gate's four tiers; the page computing them from position and total (§2.3) | nothing -- unless the owner re-scales (§6 call 4) |
 | every screen of §3, from its dialog record | the lobby's medal and rating come from the server's record |
-| a leave costs nothing; no minimum; password games count; no season (§1.3, §4.5, §4.7) | only by the owner's calls (§6) |
 
 ## 5. The build order (R155.14)
 
@@ -585,13 +540,13 @@ when the owner has read this (below). All of it is after the match's start (spri
 | A2 | SVC-13a | the rating as a pure function and its unit tests, from §2.1; the s4 round as its first golden | M | -- | *new* (sliced from SVC-13) |
 | A3 | SVC-12d | the room counts what the record needs and hands over `RoundResult` and `MatchResult` -- enqueued, never committed inside its tick (§4.2); at the match's end the fold, then the last round | M | SVC-07a, SVC-12a, SVC-13a | *new* |
 | A4 | SVC-12c | the record's codec and the record as the server writes it | M | SVC-04, SVC-12a | brought: the server writes it; no client post |
-| A5 | SVC-07 | the results operation: the schema's version 2 and its migration first; the journaled queue off the tick and its worker, with what it does on `stale`, an I/O failure and `format`; the per-account mark; the one change with each account's last audit entry; the audit ledger and its reconciliation at open (§4.2) | L (M of it left after SVC-07a; the queue and the migration may make it L again -- the controller's to size) | SVC-07a, SVC-12c, SVC-12d, SVC-13a | brought |
+| A5 | SVC-07 | the results operation: the schema's version 2 and its migration first; the journaled queue off the tick and its worker, with what it does on `stale`, an I/O failure and `format`; the per-account mark; the one change with each account's last audit entry (§4.2) | L (M of it left after SVC-07a; the queue and the migration may make it L again -- the controller's to size) | SVC-07a, SVC-12c, SVC-12d, SVC-13a | brought |
 | B1 | SVC-13 | position, total, the podium and the page; the tier functions' tests | L | SVC-12c, SVC-13a | brought: the rating is known; the order is ours |
 | B2 | SVC-15a | PLAYER INFO's lookup: the record served, the status; no friends | S | SVC-12c, SVC-13 | *new* (sliced from SVC-15) |
 | B3 | ONL-30a | PLAYER RANKING, PLAYER INFO, the menu's top ten | M | SVC-13, SVC-15a, ONL-09 | *new* (sliced from ONL-30) |
 | B4 | ONL-34 | the medal: beside the name on sixteen dialogs (first, the decode of `ActivateMedalOfMerit` and of SOCOM II ONLINE's `DisplayMedalOfMerit`), in the game lobby's lists; the two valves | M | SVC-13, ONL-09, ONL-16a | *new* |
 | C1 | SVC-14 | the gate: a game or room refuses a rank outside its bits (525) | M | SVC-13, SVC-14a | stands; call 10 |
-| C2 | SVC-23a | the ladder's limits as ruled, and the void of a match as §4.2 defines it | M | SVC-07, SVC-13 | *new* (sliced from SVC-23); calls 2, 3, 7, 11, 12 |
+| C2 | SVC-23a | not published | M | SVC-07, SVC-13 | *new* (sliced from SVC-23) |
 | C3 | SVC-12b | the record against a live one: the proven level | M | SVC-12a, PLAT-36 | stands; its mapping is now a reading (§1.1) |
 | C4 | ONL-19 | the scoreboard's online fields | S | SVC-06, SVC-08 | stands; it shows no rank |
 
@@ -613,10 +568,7 @@ ONL-20 (sprint 23) stands and needs nothing of the ladder: its YOUR STATS is §1
   ONLINE menu's top ten lists them, PLAYER INFO shows the record's fields, and each player's medal stands beside his
   name on the online screens and beside both names in the game lobby.
 - **Sprint C -- gates, limits, the proven level** (C1-C4; 4 tasks, 10 points; after B; each item waits on its call
-  or its window). *Done means:* a game restricted to Lieutenants refuses an Ensign with 525; a match the ruled limits
-  exclude leaves both records unchanged and says why in the audit ledger; the operator voids a match no later result
-  has touched and its players' records and the ladder are as they were before it, and voids one a later result has
-  touched and gets exactly §4.2's partial restore, each part named in the void's audit line; a recomp record read after a local match equals SVC-12a's output for the same events.
+  or its window). *Done means:* a game restricted to Lieutenants refuses an Ensign with 525; a recomp record read after a local match equals SVC-12a's output for the same events.
 
 **Promoting the six new blocks** (when the owner has answered H86): each `####` heading under "Proposed" becomes a
 `###` block in its segment's Tasks; each parent's Dependencies gains its slice (SVC-13 -> SVC-13a, SVC-07 -> SVC-12d,
@@ -625,35 +577,22 @@ capability matrix, SPRINTS.md's sprints and the graph test's count of active tas
 
 ## 6. The owner's calls (R155.15)
 
-*2026-10-04, answered (OT.R33):* the owner -- "it is to use it's best judgement were not derivable from main gmae. All
-games count that are > 4 people when the match started. No less. Banned account is excluded from leaderboard entirely.
-People who quit still have their match and history recorded when the server writes it at the end." So call 2 and call
-3: a game counts when more than four players were in it at the match's start (read as five or more), whatever its
-room; call 7: option (b), no penalty; call 11: a banned account off the ladder and out of its total; calls 1, 4, 5, 6,
-8, 9, 10 and 12: this note's recommendation in each row stands as the build's rule.
+This part isn't published.
 
 Each is a row of H86 by its short name. "Default" is what the build takes until the call is ruled: the original's
-behaviour wherever it is known (HUMAN_TASKS, the convention) -- with three exceptions. Call 1's default is OT.R18's own
-reading (the match server reports). Calls 8 and 10 default to **parked**, not to the original: the original has a clan
+behaviour wherever it is known (HUMAN_TASKS, the convention) -- with exceptions. Calls 8 and 10 default to **parked**, not to the original: the original has a clan
 ladder and gates games by rank, and both are parked by standing rulings -- the clans with OT.R6 (the CLAN RANKING row
 drawn and inert, OT.R8), the gate with SVC-14's OT.R6 parking. Call 8 is therefore the confirmation of a standing
-ruling, not a new decision; call 10 asks when the parked gate comes back. Calls 11 and 12 concern what the original's
-server did, which is unobservable; their defaults are "nothing removed, nothing voided" until the owner says.
+ruling, not a new decision; call 10 asks when the parked gate comes back. 
 
 | # | call | the question and the options | recommended | default meanwhile |
 |---|---|---|---|---|
-| 1 | LADDER-AUTHORITY | Who reports a result: (a) the match server, from the room's own events; (b) each page, as each console did | (a): a browser page cannot be trusted with its own rating | (a); (b) is not built |
-| 2 | LADDER-COUNTS | Which games move the rating and the record: (a) every online game with respawn off, public or password (the original); (b) public games only; (c) only games in rooms marked ranked | (b) for the first release | (a) |
-| 3 | LADDER-MINIMUM | The smallest game that counts: (a) none -- one a side counts (the original): K = 3 a player keeps a one-on-one's round under 6 points (3 between equal ratings), but a lopsided game is not small -- one player beating three at equal ratings gains 18 a round (§2.1); (b) two a side; (c) four a side; (d) a minimum per side and sides of equal size; and whether a round under some seconds counts | (b), no time rule: it removes the one-on-one a pair of friends can farm, and with it the largest lone-winner swings | (a) |
 | 4 | RANK-SCALE | The ranks' bands: (a) the original's rule exactly -- under 12 ranked all are Admirals, the first Lt. Commander needs 47 ranked, the first Captain 226 (§2.3); (b) re-scaled for a small population (bands by share alone, the Admirals a share too) | (a) now; look again when the ladder passes 250 | (a) |
 | 5 | LADDER-ENTRY | Who is on the ladder: (a) every account from its first login, at 1000 (what the console client did); (b) an account from its first counted round. And equal ratings: the lower account id first, or the one who reached the rating first | (b), the lower id first: with (a) the first ten to register are the first Admirals | (a), the lower id first |
 | 6 | SEASONS | (a) none (the original shows none); (b) one wipe when the first release opens to the public; (c) seasons of some months, each reset to 1000 | (a) and (b) | (a); nothing is wiped without your word |
-| 7 | QUIT-COST | A leave or a dropped connection during a round: (a) the original -- the leaver is in no calculation: no loss for that round, earlier rounds kept, the match's kills and game never recorded; (b) the seat is scored in that round as it stood when it left, its counters folded at the match's end as of the leave, and a return within the round takes the seat back; (c) (b) and a penalty | (b) | (a) |
 | 8 | CLAN-LADDER | **The confirmation of a standing ruling, not a new decision.** CLAN RANKING and the clan's rating: (a) in with the players' ladder (the original has it); (b) parked with the clans, as OT.R6 already parks them (a clan has a value only from eight members, §1.3) | (b): confirm the ruling | parked (OT.R6); the row drawn and inert (OT.R8) -- the ruling's, not the original's |
 | 9 | PROFILE-PRIVACY | What a profile shows: (a) as the original -- record, hometown and description to anyone logged in, and where a player is to friends, roommates and anyone reading the ladder; (b) whereabouts to friends and roommates only; (c) hometown and description off until the name rules are ruled (H85). And whether the web site gets a ladder page (new; the site is yours) | (b); the texts under H85's rules; no web page for the first release | (a); the texts under H85's default; no web page |
 | 10 | RANK-RESTRICTIONS | The gate on rooms and games (SVC-14): (a) with the ladder (sprint C), rooms as OC-4 ruled; (b) parked -- the row and the icons drawn, the choice kept and listed, nothing refused | (a) in sprint C, after the ladder shows: the gate judges by `FUN_002eae20`'s tier, which has no top-ten rung (§2.3), so from 12 ranked the tiers already differ from the medals -- on a ladder of 14, position 1 is tier 3, positions 2-3 tier 2, the rest tier 1, and an Admiral there would be refused by a Captain-only game. A player should see his medal and the ranking page before a gate he cannot read from his medal refuses him | (b), by SVC-14's OT.R6 parking (not the original, which gates) |
-| 11 | LADDER-BANNED | Whether a banned account, or one whose results were voided, stays on the ladder and in its total. The total moves every medal (`p` divides by it, §2.3), so the choice moves other players' ranks. (a) it stays ranked and counted, its rating as it stands (nothing in the client removes anyone; what Sony's server did is unobservable); (b) hidden from the podium and the page while banned, still counted in the total; (c) out of the order and the total while banned, its rating kept and its place restored if the ban is lifted; (d) as (c), and an account whose results were voided starts again at 1000 | (c): a banned player should not hold a place or an Admiral's medal, and keeping the total honest keeps everyone else's medal right; a void alone removes no one (its results are taken out, §4.2) | (a): no ban exists until SVC-23 builds one, and nothing is removed without your word |
-| 12 | VOID-AUTHORITY | Who may void a match, and on what evidence (SVC-23a; the original has no void -- a console's post was final as far as the client shows). Who: (a) you only; (b) you and the moderators you name (no moderator role exists yet; it would be SVC-23's, beside its reporting path); (c) a rule, automatically (say, both sides from one address). Evidence: the audit ledger's lines (the shared-address note, a result's counts), a player's report with the match named, a recording or a capture. And what a void restores when later results touched the players (§4.2): (i) the partial restore -- the match's own changes subtracted, nothing recomputed; (ii) a full recomputation of every later result, which moves other players' ratings too | (b) on the ledger's evidence plus a named report, each void recorded with who, why and the evidence in its own audit line; no automatic void; (i) | no void is performed: the tool is built and tested (SVC-23a), and used only on your word, each time |
 
 ## 7. What this note corrects
 
@@ -683,7 +622,6 @@ then.
 | `JOIN_IN_PROGRESS_READING` | the room's "joined after the match began" | the player state's +0x43 not being -1 (game +0xcd at the join, §2.1) | a two-console run on the local stack: join a started game, read +0x43 and the next round's post | *note only* |
 | `HEAD_SHOT_COUNT_PLACEHOLDER` | a kill by a head hit | which hits the block's +0x00 counts: the hit paths at D:L459528-459680 are not read | that read (SVC-12a) | *note only* |
 | `BONUS_OBJECTIVE_COUNT_PLACEHOLDER` | 0 | the writer of the block's +0x34 is not found | a search of the block's +0x34 writers (SVC-12a) | *note only* |
-| `RESULT_AUDIT_RETENTION_PLACEHOLDER` | kept whole | how long the audit ledger is kept | SVC-04's retention call (the owner's) | *note only* |
 | `STATS_DEFAULT_GENDER_PLACEHOLDER` | 0 | the default record's +0x03 bit 0 when a server substitutes the default: the original takes the **local** console's valve `PLAYERGENDER` (S:0x3f5b40, D:L198213-198214), which a server has not, and which value is which sex is not read (`packages/central/src/statsRecord.ts`, MU-12a; both s4 consoles carried 0) | the valve's writer on ONLINE OPTIONS (OPT-15) and its two captions | *moved 2026-10-11 (SVC-12e): one name with the codec's default, `false` in `stats/accountStats.ts`; its row is research 261 §6's (§11 (b)), this one history* |
 | `STATS_TEXT_ENCODING_READING` | latin1 (a byte is the character of its code) | the record's texts' character set past ASCII (the software keyboard's set, research 119); the codec carries every byte one for one and refuses a character above 0xff (`statsRecord.ts`, MU-12a) | the keyboard's glyph table against the font's | *moved 2026-10-11 (SVC-12e): folded into the one codec, `stats/accountStatsCodec.ts`, the same rule; its row is research 261 §6's (§11), this one history* |
 

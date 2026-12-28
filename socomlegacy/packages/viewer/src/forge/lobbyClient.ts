@@ -1,6 +1,6 @@
 import type { ArmoryData } from '../armoryData';
 import type { ArmoryExit } from '../armoryState';
-import { seatWelcome, type GameLobbyHandOff } from '../gameLobbyHost';
+import { adoptedWelcome, queuedWelcome, returnedWelcome, seatWelcome, type GameLobbyHandOff } from '../gameLobbyHost';
 import { NetClient, type NetWalk, type WebSocketLike } from '../net/client';
 import type { ClientEvent, ServerEvent } from '../net/protocol';
 import type { ForgeLobbyChatLine, ForgeLobbyDeps, ForgeLobbyRequest, GameLobbyEvent } from './lobby/deps';
@@ -18,7 +18,7 @@ import { moddedMembersOf } from './lobby/packCheck';                   // CMV-6:
  *
  * - **Where**: the page's own origin -- `../connectHost` `accountServiceBase` for the routes and `pinnedMatchSocket`
  *   for the socket (the page passes them in) -- since a request may carry the login's bearer and the hello the host
- *   ticket (HARD-SEAT, research 169 measure 7: `server=` only under a development build's `?devtools`, which `?devmode` sets).
+ *   ticket (HARD-SEAT, an unpublished note: `server=` only under a development build's `?devtools`, which `?devmode` sets).
  * - **The hello**: `NetClient`'s own forge options (`../net/client` `NetOptions.forge`, `forgeAccount`; FG-34, the
  *   online lane's): the hello takes `forge: { id, ticket? }` (the HOST ticket, the creator's page only) and the account's
  *   login ticket as its own `ticket` (a signed-in seat's name), and names no game.
@@ -128,6 +128,7 @@ const GUEST_WORDS: Record<string, string> = {
   limited: 'too many guest passes asked from here: wait a few minutes, or sign in',
   full: 'the server holds all the guests it can: try again later, or sign in',
   names: 'the server could not name a guest: try again',
+  closed: 'nobody plays on this server without an account: sign in',
   address: 'the server could not tell where this page is from: sign in to play',
 };
 /**
@@ -711,6 +712,8 @@ export class ForgeLobbySession {
     if (this.launched && this.after.length < AFTER_LAUNCH_KEPT && ev.type !== 'welcome') this.after.push(ev);
     switch (ev.type) {
       case 'welcome': this.welcome = ev; break;
+      // A seat freed in a full lobby makes the next in line a player (and an idle one is moved out): the match is handed that welcome.
+      case 'promoted': case 'demoted': this.welcome = queuedWelcome(this.welcome, ev); break;
       case 'gameLobby':
         this.view = ev;
         // H460 fix 2, the slow page: the session still holds the client (no hand-off yet) and the room came back to its
@@ -737,8 +740,9 @@ export class ForgeLobbySession {
     for (const cb of [...this.launchCbs]) cb();
   }
 
-  /** H460 fix 2: no launch now -- nothing of the last one kept (its events, its round start); the welcome stays. */
+  /** H460 fix 2: no launch now -- nothing of the last one kept (its events, its round start); the welcome is the returned room's (`returnedWelcome`). */
   private unlaunch(): void {
+    this.welcome = returnedWelcome(this.welcome, this.after);
     this.launched = false;
     this.abandonedSince = false;
     this.after = [];
@@ -788,8 +792,9 @@ export class ForgeLobbySession {
    * H460 fix round 2 (the main controller, 2026-11-15; a browser adaptation, product track): the client back from the
    * match after a FULL GAME (`./match` `ForgeMatch.release`), as the briefing room's lobby socket takes its own back
    * (`../lobbyMatch` `matchOver`, `GameSocketHost.adopt`): held and listened to again, no launch now (`unlaunch`), the
-   * room's returned view set and told to the lobby's listeners. The welcome is KEPT: the next launch's `handOff` builds
-   * its welcome from it (`seatWelcome`), as the briefing room's socket keeps its welcome across a match. A session the page
+   * room's returned view set and told to the lobby's listeners. The welcome is kept as the briefing room's socket keeps its
+   * own: named by the seat the client has now (`adoptedWelcome`: one given or taken away during the match), with nothing of
+   * the last round (`unlaunch`), and the next launch's `handOff` builds its welcome from it (`seatWelcome`). A session the page
    * already ended takes nothing: the client is closed.
    *
    * H460 fix round 3 (the fresh review's finding 2): the client rebound to the lobby's idle walk, as `../gameLobbyHost`
@@ -805,6 +810,7 @@ export class ForgeLobbySession {
     this.held = client;
     this.detach();
     this.off = client.on((ev) => this.event(ev));
+    this.welcome = adoptedWelcome(this.welcome, client);
     this.unlaunch();
     this.view = view;
     for (const cb of [...this.lobbyCbs]) cb(view);

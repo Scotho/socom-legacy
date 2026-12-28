@@ -3,7 +3,7 @@ import { rdrReal } from './tuning';
 import { weaponRumble, type WeaponRumble } from './weapons';
 import { entersFront, segmentHits } from './segment';
 import { isShotSurface } from './ray';
-import { surfaceWord, SURFACE_SIDE } from './collision';
+import { polygonNormal, surfaceWord, SURFACE_SIDE } from './collision';
 import { CLUTTER_PATH_ROOT } from './clutterCollision';
 import { R0004_NODE_NAME_PREFIX } from './r0004MapPatch';
 import type { Grid } from './grid';
@@ -359,7 +359,7 @@ const records = (script: RdrNode, key: string): RdrNode[][] => {
 };
 
 /** `zweapon.rdr` -> the throwable `name`'s record, scaled as the weapon loader (decomp 322406-322700) scales it. */
-export function throwableRecord(script: RdrNode, name = 'M67'): ThrowableRecord {
+export function throwableRecord(script: RdrNode, name = 'M67', ammunition?: string): ThrowableRecord {
   const record = records(script, 'ZWEAPON').find((r) => rdrGet(r, 'InternalName') === name);
   if (!record) throw new Error(`zweapon.rdr has no weapon ${name}`);
   const where = `zweapon.rdr ${name}`;
@@ -367,7 +367,8 @@ export function throwableRecord(script: RdrNode, name = 'M67'): ThrowableRecord 
   const optional = (key: string, fallback: number, scale = 1): number => (rdrGet(record, key) === undefined ? fallback * scale : n(key, scale));
   const ammoTypes = rdrGet(record, 'AMMO_TYPES');
   if (ammoTypes === undefined) throw new Error(`${where} has no AMMO_TYPES`);
-  const ammo = text(ammoTypes, 'NAME', `${where} AMMO_TYPES`);
+  // FIRE_WEAPON selects +5 independently of the weapon at +6 (FUN_0025ccb0 D:L107197-107203).
+  const ammo = ammunition ?? text(ammoTypes, 'NAME', `${where} AMMO_TYPES`);
   const round = records(script, 'ZAMMO').find((r) => rdrGet(r, 'InternalName') === ammo);
   if (!round) throw new Error(`zweapon.rdr ZAMMO has no ${ammo}`);
   const at = `zweapon.rdr ZAMMO ${ammo}`;
@@ -657,22 +658,19 @@ export type ThrowAnimKey = keyof typeof THROW_ANIMS;
  * read at each clip's release frame, the game frame k = ceil(`releaseSeconds` / `GAME_FRAME_DT`) -- the clip clock
  * k x `GAME_FRAME_DT`, when the original's `+0x87c` countdown reaches 0 (`FUN_005802b0` D:L441904; D:L476883-476885)
  * and its launch reads the posed hand's local (2, 0, 0) (D:L477060-477067; r0004 0x5c9538-0x5c9590) -- a lean toss
- * under the held lean the page draws (`traversal.ts`: the lean clip at its last key). LATER 1428 (reading of the PORT,
+ * under the held lean the page draws (`traversal.ts`: the lean clip at its last key). The left lean's toss leaves the
+ * LEFT hand (`+0x2f8`; `grenadeCore.ts` `letGo`): its row *was* the right hand's, (-3.940, 12.096, -1.445), a wrong
+ * reading (the test posed `rhand` for every clip); the original's recorded left-lean hand is (-7.8, 11.5, -6.1). LATER 1428 (reading of the PORT,
  * pending review; `standToss`'s T / `GAME_FRAME_DT` = 31.98, so its k = 32 rests on `GAME_FRAME_DT`'s reading to 0.05%):
  * *was* the first 1/60 s frame whose clip clock reached `releaseSeconds`, a render grid, not the game's (the
  * half-pressure toss's posed hand then launched ~1% fast against PADR1-PC2's L1). It is the port's derivation from the
  * disc's clips, a reading of the PORT's pose, not of
  * the original's code: the original's clearance starts at `THROW_ANIMS`' table point and samples no bone (r0004
  * `0x54e6f0` through `0x585280`, research 256 §5.3; first read in r0001 as `FUN_0057fce0` D:L441731-441772 and
- * `FUN_005499e0` D:L414008-414054, superseded under OT.R97). The room's start-tie (`room.ts` `throwGrenade`,
- * an ADAPTATION, SVC-23b's re-anchored to the hand) takes `ROOM_START_TIE_RENDER_GRID_ADAPTATION` (these values on the
- * render grid) until LATER 1428's page half lands, then these.
+ * `FUN_005499e0` D:L414008-414054, superseded under OT.R97).
  *
- * The exposure: the page samples the hand once a render frame (`Play.partPoint`, not yet at k x `GAME_FRAME_DT`:
- * LATER 1428's page half, owed), and near the release the hand moves about 4 to 8 units a game frame (the standing
- * throw's), so a line from a value here to the page's own sample spans at most about one game frame's travel -- the game
- * frames either side are held for a page whose sample falls one frame off -- with both ends on the same side of a wall
- * except at a face. A pistol hand's clips (`PISTOL_HAND_ANIMS`) are not measured: for them only the table point and these
+ * The page throws from the release frame's pose at every picture rate (LATER 1428's page half: `throwPose.ts` `openAt`,
+ * `Play.setPoseMoment`). The frames either side stand here for the hand's path. A pistol hand's clips (`PISTOL_HAND_ANIMS`) are not measured: for them only the table point and these
  * rifle poses stand. Held by `packages/viewer/test/posedReleaseHand.disc.test.ts` (dev disc, within 0.05).
  */
 export const POSED_RELEASE_HAND_READING: Readonly<Partial<Record<ThrowAnimKey, readonly [before: V3, release: V3, after: V3]>>> = {
@@ -682,28 +680,27 @@ export const POSED_RELEASE_HAND_READING: Readonly<Partial<Record<ThrowAnimKey, r
   proneThrow: [[1.938, 6.691, 9.173], [3.631, 9.892, 8.467], [5.172, 14.083, 4.660]],
   proneToss: [[4.217, 9.289, -7.550], [1.868, 6.849, -8.990], [0.843, 5.044, -9.107]],
   peekRightToss: [[9.416, 9.519, -4.260], [8.454, 10.810, -5.475], [8.454, 11.087, -5.671]],
-  peekLeftToss: [[-4.212, 11.978, -1.397], [-3.940, 12.096, -1.445], [-3.643, 12.222, -1.445]],
+  peekLeftToss: [[-7.797, 11.574, -5.915], [-7.721, 11.677, -6.005], [-8.419, 10.879, -5.271]],
 };
 
 /**
- * [adaptation] The room's START-TIE candidate hands (`room.ts` `throwTied`, LANE-KILL B-06, SVC-23b's wall lines
- * re-anchored to the hand -- no original): the page's posed release hand as the PAGE samples it today, on the 1/60 s
- * render grid (`Play.partPoint` once a render frame: the first 1/60 s frame whose clip clock reaches `releaseSeconds`,
- * and the frames either side). These are `POSED_RELEASE_HAND_READING`'s values before LATER 1428 re-read it at the game
- * frame k x `GAME_FRAME_DT`. The main controller's ruling of 2026-11-24T01:21Z (LATER 1428, "B"): no server check is
- * loosened on a reading fix, so the room keeps these until LATER 1428's page half moves `Play.partPoint` to the game
- * frame; then this table goes and the room takes `POSED_RELEASE_HAND_READING` in the same merge. Held apart from the
- * reading by `packages/match/test/roomStartTieHands.test.ts`.
+ * The hand each of `GetThrowAnim`'s clips opens at in the original, in the actor frame (reading, pending review): recorded,
+ * r0004 in PCSX2, 2026-12-23, on the frame the hand opens with whole frames in the game's clock (the left lean's with a
+ * short one); the recordings and the clips' frames in research 85 §4.5. `standThrow` and `crouchThrow`, `standToss`:
+ * `arc-a-b.zip`; `proneThrow`, `proneToss`: `arc-c-and-dumps.zip`; the leans: `arc-lean.zip`. The soldiers of the 22
+ * multiplayer maps, posed by this port, are of two kinds: half open the hand here, to 0.05, half at
+ * `POSED_RELEASE_HAND_READING`'s release frame, 0.2 away (measured, research 85 §4.5 "Two kinds of body").
  */
-export const ROOM_START_TIE_RENDER_GRID_ADAPTATION: Readonly<Partial<Record<ThrowAnimKey, readonly [before: V3, release: V3, after: V3]>>> = {
-  standThrow: [[6.319, 22.051, -2.231], [4.240, 23.236, -6.407], [3.958, 22.002, -9.889]],
-  standToss: [[3.498, 13.317, -10.313], [3.283, 14.040, -10.304], [3.181, 14.323, -10.294]],
-  crouchThrow: [[5.284, 15.165, 1.691], [5.477, 16.404, -0.534], [5.408, 16.985, -3.021]],
-  proneThrow: [[2.587, 8.025, 9.075], [3.533, 9.756, 8.542], [4.762, 11.934, 6.988]],
-  proneToss: [[2.782, 8.037, -8.574], [1.892, 6.886, -8.980], [1.255, 5.870, -9.126]],
-  peekRightToss: [[9.435, 9.489, -4.226], [8.888, 10.242, -4.997], [8.457, 10.801, -5.468]],
-  peekLeftToss: [[-4.220, 11.975, -1.395], [-4.086, 12.033, -1.421], [-3.949, 12.092, -1.445]],
+export const RECORDED_RELEASE_HAND_READING: Readonly<Record<ThrowAnimKey, V3>> = {
+  standThrow: [3.97, 21.86, -10.21], standToss: [3.51, 13.26, -10.49], crouchThrow: [5.59, 16.42, -0.81],
+  proneThrow: [3.78, 9.84, 8.39], proneToss: [2.02, 6.80, -9.00],
+  peekRightToss: [8.57, 10.65, -5.50], peekLeftToss: [-7.81, 11.53, -6.12],
 };
+
+/**
+ * [adaptation] The Lightweight page's own standing throw's hand, in the actor frame (no original). Measured on the port: `match/test/gameFrameThrow.disc.test.ts`.
+ */
+export const LITE_STAND_THROW_HAND_ADAPTATION: V3 = [6.319, 22.051, -2.231];
 
 /** The `THROW_ANIMS` key of one of `GetThrowAnim`'s answers (`throwAnim`), or null for another clip. */
 export function throwAnimKey(a: ThrowAnim): ThrowAnimKey | null {
@@ -803,6 +800,16 @@ export function throwAnim(power: number, aimSin: number, stance: ThrowStance, sp
  * standing throw lets go 0.71 s in (`motion.rdr`'s `throw_whoosh` callback sits at phase 0.45, beside its 0.46).
  */
 export const releaseSeconds = (a: ThrowAnim): number => a.release * a.playback * ((a.frames - 1) / a.frames);
+
+/**
+ * When the hand opens, seconds from the request: `releaseSeconds` counted as the original counts it, down by a game
+ * frame's dt once a game frame (`+0x87c`: `FUN_005802b0` D:L441904, `FUN_005c1970` D:L476883-476886), so on the first
+ * whole frame at or past it -- the standing throw's 22nd, 0.734 s, where its bare time is 0.710. Reading, pending
+ * review, borne out by the recordings of r0004 for all seven clips (the left lean's with a short frame): the same frame, the hand to
+ * 0.2 (research 85 §4.5); a short frame in the original's own clock, now and then, opens it at the hand's other recorded
+ * place, which is not built.
+ */
+export const releaseFrameSeconds = (a: ThrowAnim): number => Math.ceil(releaseSeconds(a) / GAME_FRAME_DT - 1e-9) * GAME_FRAME_DT;
 
 /** The throw clip's whole play: keys 0 to n - 1 in `playback ((n - 1) / n)^2` seconds (`FUN_0028c4f0`, the one-shot rule). */
 export const throwClipSeconds = (a: ThrowAnim): number => a.playback * ((a.frames - 1) / a.frames) ** 2;
@@ -938,7 +945,7 @@ export const PASS_NUDGE = 0.0001;
 /** The first bounce's extra damping (`* 0.75`, flag bit 1 of `+4`, set by `SetProjectile` and cleared by the bounce). */
 export const FIRST_BOUNCE_DAMPING = 0.75;
 /**
- * VIGI-CEILING (MISSION OT.R140): an INTENTIONAL DIVERGENCE, the owner's [adaptation: Craig, relayed by the main controller
+ * VIGI-CEILING (MISSION OT.R140): an INTENTIONAL DIVERGENCE, the owner's [adaptation: Scotho, relayed by the main controller
  * 2026-11-23, "Soften the ceiling bounce"]. The original's flashbang thrown hard in Vigilance's low stone tunnels hits the
  * vault's ceiling and, through `HandleBounce`'s one damping of the whole reflected velocity, drops short (an r0004 capture
  * on a Shadow PC, the Shadow ledger's IQ-084, its record outside the repository; the port matched it on Shadow run 213). On
@@ -1081,13 +1088,20 @@ export const VOLATILE_CHAIN_TIMING_READING = 'next game frame' as const;
  */
 export const VOLATILE_CREDIT_READING = 'charge owner' as const;
 /**
- * The resting charge's hit geometry for a round: a sphere of 5 units about its position (`raySphere`); a muzzle inside
- * the sphere strikes it only facing it -- the direction's dot with (centre - muzzle) at or over 0 -- so a prone shooter
- * at the charge firing away from it does not set it off [placeholder: the claymore's and the PMN's `ModelName` bounds
- * and the original's collision surfaces that reach the interface are owed -- the row's "geometry reach owed", capture
- * B's claymore; research 235 §4, §7].
+ * The resting charge's hit geometry for a round (S2U-285; was `CHARGE_HIT_RADIUS_PLACEHOLDER`, a sphere of 5 units): the
+ * collision polygons of its own model. `CZProjectile::PreFireProjectile` (`FUN_003caf60` D:L320625-320646) gives a
+ * `Volitile` round's instance node the collision pieces of its first child -- the model's node -- and binds its damage
+ * interface there, so a round reaches `HandleImpact`'s dispatch (`FUN_003c8920` D:L319417-319418) only through those
+ * pieces. On the disc (each map's `WEAP_GEO.ZED`, read through `parseSceneGraph`; MP2, MP6 and MP72 the same) the
+ * claymore's are five quads, a box 3.0 wide, 3.0 high and 0.66 deep, open underneath; the PMN's seven, a hexagonal puck
+ * 1.47 across and 0.62 high. Posed at the charge's rest point turned about the vertical by its placer's facing
+ * (`FUN_005bc730` sets it with the SEAL's orientation, research 85 s9.7; the page draws it so, `grenade.ts`
+ * `createLive`). The round strikes the first face it enters from the front, as it meets any hull face (viewer
+ * `round.ts` BULLET_LINE_ONE_SIDED_READING) -- a muzzle inside the hull strikes nothing [reading, pending review;
+ * whether the round stops at the charge is `CHARGE_ROUND_PASS_READING`'s; whose round counts is
+ * `CHARGE_JUDGE_READING`'s; research 235 s4.1, s6].
  */
-export const CHARGE_HIT_RADIUS_PLACEHOLDER = 5;
+export const CHARGE_HULL_READING = 'model collision polygons' as const;
 /**
  * A round that strikes a charge goes on untouched: the charge is no surface of the round's walk (`penetrate`), so it
  * neither cuts the round's range nor stops it -- the round ends at the next real surface, which the shot's `to` names
@@ -1097,20 +1111,94 @@ export const CHARGE_HIT_RADIUS_PLACEHOLDER = 5;
 export const CHARGE_ROUND_PASS_READING = 'passes untouched' as const;
 
 /**
- * Where the unit ray from `from` along `dir` enters the sphere of `radius` about `centre` within `reach`: the distance
- * along it -- 0 when `from` is inside and `dir` faces the centre (`CHARGE_HIT_RADIUS_PLACEHOLDER`'s inside rule) --
- * or null when it misses, the sphere is behind, the muzzle is inside facing away, or the entry is past `reach`.
+ * Whose round sets off a resting `Volitile` charge online (S2U-285). `CZProjectile::OnWeaponHit` (`FUN_003c69c0`
+ * D:L318208-318214) queues the detonation online only on the console whose own player set the charge down (its `+4`
+ * bit 3: `CZKit::Fire` and the placing set it to "this body is this console's player", `FUN_005c5340`
+ * D:L479350-479364, `FUN_005bc730` D:L474035-474037). There, another player's round is not his round: it is the one
+ * that console fires for its copy of him -- `CRemoteCtrl::PreTick` (`FUN_005e6400` D:L497472-497495) takes one pull off
+ * the copy's count and fires the copy's kit from the copy's firepoint along the copy's body heading, the height of the
+ * line the byte the shooter's console sent: the fired round's direction y times 128 as a signed byte
+ * (`SaveFireMessage` `FUN_002bbf10` D:L160895-160916, the writer `FUN_002bd640` D:L161921-162073), read back over 128
+ * (`FUN_002be150` D:L162249-162460; research 193 s4.1 field 0x7d, s13). No line to the point under the shooter's
+ * reticle, and no cone (neither `CZKit::Fire` nor `CZWeapon::Fire` `FUN_003d2d70` D:L325541-325699 turns its direction).
+ * So the room judges a charge by its owner's own round as fired, and by the copy's round for everyone else
+ * (`copyRoundDir`; the owner's OT.R266, 2026-12-22) [reading, pending review: the copy is taken where the shooter is, from his own muzzle, and facing as he faces at the
+ * shot -- its eased position and turn, the 16-bit heading, the byte's send policy and the tick the pull is replayed on
+ * are not modelled; a turret's round keeps its own line (the copy fires the turret's); a departed owner's charge is
+ * judged as another's; research 235 s4.2].
  */
-export function raySphere(from: readonly number[], dir: readonly number[], reach: number, centre: readonly number[], radius: number): number | null {
-  const ox = from[0]! - centre[0]!, oy = from[1]! - centre[1]!, oz = from[2]! - centre[2]!;
-  const c = ox * ox + oy * oy + oz * oz - radius * radius;
-  const b = ox * dir[0]! + oy * dir[1]! + oz * dir[2]!;
-  if (c <= 0) return b <= 0 ? 0 : null;                        // inside: a hit only facing the centre
-  if (b >= 0) return null;                                     // heading away from it
-  const disc = b * b - c;
-  if (disc < 0) return null;
-  const t = -b - Math.sqrt(disc);
-  return t <= reach ? t : null;
+export const CHARGE_JUDGE_READING = 'owner console' as const;
+/** The copy's round's height: the fired direction's y in 128ths, a signed byte (research 193 s4.1, field 0x7d). */
+export const REMOTE_ROUND_Y_STEPS = 128;
+
+/**
+ * The line another console fires its copy of a shooter along (`CHARGE_JUDGE_READING`; `FUN_005e6400`
+ * D:L497472-497495): the body's heading (`yawDeg`, the actor frame's -z) scaled by sqrt(1 - y^2), its height `y` the
+ * fired round's direction y truncated toward zero to a 128th (the float stored to a signed byte) and held within -1..1.
+ */
+export function copyRoundDir(yawDeg: number, dirY: number): V3 {
+  const y = Math.max(-1, Math.min(1, Math.trunc(dirY * REMOTE_ROUND_Y_STEPS) / REMOTE_ROUND_Y_STEPS));
+  const c = Math.sqrt(1 - y * y), f = actorToWorldDir(yawDeg, [0, 0, -1]);
+  return [f[0] * c, y, f[2] * c];
+}
+
+/** A charge model's collision polygons by its model's name (`ThrowableRecord.model`): each convex polygon's points, xyz in model space. */
+export type ChargeHulls = ReadonlyMap<string, readonly Float32Array[]>;
+
+/**
+ * The collision polygons of every root of a weapon library's `models` forest (`WEAP_GEO.ZED`, `parseSceneGraph`) that has
+ * any, by the root's name: the pieces `CHARGE_HULL_READING` gives a resting `Volitile` charge (the claymore's and the PMN's
+ * models have no child node, so their root's are their node's).
+ */
+export function chargeHullsOf(models: readonly { name: string; collision: readonly { points: Float32Array }[] }[]): ChargeHulls {
+  const out = new Map<string, readonly Float32Array[]>();
+  for (const m of models) if (m.collision.length > 0) out.set(m.name, m.collision.map((p) => p.points));
+  return out;
+}
+
+/**
+ * Where the unit ray from `from` along `dir` first enters a charge's collision polygons (`CHARGE_HULL_READING`) within
+ * `reach`, each face from its front only: the distance along it, or null. `polys` are in model space; the model stands at `pos`, its -z turned to the
+ * horizontal of `facing` (none, or a vertical one: unturned). The ray is taken into model space, so no polygon is moved.
+ */
+export function rayChargeHull(from: readonly number[], dir: readonly number[], reach: number, pos: readonly number[],
+  facing: readonly number[] | undefined, polys: readonly Float32Array[]): number | null {
+  let fx = 0, fz = -1;
+  const l = facing ? Math.hypot(facing[0]!, facing[2]!) : 0;
+  if (l > 1e-9) { fx = facing![0]! / l; fz = facing![2]! / l; }
+  // Model to world: (x, y, z) -> pos + (-fz x - fx z, y, fx x - fz z); its transpose takes the ray back.
+  const wx = from[0]! - pos[0]!, wy = from[1]! - pos[1]!, wz = from[2]! - pos[2]!;
+  const o = [-fz * wx + fx * wz, wy, -fx * wx - fz * wz];
+  const d = [-fz * dir[0]! + fx * dir[2]!, dir[1]!, -fx * dir[0]! - fz * dir[2]!];
+  let best: number | null = null;
+  for (const q of polys) {
+    const t = rayPolygon(o, d, q, best ?? reach);
+    if (t !== null) best = t;
+  }
+  return best;
+}
+
+/**
+ * Where the ray `o + t d` enters the convex polygon `q` (xyz a point) from its front for t in [0, limit], or null:
+ * parallel, met from behind, behind the start, beyond, or outside. The normal is the hull's (`polygonNormal`) and the
+ * front its side, as the bullet line meets a hull face (viewer `round.ts` BULLET_LINE_ONE_SIDED_READING).
+ */
+function rayPolygon(o: readonly number[], d: readonly number[], q: Float32Array, limit: number): number | null {
+  const n = q.length / 3, normal = n >= 3 ? polygonNormal(q) : null;
+  if (normal === null) return null;
+  const [nx, ny, nz] = normal;
+  const denom = nx * d[0]! + ny * d[1]! + nz * d[2]!;
+  if (!(denom < -1e-12)) return null;                            // parallel, or from behind the face
+  const t = (nx * (q[0]! - o[0]!) + ny * (q[1]! - o[1]!) + nz * (q[2]! - o[2]!)) / denom;
+  if (!(t >= 0 && t <= limit)) return null;
+  const px = o[0]! + t * d[0]!, py = o[1]! + t * d[1]!, pz = o[2]! + t * d[2]!;
+  for (let i = 0; i < n; i++) {                                  // inside: on the normal's side of every edge
+    const j = (i + 1) % n;
+    const ex = q[j * 3]! - q[i * 3]!, ey = q[j * 3 + 1]! - q[i * 3 + 1]!, ez = q[j * 3 + 2]! - q[i * 3 + 2]!;
+    const vx = px - q[i * 3]!, vy = py - q[i * 3 + 1]!, vz = pz - q[i * 3 + 2]!;
+    if ((ey * vz - ez * vy) * nx + (ez * vx - ex * vz) * ny + (ex * vy - ey * vx) * nz < -1e-9) return null;
+  }
+  return t;
 }
 export function proximityTripped(g: Grenade, origins: readonly (readonly number[])[]): boolean {
   const r = g.record.proximity ?? 0;
@@ -1425,6 +1513,29 @@ function bounce(g: Grenade, hit: HullHit): GrenadeEvent[] {
 }
 
 /**
+ * HS-049 (research 85 §9.6; reading, pending review): the original's burst writes no velocity (r0004 `FUN_003ea4b0`
+ * D4:L344968-345075, `FUN_003ebb30` D4:L345685-345727), and its pre-step integrates a round gone off (state 6) by the very
+ * branch of one in flight (state 1; `FUN_003ec740` D4:L346024-346227): a round whose fuse ends in the air flies on, bounces
+ * and comes to rest. Built for the rounds whose effect sits on the round's own node (D4:L345012-345018) and that stay for
+ * seconds: `Explosion_Radius` 0, the smokes (`detonationOf` 'smoke'). A blast's or a flash's round lives 0.1 s more, its
+ * effect at a fixed point (D4:L345022-345050): nothing of it is seen, and it stands here as before.
+ */
+export const fliesOnAfterBurst = (record: Pick<ThrowableRecord, 'explosionRadius'>): boolean => record.explosionRadius === 0;
+
+/**
+ * HS-049: the game frames a burst round stands still, its removal's timer with it, before it flies on: states 3 -> 4, 4 -> 5
+ * and 5 -> 6 return before the step (`FUN_003ec740` D4:L346216-346226; `FUN_003ec150` D4:L345899-345913). Two for a round
+ * whose zero radius collects nothing to damage; never timed running (an r0004 trace of a high AN-M8 throw would settle it).
+ */
+export const BURST_STILL_FRAMES_READING = 2;
+
+/** HS-049: whether the round moves: in flight, or a burst smoke not yet at rest (at rest its velocity is exactly zero). */
+export function airborne(g: Pick<Grenade, 'state' | 'vel' | 'record'>): boolean {
+  if (g.state === 'flight') return true;
+  return g.state === 'detonated' && fliesOnAfterBurst(g.record) && (g.vel[0] !== 0 || g.vel[1] !== 0 || g.vel[2] !== 0);
+}
+
+/**
  * One frame of a thrown grenade, as `PreTick` (0x3ca5a0), the intersection pass and `PostTick` (0x3c9fb0) run it:
  *
  * 1. In flight, gravity: `vel.y -= g dt`, and the frame's segment from the position to `pos + vel dt` (symplectic
@@ -1433,13 +1544,17 @@ function bounce(g: Grenade, hit: HullHit): GrenadeEvent[] {
  * 3. `HandleIntersections` (0x3c9b70): the hits along the segment nearest first, a material with PENETRATION 1
  *    passed over; a bouncing material ends the frame at the bounce (one a frame); a LIQUID or PENETRATION >= 0.99
  *    one scales the velocity by its elasticity and the search goes on past it; no bounce, the segment's end.
- * 4. `HandleTimers` (0x3c99a0): the fuse run out detonates it where it is; `Timer2` run out removes it.
+ * 4. `HandleTimers` (0x3c99a0): the fuse run out detonates it where it is; `Timer2` run out removes it. A smoke keeps its
+ *    velocity at the burst, stands `BURST_STILL_FRAMES_READING` frames, then flies on by the same step (`fliesOnAfterBurst`).
  */
 export function stepGrenade(g: Grenade, dt: number, cast: HullCast, record: ThrowableRecord = g.record): GrenadeEvent[] {
   const events: GrenadeEvent[] = [];
   if (g.state === 'removed') return events;
   g.age += dt;
-  if (g.state === 'flight') {
+  const burst = g.state === 'detonated';
+  // `fuse` is minus the time since the burst, so a joiner's copy stands the same frames (1e-3: float rounding).
+  const still = burst && fliesOnAfterBurst(record) && g.fuse > -(BURST_STILL_FRAMES_READING - 1e-3) * dt;
+  if (!still && airborne(g)) {
     if (record.acceleration !== undefined && !g.dud) {
       // A rocket (`FUN_003ca5a0` L320303-320346): its AccelerationFactor along the normalised velocity; no fall.
       const l = len(g.vel) || 1, a = record.acceleration * dt / l;
@@ -1451,7 +1566,7 @@ export function stepGrenade(g: Grenade, dt: number, cast: HullCast, record: Thro
     for (const hit of cast(start, end)) {
       if (!flightMeets(hit, g)) continue;       // GRENADE_FLIGHT_ONE_SIDED_READING: not recorded by the projectile's query
       if (ignoredBy(hit.material)) continue;
-      if (record.impact && !hit.material.liquid && !g.dud && (record.armingDistance ?? 0) > 0) {
+      if (record.impact && !hit.material.liquid && !g.dud && !burst && (record.armingDistance ?? 0) > 0) {
         // The arming distance (`FUN_003c8920` L319439-319462): nearer the launch point than it, the round is a dud --
         // its velocity x `DAT_003e1510` 0.5, the fuse 9999999 -- and it bounces (`FUN_003c8f50`).
         const d: V3 = [hit.point[0] - g.launch[0], hit.point[1] - g.launch[1], hit.point[2] - g.launch[2]];
@@ -1464,7 +1579,7 @@ export function stepGrenade(g: Grenade, dt: number, cast: HullCast, record: Thro
           break;
         }
       }
-      if (record.impact && !hit.material.liquid && !g.dud) {
+      if (record.impact && !hit.material.liquid && !g.dud && !burst) {
         // `HandleImpact` (0x3c8920): an explosive round is set to detonate where it hit (state 3, grenade state 2).
         g.pos = [...hit.point];
         g.vel = [0, 0, 0];
@@ -1475,6 +1590,7 @@ export function stepGrenade(g: Grenade, dt: number, cast: HullCast, record: Thro
       }
       if (bouncesOff(hit.material)) {
         events.push(...bounce(g, hit));
+        if (burst) g.state = 'detonated';         // at rest after its burst: it lies there, pouring, and never bursts again
         moved = true;
         break;
       }
@@ -1491,10 +1607,10 @@ export function stepGrenade(g: Grenade, dt: number, cast: HullCast, record: Thro
     }
   }
   g.fuse -= dt;
-  g.removal -= dt;
+  if (!still) g.removal -= dt;
   if (g.state !== 'detonated' && (g.trigger || (g.fuse <= 0 && !holdsFuse(record)))) {
     g.state = 'detonated';
-    g.vel = [0, 0, 0];
+    if (!fliesOnAfterBurst(record)) g.vel = [0, 0, 0];
     events.push({ kind: 'explode', point: [...g.pos] });
   }
   if (g.state === 'detonated' && g.removal <= 0) {

@@ -380,7 +380,7 @@ code's own constants (§1), a reading pending review; the name keeps its suffix 
 
 ## 10. The fire button held through a swap (TRIGGER-SWAP, 2026-11-09)
 
-Added 2026-11-09 for Craig's report: "When swapping from grenades to primary weapon I have to lift my trigger finger and
+Added 2026-11-09 for Scotho's report: "When swapping from grenades to primary weapon I have to lift my trigger finger and
 repress the button to get it to shoot." Simulation track, `agent/bug-trigger-swap` (from `agent/v0417` at `802b7e037`).
 Every line here is a **reading** (TRIGGER-SWAP's review PASS WITH FINDINGS, per the merge 604917dd1): the decompilation read, not measured running.
 
@@ -581,7 +581,7 @@ the outcomes measured (upload pending).
 
 ## 11. Adaptations: the swap in the air (B-65, the owner's intentional divergence)
 
-**The owner's ruling** (Craig, 2026-11-24, confirmed in the main controller's window: "B65: allow swapping equipment mid
+**The owner's ruling** (Scotho, 2026-11-24, confirmed in the main controller's window: "B65: allow swapping equipment mid
 air. intentional divergence."; on his batch board: "allow swapping equipment while in the air everywhere. this includes
 nade swapping."; OWNER-DECISIONS C2, SCOPE-B B-65). Filed as MISSION OT.R151 (pending seat-merge), the OT.R140 kind: a
 labelled divergence from the original, never a reading of it.

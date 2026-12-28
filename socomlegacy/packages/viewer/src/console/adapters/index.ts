@@ -1,3 +1,6 @@
+import { gameFiles } from '../gameFiles';
+import { linkedPart } from '../linkedPart';
+import { PageWays } from '../signInWays';
 import { HttpAssetSource } from '@s2u/archive';
 import { readGlobalValves } from '../../originalOptions';
 import { connectedPads } from '../../controllerInput';
@@ -34,10 +37,13 @@ import { cardProfileEdits } from '../../modern/profile/cardEdits';
 import { fetchUniverseService, universeServiceBase } from '../../universeHost';
 import { buildMultiplayerEnabled } from '../../multiplayer';
 import { readUniverseHost } from '../universe';
-import { liveDiscShare } from '../../discShare';
-import { readShareHostToken } from '../../discShareView';
-import { discShareSignal } from '../../discShareSignal';
 import { accountServiceBase } from '../../connectHost';
+
+/** The same upper bound as the launcher's policy reads. Failure leaves receipts unpersisted. */
+const accountHost = (win: Window) => buildMultiplayerEnabled()
+  ? readUniverseHost(fetchUniverseService(universeServiceBase(win.location.search, win.location),
+    (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) })))
+  : Promise.resolve(null);
 
 /**
  * B-84 (a browser adaptation): the launcher's own Overlay button row -- the same saved setting the overlay reads
@@ -68,9 +74,14 @@ export function liveAdapters(doc: Document, win: Window): Adapters & { dispose()
   // PERSONA-PERSIST (a) (OT.R61): the launcher's card files SAVE PASSWORD; this server is the universe the page reads.
   const signIn = liveSession(notify, {
     session, card: cardProfileEdits(),
-    here: () => (buildMultiplayerEnabled() ? readUniverseHost(fetchUniverseService(universeServiceBase(win.location.search, win.location))) : Promise.resolve(null)),
+    here: () => accountHost(win),
     // LATER 2057 (b): `here` follows the address's `server=`; a same-tab leave and its way back (`/online`) do not
     leavesServer: () => new URLSearchParams(win.location.search).has('server'),
+    // ROLLING-SIGN-IN: a linked sign-in's, where this build has the part; an address apart is not asked at the load
+    ...(linkedPart() ? {
+      last: async () => (linked?.apart === undefined ? await linked?.last(session) : null) ?? null,
+      chosen: () => { void linked?.chosen(); },
+    } : {}),
   });
   // CX-LOBBIES: the lists' failure detail for the Report, as the retired section noted it.
   const rooms = liveRooms(doc, notify, { session, noteDetail: (d) => { noteServerDetail(doc, 'lobby', d); } });
@@ -79,7 +90,7 @@ export function liveAdapters(doc: Document, win: Window): Adapters & { dispose()
   const custom = liveCustomMatches(doc, notify, { base: lobbyBase(win), page: win, missions: () => rooms.missions() });
   // CX-15: Watch opens the viewer over this page; its lock's words read the disc.
   const replays = liveReplays(notify, { session, doc, disc: () => disc.state() });
-  const options = liveOptions(notify, { pad, signedIn: () => session.state() === 'signed-in', kept: { info: () => disc.kept(), forget: () => disc.forgetKept() }, share: true, overlayButton: pageOverlayButton() });
+  const options = liveOptions(notify, { pad, signedIn: () => session.state() === 'signed-in', kept: { info: () => disc.kept(), forget: () => disc.forgetKept() }, share: gameFiles() !== undefined, overlayButton: pageOverlayButton() });
   // CX-LOADOUTS: the Armory's loadouts, over the page's session and the disc this page opened (the disc store's readers).
   const loadouts = liveLoadouts(notify, { session, launcher: launcherState(doc), win });
   // CX-PERSONA: the Profile's Persona and Service record over the page's session, card and settings.
@@ -100,34 +111,33 @@ export function liveAdapters(doc: Document, win: Window): Adapters & { dispose()
   win.addEventListener('focus', onFocus);
   // CX-51 (CX.R19): the launcher page's UI sounds; the overlay's adapters take none (never over a game page).
   const sounds = liveUiSounds(win, doc);
-  // DSH-4 (DSH.R11, DSH.R12): the disc share's screens over the real transfer -- pairing at central's /api/discshare/* (the
-  // account requests' base: this page's origin in a release, DSH.R10), the files sent to the device that made the code
-  // once the sender says Yes beside it (DSH.R16: between players too), on one network or across networks, directly or
-  // through Cloudflare's relay (DSH.R15). "Has the disc in" is a complete extraction kept in this browser (DSH.R7); a copy
-  // received whole is taken by the disc as a finished extraction is. Its changes re-draw the page.
-  const hostToken = readShareHostToken(win.location.search);
-  const discShare = liveDiscShare({
-    search: win.location.search, origin: win.location.origin,
-    signal: discShareSignal(accountServiceBase(win.location.search, win.location, (import.meta.env as Record<string, unknown> | undefined)?.['DEV'] === true)),
-    complete: () => disc.kept()?.whole === true,
-    onReceived: () => { void disc.adoptKept(); },
-    // RB-26: a host's link (`?discshare-host=<token>`) opened this page: its request is made against that host.
-    ...(hostToken !== null ? { hostToken } : {}),
-  });
-  const shareOff = discShare.onChange(notify);
+  // DSH-4: the disc share, where this build has the part (`../gameFiles`): no row, dialog or link of it without one.
+  const discShare = gameFiles()?.(win, disc, notify);
+  const shareOff = discShare?.onChange(notify);
   // B206 ML-2: the MODS screen, through the one pack registry (loaded at the screen's first open).
   const mods = liveMods(doc, notify);
   // LUI-19: the match report, a stored match read from central's stats route (the overlay's adapters take none).
   const matchReport = liveMatchReport(notify, { session });
+  // PSYNC-2: where the sign-in goes to another address (`accountServiceBase`'s rule, a developer's page), its options are
+  // read there, once Sign in opens (`../signInWays` `apart`).
+  const accounts = lobbyBase(win);
+  const apart = accounts === win.location.origin ? undefined : accounts;
+  const linked = linkedPart()?.create(win, notify, apart);
+  const ways = linked ?? new PageWays(notify, apart, undefined, win);
+  if (ways.apart === undefined) { if (linked) linked.load(); else void ways.observe(); }
+  // RELOAD-RESUME (a browser adaptation): every reload lands here first (CX.R8), so a sign-in this tab was waiting for
+  // when the browser dropped it is finished at the load, after the read above (`../linked` `resumeSignIn`).
+  linked?.resumeSignIn();
   return {
-    data: 'live', disc, pad, mic, card, session: signIn, rooms, server, replays, options, launch, controls, invite, remap, loadouts, profile, custom, discShare, mods,
+    data: 'live', disc, pad, mic, card, session: signIn, ...(linked ? { linked } : { ways }), rooms, server, replays, options, launch, controls, invite, remap, loadouts, profile, custom, ...(discShare ? { discShare } : {}), mods,
     matchReport,
     cue: sounds.cue,
     onChange(cb) { subs.add(cb); return () => { subs.delete(cb); }; },
     dispose(): void {
+      ways.dispose();
       win.removeEventListener('focus', onFocus);
-      shareOff();
-      discShare.dispose();
+      shareOff?.();
+      discShare?.dispose();
       for (const d of [disc, signIn, rooms, server, replays, options, loadouts, profile, custom, sounds, mods]) d.dispose();
       matchReport.dispose();
       remap.close();
@@ -137,6 +147,9 @@ export function liveAdapters(doc: Document, win: Window): Adapters & { dispose()
 
 /** What the overlay hands its console's adapters (`../../modern/overlay` `mountOverlay`). */
 export interface OverlayAdapterDeps {
+  /** Classic CONNECT may only read public data until the privacy notice is satisfied. */
+  privacyOnly?: boolean;
+  cardChoice?: boolean;
   /** The overlay's session: `overlaySession` over the game's account, else the overlay's own `pageSession`. */
   session: ModernSession;
   /** The disc's state: the disc store's over the page (`launcherState`), followed (MU2-12). */
@@ -170,7 +183,10 @@ export function overlayAdapters(innerDoc: Document, pageWin: Window, deps: Overl
   const pad = livePad(notify, { source: deps.pads, heldSpent: true });   // WM.R7: held at the open, spent (`settle`)
   const mic = liveMic(notify);
   const card = liveCard();
-  const signIn = liveSession(notify, { session });
+  const signIn = liveSession(notify, {
+    session,
+    here: () => accountHost(pageWin),
+  });
   // CX-LOBBIES: the lists' failure detail for the frame's Report (FB-1), as the retired section noted it.
   const rooms = liveRooms(pageWin.document, notify, { session, launcher: deps.state, noteDetail: (d) => { noteServerDetail(innerDoc, 'lobby', d); } });
   const live = liveServer(notify, { rooms, session });
@@ -202,11 +218,21 @@ export function overlayAdapters(innerDoc: Document, pageWin: Window, deps: Overl
   const profile = liveProfile(notify, profileDeps(innerDoc, pageWin, session, deps.state, card));
   // B206 ML-2 (ML.R9): MODS over a match too -- a change is heard by the game page through the registry's notice.
   const mods = liveMods(innerDoc, notify);
+  // Do not install the account reader's focus listener on a privacy-only visit.
+  // Opening Settings or a report is not sign-in intent. Only ONLINE or an explicit Sign in
+  // can ask for the session, and only for the page's own universe.
+  const local = universeServiceBase(pageWin.location.search, pageWin.location) === pageWin.location.origin;
+  // PSYNC-2: elsewhere there is no provider for this page, only what the address its sign-in uses has open.
+  const apart = local ? undefined : lobbyBase(pageWin);
+  const linked = deps.privacyOnly ? undefined : linkedPart()?.create(frameWin, notify, apart);
+  const ways = deps.privacyOnly ? undefined : linked ?? new PageWays(notify, apart, undefined, frameWin);
+  if (deps.cardChoice) linked?.prepareCardChoice();
   return {
-    data: 'live', disc, pad, mic, card, session: signIn, rooms, server, replays, options, controls, remap, loadouts, profile, custom, mods,
+    data: 'live', disc, pad, mic, card, session: signIn, ...(linked ? { linked } : { ways }), rooms, server, replays, options, controls, remap, loadouts, profile, custom, mods,
     ...(deps.report ? { report: deps.report } : {}),
     onChange(cb) { subs.add(cb); return () => { subs.delete(cb); }; },
     dispose(): void {
+      ways?.dispose();
       for (const d of [disc, signIn, rooms, live, replays, options, loadouts, profile, custom, mods]) d.dispose();
       remap.close();
       subs.clear();

@@ -295,7 +295,7 @@ describe('/testroom wires the opener and treats a folder as a disc (main.ts)', (
   });
   it('the verdict note, the pending disc and the empty picker\'s source take a folder as a disc (isDiscRequest)', () => {
     expect(main).toMatch(/verdict\.note \?\? \(isDiscRequest\(wantedIndexFrom\.kind\)/);
-    expect(main).toMatch(/const pendingIso = isDiscRequest\(wantedIndexFrom\.kind\) && source === NO_SOURCE;/);
+    expect(main).toMatch(/const pendingIso = \(\): boolean => isDiscRequest\(wantedIndexFrom\.kind\) && source === NO_SOURCE;/);
     expect(main).toMatch(/source: isDiscRequest\(source\.kind\) \? 'iso' : 'served'/);
   });
 });

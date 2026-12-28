@@ -6,6 +6,36 @@
     <meta name="theme-color" content="#000e11" />
     <title>SOCOM II Legacy Launcher</title>
     <link rel="icon" href="data:," />
+    <!-- FIRST-LOAD-VEIL (LATER 3151), a browser adaptation: the page's first load covered until the launcher under it is
+         drawn, styled and in its own type (src/firstLoadVeil.ts lifts it). In the page, not a sheet, so it needs nothing
+         fetched; no inline script, which the page's policy refuses, so its limit without scripts is a rule here. In a layer
+         declared before the design system's: its !important animations then stand over that system's reduced-motion stop. -->
+    <style>
+      @layer first-load-veil {
+        #first-load-veil { position: fixed; inset: 0; z-index: 19990; display: grid; place-items: center; background: var(--s2u-ground, #000e11);
+          animation: first-load-veil-limit 1ms linear 20s forwards !important; }
+        #first-load-veil.is-leaving { opacity: 0; pointer-events: none; transition: opacity 260ms ease-out; }
+        /* The ground alone, and nothing said to a screen reader, until a load is slow enough to need a word: a page that comes
+           out of the browser's cache is up long before. */
+        .first-load-veil__mark { visibility: hidden; opacity: 0; pointer-events: none; animation: first-load-veil-mark 300ms ease 1000ms forwards !important; }
+        .first-load-veil__ring { display: block; width: 40px; height: 40px; box-sizing: border-box; border: 2px solid color-mix(in srgb, var(--s2u-gold, #c4a04a) 25%, transparent);
+          border-top-color: var(--s2u-gold, #c4a04a); border-radius: 50%; animation: first-load-veil-turn 900ms linear infinite !important; }
+        /* The launcher's two faces, asked for now rather than at its first drawing, so they are in by then: the word's own,
+           read by a screen reader, and a figure in the other, read by nobody. */
+        .first-load-veil__face { position: absolute; visibility: hidden; }
+        .first-load-veil__face::before { content: '0'; font-family: var(--s2u-font-mono, monospace); }
+        .first-load-veil__word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+          color: var(--s2u-gold, #c4a04a); font-family: var(--s2u-font-label, sans-serif); font-size: 18px; letter-spacing: 0.08em; }
+        @media (prefers-reduced-motion: reduce) {
+          .first-load-veil__mark { animation-duration: 1ms !important; }
+          .first-load-veil__ring { display: none; }
+          .first-load-veil__word { position: static; width: auto; height: auto; clip-path: none; }
+        }
+      }
+      @keyframes first-load-veil-mark { from { visibility: inherit; opacity: 0; } to { visibility: inherit; opacity: 1; } }
+      @keyframes first-load-veil-turn { to { transform: rotate(1turn); } }
+      @keyframes first-load-veil-limit { to { opacity: 0; visibility: hidden; } }
+    </style>
     <!-- The s2u design system, read in place from shared/ds (vite.config.ts aliases /src/ds/ there); its components.css
          carries the console launcher's cx-* layer. The page links nothing else of the viewer's (no styles.css, no startup.css). -->
     <link rel="stylesheet" href="/src/ds/index.css" />
@@ -13,6 +43,7 @@
     <link rel="stylesheet" href="/src/console/console.css" />
   </head>
   <body>
+    <div id="first-load-veil" role="status"><span class="first-load-veil__mark"><i class="first-load-veil__ring" aria-hidden="true"></i><span class="first-load-veil__word">Loading</span></span><i class="first-load-veil__face" aria-hidden="true"></i></div>
     <!--
       The console launcher (the S2U Briefing design system's "Console launcher", slice 1): a 1920x1080 console stage in
       rem, scaled by the root font-size (src/console/fit.ts). Three regions -- the header, the stage, the legend -- then the

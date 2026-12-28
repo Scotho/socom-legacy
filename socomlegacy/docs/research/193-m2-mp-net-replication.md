@@ -63,7 +63,7 @@ Grades as in the brief.
 | 8 | Health/score/state rate | part health and score shorts every 200 ms online and 100 ms LAN; life byte, fire counter and kill fields every 50 ms online and every pass on LAN | STRONG | events + snapshot | DBD |
 | 9 | Remote smoothing | snap if the squared 3-D error is above 1000 (about 31.6 units). Snap the height (+0.25) if `|dy|` > 5. Otherwise lerp toward the target by `exp(-50·dt)`, the factor recomputed only when host time changes; with no stick input, t = 1 (jump to the target). Rotation is a slerp by `min(1, 2·exp(-50·dt))`. | STRONG | 100 ms interpolation buffer (`INTERP_DELAY_MS`, `client.ts:73`) | DBD |
 | 10 | Remote animation | remote body driven by the owner's replicated stick (three s8/127) through a `CRemoteCtrl` | STRONG | replicated animator state (`BodyState`) | DBD |
-| 11 | Bullet hits | the shooter resolves and broadcasts `Hit` (8 B: attacker id, victim id, part, damage 0-255, piercing·20, type 4 bits + 1 flag bit). Every console applies it. | STRONG | server cone and ≤200 ms rewind (`shotCone.ts`, `MAX_REWIND_MS`) | DBD (known: port research 91 §15) |
+| 11 | Bullet hits | the shooter resolves and broadcasts `Hit` (8 B: attacker id, victim id, part, damage 0-255, piercing·20, type 4 bits + 1 flag bit). Every console applies it. | STRONG | the server decides | DBD (known: port research 91 §15) |
 | 12 | Part health sync | the victim's owner replicates 6 part ratios ·255 (SealState 0x82-0x87) | PROVEN (writer + reader) | server `hurt` event, `health[]`; to the seat's side and the spectators, the six bytes in the `health` event (NU-3c, 2026-10-15: research 321 §4.2.1) | DBD |
 | 13 | Death | the owner's SealState: state word (0x10) bit 6, life byte 0x88 (body+0xf7a, set to 3 on the death path), killer id 0x76 and cause 0x89. Every console posts the kill line from these. | STRONG (0x76/0x89/0x10), BELIEVED (0x88 meaning) | server `kill` event | DBD |
 | 14 | Kills/deaths/score | each console counts its own and replicates 6 shorts (round/match deaths, kills, score: SealState 0x68-0x72) | PROVEN (offsets = port research 91 §8) | server counts, `score` event | DBD |
@@ -341,7 +341,7 @@ The writer is `FUN_002bd640` (D:L161921-162073) and the reader `FUN_002be150` (D
 | 0x74 | 29 | team/leader id: 0x11, or own id+0x20, or leader's | BELIEVED |
 | 0x0c | 30 | body+200 state word (team bits 0x40000001 SEAL / 0x80000100 terr, 0x20000 NPC) -> `FUN_0029ed10` | STRONG (port research 91 §7 names these words) |
 | 0x10 | 31 | controller state (vtable+0x6c) -> vtable+0x70. Bit 6 of its top byte with health > 0 kills the body (`FUN_005477a0`, vtable+0x90(8)); on the host it also calls `FUN_002b4440`. | STRONG |
-| 0x7d | 32 | a float ·128 (body+0x228, from +0x1450) -> ctrl[0x8a] | -- |
+| 0x7d | 32 | a float ·128 (body+0x228, from +0x1450) -> ctrl[0x8a] | -- ; read 2026-12-16 (S2U-285, research 235 §4.2; reading, pending review, from the atlas's matched source): the fired round's direction y kept at each pull (`FUN_002bbf10`), else the aim goal's y, as a signed byte; the reader's over 128 held in -1..1 is the height `FUN_005e6400` fires the copy's kit along (D:L497472-497495) |
 | 0x8b | 33 | fire counter body+0x220 (incremented per shot by `FUN_002bbf10`, wraps after 200) -> the reader adds the difference, clamped 1..10, to shots to replay locally (ctrl[0x89]) | STRONG |
 | 0x78 | 34 | body+0xc (u16) | -- |
 | 0x14 | 35 | 32-byte name (`mp51_seal1`) | PROVEN (capture) |
@@ -440,9 +440,8 @@ clears (`FUN_002bc530` D:L161121). Grade: STRONG as a layout, and the semantic n
     `LAN_POS_INTERVAL_MS = 100`.
   - Recommendation: keep the port's model (DBD) and record these as the original's numbers in a research note. Do not
     port them blindly: an exponential chase at 5 Hz under a 30 Hz snapshot would look worse, not truer.
-- **Hits (#11).** The port's server cone with rewind is a ruling (port research 91 §15). The observable difference is
-  that the original never "un-hits" a shot the shooter saw land, even at high latency. The port refuses rewinds past
-  200 ms.
+- **Hits (#11).** The port's server decides them, a ruling (port research 91 §15). The observable difference is
+  that the original never "un-hits" a shot the shooter saw land, even at high latency. 
 - **Score/kill line (#13-14).** The port's server-side counting matches the totals. The original's kill line comes from
   the victim's own SealObject (killer 0x76, cause 0x89), so it appears on other consoles up to 50 ms (online) after the
   victim's console decides.
@@ -731,8 +730,7 @@ damage through `FUN_005a1b80` (D:L160837-160839). Any other console takes it thr
   its alive bit. The only alive bit read is the victim's (`+0xe1` bit 4, set while alive: research 114 §1.4 with
   reCOM `m_isAlive`; research 225, D:L164432-164435). The killer is recorded when that bit goes from set to clear in
   this call, on the victim's own console (D:L459597-459607). It is cleared when the victim lives on
-  (D:L459609-459612). So a trade after death lands on the victim's console as an ordinary hit. This is the original
-  side of the port's `fire: not alive` (`match/src/room.ts` `fire`), which refuses such a round.
+  (D:L459609-459612). So a trade after death lands on the victim's console as an ordinary hit. 
 - **Outside game state 3: dropped** (D:L160824), whatever the `Hit`'s age.
 - **After a round change: not settled by the code.** The `Hit` carries no round number and no time: 8 bytes, being
   the attacker, the victim, the part, the damage, the piercing, and the type with its flag (§3, id 0). So the handler
@@ -750,29 +748,15 @@ at a spawn or a round's start?) was not read.
 kill traded across the delay and a `Hit` sent in a round's last frames. Read the state byte `+0x113` and the
 receiving console's applied damage beside each class-2 id 0 record.
 
-**For the port (NCW-2's B-trade):** the original applied a dead shooter's `Hit`, in the round's state 3, with no time
-bound. Any bound the port puts on B-trade (the rewind's) is the port's own, not the original's. NCW-5's room test
-(`match/test/refusalRepro.test.ts`) shows that the room's `not alive` rounds name commands the room ran **after** the
-kill, on the dead body, with at most one exception per death. A round and its command share one ordered line. The room
-decides a round only once the command after it has run (`due`, `match/src/room.ts` `p.sim.seq > ev.seq`). So a round
-named at exactly the last command run alive waits for a command run on the dead body, and is refused too. So B-trade's
-test cannot be "a command the room ran while he lived", which covers at most that one round. It has to be one the page
-sent before it could know of the death.
+The original applied a dead shooter's `Hit`, in the round's state 3, with no time bound.
 
 **LATER 1650 (2026-11-29; reading, pending review):** re-read on the r0001 decompilation by seat-kill. `FUN_002bbbd0`
 (defined at D:L160807) passes the victim (the message's second handle) as `FUN_005a1b80`'s `param_3` and `param_5` and
 the attacker (the first) as `param_6`, tested only for non-null at D:L459519; the four `+0xe1` reads in `FUN_005a1b80`
 are all on the victim. The shooter's side sends from `FUN_005a1ff0` (its call of `FUN_002bbda0` at D:L459658). So the
-round a dying shooter fired is aimed by his own console's look at its fire, not the look at his death. The port's room
-judged a traded round on the last alive command's look; it now steps the dead body's look through the seat's own gate
-inside the window and judges each traded round on its own command's gated look (research 223 s4,
-`TRADE_LOOK_STEP_ADAPTATION`; the feet and muzzle the last alive frame's, `TRADE_MUZZLE_LAST_ALIVE_PLACEHOLDER`).
+round a dying shooter fired is aimed by his own console's look at its fire, not the look at his death. 
 
-**Taken by NCW-2's B-trade (2026-11-05, reading pending review):** `match/src/room.ts` `fire` -> `tradeFrame` decides a
-dead shooter's round named fewer than `tradeWindowTicks` commands past his last command run alive (the seat's measured
-round trip in ticks, capped at `TRADE_WINDOW_CAP_MS_ADAPTATION` = `MAX_REWIND_MS`; research 223 §4) on that command's
-frame; the victim's rules are the room's own (a dead victim's hit a miss), and a kill it makes is the dead shooter's, as
-`FUN_005a1b80` records the attacker as the killer on the victim's console (D:L459597-459607).
+
 
 ## 13. Readings: another player's shots shown from a count (R4P-253, 2026-11-23; reading, pending review)
 
@@ -806,8 +790,7 @@ of transport, not of behaviour). The room still sends one `shot` per ray with it
 wire names a ray's pull (no tick, seq or pellet index: `match/src/room.ts` builds the event from the shooter, item,
 `from`, `to`, normal, material, body, through and end). So the page groups them (`queueShot`, a page-side grouping, the
 room unchanged): a ray joins its shooter's newest pull when it names the same item from the same `from` (one command's
-muzzle: each ray of a volley reads the same frame's muzzle in `viewer/src/fireCore.ts` `ray`, and the room keeps
-the page's `from`, `match/src/room.ts` `fireAt` -- read, not measured; a ray whose `from` differs starts a pull of
+muzzle: each ray of a volley reads the same frame's muzzle in `viewer/src/fireCore.ts` `ray`; a ray whose `from` differs starts a pull of
 its own), within one game frame of the pull's first ray, while the pull
 holds fewer than the record's `NumProjectilesFired` (`pelletsOf`). Each pull is one entry of the count; the page shows
 one a game frame per shooter (`drainShots`, from `NetPage.frame`: a `GameFrameAccumulator` on `GAME_FRAME_DT`,

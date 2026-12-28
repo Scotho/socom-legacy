@@ -494,7 +494,7 @@ research 84 section 17's finding that the scoped SEAL moved at full speed.
 
 ## 6f. SEP-POP: the stick cuts the player's stance transitions (2026-10-31; reading, pending review)
 
-The owner, Craig, 2026-10-31 in the gameplay seat (MISSION OT.R93): SEPARATE identical to the original, COMBINED as it
+The owner, Scotho, 2026-10-31 in the gameplay seat (MISSION OT.R93): SEPARATE identical to the original, COMBINED as it
 is. The source audit (`agent-mail/evidence/prone-pop/AUDIT.md`, the gameplay lane) re-read here at the source, and the
 EPH capture (`agent-mail/evidence/eph-tilt-measured-2026-10-31/FINDINGS.md` Q3, runs 20261031T162343Z, 162421Z,
 162455Z, 162531Z, 162614Z: the original running, **proven** for the figures it gives).
@@ -560,7 +560,7 @@ EPH capture (`agent-mail/evidence/eph-tilt-measured-2026-10-31/FINDINGS.md` Q3, 
   `triangleSquarePop.test.ts`). On the pad, COMBINED's tap from prone stands (`stanceOnTap`), a clip never cut; the
   crouch pop into the run is the keyboard's and touch C's tap from prone (`stanceKeyOnTap`) or a crouch asked otherwise.
   The owner kept both as they are (MISSION OT.R93's note: "Leave it (stand)").
-- **The live confirmation of SEPARATE** (capture plus the owner's visual check, **unscored**): Craig's repro of the
+- **The live confirmation of SEPARATE** (capture plus the owner's visual check, **unscored**): Scotho's repro of the
   quick drop and the pop (`agent-mail/evidence/eph-crouch-pop-repro-20261031T212625Z/`: the original beside page
   a260cc775, on his own pad; the headless replay's analysis in its `analysis/`) failed on the page before SEP-POP. Its
   replay on the B193 page (`agent-mail/evidence/eph-crouch-pop-replay-b193-20261031T214307Z/`, SEPARATE, page build
@@ -684,8 +684,20 @@ beside page v0.4.2 in SEPARATE, 3 trials each; capture, unscored).
     the moving return its speed -- MOVE-1 leaves about 1.4 u/s, so `standToCrouch` reversed plays.
   - **C1a** -- stand pressed during stand -> crouch, early or late: back to the standing idle, no second clip. The
     speed test reads `+0x2c`, the clip's 3D root velocity: ac's capture logs |+0x2c|^2 of 115-141 at the cancel with
-    about 7 u/s horizontal, so the vertical part passes it. The port takes the test as passed under a held transition
-    (`STANCE_CANCEL_CLIP_SPEED_READING`: its keys carry no root y) and ends the clip with no new one. Not ported: the
+    about 7 u/s horizontal, so the vertical part passes it. *Since HS-064 part 3 (2026-12-22; reading, pending review)*
+    the port takes that speed off the clip's own root keys at the press (`Walker.heldClipSpeed`), for the stand press and
+    its mirror, a crouch press during the rise (r0004 `FUN_00587210` D4:L483293-483304, `FUN_00586d80` D4:L483156-483176;
+    the pop `FUN_005873c0` D4:L483312-483342): over 10 u/s it cuts, at 10 or less the whole 0x11 plays, backwards from its
+    end to stand. By `seal_stand2crouch`'s 27 keys the speed is over 10 from key 4 to key 18 (10.7 at key 4, 26.3 at its
+    most, 10.1 at key 18; 9.3 at key 3, 7.6 at key 19), and CROUCH-STRAFE-1574-r0004 holds the same frame by frame (10.7
+    at phase 0.16, 10.1 at 0.69, 7.6 at 0.72; the capture is on the hub, `D:/s2u-records/CROUCH-STRAFE-1574-r0004/`, its zip
+    and the unpacked `probe/probe.csv` under `x/`): a press in about the first 0.09 s or the last 0.16 s plays the rise. The
+    speed of the reversed clip is not recorded. *A difference, not built:* the port judges by the rifle's clip whatever is
+    in the hand (`heldClipSpeed` reads `SEAL_ANIMS.standToCrouch`). With a pistol out the original plays
+    `seal_p_stand2crouch`, 17 keys against the rifle's 27 (`animset.rdr`, "Pistol stand -> Crouch"), so its slow ends fall
+    elsewhere. With a launcher out the launcher's anim set has no stand -> crouch row, nor has the GLOBAL it includes:
+    which clip the original plays there is not read. A transition to or from prone asks no speed. *Was* taken as passed at every
+    phase (`STANCE_CANCEL_CLIP_SPEED_READING`, retired: the keys then carried no root y). Not ported: the
     idle continuing the cut clip's phase (the type-2 play's copied time, 0.240 -> 0.246 in the capture), a drawing
     matter (note only).
   - **S3** -- crouch pressed during a dive: the dive's one-shot fails the outer gate, the request waits; at the dive's
@@ -737,8 +749,8 @@ beside page v0.4.2 in SEPARATE, 3 trials each; capture, unscored).
   states it) -- so SEP-POP and MOVE-1/2/4 reached a bot-driven body until a respawn. `MatchBots.adopt` now lays the
   bots' words on the walker (both off, the refusal by id and main's flow); the human's next command after a release
   states its mode again. Pinned by `match/test/roomStanceAi.test.ts`.
-- **Owed:** ac's rerun of C1a-d, S3 and S6 at this head; the clips' root y in the port's keys, to test
-  `STANCE_CANCEL_CLIP_SPEED_READING` frame by frame (a cancel on a transition's first or last frames is not captured).
+- **Owed:** ac's rerun of C1a-d, S3 and S6 at this head; a capture of a cancel on a transition's
+  first or last frames, and of a crouch press during the rise (HS-064 part 3 builds both from the keys).
 
 ### H392: MOVE-1 and MOVE-4 in every stance mode (2026-11-14; reading (reviewed 2026-11-14, PASS WITH FINDINGS, folded))
 
@@ -804,15 +816,10 @@ beside page v0.4.2 in SEPARATE, 3 trials each; capture, unscored).
   8 / (playback x (n - 1) / n) of local z a second, signed by the reverse flag: 7.76 u over the port's clip, the drop
   and the pop about 1.17 u (the capture 0.9-1.1 u: just outside, recorded, not tuned). Owed: a PINE trace of
   `+0x2c..+0x34` and the top node's +0..+8 through a drop and a pop (that `+0x2c` holds the clip's root).
-- **`STANCE_CANCEL_CLIP_SPEED_READING`** (`mover.ts`, `'clip root 3D over 10 under a held transition'`; MOVE-2 §6g;
-  SEPARATE only): the stand <-> crouch speed test (`FUN_00581c10` D:L442633-442637, `FUN_005817d0` D:L442495-442511)
-  reads `+0x2c`, the clip's 3D root velocity; the port, without root y, takes it as passed under a held stance
-  transition, in both directions. Only one is captured: a stand pressed during a forward `standToCrouch` (C1a, ac's
-  r0004 capture, |+0x2c|^2 115-141 at the cancel). The other -- a crouch pressed during a reversed `standToCrouch` --
-  goes to `FUN_005817d0` case 0: 0x12, then over 400 the run, over 100 0x14, else 0x11; the port's no clip matches only
-  over 100. **Uncaptured** (review of bd96f2044, F3). Owed: a capture of a crouch press during the rise (stand from
-  crouch, then the crouch press at 100 and 300 ms, `+0x2c..+0x34` and the top's type logged), and the clips' root y,
-  frame by frame.
+- **`STANCE_CANCEL_CLIP_SPEED_READING`** -- *note only*: retired 2026-12-22 (HS-064 part 3). It took the stand <-> crouch
+  speed test as passed under a held transition for want of root y keys; the keys carry y since AS-34, and the test is read
+  off them at the press (`Walker.heldClipSpeed`, §6g). Owed still: a capture of a press on the clip's first or last frames,
+  and of a crouch press during the rise, with `+0x2c..+0x34` and the top's type logged.
 - The peek (the review's N3): `STANCE_CUT_TICK_READING`'s lag reaches it too -- `peekHeld` asks
   `actionInterruptible`, which reads `pastNoInterrupt`; the timing of `FUN_005b4340(seal, 1)`'s site in the frame is
   unread.
@@ -830,7 +837,7 @@ beside page v0.4.2 in SEPARATE, 3 trials each; capture, unscored).
 - **The head look**: the controller's `FUN_005e0010` test (forward at priority 3) is not read; the rotator's clamp
   (`FUN_005ae040`) is left out -- no request reaches behind the shoulder.
 - **Not applied**: the eyes and lids (no nodes); the bots' modes (§6b).
-- **`AIR_SEGMENT_DIRECTION_READING`** (`mover.ts`, `'velocity'`; Craig's loose jump batch, 2026-11-08; reading,
+- **`AIR_SEGMENT_DIRECTION_READING`** (`mover.ts`, `'velocity'`; Scotho's loose jump batch, 2026-11-08; reading,
   pending review): the airborne body's records lie along the tick's move with the body's vertical speed in it on every
   60 Hz tick (`fall`), where the 30 Hz height step (PF-03) left half the ticks with a level `dy` and laid the records flat
   and low. The original's one tick a game frame always carries the fall in its displacement (`FUN_0054d9a0`
@@ -880,7 +887,7 @@ beside page v0.4.2 in SEPARATE, 3 trials each; capture, unscored).
   the console makes the jump is not captured. The M51 captures' pins hold under it. Pinned by `jumpAir.test.ts` (the
   lift 11.48; a plank 20 over the feet taken in the launch, not in `fall`; red with `'step'`).
 - **PROBE-ORIGIN: the floor probe's origin for the ground and every airborne pick** (LATER 785; 2026-11-09,
-  `agent/probe-origin`, Craig's word in seat redotcom-99, "Own batch in mega"; simulation track; reading (the movement seat's review, four rounds, final PASS high, per the merge dc4ac5222)
+  `agent/probe-origin`, Scotho's word in seat redotcom-99, "Own batch in mega"; simulation track; reading (the movement seat's review, four rounds, final PASS high, per the merge dc4ac5222)
   for the code, the posture 0 and 1 values **proven** by the r0004 memory trace). The rule, r0004's twin of
   `FUN_005b0840` (0x5b6620) at 0x5b67f8-0x5b6844: the probe's origin over the feet is max(the skeleton root's posed
   height on the previous frame, C(posture)), C = 11.48 (`0x4137ae14`) when posture (`actor+0x174`) is 0, 5.0 when 1,
@@ -1023,7 +1030,7 @@ beside page v0.4.2 in SEPARATE, 3 trials each; capture, unscored).
   big rows. **MP8 respawn 0/326** (cell y 18.096; the slot's y 102.862 is `placeSpawnSlots`' fallback pick on
   `land35/g3341`, 84.8 up): seeded at 19.096 no line hits, the pick is null and the miss branch holds the body at the seed,
   (1065.848, 19.096, 484.239), inside a `land35` spike's foot. A WALKING player there may be stuck by the same branch: a
-  player-visible risk shipped on a reading (LATER 1419; parity until its capture says otherwise, then Craig's divergence to choose). **MP64 respawn 1/95**: from the cell y + 1 (63.612) the
+  player-visible risk shipped on a reading (LATER 1419; parity until its capture says otherwise, then Scotho's divergence to choose). **MP64 respawn 1/95**: from the cell y + 1 (63.612) the
   centre line meets `jungletree_skinny` at depth 1.038 and a SIDE line at 4.489; the put-out is 3.489 along (0.878, -0.479)
   onto `walkable_terrain_2490` at 61.876, the port's answer to 0.008. It is close-run: the side line's r0004 construction is
   unread, and a third hit would jam the rule (the body put back). **The captures that prove them:** MP8 respawn 0/326, the
@@ -1110,53 +1117,132 @@ beside page v0.4.2 in SEPARATE, 3 trials each; capture, unscored).
   `crouchToProne`, `standToProne`, either way) lifts by the target stance's value from its first tick (the stance word
   the mover wrote at the press, `stance_`). Owed: the root's own curve (the trace's 5.508-10.863 through stand -> crouch, case (e)) carried
   per frame, one tick lagged.
-- **`JUMP_AIM_ROOT_BODIES_READING`** (`net/shotCone.ts`, `'crouched'`; JUMP-AIM-ROOT, 2026-11-11; reading, pending
-  review): which bodies' aim frames in the room stand on the posed root (`aimRoot`): a crouched body -- in the jump
-  action and, since the fold (the controller's blend-out ruling, 2026-11-11), whenever its posed root stands above the
-  crouch root 5.504, so the ease back to the crouch idle after the clip is covered (the capture below). Its reach: the
-  crouch walk's root (5.50-9.33 on the fixture disc's clips) and a stance change into the crouch (stand -> crouch from
-  11.484) stand on the posed root too, as the page's camera does; a still crouch does not move (the crouch idles pose
-  at 5.5039, 5.0313 and 4.7070, never above 5.504; its grid pinned unchanged). The page's start body
-  (`WalkMode.startBody`, OT.R80) takes the same rule on its own `Play` animator's root. The standing jump keeps the
-  stance's measured root 11.484, which `ROOT_POSE_SLACK_PLACEHOLDER` (4) was sized to cover (`seal_jump`'s
-  10.51-15.08), so its verdicts are the base's (pinned by `test/jumpAimRoot.test.ts`'s grids). Owed: the room's root
-  slack re-sized against the posed root on every body (the slack is the port's own tolerance; no original).
-  **Prone (LATER 661, 2026-11-18; reading, pending review):** a prone body's aim frame stands on its posed root
-  whatever it plays, outside this constant (`aimRoot`'s prone branch): `FUN_0029a950` (D:L142448-142487) reads the
+- This part isn't published. The original's side, by the disc's clips (`MOTION_P.ZAR`): the crouch walk's
+  root runs 5.50-9.33; the three crouch idles stand at 5.5039, 5.0313 and 4.7070; the prone crawl at 2.289, its turn at
+  2.266, its strafes at 1.602 and 1.863; `Jump land hard` runs 4.06-4.54 u under the standing root for about 17 ticks.
+  `FUN_0029a950` (D:L142448-142487) reads the
   skeleton root's posed height through `FUN_002869d0` on the actor's root node for EVERY stance and lays its ramp on it
-  (5.5 + 4.5 x clamp((root - 2.169155) x 0.2914734)), and the page's camera already stands there (`setPosedRoot`). *Reviewed at r0004 (W5 B3 2026-11-28; reading (reviewed at r0004, W5 B3 2026-11-28)):* r0004's camera eye `FUN_0029bee0` (D4:L150341-150377) stands on the posed root through `FUN_00287d60`, the same 5.5 + 4.5 x clamp((root - 2.169155) x 0.2914734) ramp for every stance; the "crouched" scope above (the jump action, the blend-out) is the port's own tolerance choice, not the original's. So the
-  crawl's 2.289, the turn's 2.266 and the strafes' 1.602 / 1.863 (`MOTION_P.ZAR`) stand the eye, where it stood on
-  `PRONE_ROOT` 2.168 (up to 0.566 u off the camera). The hit half was already the play's: HIT-POSE's A = B holds prone
-  (match `test/hitPoseProne.test.ts`, worst 0 u, roots 2.168 / 2.289 / 1.602 / 1.863). No poser: the stance root, as before.
-- **`JUMP_AIM_ROOT_CLOCK_READING`** (match `room.ts`, `'last-tick'`; JUMP-AIM-ROOT): the instant of that root -- the
-  room's `HitPoser` as the last tick's `remember` posed it, one tick behind the command (a burst's commands share one);
-  the crouched jump's posed root moves at most 0.52 u a tick (the A = B walk). Owed: a capture of the page's eye against
-  the room's root through a crouched jump, or the pose stepped per command.
+  (5.5 + 4.5 x clamp((root - 2.169155) x 0.2914734)), and the page's camera already stands there (`setPosedRoot`). *Reviewed at r0004 (W5 B3 2026-11-28; reading (reviewed at r0004, W5 B3 2026-11-28)):* r0004's camera eye `FUN_0029bee0` (D4:L150341-150377) stands on the posed root through `FUN_00287d60`, the same 5.5 + 4.5 x clamp((root - 2.169155) x 0.2914734) ramp for every stance.
+- **`JUMP_AIM_ROOT_CLOCK_READING`** (match `room.ts`, `'command'` since CAMERA-ROOT's room half, 2026-12-19; reading,
+  pending review; JUMP-AIM-ROOT): the instant of the body's posed root -- the command's own pose: the seat's `CameraRoot`
+  (viewer `net/cameraRoot.ts`, the page camera's class, clips, anim set and clock) stepped once for each command its
+  living mover runs, after the command and before its aim frame (`Room.stepCameraRoot`), so the frame's root is the
+  page camera's number by construction: another test (the page's real `WalkMode` driving a real
+  `Room`: 0 u apart at 20, 30, 60 and 144 drawn frames a second, the commands delivered at once or 0-3 a room tick).
+  Was `'last-tick'`: the room's `HitPoser` as the last tick's `remember` posed it, one tick behind the command (a burst's
+  commands share one) -- the paired test's RED: 0.16-0.29 u off the page's through the walk's blends, 0.52-1.47 u
+  through a standing jump. The `HitPoser` stays the hit volumes' clock. Owed: a capture of the original's eye against
+  its body's pose through a jump (the clock of the original's own camera read, `FUN_0029a950` via `FUN_002869d0`).
+- **`CAMERA_ROOT_CLOCK_READING`** (viewer `net/cameraRoot.ts`, `'command'`; CAMERA-ROOT's page half, 2026-12-19; reading,
+  pending review; listed here by the room half, which found it in no note): the clock of the root the page's camera
+  stands on -- one pose a command on the mover's own body after the command's tick, with no layer, the class the room's
+  aim frame now reads too (`JUMP_AIM_ROOT_CLOCK_READING` above). Was `'drawn-frame'`, the page's last drawn pose. The
+  original poses its body once a game frame and its camera reads that pose's root (`FUN_0029a950` D:L142448-142487 via
+  `FUN_002869d0`). Held by viewer `test/cameraRootClock.test.ts` and another test.
+  **Its anim set (2026-12-19; the main controller's word; reading, pending review).** The pose is drawn from the anim
+  set the body's clips use after the command, as both movers hold it (`Walker.animSetInUse`): the firearm -- the
+  pistol's versions from the start of a swap to it and through the swap back, the rifle again at that clip's end
+  (`kit.ts` `Kit.begin` / `finish`: `FUN_005a7260`, `FUN_005a70f0`) -- and the launcher's set as the tick read it
+  (`Walker.launcherSetOn`). They move the root (the fixture disc's clips, the root track sampled over each clip):
+  `seal_p_run_bw` 10.535 against `seal_run_bw` 10.828 (0.293 u), `seal_p_crouch` 5.625 against `seal_crouch` 5.504
+  (0.121 u), `seal_p_land_soft` up to 0.514 u off `seal_land_soft`; `seal_launcher` 6.070 against the crouch's three
+  idles (0.566, 1.039 and 1.363 u). The page's drawn body plays them (`play.ts` `setItem`, `setLauncherSet`); a camera
+  root posed on the rifle's set alone agreed with the room and stood that far off the body on screen. Held by the paired
+  test's sidearm and launcher scripts (the camera's root against a drawn body fed by a real `Kit`: 0.293 u before,
+  under 0.002 u after; the launcher's row 0.566 u before, 0 after; the room's frame on the camera's, 0 u). The raise's
+  weight and the one-shots are fed in their own pieces below, and so are the hold clips: a throw's or a placing's clip
+  from the mover's own hold (`hold`, `holdSerial`), which both ends hold at the command, laid as the room's hit pose and a
+  copy lay it (`throwPose.ts` `ThrowPose.follow`; the main controller's word, 2026-12-19). Their clips move the root (a
+  claymore's placing kneels a standing body from 11.17 to 6.01; a crouched throw stands it 1.09 u over the crouch's): the
+  paired test's holds script has the camera kneel with a drawn body (to 4.97), within 0.1 u of it at 30, 60 and 144
+  frames a second, the room's frame on the camera's. That drawn body is a model: it starts its throw layer from the
+  mover's hold, as a copy and the hit pose do; the page's own body starts it at the press (`matchThrow.ts`), a frame or
+  so before the hold rides the next command, so against the page's own body the camera can trail by about a frame. Not
+  fed: a reload (the standing reload's root 10.70 against 11.484, the crouched 0.3 to 0.9 u over the crouch idles, the
+  prone within 0.3 u; the room's take and the page's press can fall on different commands: LATER 3089, its own piece). The room's `HitPoser` still poses the rifle's set under a sidearm (`hitPose.ts`' "not fed"
+  list; LATER 3084): its own row, not this one's.
+  **The one-shots over the body: `CAMERA_ROOT_FLINCH_READING`** (viewer `net/cameraRoot.ts`, `'both-ends'`; the main
+  controller's ruling (b), 2026-12-19; reading, pending review). A flinch is an action on the body's stack
+  (`FUN_005a54d0` -> `FUN_005a2690` -> `FUN_00588bc0`) and the camera reads the posed root, so the view moves with a hit;
+  v0.4.44's page camera, riding the drawn body, did the same. The clips' own root tracks (the fixture disc's): the
+  standing flinches 10.09 to 11.52 against the idle's 11.484, the crouched 5.36 to 6.29, the prone 1.94 to 2.21, for 0.43
+  to 0.83 s; a door's push, `seal_open_door` and `seal_kickopendoor`, up to 1.5 u off the idle's. Each end lays it when
+  it knows: the room at its hit (`Room.flinch`) or its push (`Room.doorMotion`), from the seat's next command; the page
+  when it hears the event (`WalkMode.cameraFlinchHeard` from `netPage.ts`, and the page's own door press), from the
+  clip's start as its drawn body plays it. Run on by the shared rule (`remotePoseRules.ts` `stepFlinch`, the hit pose's
+  and a copy's), cleared under a turret's take. 
+  **The Fire pose (2026-12-19; the main controller's word; reading, pending review).** Every Fire version carries the
+  skeleton root (the disc's clips: `seal_fp_stand` 10.797 under `seal_stand`'s 11.484; `seal_fp_walk` 10.441 under
+  `seal_walk`'s 11.570; `seal_fp_run` 10.020 under `seal_run`'s 10.305; `seal_fp_crouch` 5.504 over the alert idles'
+  5.031 and 4.707), the page's drawn body lays it at the raise's weight (`play.ts`, `WeaponPose.fireLayer`), and the
+  original's posed root follows it: a capture of the original (seat-shadow's crouch-idle leg D, PC 4, r0004: memory
+  reads, free-run, unscored), crouched in `seal_crouch_alert01`, each shot raised the root 5.03 -> 5.50 within two frames,
+  held it through the after-window and eased back about 5 s on. So the camera root lays the Fire versions too, at the
+  raise's eased weight after the command -- the walker's own envelope run on the command's `raised` bit alone, the page's
+  walker's and the room's alike (`Walker.animSetInUse`'s `raise`, from `FootPlant.raiseWeight`) -- 0 under the launcher's
+  set, the pistol's Fire versions with the pistol, the aim twist at the same weight. Held by the paired test's raise
+  script: at rest with the rifle up the camera on the drawn body's root (10.797 standing, 10.020 running, 5.504
+  crouched), the room's frame on the camera's at every command.  The envelope's times are
+  the rifle's for every hand (the foot plant's named simplification).
+  **Under a traversal move (2026-12-19; the main controller's choice between readings; reading, pending review).**
+  The CAMERA's frame stands on the posed root first and on a move's own root (`Traversal.rootY`) only with no pose on
+  hand -- the page camera's order (`walk.ts` `cameraTick`: posed, else the move's, else the stance's) and the
+  original's read (`FUN_0029a950` reads the posed root whatever the body does). `aimRoot` took the move's own first for
+  every reader; the START BODY still does. Measured on a ladder in a real `Room` (match
+  `test/hitPoseClimbRewind.test.ts`, 220 commands with a move on the body): the two roots 0.066 u apart at most in the
+  mount, 0.035 u on the rungs, 0.336 u in the top-out; the frame on the posed root after the change. Not shown: a real
+  page `WalkMode` on a ladder against the room (the paired rig has no net client to carry the climb's grant); the
+  page's order is read from its source.
+- **`CROUCH_IDLE_DRAW_ADAPTATION`** (viewer `locomotion.ts`, `'command'`; CROUCH-IDLE-DRAW, 2026-12-19, the main
+  controller's ruling; a network adaptation, pending review): where the draw for the crouch's three idles comes from.
+  The original draws its console's own generator each time a mode of several clips starts (`FUN_005e5970`
+  D:L497005-497050: `FUN_00197740`, newlib's `rand`, scaled to [0, 1], against the clips' running chances; a reading,
+  pending review); one console holds the body and its camera, so they agree. The port holds three poses of one body --
+  the page's drawn body, the page's camera root and the room's aim frame root -- and the three idles stand their roots
+  at 5.504, 5.031 and 4.707. `'command'`: a fixed hash of the command number at which the idle starts (`idleDraw`, the
+  number both ends hold, as `LANDING_HIT_DRAW_READING`'s coin), through the game's own rule (`idleOf`) on the game's
+  own chances (`CROUCH_IDLES` 0.3 / 0.3 / 0.4, unchanged). The camera roots draw from the command they step on; the
+  drawn body takes the camera root's number through its snapshot (`MoverSnapshot.idleSeq`), and starts the idle anew
+  when that number changes under it. A snapshot with no number (another player's copy, the room's hit pose) draws its
+  own, as before. It retired `CAMERA_ROOT_IDLE_DRAW_READING` (a fixed 0 for the two camera roots, which stood the camera
+  0.47 u or 0.80 u over the drawn body in two of the three idles; never landed). Held by viewer
+  `test/crouchIdleDraw.test.ts` (the proportions within 0.5% of the read chances over 550,000 idle starts, every command
+  and seven strides; 400 idle starts on a real body; one idle for the three poses at 20, 30, 60 and 144 frames a second)
+  and another test (a real `Room`, direct and jittered). The pick itself is now read, not only the table: `FUN_005e5970` takes the action's record and the body's
+  anim MODE (the mode word 0 for a player through two whole games, research 217; a mode with no clip falls back to mode
+  0, `FUN_005e3c20`), and draws once among that mode's clips -- no other state is read. So the evidence that looked
+  like a rule is chance: one body crouched from the spawn rested in `seal_crouch_alert01` for ten seconds (lane EYE's
+  Q22-T case 4, the muzzle matched to 0.01 u against the three clips posed), two prone-to-crouch presses were heading
+  for an alert idle, and the capture below eased back to the plain crouch's 5.504 after its jump in three runs of one
+  script (one saved state, one generator: one observation).
+- **`CROUCH_IDLE_REDRAW_PLACEHOLDER`** (viewer `locomotion.ts`, `'each-idle-start'`; LATER 3081; a placeholder): WHEN
+  the idle is drawn again. The port draws at every start of the idle's play (a crouch taken; every return to the idle
+  from a walk, a turn step, a jump, a landing). The original (a reading, pending review) draws when an action starts
+  (`FUN_00588bc0`, D:L446090-446091) and, at every pop, for the play uncovered, in two draws -- one, and only if it is
+  not the clip already playing a second that replaces it (`FUN_00589aa0`, D:L446531-446537): an idle under a jump is
+  kept with chance p + (1 - p) x p, 0.51 / 0.51 / 0.64, where the port keeps it with 0.3 / 0.3 / 0.4. Not read:
+  `FUN_0057d5e0`'s callers (D:L440361-440391: a pick for every play on the stack) and whether a stop from the crouch
+  walk is a start or a pop for the idle. What settles it: those two reads, and the capture spec written for it
+  (agent-mail `evidence/refused-shots-2026-12-19/seats/look/CAPTURE-SPEC-crouch-idle.md`: thirty crouch starts, twenty
+  crouched jumps, a ten-second rest, a shot, the pistol, a crouch walk's stop; one session a leg, no state reload inside
+  it). Whatever the rule turns out to be, the page's drawn body, its camera and the room draw alike.
+- **The pistol's crouch (PISTOL-CROUCH, 2026-12-19; the main controller's word; reading, pending review).** With the
+  pistol in the hand the original's Crouch action is the pistol's pair (`FUN_0058c820` D:L448155-448195, through the
+  anim set's pair table at `+0x5c` with `m_item` 2; the clip picked from that type's record, `FUN_00588bc0`
+  D:L446076-446091), whose mode holds the pistol's own crouch alone. A capture of the original (seat-shadow's crouch-idle
+  leg E, PC 4, r0004: memory reads, free-run, unscored): with the pistol up, 9 of 9 valid crouched rests stood on the
+  pistol's plain crouch, root 5.625; under the draw among three that would happen once in 60,000. The port drew the
+  three with the pistol too, and the alert two have no pistol version, so they played the rifle's clips (5.031, 4.707).
+  Now the crouch idle with the pistol is the one whose pistol version is on hand (`Animator.crouchIdle`: the plain
+  crouch, laid with `seal_p_crouch`). It changes the DRAWN body of every player with a pistol out, on every page, and
+  the camera roots with it; the room's hit pose plays the rifle's set (LATER 3084). Held by viewer
+  `test/crouchIdleDraw.test.ts` (120 idle starts: the pistol's crouch every time, root 5.625; the rifle's three as drawn).
+- This part isn't published.
 
 **JUMP-AIM-ROOT (2026-11-11; reading, pending review).** The ghost-bullet report on live v0.4.18 (game 4180, MP6, room
-seat 3; agent-mail `evidence/ghost-bullets/`): a crouched, still body pressed jump, and its rounds at ticks 23117,
-23126 and 23133 were refused `cone: eye` (the claimed eye 5.2-9.4 u over the room's locus) and 23142 `cone: cone`,
-each dropped silently (LATER 876). The original plays `seal_jump` from a crouch with the stance kept (§0) and its
+seat 3; agent-mail `evidence/ghost-bullets/`): a crouched, still body pressed jump, and some of its rounds were lost. The original plays `seal_jump` from a crouch with the stance kept (§0) and its
 camera reads the posed root (`FUN_0029a950` through `FUN_002869d0`, §0, §2.5); the page's camera rides its animator's
-posed root (`play.ts` `setPosedRoot`, `walk.ts`), so the page's eye rose with the clip's root while the room's aim frame
-stood on the crouch's measured root 5.504 with `ROOT_POSE_SLACK_PLACEHOLDER`'s 4 u (`net/shotCone.ts` `rigOf`, the
-frame's `moveRoot` null outside a traversal move). The room now carries the clip's root at the action's clock, as this
-section's "the clip's skel_root y per frame carried to the mover" asks for the probe: not by a table sampled in the
-mover but by the root the room already poses -- HIT-POSE's `HitPoser` (research 217 §3.6), the page's own `Animator` on
-the room's snapshot of the body, whose root is the clips' blended root by the page's own rule (the cross-fade from the
-crouch idle over the jump's `BlendTime`, `FUN_00287620`; `animator.ts`); `HitPoser.rootY`, read by `Room.aimRootOf` for
-`Room.aim`'s frame, `startBody` and `orderOrigin`'s fallback (the same body at the same instant). Chosen over sampling
-`seal_jump` in the room because the blend would be a second copy of the animator's rule, and the pose costs nothing more
-(the poser steps every body each tick already). The eye is bounded as before: the root is the clips' (at most
-`seal_jump`'s top, 15.08), plus the same slack, and only while the jump action plays on a crouched body. Unit tests (the
-fixture disc's MP2, `MOTION_P.ZAR`, `READERC.ZAR`; match `test/jumpAimRoot.test.ts`, viewer `test/aimRoot.test.ts`): the
-four recorded claims fired at the room's commands of the recorded jump clock are refused `eye` at the base and taken at
-the head (frame roots 10.603, 11.869, 14.974, 14.275 at 0.350, 0.500, 0.633, 0.750 s; the page copy's 10.629, 12.388,
-15.061, 13.797 a tick later); the room's root equals the page copy's posed root of the tick before over 58 jump commands
-(difference 0); a claim 12 u over the eye at 15.08 stays `eye`; the standing jump's, the still crouch's and the still
-stand's verdict grids are the base's. Still a reading: the two constants above. The jump's end that popped the
-recorded body to stand (LATER 873) and the `STANDING_JUMP_PROBE_ROOT_READING` probe lift (which this does not touch:
-the mover still carries no clip root) are unchanged.
+posed root (`play.ts` `setPosedRoot`, `walk.ts`), so the page's eye rose with the clip's root.
 
 **JUMP-AIM-ROOT FOLD: the capture of the original (2026-11-11; the root's rise and fall from a crouch and the rounds
 mid-clip proven; the rest reading, pending review).** Shadow's capture (PCSX2 r0004, PINE reads, one client offline,
@@ -1187,7 +1273,7 @@ clip's 0.993 s, §0), so the frame is 0.006 s on toward key 13's 14.94 (15.08 - 
 cross-fade from the crouch idle (`FUN_00287620`'s `BlendTime`) is over by frame 9 (the crouched and standing captures
 agree from there). The room's root at the same instant is 15.061.
 
-**The room against the capture** (match `test/jumpAimRoot.test.ts`, the fixture `CAPTURE_CROUCH_JUMP_ROOT`; unit-test
+**The room against the capture** (another test, the fixture `CAPTURE_CROUCH_JUMP_ROOT`; unit-test
 evidence on the fixture disc's clips beside a capture of the original). Capture frame k (trials 2 and 3; trial 1 read
 the same curve one frame later) is the game's frame (k + 1)/30 s into the clip (its first frame's playPhase is one
 frame of the clip); the room's jump clock reads 1/60 s at the press's tick, so frame k is the room's tick 2k + 2 after
@@ -1218,25 +1304,12 @@ Read: the clip (frames 9-24) within 0.025 u; the ease-down after the clip (frame
 animator easing from `seal_jump` to `seal_crouch` as the original does; the cross-fade in from the crouch idle (frames
 0-8) **one 60 Hz tick behind** the capture's -- the room's root at tick 2k + 3 is the capture's frame k there (5.613,
 5.940, 6.487, 7.253, 8.230, 9.130, 9.815, 10.284, 10.539), the largest gap 0.516 u at frame 4, inside the one-frame
-tolerance and under `ROOT_POSE_SLACK_PLACEHOLDER`. Whether the original's cross-fade starts on the press's own frame
+tolerance. Whether the original's cross-fade starts on the press's own frame
 (`FUN_0028dc90`'s blend fields written before the frame's pose) or the port's a tick late is not read; owed with the
 cross-fade's first frame read there, or a capture at 60 reads a second. The room's jump action ends at tick 60, the
 capture's at frame 30 (tick 62).
 
-**The blend-out** (the controller's ruling on the capture): a crouched body's aim frame stands on the posed root
-whenever that root stands above the crouch root, not only in the jump action, so the ~0.5 s ease-down after the clip
-(5.7 u at its start) is covered (`aimRoot`; `JUMP_AIM_ROOT_BODIES_READING` above, its reach named there). Claims from
-the camera at the capture's post-clip roots (frames 30-34: 11.207, 11.053, 10.797, 10.438, 9.977) are taken at the
-fold's head (the frame roots 11.207, 11.053, 10.797, 10.439, 9.979); at the first build's (3d34f03572), whose frame
-stood on the crouch root once the action ended, the first three are refused `eye` and the last two fall inside the
-slack (the seat-box runs jf-3 and jf-5b). The anti-cheat bound is the clips' own root plus the same slack: a claim 12 u over the eye at 15.08 stays
-`eye`. A still crouch is unchanged (its idles never pose above 5.504; its grid pinned); a traversal move's root still
-wins (its grid pinned at the first build's and the fold's heads). The page's start body (`WalkMode.startBody`, the
-start lines `Fire.ray` measures, OT.R80 -- the first build's review, finding 3) now takes the same rule on its own
-`Play` animator's root (`setPosedRoot`, the camera's), as the room's `startBody` on its `HitPoser`'s: viewer
-`test/walkStartBodyRoot.test.ts`, match `test/jumpAimRoot.test.ts`. Still readings: the eye on the posed root (§0), the
-two constants above, the cross-fade's first tick; LATER 873 (the port's pop at the jump's end, now known a defect) and
-LATER 874 (the fourth recorded claim's `cone` refusal) stay open.
+This part isn't published.
 
 ## 8. The numbers the tests pin
 

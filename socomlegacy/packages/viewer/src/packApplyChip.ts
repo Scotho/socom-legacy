@@ -1,3 +1,4 @@
+import { borrowHudSizes } from './hudDrawLists';
 import { setHudChipDrawer, hudChipDrawer, WHITE, type HudChipDrawer, type HudQuad } from './hud';
 import { FONT_TEXT_01, layoutText, textWidth } from './hudFont';
 import { packApplyWords, type PackApplyProgress } from './packApplyOverlay';
@@ -115,7 +116,7 @@ const drawChip: HudChipDrawer = (frame, sizes) => drawPackApplyChip(frame, sizes
 export function feedPackApplyChip(source: () => PackApplyChip | null): () => void {
   const entry = (): PackApplyChip | null => source();   // its own entry: the same source fed twice is two entries
   feeds.push(entry);
-  setHudChipDrawer(drawChip);
+  setHudChipDrawer(borrowHudSizes(drawChip));
   return () => {
     const i = feeds.lastIndexOf(entry);
     if (i < 0) return;

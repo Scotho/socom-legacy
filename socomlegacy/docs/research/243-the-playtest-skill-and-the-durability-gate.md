@@ -45,7 +45,7 @@ says so rather than inventing one.
 that section of the skill and its mirror).
 
 **Section 8, the tone,** is quoted as written from the owner's design brief (`docs/specs/2026-10-04-playtest-intake-design.md`
-on `craig/playtest-intake`, tip `1526c429`, "Controller language and tone"), as spec §4.10's last paragraph requires: "The
+on `scotho/playtest-intake`, tip `1526c429`, "Controller language and tone"), as spec §4.10's last paragraph requires: "The
 tone section of the brief is quoted in the skill as written: a playtester, not an engineer." The quotation is the
 section whole: the opening sentence, the six "should" lines (with what to avoid), the paragraph on translating the
 technical work, and the paragraph on the investigator's structured request. Where the brief and the design differ,
@@ -452,40 +452,7 @@ the carries of sprints 33 and 34). The code: `packages/playtest/src/local.ts` (`
 `packages/playtest/src/verbs.ts` (`handle`). The tests: `packages/playtest/test/verbs.test.ts`, the two `PT-29` cases
 of "the verbs over POST /verb". Source inspection and unit tests only; no browser was run.
 
-**`by: 'player'` -- loopback trust, named; the browser held to the service's own page.** A verb's writer is the
-caller's word (`verbs.ts` `by()`), checked only against the three writers (`observations.ts` `HISTORY_BY`). Two paths
-write the player's words, and neither is the test room's socket:
-- the live report's Send, in the browser (`report/page.ts`, its script: `observe` with `by: 'player'`);
-- the CLI, as the controller relays what the player said in the chat (`observe`'s writer is the player by default;
-  `confirm`'s verdict too, §7).
-
-The page's socket carries no words and no writer (`service.ts`: `mark`, `input`, `set`, `segment`, `clip`). Binding the
-player's writes to the page socket's session would therefore cut the relay, the only path for words said in the chat
-and for a retest's verdict, which is said to the controller and never typed in a page (§7). That change is rejected.
-The change made is the smaller one, in two parts:
-1. **A process of this host is the session's own (loopback trust).** A caller with no Origin may still write as
-   `player`. Exactly: **any process on this host, of any OS user**, that reaches the service's loopback port can
-   `POST /verb` with no Origin -- the service checks the peer's address, not its user. The reason given covers only the
-   same user: a process of the user who runs the session can write `session.json` itself -- the CLI's own `applyFixVerb`
-   does, when no service runs (`sendFixVerb`) -- so for it a stronger check on `/verb` would buy nothing. A process of
-   another user on a shared host can write through `/verb` what the directory's permissions may refuse it; that is
-   accepted, not closed (the instrument runs on a developer's own machine). `by` is a record of who the caller says
-   spoke, not an authentication. The refusals that read it (`matches` and `still-wrong` only from
-   the player, §7) guard against a mistaken writer, not a hostile one.
-2. **A browser writes only from the service's own page.** Before PT-29, `/verb` took any page on this host
-   (`localRequest`: `http://localhost:*` or `http://127.0.0.1:*`, any port), so a page another local server served --
-   the test room's dev server, or any localhost site open in the same browser -- could post `observe` with
-   `by: 'player'`. `/verb` now takes `serviceRequest`: no Origin, or the service's own origin on its own port
-   (`http://localhost:<port>`, `http://127.0.0.1:<port>`), which is the live report it serves. The read routes (the
-   report, its events, the evidence, the design system), the segments' route and the socket keep the wider rule: the
-   test room on the dev server opens the socket, and the report's replay `<iframe>` on the dev server reads the
-   segments. Held by "PT-29: the player's words from a browser come only from the service's own page" (another local
-   page 403 and nothing written; the report's own origin, on either loopback name, and the CLI 200) and "PT-29:
-   serviceRequest".
-
-What stays trusted is any loopback process on this host, of any OS user, with no Origin; the "it could write
-`session.json` itself" reason holds only for the session's own user. The instrument is local by design (spec 4.5: the
-player's view is local), so that is the boundary it holds, and it is named here rather than closed (the PT-29 review).
+This part isn't published.
 
 **The address's online rule: three copies, named, not replaced here.** The carry of sprint 33's pass 4 ("derive it
 from `readShare`/`netSettings`") is not in `service.ts`. The service takes a segment's `online` from the page's own
@@ -1062,10 +1029,7 @@ reads as none (the review's F4; the first cut sent `no-cors` and took any answer
 `GET /status` names a page of this host (`./local` `LOCAL_ORIGIN`: `http://localhost:<port>`, `http://127.0.0.1:<port>`)
 in `Access-Control-Allow-Origin`, with `Vary: Origin`, and no other origin (`statusCors.test.ts`); the route was already
 readable by the CLI and by the report, which is served from the service's own port; a page on another loopback port could
-not read it before. Now any `http://localhost|127.0.0.1:<port>` page can read the whole record (branch, commit, the
-player's words, history, evidence paths). That is a small widening inside the loopback trust the session already
-extends: such a page could already open the `/session` socket and write to the session, and a DNS-rebinding page could
-already read `/status` same-origin. Nothing leaves the host. (Corrected 2026-10-09 at PTT-9's re-review, L2.) An older
+not read it before.  (Corrected 2026-10-09 at PTT-9's re-review, L2.) An older
 service without the header reads as none.
 
 **Joining a running session** (the merge controller's ruling, 2026-10-09, on the gap the review round raised; it

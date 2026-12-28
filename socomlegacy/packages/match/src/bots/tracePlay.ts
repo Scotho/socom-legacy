@@ -11,8 +11,7 @@ import type { Command, CommandBatch } from '../../../viewer/src/net/protocol';
  * would move with the wire and not with the bots. They are set aside here BY NAME (`TRACE_ASIDE`), and what is left is,
  * key for key and in the same order, the command as protocol 15 decoded it: a trace's hash is comparable across the bump.
  *
- * What holds the reason: `test/roomViewWire.test.ts`'s hostile-view test forges exactly the fields named here, on every
- * command of a seeded match, and compares the two rooms -- seats, bots, draws, recording. If a later change makes the room
+ * What holds the reason: another test fills exactly the fields named here, on every command of a seeded match, and compares the two rooms -- seats, bots, draws, recording. If a later change makes the room
  * read one of them, that test goes red, the field is play, and it comes off this list (the traces take it back in).
  *
  * The two hash pins that use this (`botNavBudget` S3 (a), `botTrace`'s 600-tick pin) are red on `main` for LATER 944's

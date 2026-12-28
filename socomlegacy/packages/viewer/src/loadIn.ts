@@ -1,5 +1,5 @@
 import { heldInviteAddress } from './inviteAddressHold';
-import { lobbyInviteOf, uiCommandFold } from '@s2u/ui';
+import { lobbyInviteOf, uiCommandFold, WORLD_OF_SOCOM } from '@s2u/ui';
 import type { WebAudioOut } from './audio';
 import { deployPanelHtml, deploySteps } from './console/deployPanel';
 import { routeSegmentsOfPath } from './menuRoutes';
@@ -31,13 +31,18 @@ import { routeSegmentsOfPath } from './menuRoutes';
  */
 export const LOAD_IN_COVER_ADAPTATION = "a lobby link's load-in draws the launcher's DEPLOYING panel over the hidden path in four stages (Disc, Load, Connect, Lobby) and holds the front end's output at level 0 while the cover stands, its clock running" as const;
 
-export type LoadInStage = 'disc' | 'load' | 'connect' | 'lobby';
+export type LoadInStage = 'disc' | 'load' | 'connect' | 'lobby' | 'online';
 /** The four stages in order: the step's label and the status line. A browser adaptation's own words. */
 export const LOAD_IN_STAGES: readonly { key: LoadInStage; label: string; line: string }[] = [
   { key: 'disc', label: 'Disc', line: 'Reading your disc' },
   { key: 'load', label: 'Load', line: 'Loading the game' },
   { key: 'connect', label: 'Connect', line: 'Connecting to your game' },
   { key: 'lobby', label: 'Lobby', line: 'Into the game lobby' },
+];
+const ONLINE_STAGES = [
+  ...LOAD_IN_STAGES.slice(0, 2),
+  { key: 'connect', label: 'Connect', line: 'Connecting to SOCOM II ONLINE' },
+  { key: 'online', label: 'Online', line: 'Opening the online menu' },
 ];
 
 /**
@@ -62,10 +67,11 @@ const CONNECT_FROM = 0.36;
 const CONNECT_SPAN = 0.56;
 
 /** The stage a hidden screen is on: the GAME LOBBY Lobby at 1; a login-path screen Connect; anything else (none yet, the boot) Load. */
-export function loadInAt(dialog: string | null): LoadInAt {
+export function loadInAt(dialog: string | null, online = false): LoadInAt {
   if (dialog === null) return LOAD_IN_BOOT;
   const d = uiCommandFold(dialog);
-  if (d === FOLDED_LOBBY) return { stage: 'lobby', share: 1 };
+  if (online && d === uiCommandFold(WORLD_OF_SOCOM)) return { stage: 'online', share: 1 };
+  if (!online && d === FOLDED_LOBBY) return { stage: 'lobby', share: 1 };
   const i = FOLDED_PATH.indexOf(d);
   if (i < 1) return LOAD_IN_BOOT;                                  // off the path, or `dlgMPswitch.rdr`: the boot's
   return { stage: 'connect', share: CONNECT_FROM + (CONNECT_SPAN * i) / (FOLDED_PATH.length - 1) };
@@ -77,17 +83,16 @@ export const LOAD_IN_FOOT = "The game opens at your game's lobby by itself. Noth
 /** The cover's fade at the hand-off (ms): `./lobbyLinkCover.css`'s `lobby-link-cover-out`, `--s2u-dur-lx-slide`'s 450 ms. */
 export const LOAD_IN_LEAVE_MS = 450;
 
-const stageIndex = (s: LoadInStage): number => LOAD_IN_STAGES.findIndex((x) => x.key === s);
-
 /** What a caller adds to the panel (the hand-over's head, foot class and Back; the cover adds nothing). */
 export type LoadInPanelExtra = { enter?: boolean; titleId?: string; close?: string; headClass?: string; footClass?: string; after?: string; foot?: string };
 
-/** The direct link's panel at `at` (`./console/deployPanel`): "Direct link · n of 4", DEPLOYING, the stage's line, the steps. */
-export function loadInPanelHtml(at: LoadInAt, extra: LoadInPanelExtra = {}): string {
-  const n = stageIndex(at.stage);
+/** The shared panel, ending at either the online menu or an invite's lobby. */
+export function loadInPanelHtml(at: LoadInAt, extra: LoadInPanelExtra = {}, online = at.stage === 'online'): string {
+  const stages = online ? ONLINE_STAGES : LOAD_IN_STAGES;
+  const n = stages.findIndex((s) => s.key === at.stage);
   return deployPanelHtml({
-    kicker: `Direct link · ${n + 1} of ${LOAD_IN_STAGES.length}`, title: 'DEPLOYING', share: at.share, line: `${LOAD_IN_STAGES[n]!.line}…`,
-    steps: deploySteps(LOAD_IN_STAGES.map((s) => s.label), n), foot: LOAD_IN_FOOT, ...extra,
+    kicker: `${online ? 'Online' : 'Direct link'} · ${n + 1} of ${stages.length}`, title: 'DEPLOYING', share: at.share, line: `${stages[n]!.line}…`,
+    steps: deploySteps(stages.map((s) => s.label), n), foot: online ? 'Using your selected profile.' : LOAD_IN_FOOT, ...extra,
   });
 }
 

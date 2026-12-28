@@ -81,6 +81,14 @@ export function maxPitchRateOf(stick: StickConfig): number {
   return SEAL_TUNING.pitchRate * stick.gain * LOOK_GAIN;
 }
 
+/**
+ * A held turret's `RATES` (`@s2u/scene` `TurretDef.rates`). r0004's turret tick `FUN_003cb550` sets the gun's yaw speed to
+ * RATES YAW x the player's turn axis and its pitch speed to RATES PITCH x the player's pitch speed (D4:L326018-326026) --
+ * so on a gun the yaw rate stands where `turn_maxrate` does on foot, and the pitch rate multiplies `pitch_rate`'s.
+ * [reading, pending review; research 215 section 4]
+ */
+export interface MountRates { readonly yaw: number; readonly pitch: number }
+
 /** `DAT_00650630` / `DAT_00650628` on the dump: the controls' look gain, the same for the turn and the pitch. */
 export const LOOK_GAIN = 1.72;
 /** The turn axis at full push: 0.65 x 1.72 = 1.118, research 22's measured axis at |rx - 0x80| = 127. */
@@ -101,8 +109,13 @@ export const PITCH_RETURN = 0.5;
  * page passes the zoom on screen: LATER 476). No stick gain in the divisor: RECRUIT's full push reads 0.65 (was /
  * `MAX_PITCH_RATE`, which carries RECRUIT's 0.65 and read it as 1).
  */
-export function pitchStickOf(pitchRate: number, magnification = 1): number {
-  return Math.min(1, (Math.abs(pitchRate) * magnification) / (SEAL_TUNING.pitchRate * LOOK_GAIN));
+export function pitchStickOf(pitchRate: number, magnification = 1, mount: MountRates | null = null): number {
+  return Math.min(1, (Math.abs(pitchRate) * magnification) / (SEAL_TUNING.pitchRate * (mount?.pitch ?? 1) * LOOK_GAIN));
+}
+
+/** The turn axis (`+0x23c`) from a turn rate: over `turn_maxrate` on foot, over the gun's own rate on a turret (`MountRates`). */
+export function turnStickOf(yawRate: number, mount: MountRates | null = null): number {
+  return yawRate / (mount?.yaw ?? SEAL_TUNING.turnMaxRate);
 }
 
 /**
@@ -111,9 +124,9 @@ export function pitchStickOf(pitchRate: number, magnification = 1): number {
  * screen), and by 5 more in view state 4 (`FUN_005b90f0`, `DAT_00650638`; D:L453807-453816) -- `Zoom.lookScale()` --
  * so the magnification `pitchStickOf` multiplies back is `1 / lookScale`.
  */
-export function pitchStickInView(pitchRate: number, view: { lookScale(): number }): number {
+export function pitchStickInView(pitchRate: number, view: { lookScale(): number }, mount: MountRates | null = null): number {
   const s = view.lookScale();
-  return pitchStickOf(pitchRate, s > 0 ? 1 / s : 1);
+  return pitchStickOf(pitchRate, s > 0 ? 1 / s : 1, mount);
 }
 
 /** `FUN_00594600`: the pitch never passes this, rad, alive (`0x3fb33333`). */
@@ -323,6 +336,7 @@ export class LookLaw {
   private scale = 1;
   /** The ramp's last output per axis (the pad object's +0x238 / +0x23c). */
   private prev: [number, number] = [0, 0];
+  private mount: MountRates | null = null;
   /** Mouse counts since the last frame, and their windowed speed (counts a second), for the `stick` law. */
   private counts: [number, number] = [0, 0];
   private speed: [number, number] = [0, 0];
@@ -347,6 +361,17 @@ export class LookLaw {
 
   zoom(): number {
     return this.scale;
+  }
+
+  /** The held turret's rates, or null on foot. */
+  setMount(rates: MountRates | null): void {
+    this.mount = rates;
+  }
+
+  /** The stick's full-push rates now, rad/s, before the zoom: on foot or on the held turret. */
+  fullPush(): { yaw: number; pitch: number } {
+    const stick = this.opts.stick, m = this.mount;
+    return { yaw: m ? m.yaw * stick.gain * LOOK_GAIN : maxYawRateOf(stick), pitch: maxPitchRateOf(stick) * (m?.pitch ?? 1) };
   }
 
   /**
@@ -389,7 +414,8 @@ export class LookLaw {
   /**
    * One frame of `dt` seconds: the stick (x right, y up, raw -1..1; the arrow keys are a full push) through the pad
    * reader, the gain, the throttle when on and the zoom, and the `stick` law's mouse beside it (the larger push on
-   * each axis). Returns the rates: yaw = -turn_maxrate x axis (right turns to a smaller yaw), pitch = pitch_rate x axis.
+   * each axis). Returns the rates: yaw = -turn_maxrate x axis (right turns to a smaller yaw), pitch = pitch_rate x axis;
+   * on a turret by its own rates (`MountRates`).
    */
   frame(dt: number, stickX: number, stickY: number): LookRates {
     let [x, y] = stickCurve(stickX, this.opts.invertPitch ? -stickY : stickY, this.opts.stick);
@@ -416,7 +442,8 @@ export class LookLaw {
     ax *= this.scale;
     ay *= this.scale;
     this.axis_ = [ax, ay];
-    return { yaw: -SEAL_TUNING.turnMaxRate * ax + 0, pitch: SEAL_TUNING.pitchRate * ay + 0 };
+    const m = this.mount;
+    return { yaw: -(m?.yaw ?? SEAL_TUNING.turnMaxRate) * ax + 0, pitch: SEAL_TUNING.pitchRate * (m?.pitch ?? 1) * ay + 0 };
   }
 }
 

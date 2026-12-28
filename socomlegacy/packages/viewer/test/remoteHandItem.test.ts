@@ -38,7 +38,7 @@ vi.mock('../src/play', async () => { const { Group: G } = await import('three');
   setItem(item: string) { output.items.push(item); }
   setMounts(m: { rifle: string; pistol: string }) { output.mounts.push({ ...m }); }
   stopVictory() {}
-  setBody() {} setFlyToggle() {} setClips() {} setWeaponInput() {} setAnimSet() {}
+  setBody() {} setShadeMap() {} setFlyToggle() {} setClips() {} setWeaponInput() {} setAnimSet() {}
   setWeapon(o: Object3D | null) { output.weapons.push(o); } setSidearm() {} addPoseLayer() {} motionSource() { return null; } onEvent() {}
   frame(_dt: number, walk: { snapshot(): PlaySnapshot }) { output.snapshots.push(walk.snapshot()); }
 } }; });

@@ -19,7 +19,7 @@ import { INVALIDATE_ANIMATION_READING, SCENE_NODE_MOTION_PLACEHOLDER, SCENE_NODE
  * 1. The 22 hp-1 / shield-0 props -- `tincup1..6`, `plate1..4`, `lights_outdoor1..9`, `ashtray`, `ashtray2`, `ashtray3` --
  *    each die on the kit table's weakest round, their death one `OBJECT_MOTION` of node -7 (a flight: `FIXED_LAUNCH`
  *    with `CALLER_VELOCITY`), and nothing else touches their nodes. The room tells the death to every page
- *    (`sceneDeath`); a page fades the root over the motion's lifetime (`SCENE_NODE_MOTION_PLACEHOLDER`); the room's hull
+ *    (`sceneDeath`); a page flies the root (`SCENE_NODE_MOTION_PLACEHOLDER`, LATER 1952 batch 5); the room's hull
  *    keeps the prop's collision owners active where they stood. In the original the polygons ride the node's flight
  *    (the collider is the node's: research 281 §4.3's `FUN_002d2890` transform, research 92 §2's leaf), so they leave
  *    their place with it -- the placeholder's, said in research 175 §5.1.1.
@@ -60,7 +60,7 @@ describe(`DF-6: Desert Glory's scene, on its fixture${SKIP}`, () => {
     return Math.min(...ammo.map((r) => Number(rdrGet(r, 'ImpactDamage') ?? 0)).filter((v) => v > 0));
   }
 
-  it.skipIf(!PRESENT)("(1) each hp-1 prop dies on the weakest round, is told to a second page and fades there over its motion's lifetime; the room keeps its collision", async () => {
+  it.skipIf(!PRESENT)("(1) each hp-1 prop dies on the weakest round, is told to a second page and flies there (LATER 1952 batch 5); the room keeps its collision", async () => {
     const s = await roomOn(FIXTURES, 'MP6');
     const scene = s.map.meta!.scene!;
     const props = scene.destructibles.filter((d) => PROPS.test(d.anim));
@@ -87,17 +87,20 @@ describe(`DF-6: Desert Glory's scene, on its fixture${SKIP}`, () => {
       // The room: silent, no fade, the collision owners still active -- the flight's polygons left where they stood.
       for (const o of owners) expect(s.room.world.isActive(o.path), o.path).toBe(true);
       expect(s.room.world.drawn(d.root), name).toBe(true);
-      // The page: the told death's presentation run fades the root over the motion's lifetime, then takes it away.
+      // The page: the told death's presentation run FLIES the root (LATER 1952 batch 5): posed from the first ticks,
+      // never faded, still drawn past the motion's lifetime (it rests where the hull stopped it).
       const lifetime = (ops(d.program).find((o) => o.op === 'motion') as Extract<EffectOp, { op: 'motion' }>).motion.lifetime;
       expect(page.takeDeath(d.id, false), name).toBe(true);
-      page.step(0.1);
-      expect(faded.has(d.root), name).toBe(true);
-      expect(page.drawn(d.root), name).toBe(true);
+      for (let k = 0; k < 6; k++) page.step(1 / 30);
+      const t = page.nodePose(d.root)?.translation ?? null;
+      expect(t, name).not.toBeNull();
+      expect(t!.every(Number.isFinite), name).toBe(true);
       page.step(lifetime);
-      expect(page.drawn(d.root), name).toBe(false);
-      for (const o of owners) expect(page.isActive(o.path), o.path).toBe(true);
+      expect(faded.has(d.root), name).toBe(false);
+      expect(page.drawn(d.root), name).toBe(true);
+      for (const o of owners) expect(page.isActive(o.path), o.path).toBe(true);   // the hull's: SCENE_NODE_MOTION_PLACEHOLDER
     }
-    expect(SCENE_NODE_MOTION_PLACEHOLDER).toBe('fadeOverLifetime');
+    expect(SCENE_NODE_MOTION_PLACEHOLDER).toBe('pageFlightHullStands');
   }, 120_000);
 
   it.skipIf(!PRESENT)('(2) no light is bound to a lamp: no light node under lights_outdoorN, no LIGHT command in its death', async () => {

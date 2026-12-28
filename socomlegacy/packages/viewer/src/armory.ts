@@ -3,13 +3,14 @@ import {
 } from '@s2u/scene';
 import type { ArmoryData } from './armoryData';
 import { equipmentLimitKit, equipmentLimitValves } from './equipmentLimit';
+import { bansKit, bansValves, hasBans, sameBans, type RoomBans } from './roomBans';
 import {
   armoryModels, armoryNodes, armoryQuads, armoryTree, boundsOf, captionText, decodePopup, faceWidth, layoutFace, modelPartStates, modelSplit, opacityOf, placeOf,
   type ArmoryQuad, type PopupRecord, type ShownModel,
 } from './armoryLayout';
 import { startTeletype, stepTeletype, teletypeDone, teletypeLines, teletypeSpec, type Teletype } from './armoryText';
 import {
-  activeColumn, armoryValves, charSetOf, closeArmory, columnCount, DONE_ROW, nextRow, openArmory, popupOf, pullOut, reachable, SELECTION_SOUND, stepArmory,
+  activeColumn, armoryValves, charSetOf, closeArmory, columnCount, DONE_ROW, nextRow, openArmory, popupOf, pullOut, reachable, ROW_ANIMS, rowUi, ruleArmory, SELECTION_SOUND, stepArmory,
   takesInput, tickArmory, type ArmoryContext, type ArmoryEvents, type ArmoryExit, type ArmoryInput, type ArmoryProfile,
   type ArmorySound, type ArmoryState,
 } from './armoryState';
@@ -178,6 +179,8 @@ export interface ArmoryWorld {
    * sets the valve from the game's 'D'[5]); absent, 0 -- the test room's, which has no Create Game.
    */
   eqLimit?: number;
+  /** ROOM-BANS (`./roomBans`, `ROOM_BANS_ADAPTATION`): the room's bans and grenade limit, as its welcome names them; absent: none. */
+  bans?: RoomBans;
 }
 
 /** A script `SOUND`'s own play arguments (`FUN_002659c0` D:L112412-112422): its volume, pan and pitch, else 1.0, -1, 0. */
@@ -241,6 +244,8 @@ export class Armory {
   private sizes: Record<string, { width: number; height: number }> = {};
   /** Each TELETYPE's run (lower-case name), and the caption it types: a new caption starts a new run. */
   private typing = new Map<string, { caption: UiText | null; run: Teletype }>();
+  /** LATER 2992: the weapon view put right under new rules (`reshow`): nothing sounds. False at any other time. */
+  private quiet = false;
 
   constructor(private readonly deps: ArmoryDeps) {}
 
@@ -263,11 +268,56 @@ export class Armory {
 
   /** The match's world (the arsenal, the valves, the side, the map), or none; a change closes the screen, applying nothing. */
   setWorld(world: ArmoryWorld | null): void {
-    const same = world && this.world && world.arsenal === this.world.arsenal && world.valves === this.world.valves && world.side === this.world.side && world.map === this.world.map && world.archive === this.world.archive && (world.eqLimit ?? 0) === (this.world.eqLimit ?? 0);
+    const same = world && this.world && world.arsenal === this.world.arsenal && world.valves === this.world.valves && world.side === this.world.side && world.map === this.world.map && world.archive === this.world.archive && sameBans(world.bans, this.world.bans) && (world.eqLimit ?? 0) === (this.world.eqLimit ?? 0);
     if (same) return;
     this.world = world;
     if (this.isOpen()) this.close();
     this.refreshContext();
+  }
+
+  /**
+   * LATER 2834, 2992 (an adaptation: the game lobby's page alone, `./lobbyArmory`): new room rules -- the bans and the preset
+   * of the world it has -- taken by an open screen in place, where `setWorld` closes it: the player's place kept, nothing
+   * closed and nothing sounded (`ruleArmory`), no script run but those of what is drawn and no longer so (`reshow`).
+   * `current` is asked once the new context stands: the page's choice as the new rules allow it. Closed, the world and its
+   * context alone.
+   */
+  setRules(rules: Pick<ArmoryWorld, 'eqLimit' | 'bans'>, current: () => { type: number; kit: Loadout } | null): void {
+    const w = this.world, was = this.ctx;
+    if (!w) return;
+    const { eqLimit: _eqLimit, bans: _bans, ...map } = w;
+    this.world = { ...map, ...rules };
+    this.refreshContext();
+    const ctx = this.ctx, r = this.runner;
+    if (!was || !ctx || !this.st || !r || !this.isOpen()) return;
+    const before = this.st, { state, events } = ruleArmory(was, ctx, before, current());
+    this.st = state;
+    // The scripts' own copies of the `Enable_*` the rules move (`makeRunner`); a valve the map lacks reads 0.
+    for (const k of new Set([...was.valves.keys(), ...ctx.valves.keys()])) {
+      const v = ctx.valves.get(k) ?? 0;
+      if (v !== (was.valves.get(k) ?? 0)) r.setValve(k, v);
+    }
+    this.apply(events);
+    const item = (s: ArmoryState): number | null => (s.row === DONE_ROW ? null : rowUi(s.kits[activeColumn(s)]!, s.row));
+    const preset = ctx.eqLimit !== was.eqLimit;
+    if (preset) this.reshow(r, 'OnlyModes');                                 // the title's "Pistols Only"
+    if (state.screen === 'select' || !r.running('ShowAndSpin')) return;      // no item on show (or its row still on its way in)
+    if (preset) this.reshow(r, ROW_ANIMS[state.row - 1]!);                   // its instruction line, and the row it may have moved to
+    else if (item(state) !== item(before)) this.reshow(r, 'CallShowAndSpin');
+  }
+
+  /**
+   * LATER 2992: the weapon view -- the model, its name, bars, fire mode and text -- is `ShowAndSpin`'s, which spins the item
+   * it was started on for good (research 95 §3.7), so a row whose item new rules replaced would go on showing the refused one.
+   * Its own script is run for the item there now, as Left and Right run it (`CallShowAndSpin`); a new preset's are its
+   * caption's and the row's. Each runs through at once and unheard, the text typed out: nobody pressed anything.
+   */
+  private reshow(r: UiRunner, anim: string): void {
+    this.quiet = true;
+    r.start(anim);
+    r.step(0);
+    this.type(0);
+    this.quiet = false;
   }
 
   private refreshContext(): void {
@@ -275,8 +325,15 @@ export class Armory {
     // The data must be the map's own: a map shown since the data was asked for has other portraits, types and kits.
     if (!w || !this.data?.layout || !roster || this.data.archive !== w.archive) { this.ctx = null; return; }
     const limit = w.eqLimit ?? 0;
-    const kits = roster.characters.filter((c) => c.side === w.side).sort((a, b) => a.index - b.index).map((c) => equipmentLimitKit(c.loadout, w.valves, w.side, limit));
-    this.ctx = kits.length ? { arsenal: w.arsenal, valves: equipmentLimitValves(w.valves, limit), side: w.side, kits, fourthOpen: fourthArmoryTypeOpen(w.valves, this.unlocks()), eqLimit: limit, comeFromLan: false } : null;
+    // ROOM-BANS: after EQlimit's rewrite, each banned item's valve closed and the types' kits' swapped (as the room's)
+    const bans = w.bans && hasBans(w.bans) ? w.bans : undefined;
+    const kits = roster.characters.filter((c) => c.side === w.side).sort((a, b) => a.index - b.index)
+      .map((c) => (bans ? bansKit(equipmentLimitKit(c.loadout, w.valves, w.side, limit), bans, equipmentLimitValves(w.valves, limit), w.side) : equipmentLimitKit(c.loadout, w.valves, w.side, limit)));
+    const valves = equipmentLimitValves(w.valves, limit);
+    this.ctx = kits.length ? {
+      arsenal: w.arsenal, valves: bans ? bansValves(valves, bans) : valves, side: w.side, kits, fourthOpen: fourthArmoryTypeOpen(w.valves, this.unlocks()),
+      eqLimit: limit, comeFromLan: false, ...(bans ? { bans } : {}),
+    } : null;
   }
 
   /** OT.R91: whether the campaign's unlocks read earned (`ArmoryDeps.campaignUnlocks`, else the ruling). */
@@ -368,7 +425,7 @@ export class Armory {
   private makeRunner(layout: UiLayout, ctx: ArmoryContext): UiRunner {
     const host: UiHost = {
       command: (cmd, r) => this.command(cmd, r),
-      sound: (name, op) => this.deps.sound?.(name as ArmorySound, armoryCueOf(op)),   // ARMORY_SCRIPT_SOUNDS: every SOUND the scripts run, its own volume, pan, pitch
+      sound: (name, op) => { if (!this.quiet) this.deps.sound?.(name as ArmorySound, armoryCueOf(op)); },   // ARMORY_SCRIPT_SOUNDS: every SOUND the scripts run, its own volume, pan, pitch
     };
     const runner = new UiRunner((this.data?.scripts ?? []).flatMap((s) => s.programs), armoryNodes(layout), host);
     for (const [k, v] of ctx.valves) runner.setValve(k, v);   // the map's `Enable_*` (ENABLE_VALVE_DEFAULTS_READING)
@@ -385,7 +442,7 @@ export class Armory {
       // found, plays SELECTION (ARMORY_IMPLICIT_CUES; `FUN_00366b60`).
       case 'ActivateButton': {
         const control = layout?.controls.find((c) => c.name.toLowerCase() === cmd.arg.toLowerCase());
-        if (control) this.deps.sound?.(SELECTION_SOUND);
+        if (control && !this.quiet) this.deps.sound?.(SELECTION_SOUND);
         const on = control?.bindings.find((b) => b.event === 'ONACTIVATE');
         if (on) runner.start(on.animation);
         return true;
@@ -576,7 +633,9 @@ export class Armory {
         this.typing.set(key, entry);
       }
       const scale = o.scale ?? 1;
-      const { tick } = stepTeletype(entry.run, teletypeSpec(o), dt, (ch) => faceWidth(face, ch, scale));
+      const spec = teletypeSpec(o), advance = (ch: string): number => faceWidth(face, ch, scale);
+      if (this.quiet) { for (let n = 2 * entry.run.units.length; n > 0 && !teletypeDone(entry.run); n--) stepTeletype(entry.run, spec, 1000, advance); continue; }
+      const { tick } = stepTeletype(entry.run, spec, dt, advance);
       if (tick && placeOf(o, tree, (x) => (r.has(x) ? r.node(x) : undefined)).visible) this.deps.sound?.('.TYPE');
     }
   }

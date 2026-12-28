@@ -3,8 +3,9 @@ import { netEndingLine, netEndingOf, setNetEnding } from './net/netEnding';
 import type { CloseReportPage } from './net/closeReport';
 import type { NetEndPage } from './net/netEndDiag';
 import { LOAD_DIAG_LATE_MS_ADAPTATION, type LoadDiagPage } from './net/loadDiag';
+import { KEPT_PRESENTATION_EVENTS } from './net/keptEvents';
 import { NET_ERRNO_DISCONNECTED_READING, VALVE_TYPE, type ValveStore } from '@s2u/ui';
-import { lessWait, type GameLobbyHandOff } from './gameLobbyHost';
+import { lessWait, roundUnderWay, type GameLobbyHandOff } from './gameLobbyHost';
 import { loadingFromDisc, type LoadingScreen } from './loadingAssets';
 import { withVariantTitle } from './variants/loadingTitle';
 import { withDayLoadingPicture, type DayPictures } from './variants/dayPictures';
@@ -13,7 +14,7 @@ import { FIRST_FRAME_FALLBACK_MS } from './loadingHold';
 import { LOAD_STATE_FADE_SECONDS } from '@s2u/ui/loading';
 import { MATCH_ABORT_DIALOG_ID } from './matchAbort';
 import type { NetClient } from './net/client';
-import { JOIN_STATE_VERSION, SERVER_UPDATE_CLOSE, TICK_HZ, type RoomPhase, type ServerEvent } from './net/protocol';
+import { JOIN_STATE_VERSION, SERVER_UPDATE_CLOSE, TICK_HZ, type ServerEvent } from './net/protocol';
 import { GAME_ENDED_DIALOG_READING, GAME_FINAL_CLOSES, GAME_KICKED_DIALOG_READING } from './netPage';
 import { heldScreen, ROUND_SCREEN_TIMEOUT_DIALOG, ROUND_SCREENS_AFTER_S, screenTimedOut, type RoundScreenKind } from './roundScreens';
 
@@ -53,20 +54,22 @@ export interface LobbyMatchPorts {
   /** The loading screen for the mission (`mp2` ...): shown at the hand-off, hidden when the match starts or ends. */
   screen: { show(mission: string, variant?: import('@s2u/archive').MapVariant): void; hide(): void };   // DAY-TITLE: the welcome's variant names the title
   /** The map's assets fetched and warmed while the screen shows; settles when they are in (a rejection counts as done, as PR #10's failed warm-up). */
-  load(mission: string, variant?: 'day' | 'night'): Promise<unknown>;   // DAY-8: the welcome's told variant
+  load(mission: string, variant?: import('@s2u/archive').MapVariant): Promise<unknown>;   // DAY-8: the welcome's told variant
   /**
    * IP3 (`LOAD_REPORT_AT_PREPARED_READING`): the match made ready to draw -- the mount's own stage 1: its canvas, the
    * renderer, the world built, compiled and drawn (`./matchMount` `MatchLoader.prepare`); settles at the mount's own
    * first-frame gate. Present, the load
    * counts as done only once `load` AND this have settled (a rejection still ends the load: never a stuck screen); absent
-   * (the test rooms, other callers), the load is done at `load` alone.
+   * (the test rooms, other callers), the load is done at `load` alone. RUN-HIDDEN P1: a page hidden while the launch's
+   * hold waits on it is done at `load` alone too, this left to finish at its return (`HIDDEN_LOAD_END_ADAPTATION`).
    */
-  prepare?(mission: string, variant?: 'day' | 'night'): Promise<unknown>;
+  prepare?(mission: string, variant?: import('@s2u/archive').MapVariant): Promise<unknown>;
   /**
    * IP3 (the review's F4): the prepared match let go -- the one being made too -- by its own teardown
    * (`./matchMount` `MatchLoader.dropPrepared`). Called when a load ends with no match started (the room's abandon, a
    * close for good, the session's stop, a return from the loading screen); NOT when the prepare's wait runs out
-   * (`PREPARE_WAIT_BOUND_ADAPTATION`, 5d's N1: the prepared match is kept for the mount). Absent, nothing is dropped.
+   * (`PREPARE_WAIT_BOUND_ADAPTATION`, 5d's N1: the prepared match is kept for the mount), nor when a hidden page's load
+   * ends at its assets (`HIDDEN_LOAD_END_ADAPTATION`: kept the same way). Absent, nothing is dropped.
    */
   unprepare?(): void;
   /**
@@ -87,6 +90,18 @@ export interface LobbyMatchPorts {
   netErrno?(errno: number): void;
   /** The page's clock, ms; absent, `performance.now`. */
   now?: () => number;
+  /**
+   * RUN-HIDDEN P1, the fresh reader's A1 (`HIDDEN_LOAD_END_ADAPTATION`; a browser adaptation): the page's running clock,
+   * ms, on `now`'s timeline (an animation frame's time is `performance.now`'s) -- it runs on while the page is hidden,
+   * when the front end's `now` (its `frameNow`) stands still. Read for the room's time only while the frame clock stands
+   * (`LobbyMatch.clockNow`). Absent, `performance.now`.
+   */
+  wall?: () => number;
+  /**
+   * RUN-HIDDEN P1 (`HIDDEN_LOAD_END_ADAPTATION`, LATER 2507; a browser adaptation): the page's visibility, read while a
+   * load runs. Absent, the page's own (`pageVisibility`: never hidden without a document).
+   */
+  visibility?: PageVisibility;
   /**
    * OBF-4 (OBF.R4; a browser and service adaptation): the game closed at its match's end for its host's update
    * (`SERVER_UPDATE_CLOSE`): called after the return (`back`, on dlgNetAbandoned.rdr), for the page's post-match warning
@@ -132,6 +147,19 @@ export interface LobbyMatchReturn {
   why: 'match-over' | 'abandoned' | 'kicked' | 'aborted' | 'net-error' | 'timeout' | 'late-return' | 'stopped';
   /** The client still open (the match's end only), for the lobby to take back (`GameSocketHost.adopt`). */
   client: NetClient | null;
+  /**
+   * The third read of b179262263 (3): with the client at the match's end, the room's turret word the match heard -- the
+   * lobby's kept turrets handed on, then every `turret` event (the latest of each turret) and a welcome of a reconnect,
+   * heard in the load and the match (`LobbyMatch.turretsHeard`) -- for the lobby's returned welcome (`GameSocketHost.adopt`,
+   * `returnedWelcome`), which otherwise holds its pre-match welcome's turrets. Absent, none.
+   */
+  heard?: readonly ServerEvent[];
+  /**
+   * An adaptation (HS-033): the client brought back by the room's word to a page whose match is over without it (`nextMap`
+   * in a view not launched, no game's end heard): the room's welcome on this connection and what it told after it, for
+   * the lobby to take as its own when the room's next view says the match on the new map is under way. Absent, none.
+   */
+  joined?: readonly ServerEvent[];
 }
 
 export type LobbyMatchPhase = 'idle' | 'loading' | 'match' | 'ended';
@@ -224,7 +252,8 @@ export function writeNetErrno(valves: ValveStore, errno: number): void {
  * `GameStatePopCommand` is `FUN_00278df0` (D:L123731-123745: the start dialog 0x408568, the game state popped, the menu
  * state) and calls no `FUN_002f4090`, whose four callers are the network library's (D:L210113, D:L210215, D:L210247,
  * D:L210254). So `mp_net_errno` keeps what it held -- 0: the buttonless popup and SOCOM II ONLINE (P:L12286-12293); a
- * 32 left PERM by an earlier lobby close: MAIN MENU, then REBOOT (P:L12277-12285). Counted only while the client this
+ * 32 left PERM by an earlier lobby close with no relaunch since (`frontEnd.ts` `onLaunch` clears it): MAIN MENU, then
+ * REBOOT (P:L12277-12285). Counted only while the client this
  * controller hears is open, so a reconnect gives no false timeout. AD-12 (C08; was the gap of ROUND-90's review, F1):
  * after a page retry the controller hears the client the match holds now (`MatchHandle.net`, `follow`), so the 90 s
  * runs on for that match -- the retried client's welcome gives the same standing result's open. AD-12 (C09; was the
@@ -309,7 +338,9 @@ export const ROUND_EPOCH_PLACEHOLDER = 'the roundStart\'s arrival; each score\'s
  * room's ceiling (`LOAD_BARRIER_TIMEOUT_PLACEHOLDER`, the server's) bounds the wait: past it the room starts round 1
  * anyway and its `roundStart` releases the page. The game's end during the wait (the room's `abandoned`) is no barrier:
  * the load state leaves for `dlgNetAbandoned.rdr` as on a close 4007 (D:L55735-55745; `LobbyMatch.frame`, the review's
- * F1). Settles: a two-console capture with one slow loader -- the fast console's screen
+ * F1). RUN-HIDDEN P1: a page hidden while the launch's hold waits on it sends `loaded` at its assets, from its own
+ * events and not at the prepared frame (a browser adaptation, `HIDDEN_LOAD_END_ADAPTATION`); this reading's value is the
+ * original's and is not changed by it. Settles: a two-console capture with one slow loader -- the fast console's screen
  * held until the slow one is in, its cut at its first round frame, 0.5 s after the barrier (ROUND1-COUNT; was, LOAD-HOLD:
  * "its cut about 0.5 s before its first round frame's clock", research 322 §5). [reading]
  */
@@ -327,7 +358,9 @@ export const CLIENT_ROUND_WAIT_READING = 'loaded at the prepared first frame; th
  * `prepareMount`) -- not the worker's decode alone (`loaded` at the
  * assets, before: the world's build, the renderer, the compile and the first frame then ran after round 1 started). A
  * prepare that fails ends the load too. That the browser's compile and first frame belong inside the console's level
- * load is the reading (the PS2 has no shader compile to place). Settles: a capture of a slow PS2 client's load against
+ * load is the reading (the PS2 has no shader compile to place). RUN-HIDDEN P1: a page hidden while the launch's hold waits
+ * on it reports at its assets instead -- no frame comes to draw the prepare (a browser adaptation,
+ * `HIDDEN_LOAD_END_ADAPTATION`); this reading is not changed by it. Settles: a capture of a slow PS2 client's load against
  * the host's round 1 -- its minor state 2 sent when its level is drawn-ready, the host's barrier on it. [reading]
  */
 export const LOAD_REPORT_AT_PREPARED_READING = 'loaded once the assets are in and the match is prepared (built, compiled, drawn to the mount\'s first-frame gate: the warm settled, two frames rendered)' as const;
@@ -345,17 +378,74 @@ export const LOAD_REPORT_AT_PREPARED_READING = 'loaded once the assets are in an
  */
 export const PREPARE_WAIT_BOUND_ADAPTATION = FIRST_FRAME_FALLBACK_MS;
 
-/** The room's phases (`RoomPhase`) in which a round is under way: a welcome naming one lets the joiner through (`CLIENT_ROUND_WAIT_READING`). */
-const ROUND_UNDER_WAY: ReadonlySet<RoomPhase> = new Set<RoomPhase>(['play', 'expired', 'decided', 'over']);
+/**
+ * HIDDEN_LOAD_END_ADAPTATION (RUN-HIDDEN P1, LATER 2507; a browser adaptation, no original -- the console has no hidden
+ * page): a browser runs no animation frame for a hidden page (another tab in front, a minimised window, a window fully
+ * covered), while its socket and its worker still talk and its promises still settle. The load's report (`loaded`) ran
+ * only in `frame`, the prepare it waits on (`LOAD_REPORT_AT_PREPARED_READING`) ends at the mount's own drawn frames, and
+ * the prepare's bound (`PREPARE_WAIT_BOUND_ADAPTATION`) is tested in `frame` too: a page hidden at the launch sent no
+ * `loaded`, and the room held round 1 for every seat to its ceiling (`LOAD_BARRIER_TIMEOUT_PLACEHOLDER`, 90 s). While the
+ * page is hidden AND the launch's hold waits on it (`inLaunchHold`), its load ends at its assets, as it did before IP3 --
+ * the prepare's wait given up as at its bound, the prepared match KEPT for the mount (5d's N1: its frames run on, and it
+ * is drawn, once the page is shown) -- and the report runs from the load's own events: the assets' arrival, the load's
+ * settle, the page going hidden; never from a timer (a hidden page's timers are clamped: about 1 s, a minute after
+ * minutes hidden), and measuring no time (the page's clock, the front end's `frameNow`, stands still while hidden). That
+ * step only reports (`hiddenReport`): the release (the match's start) and every way back still wait for the page's next
+ * frame. The fresh reader's A1: the room's time heard while hidden -- a `score`'s clock, the round's start, a round's
+ * screens' open -- is stamped on the page's running clock (`LobbyMatchPorts.wall`, read by `clockNow` while the frame clock
+ * stands), so the round clock a returning seat's match takes (`begin`'s replayed `score`) is the room's, not short by the
+ * hidden span. Shown, nothing changes. No setting and no off path (the owner, 2026-12-13: "no toggle it's on for everyone").
+ * What a launch seat's player now gets, hidden through the launch: the room starts round 1 without waiting for him and
+ * spawns him alive in it (server `room.ts` `startRound`), standing still on the loading screen until he comes back -- as
+ * he is today once the 90 s ceiling has run out, only sooner -- and his idle clock, held through the hold (`stepRoom`),
+ * counts from round 1's start (`Room.idle`, the network room's `IDLE_KICK_ADAPTATION`, 240 s). NOT a late seat (the
+ * review's F1): the room holds no round for one, and its `loaded` would clear its `awaitingLoad` (`Room.loaded`) so the
+ * next round's start would spawn it alive while its page stays hidden; a late seat keeps today's load (`loaded` at its
+ * first frame once shown, a ghost passed by until then). Nor a seat whose host's barrier has passed (round 1 heard): the
+ * room holds nothing for it either.
+ */
+export const HIDDEN_LOAD_END_ADAPTATION = 'a hidden page in the launch\'s hold ends its load at its assets and reports loaded from its own events; its release waits for a frame' as const;
 
-/** LOAD-HOLD: a welcome that seats the page in a round already under way -- its phase, or a ghost seat (`CLIENT_ROUND_WAIT_READING`). */
-export function roundUnderWay(welcome: Extract<ServerEvent, { type: 'welcome' }> | null): boolean {
-  if (!welcome) return false;
-  return welcome.ghost === true || (welcome.phase !== undefined && ROUND_UNDER_WAY.has(welcome.phase));
+/** RUN-HIDDEN P1 (`HIDDEN_LOAD_END_ADAPTATION`): what the controller reads of the page's visibility (the tests' fakes). */
+export interface PageVisibility {
+  /** The page is hidden now (`document.visibilityState` is `hidden`). */
+  hidden(): boolean;
+  /** `l` hears each change (`visibilitychange`); the returned call stops it. */
+  onChange(l: () => void): () => void;
 }
+
+/** The page's own visibility (`LobbyMatchPorts.visibility`'s default), each read at the call; never hidden without a document. */
+export function pageVisibility(): PageVisibility {
+  return {
+    hidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
+    onChange: (l) => {
+      if (typeof document === 'undefined') return () => undefined;
+      const doc = document;
+      doc.addEventListener('visibilitychange', l);
+      return () => { doc.removeEventListener('visibilitychange', l); };
+    },
+  };
+}
+
+/**
+ * How many events after a welcome are kept for `LobbyMatchReturn.joined`: the room's word follows its welcome at once, a few
+ * events later; past this many it is no such welcome, and nothing is kept.
+ */
+const JOINED_EVENTS_MOST = 64;
 
 /** LOBBY_MATCH_EVENTS_ADAPTATION: the lobby's events kept for the match's replay, at most this many (a browser adaptation: the page's memory, no original). */
 export const LOBBY_MATCH_EVENTS_ADAPTATION = 1024;
+
+/**
+ * What the load's queues keep for the match's replay (an adaptation of the queues, no original; the third read of
+ * b179262263, finding 1): neither a server system message -- dropped by its type alone while the match loads, the loading
+ * states' +0x2c empty (`FUN_001e7c80`; `SYSTEM_MESSAGE_STATE_READING`, research 345 s5) -- nor a presentation alone
+ * (`KEPT_PRESENTATION_EVENTS`), which no door takes when kept. ONE rule for both queues: `LobbyMatch`'s load keep and the
+ * front end's mount's (`./matchMount` `attachTo`), so neither replays a notice onto the HUD nor spends its bound on one.
+ */
+export function loadKeeps(ev: ServerEvent): boolean {
+  return ev.type !== 'system' && !KEPT_PRESENTATION_EVENTS.has(ev.type);
+}
 
 /** The dialog a close or a match's `ended` dialog number leads to (`FUN_001f5e70` D:L55710-55745; ABORT's, `FUN_002a9b30` D:L150624). */
 export function returnDialog(dialog: number): { dialog: string; why: LobbyMatchReturn['why'] } {
@@ -376,6 +466,16 @@ export class LobbyMatch {
   private client: NetClient | null = null;
   private off: (() => void) | null = null;
   private events: ServerEvent[] = [];
+  /** F3 (b): the events kept during the load (LOBBY_MATCH_EVENTS_ADAPTATION's count), apart from the lobby's handed on. */
+  private loadKept = 0;
+  /**
+   * The third read of b179262263 (3): the turret word heard from the hand-off to the match's end (`LobbyMatchReturn.heard`):
+   * the hand's kept `turret` events, then the load's and the match's -- the latest of each turret, after the last welcome
+   * heard here (a reconnect's: the room's turrets then). Bounded by the map's turrets (and one welcome).
+   */
+  private turretsHeard: ServerEvent[] = [];
+  /** `LobbyMatchReturn.joined`: the last welcome heard here and the events since (no view, no line already shown), or null. */
+  private joined: ServerEvent[] | null = null;
   private assets: 'pending' | 'done' | 'failed' = 'pending';
   private readonly join = new LoadingJoin();
   private handle: MatchHandle | null = null;
@@ -395,6 +495,8 @@ export class LobbyMatch {
    * load state leaves on the game's end (`FUN_001f5e70` D:L55735-55745) for `dlgNetAbandoned.rdr`, on its next frame.
    */
   private abandonedInLoad = false;
+  /** HS-033: the match's connection was made anew since the hand-off (a welcome heard): the room may be at another match. */
+  private anew = false;
   /**
    * LATER 241: when this load's assets came in (the controller's clock), null until then -- its load's end, against the
    * host's told 6 (`frame`).
@@ -448,10 +550,34 @@ export class LobbyMatch {
    * let through by its welcome (no `roundStart` yet).
    */
   lateBy: number | null = null;
+  /** RUN-HIDDEN P1 (`HIDDEN_LOAD_END_ADAPTATION`): the page's visibility, and its listener's removal while a load runs. */
+  private readonly visibility: PageVisibility;
+  private visibilityOff: (() => void) | null = null;
+  /**
+   * RUN-HIDDEN P1, the fresh reader's A1: the frame clock's reading (`now`) when the page was last seen hidden or its
+   * visibility last changed -- while `now` still reads it, no frame has moved it since, and `clockNow` reads the running
+   * clock. Null until then.
+   */
+  private stalled: number | null = null;
 
-  constructor(private readonly o: LobbyMatchPorts) {}
+  constructor(private readonly o: LobbyMatchPorts) { this.visibility = o.visibility ?? pageVisibility(); }
 
   private now(): number { return this.o.now?.() ?? performance.now(); }
+
+  /**
+   * RUN-HIDDEN P1, the fresh reader's A1 (`HIDDEN_LOAD_END_ADAPTATION`): the time the room's clock is taken at here -- a
+   * room event's receipt (`scored`, `round`, `clockFrom`, a round's screens' open) and the round clock's read
+   * (`roundClock`). The page's clock (`now`, the front end's `frameNow`) moves only on a frame, so it stands still while
+   * the page is hidden: a `score` heard then was stamped at the last frame and replayed at the match's start (`begin`) less
+   * the whole hidden span -- the round clock came back short by it, as a round's screens opened early. While the page is
+   * hidden, and after it until a frame moves the frame clock again (the first frame after the return), the running clock
+   * (`wall`, the same timeline) is read instead. A page drawing its frames reads `now`, exactly as before.
+   */
+  private clockNow(): number {
+    const now = this.now();
+    if (this.visibility.hidden()) this.stalled = now;
+    return this.stalled === now ? (this.o.wall?.() ?? performance.now()) : now;
+  }
 
   /**
    * No input reaches the match until the assets are in and the round runs (PR #10's hold, `LoadingJoin.blocked`) -- or,
@@ -465,7 +591,7 @@ export class LobbyMatch {
   roundClock(): number | null {
     if (this.roundHeldS !== null) return Math.max(0, Math.floor(this.roundHeldS));   // LATER 152: held, not counting
     if (this.roundEndsAt === null) return null;
-    return Math.max(0, Math.floor((this.roundEndsAt - this.now()) / 1000));
+    return Math.max(0, Math.floor((this.roundEndsAt - this.clockNow()) / 1000));   // A1: read on the clock it was stamped on
   }
 
   /** `GAME_LOBBY_MATCH_START`: the loading screen, the load begun, the client listened to. One match at a time. */
@@ -475,6 +601,7 @@ export class LobbyMatch {
     this.client = h.client;
     this.held = h.held;
     this.events = h.welcome ? [h.welcome] : [];
+    this.loadKept = 0;
     // LATER 734: the room's kitHeld heard in the lobby, after the welcome it followed (`room.ts` `tellKitHeld`).
     if (h.kitHeld) this.events.push(...h.kitHeld);
     this.roundEndsAt = null; this.roundHeldS = null; this.roundStartedAt = null; this.lateBy = null; this.gameOver = false; this.shownAt = null;
@@ -482,9 +609,16 @@ export class LobbyMatch {
     if (h.lateJoiner) h.client.reportLateLoad();             // LATER 64: a late seat's load started (its READY)
     // LATE-SPAWN-HANDOFF (LATER 56): the late seat's own spawn heard in the lobby, in the room's order -- before the round
     // start it was spawned for (`room.ts` `startRound`: the spawns, then the `roundStart`), else after it.
-    if (h.spawn?.beforeRoundStart) this.events.push(h.spawn.event);
+    // M1: a spawn the lobby's keep carries is replayed at its own place there; one it does not, by the hand's rule.
+    const ruled = h.spawn && !(h.heard?.before.includes(h.spawn.event) || h.heard?.after.includes(h.spawn.event)) ? h.spawn : null;
+    for (const e of h.heard?.before ?? []) this.events.push(e);   // F3 (b): the lobby's stay, heard before the round start handed on
+    if (ruled?.beforeRoundStart) this.events.push(ruled.event);
     if (h.roundStart) { this.events.push(h.roundStart); this.round(h.roundStart.seconds); }
-    if (h.spawn && !h.spawn.beforeRoundStart) this.events.push(h.spawn.event);
+    if (ruled && !ruled.beforeRoundStart) this.events.push(ruled.event);
+    for (const e of h.heard?.after ?? []) this.events.push(e);    // F3 (b): and after it, in the room's order
+    this.joined = null;
+    this.turretsHeard = [];                                        // the third read of b179262263 (3): from the hand's own
+    for (const e of [...(h.heard?.before ?? []), ...(h.heard?.after ?? [])]) this.hearTurret(e);
     this.scoredAt.clear();
     // LATE-WATCH F1: a late hand-off's clock (the room's last score, less the lobby's wait), after the round start.
     if (h.score) { this.events.push(h.score); this.scored(h.score); }
@@ -498,6 +632,7 @@ export class LobbyMatch {
       && (h.welcome?.role === 'spectator' || h.welcome?.ghost === true || h.welcome?.rules === 'respawn')
       && roundUnderWay(h.welcome);
     this.abandonedInLoad = false;
+    this.anew = false;
     this.assetsAt = null;
     // ROUND-90: a late joiner's welcome may stand in the screens (as the barrier, the welcome only for a late join) --
     // unless a roundStart is handed on: the lobby's socket keeps its welcome and the last roundStart after it (a new
@@ -506,7 +641,7 @@ export class LobbyMatch {
     // end, are that round's, opened `ROUND_SCREENS_AFTER_S` after its arrival (less the waits since); the welcome's
     // standing result only when nothing later was heard.
     if (h.roundOver) {
-      this.screens = { start: this.now() - h.roundOver.seconds * 1000 + ROUND_SCREENS_AFTER_S * 1000, list: h.roundOver.event.screens };
+      this.screens = { start: this.clockNow() - h.roundOver.seconds * 1000 + ROUND_SCREENS_AFTER_S * 1000, list: h.roundOver.event.screens };
       this.gameOver = h.roundOver.event.matchOver;
     } else if (h.lateJoiner === true && h.welcome && !h.roundStart) {
       // The re-review's F-1: the welcome's standing result gives the game's end with its screens (a hello in GAME COMPLETE).
@@ -539,11 +674,51 @@ export class LobbyMatch {
       const done = (): void => { if (this.prepareGiveUp === giveUp) this.prepareGiveUp = null; if (waiting) { waiting = false; res(); } };
       prepare(h.mission, h.welcome?.variant).then(done, done);
     }) : null;
-    const loadIn = (): void => { if (this.hand === mine) this.loadInAt = this.now(); };
+    // RUN-HIDDEN P1 (`HIDDEN_LOAD_END_ADAPTATION`): hidden, the load ends at its assets (`hiddenEnd`) and reports from
+    // its settle (`hiddenReport`), and the page's hide does both -- no frame needed; shown, each is a read and nothing more.
+    const loadIn = (): void => { if (this.hand === mine) { this.loadInAt = this.now(); this.hiddenEnd(); } };
     loading.then(loadIn, loadIn);
     const settled = preparing ? loading.then((v) => preparing.then(() => v), (e: unknown) => preparing.then(() => { throw e; })) : loading;
-    settled.then(() => { if (this.hand === mine) { this.assets = 'done'; this.assetsAt = this.now(); this.loadTold(mine, false, prepare !== undefined); } },
-      () => { if (this.hand === mine) { this.assets = 'failed'; this.loadTold(mine, true, prepare !== undefined); } });
+    settled.then(() => { if (this.hand === mine) { this.assets = 'done'; this.assetsAt = this.now(); this.loadTold(mine, false, prepare !== undefined); this.hiddenReport(); } },
+      () => { if (this.hand === mine) { this.assets = 'failed'; this.loadTold(mine, true, prepare !== undefined); this.hiddenReport(); } });
+    this.visibilityOff?.();
+    // A1: at each change the frame clock stands at its last frame until a frame moves it (`clockNow`'s `stalled`).
+    this.visibilityOff = this.visibility.onChange(() => { if (this.hand === mine) { this.stalled = this.now(); this.hiddenEnd(); this.hiddenReport(); } });
+  }
+
+  /**
+   * RUN-HIDDEN P1 (`HIDDEN_LOAD_END_ADAPTATION`): hidden, with this load's assets in, the prepare's wait given up as at its
+   * bound (`frame`'s) -- the load then ends as there, its settle a promise's, the prepared match kept for the mount (5d's
+   * N1). Not the bound: `prepareBoundHit` stays as it was.
+   */
+  private hiddenEnd(): void {
+    const giveUp = this.prepareGiveUp;
+    if (!giveUp || !this.inLaunchHold() || this.loadInAt === null || !this.visibility.hidden()) return;
+    this.prepareGiveUp = null;
+    giveUp();
+  }
+
+  /**
+   * RUN-HIDDEN P1 (`HIDDEN_LOAD_END_ADAPTATION`; the review's F1): the hidden path is for a seat the launch's hold waits
+   * on and nobody else -- a launch seat (not a late joiner: the room holds no round for one, and its `loaded` would only
+   * clear its `awaitingLoad` and get it spawned alive while its page stays hidden) whose host's barrier has not passed (no
+   * round 1 heard, no welcome with a round under way: past it the room holds nothing for this seat either).
+   */
+  private inLaunchHold(): boolean {
+    return this.phase === 'loading' && this.hand?.lateJoiner !== true && !this.barrier;
+  }
+
+  /**
+   * RUN-HIDDEN P1 (`HIDDEN_LOAD_END_ADAPTATION`): the load's report while no frame runs, for a seat in the launch's hold
+   * only (`inLaunchHold`) -- `frame`'s lanes with the barrier as it stands (not passed, there), so this step can only
+   * report `loaded` (its page's own 0.5 s counted from here, as `frame` counts it) and never release: the match's start
+   * waits for the page's next frame. Only where `frame` would reach the report: an open client (a `loaded` goes on nothing
+   * else) and no abandon heard -- that way back is the frame's.
+   */
+  private hiddenReport(): void {
+    const c = this.client;
+    if (!c || c.state !== 'open' || !this.inLaunchHold() || this.abandonedInLoad || !this.visibility.hidden()) return;
+    this.join.frame(LOAD_ID, { ...this.lanes(c), barrier: false }, (this.now() - this.startedAt) / 1000);
   }
 
   /** LATER 753 (`./net/loadDiag`): a late seat's load that took `LOAD_DIAG_LATE_MS_ADAPTATION` or more, told; never throws. */
@@ -556,14 +731,14 @@ export class LobbyMatch {
     } catch { /* the instrument never changes the load */ }
   }
 
-  /** A score kept for the replay: stamped, and the loading clock set from it. */
+  /** A score kept for the replay: stamped (A1: `clockNow`, which runs while the page is hidden), and the loading clock set from it. */
   private scored(ev: Extract<ServerEvent, { type: 'score' }>): void {
-    this.scoredAt.set(ev, this.now());
+    this.scoredAt.set(ev, this.clockNow());
     this.clockFrom(ev);
   }
 
   private round(seconds: number): void {
-    const now = this.now();
+    const now = this.clockNow();                          // A1: the round's start as it came, hidden or not
     this.roundStartedAt = now;
     this.roundEndsAt = now + seconds * 1000;
     this.roundHeldS = null;
@@ -573,7 +748,7 @@ export class LobbyMatch {
   private clockFrom(ev: Extract<ServerEvent, { type: 'score' }>): void {
     if (ev.timeLeft === null) return;
     if (ev.clockHeld) this.roundHeldS = ev.timeLeft;
-    else { this.roundHeldS = null; this.roundEndsAt = this.now() + ev.timeLeft * 1000; }
+    else { this.roundHeldS = null; this.roundEndsAt = this.clockNow() + ev.timeLeft * 1000; }
   }
 
   /**
@@ -592,19 +767,35 @@ export class LobbyMatch {
    * before it ends) -- the returned lobby is told the view it left the match on.
    */
   private event(ev: ServerEvent): void {
+    this.hearTurret(ev);                                           // the third read of b179262263 (3): for the lobby's return
+    if (ev.type === 'welcome') { this.joined = [ev]; this.anew = true; }
+    else if (this.joined && ev.type !== 'gameLobby' && ev.type !== 'system' && ev.type !== 'chat') { if (this.joined.length < JOINED_EVENTS_MOST) this.joined.push(ev); else this.joined = null; }
     // SA-43c Part 2: a server system message while the match loads is dropped by its type alone, never replayed into the
     // round -- the loading states' +0x2c is empty (`FUN_001e7c80`; `SYSTEM_MESSAGE_STATE_READING`, research 345 §5)
-    if (this.phase === 'loading' && ev.type !== 'system' && this.events.length < LOBBY_MATCH_EVENTS_ADAPTATION) this.events.push(ev);
+    // F3 (b): the bound counts the load's own events, so the lobby's handed on (`GameLobbyHandOff.heard`) never crowd them out.
+    // N4 (finding 3 of the second read of 1500ee8b05): nor a presentation alone (`KEPT_PRESENTATION_EVENTS`: a shot, an
+    // impact, a voice ...), which no door takes when kept and the lobby's keep never keeps -- a load's shots spent the
+    // bound, and a plant or a turret's release after them was lost to the adoption.
+    if (this.phase === 'loading' && loadKeeps(ev) && this.loadKept < LOBBY_MATCH_EVENTS_ADAPTATION) { this.events.push(ev); this.loadKept++; }
     if (ev.type === 'score' && this.phase === 'loading') this.scored(ev);
     else if (ev.type === 'roundStart') { this.round(ev.seconds); this.gameOver = false; this.barrier = true; this.screens = null; }
     else if (ev.type === 'score') this.clockFrom(ev);
-    else if (ev.type === 'roundOver') { this.gameOver = ev.matchOver; this.screens = { start: this.now() + ROUND_SCREENS_AFTER_S * 1000, list: ev.screens }; this.lateEnding(); }
+    else if (ev.type === 'roundOver') { this.gameOver = ev.matchOver; this.screens = { start: this.clockNow() + ROUND_SCREENS_AFTER_S * 1000, list: ev.screens }; this.lateEnding(); }
     else if (ev.type === 'welcome') { this.gameOver = ev.join?.result?.matchOver === true; if (roundUnderWay(ev)) this.barrier = true; this.screens = this.welcomeScreens(ev); this.lateEnding(); }
     else if (ev.type === 'abandoned') { this.gameOver = false; this.screens = null; if (this.phase === 'loading') this.abandonedInLoad = true; }
-    else if (ev.type === 'gameLobby' && !ev.launched && (this.gameOver || ev.nextMap !== undefined)) {
+    else if (ev.type === 'gameLobby' && !ev.launched && (this.gameOver || (ev.nextMap !== undefined && !this.loadsIt(ev.nextMap)))) {
+      const joined = this.gameOver ? null : this.joined;  // the end heard here: an ordinary return
       this.gameOver = false;
-      this.matchOver();                                   // OT.R122: a late load too (was LATER 238's W5 / W6 at its end)
+      this.matchOver(joined);                             // OT.R122: a late load too (was LATER 238's W5 / W6 at its end)
     }
+  }
+
+  /**
+   * HS-033: whether this page loads `map` already, on the connection its launch came by: the room's word for a page still in
+   * the match before (`nextMap`) is then not for it, and it stays in its load.
+   */
+  private loadsIt(map: string): boolean {
+    return this.phase === 'loading' && !this.anew && this.hand?.mission.toLowerCase() === map.toLowerCase();
   }
 
   /**
@@ -627,7 +818,7 @@ export class LobbyMatch {
   private welcomeScreens(ev: Extract<ServerEvent, { type: 'welcome' }>): HeldScreens | null {
     const r = ev.join?.v === JOIN_STATE_VERSION ? ev.join.result : undefined;
     if (!r) return null;
-    return { start: this.now() - ((ev.tick - r.at) / TICK_HZ) * 1000 + ROUND_SCREENS_AFTER_S * 1000, list: r.screens };
+    return { start: this.clockNow() - ((ev.tick - r.at) / TICK_HZ) * 1000 + ROUND_SCREENS_AFTER_S * 1000, list: r.screens };
   }
 
   /**
@@ -733,6 +924,7 @@ export class LobbyMatch {
   }
 
   private begin(c: NetClient): void {
+    this.visibilityOff?.(); this.visibilityOff = null;    // RUN-HIDDEN P1: the load's visibility listener let go
     this.o.screen.hide();
     this.phase = 'match';
     this.shownAt = this.now();                            // AD-12 (C09): the level's start on this console
@@ -751,8 +943,9 @@ export class LobbyMatch {
    * listened to here: the screen hidden and the load's release dropped (`finish`), no `loaded` sent by the return
    * (`LATE_JOINER_RETURN_FROM_LOADING_READING`; one sent at the assets' arrival, LOAD-HOLD, stays sent). A late page's
    * load is ended here too, at the game's end (OT.R122, `lateEnding`; the original's LATER 238 kept it loading).
+   * `joined`: `LobbyMatchReturn.joined`, handed on where its welcome is into a round under way.
    */
-  matchOver(): void {
+  matchOver(joined: readonly ServerEvent[] | null = null): void {
     let client: NetClient | null;
     if (this.phase === 'match' && this.handle) { client = this.handle.release(); this.handle = null; }
     else if (this.phase === 'loading' && this.client) client = this.client;
@@ -762,7 +955,20 @@ export class LobbyMatch {
     this.finish();
     if (notOpen) { this.release(); client?.close(); this.back({ dialog: MATCH_NET_ERROR_DIALOG_READING, why: 'net-error', client: null }); return; }
     this.held = false;                                    // the hold passes back with the client
-    this.o.back({ dialog: MATCH_END_RETURN_READING, why: 'match-over', client });
+    const heard = this.turretsHeard;                      // the third read of b179262263 (3): what the match heard of the turrets
+    this.turretsHeard = [];
+    this.joined = null;
+    const welcome = joined?.[0];
+    this.o.back({ dialog: MATCH_END_RETURN_READING, why: 'match-over', client, ...(heard.length > 0 ? { heard } : {}), ...(joined && welcome?.type === 'welcome' && roundUnderWay(welcome) ? { joined } : {}) });
+  }
+
+  /**
+   * The third read of b179262263 (3): `ev` into `turretsHeard` -- a `turret` event is the turret's whole state (`room.ts`
+   * `turretWire`), so only the latest of each is kept; a welcome (a reconnect's) restarts them from its own list.
+   */
+  private hearTurret(ev: ServerEvent): void {
+    if (ev.type === 'welcome') this.turretsHeard = [ev];
+    else if (ev.type === 'turret') { this.turretsHeard = this.turretsHeard.filter((e) => e.type !== 'turret' || e.id !== ev.id); this.turretsHeard.push(ev); }
   }
 
   /**
@@ -846,6 +1052,7 @@ export class LobbyMatch {
 
   private finish(): void {
     this.off?.(); this.off = null;
+    this.visibilityOff?.(); this.visibilityOff = null;    // RUN-HIDDEN P1: the load's visibility listener let go
     // IP3 (the review's F4): a load that ends with no match started lets its prepared match go (the hidden canvas, the
     // renderer's context); a started match's mount took it, and its own teardown lets it go.
     if (this.phase === 'loading') { this.o.screen.hide(); this.o.unprepare?.(); }

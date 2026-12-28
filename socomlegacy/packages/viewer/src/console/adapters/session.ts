@@ -4,8 +4,11 @@ import { AGREEMENT_CONTENT_CHANGE, AGREEMENT_DECLINE_QUESTION, AGREEMENT_TITLE, 
 import { LOGOFF_NO, LOGOFF_QUESTION, LOGOFF_YES } from '../../modern/logoff';
 import { keyOf, personaNameProblem, type ProfileCardEdits } from '../../modern/profile/cardEdits';
 import { pageSession, type ModernSession } from '../../modern/session';
+import { dropKicked, kicked } from '../../kickedMark';
+import { chooseRemember, rememberChoice } from '../../rememberChoice';
 import { pageSettings } from '../../pageStore';
-import type { Adapters, QuickSignIn } from '../state';
+import { linkedWire } from '../../linkedWire';
+import type { Adapters, PrivacyNotice, QuickSignIn } from '../state';
 
 /**
  * The console launcher's session (slice 2, part e): the page's modern session (`../../modern/session` `pageSession`, over
@@ -36,6 +39,10 @@ import type { Adapters, QuickSignIn } from '../state';
  * filed and the sign-in's toast says why (`note`). An unticked sign-in of a new name files nothing. No password is
  * kept: the field's text is the dialog's until the sign-in, and the cookie is the browser's (HttpOnly; never read
  * here). A browser adaptation with no original (OT.R28).
+ *
+ * **ROLLING-SIGN-IN part C (OT.R288).** Where a load tries no persona of the card, it takes the page's other way in
+ * (`deps.last`), once, in quiet: a refusal shows nothing and files nothing. After a kick neither is tried until a sign-in by
+ * hand (`../../kickedMark`).
  */
 export type LiveSession = Adapters['session'] & Required<Pick<Adapters['session'], 'agreement' | 'limits' | 'words'>> & {
   /** LOBBY-LINK-DIRECT (`../../lobbyLinkDirect`): the load's quick sign-in is answering (the lobby link's auto-START waits on it). */
@@ -45,6 +52,9 @@ export type LiveSession = Adapters['session'] & Required<Pick<Adapters['session'
 
 /** OT.R61: what the remember filing reads and writes of the card (`cardProfileEdits`'s). */
 export type RememberCard = Pick<ProfileCardEdits, 'personas' | 'setPersonaLogin' | 'rememberNewPersona' | 'refusal'>;
+
+/** ROLLING-SIGN-IN part C: a profile a load may enter by itself, and how; `enter` signs the page's session in and shows nothing. */
+export interface LastEntry { name: string; enter: () => Promise<boolean> }
 
 export interface SessionDeps {
   session?: ModernSession;
@@ -59,6 +69,10 @@ export interface SessionDeps {
    * may try another persona or none: `restores` answers false and the Leaderboard row opens a new tab. Absent: false.
    */
   leavesServer?: () => boolean;
+  /** ROLLING-SIGN-IN part C: what a load may enter beside the card's personas, asked once a load; null: nothing now. Absent: there is no other way in. */
+  last?: () => Promise<LastEntry | null>;
+  /** ROLLING-SIGN-IN: Remember me was changed here: what else follows it (a linked sign-in, `../linked` `chosen`) is told. */
+  chosen?: () => void;
   /** AGREEMENT-ONCE: where this browser keeps the accounts' acceptances (`AGREEMENT_ACCEPTED_KEY`); the page's own by default. */
   agreements?: Settings;
 }
@@ -69,11 +83,14 @@ export interface SessionDeps {
  * same server -- the load's quick sign-in included -- accepts it at once and says `AGREEMENT_ACCEPTED_WORDS`, until the
  * text the server answers changes (its digest, `agreementDigest`, is what is kept: never the text, never a password).
  * Kept in this browser only: the server records no acceptance (research 156 §1.4), so a storage that refuses asks again.
- * "Forget this device" forgets it with the cookie. Where this server's address does not read (the overlay over a game
- * page gives none), nothing is kept and every sign-in asks, as the original's `dlgUsagePolicy` (MU-13a). The game's own
+ * "Forget this device" forgets it with the cookie, with the privacy receipt and the linked profiles' offer flag
+ * (`../../linkedWire` `receiptKey`, LATER 2779), by the name alone where this server's address has not
+ * been read (LATER 3050). Where this server's address does not read,
+ * nothing is kept and every sign-in asks, as the original's `dlgUsagePolicy` (MU-13a). The game's own
  * front end is not this module's. A browser adaptation (OT.R28).
  */
 export const AGREEMENT_ACCEPTED_KEY = 's2u.console.agreement.v1';
+export const PRIVACY_SEEN_KEY = 's2u.console.privacy.v1';
 /** AGREEMENT-ONCE: the one line a sign-in that skipped the agreement says, after "Signed in as <name>.". */
 export const AGREEMENT_ACCEPTED_WORDS = 'User agreement accepted earlier';
 /** AGREEMENT-ONCE: the agreement's text as kept -- FNV-1a over its UTF-16 code units, eight hex digits; a change test only. */
@@ -88,8 +105,8 @@ const notRemembered = (why: string): string => `Not remembered on this card: ${w
 
 /**
  * R681 (the owner's R678 (d); PRODUCT track, a browser adaptation): the server's privacy notice is policy type 1 of the
- * same `POST /texts/policy` the agreement reads (type 0; `packages/central/src/serverTexts.ts` serves both). The original
- * page never asks for it; the agreement's PRIVACY line does, and shows it in the same box. Nothing is accepted by it.
+ * same `POST /texts/policy` the agreement reads (type 0; `packages/central/src/serverTexts.ts` serves both).
+ * The launcher and classic CONNECT share the notice receipt. Viewing never accepts the agreement.
  */
 export const PRIVACY_POLICY_QUERY = { type: 1 } as const;
 export const PRIVACY_LINE_WORDS = {
@@ -111,6 +128,45 @@ export const privacyTextOrUnavailable = (t: string | null): string =>
 /** OT.R61 (b): the Sign out confirm's third answer. */
 export const FORGET_DEVICE_WORDS = 'Yes, and forget this device';
 
+type Server = { host: string; port: number };
+const receiptKey = (server: Server | null, name: string) => server ? `${server.host}:${server.port}:${name}` : null;
+/**
+ * The name in a `receiptKey`: all that follows the first `<host>:<port>:`, since a name may hold colons itself
+ * (`NAME_DRAWABLE_RANGES`), as no host does but a bracketed IPv6 one. Undefined for a key of another shape.
+ */
+const receiptName = (key: string): string | undefined => /^(?:\[[^\]]*\]|[^:]*):\d+:([\s\S]*)$/.exec(key)?.[1];
+function storedReceipts(settings: Settings, key: string): Record<string, string> {
+  try {
+    const v: unknown = JSON.parse(settings.get(key) ?? '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, string> : {};
+  } catch { return {}; }
+}
+
+// Both launcher policies need a complete, non-empty response before the player can proceed.
+async function readPolicy(policy: UsagePolicyService, query: typeof USAGE_POLICY_QUERY | typeof PRIVACY_POLICY_QUERY): Promise<string | null> {
+  try {
+    const parts = await policy.policy({ ...query });
+    if (parts.some((p, i) => p.status !== 0 || p.endOfText !== (i === parts.length - 1))) return null;
+    const text = agreementTextOf(parts);
+    return text?.trim() ? text : null;
+  } catch { return null; }
+}
+
+/** Browser adaptation shared by the launcher and the public ONLINE login. A fetch is not a viewing. */
+export async function privacyNotice(name: string, server: Server | null | Promise<Server | null>, policy = pagePolicyService(), settings = pageSettings): Promise<PrivacyNotice | undefined> {
+  const retry = () => readPolicy(policy, PRIVACY_POLICY_QUERY);
+  const [address, text] = await Promise.all([server, retry()]);
+  const key = receiptKey(address, name);
+  const seen = () => storedReceipts(settings, PRIVACY_SEEN_KEY);
+  if (key && text && seen()[key] === agreementDigest(text)) return;
+  return {
+    text, retry,
+    viewed(this: PrivacyNotice) {
+      if (key && this.text) settings.set(PRIVACY_SEEN_KEY, JSON.stringify({ ...seen(), [key]: agreementDigest(this.text) }));
+    },
+  };
+}
+
 export function liveSession(notify: () => void, deps: SessionDeps = {}): LiveSession {
   const s = deps.session ?? pageSession();
   const policy = deps.policy ?? pagePolicyService();
@@ -128,47 +184,78 @@ export function liveSession(notify: () => void, deps: SessionDeps = {}): LiveSes
   const remembers = (): boolean => card !== null && s.remembers();
   // AGREEMENT-ONCE: the accounts' acceptances, `<host>:<port>:<name>` -> the digest of the text accepted.
   const agreements = deps.agreements ?? pageSettings;
-  const acceptances = (): Record<string, string> => {
-    try {
-      const v: unknown = JSON.parse(agreements.get(AGREEMENT_ACCEPTED_KEY) ?? '{}');
-      return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, string> : {};
-    } catch { return {}; }
-  };
-  const acceptanceKey = async (name: string): Promise<string | null> => {
-    const h = await here();
-    return h ? `${h.host}:${h.port}:${name}` : null;
-  };
+  const receipts = (key: string) => storedReceipts(agreements, key);
+  const acceptanceKey = async (name: string) => receiptKey(await here(), name);
   /** The agreement's text as the server answered it (never the waiting line), or null; asked once a page. */
   let textHeld: Promise<string | null> | null = null;
   const policyText = (): Promise<string | null> => {
-    textHeld ??= policy.policy({ ...USAGE_POLICY_QUERY }).then((r) => agreementTextOf(r), () => null);
+    textHeld ??= readPolicy(policy, USAGE_POLICY_QUERY);
     return textHeld.then((t) => { if (t === null) textHeld = null; return t; });
   };
   /** The text the player was last shown, the one an Accept accepts; null when it never arrived. */
-  let shown: string | null = null;
+  let shown: { text: string; account: ReturnType<ModernSession['account']> } | null = null;
   /** Whether `name` accepted this text on this browser: then the agreement is accepted at once. */
   const acceptedEarlier = async (name: string): Promise<boolean> => {
     const k = await acceptanceKey(name);
-    if (k === null || !(k in acceptances())) return false;
+    if (k === null || !(k in receipts(AGREEMENT_ACCEPTED_KEY))) return false;
     const t = await policyText();
-    return t !== null && acceptances()[k] === agreementDigest(t);
+    return t !== null && receipts(AGREEMENT_ACCEPTED_KEY)[k] === agreementDigest(t);
   };
   const keepAcceptance = async (name: string, text: string): Promise<void> => {
     const k = await acceptanceKey(name);
-    if (k !== null) agreements.set(AGREEMENT_ACCEPTED_KEY, JSON.stringify({ ...acceptances(), [k]: agreementDigest(text) }));
+    if (k !== null) agreements.set(AGREEMENT_ACCEPTED_KEY, JSON.stringify({ ...receipts(AGREEMENT_ACCEPTED_KEY), [k]: agreementDigest(text) }));
   };
   const dropAcceptance = async (name: string): Promise<void> => {
     const k = await acceptanceKey(name);
-    const all = acceptances();
-    if (k === null || !(k in all)) return;
-    delete all[k];
-    agreements.set(AGREEMENT_ACCEPTED_KEY, JSON.stringify(all));
+    if (k === null) return;
+    for (const key of [AGREEMENT_ACCEPTED_KEY, PRIVACY_SEEN_KEY]) {
+      const all = receipts(key);
+      if (!(k in all)) continue;
+      delete all[k];
+      agreements.set(key, JSON.stringify(all));
+    }
   };
+  /**
+   * LATER 3050 (1): what names the account on ANY server, dropped with no address read: the receipts (`receiptKey`, its
+   * server any `<host>:<port>`) and, with `saved`, the card's SAVE PASSWORD. Wider than this server's alone, and on the
+   * safe side: the worst it costs is an agreement or a password asked for again.
+   */
+  const dropEverywhere = (name: string, saved: boolean): void => {
+    for (const key of [AGREEMENT_ACCEPTED_KEY, PRIVACY_SEEN_KEY]) {
+      const all = receipts(key);
+      const mine = Object.keys(all).filter((k) => receiptName(k) === name);
+      if (mine.length === 0) continue;
+      for (const k of mine) delete all[k];
+      agreements.set(key, JSON.stringify(all));
+    }
+    if (!saved || !card?.setPersonaLogin) return;
+    for (const p of card.personas()) {
+      if (p.NAME === name && (p.SAVEPASSWORD !== 0 || p.PASSWORD.length > 0)) card.setPersonaLogin(keyOf(p), { savePassword: false, password: null });
+    }
+  };
+  // The server can change this independently of the agreement. A fetch is not a viewing.
+  const checkPrivacy = (name: string) => privacyNotice(name, here(), policy, agreements);
+  let pending: PrivacyNotice | undefined;
   /** After a login: an account that accepted this text earlier is signed in at once (AGREEMENT-ONCE). */
   const passAgreement = async (name: string): Promise<boolean> => {
-    if (s.state() !== 'agreement' || !s.accept || !(await acceptedEarlier(name))) return false;
-    // The review's F2: still this account's agreement after the await (a sign-out and another login could intervene).
-    if (s.state() !== 'agreement' || s.account()?.name !== name) return false;
+    if (s.state() !== 'agreement' || !s.accept) return false;
+    const account = s.account();
+    pending = undefined;
+    shown = null;
+    const [accepted, notice] = await Promise.all([acceptedEarlier(name), checkPrivacy(name)]);
+    if (s.state() !== 'agreement' || s.account() !== account) return false;
+    if (notice) {
+      const save = notice.viewed.bind(notice);
+      pending = notice;
+      notice.viewed = () => {
+        if (!notice.text || pending !== notice || s.state() !== 'agreement' || s.account() !== account) return;
+        pending = undefined;
+        save();
+        if (accepted) s.accept?.();
+      };
+      return false;
+    }
+    if (!accepted) return false;
     s.accept();
     return true;
   };
@@ -183,9 +270,10 @@ export function liveSession(notify: () => void, deps: SessionDeps = {}): LiveSes
    * filed YES with a typed password (fold A), is a new record. Answers the one line said when a new record is refused,
    * or -- the review's F2 -- when YES cannot be filed because this server's address does not read ('' none).
    */
-  const file = async (name: string, save: boolean, password: string | null): Promise<string> => {
+  const file = async (name: string, save: boolean, password: string | null, owner?: ReturnType<ModernSession['account']>): Promise<string> => {
     if (!card) return '';
     const h = await here();
+    if (owner !== undefined && s.account() !== owner) return '';
     if (!h) return save ? notRemembered('This server\'s address could not be read') : '';
     const p = card.personas().find((r) => r.HOST === h.host && r.PORT === h.port && r.NAME === name);
     if (!p) {
@@ -200,6 +288,7 @@ export function liveSession(notify: () => void, deps: SessionDeps = {}): LiveSes
     card.setPersonaLogin(keyOf(p), { savePassword: save, password: save ? password : null });
     return '';
   };
+  const choose = (on: boolean): void => { if (rememberChoice() !== on) { chooseRemember(on); deps.chosen?.(); } };
   let quickTried = false;
   let quickRunning = false;
   /** LATER 2057 (Codex's FAIL on (d)): the attempt under way, so a back-forward-cache return can wait for it to end. */
@@ -212,11 +301,17 @@ export function liveSession(notify: () => void, deps: SessionDeps = {}): LiveSes
    */
   const quickPersona = (h: { host: string; port: number } | null) =>
     h && remembers() && s.quickSignIn ? card?.personas().find((r) => r.HOST === h.host && r.PORT === h.port && r.SAVEPASSWORD === 1) : undefined;
+  /** ROLLING-SIGN-IN part C: the load's other way in (`deps.last`), in quiet: null for a refusal too. */
+  const lastOnce = async (): Promise<QuickSignIn | null> => {
+    const last = await deps.last?.() ?? null;
+    if (!last || s.state() !== 'signed-out' || kicked() || !await last.enter()) return null;
+    if (await passAgreement(s.account()?.name ?? last.name)) return { ok: true, persona: last.name, accepted: AGREEMENT_ACCEPTED_WORDS };
+    return s.state() === 'agreement' ? { ok: true, persona: last.name, next: 'agreement' } : { ok: true, persona: last.name };
+  };
   /** The quick sign-in's body (`quick`), once its guard has passed. */
   const quickOnce = async (): Promise<QuickSignIn | null> => {
-    if (!s.quickSignIn) return null;
-    const p = quickPersona(await here());
-    if (!p) return null;
+    const p = remembers() && s.quickSignIn ? quickPersona(await here()) : undefined;
+    if (!p || !s.quickSignIn) return lastOnce();
     const r = await s.quickSignIn(p.NAME);
     if (r.ok) {
       if (await passAgreement(s.account()?.name ?? p.NAME)) return { ok: true, persona: p.NAME, accepted: AGREEMENT_ACCEPTED_WORDS };
@@ -238,26 +333,53 @@ export function liveSession(notify: () => void, deps: SessionDeps = {}): LiveSes
   return {
     signedIn: () => s.state() === 'signed-in',
     persona: () => s.account()?.name ?? '',
-    async signIn(persona, password, remember = false) {
+    linked: () => s.account()?.linked,
+    async linkedLogin(name, id) {
+      if (!s.linkedLogin) return { ok: false, error: 'This sign-in is unavailable.' };
+      const r = await s.linkedLogin(name, id);
+      if (!r.ok) return { ok: false, error: r.error.message };
+      dropKicked();                                                  // the player's own press
+      // Linked identities never overwrite a local memory card or its remember token.
+      if (await passAgreement(s.account()?.name ?? name)) return { ok: true, accepted: AGREEMENT_ACCEPTED_WORDS };
+      return s.state() === 'agreement' ? { ok: true, next: 'agreement' } : { ok: true };
+    },
+    async signIn(persona, password, remember = false, readOnly = false) {
       const ticked = remember && remembers();
+      if (remembers() && !readOnly) choose(remember);         // ROLLING-SIGN-IN: the tick as the player sent it; the other card's screen shows none
       const r = await s.signIn({ name: persona, password, remember: ticked });
       if (!r.ok) return { ok: false, error: r.error.message };
       // LATER 2042 (R551 (d)): the sign-in that set a cleared account's password says so in the toast -- the first line of
       // `@s2u/ui` moderationWords (the classic page's words); the moderation kinds are not shown here.
       const set = r.messages?.find((m) => m.kind === 'password');
-      const filed = card ? await file(persona, ticked, ticked ? password : null) : '';
+      const owner = s.account();
+      if (!owner) return { ok: false, error: 'Sign-in cancelled.' };
+      const filed = card && !readOnly ? await file(persona, ticked, ticked ? password : null, owner) : '';
+      if (s.account() !== owner) return { ok: false, error: 'Sign-in cancelled.' };
       const note = [set ? moderationWords(set, localZoneOffset).split('\n')[0]! : '', filed].filter((t) => t !== '').join(' ');
-      const passed = await passAgreement(s.account()?.name ?? persona);
+      const passed = await passAgreement(owner.name);
       const next = s.state() === 'agreement' ? { next: 'agreement' as const } : passed ? { accepted: AGREEMENT_ACCEPTED_WORDS } : {};
       return note ? { ok: true, ...next, note } : { ok: true, ...next };
     },
     async signOut(forget = false) {
+      if (forget) dropKicked();
       const name = s.account()?.name ?? null;
-      await s.signOut({ forget });
-      if (forget && name !== null && card) await file(name, false, null);
-      if (forget && name !== null) await dropAcceptance(name);
+      const linked = s.account()?.linked !== undefined;
+      const out = s.signOut({ forget });                             // the session ended here and its logout sent, at once
+      if (!forget || name === null) { await out; return; }
+      // LATER 3118: what this browser holds of the account goes now, not after the server's answer, which may take
+      // LOGOUT_TIMEOUT_MS: a tab closed in that wait would keep it, and a card left at YES tries the next load's quick
+      // sign-in. LATER 2779: the linked profiles' 'offer linking once' flag names the account too, on no one server.
+      const offered = linkedWire()?.receiptKey(name);
+      if (offered !== undefined) agreements.remove(offered);
+      // LATER 3050 (1): the receipts and the card are kept by this server's address. Where this load has not read it, what
+      // names the account goes by the name at once; the drops below still wait for the address, for a receipt that an
+      // Accept waiting for it too would write meanwhile.
+      if (hereHeld === null) dropEverywhere(name, !linked);
+      await Promise.all([out, dropAcceptance(name), !linked && card ? file(name, false, null) : '']);
     },
     remembers,
+    rememberChosen: choose,
+    rememberChoice: () => rememberChoice(),
     forgets: () => remembers(),
     quickPending: () => quickRunning,
     // LATER 2047's fold: the next load signs the signed-in persona in again only if its quick sign-in tries it. This
@@ -276,7 +398,7 @@ export function liveSession(notify: () => void, deps: SessionDeps = {}): LiveSes
       quickTried = false;
     },
     async quick(): Promise<QuickSignIn | null> {
-      if (quickTried || !remembers() || !s.quickSignIn || s.state() !== 'signed-out') return null;
+      if (quickTried || !((remembers() && s.quickSignIn) || deps.last) || s.state() !== 'signed-out' || kicked()) return null;
       quickTried = true;                                             // once a page: no retry loop (step 4)
       quickRunning = true;                                           // LOBBY-LINK-DIRECT: from the call to its answer
       const attempt = quickOnce();
@@ -288,26 +410,31 @@ export function liveSession(notify: () => void, deps: SessionDeps = {}): LiveSes
       lead: AGREEMENT_CONTENT_CHANGE,
       waiting: USAGE_POLICY_RETRIEVING,
       question: AGREEMENT_DECLINE_QUESTION,
-      async text(): Promise<string> {
-        shown = await policyText();
-        return shown ?? USAGE_POLICY_RETRIEVING;                    // never answered: the original's first line stays
+      async text(): Promise<string | null> {
+        const account = s.account();
+        shown = null;
+        const text = await policyText();
+        if (!text || !account || account !== s.account() || s.state() !== 'agreement') return null;
+        shown = { account, text };
+        return text;
       },
       privacy: {
         button: PRIVACY_LINE_WORDS.button,
         back: PRIVACY_LINE_WORDS.back,
         waiting: PRIVACY_LINE_WORDS.waiting,
         legend: PRIVACY_LEGEND_WORDS,
+        pending: () => pending,
+        check: checkPrivacy,
+        unavailable: PRIVACY_LINE_WORDS.unavailable,
         async text(): Promise<string> {
-          try { return privacyTextOrUnavailable(agreementTextOf(await policy.policy({ ...PRIVACY_POLICY_QUERY }))); }
-          catch { return PRIVACY_LINE_WORDS.unavailable; }
+          return privacyTextOrUnavailable(await readPolicy(policy, PRIVACY_POLICY_QUERY));
         },
       },
-      accept(): void {
-        const name = s.state() === 'agreement' ? s.account()?.name ?? null : null;
-        const text = shown;
+      accept(displayed): void {
+        const account = s.account();
+        if (pending || !account || s.state() !== 'agreement' || !shown || shown.account !== account || shown.text !== displayed) return;
         s.accept?.();
-        // AGREEMENT-ONCE: kept only for a text the player saw (one that never arrived is asked again).
-        if (name !== null && text !== null) void keepAcceptance(name, text);
+        if (s.state() === 'signed-in') void keepAcceptance(account.name, displayed);
       },
     },
     limits: () => ({ name: PERSONA_NAME_MAX, password: PERSONA_PASSWORD_MAX }),

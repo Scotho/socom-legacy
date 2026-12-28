@@ -2,7 +2,7 @@ import type { GameListEntry } from '@s2u/ui';
 import { timeDoorPing } from './doorPing';
 
 /**
- * GAME-PING (product track, a browser adaptation; Craig's "go", 2026-10-31/11-01, relayed by controller 5d and recorded
+ * GAME-PING (product track, a browser adaptation; Scotho's "go", 2026-10-31/11-01, relayed by controller 5d and recorded
  * in OWNER-WORDS): a listed game's PING drawn from the player's own round trip to its host's door, in place of the
  * original's band of GenericField2. The original never measures a game's ping: it sends GenericField2 = 65000
  * (`FUN_002ef590` D:L191395, set at `FUN_002e0030` D:L182645; research 343 R343.6) and its game list draws that field

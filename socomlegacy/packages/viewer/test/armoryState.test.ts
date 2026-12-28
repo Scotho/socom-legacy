@@ -2,10 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { RdrNode } from '@s2u/archive';
 import { applyPicks, arsenalOf, FULL_SLOT, ITEM, type Loadout } from '@s2u/scene';
 import {
-  ARMORY_POPUP_FOCUS, armoryValves, closeArmory, ITEM_OF_UI, nextRow, openArmory, picksToReach, popupOf, profileOf, pullOut, PULL_OUT_SECONDS,
-  readProfile, SCROLL, scrollAdmits, stepArmory, stepItem, SUSPEND, takesInput, tickArmory, UI_OF_ITEM, uiOf,
-  type ArmoryContext, type ArmoryInput, type ArmoryState,
+  ARMORY_POPUP_FOCUS, armoryValves, closeArmory, ITEM_OF_UI, kitUnder, nextRow, openArmory, picksToReach, popupOf, profileOf, pullOut, PULL_OUT_SECONDS,
+  readProfile, ruleArmory, SCROLL, scrollAdmits, stepArmory, stepItem, SUSPEND, takesInput, tickArmory, UI_OF_ITEM, uiOf,
+  type ArmoryContext, type ArmoryExit, type ArmoryInput, type ArmoryState,
 } from '../src/armoryState';
+import type { ArmoryDeps } from '../src/armory';
+import type { ArmoryData } from '../src/armoryData';
+import { ForgeLobbyArmory, type ArmoryLike } from '../src/forge/lobby/lobbyArmory';
+import { equipmentLimitKit, equipmentLimitValves } from '../src/equipmentLimit';
+import { MAX_LOADOUT_PICKS } from '../src/net/protocol';
+import { bansKit, bansValves, hasBans, NO_BANS, type RoomBans } from '../src/roomBans';
 
 /**
  * The ARMORY's STATE TABLE (research 95 §4.2, S0-S7), row by row, over a hand-built arsenal: `parseRdr`'s shape, the
@@ -309,6 +315,93 @@ describe('the ARMORY, state by state (research 95 §4.2)', () => {
     expect(v).toMatchObject({ player_team: 8, MpCharSet: 7, UiCharSet: 64, UiLastEquipClassBtn: 3, UiWeapon: 36, primsel: 4, secsel: 80, equip3sel: 35 });
   });
 
+  /** Left on the row until its item is `id` (to the right the C4's lock ends the walk), each accepted step's change kept. */
+  const scrollTo = (s0: ArmoryState, t0: number, id: number): { state: ArmoryState; t: number } => {
+    let s = s0, t = t0;
+    for (let k = 0; k < 40 && s.kits[0]![s.row - 1] !== id; k++) s = stepArmory(seal, s, 'left', ++t).state;
+    expect(s.kits[0]![s.row - 1]).toBe(id);
+    return { state: s, t };
+  };
+  /** LAW on Equip 3: its LAW HEAT fills another slot, so no slot-by-slot list reaches the kit; only the picks made do. */
+  const withLaw = (): { state: ArmoryState; t: number } => {
+    const c = committed();
+    const down = drive(seal, c.state, c.t, 'down', 'down', 'down', 'down');
+    expect(down.state.row).toBe(5);
+    return scrollTo(down.state, down.t, ITEM.LAW);
+  };
+
+  it('a kit only its own picks reach, reopened with them: the next change is sent with picks that give the kit sent', () => {
+    const { state: law } = withLaw();
+    const held = { type: 0, kit: law.kits[0]!, picks: picksToReach(seal, KITS[0]!, law.kits[0]!, law.picks[0])! };
+    expect(picksToReach(seal, KITS[0]!, held.kit), 'the rig: only its own picks reach it').toBeNull();
+    const again = openArmory(seal, 100, held, null, ONSTART, { chosen: true });
+    expect(again.events.change).toBeUndefined();
+    const row = drive(seal, again.state, 100, 'cross', 'down').state;
+    const out = stepArmory(seal, row, 'right', 110).events.change!;
+    expect(out.kit[1]).not.toBe(held.kit[1]);
+    expect(applyPicks(arsenal, valves, 'seal', KITS[0]!, out.picks)).toEqual({ loadout: out.kit });
+  });
+
+  it.each(['a kit with a launcher', 'a restricted room'] as const)('%s: opened and closed with nothing picked, it sends nothing', (what) => {
+    const limited: ArmoryContext = { ...seal, eqLimit: 1, valves: equipmentLimitValves(valves, 1), kits: KITS.map((k) => equipmentLimitKit(k, valves, 'seal', 1)) };
+    const { state: law } = withLaw();
+    const [ctx, held] = what === 'a restricted room' ? [limited, { type: 0, kit: limited.kits[0]!, picks: [] }]
+      : [seal, { type: 0, kit: law.kits[0]!, picks: picksToReach(seal, KITS[0]!, law.kits[0]!, law.picks[0])! }];
+    const up = openArmory(ctx, 0, held, null, ONSTART, { chosen: true });
+    expect(up.events.change).toBeUndefined();
+    const down = closeArmory(up.state, 5);
+    expect([down.state.screen, down.events.change]).toEqual(['closed', undefined]);
+    expect(up.state.kits[0]).toEqual(held.kit);
+  });
+
+  it('the Forge lobby\'s ARMORY opened a second time on a LAW kit keeps it, and sends nothing of its own', async () => {
+    const { state: law } = withLaw();
+    const kitNow = law.kits[0]!, picks = picksToReach(seal, KITS[0]!, kitNow, law.picks[0])!;
+    const sent: ArmoryExit[] = [], kits: Loadout[] = [];
+    let isOpen = false, deps: ArmoryDeps | null = null;
+    // The screen's own opening rule (`openArmory`), behind the window's part.
+    const make = (d: ArmoryDeps): ArmoryLike => {
+      deps = d;
+      return {
+        setData: () => undefined, setWorld: () => undefined, isOpen: () => isOpen, frame: () => undefined, pad: () => true, input: () => true, taking: () => true, tap: () => true,
+        open: (cur) => { const o = openArmory(seal, 0, cur ?? null, null, []); isOpen = true; kits.push(o.state.kits[0]!); if (o.events.change) d.change(o.events.change, 'seal'); return true; },
+        close: () => { isOpen = false; d.closed?.(); }, quads: () => [], models: () => [],
+      };
+    };
+    const doc = { createElement: () => ({ addEventListener: () => undefined }) } as unknown as Document;
+    const data = Promise.resolve({ archive: 'MP2.ZAR', bitmaps: [], world: { arsenal, valves } } as unknown as ArmoryData);
+    const lobby = new ForgeLobbyArmory({
+      doc, source: () => ({ data, side: 'seal', send: (e) => { sent.push(e); } }), map: () => 'mp2', names: () => ({ game: '', room: '' }), closed: () => undefined, make, clock: () => 0,
+    });
+    expect(await lobby.open()).toBe(true);
+    deps!.change({ type: 0, kit: kitNow, picks }, 'seal');
+    isOpen = false;
+    expect(await lobby.open()).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(kits.at(-1)).toEqual(kitNow);
+  });
+
+  it('a kit no picks reach is never held beside an empty list: the type\'s own stands, and is handed on', () => {
+    const { state: law } = withLaw();
+    const { state, events } = openArmory(seal, 100, { type: 0, kit: law.kits[0]! }, null, ONSTART);
+    expect(events.change).toEqual({ type: 0, kit: KITS[0], picks: [] });
+    expect(state.kits[0]).toEqual(KITS[0]);
+  });
+
+  it('many steps on a row after a pick the list must keep: what is sent stays within the room\'s limit and gives the kit', () => {
+    const law = withLaw();
+    let s = drive(seal, law.state, law.t, 'up', 'up').state, t = law.t + 2;     // past the LAW HEAT's row
+    expect(s.row).toBe(2);
+    for (let k = 0; k < 150; k++) {
+      const { state, events } = stepArmory(seal, s, 'right', ++t);
+      s = state;
+      if (!events.change) continue;
+      expect(events.change.picks.length).toBeLessThanOrEqual(MAX_LOADOUT_PICKS);
+      expect(applyPicks(arsenal, valves, 'seal', KITS[0]!, events.change.picks)).toEqual({ loadout: events.change.kit });
+    }
+    expect(s.picks[0]!.length).toBeLessThanOrEqual(MAX_LOADOUT_PICKS);
+  });
+
   it('picksToReach replays to the kit, one pick a changed slot, or keeps the log', () => {
     const want = kit(51, 5, 126, 126, 194);
     const p = picksToReach(seal, KITS[0]!, want)!;
@@ -316,5 +409,194 @@ describe('the ARMORY, state by state (research 95 §4.2)', () => {
     expect(applyPicks(arsenal, valves, 'seal', KITS[0]!, p)).toEqual({ loadout: want });
     expect(picksToReach(seal, KITS[0]!, KITS[0]!)).toEqual([]);
     expect(picksToReach(seal, KITS[0]!, kit(58, 15, 121, 126, 194))).toBeNull();   // the AK: the SEAL may not
+  });
+});
+
+/**
+ * ROOM-BANS (the review of 2db545d0df): under a lowered grenade limit a pick can land a lethal slot the picked id itself is
+ * not -- a launcher primary leaving puts back what it displaced (`@s2u/scene` `pick`'s remembered pair, R4P-221). The
+ * room replays the picks and refuses a kit past the limit (`match/src/room.ts`, the `loadout` request); the ARMORY tests
+ * the pick's RESULT, with the column's remembered pair, before it commits or stores it. The reader's case: MP1's first SEAL
+ * kit capped at three, the M4-203 displacing a FRAG, a FRAG picked into the last slot, then back to the M4A1.
+ */
+describe('ROOM-BANS: a pick whose put-back would pass the grenade limit', () => {
+  const arms = arsenalOf(['ZAMMO', [], 'ZWEAPON', [
+    item('M16A2', 51), item('M4A1', 54), item('M4A1 M203', 61), item('Mark 23', 15),
+    item('M203', 141), item('M203 FRAG', 175), item('M67', 121), item('AN-M8', 122), item('Double Ammo Load', 194),
+  ]] as RdrNode);
+  const v = new Map([['Enable_M16', 1], ['Enable_m4Acarbine', 1], ['Enable_m4Acarbine_203', 1], ['Enable_Mark23', 1],
+    ['Enable_frag', 9], ['Enable_smoke', 9], ['Enable_2xammo', 9], ['Enable_203FRAG', 9]]);
+  const capped: ArmoryContext = { arsenal: arms, valves: v, side: 'seal', kits: [kit(54, 15, 121, 122, 194)], fourthOpen: true, eqLimit: 0, comeFromLan: false, bans: { items: [], grenades: 3 } };
+  const lethal = (k: Loadout): number => k.filter((id) => id === 121 || id === 126).length;
+
+  it('back to the M4A1, whose put-back would carry a second FRAG slot: it is taken with that slot filled within the limit; the kit, its change and its store stay within it', () => {
+    let { state: s, t } = committed(capped, 0);
+    ({ state: s, t } = drive(capped, s, t, 'right'));                       // the M4-203: the FRAG and smoke remembered
+    expect(s.kits[0]).toEqual([61, 15, 141, 175, 194]);
+    ({ state: s, t } = drive(capped, s, t, 'down', 'down', 'down', 'down', 'right'));   // a FRAG into the last slot: one lethal slot
+    expect(s.kits[0]).toEqual([61, 15, 141, 175, 121]);
+    ({ state: s, t } = drive(capped, s, t, 'up', 'up', 'up', 'up'));
+    t += 1;
+    const back = stepArmory(capped, s, 'left', t);
+    expect(back.state.kits[0]).toEqual([54, 15, 194, 122, 121]);            // B355: the remembered FRAG's slot takes the 2X AMMO
+    // the room's own test: the picks replayed from the type's kit, the result within the limit
+    expect(lethal(back.state.kits[0]!)).toBeLessThanOrEqual(1);
+    const replayed = applyPicks(arms, v, 'seal', capped.kits[0]!, back.state.picks[0]!);
+    expect('refused' in replayed ? null : lethal(replayed.loadout)).toBeLessThanOrEqual(1);
+    if (back.events.change) expect(lethal(back.events.change.kit)).toBeLessThanOrEqual(1);
+    const store = stepArmory(capped, back.state, 'square', t + 1).events.store;
+    expect(store !== undefined && store !== 'clear' ? store.items.filter((ui) => ui === 36 || ui === 37).length : -1).toBeLessThanOrEqual(1);
+  });
+
+  it('no bans, the limit at its default: the same step puts the FRAG back, as before', () => {
+    const open9: ArmoryContext = { ...capped, bans: undefined };
+    let { state: s, t } = committed(open9, 0);
+    ({ state: s, t } = drive(open9, s, t, 'right', 'down', 'down', 'down', 'down', 'right', 'up', 'up', 'up', 'up', 'left'));
+    expect(s.kits[0]).toEqual([54, 15, 121, 122, 121]);
+    expect(applyPicks(arms, v, 'seal', capped.kits[0]!, s.picks[0]!)).toEqual({ loadout: s.kits[0] });
+  });
+
+  // B355 (research 463 section 5): the thermal scope leaves with its sniper and its slot is refilled with the M67
+  // (`@s2u/scene` `pick`, `autoFill`); past the limit every gun was passed over and the sniper could not be changed.
+  it('a sniper with the thermal scope steps to the next gun, the scope\'s slot filled within the limit; the picks replay to it', () => {
+    const scoped = arsenalOf(['ZAMMO', [], 'ZWEAPON', [
+      item('M16A2', 51), item('M4A1', 54), item('M40A1', 102), item('Mark 23', 15), item('M67', 121), item('AN-M8', 122),
+      item('Double Ammo Load', 194), item('Thermal Scope', 195),
+    ]] as RdrNode);
+    const sv = new Map([...v, ['Enable_m4Acarbine_203', 0], ['Enable_remington700', 9], ['Enable_ThermScope', 9]]);
+    const ctx: ArmoryContext = { ...capped, arsenal: scoped, valves: sv, kits: [kit(102, 15, 121, 122, 195)] };
+    for (const dir of ['left', 'right'] as const) {
+      const { state: s, t } = committed(ctx, 0);
+      const to = stepArmory(ctx, s, dir, t + 1);
+      expect([51, 54], dir).toContain(to.state.kits[0]![0]);
+      expect(to.state.kits[0]!.slice(1)).toEqual([15, 121, 122, 194]);     // ROOM-BANS-FILL's order: the 2X AMMO
+      expect(to.events.change?.kit).toEqual(to.state.kits[0]);
+      expect(applyPicks(scoped, sv, 'seal', ctx.kits[0]!, to.events.change!.picks)).toEqual({ loadout: to.state.kits[0] });
+      expect(applyPicks(scoped, sv, 'seal', ctx.kits[0]!, to.state.picks[0]!)).toEqual({ loadout: to.state.kits[0] });
+    }
+    // the limit at its default: the original's refill, the M67
+    const open9: ArmoryContext = { ...ctx, bans: undefined };
+    const { state: s, t } = committed(open9, 0);
+    expect(stepArmory(open9, s, 'right', t + 1).state.kits[0]!.slice(1)).toEqual([15, 121, 122, 121]);
+  });
+
+  // B355 beside R4P-221: the picks the limit adds are folded into the list as the player's own are, so walking the row does
+  // not grow it past what the room takes, and what is sent still replays to the kit shown.
+  it('walking the weapon row under the limit keeps the list within MAX_LOADOUT_PICKS, and it replays to the kit shown', () => {
+    const scoped = arsenalOf(['ZAMMO', [], 'ZWEAPON', [
+      item('M16A2', 51), item('M4A1', 54), item('M40A1', 102), item('Mark 23', 15), item('M67', 121), item('AN-M8', 122),
+      item('Double Ammo Load', 194), item('Thermal Scope', 195),
+    ]] as RdrNode);
+    const sv = new Map([...v, ['Enable_m4Acarbine_203', 0], ['Enable_remington700', 9], ['Enable_ThermScope', 9]]);
+    const ctx: ArmoryContext = { ...capped, arsenal: scoped, valves: sv, kits: [kit(102, 15, 121, 122, 195)] };
+    let { state: s, t } = committed(ctx, 0);
+    const guns = new Set<number>();
+    for (let i = 0; i < MAX_LOADOUT_PICKS * 2 + 3; i++) {
+      t += 1;
+      s = stepArmory(ctx, s, 'right', t).state;
+      guns.add(s.kits[0]![0]!);
+      expect(s.picks[0]!.length, `step ${i + 1}`).toBeLessThanOrEqual(MAX_LOADOUT_PICKS);
+      expect(lethal(s.kits[0]!), `step ${i + 1}`).toBeLessThanOrEqual(1);
+      expect(applyPicks(scoped, sv, 'seal', ctx.kits[0]!, s.picks[0]!), `step ${i + 1}`).toEqual({ loadout: s.kits[0] });
+    }
+    expect(guns.size).toBeGreaterThan(1);                                  // the row did move
+  });
+
+  // The readers of ac55727a25: with the swap's launcher fill, MP1's SEAL type 1 under the M4A1's ban is an M4-203 kit, and a
+  // stored record naming another primary auto-fills the launcher's two slots (`@s2u/scene` `pick`, `autoFill`: the M67,
+  // then the HE, in the file's order) -- two lethal slots the item-by-item read does not test. The room spawns the type's
+  // own kit then (`Room.storedProfile`); the page's read must show the same.
+  it('a stored record whose primary change auto-fills past the limit reads as the type\'s own kit, as the room spawns it', () => {
+    const fill = arsenalOf(['ZAMMO', [], 'ZWEAPON', [
+      item('M16A2', 51), item('M4A1', 54), item('M4A1 M203', 61), item('Mark 23', 15),
+      item('M203', 141), item('M203 FRAG', 175), item('M67', 121), item('HE', 126), item('AN-M8', 122), item('Double Ammo Load', 194),
+    ]] as RdrNode);
+    const base = kit(61, 15, 141, 175, 194);
+    const ctx: ArmoryContext = { ...capped, arsenal: fill, valves: new Map([...v, ['Enable_HEgren', 9]]), kits: [base] };
+    const record = { charSet: 1, items: [uiOf(51), uiOf(15), uiOf(121), uiOf(121), uiOf(194)] as [number, number, number, number, number], valid: true };
+    expect(readProfile(ctx, record)).toEqual({ column: 0, kit: base, picks: [] });
+    // the page's opening shows it: the record's column committed, its kit the type's own
+    const opened = openArmory(ctx, 0, null, record, ONSTART).state;
+    expect([opened.committed, opened.kits[0]]).toEqual([0, base]);
+    // no bans, the limit at its default: the record as read before (the M67 into slot 3 too, the original's most)
+    const plain = readProfile({ ...ctx, bans: undefined }, record)!;
+    expect(plain.kit).toEqual([51, 15, 121, 121, 194]);
+    expect(applyPicks(fill, ctx.valves, 'seal', base, plain.picks)).toEqual({ loadout: plain.kit });
+  });
+});
+
+describe('LATER 2992: the open screen under new rules, in place (`ruleArmory`)', () => {
+  /** `base`'s map and side under a preset and bans, as `Armory.refreshContext` makes it. */
+  const under = (base: ArmoryContext, limit: number, bans: RoomBans = NO_BANS): ArmoryContext => ({
+    ...base, eqLimit: limit, valves: bansValves(equipmentLimitValves(valves, limit), bans),
+    kits: base.kits.map((k) => bansKit(equipmentLimitKit(k, valves, base.side, limit), bans, equipmentLimitValves(valves, limit), base.side)),
+    ...(hasBans(bans) ? { bans } : {}),
+  });
+  const M4A1: RoomBans = { items: [54], grenades: 9 }, FRAGS: RoomBans = { items: [], grenades: 3 };
+  const RULES = [[0, NO_BANS], [0, M4A1], [0, { items: [51, 126], grenades: 9 }], [0, FRAGS], [1, NO_BANS], [2, NO_BANS], [3, NO_BANS], [4, NO_BANS]] as const;
+  /** What the rules may move; the rest is the player's place. */
+  const placeOf = (s: ArmoryState) => { const { kits: _k, picks: _p, applied: _a, ...place } = s; return place; };
+
+  it('gives every type the kit, the picks and the held choice the opening itself gives under the same rules (the two cannot drift)', () => {
+    let compared = 0;
+    for (const base of [seal, terr]) for (const [l0, b0] of RULES) for (const [l1, b1] of RULES) for (const type of [0, 1, 2, 3]) {
+      const was = under(base, l0, b0), ctx = under(base, l1, b1);
+      const own = openArmory(was, 0, null, null, []).state;
+      const edited = drive(was, own, 0, ...Array.from({ length: type }, () => 'right' as const), 'cross', 'right', 'down', 'down', 'right').state;
+      const kept = kitUnder(ctx, type, edited.kits[type]!, edited.picks[type]!);
+      const out = ruleArmory(was, ctx, edited, { type, kit: kept.kit });
+      const opened = openArmory(ctx, 0, { type, kit: kept.kit }, null, [], { chosen: true }).state;
+      const label = `${base.side} ${l0}/${JSON.stringify(b0)} -> ${l1}/${JSON.stringify(b1)} type ${type}`;
+      expect([out.state.kits, out.state.applied], label).toEqual([opened.kits, opened.applied]);
+      expect([out.events.run, out.events.sounds, out.events.closed, out.events.change], label).toEqual([[], [], undefined, undefined]);
+      // The picks reach the kit as the room replays them.
+      expect(applyPicks(arsenal, ctx.valves, ctx.side, ctx.kits[type]!, out.state.picks[type]!), label).toEqual({ loadout: out.state.kits[type] });
+      compared++;
+    }
+    expect(compared).toBe(2 * RULES.length * RULES.length * 4);
+  });
+
+  it('keeps the place on every screen: the select, a row, DONE, the confirm, the store, the defaults, the pull-out; their clocks with them', () => {
+    const at = committed(seal, 2), ctx = under(seal, 0, M4A1);
+    const screens: [string, ArmoryState][] = [
+      ['select', drive(seal, open(), 0, 'right', 'right').state],
+      ['row', drive(seal, at.state, at.t, 'down', 'down').state],
+      ['done', drive(seal, at.state, at.t, 'up').state],
+      ['confirm', drive(seal, at.state, at.t, 'down', 'triangle', 'right').state],
+      ['store', drive(seal, at.state, at.t, 'square').state],
+      ['defaults', drive(seal, at.state, at.t, 'circle').state],
+      ['row', pullOut(at.state, at.t)],
+    ];
+    for (const [screen, s] of screens) {
+      expect(s.screen).toBe(screen);
+      const out = ruleArmory(seal, ctx, s, null);
+      expect(placeOf(out.state), screen).toEqual(placeOf(s));
+      expect([out.events.run, out.events.sounds, out.events.change], screen).toEqual([[], [], undefined]);   // the third type has no M4A1
+    }
+    const shut = closeArmory(at.state, at.t).state;
+    expect(ruleArmory(seal, ctx, shut, null)).toEqual({ state: shut, events: { sounds: [], run: [], valves: {} } });
+  });
+
+  it('a row whose slot a preset takes away: the nearest there is, the upper of two, never DONE', () => {
+    const rows = (base: ArmoryContext, limit: number, downs: number): [number, number] => {
+      const at = committed(base), s = drive(base, at.state, at.t, ...Array.from({ length: downs }, () => 'down' as const)).state;
+      const out = ruleArmory(base, under(base, limit), s, null).state;
+      expect(out.screen).toBe('row');
+      return [s.row, out.row];
+    };
+    expect(rows(seal, 1, 0)).toEqual([1, 2]);                   // PISTOLS ONLY: no primary
+    expect(rows(seal, 2, 1)).toEqual([2, 1]);                   // SHOTGUNS ONLY: no pistol; the primary, not the first equipment
+    expect(rows(terr, 2, 4)).toEqual([5, 4]);                   // its last slot full: the fourth row, not DONE
+    expect(rows(seal, 4, 2)).toEqual([3, 3]);                   // NO BOMBS: every row stands
+  });
+
+  it('with no choice handed in, a committed kit the rules refuse is the type\'s own, and is handed on', () => {
+    const { state } = committed(seal, 0);                       // SEAL 1, the M4A1 its own
+    const ctx = under(seal, 0, M4A1);
+    const out = ruleArmory(seal, ctx, state, null);
+    expect(out.state.kits[0]).toEqual([51, 15, 121, 126, 194]);
+    expect(out.events.change).toEqual({ type: 0, kit: [51, 15, 121, 126, 194], picks: [] });
+    expect(out.events.valves).toMatchObject({ primsel: uiOf(51), UiWeapon: uiOf(51), UiLastEquipClassBtn: 1 });
+    expect(ruleArmory(ctx, ctx, out.state, null).events.change).toBeUndefined();
   });
 });

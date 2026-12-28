@@ -10,7 +10,7 @@ import { loadMap } from '../src/loadMap';
 import { clipsFromPack, motionTableFromArchive, type MotionEntry, type MotionTable } from '../src/motionTable';
 import { CLIMB_COLUMN_END_READING, contactFromHits, CORNER_HITS_READING, cornerDrop, planClimb, type ClimbContact } from '../src/climb';
 import { ACTION_CLIPS, ACTION_SECONDS, EYE_HEIGHT, groundGrid, groundPolygons, moverSnapshot, TICK, Walker, type Stance, type WalkInput } from '../src/walk';
-import { rootY as stanceRootY, throttleFrameEnds, STANCE_WORD_ACTION_CROUCH_READING, STANCE_WORD_CROUCH_FALLBACK_READING, STANCE_WORD_DIVE_REQUEST_READING } from '../src/mover';
+import { FALL_FLINCH_POP_POSE_STEP_PLACEHOLDER, rootY as stanceRootY, throttleFrameEnds, STANCE_WORD_ACTION_CROUCH_READING, STANCE_WORD_CROUCH_FALLBACK_READING, STANCE_WORD_DIVE_REQUEST_READING } from '../src/mover';
 import { Animator, blendWeight, PLAY_CLIPS } from '../src/animator';
 import { BLEND_TIME_DEFAULT } from '../src/locomotion';
 import { blendShapes, rootAt } from '../src/clipPath';
@@ -19,10 +19,10 @@ import { MoverSim } from '../src/net/moverSim';
 import { Button, type Command } from '../src/net/protocol';
 import { OneShotSteer, oneShotPhase, seatTurn, steerWeight } from '../src/net/emplacement';
 import {
-  CLIMB_CROUCH_END_READING, CLIMB_STEER_READING, CLIMB_STEP_UP_STICK_READING, CLIMB_TOP_FLOOR_READING, CLIMB_CUT_READING, CLIMB_NO_INTERRUPT, CLIMB_RESUME_STICK_READING, LADDER_STANDOFF, PISTOL_CLIMB_CLIPS_READING, rippleAnimation,
+  CLIMB_CROUCH_END_READING, CLIMB_STEER_READING, CLIMB_STEP_UP_STICK_READING, STEP_UP_CROUCH_REF_READING, CLIMB_TOP_FLOOR_READING, CLIMB_CUT_READING, CLIMB_NO_INTERRUPT, CLIMB_RESUME_STICK_READING, LADDER_STANDOFF, PISTOL_CLIMB_CLIPS_READING, rippleAnimation,
   DIVE_END_BLEND_READING, DIVE_ROOT_FALL_READING, DIVE_ROOT_SEED_READING, Traversal, TRAVERSAL_CLIPS, type TraversalEvent,
   CLIMB_BODY_CLIPS, CLIMB_HIT_CANCELS_READING, CLIMB_OFFER_GATE_READING, CLIMB_PENDING_STANCE_READING, CLIMB_USEVELY_READING, climbOffered,
-  CLIMB_OVER_AXES_READING, CLIMB_OVER_FALL_READING, CLIMB_STEER_TILT_READING, HANG_DROP_ROOT_READING, HANG_ROOT_CAP_READING, LEAN_RELOAD_GATE_READING,
+  CLIMB_OVER_AXES_READING, CLIMB_OVER_FALL_READING, CLIMB_STEER_TILT_READING, HANG_DROP_ROOT_READING, HANG_ROOT_CAP_READING, LEAN_RELOAD_GATE_READING, PEEK_HOLD_CONTINUES_READING,
 } from '../src/traversal';
 
 /**
@@ -1719,15 +1719,18 @@ describe("NU-1a B2: the climb's cut by the stick past NoInterrupt (research 313 
 });
 
 /**
- * NU-1a (research 313 sections 2.2 and 6, section 8.1 B4): a SEAL crouched at the press keeps the crouch through a step-up,
- * a crate or a medium climb -- the push pops to index 1 and writes the request crouch (`FUN_00588bc0` D:L446244-446274),
- * the climb's pop reveals the crouch base -- while the hang (D:L446105) and the climb over (D:L442152-442163) end
- * standing (`CLIMB_CROUCH_END_READING`).
+ * HS-059 part 2 (research 313 section 8.4; reading, pending review; was NU-1a B4): a SEAL crouched at the press ends EVERY
+ * climb standing for a frame and crouches the next by the kept request. The end's pop writes the state from the climb
+ * clip's own posture, 0 (r0004 `FUN_0058c710` D4:L485780-485811), so the body stands; the request `+0x374` still reads
+ * crouch -- written by the push of the step-up, the crate and the medium (D4:L486894-486924), left by the hang's and the
+ * climb over's -- and the next frame's applier (`FUN_00557f20` D4:L457579-457605) takes it through the gate and the
+ * Stand -> Crouch clip (`FUN_00586d80` D4:L483156-483176). Was: the step-up, the crate and the medium crouched on the end's
+ * own tick with no clip, the hang and the climb over standing.
  */
-describe('NU-1a B4: a crouched climber keeps the crouch (research 313 section 6, R313.9)', () => {
+describe('HS-059: a crouched climber stands a frame at the end, then the kept request crouches him (research 313 section 8.4)', () => {
   /** A climb pressed from `stance` at a box `h` high of `app`, run to its end with `input` held (the hang pulled up). */
-  function climbed(h: number, app: number, stance: Stance, input: WalkInput = STILL): { w: Walker; t: Traversal; kind: string } {
-    const polys = app === 5 ? [floor(-100, -100, 100, 100, 0), ...box(-10, -2, 10, 0, h, 5).slice(0, 4)] : climbWorld(h, app).polys;
+  function climbed(h: number, app: number, stance: Stance, input: WalkInput = STILL, extra: WorldPoly[] = []): { w: Walker; t: Traversal; kind: string } {
+    const polys = [...(app === 5 ? [floor(-100, -100, 100, 100, 0), ...box(-10, -2, 10, 0, h, 5).slice(0, 4)] : climbWorld(h, app).polys), ...extra];
     const grid = world(polys);
     const { w, t } = climber(polys, grid);
     w.stance = stance;
@@ -1741,31 +1744,125 @@ describe('NU-1a B4: a crouched climber keeps the crouch (research 313 section 6,
     expect(t.state().kind).toBe('none');
     return { w, t, kind };
   }
+  /** The five classes the player presses at, and the crate / medium blend: `[height, appflags, kind]`. */
+  const CLIMBS = [[8, 1, 'step'], [12, 4, 'low'], [18, 1, 'low'], [27, 3, 'med'], [30, 1, 'high'], [10, 5, 'over']] as const;
 
-  it('a crouched SEAL at a 12 crate ends crouched -- the request crouch, no transition played', () => {
-    const { w, kind } = climbed(12, 4, 'crouch');
-    expect(kind).toBe('low');
-    expect(w.stance).toBe('crouch');                                     // RED before B4: 'stand'
-    expect(w.pendingStance).toBeNull();
-    expect(w.action).toBeNull();
-    expect(w.state.y).toBeCloseTo(12, 6);
+  it('names the reading', () => {
+    expect(CLIMB_CROUCH_END_READING).toBe('stands a frame, then the request');
   });
 
-  it('the step-up and the medium end crouched too; the hang and the climb over stand; a standing climber stands', () => {
-    const ends = (h: number, app: number, stance: Stance): [string, Stance] => { const c = climbed(h, app, stance); return [c.kind, c.w.stance]; };
-    expect(ends(8, 1, 'crouch')).toEqual(['step', 'crouch']);
-    expect(ends(27, 3, 'crouch')).toEqual(['med', 'crouch']);
-    expect(ends(18, 1, 'crouch')).toEqual(['low', 'crouch']);           // the crate / medium blend
-    expect(ends(30, 1, 'crouch')).toEqual(['high', 'stand']);
-    expect(ends(10, 5, 'crouch')).toEqual(['over', 'stand']);
-    expect(ends(12, 4, 'stand')).toEqual(['low', 'stand']);
-    expect(CLIMB_CROUCH_END_READING).toEqual(['step', 'low', 'med']);
-  });
+  for (const [h, app, kind] of CLIMBS) {
+    it(`${kind} at ${h}: standing on the end's tick with the crouch asked, crouched on the next`, () => {
+      const c = climbed(h, app, 'crouch');
+      expect(c.kind).toBe(kind);
+      expect([c.w.stance, c.w.pendingStance], "the end's tick").toEqual(['stand', 'crouch']);
+      c.w.tick(STILL);
+      expect([c.w.stance, c.w.pendingStance], 'the next tick').toEqual(['crouch', null]);
+      if (kind !== 'high') expect(c.w.action?.name, 'at rest: the Stand -> Crouch clip').toBe('standToCrouch');   // the hang is pulled up on the stick
+    });
 
-  it('cut by the stick (B2), the crouched crate climber ends crouched as well', () => {
+    it(`${kind} at ${h}: a standing climber ends standing, nothing asked`, () => {
+      const c = climbed(h, app, 'stand');
+      expect([c.w.stance, c.w.pendingStance]).toEqual(['stand', null]);
+      for (let i = 0; i < 5; i++) c.w.tick(STILL);
+      expect(c.w.stance).toBe('stand');
+    });
+  }
+
+  it("cut by the stick (B2), the crouched crate climber stands on the cut's tick and crouches on the next, running on", () => {
     const { w } = climbed(12, 4, 'crouch', FORWARD);
-    expect(w.stance).toBe('crouch');
-    expect(w.action).toBeNull();
+    expect([w.stance, w.pendingStance]).toEqual(['stand', 'crouch']);
+    w.tick(FORWARD);
+    expect([w.stance, w.pendingStance]).toEqual(['crouch', null]);
+  });
+
+  it('no room: a wall inside the crouch gate at the top refuses him -- he stands, and the request is cleared (D4:L457701-457713)', () => {
+    const free = climbed(12, 4, 'crouch').w.state;
+    // The gate's level ray runs at the feet + 7.8 (`CROUCH_GATE_READING`): a wall that crosses it behind him, 6 off (7.0 behind).
+    const z = free.z + 6;
+    const w = climbed(12, 4, 'crouch').w;
+    expect(w.crouchRefused()).toBe(false);
+    // Hung over the ground from 17 up, so the walk to the crate passes under nothing it meets and the climb's end finds it.
+    const back = quad([10, 17, z, -10, 17, z, -10, 40, z, 10, 40, z], 2);
+    const c = climbed(12, 4, 'crouch', STILL, [back]);
+    expect(c.kind).toBe('low');
+    expect([c.w.stance, c.w.pendingStance], "the end's tick").toEqual(['stand', 'crouch']);
+    expect(c.w.crouchRefused()).toBe(true);
+    for (let i = 0; i < 10; i++) {
+      c.w.tick(STILL);
+      expect([c.w.stance, c.w.pendingStance], `tick ${i}`).toEqual(['stand', null]);
+    }
+  });
+
+  it('a low ceiling over the top does not refuse him: the crouch asked from a stand tests no headroom (`FUN_00552410` D4:L454860-454950)', () => {
+    const c = climbed(12, 4, 'crouch', STILL, [quad([-10, 28, -30, 10, 28, -30, 10, 28, -1, -10, 28, -1], 3)]);
+    expect(c.kind).toBe('low');
+    expect(c.w.headroom('stand'), 'under it he cannot stand').toBe(false);
+    expect([c.w.stance, c.w.pendingStance]).toEqual(['stand', 'crouch']);
+    c.w.tick(STILL);
+    expect([c.w.stance, c.w.pendingStance]).toEqual(['crouch', null]);
+  });
+
+  it("hit mid-climb, the pop reveals the base: crouched at once from the crate's (`FUN_0028ed90` D4:L142865-142874), asked from the climb over's", () => {
+    for (const [h, app, end] of [[12, 4, ['crouch', null]], [10, 5, ['stand', 'crouch']]] as const) {
+      const polys = app === 5 ? [floor(-100, -100, 100, 100, 0), ...box(-10, -2, 10, 0, h, 5).slice(0, 4)] : climbWorld(h, app).polys;
+      const { w, t } = climber(polys, world(polys));
+      w.stance = 'crouch';
+      run(w, FORWARD, () => t.climbPrompt() !== null, 240);
+      t.action();
+      for (let i = 0; i < 20; i++) w.tick(STILL);
+      expect(t.state().kind).toBe('climb');
+      expect(t.flinchPop(w)).toBe(true);
+      expect([w.stance, w.pendingStance]).toEqual(end);
+    }
+  });
+
+  it("the crouched start's request stays the walker's at a 30 face, up to the ledge and in the hang; hit on the way up, he falls with nothing asked", () => {
+    const start = (): { w: Walker; t: Traversal } => {
+      const { grid, polys } = climbWorld(30, 1);
+      const c = climber(polys, grid);
+      c.w.stance = 'crouch';
+      run(c.w, FORWARD, () => c.t.climbPrompt() !== null, 240);
+      c.t.action();
+      for (let i = 0; i < 5; i++) c.w.tick(STILL);
+      expect(c.t.state().kind).toBe('climb');
+      return c;
+    };
+    // HS-093: the request has one holder, the walker's (`actor+0x374`), and the hang's push leaves it as it stands (r0004
+    // D4:L486895-486924), so the crouch he started in is pending from the first tick and in the hang. Was: none on the walker, the
+    // climb's own record holding it, which a let-go lost.
+    const up = start();
+    expect([up.w.stance, up.w.pendingStance]).toEqual(['stand', 'crouch']);
+    run(up.w, STILL, () => up.t.state().kind === 'hang', 600);
+    expect([up.w.stance, up.w.pendingStance]).toEqual(['stand', 'crouch']);
+    const hit = start();
+    expect(hit.w.pendingStance, 'before the hit').toBe('crouch');
+    // The pop writes no request (`FUN_0058f040`); the hit does, with the stance word, which up here is stand (`FUN_005a5d20`
+    // D4:L499802-499804, `Walker.layHitStance`: HS-064 part 4). Was: the pop cleared it by itself (LATER 3536).
+    expect(hit.t.flinchPop(hit.w)).toBe(true);
+    expect([hit.w.stance, hit.w.pendingStance], 'the pop alone').toEqual(['stand', 'crouch']);
+    hit.w.layHitStance('stand', true);
+    expect([hit.w.stance, hit.w.pendingStance], 'the hit').toEqual(['stand', null]);
+    expect(hit.w.airborne).toBe(true);
+  });
+
+  it('the stand asked while hanging is the last word: the crouched climber pulls up and stays standing', () => {
+    const { grid, polys } = climbWorld(30, 1);
+    const { w, t } = climber(polys, grid);
+    w.stance = 'crouch';
+    run(w, FORWARD, () => t.climbPrompt() !== null, 240);
+    t.action();
+    w.tick(STILL);
+    run(w, STILL, () => t.state().kind === 'hang', 600);
+    expect(t.stanceButton(w, 'stand')).toBe(true);
+    // HS-093: the press is the request alone (r0004 D4:L494250-494367); the stick ahead climbs (`FUN_00589990` D4:L484444-484497).
+    // Was: the press itself pulled up.
+    expect([t.state().kind, w.pendingStance]).toEqual(['hang', null]);
+    w.tick(FORWARD);
+    expect(t.state().kind).toBe('hangUp');
+    run(w, STILL, () => t.state().kind === 'none', 600);
+    expect(w.state.y).toBeCloseTo(30, 6);
+    for (let i = 0; i < 3; i++) { expect([w.stance, w.pendingStance]).toEqual(['stand', null]); w.tick(STILL); }
   });
 });
 
@@ -1946,7 +2043,7 @@ describe("NU-1b B1: the climb's offer asks the original's gates (research 313 se
 /**
  * NU-1b B3 (research 313 section 5, section 8.1; `CLIMB_PENDING_STANCE_READING`): a stance press during a climb's one-shot
  * is the mover's request (`changeStance`), kept by the body's owner while the climb plays (`FUN_00552ec0`
- * D:L418927-418930) and taken from the tick after its end; a press during `Stand -> Hang` or the hang is not this row's.
+ * D:L418927-418930) and taken from the tick after its end; a press during `Stand -> Hang` and the hang the same (HS-093).
  */
 describe('NU-1b B3: a stance press mid-climb waits for the end (research 313 section 5)', () => {
   function pushed(stance: Stance = 'stand', h = 12, app = 4): { w: Walker; t: Traversal } {
@@ -1974,24 +2071,28 @@ describe('NU-1b B3: a stance press mid-climb waits for the end (research 313 sec
     expect(CLIMB_PENDING_STANCE_READING).toBe('kept');
   });
 
-  it("a crouched climber's request is crouch through the climb (D:L446244-446274): stand pressed mid-climb, it ends crouched and then stands", () => {
+  it("a crouched climber's request is crouch through the climb (D:L446244-446274): stand pressed mid-climb is the last word, it ends standing and stays (HS-059)", () => {
     const { w, t } = pushed('crouch');
     expect(w.pendingStance).toBe('crouch');
     expect(t.stanceButton(w, 'stand')).toBe(true);
     run(w, STILL, () => t.state().kind === 'none', 400);
-    expect(w.stance).toBe('crouch');                                      // the crouch base revealed (B4)
-    expect(w.pendingStance).toBe('stand');
-    w.tick(STILL);
-    expect(w.stance).toBe('stand');
-    expect(w.action?.name).toBe('standToCrouch');                         // played backwards: the get-up
+    // The end's pop writes the clip's posture, 0 (`FUN_0058c710` D4:L485780-485811), and the request is the stand now: nothing to
+    // take. Was (NU-1a B4): the crouch base revealed, then the get-up.
+    for (let i = 0; i < 3; i++) { expect([w.stance, w.pendingStance, w.action]).toEqual(['stand', null, null]); w.tick(STILL); }
   });
 
-  it('"Stand -> Hang" and the hang are not this row\'s: the press there is as before (D16)', () => {
+  // HS-093 (D16's cure): the press writes the request with no test for the hang (r0004 D4:L494250-494367), and the gate
+  // answers none under `Stand -> Hang` (D4:L457634-457635) or in state 4 (`FUN_00558080` D4:L457700, D4:L457729-457732). Was:
+  // dropped under `Stand -> Hang`, and the hang's let-go.
+  it('"Stand -> Hang" and the hang keep the press too, and he hangs on (HS-093)', () => {
     const { w, t } = pushed('stand', 30, 1);
-    expect(t.stanceButton(w, 'crouch')).toBe(false);                     // during Stand -> Hang: dropped, as before
+    expect(t.stanceButton(w, 'crouch')).toBe(true);
     run(w, STILL, () => t.state().kind === 'hang', 400);
-    expect(t.stanceButton(w, 'crouch')).toBe(true);                      // the hang's own let-go (research 86 s3.7)
-    expect(t.state().kind).toBe('hangDown');
+    expect([w.stance, w.pendingStance]).toEqual(['stand', 'crouch']);
+    expect(t.stanceButton(w, 'crouch')).toBe(true);
+    w.tick(STILL);
+    expect(t.state().kind).toBe('hang');
+    expect([w.stance, w.pendingStance]).toEqual(['stand', 'crouch']);
   });
 });
 
@@ -2483,12 +2584,12 @@ describe('the peek (research 86 section 4)', () => {
   });
 
   it('L50: a peek already held is KEPT when a reload starts over it, still and crouched (LEAN_RELOAD_GATE_READING gates the start only; PEEK_HOLD_CONTINUES_READING)', () => {
-    // The port's behaviour before the fold stands (PLAN-2 s.8: a choice between readings, not ruled). (a) kept, the
-    // default: FUN_005a82e0 pushes a still reload over the lean and pops nothing (D:L462925-462928). (c) per case:
-    // FUN_0057d810 D:L440457-440465 pops only while a lean id (0x1d-0x20, DAT_003deb00 / deb08) is the top -- a long
-    // reload delay or a bolt / pump after-shot timer; the default 0.01 s ReloadDelay puts the clip on top at once. Both
-    // recorded in research 86 s7.2 for the owner; owed: a capture of R pressed mid-peek, r0004.
+    // The M4A1's R, turned by HS-059 part 1 only in its reason: r0004's 0.01 s ReloadDelay is spent in R's own frame (R at
+    // D4:L494403-494407, the countdown at D4:L518305-518325), so the reload's clip covers the lean before the next PreTick
+    // and FUN_005829f0 (D4:L480974-480991), which pops a lean-topped stack only, pops nothing: `Walker.kitTimer` never
+    // answers. The timer's drop: `leanKitTimerDrop.test.ts`. Reading, pending review; research 86 s7.2.
     expect(LEAN_RELOAD_GATE_READING).toBe('start refused');
+    expect(PEEK_HOLD_CONTINUES_READING).toBe('until the kit timer');
     for (const crouched of [false, true]) {
       const { grid, polys } = plain();
       const w = new Walker(grid);
@@ -2896,6 +2997,91 @@ describe('the hang, as the game plays it (research 86 section 3.7)', () => {
     expect(events.map((e) => e.type)).toContain('climbEnd');
   });
 
+  // C4 (LATER 2652 [c]; research 151 s10.8): the hang's jump-down is NOT flagged -- HANGDROP-PC1 (a capture of the
+  // original, one machine, x3) read the +0x1061 byte 0x04 on every frame of the drop. The drop lands on its contact
+  // frame, as on the base (69.42 u/s here with the disc's clips; the capture-scored case at MP8 is hangDropPc1.devdisc).
+  it('the hang\'s jump-down off a 30 u wall falls UNFLAGGED: no frame-K lift, landing on its contact frame (69.42 with the disc\'s clips)', () => {
+    const { w, t } = hanging();
+    for (let i = 0; i < 60; i++) w.tick(STILL);
+    w.tick(BACK);
+    expect(t.state().kind).toBe('hangDown');
+    let lifted = false, dropped = false;
+    for (let i = 0; i < 400 && (w.airborne || !dropped); i++) {
+      w.tick(STILL);
+      if (t.state().kind === 'hangDropFall') dropped = true;
+      if (dropped && w.airborne && Math.abs(w.state.y) < 1e-9) lifted = true;
+    }
+    expect(w.airborne).toBe(false);
+    expect(lifted, 'no frame-K lift: the jump-down pushes no flagged fall').toBe(false);
+    if (PACK) expect(w.landing!.speed).toBeCloseTo(69.42, 1);
+  });
+
+  // The flinch pops (`flinchPop`: a hit popping the jump-down in its push, or Stand -> Hang) ARE flagged: the pop rewrites
+  // the state word from a play (`+0x174` written from a play only at a pop, `FUN_0028da00` D:L135104; research 230), so
+  // the state leaves the hang's 4 and the airborne step runs; the flinch in the air is then pushed its `Jump fall` with
+  // the flag (`FUN_0057e050` D:L440726-440727).
+  it('a flinch popping the hang\'s jump-down in its push falls FLAGGED: lifted on frame K, landing a frame later at the contact speed + g dt', () => {
+    const { w, t } = hanging();
+    for (let i = 0; i < 60; i++) w.tick(STILL);
+    w.tick(BACK);
+    expect(t.state().kind).toBe('hangDown');
+    expect(t.flinchPop(w), 'the push popped').toBe(true);
+    let liftSpeed: number | null = null;
+    for (let i = 0; i < 400 && w.airborne; i++) {
+      w.tick(STILL);
+      if (w.airborne && Math.abs(w.state.y) < 1e-9 && liftSpeed === null) liftSpeed = -w.state.vy;
+    }
+    expect(w.airborne).toBe(false);
+    expect(liftSpeed, 'frame K: on the floor, still airborne').not.toBeNull();
+    expect(w.landing!.speed).toBeCloseTo(liftSpeed! + SEAL_TUNING.gravity * GAME_FRAME_DT, 6);
+  });
+
+  // The second reader of C113 (a later item): a flinch popping the jump-down in its FALL is the same pop -- the one-shot
+  // 0x24 stays on top through the drop (HANGDROP-PC1: f1-f35), the hit pops it, and with nothing listed left on top the
+  // airborne branch pushes `Jump fall` with the flag for the living body (D:L466816-466828, D:L466956-466970 -> D:L440726-
+  // 440728), as it does for the push's pop above. *Was*: the falling phase's pop flagged nothing.
+  it('a flinch popping the hang\'s jump-down in its FALL falls FLAGGED too: lifted on frame K, landing a frame later at the contact speed + g dt', () => {
+    const { w, t } = hanging();
+    for (let i = 0; i < 60; i++) w.tick(STILL);
+    w.tick(BACK);
+    run(w, STILL, () => t.state().kind === 'hangDropFall', 200);
+    expect(t.state().kind).toBe('hangDropFall');
+    expect(w.airborne).toBe(true);
+    expect(t.flinchPop(w), 'the fall\'s jump-down popped').toBe(true);
+    let liftSpeed: number | null = null;
+    for (let i = 0; i < 400 && w.airborne; i++) {
+      w.tick(STILL);
+      if (w.airborne && Math.abs(w.state.y) < 1e-9 && liftSpeed === null) liftSpeed = -w.state.vy;
+    }
+    expect(w.airborne).toBe(false);
+    expect(liftSpeed, 'frame K: on the floor, still airborne').not.toBeNull();
+    expect(w.landing!.speed).toBeCloseTo(liftSpeed! + SEAL_TUNING.gravity * GAME_FRAME_DT, 6);
+  });
+
+  // The blind reader of 970419aec1 (F1, fix before landing): the fall-phase pop's flagged push takes `FUN_0059b870`'s step
+  // on its own frame (D:L456611-456612): the jump-down's posed root at the pop less the fall clip's -- unread, and on the
+  // disc's clip possibly several units (research 151 s5). Named `FALL_FLINCH_POP_POSE_STEP_PLACEHOLDER`; pinned here as
+  // fallFlagEntries pins (3): the frame that raises the flag adds exactly the name to the frames' fall, no other frame.
+  it('the fall-phase pop\'s flagged push adds exactly FALL_FLINCH_POP_POSE_STEP_PLACEHOLDER to the frames\' fall, on the frame it raises the flag', () => {
+    expect(FALL_FLINCH_POP_POSE_STEP_PLACEHOLDER).toBe(0);
+    const { w, t } = hanging();
+    for (let i = 0; i < 60; i++) w.tick(STILL);
+    w.tick(BACK);
+    run(w, STILL, () => t.state().kind === 'hangDropFall', 200);
+    expect(t.flinchPop(w)).toBe(true);
+    const peek = w as unknown as { airFrameEnded_: boolean; fleFlag_: boolean; landPending_: boolean };
+    let y = w.state.y, was = peek.fleFlag_, raised = 0;
+    for (let i = 0; i < 400 && w.airborne; i++) {
+      w.tick(STILL);
+      if (!w.airborne || !peek.airFrameEnded_ || peek.landPending_) { y = w.state.y; was = peek.fleFlag_; continue; }
+      const extra = w.state.y - y - w.state.vy * GAME_FRAME_DT;
+      if (peek.fleFlag_ && !was) { raised++; expect(extra, 'the raising frame: the named step').toBeCloseTo(FALL_FLINCH_POP_POSE_STEP_PLACEHOLDER, 9); }
+      else expect(extra, `tick ${i}: the frames' fall alone`).toBeCloseTo(0, 9);
+      y = w.state.y; was = peek.fleFlag_;
+    }
+    expect(raised, 'the pop raised the flag once').toBe(1);
+  });
+
   // HANG-DROP-RISE (a player report, 2026-11-24: letting go of a hang lifts the body over the ledge before it drops;
   // `HANG_DROP_ROOT_READING`): the drawn root -- the feet plus the move's root over them -- rises by the feet's rise alone,
   // the clip root's own (18.82 up to 21.3), and never stands higher over the feet than the hang held it.
@@ -2976,20 +3162,21 @@ describe('the hang, as the game plays it (research 86 section 3.7)', () => {
     }
   }
 
-  it('lets go on the jump and on a crouch; climbs on a stand', () => {
+  // The jump latch lets go (r0004 D4:L456828-456831); the hang's tick reads no stance (`FUN_00589990` D4:L484444-484497,
+  // HS-093). Was: let go on a crouch, climbed on a stand.
+  it('lets go on the jump; hangs on under a crouch and a stand', () => {
     const a = hanging();
     expect(a.t.jump(a.w)).toBe(true);
     a.w.tick(STILL);
     expect(['hangDown', 'hangDropFall']).toContain(a.t.state().kind);
     const b = hanging();
     expect(b.t.stanceButton(b.w, 'crouch')).toBe(true);
-    b.w.tick(STILL);
-    expect(['hangDown', 'hangDropFall']).toContain(b.t.state().kind);
+    for (let i = 0; i < 30; i++) b.w.tick(STILL);
+    expect(b.t.state().kind).toBe('hang');
     const c = hanging();
     expect(c.t.stanceButton(c.w, 'stand')).toBe(true);
-    expect(c.t.state().kind).toBe('hangUp');
-    run(c.w, STILL, () => c.t.state().kind === 'none', 400);
-    expect(c.w.state.y).toBeCloseTo(30, 6);
+    for (let i = 0; i < 30; i++) c.w.tick(STILL);
+    expect(c.t.state().kind).toBe('hang');
   });
 });
 
@@ -3658,5 +3845,112 @@ describe('LATER 414: the stance word one-time bit', () => {
     run(w, FORWARD, () => { seen ||= w.takeStanceTaken(); return t.state().kind === 'ladder'; }, 400);
     expect(t.state().kind).toBe('ladder');
     expect(seen).toBe(false);
+  });
+});
+
+/**
+ * R0004-MOVER row 3a (research 391 section 12; simulation track, reading, pending review): r0004's AlignForClimb
+ * (`r0004:0x005b7cc0`, D4:L509204-509300; r0001 `FUN_005b1a10`, D:L467857-467943) adds 1.0 to the stored `refPt`'s z of a
+ * "Step up" when the stance request reads crouch (D4:L509257-509260), so the aligned start sits 7 back from the edge's
+ * target where a standing SEAL's sits 8 back, and the whole track -- its end with it -- lies 1.0 further on. The first
+ * case is a transcription check; the second holds the mover on a synthetic face of the capture R4P-101's height (r0004 on
+ * PCSX2, MP73's `climb2`, 62 floor -> 70.47 top: the crouched body 1.000 u further onto the top than the standing one, 3
+ * trials a stance; LATER 1720's two earlier captures read the same) -- a capture reading, unscored; no capture file is read.
+ */
+describe('R0004-MOVER row 3a: r0004 aligns a crouched step-up one unit further on (AlignForClimb r0004 0x005b7cc0)', () => {
+  /** A climb from `stance` at a box `h` high of `app`, pressed at its prompt and run to its end: the walker and the kind. */
+  function climbedFrom(h: number, app: number, stance: Stance): { w: Walker; kind: string } {
+    const { grid, polys } = climbWorld(h, app);
+    const { w, t } = climber(polys, grid);
+    w.stance = stance;
+    run(w, FORWARD, () => t.climbPrompt() !== null, 240);
+    const kind = t.climbPrompt()?.kind ?? 'none';
+    t.action();
+    w.tick(STILL);
+    run(w, STILL, () => t.state().kind === 'none', 600);
+    expect(t.state().kind).toBe('none');
+    return { w, kind };
+  }
+
+  it('names the reading: the Step up\'s stored refPt z + 1.0 when the request is crouch (D4:L509257-509260)', () => {
+    expect(STEP_UP_CROUCH_REF_READING).toBe(1);
+  });
+
+  it('R4P-101: at an 8.47 u face the crouched body ends 1.000 u further onto the top than the standing one', () => {
+    const stood = climbedFrom(8.47, 1, 'stand'), crouched = climbedFrom(8.47, 1, 'crouch');
+    expect([stood.kind, crouched.kind]).toEqual(['step', 'step']);
+    // HS-059: the crouched body stands on the end's frame and is asked down from the next (R4P-101: posture 0 for one frame, 3 of 3).
+    expect([stood.w.stance, crouched.w.stance, crouched.w.pendingStance]).toEqual(['stand', 'stand', 'crouch']);
+    expect(stood.w.state.y).toBeCloseTo(8.47, 6);
+    expect(crouched.w.state.y).toBeCloseTo(8.47, 6);
+    expect(crouched.w.state.x).toBeCloseTo(stood.w.state.x, 6);
+    // the box's near side is z = 0 and its top runs to z = -30: further on is a lower z
+    expect(stood.w.state.z - crouched.w.state.z, `stood at z ${stood.w.state.z}, crouched at z ${crouched.w.state.z}`).toBeCloseTo(1, 3);
+  });
+
+  it('only the Step up takes it: at a 12 crate and a 27 medium the crouched and the standing body end at the same place (D4:L509243-509262)', () => {
+    for (const [h, app, kind] of [[12, 4, 'low'], [27, 3, 'med']] as const) {
+      const stood = climbedFrom(h, app, 'stand'), crouched = climbedFrom(h, app, 'crouch');
+      expect([stood.kind, crouched.kind]).toEqual([kind, kind]);
+      expect(crouched.w.state.z, `${kind}`).toBeCloseTo(stood.w.state.z, 6);
+    }
+  });
+
+  // Codex C59 (2): AlignForClimb reads the REQUEST byte `+0x374` (D4:L509258), not the stance. A STANDING body can hold a
+  // crouch request into the step: pressed with the rifle up, the step's own face refuses it (the gate's ahead segment, 7.8
+  // over the feet, meets a face 8.47 tall) and the request is kept (row 4, D4:L457714). The climb's start pops the stack
+  // for posture 0 and pushes the Step up with no write of the request (`r0004:0x00586110` D4:L482843-482856,
+  // D4:L482881-482889; `r0004:0x0058e160` D4:L486894-486909 -- only a body not standing has it written 1,
+  // D4:L486910-486924), so the align reads crouch and lines it up 1.0 further. The climb's end reveals the stand base (the
+  // pop's state write, `r0004:0x0058fcb0` D4:L487477-487481, is `+0x174` alone), the request still crouch; the applier's
+  // next ask takes it through the gate (D4:L457579, D4:L457729-457731).
+  /** A STANDING body walked into the face of a box `h` high with the rifle up until `near`, then a crouch pressed: kept. */
+  function keptCrouchAt(polys: WorldPoly[], grid: Grid, near: (w: Walker, t: Traversal) => boolean): { w: Walker; t: Traversal; events: TraversalEvent[] } {
+    const c = climber(polys, grid);
+    c.w.raised = true;
+    run(c.w, FORWARD, () => near(c.w, c.t), 300);
+    expect(near(c.w, c.t)).toBe(true);
+    expect(c.w.footPlant.raiseWeight(), 'the rifle is up').toBeGreaterThan(0);
+    c.w.changeStance('crouch');
+    expect([c.w.stance, c.w.pendingStance], 'refused by the step\'s face with the rifle up: kept').toEqual(['stand', 'crouch']);
+    return c;
+  }
+
+  it('a STANDING body keeping a crouch request lines up 1.0 further, ends on the stand base with the request, and the gate then takes the crouch (Codex C59 (2))', () => {
+    const { grid, polys } = climbWorld(8.47, 1);
+    const { w, t } = keptCrouchAt(polys, grid, (_, tr) => tr.climbPrompt() !== null);
+    expect(t.climbPrompt()?.kind).toBe('step');
+    t.action();
+    w.tick(STILL);
+    run(w, STILL, () => t.state().kind === 'none', 600);
+    expect(t.state().kind).toBe('none');
+    const stood = climbedFrom(8.47, 1, 'stand'), crouched = climbedFrom(8.47, 1, 'crouch');
+    expect(w.state.y).toBeCloseTo(8.47, 6);
+    expect(w.state.x).toBeCloseTo(stood.w.state.x, 6);
+    expect(stood.w.state.z - w.state.z, `stood at z ${stood.w.state.z}, the kept request at z ${w.state.z}`).toBeCloseTo(1, 3);
+    expect(w.state.z).toBeCloseTo(crouched.w.state.z, 6);
+    expect([w.stance, w.pendingStance], 'the stand base revealed, the request kept').toEqual(['stand', 'crouch']);
+    w.tick(STILL);
+    expect([w.stance, w.pendingStance], 'the applier\'s next ask: crouch from stand, the top clear').toEqual(['crouch', null]);
+  });
+
+  it('the owner\'s floor guard asks the end with the request: a top ending between the standing end and 1.0 further refuses the standing body keeping a crouch, not one with none', () => {
+    const past = -climbedFrom(8.47, 1, 'stand').w.state.z;      // the standing end's distance past the edge (the edge at z 0)
+    const depth = past + 0.5;
+    const narrow = (): { grid: Grid; polys: WorldPoly[] } => {
+      const polys = [floor(-100, -100, 100, 100, 0), ...box(-10, -depth, 10, 0, 8.47, 4)];
+      return { grid: world(polys), polys };
+    };
+    const none = narrow(), plain = climber(none.polys, none.grid);
+    for (let i = 0; i < 300 && plain.events.length === 0; i++) plain.w.tick(FORWARD);
+    expect(plain.events[0], 'no request: the automatic step-up starts').toEqual({ type: 'climbStart', kind: 'step' });
+    const kept = narrow(), k = keptCrouchAt(kept.polys, kept.grid, (w) => w.state.z < 10);
+    for (let i = 0; i < 300; i++) {
+      k.w.tick(FORWARD);
+      expect(k.t.state().kind, `tick ${i}`).toBe('none');
+      expect(k.w.state.z, `tick ${i}: in front of the face`).toBeGreaterThan(0);
+    }
+    expect(k.events, 'the end 1.0 further finds no floor within 1.5 of the top (STEP_UP_FLOOR_GUARD_OWNER)').toEqual([]);
+    expect(k.w.pendingStance).toBe('crouch');
   });
 });

@@ -1,7 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
 import type { EffectProgram } from '@s2u/scene';
 import { accessTemplates, renamedProgram, withPlacedAccess, worldPiecesUnder, type AccessTemplate } from '../../src/forge/placedAccess';
+import { turn } from '../support/equalInTurns';
+
+/**
+ * Issue #1108: one turn of the event loop before each test, and one before each map the disc helper loads. The disc's
+ * reads resolve without leaving the microtask queue, so the file held vitest's worker 18.4 s in one stretch on the hub
+ * (60 s is the worker's RPC timeout), its longest test loading four maps in 7.4 s. The same maps loaded in the same
+ * order, the same expectations.
+ */
+beforeEach(async () => { await turn(); });
 
 /**
  * The layout's placed gates and C4 barriers (the owner, 2026-11-06; a browser adaptation, FG.R2): a copy of a disc map's
@@ -267,7 +276,7 @@ describe.skipIf(!ISO || !existsSync(ISO))('placed gates and barriers on the disc
     const { fsBlob } = await import('../../../../tools/fmv-spike');
     const { loadMap } = await import('../../src/loadMap');
     const source = new IsoAssetSource(fsBlob(ISO!));
-    return (stem: string) => loadMap(source, `RUN/${stem}.ZDB`);
+    return async (stem: string) => { await turn(); return loadMap(source, `RUN/${stem}.ZDB`); };
   };
 
   it("lists a map's access objects: Vigilance's barriers, Death Trap's two gates", async () => {

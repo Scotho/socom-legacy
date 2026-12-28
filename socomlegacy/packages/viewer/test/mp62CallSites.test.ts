@@ -18,7 +18,7 @@ const line = (f: string, re: RegExp): string => {
 const none = (f: string, re: RegExp): void => { expect(src(f).filter((l) => re.test(l)), `${f} ${re}`).toEqual([]); };
 
 describe('both pages route the goggles step and command 66 to the one store, through the shared mp62 predicate (LATER 1669)', () => {
-  it('main.ts: the goggles step (refreshFog) writes the store through mp62LensFog with the walk feet, the floor and the camera', () => {
+  it('main.ts: the zoom tick\'s base write (refreshFog) goes to the store through mp62LensFog with the walk feet, the floor and the camera', () => {
     expect(line('main.ts', /refreshFog: \(lens\) => \{/)).toMatch(
       /refreshFog: \(lens\) => \{ if \(cameraFog\.lens\(mp62LensFog\(lens, loaded\?\.archive \?\? '', walk\.feet\(\), regionCull\.floor, undefined, !!loaded\?\.camera\)\)\) refreshFog\(\); \}/);
   });
@@ -26,13 +26,23 @@ describe('both pages route the goggles step and command 66 to the one store, thr
     expect(line('main.ts', /effects\.setCameraIndoors\(/)).toMatch(
       /^effects\.setCameraIndoors\(\(\) => !!loaded && mp62FogZero\(loaded\.archive, walk\.feet\(\), regionCull\.floor, undefined, !!loaded\.camera\), \(indoors\) => \{ if \(cameraFog\.indoors\(mp62IndoorsFog\(loaded\?\.archive \?\? '', indoors, !!loaded\?\.camera\)\)\) refreshFog\(\); \}\);/);
   });
-  it('matchMount.ts: the goggles step (refreshFog) writes the store through mp62LensFog with the walk feet, the floor and the camera', () => {
+  it('matchMount.ts: the zoom tick\'s base write (refreshFog) goes to the store through mp62LensFog with the walk feet, the floor and the camera', () => {
     expect(line('matchMount.ts', /refreshFog: \(lens\) => \{/)).toMatch(
       /refreshFog: \(lens\) => \{ if \(cameraFog\.lens\(mp62LensFog\(lens, map\?\.archive \?\? '', walk\.feet\(\), regionCull\.floor, undefined, !!map\?\.camera\)\)\) refreshFog\(\); \}/);
   });
   it('matchMount.ts: the camera indoors setter calls mp62FogZero with the camera, and writes 66\'s colour to the store (mp62IndoorsFog)', () => {
     expect(line('matchMount.ts', /firearm\.effects\.setCameraIndoors\(/)).toMatch(
       /^\s*firearm\.effects\.setCameraIndoors\(\(\) => !!map && mp62FogZero\(map\.archive, walk\.feet\(\), regionCull\.floor, undefined, !!map\.camera\), \(indoors\) => \{ if \(cameraFog\.indoors\(mp62IndoorsFog\(map\?\.archive \?\? '', indoors, !!map\?\.camera\)\)\) refreshFog\(\); \}\);/);
+  });
+});
+
+describe('both pages route a lens animation\'s fog commands to the one store (r0004 parity A11)', () => {
+  it('a restore through the four terms with the camera, a colour ungated, and the rooms\' tint beside them', () => {
+    expect(line('main.ts', /effects\.setCameraFog\(/)).toMatch(
+      /^effects\.setCameraFog\(\(c\) => \{ if \('restore' in c \? cameraFog\.restoreParams\(!!loaded && mp62FogZero\(loaded\.archive, walk\.feet\(\), regionCull\.floor, undefined, !!loaded\.camera\)\) : cameraFog\.command\(c\.rgb\)\) refreshFog\(\); \}\);/);
+    expect(line('matchMount.ts', /firearm\.effects\.setCameraFog\(/)).toMatch(
+      /^\s*firearm\.effects\.setCameraFog\(\(c\) => \{ if \('restore' in c \? cameraFog\.restoreParams\(!!map && mp62FogZero\(map\.archive, walk\.feet\(\), regionCull\.floor, undefined, !!map\.camera\)\) : cameraFog\.command\(c\.rgb\)\) refreshFog\(\); \}\);/);
+    for (const f of ['main.ts', 'matchMount.ts']) expect(line(f, /fogTint: \(lens\) =>/)).toMatch(/fogTint: \(lens\) => \{ if \(cameraFog\.setTint\(lens\)\) refreshFog\(\); \}/);
   });
 });
 

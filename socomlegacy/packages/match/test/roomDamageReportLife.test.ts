@@ -398,7 +398,7 @@ describe('WM-DATA task 3b: the departed id on the wire (protocol 17, no version 
     const got = heard[0] as DamageReport;
     expect(got.taken.some((t) => t.from < 0)).toBe(true);
     expect(JSON.stringify(got)).toBe(frame);                                 // byte for byte
-    expect(PROTOCOL_VERSION).toBe(21);                                       // 21 GUARD-ANIM-SET's (PR #1033: traversal code 25, a Terrorist posed on the Guard set; no frame change); 20 LATER 1805's (library instance ids appended; no frame change); rides protocol 17; 18 (LATER 1147) changed no frame; 19 (LATER 1141) the fire event's `at` only
+    expect(PROTOCOL_VERSION).toBe(24);                                       // 24 Sandstorm's flying scene round on the wire (lane MAPS, 2026-12-19; no frame change); 23 the movement batch's (the owner's 'yes on protocol bump', 2026-12-15: mover rules a page predicts and the room runs; no frame change); 22 the radio menu's (lane SJ: an action naming a tcm record is a picked menu row; no frame change); 21 GUARD-ANIM-SET's (PR #1033: traversal code 25, a Terrorist posed on the Guard set; no frame change); 20 LATER 1805's (library instance ids appended; no frame change); rides protocol 17; 18 (LATER 1147) changed no frame; 19 (LATER 1141) the fire event's `at` only
   });
 
   it('(c) the departed counter resets with the ledger: back to -1 at the next round\'s start', () => {

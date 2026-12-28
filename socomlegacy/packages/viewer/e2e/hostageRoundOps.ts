@@ -44,6 +44,27 @@ export function yawToward(from: readonly number[], to: readonly number[]): numbe
 export const flat = (a: readonly number[], b: readonly number[]): number => Math.hypot(a[0]! - b[0]!, a[2]! - b[2]!);
 
 /**
+ * Where hostage `id` stands NOW, read from the room and from the page until the two agree within a unit across the ground
+ * (`waitMs` at most): the room's place. A place kept from before a walk is no aim: a player bumping a waiting hostage
+ * moves him 4.6-5.3 u (`PUSH_APART_HOSTAGE_SHOVE_PLACEHOLDER`), and Death Trap's order was once aimed 4.6 u beside him (#1092;
+ * what moved him then is not in the record). A room
+ * and a page that stay further apart, or a page that does not draw him, are thrown with both places.
+ */
+export async function agreedPlace(
+  id: number, read: () => Promise<{ room: readonly number[]; page: readonly number[] | null }>, { waitMs = 3_000, everyMs = 100 } = {},
+): Promise<V3> {
+  const say = (v: readonly number[]): string => v.map((x) => x.toFixed(2)).join(' ');
+  for (const end = Date.now() + waitMs; ;) {
+    const { room, page } = await read();
+    if (page && flat(room, page) <= 1) return [room[0]!, room[1]!, room[2]!];
+    if (Date.now() >= end) {
+      throw new Error(`hostage ${id}: the room has him at ${say(room)}, ${page ? `the page draws him at ${say(page)}, ${flat(room, page).toFixed(1)} u apart` : 'the page does not draw him'}`);
+    }
+    await new Promise((r) => setTimeout(r, everyMs));
+  }
+}
+
+/**
  * How near its point a body that has passed it along the walk's leg must be to count as having reached it
  * (`reachedAlongLeg`): 12 u, twice `walkRoute`'s default window for an inner point. A test instrument's tolerance (product
  * track), not a game value.

@@ -9,7 +9,8 @@ import type { ClientEvent, ServerEvent } from '../src/net/protocol';
 import { mountTaunts } from '../src/matchTaunts';
 import { noInput, type PadButton, type PadLike } from '../src/gamepad';
 import { createHeadsetPage, mountHeadset, VOICE_MIC_NOTICE_PLACEHOLDER } from '../src/voice/headset';
-import type { TauntMenuDeps } from '../src/tauntMenu';
+import { NODEACTION_ROOT, type TauntMenuDeps } from '../src/tauntMenu';
+import type { SoundData } from '../src/soundData';
 import type { WebCodecs } from '../src/voice/voiceCodec';
 
 /**
@@ -603,6 +604,53 @@ describe('ONL-16b fix round: the match adopts the lobby\'s talk input (W20.R9)',
     await settle();
     a.r.frames(25 * 60);                                                             // past the lockout and any wait
     expect(a.r.voiceSent().slice(before)).toContainEqual({ type: 'voiceTalk', on: true });
+  });
+
+  /**
+   * LANE SJ-CARRY round 5 (task 6): every online game is mounted on the hand-off's talk input, so the menu it owns must
+   * get the match's own hooks -- the map's NODEACTION root and the radio's ask (lane SJ R3; `FUN_00232bc0` D:L83577,
+   * `FUN_002359a0` D:L84222-84265) and the page's role (AD-10; `FUN_0022f810` D:L81519-81527) -- as a directly mounted
+   * match's does (`../src/matchTaunts` `menuDeps`), and the ask waits out the shared timer +0xdb4 there too.
+   */
+  it('the adopted input gives the menu the match\'s hooks: NODEACTION at a radio, the radio\'s ask after the shared timer, a dead player\'s roots', async () => {
+    const r = rig();
+    await press(r);                                                                  // a lobby talk, let go at ~1 s: no cut, no wait
+    r.frames(60);
+    r.row('VCButton', '0T');
+    r.frames(60);
+    r.server({ type: 'gameLobby', seats: SEATS, countdown: null, launched: true } as unknown as ServerEvent);
+    const h = r.handOffs[0]!;
+    const gate = { inMatch: true, alive: true, cameraOnSelf: true, spectator: false };
+    const net = { client: { id: SELF, send: () => {} }, gate: () => gate };
+    const ask = { asked: false };
+    const rows = [{ label: 'AIRSTRIKE ON WHISKEY', enabled: true, key: 'nodeaction:1', pick: () => {} }];
+    const t = mountTaunts({
+      net: () => net as never, hud: { postMessage: () => {} }, audio: { play: () => null, playStream: () => null } as never,
+      custom: () => [], otherMenu: () => false, release: () => {}, clock: () => r.now(),
+      nodeAction: () => ({ root: 'CALL AIRSTRIKE', rows }),
+      takeNodeActionAsk: () => { const a = ask.asked; ask.asked = false; return a; },
+      talk: h.talk!,
+    });
+    expect(t.talk).toBe(r.g.voice!.talk.input);                                      // the hand-off's one instance
+    t.setData({ taunts: { defaults: ['a', 'b', 'c', 'd', 'e'], captions: {}, vocals: { seal: [], terrorist: [] } } } as unknown as SoundData);
+    const step = (held: ReadonlySet<PadButton>, s: number): void => { for (let i = 0; i < Math.max(1, Math.round(s * 60)); i++) { r.frames(); t.pad(held, noInput()); } };
+    step(NONE, 0.5);                                                                 // the round's first frames: its phase, nothing held
+    // At a radio the NODEACTION root is drawn first, labelled with the map's root name.
+    expect(t.menu.state().roots).toEqual([NODEACTION_ROOT, 0, 1, 2, 4]);
+    expect(t.menu.state().nodeActionLabel).toBe('CALL AIRSTRIKE');
+    // A TeamCommand talk, then the radio's ask the frame after its end: kept through the 1.3 s timer, then taken.
+    step(CIRCLE, 0.5);
+    step(NONE, 1 / 60);                                                              // the release: the talk ends
+    ask.asked = true;
+    step(NONE, 1.2);
+    expect([t.menu.isOpen(), ask.asked]).toEqual([false, true]);
+    step(NONE, 0.2);
+    expect([t.menu.isOpen(), t.menu.state().root, t.menu.state().depth, ask.asked]).toEqual([true, NODEACTION_ROOT, 1, false]);
+    // AD-10: a dead player's roots are his role's -- none of the actor's or the command group's, no teammate here.
+    gate.alive = false;
+    step(NONE, 0.5);
+    expect(t.menu.isOpen()).toBe(false);                                             // the death edge closed it
+    expect(t.menu.state().roots).toEqual([]);
   });
 
   it('matchMount passes the hand-off\'s talk input to the taunts part', async () => {

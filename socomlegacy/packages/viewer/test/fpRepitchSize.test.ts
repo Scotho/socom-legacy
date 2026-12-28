@@ -2,13 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { LookGate, lookAllowance, REPITCH_MAX_DEG_ADAPTATION, REPITCH_MIN_TICKS_ADAPTATION, type LookContext } from '../src/net/lookGate';
 
 /**
- * LATER 1632 D23-REPITCH-SIZE-BOUND (the owner approved D23 "with the bound", 2026-11-28, via the main controller; an
- * anti-cheat bound, an ADAPTATION: the original computes the re-pitch itself, the port's client names it). A view
+ * LATER 1632 D23-REPITCH-SIZE-BOUND (the owner approved D23 "with the bound", 2026-11-28, via the main controller; an ADAPTATION: the original computes the re-pitch itself, the port's client names it). A view
  * switch's re-pitch (`Command.repitch`) is laid at once only up to `REPITCH_MAX_DEG_ADAPTATION` from the mover's pitch;
  * past it the rest goes by the look gate's law. A switch inside the 6-tick floor keeps the law, as before. Both are
  * COUNTED (`LookGate.repitchRefusal`: 'size' / 'rate', the room's 'look: repitch size' / 'look: repitch rate'), never
- * silent. The bound's basis: the largest honest switch measured on r0004, 16.27 deg (C7-OFFCLAMP-PC2, -9.17 -> +7.10 at
- * d 21; REPITCH-BACK-PC2 13.45 and 12.98). No lower bound: the open-field switch moved 3.29 deg.
+ * silent. 
  */
 
 const CTX: LookContext = { scopeScale: 1, kickRate: 0 };
@@ -23,7 +21,7 @@ function settled(view: number, pitch = -9.17): LookGate {
 }
 
 describe('LATER 1632: the re-pitch is bounded by the size a real view switch produces', () => {
-  it('the bound is 17 degrees (above the largest honest switch measured, 16.27)', () => {
+  it('the bound is 17 degrees', () => {
     expect(REPITCH_MAX_DEG_ADAPTATION).toBe(17);
   });
 
@@ -81,7 +79,7 @@ describe('LATER 1632, the computed bound: the gate checks a switch against the r
     expect(g.repitchFallback).toBe(false);
   });
 
-  it("outside it: the ROOM'S value is laid and counted size (a crafted client gains at most the range's edge)", () => {
+  it("outside it: the ROOM'S value is laid and counted size", () => {
     const g = settled(0);
     const looked = g.step({ yaw: 0, pitch: -9.17 }, { yaw: 0, pitch: 20.83, buttons: 0, view: 1, repitch: true }, CTX, false, LIMITS, { at: () => ({ pitch: -5.88, tol: 2.1 }) });
     // The review F1: the room's value is a range -- the stick's tick either side of the switch -- and a claim outside it is

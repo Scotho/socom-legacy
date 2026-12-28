@@ -114,8 +114,10 @@ describe('the tick (FUN_003654c0), branch A', () => {
     g.start('d');
     log.length = 0;
     g.tick(0.2);
-    expect(MENU_STEP_CLAMP).toBe(f32(0.05));   // single precision toward zero (EE_FPU_ROUNDING_READING)
-    expect(log).toEqual(['input', 'd: scripts 0.0500', 'widgets', 'focus true', 'subclass']);
+    // r0004's clamp, 0.1 (r4 0x003836a0 D4:L284435-284437); r0001's 0.05 (FUN_003654c0 D:L262270-262273, 'scripts
+    // 0.0500' here) is superseded (OT.R97). Single precision toward zero (EE_FPU_ROUNDING_READING).
+    expect(MENU_STEP_CLAMP).toBe(f32(0.1));
+    expect(log).toEqual(['input', 'd: scripts 0.1000', 'widgets', 'focus true', 'subclass']);
   });
 
   it('SuspendMenuInput: the timer counts down by dt and input is not read while it is above 0', () => {
@@ -187,11 +189,14 @@ describe('the switch (FUN_00365a00) and its fade', () => {
     expect(timeline(0, UI_TICK_SECONDS)).toMatchObject({ fading: 15, frozen: 4 });   // PLAT-12's 29.97 Hz tick
   });
 
-  it('the step is clamped: 10 frames at dt 0.1; from 0.5, 15 / 8 / 5 frames', () => {
-    expect(timeline(0, 0.1)).toMatchObject({ fading: 10, frozen: 4 });
+  // r0004's clamp, 0.1 (r4 0x003836a0 D4:L284435-284437): a dt of 0.1 is not clamped and a 0.2 is. r0001's 0.05
+  // (FUN_003654c0 D:L262270-262273) gave 10 frames at dt 0.1 and 5 from 0.5; superseded (OT.R97).
+  it('the step is clamped at 0.1: 5 frames at dt 0.1 and at dt 0.2; from 0.5, 15 / 8 / 3 frames', () => {
+    expect(timeline(0, 0.1)).toMatchObject({ fading: 5, frozen: 4 });
+    expect(timeline(0, 0.2)).toMatchObject({ fading: 5, frozen: 4 });
     expect(timeline(0.5, 1 / 60)).toMatchObject({ fading: 15, frozen: 4 });
     expect(timeline(0.5, 1 / 30)).toMatchObject({ fading: 8, frozen: 4 });
-    expect(timeline(0.5, 0.1)).toMatchObject({ fading: 5, frozen: 4 });
+    expect(timeline(0.5, 0.1)).toMatchObject({ fading: 3, frozen: 4 });
   });
 
   it('an opaque fader when the switch is consumed: n = 0, the countdown starts on F+1', () => {

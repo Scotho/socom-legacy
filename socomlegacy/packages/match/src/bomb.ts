@@ -2,7 +2,7 @@ import { actorToWorldPoint, CLAYMORE_RULES, handAnim, PLACE_CLAYMORE_ANIM, type 
 import type { MapAction } from '../../viewer/src/mapActions';
 import { Button, TICK_HZ, type Command, type SimMap, type Stance, type Team } from '../../viewer/src/sim';
 import {
-  BOMB_STATE, bombOutcome, canDrop, FUSE_S, HOLD_TICKS, holdKind, PICKUP_COOLDOWN_S, PLACEMENT_S, pickupReach, plantReachFrom, plantSite,
+  BOMB_STATE, bombOutcome, canDrop, FUSE_S, HOLD_TICKS, holdKind, PICKUP_COOLDOWN_S, PLACEMENT_S, pickupReach, plantClockOpen, plantReachFrom, plantSite,
   type BombHold, type BombState, type BombWire, type PlantPick,
 } from '../../viewer/src/net/objective';
 import { placeGround, restsOn } from '../../viewer/src/net/placing';
@@ -59,6 +59,8 @@ export interface BombHost {
    * screens -- the bomb is held as it lies: no hold counts, no pickup, drop, placement or fuse.
    */
   live(): boolean;
+  /** PLANT-CLOCK (`plantClockOpen`): the round clock's seconds left (`Room.timeLeft`), null with none running. Absent: none. */
+  timeLeft?(): number | null;
   /** Every seated player. */
   actors(): Iterable<BombActor>;
   actor(id: number): BombActor | undefined;
@@ -132,10 +134,7 @@ export function bombPlantHand(feet: readonly number[], yaw: number, pistol: bool
  * eligible, and live until this many ticks pass with no command run at all. A page sends one command a fixed 60 Hz tick
  * of its walk but at most 6 a frame (`main.ts` clamps a frame's dt to 0.1 s; `mover.ts` `advance`), so below 10 fps it
  * sends fewer than 60 a second and its frames come further apart -- 12 ticks at 5 fps -- and counting its commands would
- * slow it; counting ticks does not, and a flood cannot speed ticks: a hold commits on its 300th live tick exactly.
- * 15 ticks (250 ms; the merge controller ratified it over the 8 first named): a 5-fps page sends a frame every 12
- * ticks, and 15 covers that gap plus some network jitter (8 would pause it 4 ticks in 12). It cannot speed a hold -- the
- * hold counts ticks, never commands -- it only decides how long a stalled or gone page keeps holding: past it the hold PAUSES, and resumes without a reset at its next held command (the
+ * slow it; counting ticks does not, and a flood cannot speed ticks: a hold commits on its 300th live tick exactly. Past it the hold PAUSES, and resumes without a reset at its next held command (the
  * original has no such pause -- a console never stalls -- so a short pause-and-resume is the faithful reading; a reset
  * would punish a hitch). A server tolerance (the game has no server: research 91 s15), not a game value.
  */
@@ -154,13 +153,17 @@ export const BREACH_PICKUP_READING = 'seals-only' as const;
 /**
  * [reading, pending review] LATER 145 (research 214 §6): the bomb is live through a decided round's hold. The original's
  * requests (`FUN_0059def0` pickup, `FUN_0059dd30` drop, `FUN_0059da80` defuse, `FUN_005bc730` plant) reach the host's
- * state machine (`FUN_002c2090` -> `FUN_002b9910` -> `FUN_002c1f10` D:L164008-164043) with no test of the round, and its
+ * state machine (`FUN_002c2090` -> `FUN_002b9910` -> `FUN_002c1f10` D:L164008-164043) with no test of the round there, and its
  * commit (`FUN_002c20c0` D:L164060-164100) holds while the game's state is 3 and the bomb is alive (+0x113, +0xd6): the
  * state turns to 4 / 6 only 3 s after `mission_complete` / `mission_failure` (`FUN_002a9b30` D:L150662-150665), set at the
  * very end of `success` / `failure` (after their WAIT 20 and WAIT 1, all 22 maps), when `FUN_002c1970` (D:L150616) tears the
  * bomb down -- the room's `endRound`. Each transition scores (`FUN_002c1c30`: the plant +2, the defuse). No detonation fits
- * in a hold (`FUSE_S` 30 s). In the room, DEMOLITION alone (BREACH has no room bomb, research 174 §8 item 7): after an elimination
- * the survivors pick up, drop and plant; the waiting room and the result screens keep the bomb as it lies.
+ * in a hold (`FUSE_S` 30 s). In the room, DEMOLITION and BREACH alike (LATER 149): after an elimination the survivors pick up,
+ * drop and, while the round clock still shows a second, plant; the waiting room and the result screens keep the bomb as it lies.
+ *
+ * PLANT-CLOCK: the plant's own request is made only past the player's eligibility, which does test the round's clock
+ * (`plantClockOpen`; r0004 `FUN_00599e70` D4:L493676-493679, r0001 `FUN_00594480` D:L452762-452764). So a time-out's hold
+ * takes pickups and drops, and the end of a placement already begun, but no new plant. *Was*: any plant, in either hold.
  */
 export const DECIDED_HOLD_BOMB_READING = 'live through a decided hold' as const;
 
@@ -176,7 +179,14 @@ export class BombAuthority {
   private defuser: number | null = null;
   private defuserTeam: Team | null = null;
   private detonateTick: number | null = null;
+  /** The wire's `pickupAfterTick`: the last holder's own wait (his pickup, his manual drop), which `manualDrop` reads. */
   private pickupAfterTick = 0;
+  /**
+   * B344 (research 214 s6, `FIRST_REQUEST_WINS_READING`; reading, pending review): each player's own 4 s pickup wait, by
+   * id, as the tick it ends on -- his controller's `+0x238`. While it runs his poll gives him no bomb (r0004
+   * `FUN_00599590` D4:L493443-493445; r0001 `FUN_00593da0` D:L452577-452581); nobody else's reads it.
+   */
+  private readonly pickupWaits = new Map<number, number>();
   /**
    * The plant's placement stage (`PLACEMENT_S`) once the hold committed: who, from and to which tick, and the planter's
    * feet, facing and hand then (the hand's point is taken at the end, `plant`; these stand in for a planter gone by then).
@@ -263,6 +273,7 @@ export class BombAuthority {
     this.carrier = this.planter = this.defuser = this.detonateTick = null;
     this.plantingTeam = this.defuserTeam = null;
     this.pickupAfterTick = 0;
+    this.pickupWaits.clear();
     this.placing = null;
     this.carrierFeet = null;
     this.dropWhy = null;                                          // P25: a reset is no drop
@@ -302,12 +313,12 @@ export class BombAuthority {
   /**
    * One tick, after the commands and before the room's clock (`DEM_SAME_TICK_READING`): a carrier whose seat is gone or
    * dead without a drop (a takeover's ghost, a demotion) leaves the bomb where it stood; the placement ends in a plant
-   * (`PLACEMENT_S`); a bomb on the ground goes to the lowest-id living player within reach once the cooldown is clear
-   * (`FIRST_REQUEST_WINS_READING`); the fuse ends in the detonation (`FUSE_S`, the host's: `FUN_002c2260`).
+   * (`PLACEMENT_S`); a bomb on the ground goes to the lowest-id living player within reach whose own wait is clear
+   * (`pickupWaits`, `FIRST_REQUEST_WINS_READING`); the fuse ends in the detonation (`FUSE_S`, the host's: `FUN_002c2260`).
    */
   step(): void {
-    // A seat gone without a leave (a takeover's old id, a replaced or demoted connection): its hold and command go.
-    for (const map of [this.holds, this.last, this.aims] as Map<number, unknown>[]) for (const id of map.keys()) if (!this.host.actor(id)) map.delete(id);
+    // A seat gone without a leave (a takeover's old id, a replaced or demoted connection): its hold, command and wait go.
+    for (const map of [this.holds, this.last, this.aims, this.pickupWaits] as Map<number, unknown>[]) for (const id of map.keys()) if (!this.host.actor(id)) map.delete(id);
     if (!this.host.live()) { this.publish(); return; }
     const tick = this.host.tick();
     if (this.state_ === BOMB_STATE.carried && this.carrier !== null) {
@@ -327,10 +338,15 @@ export class BombAuthority {
       else this.defuse(a);
     }
     if (this.placing && tick >= this.placing.ends) this.plant();
-    if (this.state_ === BOMB_STATE.ground && tick >= this.pickupAfterTick) {
-      let taker: BombActor | null = null;
-      for (const a of this.host.actors()) if (a.alive && (this.pickupTeam === null || a.team === this.pickupTeam) && (!taker || a.id < taker.id) && pickupReach(this.pos, a.feet())) taker = a;
-      if (taker) this.pickup(taker);
+    if (this.state_ === BOMB_STATE.ground) {
+      const asking = [...this.host.actors()].filter((a) => a.alive && (this.pickupTeam === null || a.team === this.pickupTeam)
+        && tick >= (this.pickupWaits.get(a.id) ?? 0) && pickupReach(this.pos, a.feet()));
+      if (asking.length) {
+        // Each asker's own poll starts his wait as he asks, whether or not the host gives him the bomb (D4:L493474-493475,
+        // r0001 D:L452609-452610).
+        for (const a of asking) this.pickupWaits.set(a.id, this.waitEnd());
+        this.pickup(asking.reduce((lowest, a) => (a.id < lowest.id ? a : lowest)));
+      }
     }
     if (this.state_ === BOMB_STATE.planted && this.detonateTick !== null && tick >= this.detonateTick) this.detonate();
     this.publish();
@@ -357,7 +373,7 @@ export class BombAuthority {
    */
   dropped(id: number, team: Team, feet: V3, why: 'death' | 'leave'): void {
     this.holds.delete(id);
-    if (why === 'leave') { this.last.delete(id); this.aims.delete(id); }
+    if (why === 'leave') { this.last.delete(id); this.aims.delete(id); this.pickupWaits.delete(id); }
     if (this.state_ === BOMB_STATE.carried && this.carrier === id) this.dropAt(feet, id, team, why);
   }
 
@@ -378,13 +394,13 @@ export class BombAuthority {
     return null;
   }
 
-  /** A session takeover (`Room.takeOver`): the seat's bomb, hold and last command go with it to its new id. */
+  /** A session takeover (`Room.takeOver`): the seat's bomb, hold, last command and pickup wait go with it to its new id. */
   rekey(old: number, id: number): void {
     if (this.carrier === old) this.carrier = id;
     if (this.planter === old) this.planter = id;
     if (this.defuser === old) this.defuser = id;
     if (this.placing?.by === old) this.placing.by = id;
-    for (const map of [this.holds, this.last, this.aims] as Map<number, unknown>[]) {
+    for (const map of [this.holds, this.last, this.aims, this.pickupWaits] as Map<number, unknown>[]) {
       const v = map.get(old);
       if (v !== undefined) { map.delete(old); map.set(id, v); }
     }
@@ -405,14 +421,16 @@ export class BombAuthority {
 
   /**
    * The hold `a`'s held Action counts for (`holdKind`, the page's rule too). PLANT-AIM: the carrier's named pick, when the
-   * room still sees it (`BombActor.sees`), is the plant's pick; none, and no plant.
+   * room still sees it (`BombActor.sees`), is the plant's pick; none, and no plant. PLANT-CLOCK: no plant either, begun or
+   * committed, once the round clock's whole seconds are 0 (`plantClockOpen`); the defuse has no clock test.
    */
   private eligible(a: BombActor): 'plant' | 'defuse' | null {
     const b = { state: this.state_, carrier: this.carrier, placing: this.placing !== null, plantingTeam: this.plantingTeam, pos: this.pos };
     const claim = b.state === BOMB_STATE.carried && b.carrier === a.id && !b.placing ? this.aims.get(a.id) : undefined;
     const pick = claim ? (a.sees ? a.sees(claim) : claim.surface) : null;
     const feet = a.feet(), from = pick ? plantReachFrom(feet, a.yaw(), a.posture?.() ?? 'stand') : feet;
-    return holdKind(b, { id: a.id, team: a.team, feet, pick, from }, this.sites[a.team], this.actions);
+    const kind = holdKind(b, { id: a.id, team: a.team, feet, pick, from }, this.sites[a.team], this.actions);
+    return kind === 'plant' && !plantClockOpen(this.host.timeLeft?.() ?? null) ? null : kind;
   }
 
   private beginPlacement(a: BombActor): void {
@@ -465,13 +483,16 @@ export class BombAuthority {
     this.emit({ kind: 'detonated', by: this.planter, team: this.plantingTeam, pos: [...this.pos], plantingTeam: this.plantingTeam });
   }
 
+  /** The tick a player's own wait ends on when it starts now: 4.0 s into his `+0x238` (`PICKUP_COOLDOWN_S`). */
+  private waitEnd(): number { return this.host.tick() + Math.round(PICKUP_COOLDOWN_S * TICK_HZ); }
+
   private pickup(a: BombActor): void {
     this.state_ = BOMB_STATE.carried;
     this.carrier = a.id;
     this.pos = a.feet();
     this.carrierFeet = a.feet();
     this.dropWhy = null;                                          // P25: carried, no drop to name
-    this.pickupAfterTick = this.host.tick() + Math.round(PICKUP_COOLDOWN_S * TICK_HZ);   // D:L452610
+    this.pickupAfterTick = this.waitEnd();                        // the taker's own (D:L452610; set with the askers', `step`)
     this.emit({ kind: 'pickedUp', by: a.id, team: a.team, pos: [...this.pos], plantingTeam: null });
   }
 
@@ -482,7 +503,13 @@ export class BombAuthority {
     this.carrierFeet = null;
     this.placing = null;
     this.dropWhy = why;                                           // P25: the drop's cause on the wire (`BombWire.dropWhy`)
-    this.pickupAfterTick = this.host.tick() + Math.round(PICKUP_COOLDOWN_S * TICK_HZ);   // FUN_0059dd30 D:L452153
+    // B344: the manual drop's action alone starts a wait, the dropper's own (r0004 D4:L493016-493017; r0001 D:L452153-452154).
+    // The drop itself, which is all a death calls, writes none (`FUN_005a37e0` D4:L498576-498590, from `FUN_0054c650`
+    // D4:L453286-453295; r0001 `FUN_0059dd30` D:L457560, from `FUN_00547af0` D:L413112).
+    if (why === 'manual') {
+      this.pickupAfterTick = this.waitEnd();
+      this.pickupWaits.set(by, this.pickupAfterTick);
+    }
     this.emit({ kind: 'dropped', by, team, pos: [...this.pos], plantingTeam: null, why });
     this.publish();
   }

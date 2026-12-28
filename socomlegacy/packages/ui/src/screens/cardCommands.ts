@@ -51,6 +51,8 @@ export interface CardFileIo {
   read(fd: number, size: number): { result: number; data?: unknown };
   write(fd: number, size: number, data?: unknown): number;
   delete(port: number, slot: number, path: string): number;
+  /** Not libmc's: `body`'s commands on `port`'s card stored as one write, false when it was refused (`CARD_SAVE_STORED_ONCE_ADAPTATION`). */
+  atOnce?(port: number, body: () => void): boolean;
 }
 
 /**
@@ -161,6 +163,16 @@ export const CONFIG_FILE_PLACEHOLDER = { size: 4_784, data: null } as const;
  * file has no header bytes; the re-read is issued and the word taken as matching. [reading]
  */
 export const CONFIG_HEADER_CHECK_READING = 'the re-read issued; the module word taken as matching' as const;
+
+/**
+ * CARD_SAVE_STORED_ONCE_ADAPTATION: SaveConfig's commands run in the original's order on a memory copy of the card and
+ * are stored as one write (`CardFileIo.atOnce`). The browser's store has a limit the console's card has not: a write it
+ * refused after the old file's Delete left an empty save file, the profiles and options lost. Refused, the stored card
+ * stays as it was, and `MEMCARD_ERROR` is posted: the disc's own `handle_memcard_error` and `DisplayErrorSaving` (#840)
+ * tell the player. The original posts nothing for a Write that fails at completion (research 143 R143.8), and that
+ * stays so for the card's own answers. A browser adaptation; the modern editors' is `CARD_SAVE_STAGED_COMMIT_ADAPTATION`.
+ */
+export const CARD_SAVE_STORED_ONCE_ADAPTATION = "SaveConfig's commands on a memory copy, stored as one write; a refused one posts MEMCARD_ERROR" as const;
 
 export interface CardCommandsOptions {
   /** The valve registry (0x49e800). */
@@ -434,27 +446,37 @@ export class CardCommands {
    * `r0004:0x003c22a0`-`0x003c2314`) asks GetDir `PATCHFILE.DAT` -- issued even with a file open -- and when found
    * GetDir `APACHE00.ZDB`; both found and still no file open (vtable +0x10 again, `r0004:0x003c2438`) -> Delete
    * `PATCHFILE.DAT` (`r0004:0x003c2318`-`0x003c24ac`); and (4)'s glob is `*.ZDB` (`r0004:0x00427ca0`).
+   *
+   * The whole of it is stored as one write (`CARD_SAVE_STORED_ONCE_ADAPTATION`).
    */
   SaveConfig: UiCommandHandler = (cmd: ZAnimUiCommand) => {
+    const card = this.drain();
+    const save = (): void => { this.saveConfig(cmd.arg); };
+    if (!card.atOnce) save();
+    else if (!card.atOnce(this.port, save)) this.memcardError();
+    return true;
+  };
+
+  /** SaveConfig's steps (1) to (4). */
+  private saveConfig(path: string): void {
     if (!this.isOpen()) this.drain().delete(this.port, this.slot, CARD_PATHS.scratch);
     if (this.exists(CARD_PATHS.patch) && this.exists(CARD_PATHS.patchArchive) && !this.isOpen()) {
       this.drain().delete(this.port, this.slot, CARD_PATHS.patch);
     }
     this.drain();
     const contents = this.o.config?.contents() ?? CONFIG_FILE_PLACEHOLDER;
-    this.saveFile(cmd.arg, contents.size, contents.data);
+    this.saveFile(path, contents.size, contents.data);
     for (let i = 0; i < SAVE_GAME_DUMMIES; i++) {
-      const path = SAVE_GAME_FORMAT(i);
-      if (this.drain().getDir(this.port, this.slot, path, 1).result > 0) continue;
+      const dummy = SAVE_GAME_FORMAT(i);
+      if (this.drain().getDir(this.port, this.slot, dummy, 1).result > 0) continue;
       this.drain();
-      this.saveFile(path, SAVE_GAME_DUMMY_BYTES_READING, null);
+      this.saveFile(dummy, SAVE_GAME_DUMMY_BYTES_READING, null);
     }
     const card = this.drain();
     if (card.getDir(this.port, this.slot, CARD_PATHS.patchGlob, 1).result <= 0) this.filler(CARD_PATHS.patch, PATCH_FILLER_KB);
     const room = FOLDER_FILL_KB - this.folderKb();
     if (room > 0) this.filler(CARD_PATHS.scratch, room);
-    return true;
-  };
+  }
 
   /**
    * `UIMC_CreateIconFiles` `FUN_0027b190` (D:L124816-124823) -> `FUN_003a0a10` (D:L295525-295655): drained; `icon.sys`

@@ -124,6 +124,33 @@ export function applyLighting(part: Lightable, light: Lighting, out: Float32Arra
 }
 
 /**
+ * BODY-SHADE (`./bodyShade` `BODY_SHADE_CARRIED_READING`): the DIRECTIONAL share of the colour `applyLighting` writes for
+ * a part -- `record2 * (that sum less the ambient)`, 3 floats a vertex into `out` -- so a carried weapon's draw can take
+ * its body's shade off the three directional colours alone (`FUN_003b6d10` D:L308333-308357) and leave the ambient
+ * (`FUN_003b6680` D:L308114-308124). The same terms as above, the half of each light without a normal included; all zeros
+ * for a part the engine does not light.
+ */
+export function directionalShare(part: Lightable, light: Lighting, out: Float32Array): void {
+  const material = part.colors;
+  const count = material.length / 4;
+  if (!part.lit && !light.rigEverywhere) { out.fill(0); return; }
+  const normals = part.normals;
+  const rig = light.rig ?? FALLBACK_RIG;
+  for (let i = 0; i < count; i++) {
+    let r = 0, g = 0, b = 0;
+    for (let k = 0; k < 3; k++) {
+      const d = rig.directions[k]!, c = rig.colours[k]!;
+      const t = normals ? d[0] * normals[i * 3]! + d[1] * normals[i * 3 + 1]! + d[2] * normals[i * 3 + 2]! : 0.5;
+      if (t <= 0) continue;
+      r += c[0] * t; g += c[1] * t; b += c[2] * t;
+    }
+    out[i * 3] = material[i * 4]! * r;
+    out[i * 3 + 1] = material[i * 4 + 1]! * g;
+    out[i * 3 + 2] = material[i * 4 + 2]! * b;
+  }
+}
+
+/**
  * The unbaked view's own light (Lit off; the Forge's owner (OT.R112), 2026-12-01: "some sort of default lighting so we can see the basic
  * shapes"): a fixed light from above and to one side, each face shaded by its own direction, both sides alike -- an
  * editor's light, not the map's rig and not the game's (`GlobalLighting` is the rig's; the game has no such view).

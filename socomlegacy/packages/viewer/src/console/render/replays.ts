@@ -3,7 +3,7 @@ import { dpad, esc, ico } from '../icons';
 import { browseHtml, type BrowseAction, type BrowseCard, type BrowseFigure, type BrowseRow, type BrowseStill } from './browse';
 import { screenHead } from './head';
 import { rowHtml } from './rows';
-import { replaysTally, replayRows, replayStatus, roundRunning, type Adapters, type ConsoleState, type HomeItem, type ReplayRow, type ReplaysMore } from '../state';
+import { discOutWords, replaysTally, replayRows, replayStatus, roundRunning, type Adapters, type ConsoleState, type HomeItem, type ReplayRow, type ReplaysMore } from '../state';
 
 /**
  * The replays list (slice 2; not in the prototype, which draws only the empty Replays item): a pushed screen opened from
@@ -206,13 +206,13 @@ function cardOf(r: ReplayListRow, s: ConsoleState, a: Adapters): BrowseCard {
   const you = r.side ? [{ label: 'You', value: how ? `${SIDES[r.side]}, ${how}` : SIDES[r.side] }] : [];
   const watch: BrowseAction = roundRunning(s) ? { button: 'cross', label: 'Watch after the round', act: 'replay', i: s.rp.row, muted: true }
     : ready ? { button: 'cross', label: 'Watch', act: 'replay', i: s.rp.row }
-    : { button: 'cross', label: 'Needs disc to watch', act: 'replay', i: s.rp.row, muted: true };
+    : { button: 'cross', label: discOutWords(a, 'Needs disc to watch'), act: 'replay', i: s.rp.row, muted: true };
   // LUI-19: Match report (Triangle) only where the replay is joined to a stored match (`../adapters/matchReport`)
   const report: BrowseAction[] = a.matchReport?.matchOf(r) ? [{ button: 'triangle', label: 'Match report', act: 'replay-report', i: s.rp.row }] : [];
   return {
     label: `Replay ${map}`, title: map,
     kicker: [r.rules, ...(r.rounds !== undefined ? [roundsWords(r.rounds)] : [])].join(' · '),
-    still: stillFor(r, map, ready ? map : 'Needs disc'),
+    still: stillFor(r, map, ready ? map : discOutWords(a)),
     facts: [{ label: 'Recorded', value: `${r.when} UTC, ${r.length} long` }, { label: 'Players', value: playersWords(r) }, ...you],
     html: resultHtml(r),
     actions: [watch, ...report],

@@ -95,7 +95,9 @@ describe('PR #756 P2: main.ts takes the token at each selection', () => {
   const MAIN = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf-8');
   const body = (from: string, to: string): string => { const a = MAIN.indexOf(from); const b = MAIN.indexOf(to, a + from.length); return a < 0 || b < 0 ? '' : MAIN.slice(a, b); };
   it('a disc load takes it (load), a custom selection takes it (openCustom) and hands openCustomRow its check', () => {
-    expect(body('const load = (path: string, armoryAfter = false): void => {', '\n};\n')).toContain('customSelection++;');
+    const load = body('const load = (path: string, armoryAfter = false', '\n};\n');
+    expect(load).toContain('customSelection++;');
+    expect(load.indexOf('customSelection++;')).toBeLessThan(load.indexOf('christmasTestroomLoad('));
     const open = body('const openCustom = ', '\n};\n');
     expect(open).toContain('const mine = ++customSelection;');
     expect(open).toContain('const current = (): boolean => customSelection === mine;');

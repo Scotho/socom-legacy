@@ -1,0 +1,115 @@
+/* Browser adaptation. Keep these controls clear of the compass and inside the fullscreen target. */
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-arc-corner {
+  position: absolute;
+  top: max(env(safe-area-inset-top), var(--arc-inset));
+  right: max(env(safe-area-inset-right), var(--arc-inset));
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  border-radius: var(--s2u-radius-lx-row);
+  background: var(--s2u-overlay-panel);
+  box-shadow: inset 0 0 0 1px var(--s2u-overlay-edge), var(--s2u-overlay-shadow);
+  color: var(--s2u-lx-ink-hi);
+}
+:root[data-console] [data-cx-viewer] .cx-arc-corner .cx-replay__keys { position: static; }
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-arc-corner[inert] { display: none; }
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-arc-corner :is([data-back], button[data-fullscreen], [data-arc-eye], [data-keys-open]) {
+  display: grid;
+  place-items: center;
+  width: calc(40px * var(--arc-scale));
+  height: calc(37px * var(--arc-scale));
+  min-height: 0;
+  border: none;
+  padding: 0;
+  color: inherit;
+  background: none;
+}
+:root[data-console] [data-cx-viewer] .cx-arc-corner .cx-replay__icon { width: calc(18px * var(--arc-scale)); height: calc(18px * var(--arc-scale)); }
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-arc-corner button:is(:hover, :focus-visible, .is-focused, [aria-expanded="true"], [aria-pressed="true"]) {
+  color: var(--s2u-lx-accent);
+  background: color-mix(in srgb, var(--s2u-lx-accent) 10%, transparent);
+}
+:root[data-console] [data-cx-viewer] .cx-arc-corner .cx-replay__keys-panel {
+  background: var(--s2u-overlay-popover);
+  border: 1px solid var(--s2u-overlay-edge);
+  box-shadow: var(--s2u-overlay-shadow);
+  top: calc(100% + 6px);
+  width: min(608px, calc(100cqw - 2 * var(--arc-inset)));
+  max-height: max(84px, calc(100cqh - 192px));
+  overscroll-behavior: contain;
+}
+:root[data-console] [data-cx-viewer] .cx-arc-corner .cx-replay__keys-close {
+  position: sticky;
+  bottom: 0;
+  display: block;
+  width: 100%;
+  background: var(--s2u-overlay-popover);
+  box-shadow: inset 0 0 0 1px var(--s2u-overlay-edge), 0 12.8px 0 3.2px var(--s2u-overlay-popover);
+}
+@media (max-width: 622px), (min-height: 500px) {
+  :root[data-console] [data-cx-viewer] .cx-arc-corner .cx-replay__keys-panel { max-height: max(128px, calc(100cqh - 240px * var(--arc-scale))); }
+}
+@media (max-width: 950px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc]:has(.cx-arc-corner [data-keys-list][data-open]) .cx-events { display: none; }
+}
+@media (pointer: coarse) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-arc-corner :is([data-back], button[data-fullscreen], [data-arc-eye], [data-keys-open]) {
+    min-width: var(--s2u-hit-min);
+    min-height: var(--s2u-hit-min);
+  }
+}
+@container arc-stage (width < 340px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-replay__world .cx-events { max-width: min(calc(100cqw - 74px), var(--panel-limit, 100%)); }
+  .cx-events__nav { grid-template-columns: 36px minmax(0, 1fr) 24px 24px auto; }
+  .cx-events__angles { grid-template-columns: repeat(2, 26px); }
+}
+
+:root[data-console] [data-cx-viewer] .cx-arc-corner [data-back] {
+  min-width: 0;
+  cursor: pointer;
+  box-shadow: inset -1px 0 var(--s2u-overlay-edge);
+}
+/* Measure inside the launcher's side gutters. Keep the corner controls reachable
+   without narrowing the player name or covering Minimize. */
+@container arc-stage (width < 455px) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc] .cx-arc-corner { flex-direction: column; }
+  :root[data-console] [data-cx-viewer] .cx-arc-corner [data-back] { box-shadow: inset 0 -1px var(--s2u-overlay-edge); }
+  :root[data-console] [data-cx-viewer] .cx-arc-corner .cx-replay__keys-panel { max-height: max(96px, calc(100cqh - 330px)); }
+}
+
+/* One fade clock at both sizes. Back and the active fullscreen exit stay in place.
+   Keep focus during idle so the first D-pad step can resume where it left off. */
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc] :is(.cx-replay__transport, .cx-events, .cx-replay-hud,
+  .cx-replay-round, [data-camera-note], .cx-arc-corner > *),
+:root[data-console] .cx-app:has([data-arc]) > #legend {
+  transition: opacity var(--s2u-dur-base) ease-out;
+}
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-overlay] :is(.cx-replay__transport, .cx-events,
+  .cx-replay-hud, .cx-replay-round, [data-camera-note]),
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-overlay="idle"] .cx-arc-corner > :is([data-keys-list], [data-arc-eye]),
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-overlay="idle"] .cx-replay__main:not(:fullscreen) .cx-arc-corner > button[data-fullscreen],
+:root[data-console] .cx-app:has([data-arc][data-overlay]) > #legend {
+  opacity: 0;
+  pointer-events: none;
+}
+/* Trim handles and the pause button opt back into hit testing inside their parents. */
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-overlay] :is(.cx-replay__transport, .cx-replay-hud, .cx-events) *,
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-overlay] .cx-clip-range__bound::before { pointer-events: none; }
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-overlay="idle"] .cx-arc-corner {
+  box-shadow: none;
+  background: transparent;
+  pointer-events: none;
+}
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-overlay="idle"] .cx-arc-corner [data-back],
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-overlay="idle"] :fullscreen .cx-arc-corner button[data-fullscreen] {
+  pointer-events: auto;
+  background: var(--s2u-overlay-panel);
+  border-radius: var(--s2u-radius-lx-row);
+  box-shadow: inset 0 0 0 1px var(--s2u-overlay-edge);
+}
+:root[data-console] [data-cx-viewer] .cx-replay[data-arc][data-overlay="idle"] :fullscreen .cx-replay__surface { cursor: none; }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-console] [data-cx-viewer] .cx-replay[data-arc] :is(.cx-replay__transport, .cx-events, .cx-replay-hud,
+    .cx-replay-round, [data-camera-note], .cx-arc-corner > *),
+  :root[data-console] .cx-app:has([data-arc]) > #legend { transition: none; }
+}

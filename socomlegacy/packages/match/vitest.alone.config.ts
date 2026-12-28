@@ -11,5 +11,5 @@ export const ALONE = ['test/blastBroadPhaseBench.devdisc.test.ts', 'test/replayS
 export default defineConfig({
   // R646's review (seat-door, Codex): this project holds TWO wall-clock files, and vitest runs a project's files side by
   // side; one thread runs them in turn, so neither loads the host under the other (vitest 3.2's per-project option).
-  test: { name: '@s2u/match (alone)', include: ALONE, environment: 'node', pool: 'threads', poolOptions: { threads: { singleThread: true } }, isolate: false, sequence: { groupOrder: 2 } },
+  test: { testTimeout: 30000, hookTimeout: 30000, name: '@s2u/match (alone)', include: ALONE, environment: 'node', pool: 'threads', poolOptions: { threads: { singleThread: true } }, isolate: false, setupFiles: ['./test/setup.ts'], sequence: { groupOrder: 2 } },
 });

@@ -48,7 +48,7 @@ r0004's twin of `FUN_0023c390` is new code at r4 0x2d2280; both callers (`FUN_00
 (D:L87452-87464).
 
 The port's `SINGLE` was r0001's seven; it is now `NO_DUPLICATE_ITEMS_READING`, the eight. Effects:
-- the room's `applyPicks` refuses a second C4 (`'refused'`), so a forged page cannot build one;
+- the room's `applyPicks` refuses a second C4 (`'refused'`);
 - the page's ARMORY scroll passes a C4 carried in another slot (`stepItem` asks `selectable`), as r0001's ARMORY
   script already did (research 95 §3.4 item 4, line 490: C4 refuses a duplicate) -- so r0004's in-game rule makes the
   port's ARMORY (built on the in-game rules, `ARMORY_RULES_READING`) agree with the original's ARMORY in both revisions;
@@ -151,6 +151,7 @@ holds research 94's row at r0001's 0.14 beside it.
 | `CARRY_ONCE_PUT_BACK_READING` | scene `arsenal.ts` (§11): the in-game put-back helper's carry-once list -- r0001 `FUN_0023bc50` D:L87215-87221 with 0x9e and 0x99 added by r0004 `FUN_002d3cd0` D4:L182764 (the atlas's masked diff, nothing dropped). Reading, pending review. To proven: a capture of the in-game select on r0004 with a remembered carried item of the list (the Claymore sequence of §11) and one not on it. |
 | `PUTBACK_SLOT_ORDER_READING` | scene `arsenal.ts` (§11): where the two ids go -- the M203 rifles' first into the M203's slot (r0001 `FUN_0023eca0` D:L88864-88880), the second into slot 3 when it holds any M203 round (the slot-3 test of every round loop, D:L88897, D:L88936, D:L88975, D:L89014, D:L89053; r4 0x2d2938-0x2d2958, 0x2d2a70-0x2d2a90, 0x2d2ba8-0x2d2bc8); the M79's, the MGL's and the F2000's first into the first slot holding one of its rounds in r0004's loop order FRAG, HE, SMOKE (the flag cleared once, r4 0x2d2fa8, carried across the loops, r4 0x2d3028-0x2d3258 and the MGL's 0x2d3424, 0x2d3534, 0x2d3644; r0001's FRAG loop alone, D:L88676-88710, D:L88730-88763, D:L88784-88817); any other the walk's. Reading, pending review; Q221-PC2 proves the unmoved case. To proven: capture Q-221 with the FRAG moved out of slot 3 before the M4A1 comes back. |
 | `ARMORY_THERMAL_DROP_READING` | scene `arsenal.ts` (§5, §11): r0004 `FUN_00284480` D4:L136662-136669 drops a remembered thermal unless the LEAVING slot-0 item is a sniper (`FUN_002856f0` D4:L137156-137157, as the atlas lead reads it -- NOT re-read on this host: the call order supports "the leaving slot-0 item", its writer `FUN_00543930` not traced; second read 2026-11-24); a launcher, never a sniper, is what leaves with a pair, so a remembered thermal is always dropped -- the in-game undo's own rule (D:L88646-88652). Reading, pending review. Unread: whether a remembered thermal is reachable in the ARMORY and what a sniper leaving does; settles: a read of the ARMORY's remember step -- r0001 `FUN_00283170` WRITES the pair at D:L128859 and D:L128870 (the LAW / RPG-7 partner slot), reads it back at D:L128917-128920 (`FUN_00283e60` on DAT_003dd060/061) and clears it at D:L128947-129009 (corrected 2026-11-24 by the second read: D:L128917-128920 had been called the remember step) -- or capture Q-221 with a sniper kit. |
+| `ARMORY_CARRY_ONCE_R0004_READING` | §12 (R0004-GATES row 1b, 2026-12-14): the ARMORY's put-back list and next-item walk, r0004 `FUN_00285150` D4:L136984-136987 and `FUN_00284ea0` D4:L136900-136903 against r0001 `FUN_00283e60` D:L129236-129243 and `FUN_00283b50` D:L129148-129155 -- the launcher rounds, 0xff and 0xfe out, the PMN and the Claymore in. Reading, pending review; not built: the room's replay (match `room.ts` `loadout`) would have to replay the ARMORY's picks by it. To proven: the §12 capture. *note only* |
 | `CARRY_ONCE_PUT_BACK_R0004_READING` (*note only*, replaced 2026-11-24 by `CARRY_ONCE_PUT_BACK_READING` and §11) | §3-§6: r0004's put-back lists (0x2d3cd0's 0x2d3e04-0x2d3e30; 0x285150's 0x2851ac-0x285224; 0x284ea0's set), its own-side mask (0x2d3f4c-0x2d3f58), the thermal skips and the ARMORY's thermal drop, and the launcher-exit refills act on paths the port reaches only by construction (no remembered put-back, LATER 616); the port's outcome equals r0004's for B1, B2, B4 (put-back), B5, B6, B7, held by `carryOnceR0004.test.ts`. To proven: the cluster's B1 on both images in PCSX2 (SEAL, MP1, the M4A1-M203 swap, kit counts read). |
 
 ## 11. The remembered put-back (R4P-221, 2026-11-24; LATER 616)
@@ -241,3 +242,78 @@ This section supersedes §1's "the put-back is not modelled" and §3's last para
     pending review.
   - The M203 rifles read slot 3 with no null test once slot 2 holds a record (r0001 D:L89305; r4 0x240268-0x240274); the
     port reads none there. Reading, pending review.
+
+## 12. The ARMORY's own lists, read on both exports (R0004-GATES row 1b, 2026-12-14)
+
+The r0004 parity ledger's NextPick `r0004:0x00285150` and NextPickBesides `r0004:0x00284ea0` (PARTIAL since R2468; the
+"close behind" list of its section 6). **Reading, pending review**: read on both exports by the lane's builder, no
+reviewer yet. It confirms §3's lists and says what building them would take.
+
+- **The put-back list** (NextPick, the twin of r0001 `FUN_00283e60`). r0001's (D:L129236-129243) holds 22 ids: the
+  RPG-7 0x92, the LAW 0x91, the F2000 rounds 0xb5-0xb7, the MGL 0x8e, the M79 0x8f, the GL rounds 0xb0, 0xb2, 0xb3, the
+  M203 rounds 0xab, 0xad, 0xaf, the Detonator 0xc1, the M203 0x8d, none 0xff, C4 0x97, 0xfe, the thermal 0xc3, the
+  Satchel 0x98, the bomb 0x9a, 2X 0xc2. r0004's (D4:L136984-136987) holds 13: 0x92, 0x91, 0x8e, 0x8f, 0xc1, 0x8d, 0x97,
+  0xc3, 0x98, 0x9a, 0xc2, and new, the PMN 0x9e and the Claymore 0x99. So r0004 drops the nine launcher rounds, 0xff and
+  0xfe. Both return none at once for none (D:L129232, D4:L136980), and both walk a listed id only when the ARMORY's
+  carried test finds it (`FUN_00282eb0` D:L129233; `FUN_002841c0` D4:L136981).
+- **The next-item walk** (NextPickBesides, the twin of r0001 `FUN_00283b50`) carries the same two lists (r0001
+  D:L129148-129155, r0004 D4:L136900-136903). Its own gate also walks none whatever the list (D:L129163, D4:L136911), so
+  dropping 0xff changes nothing there; 0xfe no longer walks.
+- **The walk itself is unchanged**: the next record in the file's order, wrapping, that is not a primary, a pistol or a
+  rocket launcher (r0001 `FUN_003d1d10` / `FUN_003d1ce0` / `FUN_003d1cb0`, r0004 `FUN_003f3f60` / `FUN_003f3f30` /
+  `FUN_003f3f00`) and whose valve (`FUN_003cf1f0`, r0004 `FUN_003f13f0`) has bit 1 or bit 8 by the flag at r0001 0x3ef700
+  / r0004 0x41aab0; NextPickBesides also skips its fourth argument and the thermal (D:L129189, D4:L136937); NextPick asks
+  the ARMORY's own select test instead (r0001 `FUN_00280e90` D:L129274, r0004 `FUN_002821a0` D4:L137017, unread here).
+- **What it changes, as read.** Only a remembered id that is carried when the launcher leaves the ARMORY: a launcher
+  round, none or 0xfe comes back as itself in the ARMORY where the in-game list swaps it (§11); the LAW or the RPG-7 is
+  swapped for the walk's item in the ARMORY where the in-game list gives it back. The PMN and the Claymore are on both,
+  so §3's double-mines outcome holds in both menus.
+- **Why it is not built.** The port's ARMORY steps with the in-game rules so that the room's replay agrees with it
+  (`ARMORY_RULES_READING`, viewer `armoryState.ts`); the room replays a player's one pick list through `applyPicks`
+  (match `room.ts` `loadout`, ~:7339), and a list holds the ARMORY's picks (made outside a round) and then the WEAPON
+  EXCHANGE's (made in one) with nothing marking which is which. Building the ARMORY's list means three changes together:
+  scene `arsenal.ts` `putBackItem` taking the list, viewer `armoryState.ts` stepping with the ARMORY's, and the room
+  replaying the ARMORY's picks with it, which needs a line in `room.ts` and a way to tell the two kinds of pick apart.
+  `room.ts` belongs to another lane in this batch, so the row is left PARTIAL and handed to the controller
+  (`ARMORY_CARRY_ONCE_R0004_READING`, *note only*).
+- **Settles to proven.** A capture on r0004 of the same pick sequence in the ARMORY and in the in-game menu, one that
+  leaves a launcher primary remembering an id it finds carried when it leaves -- a launcher round (the M203 FRAG, say)
+  or the LAW. The exact pick order is not worked out here (the LAW's cost-2 partner write limits it; the port's
+  reachable-kit walk of §3 can find one); the reading says the two menus end on different kits. Record the kit after
+  each step on both menus.
+
+### 12.1 The ARMORY's release `FUN_00284480`: what building row 1b means (2026-12-14; reading, pending review)
+
+Read on the r0004 export (D4:L136627-136878) by the lane's builder after the main controller's ruling that row 1b may be
+built with one narrow `room.ts` edit. No reviewer has re-read it. It is the ARMORY's twin of the in-game undo that
+`pick` models (r0004 `FUN_002d25e0`, r0001 `FUN_0023eca0`), and it is not the same function with another list:
+
+- **Its inputs.** The slot whose item leaves and the item coming in (`param_3`); the pair remembered per character
+  (`DAT_00408220` / `DAT_00408221`, indexed by the character column, D4:L136657-136660).
+- **The two ids.** A remembered thermal (0xc3) becomes none unless SLOT ZERO's item -- the primary -- is a sniper: the
+  class is read off the slot list's first entry (D4:L136662-136670, `ARMORY_THERMAL_DROP_READING`), while the leaving
+  slot (the second argument) is read separately, only for holding an item (D4:L136652-136656), and the caller
+  `FUN_00283f30` passes any slot's index there, an equipment slot's included (D4:L136492). So the item tested is the
+  leaving one only when the primary leaves (the primary's setter releases slot 0 first, `FUN_002856f0`
+  D4:L137156-137157); an equipment slot leaving under a sniper primary keeps a remembered thermal. *Was* (to 2026-12-16):
+  "unless the LEAVING item is a sniper" -- corrected on the third reader's C89-4; the port's code reads slot zero (scene
+  `arsenal.ts` `ARMORY_THERMAL_DROP_READING`), and the ARMORY's release is still research only. Each id is then passed through the ARMORY's put-back `FUN_00285150` on its own
+  (D4:L136671-136672) -- no second-id re-walk against the first, which the in-game undo has. An id equal to the incoming
+  item that is the LAW or the RPG-7 becomes none (D4:L136675-136681).
+- **Where they go.** Only when the leaving item is an M203 rifle (`FUN_003e7f90`: 0x34, 0x3d), the M79, the MGL, the
+  F2000 or a cost-2 item are the ids used (D4:L136684-136689). A cost-1 item leaving (D4:L136693-136843): a sniper to a
+  non-sniper gives the first id to the thermal's slot (D4:L136695-136702); the M79 refills every slot holding 0xb3, then
+  0xb2, then 0xb0, the first with the first id and each later with `FUN_00284ea0`'s walk (D4:L136706-136743); the F2000
+  the same over 0xb7, 0xb6, 0xb5 (D4:L136745-136782); the M203 rifles and the MGL give the first id to the M203's slot
+  (D4:L136787-136791), then refill 0xaf, 0xab, 0xad slots, slot 3 taking the second id once and the rest the walk's
+  item (D4:L136792-136839). A cost-2 item leaving (the LAW's 0xb9, the RPG-7's 0xba, else 0xfe) refills its partner
+  slots, the walk passing over the incoming item (D4:L136846-136870). The slot finder `FUN_002841c0` (D4:L136531-136551)
+  takes the first of slots 0-4 holding the item, other than its third argument.
+- **What building it takes.** An ARMORY variant of scene `arsenal.ts` `pick` (this release, the 13-id list of s12, the
+  two walks, and the ARMORY's select test `FUN_002821a0`, D4:L135249-135295, which NextPick asks and which is still
+  unread); viewer `armoryState.ts` stepping with it; and both sides splitting one list: the in-round menu replays the
+  same per-side pick list the ARMORY appends to (viewer `matchExchange.ts` ~:136, `base(side)` plus `picks(side)`), and
+  the room replays it whole (match `room.ts` `loadout`). The room can tell the ARMORY's prefix from its own record of the
+  list it accepted outside a round, with no wire field and nothing stored; the page needs the same split in its two menus.
+  Size: L, over scene, viewer and match. Not built tonight; the main controller decides (`ARMORY_CARRY_ONCE_R0004_READING`
+  stays note only).

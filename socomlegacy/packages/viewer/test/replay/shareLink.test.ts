@@ -10,6 +10,18 @@ import { REPLAY_SHARE_LINK_ADAPTATION, replayShareLink } from '../../src/replay/
 describe('REPLAY-SHARE: the replay page address the viewer copies', () => {
   const ID = '02e58c8298d7f675';
 
+  it('links a precise half-open range and a recorded player on the existing readable Watch route', () => {
+    const link = replayShareLink({ origin: 'https://site.test', base: '/nightly', id: ID, matchId: 'm/1', seconds: 63.17,
+      clip: { start: 1895, end: 2100 }, follow: 7 })!;
+    expect(link).toBe(`https://site.test/nightly/replay/${ID}?match=m%2F1&t=1m03s&tick=1895&out=2100&follow=7`);
+    expect(parseReplayStart(new URL(link).search)).toEqual({ tick: 1895, out: 2100, follow: 7 });
+    expect(parseReplayStart('?match=m&t=1m03s&out=2100&follow=7')).toEqual({ seconds: 63, out: 2100, follow: 7 });
+    expect(parseReplayStart('?tick=10&out=10&follow=-2')).toEqual({ tick: 10 });
+    expect(parseReplayStart('?tick=10&out=9007199254740992&follow=1e2')).toEqual({ tick: 10 });
+    expect(parseReplayStart('?out=500&follow=1')).toEqual({});
+    expect(replayShareLink({ origin: 'https://site.test', base: '/', id: ID, clip: { start: 9, end: 9 } })).toBeNull();
+  });
+
   it('is labelled as an adaptation', () => {
     expect(REPLAY_SHARE_LINK_ADAPTATION).toMatch(/adaptation|share/i);
   });

@@ -152,6 +152,8 @@ describe('the hook wiring', () => {
     expect(at).toBeGreaterThan(0);
     const next = main.slice(main.indexOf('\n', at) + 1, main.indexOf('\n', main.indexOf('\n', at) + 1));
     expect(next).toMatch(/^ {4}if \(ephPause\.held\(\)\) \{ requestAnimationFrame\(frame\); return; \}/);
-    expect(main.split('ephPause.held()').length - 1).toBe(1);
+    // Replay output also reads the hold to silence its master before this early frame return.
+    expect(main).toContain("audio.setPlaybackPaused(replayAudioPaused(!!REPLAY_WORLD || netUrl === 'replay:', net?.client ?? null, loadingJoin.blocked || ephPause.held()));");
+    expect(main.split('ephPause.held()').length - 1).toBe(2);
   });
 });

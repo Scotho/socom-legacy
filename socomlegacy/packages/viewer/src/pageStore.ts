@@ -14,6 +14,7 @@
  * (`./net/session`, sessionStorage) has its own guarded injection and stays there.
  */
 import { CardSlots, IdbStore, Settings, StoreError, storeError, type FailureReport, type WriteResult } from '@s2u/card';
+import { linkedWire } from './linkedWire';
 import type { TipStore } from './mobileTip';
 
 /** The map remembered from the last visit (`main.ts` `wantedArchive`). */
@@ -21,6 +22,8 @@ export const LAST_MAP_KEY = 's2u.viewer.lastMap';
 /** FORGE (`./forge/page`): the layout autosaved, and the view's switches -- the names as first written (migrate in place). */
 export const FORGE_LAYOUT_KEY = 's2u-forge-layout';
 export const FORGE_VIEW_KEY = 's2u-forge-view';
+/** FORGE (`./forge/savesStore` `writeOnHide`): a closing page's last autosave, until the next open has it in the database. */
+export const FORGE_LAYOUT_ON_HIDE_KEY = 's2u-forge-layout-on-hide';
 /** FORGE (FUI-1, `./forge/shell/panel`): which of the Forge's registered panels are open, one record (a browser adaptation). */
 export const FORGE_PANELS_KEY = 's2u-forge-panels';
 /** FORGE (`./forge/shell/dockShell`): the workbench's tree -- its splits, groups, tabs and sizes, the closed panels' places. */
@@ -39,6 +42,7 @@ export const PAGE_SETTING_KEYS: readonly string[] = [
   's2u.viewer.controlsTab',          // controlsList.ts CONTROLS_TAB_KEY: the Controls popover's tab
   's2u.viewer.panelOpen',            // ui.ts: the settings panel open or folded
   's2u.viewer.graphicsBackend',      // graphicsBackend.ts: automatic, WebGL2 compatibility, Xbox preset or WebGPU, read at renderer creation
+  's2u.viewer.xboxPickAsked',        // xboxSetup.ts XBOX_PICK_ASKED_KEY: the question about a saved Xbox pick on another device was answered (XBOX-PICK-WRONG)
   's2u.viewer.graphicsDemoted',      // graphicsDemotion.ts GRAPHICS_DEMOTED_KEY: why Automatic was set to WebGL2 after a WebGPU error (WG-7)
   's2u.viewer.look',                 // ui.ts: the picture (ps2 / modern)
   's2u.viewer.picture',              // picture.ts PICTURE_KEY: the front end's picture, VIDEO MODE's (OT.R79: modern / ps2 / experimental)
@@ -59,9 +63,11 @@ export const PAGE_SETTING_KEYS: readonly string[] = [
   's2u.viewer.nameTags',             // nameTags.ts NAME_TAGS_KEY: the teammates' name tags' look, original / modern (SS-2, H422 (a), a browser adaptation)
   's2u.viewer.rangeReadout',         // rangeReadout.ts RANGE_READOUT_KEY: the info box's range readout, off / on (HUD-ALIVE C, OT.R117, a browser adaptation)
   's2u.viewer.joinLeaveLine',        // joinLeaveLine.ts JOIN_LEAVE_LINE_KEY: the join and leave lines on the message window, off / on (PRS-888, a browser adaptation)
+  's2u.viewer.hudLayout.v1',         // hudPreferences.ts: the browser's in-match HUD positions, sizes and global scale
+  's2u.viewer.roundScore',           // roundScore.ts ROUND_SCORE_KEY: the rounds won on the in-round HUD and the round screens, off / on (HUD-ROUND-SCORE, OT.R237 (3), a browser adaptation)
   's2u.viewer.crosshairColour',      // crosshairColour.ts CROSSHAIR_COLOUR_KEY: the reticle's resting colour, original / white / ... / custom (CROSSHAIR-COLOUR, a browser adaptation)
   's2u.viewer.crosshairCustom',      // crosshairColour.ts CROSSHAIR_CUSTOM_KEY: the player's own resting colour under Custom, a hex code '#rrggbb' (CROSSHAIR-COLOUR, a browser adaptation)
-  's2u.viewer.mapBrightness',        // mapBrightness.ts MAP_BRIGHTNESS_KEY: the per-map brightness over BRIGHTNESS, `{ archive: percent }` JSON (LATER 1666, a browser adaptation)
+  's2u.viewer.mapBrightness',        // mapBrightness.ts MAP_BRIGHTNESS_KEY: the per-map brightness over BRIGHTNESS, `{ archive: percent }` JSON, a day or night version's under its own key (LATER 1666, HS-080, a browser adaptation)
   's2u.viewer.quickSlots',           // quickSlotsStore.ts QUICK_SLOTS_KEY: the stored quick slots per map and side, `{ "MAP.side": { l1, l2 } }` JSON (QSP.R7, a browser adaptation)
   's2u.viewer.saturation',           // pictureSaturation.ts PICTURE_SATURATION_KEY: the picture's Saturation, '0.00'..'1.60' in 0.02, '1.00' the game's own (LATER 1899, a browser adaptation)
   's2u.viewer.ambienceVolume',       // ambienceVolume.ts AMBIENCE_VOLUME_KEY: the ambience's own volume, '50'..'100' by tens (v0.4.26's '0'..'40' read as '50'), '100' unset (LATER 1177(b), a browser adaptation)
@@ -91,6 +97,7 @@ export const PAGE_SETTING_KEYS: readonly string[] = [
   's2u.launch.v1.playtest',          // launchSettings/presets.ts presetKey: /playtest's launch presets (PTT-9, a development build's)
   LAST_MAP_KEY,
   FORGE_LAYOUT_KEY,                  // forge/page.ts: the layout autosaved (a recipe); since R3-B read once, moved to forge/savesStore.ts
+  FORGE_LAYOUT_ON_HIDE_KEY,          // forge/savesStore.ts: a closing page's last autosave, removed once the next open has it in the database
   FORGE_VIEW_KEY,                    // forge/page.ts: the view panel's switches
   FORGE_PANELS_KEY,                  // forge/shell/panel.ts: the docks' panels open or folded (FUI-1)
   FORGE_DOCK_LAYOUT_KEY,             // forge/shell/dockShell.ts: the workbench's docking tree (the owner, 2026-11-11)
@@ -127,12 +134,25 @@ export const PAGE_SETTING_KEYS: readonly string[] = [
   's2u.console.v1.soundVolume',      // console/adapters/options.ts CONSOLE_KEYS.soundVolume: their volume (CX-52)
   's2u-forge-lobby-window',          // forge/lobby/window.ts FORGE_LOBBY_WINDOW_KEY: the lobby popup's place and size
   's2u.console.agreement.v1',        // console/adapters/session.ts AGREEMENT_ACCEPTED_KEY: the accounts' agreement accepted (AGREEMENT-ONCE)
+  's2u.console.privacy.v1',          // console/adapters/session.ts PRIVACY_SEEN_KEY: notice shown per account and server
+  's2u.console.forgetPending.v1',    // rememberForget.ts FORGET_PENDING_KEY: a deleted profile's forget central did not answer, one mark a name (LATER 2355)
+  's2u.console.remember.v1',         // rememberChoice.ts REMEMBER_CHOICE_KEY: the last choice at "Remember me", '1' or '0' (ROLLING-SIGN-IN)
+  's2u.console.kicked.v1',           // kickedMark.ts KICKED_KEY: staff kicked this browser's session; no load signs in by itself until a sign-in by hand (ROLLING-SIGN-IN part C)
   's2u.xboxDiagnostics.current.v1', // xboxDiagnostics: bounded opt-in local trace
   's2u.xboxDiagnostics.failure.v1', // last failed trace, preserved across reload
+  's2u.xboxDiagnostics.programs.v1', // xboxProgramTrace.ts XBOX_PROGRAMS_CURRENT_KEY: the match's programs and freezes, only under ?xboxdiag=1
+  's2u.xboxDiagnostics.programs.previous.v1', // xboxProgramTrace.ts XBOX_PROGRAMS_HISTORY_KEY: the matches before it
   's2u.replay.camera.v1',            // modern/replays/cameraChoice.ts REPLAY_CAMERA_KEY: the replay viewer's camera choice (RV2-06, RV2.R1)
   's2u.replay.roundPause.v1',        // modern/replays/roundCard.ts REPLAY_ROUND_PAUSE_KEY: pause at a round end, replays only (LUI-18, OT.R221)
+  's2u.replay.stats.v1',             // modern/replays/statsSwitch.ts REPLAY_STATS_KEY: the replay viewer's Stats switch, the spectator panel shown or hidden (REPLAY-STATS)
+  's2u.replay.clipSize.v1',          // modern/replays/clips.ts REPLAY_CLIP_SIZE_KEY: the size a replay clip is recorded at (REPLAY-CLIPS)
   's2u.xbtest.noHostages',          // xboxPrototype/matchLoader.ts NO_HOSTAGES_TEST_KEY: a development build's test switch, '1' draws no hostages on the Xbox Lite page
-  's2u.cfb.bodymerge',              // bodyMerge.ts BODY_MERGE_SWITCH: a development build's switch (CFB H8), '1' merges a body's skinned draws
+  's2u.cfb.bodymerge',              // bodyMerge.ts BODY_MERGE_SWITCH: a development build's switch (CFB H8 + P-1b, on by default), '0' turns the body merge off
+  's2u.cfb.heldmerge',              // heldMerge.ts HELD_MERGE_SWITCH: a development build's switch (XBOX-PERF piece 1, on by default), '0' turns the held weapon's order and merge off
+  's2u.cfb.worldmerge',             // worldMerge.ts WORLD_MERGE_SWITCH: a development build's switch (XBOX-PERF piece 5, on by default), '0' turns a single placement's runs of packets off
+  's2u.cfb.lodpool',                // lodPool.ts LOD_POOL_SWITCH: a development build's switch (CFB H7) pooling the resting LOD placements, two values: '1' the BAKED pool (positions baked on the CPU, not the unpooled draw), 'gapless' the exact pool
+  's2u.menu.left.v1',               // menuAddress.ts MENU_ADDRESS_SLOT: the menu places this browser's page last wrote into its own address, places only (S2U-322, a browser adaptation)
+  ...(linkedWire()?.keys ?? []),     // linkedWire.ts: what a linked profile's sign-in keeps in the tab, where this build has one
 ];
 
 /** A report that warns at a page's first storage failure (one line, not one per write) and counts them all. */
@@ -170,8 +190,18 @@ export function pageSettingsFor(win: Pick<Window, 'localStorage'>): Settings {
   return new Settings(() => win.localStorage, pageReport);
 }
 
+/** `pageSettingsFor` a window that may be a test's stand-in with no storage: null then, and nothing is reported. */
+export function windowSettings(win: object): Settings | null {
+  return 'localStorage' in win ? pageSettingsFor(win as Pick<Window, 'localStorage'>) : null;
+}
+
 /** The tab's settings, on sessionStorage (the phone tip's "shown this visit"). */
 export const tabSettings = new Settings(() => globalThis.sessionStorage, pageReport);
+
+/** The tab's settings of a supplied window (`pageSettingsFor`'s rule): the launcher's, or the overlay's frame over it. */
+export function tabSettingsFor(win: Pick<Window, 'sessionStorage'>): Settings {
+  return new Settings(() => win.sessionStorage, pageReport);
+}
 
 /** A `TipStore` (`./mobileTip`) over a settings path: guarded both ways, a failed write already reported. */
 export function tipStoreOf(settings: Settings): TipStore {
@@ -215,8 +245,8 @@ export function openParkedIdbStore(): IdbStore {
  * **The page's records** (disc-access plan DA-7, DA-8; research 306 §3): what the page keeps in IndexedDB that is not
  * bytes and not a setting -- the remembered disc's `FileSystemHandle` (`./discMemory`; the browser stores a handle by
  * structured clone, which localStorage cannot hold), for DA-8 the stored copy's record, and for DX-1 the extraction's.
- * A **browser adaptation** (DA.R2, DA.R3): the original reads its own disc; nothing here is the game's or leaves the
- * player's machine. Its own
+ * A **browser adaptation** (DA.R2, DA.R3): the original reads its own disc; nothing here is the game's, and no file
+ * of the disc leaves the player's machine. Its own
  * database, `PAGE_RECORDS_DB`, beside the parked card store's (`s2u.card`, `openParkedIdbStore`), with one object store
  * keyed by slot name; a slot not in `PAGE_RECORD_SLOTS` is refused, so every record the page keeps is listed here.
  * Each call opens the database and closes it after: a disc is remembered or read a few times a visit, so no connection
@@ -353,7 +383,8 @@ export function openPageRecords(factory: () => IDBFactory | null | undefined, re
  * unavailable and the served packs work as before. A **browser adaptation** (H135): an artist's packs, never the game's.
  * Also the extraction's fallback store (DX-1, `./discExtractStore`, its own database `s2u.disc.extract`), where the
  * origin private file system cannot be written. And the test room's imported HD texture pack (OT.R92; `./hdTexturePackStore`,
- * its own database `s2u.hdTexturePack`): one pack kept in this browser, a browser adaptation like the uploads.
+ * its own database `s2u.hdTexturePack`): one pack kept in this browser, a browser adaptation like the uploads. And the
+ * console test's record of its last matches (`./xboxRunStore`, its own database `s2u.xboxDiagnostics`), only under `?xboxdiag=1`.
  */
 export function pageIndexedDb(): IDBFactory | null {
   try {

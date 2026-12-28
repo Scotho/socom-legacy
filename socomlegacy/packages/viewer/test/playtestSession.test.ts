@@ -466,6 +466,15 @@ describe('the recording (PT-03)', () => {
     match.stop(); m.dispose();
   });
 
+  it("the page's own room's part health is in the recording (REPLAY-HEALTH): the room hands it, the file holds the seat's six bytes", async () => {
+    const f = recordingHost(); const m = mountPlaytestSession(f.host); f.open();
+    const match = await pageRoom(60);
+    const told = f.records().flatMap((r) => (r.kind === 'event' && r.event.type === 'health' ? [r.event] : []));
+    expect(told.length).toBeGreaterThan(0);
+    expect(told[0]!.parts).toEqual([255, 255, 255, 255, 255, 255]);     // an unhurt body, as the room first publishes it
+    match.stop(); m.dispose();
+  });
+
   it('a mark writes a mark record at the last tick recorded; a map change ends segment 0 and opens 1', async () => {
     const f = recordingHost(); const m = mountPlaytestSession(f.host); f.open();
     const match = await pageRoom(60);

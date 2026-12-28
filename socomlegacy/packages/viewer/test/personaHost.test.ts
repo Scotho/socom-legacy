@@ -29,8 +29,10 @@ class MemoryStorage implements CardStorage {
   readonly writes: string[] = [];
   /** The key of each write, in order (`writes` holds the values). */
   readonly keys: string[] = [];
+  /** The browser's room for one value (HS-213): a longer one is refused, as a full localStorage does. */
+  room = Infinity;
   getItem(key: string): string | null { return this.data.get(key) ?? null; }
-  setItem(key: string, value: string): void { this.keys.push(key); this.writes.push(String(value)); this.data.set(key, String(value)); }
+  setItem(key: string, value: string): void { if (value.length > this.room) throw new DOMException('full', 'QuotaExceededError'); this.keys.push(key); this.writes.push(String(value)); this.data.set(key, String(value)); }
 }
 
 /** The page's own settings over a memory storage (`pageSettings`' stand-in): where the old MP name is read; every write recorded. */
@@ -72,9 +74,10 @@ function card() {
 function rig(c = card(), universes: UniverseEntry[] = [UNIVERSE], standing?: Record<string, UiCommandHandler>, legacy: Settings | null = null) {
   const valves = new ValveStore();
   const events: number[] = [];
+  const bindings: string[] = [];
   /** The dialog built now (`MenuShell.currentName`): the form by default. */
   const at = { dialog: 'dlgNetPlayerName.rdr' };
-  const machine = { valves, shell: () => ({ currentName: at.dialog, inputString: () => null, event: (k: number) => { events.push(k); return true; } }) } as unknown as FrontEndMachine;
+  const machine = { valves, shell: () => ({ currentName: at.dialog, startBinding: (name: string) => { bindings.push(name); return true; }, inputString: () => null, event: (k: number) => { events.push(k); return true; } }) } as unknown as FrontEndMachine;
   const host = new UiCommandHost();
   const uiVars = new UiVarManager();
   const list = new UniverseList({ uiVars });
@@ -86,7 +89,7 @@ function rig(c = card(), universes: UniverseEntry[] = [UNIVERSE], standing?: Rec
   const parts = { current: null } as unknown as DialogPartsHost;
   const p = connectPersona(host, { machine: () => machine, uiVars, libmc: c.libmc, slots: c.slots, legacy, menu, universes: list, parts, standing, log: (l) => lines.push(l) });
   const str = (name: string): string | null => { const v = uiVars.find(name)?.value; return v?.type === 'string' ? v.value : null; };
-  return { ...c, at, valves, events, host, uiVars, lines, str, ...p, run: (fn: string, arg?: string) => host.dispatch(cmd(fn, arg)) };
+  return { ...c, at, valves, bindings, events, host, uiVars, lines, str, ...p, run: (fn: string, arg?: string) => host.dispatch(cmd(fn, arg)) };
 }
 
 describe('connectPersona', () => {
@@ -222,6 +225,26 @@ describe('connectPersona', () => {
       expect(acct(c)).toEqual([['Alpha', 1, { length: 'Zq7typedpw'.length }]]);
       for (const w of c.storage.writes) expect(w).not.toContain('Zq7typedpw');
       expect(reload(c)).toBe(savedPasswordStandIn('Zq7typedpw'.length));
+    });
+
+    it('HS-213: a full browser store at a successful login with SAVE PASSWORD: YES leaves the old card byte for byte, and the login itself still succeeds', () => {
+      const c = card();
+      c.seed([saved('Kestrel')]);
+      const t = rig(c);
+      t.db.update(H, P, 'Alpha', 'Zq7typedpw', null, 0, 1);           // a second persona under YES: the file grows
+      c.inFolder();
+      const before = [...c.storage.data];
+      c.storage.room = before[0]![1].length;
+      expect(t.run('SaveConfig', 'BASCUS-97275SOCOMII').answer).toBe(true);
+      expect([...c.storage.data]).toEqual(before);                    // the CONNECT's save refused
+      savedAtSuccess(t.db, { host: H, port: P }, 'Alpha');            // the login then succeeds
+      expect([...c.storage.data]).toEqual(before);
+      expect(acct(c)).toEqual([['Kestrel', 0, { length: 0 }]]);
+      expect(t.lines.filter((l) => l.includes('could not be written'))).toHaveLength(1);
+      expect(t.db.records().map((r) => [r.name, r.password])).toEqual([['Kestrel', ''], ['Alpha', savedPasswordStandIn('Zq7typedpw'.length)]]);
+      c.storage.room = Infinity;                                       // room again: the next save holds both
+      save(t, c);
+      expect(acct(c)).toEqual([['Kestrel', 0, { length: 0 }], ['Alpha', 1, { length: 'Zq7typedpw'.length }]]);
     });
 
     it('the review (W2): a login that fails writes nothing to the card', () => {
@@ -673,6 +696,27 @@ describe.skipIf(!HAVE)('the form over the page\'s connection and a virtual card 
     expect(t.notImplemented(PERSONA)).toEqual(['StoreOptions (MENU-01)']);
   });
 
+  it('HS-213: the browser has no room for the save at the CONNECT: the form says it, #840', () => {
+    const { t, c } = walk();
+    t.press('CROSS', 6);
+    t.press('CROSS', 14);
+    t.type('socomp');
+    t.press('DOWN', 3);
+    t.press('CROSS', 14);
+    t.type('Zq7secret');
+    for (let i = 0; i < 4; i++) t.press('DOWN', 3);
+    const real = c.storage.setItem.bind(c.storage);
+    c.storage.setItem = (key, value) => { if (value.includes('"NAME":"socomp"')) throw new DOMException('full', 'QuotaExceededError'); real(key, value); };
+    t.press('CROSS', 10);                                            // #606
+    t.press('CROSS', 20);                                            // CONTINUE -> #831
+    t.press('CROSS', 30);                                            // YES -> the slot select #830
+    t.press('CROSS', 2);                                             // slot 1 -> checking, saving
+    const said = new Set<number>();
+    for (let i = 0; i < 180; i++) { t.run(1); const q = t.parts.current?.popup()?.popup as unknown as { textId: number } | undefined; if (q) said.add(q.textId); }
+    expect([...said]).toContain(840);
+    expect(c.slots.slot(1).readFile(PERSONA_FILE_PATH.slice(1)).ok).toBe(false);
+  });
+
   it('the next session reads that card: the name prefilled, PASSWORD empty and lit (#599), SAVE PASSWORD on NO', () => {
     const c = card();
     c.seed([saved('socomp', { TOWN: 'Town' })]);
@@ -696,5 +740,95 @@ describe.skipIf(!HAVE)('the form over the page\'s connection and a virtual card 
     c.seed([saved('socomp', { SAVEPASSWORD: 1, PASSWORD: { length: 0 } })]);
     const { t } = walk(c);
     expect([t.str('PLAYERPASSWORD'), t.focused(), t.valve('SecurePassword')]).toEqual(['', 'passwd_btn', 1]);
+  });
+});
+describe('launcher handoff', () => {
+  it('refreshes the live form controls after choosing a profile and after restoring an empty card', async () => {
+    const { stageLaunchProfile } = await import('../src/launchProfile');
+    const t = rig();
+    t.entered('dlgNetPlayerName.rdr');
+    expect(t.bindings).toEqual([]);
+    const refresh = ['check_store_password', 'CheckConnectEnable', 'OnLoginRoomstart'];
+    try {
+      t.onlinePicker()!({ name: 'Echo', id: 9 });
+      expect(t.bindings).toEqual(refresh);
+    } finally { stageLaunchProfile(null); }
+    expect(t.bindings).toEqual([...refresh, ...refresh]);
+  });
+  it('restores both full cards and same-name remembered credentials immediately and on re-entry after sign-out', async () => {
+    const { stageLaunchProfile, launchProfile } = await import('../src/launchProfile');
+    const { pageLoginService } = await import('../src/connectHost');
+    const c = card();
+    const local = [saved('North', { SAVEPASSWORD: 1, PASSWORD: { length: 6 } }), saved('One'), saved('Two')];
+    c.seed(local);
+    c.seed(['East', 'Three', 'Four'].map(n => saved(n)), 2);
+    const before = [c.file(1), c.file(2)];
+    const t = rig(c);
+    t.entered('dlgNetPlayerName.rdr');
+    t.onlinePicker()!({ name: 'North', id: 9 });
+    expect(t.str('PLAYERPASSWORD')).toBe(savedPasswordStandIn(1));
+    stageLaunchProfile(null);
+    expect(launchProfile()).toBeNull();
+    expect(t.str('PLAYERPASSWORD')).toBe(savedPasswordStandIn(6));
+    const calls: string[] = [];
+    const service = pageLoginService('', { protocol: 'https:', host: 'example.test' }, false, async url => {
+      calls.push(String(url));
+      return Response.json({ status: 0, ticket: 'fixture' });
+    }, null, null);
+    await service.login({ name: 'North', password: t.str('PLAYERPASSWORD')! });
+    expect(calls).toEqual(['https://example.test/account/login']);
+    t.onlinePicker()!({ name: 'South', id: 42 });
+    stageLaunchProfile(null);
+    expect(t.str('PLAYERNAMEVAR')).toBe('North');
+    t.entered('dlgNetPlayerName.rdr');
+    expect(t.db.records()).toEqual(local.map(acctFromRecord));
+    t.config.contents();
+    expect([c.file(1), c.file(2)]).toEqual(before);
+  });
+  it('keeps the active server and all three card names independent of the selected linked profile', async () => {
+    const { stageLaunchProfile, launchProfile } = await import('../src/launchProfile');
+    const c = card();
+    c.seed([saved('One'), saved('Two'), saved('Three'), saved('Other', { HOST: 'elsewhere' })]);
+    const t = rig(c);
+    try {
+      t.entered('dlgNetPlayerName.rdr');
+      const pick = t.onlinePicker()!;
+      expect(pick({ name: 'Two', id: 9 })).toBe(true);
+      expect(pick.cardNames!()).toEqual(['One', 'Two', 'Three']);
+      expect(pick.useCard!('Other')).toBe(false);
+      expect(pick.useCard!()).toBe(false);
+      expect(launchProfile()?.name).toBe('Two');
+      expect(pick.useCard!('Three')).toBe(true);
+      expect(launchProfile()).toBeNull();
+      expect(t.bindings).toContain('ChoosePersona');
+      t.entered('dlgNetPlayerName.rdr');
+      expect(pick.cardNames!()).toEqual([]);
+      expect(pick.useCard!('One')).toBe(false);
+      expect(pick.showCard!()).toBe(false);
+    } finally { stageLaunchProfile(null); }
+  });
+
+  it('fills only the active ONLINE form from the browser picker and restores local card records after switching', async () => {
+    const { stageLaunchProfile, launchProfile } = await import('../src/launchProfile');
+    const c = card();
+    c.seed(['One', 'Two', 'Three'].map(n => saved(n)));
+    const t = rig(c);
+    try {
+      expect(t.onlinePicker()).toBeNull();
+      t.entered('dlgNetPlayerName.rdr');
+      const pick = t.onlinePicker()!;
+      expect(pick({ name: 'North', id: 14 })).toBe(true);
+      expect(t.str('PLAYERNAMEVAR')).toBe('North');
+      expect(isSavedPasswordStandIn(t.str('PLAYERPASSWORD')!)).toBe(true);
+      expect(pick({ name: 'East', id: 15 })).toBe(true);
+      expect(launchProfile()?.id).toBe(15);
+      expect(t.db.records().map(x => x.name)).not.toContain('North');
+      t.at.dialog = 'dlgNetConnect.rdr';
+      expect(t.onlinePicker()).toBeNull();
+      expect(pick({ name: 'Wrong', id: 16 })).toBe(false);
+      expect(t.str('PLAYERNAMEVAR')).toBe('East');
+      const data = t.config.contents().data as { CAcctDB: { AcctInfo: PersonaRecord[] } };
+      expect(data.CAcctDB.AcctInfo.map(r => r.NAME)).toEqual(['One', 'Two', 'Three']);
+    } finally { stageLaunchProfile(null); }
   });
 });

@@ -19,6 +19,14 @@ import { ReplayWriter, type ReplayHeader, type ReplayPlayer, type ReplayRefusal,
  * room's one line in `Room.snapshots`; no recorder, or none with `hostages`: `wire()` is not called). No other call reaches it: a
  * hostage's name and model ride only the welcome, a per-recipient `send` (research 244 §7.2). A recorder writes it at its
  * segment's open and again only when the roster changes (`FileRecorder.hostages`).
+ *
+ * REPLAY-HEALTH (REPLAY_ADAPTATION,
+ * product track): `health?` -- the part health a spectator is told (`Room.tellHealth`: every seat's, both sides, and every
+ * escortee's), handed whole whenever a pass publishes new bytes. It is the one per-recipient stream recorded: a replay is
+ * watched as a spectator, and a live spectator's HUD fills the watched player's bar from it, which a replay's could not.
+ * A recorder writes each id's bytes as the wire's own `health` event at its file's open and whenever they change
+ * (`FileRecorder.health`) -- an `event` record, no new kind. The file's format is 5 all the same (`./format`
+ * `REPLAY_FORMAT_VERSION`), so a page from before it refuses the file by its header.
  */
 export interface RoomRecorder {
   snapshot(tick: number, bodies: readonly BodyState[], doors: DoorWire[] | undefined, env: EnvWire, cranes?: CraneWire[]): void;
@@ -28,6 +36,8 @@ export interface RoomRecorder {
   command?(tick: number, id: number, command: Command): void;
   /** RE-2 (W38.R2): EXTRACTION's roster as the welcome carries it, at each snapshot of a room with hostages; absent, none recorded. */
   hostages?(tick: number, hostages: readonly HostageWire[]): void;
+  /** REPLAY-HEALTH: every id's part health as the room last published it (the module's doc); absent, none recorded. */
+  health?(tick: number, parts: ReadonlyMap<number, readonly number[]>): void;
   /**
    * LATER 349: the room's match reset -- a held game's return to its lobby, or the next match's start (`startRound(true)`)
    * -- the end of a finished match's GAME COMPLETE hold. A recorder that splits by match (`RoomRecording`) closes the
@@ -73,6 +83,8 @@ export class FileRecorder implements RoomRecorder {
   private broken = false;
   /** RE-2: the roster last written (each hostage's id, name and model), or null before the first. */
   private roster: string | null = null;
+  /** REPLAY-HEALTH: each id's part health last written in this file, as text. */
+  private readonly healthWritten = new Map<number, string>();
 
   constructor(
     header: ReplayHeader, sink: (bytes: Uint8Array) => void, private readonly flushEvery = 30 /* snapshots: ~1 s */,
@@ -99,6 +111,7 @@ export class FileRecorder implements RoomRecorder {
     this.guard(() => {
       this.last = tick;
       this.writer.write({ kind: 'event', tick, event: ev });
+      if (ev.type === 'left') this.healthWritten.delete(ev.id);   // REPLAY-HEALTH: a reader forgets it here; written afresh after
     });
   }
 
@@ -128,6 +141,25 @@ export class FileRecorder implements RoomRecorder {
       this.last = tick;
       this.writer.write({ kind: 'hostages', tick, hostages: hostages.map((h) => ({ ...h, at: [h.at[0], h.at[1], h.at[2]] })) });
       this.roster = roster;
+    });
+  }
+
+  /**
+   * REPLAY-HEALTH: each id's part health as the wire's `health` event when it differs from what this file last wrote for
+   * it -- so the file holds every id's at its first call (this file's open) and each change after. An id no longer handed
+   * writes nothing: its `left` (a recorded broadcast) is the page's word that it is gone, and this file forgets what it
+   * wrote for it there (`event`), so a seat seated again under the id (SWITCH TEAMS, the side swap, a rejoin) is written
+   * again even with the same bytes.
+   */
+  health(tick: number, parts: ReadonlyMap<number, readonly number[]>): void {
+    this.guard(() => {
+      for (const [id, bytes] of parts) {
+        const text = bytes.join(',');
+        if (this.healthWritten.get(id) === text) continue;
+        this.last = tick;
+        this.writer.write({ kind: 'event', tick, event: { type: 'health', id, parts: [...bytes] } });
+        this.healthWritten.set(id, text);
+      }
     });
   }
 

@@ -69,16 +69,16 @@ describe.skipIf(readerc === null)(`NAMES-MIDDLE (1): the drawable set against RE
 });
 
 describe('NAMES-MIDDLE (3): an account name holds drawable characters only, as its own cleaned form', () => {
-  it('allows names of drawable characters: Jöhn, ¡Hola, ¡ alone, Cräig, OE and S-caron, a single inner space', () => {
-    for (const n of ['Jöhn', '¡Hola', '¡', 'Cräig', 'Œuvre Š', 'Kilo', 'Lt. Shark', '„x€"']) expect(accountNameRefusal(n), n).toBeNull();
+  it('allows names of drawable characters: Jöhn, ¡Hola, ¡ alone, Häig, OE and S-caron, a single inner space', () => {
+    for (const n of ['Jöhn', '¡Hola', '¡', 'Häig', 'Œuvre Š', 'Kilo', 'Lt. Shark', '„x€"']) expect(accountNameRefusal(n), n).toBeNull();
     expect(typeof ACCOUNT_NAME_CHARACTERS_ADAPTATION).toBe('string');
   });
 
   it('refuses an invisible, zero-width or undrawable character, naming each once', () => {
-    expect(accountNameRefusal('Craig​')).toEqual({ kind: 'characters', chars: ['​'] });
-    expect(accountNameRefusal('﻿Craig')).toEqual({ kind: 'characters', chars: ['﻿'] });
-    expect(accountNameRefusal('Cr\taig')).toEqual({ kind: 'characters', chars: ['\t'] });
-    expect(accountNameRefusal('Crаig')).toEqual({ kind: 'characters', chars: ['а'] });
+    expect(accountNameRefusal('Haig​')).toEqual({ kind: 'characters', chars: ['​'] });
+    expect(accountNameRefusal('﻿Haig')).toEqual({ kind: 'characters', chars: ['﻿'] });
+    expect(accountNameRefusal('H\taig')).toEqual({ kind: 'characters', chars: ['\t'] });
+    expect(accountNameRefusal('Hаig')).toEqual({ kind: 'characters', chars: ['а'] });
     expect(accountNameRefusal('Ace\u{1F600}\u{1F600}')).toEqual({ kind: 'characters', chars: ['\u{1F600}'] });
     expect(accountNameRefusal(' Ace­')).toEqual({ kind: 'characters', chars: [' ', '­'] });
   });
@@ -86,7 +86,7 @@ describe('NAMES-MIDDLE (3): an account name holds drawable characters only, as i
   it('refuses a name that is not its own cleaned form: a leading, trailing or doubled space', () => {
     for (const n of [' Ace', 'Ace ', 'A  ce', '   ']) expect(accountNameRefusal(n), JSON.stringify(n)).toEqual({ kind: 'spacing' });
     expect(cleanAccountName('  A   ce  ')).toBe('A ce');
-    expect(cleanAccountName('Cr​aig ¡')).toBe('Craig ¡');
+    expect(cleanAccountName('H​aig ¡')).toBe('Haig ¡');
   });
 
   it('labels a character by its code, with the character itself when it is visible', () => {
@@ -99,8 +99,8 @@ describe('NAMES-MIDDLE (3): an account name holds drawable characters only, as i
 
 describe('NAMES-MIDDLE (4): the lookalike fold names are compared under at create', () => {
   it('folds case, the Latin-1 diacritics, ß, Æ, Œ and the drawable lookalikes', () => {
-    const craig = nameLookalikeKey('Craig');
-    for (const n of ['CRAIG', 'Cräig', 'Crâig', 'CRÄIG', 'Cra¡g', 'Craíg', 'Cra1g', 'Cralg', 'CraIg', 'Cra|g']) expect(nameLookalikeKey(n), n).toBe(craig);
+    const haig = nameLookalikeKey('Haig');
+    for (const n of ['HAIG', 'Häig', 'Hâig', 'HÄIG', 'Ha¡g', 'Haíg', 'Ha1g', 'Halg', 'HaIg', 'Ha|g']) expect(nameLookalikeKey(n), n).toBe(haig);
     expect(nameLookalikeKey('Straße')).toBe(nameLookalikeKey('STRASSE'));
     expect(nameLookalikeKey('Æsir')).toBe('aesir');
     expect(nameLookalikeKey('Œil')).toBe(nameLookalikeKey('oeii'));
@@ -112,13 +112,13 @@ describe('NAMES-MIDDLE (4): the lookalike fold names are compared under at creat
   });
 
   it('folds an older name as the room shows it: its undrawable characters dropped, its spaces collapsed', () => {
-    expect(nameLookalikeKey('Craig​')).toBe(nameLookalikeKey('Craig'));
-    expect(nameLookalikeKey('  Cr  aig ')).toBe(nameLookalikeKey('Cr aig'));
+    expect(nameLookalikeKey('Haig​')).toBe(nameLookalikeKey('Haig'));
+    expect(nameLookalikeKey('  H  aig ')).toBe(nameLookalikeKey('H aig'));
   });
 
   it('keeps apart what does not look alike', () => {
-    expect(nameLookalikeKey('Craig')).not.toBe(nameLookalikeKey('Craig2'));
-    expect(nameLookalikeKey('Cr aig')).not.toBe(nameLookalikeKey('Craig'));
+    expect(nameLookalikeKey('Haig')).not.toBe(nameLookalikeKey('Haig2'));
+    expect(nameLookalikeKey('H aig')).not.toBe(nameLookalikeKey('Haig'));
     expect(nameLookalikeKey('Kilo')).not.toBe(nameLookalikeKey('Lima'));
   });
 });

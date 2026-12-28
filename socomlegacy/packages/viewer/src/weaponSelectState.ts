@@ -99,7 +99,7 @@ export function closedMenu(loadout: Loadout): MenuState {
 }
 
 /**
- * SPECTATE_KIT_CHANGE_OWNER: the owner's adaptation (OT.R120), not the original's. The owner, Craig, 2026-11-11, on a
+ * SPECTATE_KIT_CHANGE_OWNER: the owner's adaptation (OT.R120), not the original's. The owner, Scotho, 2026-11-11, on a
  * player's request ("Make it so you can change guns while dead and spectating a team mate. Not so that you have to go
  * back to your own body"), verbatim: "This is a feature request from machete that I approve with full authority.
  * Spectating another player on your team should still allow you to bring up the weapon change menu." In the original
@@ -169,10 +169,18 @@ export function stepSlot(ctx: MenuContext, s: MenuState, dir: 1 | -1): number {
   return s.slot;
 }
 
-/** The picker opened on a slot (`FUN_0023d540` L87972): its item's category and the item; an empty slot, ALL at 0x79. */
+/**
+ * EMPTY_SLOT_PICKER_ITEM_READING: the item the picker opens on for an empty (255) slot, on ALL: 0x7b, the Mark141
+ * (r0004's CMPWeaponCategories::SetWeapon `r0004:0x0023d540`, D4:L94359; research 94 names 123 the Mark141; lead
+ * L110). r0001's twin `FUN_0023d540` opens it at 0x79, the M67 (D:L88003): r0001, superseded by r0004 (OT.R97).
+ * Reading, pending review; a capture of r0004 opening the picker on an empty slot would prove it. [reading]
+ */
+export const EMPTY_SLOT_PICKER_ITEM_READING = 0x7b;
+
+/** The picker opened on a slot (`FUN_0023d540`): its item's category and the item; an empty slot, ALL at 0x7b. */
 export function pickerOn(s: MenuState): Pick & { category: Category } {
   const id = s.loadout[s.slot]!;
-  if (id === EMPTY_ITEM) return { slot: s.slot, id: 0x79, category: 'all' };
+  if (id === EMPTY_ITEM) return { slot: s.slot, id: EMPTY_SLOT_PICKER_ITEM_READING, category: 'all' };
   return { slot: s.slot, id, category: itemClass(id) };
 }
 

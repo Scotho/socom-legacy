@@ -37,7 +37,7 @@ const floor = (material: number): MotionWorld => ({
 
 describe('the round\'s muzzle effects (FUN_005c5340, research 89 section 4)', () => {
   it('muzzle_m4SD runs shell_eject and shell_smoke_med and no flash; muzzle_m4 adds flash_fire_hider; the _zoom variants show a light or nothing', () => {
-    expect(ops('muzzle_m4SD')).toEqual([{ op: 'call', anim: 'shell_eject' }, { op: 'call', anim: 'shell_smoke_med' }]);
+    expect(ops('muzzle_m4SD')).toEqual([{ op: 'call', anim: 'shell_eject', inherits: true }, { op: 'call', anim: 'shell_smoke_med', inherits: true }]);
     expect(calledPrograms(programs, 'muzzle_m4SD')).toEqual(new Set(['muzzle_m4SD', 'shell_eject', 'shell_smoke_med']));
     expect([...calledPrograms(programs, 'muzzle_m4')].sort()).toEqual(['flash_fire_hider', 'muzzle_m4', 'shell_eject', 'shell_smoke_med']);
     expect(ops('muzzle_m4SD_zoom').map((o) => (o as { anim: string }).anim)).toEqual(['zoom_fire_silent', 'shell_smoke_med']);
@@ -79,12 +79,17 @@ describe('the casing (shell_eject: OBJECT_MOTION, FUN_00262690 / FUN_00261370)',
     expect(cheap.flags & (MOTION.FLOOR_PROBE | MOTION.LINE_PROBE)).toBe(0);
   });
 
-  it('flies out at 18.6-26.1 units a second (25-35 along an unnormalised 30-degree zenith), up, under -98', () => {
-    const slow = launchMotion(full, [0, 0, 0], null, () => 0, -98, 0.14);
-    const fast = launchMotion(full, [0, 0, 0], null, () => 1 - 1e-12, -98, 0.14);
-    expect(Math.hypot(...slow.velocity)).toBeCloseTo(18.63, 2);
-    expect(Math.hypot(...fast.velocity)).toBeCloseTo(26.09, 2);
-    expect(slow.velocity[1]).toBeCloseTo(25 / 3, 9);
+  it('flies out at 25-35 units a second in its caller\'s frame (the direction normalised there: LATER 1952 M2), up, under -98', () => {
+    // The casing's frame is its caller (-6), always found on the page: `FUN_00269d40` normalises the turned direction
+    // (D4:L120856-120891). With no frame the 30-degree zenith's unnormalised length stays (18.6-26.1, the pin before M2).
+    expect(full.frame).toBe(NODE_CALLER);
+    const one: [number, number, number][] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    const slow = launchMotion(full, [0, 0, 0], one, () => 0, -98, 0.14);
+    const fast = launchMotion(full, [0, 0, 0], one, () => 1 - 1e-12, -98, 0.14);
+    expect(Math.hypot(...slow.velocity)).toBeCloseTo(25, 6);
+    expect(Math.hypot(...fast.velocity)).toBeCloseTo(35, 6);
+    expect(slow.velocity[1]).toBeCloseTo(25 * Math.sin(Math.atan2(1 / 3, 2 / 3)), 6);
+    expect(Math.hypot(...launchMotion(full, [0, 0, 0], null, () => 0, -98, 0.14).velocity)).toBeCloseTo(18.63, 2);
     expect(slow.accel).toEqual([0, -98, 0]);
   });
 
@@ -102,7 +107,7 @@ describe('the casing (shell_eject: OBJECT_MOTION, FUN_00262690 / FUN_00261370)',
       for (let k = 0; k < 10 && !hit; k++) hit = stepMotion(full, s, 1 / 60, floor(byte(name)))[0] ?? null;
       expect(hit, name).not.toBeNull();
       expect(hit!.entry?.sound ?? null, name).toBe(sound);
-      // Straight down onto a level floor: `1 - (1 - e)|r.n|` is e; the rest of the tick's gravity follows it.
+      // Straight down onto a level floor: `1 - (1 - e)|v̂.n|` is e; the rest of the tick's gravity follows it.
       expect(s.velocity[1], name).toBeLessThanOrEqual(100 * e + 1e-6);
       expect(s.velocity[1], name).toBeGreaterThan(100 * e - 98 / 60 - 1e-6);
     }
@@ -153,10 +158,14 @@ describe('the explosions (research 85 section 7.2, research 89 sections 9-10)', 
     const m = motions('FRAG_sparks')[0]!;
     expect(m.flags & MOTION.FIXED_LAUNCH).toBe(MOTION.FIXED_LAUNCH);
     expect(m.direction.map((v) => +v.toFixed(3))).toEqual([0, 0.556, -0.444]);
+    // Frame 0: the file's own v / a at +0x24 / +0x30 (LATER 1952 M3, D4:L117346-117347), which on Frostfire's archive
+    // are 0 and +0x54 times block A's -200 to the f32; gravity joins under flag 0x2 (M1, D4:L117426-117429).
     const s = launchMotion(m, [0, 0, 0], null, () => 0, -98, 0);
+    expect(m.flags & MOTION.TERMINAL).toBe(MOTION.TERMINAL);
     expect(s.velocity).toEqual([0, 0, 0]);
-    expect(s.accel[1]).toBeCloseTo(m.direction[1] * -200 - 98, 6);
-    expect(s.accel[2]).toBeCloseTo(m.direction[2] * -200, 6);
+    expect(s.accel).toEqual([m.fixedAccel[0], m.fixedAccel[1] - 98, m.fixedAccel[2]]);
+    expect(m.fixedAccel[1]).toBeCloseTo(m.direction[1] * -200, 4);
+    expect(m.fixedAccel[2]).toBeCloseTo(m.direction[2] * -200, 4);
   });
 });
 
@@ -303,15 +312,16 @@ describe(`Crossroads' bridge programs, on the disc's bytes (XR-01; research 213 
       expect(fires.map((c) => [c.offset, c.size])).toEqual([[28, 44], [84, 44]]);
       // The node byte (+8) is an index into the animation's references: damage_point2, then damage_point 0.1 s later.
       expect(fires.map((c) => anim(site).nodeRefs[(c.op as { node: number }).node]!.name)).toEqual(['damage_point2', 'damage_point']);
+      // MP72 MZANIM's +9 is 0; direction +0x20 is (-0, 0, -1), including the sign bit (research 213 section 2.2).
       expect(fires.map((c) => c.op)).toEqual([
-        { op: 'fireWeapon', weapon: 'MPBOMB', ammo: 'MPBOMB Ammo', node: 2, f1: 0.001, f2: 0.01 },
-        { op: 'fireWeapon', weapon: 'MPBOMB', ammo: 'MPBOMB Ammo', node: 3, f1: 0.001, f2: 0.01 },
+        { op: 'fireWeapon', weapon: 'MPBOMB', ammo: 'MPBOMB Ammo', node: 2, f1: 0.001, f2: 0.01, directionNode: 0, direction: [-0, 0, -1] },
+        { op: 'fireWeapon', weapon: 'MPBOMB', ammo: 'MPBOMB Ammo', node: 3, f1: 0.001, f2: 0.01, directionNode: 0, direction: [-0, 0, -1] },
       ]);
     }
     // The base's one command fires at the caller's node: FUN_002c1c30 hands in the planted bomb's (research 171 s8).
     const base = at('base_explosion1');
     expect(base.map((c) => [c.offset, c.set, c.cmd, c.size])).toEqual([[28, 0, 57, 44]]);
-    expect(base[0]!.op).toEqual({ op: 'fireWeapon', weapon: 'MPBOMB', ammo: 'MPBOMB Ammo', node: NODE_CALLER, f1: 0.001, f2: 0.01 });
+    expect(base[0]!.op).toEqual({ op: 'fireWeapon', weapon: 'MPBOMB', ammo: 'MPBOMB Ammo', node: NODE_CALLER, f1: 0.001, f2: 0.01, directionNode: 0, direction: [-0, 0, -1] });
   });
 
   it.skipIf(!MP72)('seal_demo_site1 / terrorist_demo_site1: destroyed on, parts on, healthy off at 240/248/256; the two .EXP_1 and three .EXP_DISTANT follow waits 0.15/0.5/0.7/0.9', () => {

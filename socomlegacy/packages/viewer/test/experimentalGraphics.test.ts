@@ -100,7 +100,7 @@ describe('experimental graphics are an isolated test-room preview', () => {
     expect(experimentalAssets.detailStrength.value).toBe(1);
     expect(experimentalAssets.detailRangeSq).toBe(1);
     document.querySelector<HTMLButtonElement>('[data-experimental]')!.click();
-    // Craig's defaults: the mip bias on at -1 (2026-10-08); the detail adjustment on at strength 0.55 and distance 1.60 (2026-10-11, H135)
+    // Scotho's defaults: the mip bias on at -1 (2026-10-08); the detail adjustment on at strength 0.55 and distance 1.60 (2026-10-11, H135)
     expect(experimentalAssets.mipBias.value).toBe(-1);
     expect(experimentalAssets.detailStrength.value).toBe(0.55);
     expect(experimentalAssets.detailRangeSq).toBeCloseTo(1.6 ** 2, 12);
@@ -138,7 +138,7 @@ describe('experimental graphics are an isolated test-room preview', () => {
     expect(experimentalAssets.characterAmbient.value).toBe(1);    // nothing before Experimental is chosen
     expect(experimentalAssets.characterDirectional.value).toBe(1);
     document.querySelector<HTMLButtonElement>('[data-experimental]')!.click();
-    // Craig's defaults (2026-10-08): on, ambient 0.8, directional 1.25
+    // Scotho's defaults (2026-10-08): on, ambient 0.8, directional 1.25
     expect(experimentalAssets.characterAmbient.value).toBe(0.8);
     expect(experimentalAssets.characterDirectional.value).toBe(1.25);
     const directional = document.getElementById('exp-characterDirectional') as HTMLInputElement;
@@ -172,7 +172,7 @@ describe('experimental graphics are an isolated test-room preview', () => {
     (document.getElementById('exp-enabled') as HTMLInputElement).click();
     expect(seen.at(-1)).toMatchObject({ enabled: true, sharpness: 0.8 });
   });
-  it('starts with Craig’s bloom settings and preserves them across the global bypass', async () => {
+  it('starts with Scotho’s bloom settings and preserves them across the global bypass', async () => {
     const { mountExperimentalGraphics } = await import('../src/experimentalGraphics');
     const ui = new Ui(); const previewLook = ui.onLook();
     const seen: unknown[] = [];

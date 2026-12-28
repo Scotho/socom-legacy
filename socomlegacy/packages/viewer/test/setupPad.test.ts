@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { crossTaken, GamePad, PAD_SELECTION_KEY, takeCrossPress } from '../src/setupPad';
 import { padInput } from '../src/gamepad';
+import { padActuator } from '../src/rumble';
 import { attachMenuInput } from '../src/menuInput';
 import { defaultController, SETUP_KEY, setControllerStanceMode } from '../src/startupSettings';
 import { calibrateStick, padKey, resolveConflict } from '../src/controllerInput';
@@ -302,5 +303,21 @@ describe('OA-3: a vanished pad clears the taken-Cross mask', () => {
     expect(g.poll(src)?.buttons[0]?.pressed).toBe(true);
     off();
     press(p1); g.poll(src);
+  });
+});
+
+// B068: the original's pad tick reads a port and sends the motors to that same port (r0004 `FUN_002f7920` D4:L200028-200035).
+describe('B068: the pad the game reads is the pad that rumbles', () => {
+  it('pad 1 chosen, pad 0 idle before it: after the poll the rumble output is pad 1\'s motor', () => {
+    const motor = () => ({ effects: ['dual-rumble'], playEffect: async () => 'complete' });
+    const p0 = { ...pad(0), vibrationActuator: motor() }, p1 = { ...pad(1), vibrationActuator: motor() };
+    const src = source([p0, p1]);
+    localStorage.setItem(PAD_SELECTION_KEY, padKey(p1));
+    const g = new GamePad({ waitForRest: false });
+    g.poll(src);
+    expect(padActuator(src)).toBe(p1.vibrationActuator);
+    localStorage.setItem(PAD_SELECTION_KEY, padKey(p0));                        // chosen again over a running match
+    g.poll(src);
+    expect(padActuator(src)).toBe(p0.vibrationActuator);
   });
 });

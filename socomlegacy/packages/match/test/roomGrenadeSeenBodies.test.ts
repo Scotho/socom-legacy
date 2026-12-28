@@ -9,7 +9,7 @@ import { Room, type Conn } from '../src/room';
  * capped by `rewindCapTicks`) -- not at the room's present. In the original the thrower's console flies its own grenade
  * (research 193 s2.3, s4.3), so by inference one that clears a teammate on the thrower's screen clears them.
  *
- * The case (match 5774-3-1796182859881, Crossroads, tick 11427): a teammate jumping into the line. The thrower's page drew
+ * The case (Crossroads): a teammate jumping into the line. The thrower's page drew
  * him ~100 ms back and the grenade cleared him; the room met him at its present, bounced it back and killed the thrower.
  * Re-flown on the map's hull and the posed boxes: the room's present bounces, 5 ticks back or more clears.
  */

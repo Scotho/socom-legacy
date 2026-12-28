@@ -30,6 +30,8 @@ describe('LR-35: "Play SOCOM II" from one constant', () => {
     expect(prompts(ctl.S, ctl.A).find((x) => x.k === 'cross')?.label).toBe(PLAY_LABEL);
   });
   it('the legend\'s need words name the item by the same constant', () => {
-    for (const w of Object.values(PLAY_NEED_WORDS)) expect(w.startsWith(`${PLAY_LABEL}: `), w).toBe(true);
+    const { checking, ...needs } = PLAY_NEED_WORDS;
+    expect(checking, 'KEPT-DISC-WAIT (LATER 3239): nothing is known to be needed yet').toBe(PLAY_LABEL);
+    for (const w of Object.values(needs)) expect(w.startsWith(`${PLAY_LABEL}: `), w).toBe(true);
   });
 });

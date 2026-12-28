@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { setBodyMerge } from '../src/bodyMerge';
+import { NODE_ORDER } from '../src/bodyNodeOrder';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -127,10 +129,29 @@ describe.skipIf(!dressed)('Frostfire\'s SEAL as the game dresses it (served tree
 
   it('draws as a three SkinnedMesh whose bind pose is the identity pose: every bone matrix is the placement', async () => {
     const m = await loaded();
-    const view = buildBody(m.body!, m, DEFAULT_LIGHTING);
+    // P-1b: the merge is on by default -- the 7 skinned pieces are one merged draw on the one skeleton; the per-piece
+    // count below is the switch-off path's
+    const merged = buildBody(m.body!, m, DEFAULT_LIGHTING);
+    const mergedSkinned = merged.group.getObjectsByProperty('isSkinnedMesh', true) as SkinnedMesh[];
+    expect(mergedSkinned.length).toBeLessThan(7);
+    expect(new Set(mergedSkinned.map((s) => s.skeleton)).size).toBe(1);
+    setBodyMerge(false);
+    let view: ReturnType<typeof buildBody>;
+    try { view = buildBody(m.body!, m, DEFAULT_LIGHTING); } finally { setBodyMerge(true); }
     view.group.updateMatrixWorld(true);
     const skinned = view.group.getObjectsByProperty('isSkinnedMesh', true) as SkinnedMesh[];
     expect(skinned).toHaveLength(7);
+    // J46 (2), the merged-path twin: the merged draws hold exactly the pieces the seven held, in STORED NODE ORDER (the
+    // seven are built in stored order; the merged draws taken by their node index), on the same bones, with the same
+    // vertex and index counts summed -- the positions concatenated in that order are the seven's, value for value.
+    const byOrder = [...mergedSkinned].sort((a, b) => (a.userData[NODE_ORDER] as number) - (b.userData[NODE_ORDER] as number));
+    const cat = (ms: SkinnedMesh[]) => ms.flatMap((x) => [...(x.geometry.getAttribute('position').array as Float32Array)]);
+    expect(cat(byOrder)).toEqual(cat(skinned));
+    const sum = (ms: SkinnedMesh[], f: (x: SkinnedMesh) => number) => ms.reduce((a, x) => a + f(x), 0);
+    expect(sum(byOrder, (x) => x.geometry.getAttribute('position').count)).toBe(sum(skinned, (x) => x.geometry.getAttribute('position').count));
+    expect(sum(byOrder, (x) => x.geometry.index!.count)).toBe(sum(skinned, (x) => x.geometry.index!.count));
+    expect(byOrder[0]!.skeleton.bones.map((b) => b.name)).toEqual(skinned[0]!.skeleton.bones.map((b) => b.name));
+    merged.dispose();
     const skeleton = skinned[0]!.skeleton;
     expect(skeleton.bones).toHaveLength(26);
     expect(skeleton.bones.map((b) => b.name).slice(0, 3)).toEqual(['skel_root', 'hips', 'rthigh']);

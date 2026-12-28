@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CollisionOwner, GridParams, SpawnSlot, WorldPoly } from '@s2u/scene';
 import {
   Button, cameraLook, centreClaim, encodeCommands, EYE_HEIGHT, faceToward, groundGrid, packGround, PROTOCOL_VERSION, readMotionTable,
-  STANCE_CODES, type ClientEvent, type Command, type ServerEvent, type SimClips, type SimMap,
+  ringFor, STANCE_CODES, type ClientEvent, type Command, type ServerEvent, type SimClips, type SimMap,
 } from '../../viewer/src/sim';
 import { fireCapability } from '../../viewer/src/net/fireCapability';
 import { GATE_MOTION_RECORDS } from '../../viewer/test/helpers/gateTable';
@@ -63,7 +63,7 @@ function duel() {
     }
   };
   const feet = (): V3 => { const s = p.sim.walker.state; return [s.x, s.y, s.z]; };
-  // The facing staged as the room would set it (`allowSnap`, as roomHostageOrderEye does): an instant turn toward the
+  // The facing staged as the room would set it (`allowSnap`, as another test does): an instant turn toward the
   // point is past the stick's law, and LATER 14's grace no longer lays a new mover's far look as given.
   const face = (): void => { look = faceToward({ feet: feet(), posture: p.sim.walker.posture }, point); p.sim.allowSnap(); run(2); };
   /** The page's round named for command `at` (the last run by default), down the cone's centre at the point. */
@@ -76,9 +76,15 @@ function duel() {
   };
   const shoot = (ev: Fire = claim()): void => room.text(1, ev);
   const rounds = (): number => p.mags[0].rounds();
+  /**
+   * ROOM-KEEPS-REFUSED-ROUND-SPENT (S6's room half, 2026-12-16): a round refused 'nofire' is kept spent on the room's
+   * ring as its page keeps it, so a round every command through a clip would run a magazine dry and turn its later
+   * refusals into 'reload or empty'; the clip cases' magazine is deep enough that it never does.
+   */
+  const deep = (): void => { (p as unknown as { mags: unknown[] }).mags[0] = ringFor({ ...p.records[0], magazine: 1000 }); };
   /** One command carrying the stance press. */
   const press = (stance: 'stand' | 'crouch' | 'prone'): void => run(1, { buttons: Button.Stance, stance: STANCE_CODES.indexOf(stance) });
-  return { room, p, run, face, claim, shoot, rounds, press };
+  return { room, p, run, face, claim, shoot, rounds, press, deep };
 }
 type Duel = ReturnType<typeof duel>;
 
@@ -89,8 +95,9 @@ function settle(d: Duel): void {
 }
 
 describe('the fire permission at the command, in the room (PF-17; PF.R36)', () => {
-  it("a round at a command inside stand -> prone is dropped 'nofire' and consumes no round; the first command past crouch -> prone's 0.8 fires", () => {
+  it("a round at a command inside stand -> prone is dropped 'nofire' and kept spent as its page keeps it (S6's room half; was: consumes no round); the first command past crouch -> prone's 0.8 fires", () => {
     const d = duel();
+    d.deep();
     d.face();
     const before = d.rounds();
     d.press('prone');
@@ -98,25 +105,31 @@ describe('the fire permission at the command, in the room (PF-17; PF.R36)', () =
     expect(d.p.cone.frame(d.p.sim.seq)!.fire).toBe(false);
     d.shoot(); d.run(1);
     expect(d.room.takeDrops()).toEqual({ 'fire: nofire': 1 });
-    expect(d.rounds()).toBe(before);
-    // Through the rest of the clip: every command refused.
-    while (d.p.sim.walker.action?.name === 'standToProne') { d.shoot(); d.run(1); }
+    expect(d.rounds()).toBe(before - 1);                           // ROOM-KEEPS-REFUSED-ROUND-SPENT: kept spent, as on the page
+    // Through the rest of the clip: every command refused, each round kept spent.
+    let shots = 1;
+    while (d.p.sim.walker.action?.name === 'standToProne') { d.shoot(); d.run(1); shots++; }
     expect(Object.keys(d.room.takeDrops() ?? {})).toEqual(['fire: nofire']);
-    expect(d.rounds()).toBe(before);
+    expect(d.rounds()).toBe(before - shots);
 
-    // Crouched, then down: the rounds before 0.8 refused, the first command past it takes the round.
+    // Crouched, then down: the rounds before 0.8 refused, the first command past it takes the round (taken: no drop).
     d.press('crouch'); settle(d);
     d.face();
     expect(d.p.sim.walker.stance).toBe('crouch');
     d.press('prone');
     expect(d.p.sim.walker.action?.name).toBe('crouchToProne');
-    let refused = 0;
-    for (let i = 0; i < 120 && d.rounds() === before; i++) {
+    const crouched = d.rounds();
+    let refused = 0, took = false;
+    const drops: Record<string, number> = {};
+    for (let i = 0; i < 120 && !took; i++) {
+      d.room.takeDrops();
       d.shoot(); d.run(1);
-      if (d.rounds() === before) refused++;
+      const dd = d.room.takeDrops();
+      if (dd === null) took = true;
+      else { refused++; for (const [k, n] of Object.entries(dd)) drops[k] = (drops[k] ?? 0) + n; }
     }
-    expect(d.rounds()).toBe(before - 1);
-    const drops = d.room.takeDrops();
+    expect(took).toBe(true);
+    expect(d.rounds()).toBe(crouched - refused - 1);                 // each refused round kept spent, the taken one spent
     expect(drops).toEqual({ 'fire: nofire': refused });
     const taken = d.p.sim.seq - 1;                                // the round named the command before the last run
     const f = d.p.cone.frame(taken)!, prev = d.p.cone.frame(taken - 1)!;
@@ -154,7 +167,7 @@ describe('the fire permission at the command, in the room (PF-17; PF.R36)', () =
     d.room.takeDrops();
     d.shoot(); d.run(1);
     expect(d.room.takeDrops()).toEqual({ 'fire: nofire': 1 });
-    expect(d.rounds()).toBe(left);
+    expect(d.rounds()).toBe(--left);                               // ROOM-KEEPS-REFUSED-ROUND-SPENT: kept spent (was: left)
     while ((d.p.cone.frame(d.p.sim.seq)!.motion?.phase ?? 1) <= 0.3) d.run(1);
     expect(d.p.sim.walker.action?.name).toBe('landHard');
     d.shoot(); d.run(1);
@@ -187,6 +200,6 @@ describe('the fire permission at the command, in the room (PF-17; PF.R36)', () =
     expect(fireCapability(d.p.sim.walker, d.p.sim.moves, false, TABLE).fire).toBe(true);     // the present allows
     d.shoot(late); d.run(1);
     expect(d.room.takeDrops()).toEqual({ 'fire: nofire': 1 });
-    expect(d.rounds()).toBe(before - 1);
+    expect(d.rounds()).toBe(before - 2);                           // ROOM-KEEPS-REFUSED-ROUND-SPENT: kept spent (was: before - 1)
   });
 });

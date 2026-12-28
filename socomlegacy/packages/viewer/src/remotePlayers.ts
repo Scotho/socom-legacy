@@ -1,11 +1,11 @@
 import { releaseRenderObjects } from './renderRelease';
-import { escorteeSnapshot, remoteBodyAction, remoteLauncherInHand, turretRefusedLauncher, launcherClipsVetoed, isLauncherClip, firstLauncher, REMOTE_RESPAWN_REBUILD_READING, escorteeTilts, remoteTiltStep, LANDING_CLIP_ACTIONS, stepFlinch, pushOver } from './remotePoseRules';
+import { escorteeSnapshot, remoteBodyAction, remoteLauncherInHand, turretRefusedLauncher, launcherClipsVetoed, isLauncherClip, firstLauncher, REMOTE_RESPAWN_REBUILD_READING, escorteeTilts, remoteTiltStep, LANDING_CLIP_ACTIONS, stepFlinch, pushFlinch, pushOver, type OneShot } from './remotePoseRules';
 export { escorteeSnapshot, remoteBodyAction, REMOTE_LAUNCHER_HAND_READING, REMOTE_LAUNCHER_TURRET_READING, remoteLauncherInHand, turretRefusedLauncher, launcherClipsVetoed, isLauncherClip, firstLauncher, REMOTE_RESPAWN_REBUILD_READING, escorteeTilts, HOSTAGE_PRONE_TILT_READING, remoteTiltStep, LANDING_CLIP_ACTIONS, stepFlinch, pushOver, type HostageProneTilt } from './remotePoseRules';
 import { deathPose, flinchPose } from './motionPose';
 export { deathPose, flinchPose } from './motionPose';
 import { remoteKitOf, remoteFootfall, footfallsHeard, type RemoteStep } from './remotePresentation';
 export { remoteKit, remoteKitOf, remoteSwap, remoteFootfall, footfallsHeard, FOOTFALL_CAP_READING, FOOTFALL_NEAREST_READING, FOOTFALL_UNBOUND_PLACEHOLDER, type RemoteStep } from './remotePresentation';
-import { Matrix4, Vector3, type Object3D, type PerspectiveCamera, type Scene } from 'three';
+import { Vector3, type Object3D, type PerspectiveCamera, type Scene } from 'three';
 import { type WeaponPoint } from '@s2u/scene';
 import type { LoadedBody } from './body';
 import { buildBody, type BodyView } from './bodyView';
@@ -30,7 +30,7 @@ import { cloneHeld } from './sights';
 import { bodyForTeam, escorteeBody, hitBodiesOfPage, type HitBodyOfPage } from './teamBody';
 import { bodyNearest, bodyRecords, bodyVolumes, rayNearest, rayRecords, stanceVolumes, type HitBody, type RecordSink, type StanceVolumes, type V3 as Vec3 } from './net/hitVolumes';
 import { HIT_POSE_MOUNT_READING } from './net/hitPose';
-import { launcherCarryMatrix } from './heldItem';
+import { hangLauncher } from './launcherHang';
 import type { Firearm } from './kit';
 import { wireKit } from './loadout';
 
@@ -126,6 +126,17 @@ interface Remote {
   kit: number[] | null;
   deadFor: number; deathClip: string | null;
   /**
+   * Codex C93 (research 91 s23.2): the death's token (`TraversalPose.start`), handed with every key of its clip. `live`:
+   * heard on this page as it happened (`died`), so the first key an animator steps crosses its callbacks from phase 0
+   * (`deathPose`'s `live`) -- Codex C93b-1: spent only when an animator takes it, so a death posed before the page's
+   * clips came, or stepped before the body's animator was built, still crosses its start. Not live: a replay seek's
+   * re-lay of a copy already drawn (`hydrateCorpse`; `deathPose`'s `relaid`, C93b-3): its first key crosses nothing
+   * behind it. Null for a corpse first seen dead -- a joiner's (`hydrateCorpse`). A copy rebuilt while dead (LATER 939,
+   * `keptDeaths`) keeps its death's token, so it draws as the copy never rebuilt: a token taken crosses nothing again on
+   * the new animator, one never taken (no key stepped before the rebuild) is crossed by the first animator that steps one.
+   */
+  deathStart?: { token: object; live: boolean } | null;
+  /**
    * PRONE-TILT (`./rootTilt`, research 217 s7): the root's tilt this page runs for the body from its own floor (the
    * floor pick under the drawn feet, `tiltFloor`) on the walker's 60 Hz tick, as the room's walker runs it for the
    * seat; absent until the body's first living frame.
@@ -152,12 +163,12 @@ interface Remote {
    * A flinch playing (`flinch`): its clip and how long it has played, or null. `pushed`: a one-shot a map program pushed
    * (`pushMotion`, a door's `Open door`), which `FUN_005a2690`'s gate does not apply to (`stepFlinch`).
    */
-  flinch: { clip: string; t: number; pushed?: true } | null;
+  flinch: OneShot | null;
   /**
    * LATER 512: the flinch a door push covered (`pushOver`), its time frozen there, played on when the push's clip has run or
    * been cut (`stepFlinch`); undefined or null: none.
    */
-  under?: { clip: string; t: number } | null;
+  under?: OneShot | null;
   /** LATER 512's re-look: the landing clip's action serial playing when a door push came (`pushOver`), or null: none. */
   coverLand?: number | null;
   /** The weapons' named points (the muzzle's `firepoint`), rifle and pistol. */
@@ -188,6 +199,8 @@ interface Remote {
   /** SIGHT-POINTS: the tree's first node named `neck` (`neckAt`), or null for none, as of the tree's version `neckTree`. */
   neckNode?: Object3D | null;
   neckTree?: number;
+  /** BODY-SHADE: the room's tick this body is drawn at this frame (`frame`'s `drawnTick`, a watched body's own), or none. */
+  drawnTick?: number | null;
   /** CPS bodies: the walk its play reads each frame (`remoteWalk`), made once (was: a new one a body a frame). */
   walk?: RemoteWalk;
   /** PV-5b: drawn but hidden by the player's view alone (`RemotePlayers.setPovHidden`): its weapon's node still answers. */
@@ -198,8 +211,14 @@ interface Remote {
 type RemoteWalk = Parameters<Play['frame']>[1];
 
 /** CPS bodies (a browser adaptation): a body's walk, read at each call -- the snapshot is the body's current one. */
-function remoteWalk(r: Remote): RemoteWalk {
-  return { snapshot: () => r.snap, view: () => 'third' };
+function remoteWalk(r: Remote, placeAt: (tick: number) => readonly [number, number, number] | null): RemoteWalk {
+  return { snapshot: () => r.snap, view: () => 'third', drawnTick: () => r.drawnTick, placeAt };   // BODY-SHADE: the view's game frames
+}
+
+/** BODY-SHADE: the bodies' time as their source has it (`./netPage`): the room's tick each is drawn at, its place at one. */
+export interface BodyTicks {
+  tickOf(id: number): number | null;
+  placeAt(id: number, tick: number): readonly [number, number, number] | null;
 }
 
 /** CPS bodies: `headAt`'s scratch; its value is copied out before the call returns. */
@@ -914,6 +933,7 @@ export class RemotePlayers {
     this.characterKeys.delete(id);
     this.remove(id);
     this.keptDeaths.delete(id);                                  // LATER 939: the seat gone for good, its kept death with it
+    this.pendingDeaths.delete(id); this.pendingAges.delete(id);  // and a death heard or hydrated and never drawn
     this.heardQueue.delete(id);                                  // RELOAD-HITPOSE F1: the seat gone, what was heard for it
   }
 
@@ -988,6 +1008,13 @@ export class RemotePlayers {
   }
 
   /**
+   * BODY-SHADE (`./bodyShade` `BODY_SHADE_TICK_ORDER_READING`): where the bodies' game frames are read from, each frame's
+   * own (`./netPage`); none (a test, the lite engine): by `frame`'s `drawnTick` and the places drawn. The shade's alone.
+   */
+  setBodyTicks(source: BodyTicks | null): void { this.bodyTicks = source; }
+  private bodyTicks: BodyTicks | null = null;
+
+  /**
    * One frame: every body at its interpolated state, in its clip. PAR-34 (research 252 s3; ACT.R8): `real` is the frame's
    * real seconds (`./frameTime`, through `NetPage.frame`; default `dt`), which the timed fades count -- a corpse's rule
    * (`corpseShownS`, `fadeAge`; NU-4: none for another seat's, which lies until its seat is alive) and a rescued
@@ -1036,7 +1063,7 @@ export class RemotePlayers {
       // The `kill` event (reliable, no tick) arrives about INTERP_DELAY_MS (`./net/client`) before the body is drawn
       // dead, as the flinch's does (FLINCH_LAYER_PLACEHOLDER): an older alive snapshot keeps the clip `died()` set; only
       // a dead-to-alive change, a respawn, clears it (ported from Chris's browser-beta-v5, d578f347).
-      if (r.snap.alive) { r.deadFor = 0; r.fadeAge = 0; if (wasDead || r.restored) r.deathClip = null; } else { r.deadFor += dt; r.fadeAge += real; }
+      if (r.snap.alive) { r.deadFor = 0; r.fadeAge = 0; if (wasDead || r.restored) { r.deathClip = null; r.deathStart = null; } } else { r.deadFor += dt; r.fadeAge += real; }
       r.restored = false;                                         // LATER 939: only the rebuilt copy's first frame drops a kept death
       // NU-12 B2 (research 328 R328.1, §4.3 D5; the build brief's F3, F4): the original rebuilds every copy at the round's
       // reload and at its owner's respawn (`REMOTE_RESPAWN_REBUILD_READING`), its first play `Stand` with no blend. The
@@ -1059,6 +1086,12 @@ export class RemotePlayers {
       // every event at a dead-to-alive change with no spawn counted (the review's B3: the life cannot tell it apart).
       // LATER 1709: the watched player's body on its own drawn tick (`subject`), the others on the frame's.
       const tick = subject !== undefined && b.id === subject.id ? subject.drawnTick : drawnTick;
+      const drawnAt = tick ?? this.bodyTicks?.tickOf(b.id) ?? null;  // BODY-SHADE: a replay names no `drawnTick` (`setBodyTicks`)
+      // The hub review of 6bb85cf4fe, F2 (a browser adaptation): a body the PAGE moved back from dead to alive -- its drawn
+      // tick gone back, the player's view's lead taking it as the view switches away (`NetPage.povBodies`) or a replay's
+      // seek back; a live match's ticks only go on -- is no respawn: its blood stops (the gone hook, `stopUsingNode`).
+      if (wasDead && r.snap.alive && typeof r.drawnTick === 'number' && drawnAt !== null && drawnAt < r.drawnTick) this.clipGone?.(r.view.group);
+      r.drawnTick = drawnAt;
       if (spawned) this.dropHeard(b.id, tick, counted);
       this.releaseHeard(r, tick, b.spawns);
       // The remote wake (`wade`): every SEAL body's, whether drawn or not (REMOTE_WAKE_HOSTAGE_READING: no hostage's).
@@ -1087,14 +1120,16 @@ export class RemotePlayers {
       const corpse = hostage || r.fadeAge < corpseShownS(this.rules, 'other');
       const shown = !this.ghosts.has(b.id) && (r.snap.alive || corpse) && opacity > 0;
       r.view.group.visible = shown;
-      if (!shown) continue;
+      if (!shown) { r.play.unseen?.(); continue; }   // BODY-SHADE
       if (!r.snap.alive) r.play.stopVictory();
-      if (!r.snap.alive && r.deathClip) r.snap.traversal = deathPose(r.deathClip, r.deadFor, this.clips);
+      // C93, C93b-1, C93b-3: the death's token rides every key, taken once by the animator that steps it (`deathStart`).
+      const start = r.deathStart;
+      if (!r.snap.alive && r.deathClip) r.snap.traversal = deathPose(r.deathClip, r.deadFor, this.clips, start?.live ? start.token : false, start && !start.live ? start.token : undefined);
       if (mount) r.snap.traversal = mount;                              // MAP-10b: drawn over the body's play
       if (!r.snap.alive) r.snap.dead = true;   // DEAD-HEAD-LOOK: no head look on a corpse, clip or none (FUN_00587b40)
       if (hostage) {
         // HX-2: no kit, no hands, no binoculars (HOSTAGE_HANDS_PLACEHOLDER): its own play only
-        r.play.frame(dt, r.walk ??= remoteWalk(r), camera, real);   // PAR-34 (F2): the rifle's lowering in real time
+        r.play.frame(dt, r.walk ??= remoteWalk(r, (t) => this.bodyTicks?.placeAt(r.id, t) ?? null), camera, real);   // PAR-34 (F2): the rifle's lowering in real time
         r.view.group.visible = true;
         continue;
       }
@@ -1134,7 +1169,7 @@ export class RemotePlayers {
       const hold = r.snap.alive && r.snap.hold ? `${r.snap.hold}:${r.snap.holdSerial ?? 0}` : null, first = this.caughtUp.get(r);
       this.caughtUp.set(r, first === undefined || first === hold ? hold : null);
       for (const name of r.hands.step(dt)) if (this.caughtUp.get(r) === null) this.throwCalls.push({ name, at: [r.snap.feet[0], r.snap.feet[1], r.snap.feet[2]] });
-      r.play.frame(dt, r.walk ??= remoteWalk(r), camera, real);   // PAR-34 (F2): the rifle's lowering in real time
+      r.play.frame(dt, r.walk ??= remoteWalk(r, (t) => this.bodyTicks?.placeAt(r.id, t) ?? null), camera, real);   // PAR-34 (F2): the rifle's lowering in real time
       // NU-4 B1 (research 317 s5, the review's F4): at a remote's death `FUN_00547af0` hides its item nodes
       // (D:L413122-413134, under `IsRemote`, D:L413120): the actor's +0x390 the rifle and +0x398 the pistol -- the nodes
       // `FUN_00553290` (slots 1-3, D:L419036-419056) keeps at +0x388 + 8 x slot (D:L419059), made for slots 1 and 2
@@ -1151,6 +1186,46 @@ export class RemotePlayers {
     }
     for (const id of [...this.remotes.keys()]) if (!seen.has(id)) this.remove(id);   // LATER 939: a dead one's death kept (`remove`)
     this.clock += dt; this.realClock += real;                     // LATER 939: the kept deaths' clocks, after the frame's bodies
+  }
+
+  /**
+   * Research 91 s23.2 (`./clipEffects`): where the others' bodies' clip callbacks go for their drawing -- each with its
+   * body's group and the body's id, as its clip's phase crosses it; null for none. A body made before it is set is
+   * listened to from then on (`listen`). `gone` (PR 1103's review; Codex C93): a body's group as the page destroys it --
+   * its player leaving, a side, type or appearance rebuild, a room's clear -- for the effects rooted on it to stop with
+   * it (`./clipEffects` BODY_GONE_EFFECTS_PLACEHOLDER; `./effects` `stopUsingNode`). Not at a respawn: the original hands
+   * a recycled entity's node to its animations only with the entity's +0xe1 bit 5 (`FUN_002b2310` D:L155553-155557),
+   * which CTCreate::Tick alone sets (`FUN_005dd990` D:L493188), and the copy's group is drawn on.
+   */
+  setClipCallbacks(hook: ((body: Object3D, name: string, id: number) => void) | null, gone: ((body: Object3D) => void) | null = null): void {
+    this.clipCalls = hook;
+    this.clipGone = gone;
+    if (hook) for (const r of this.remotes.values()) this.listen(r);
+  }
+  private clipCalls: ((body: Object3D, name: string, id: number) => void) | null = null;
+  private clipGone: ((body: Object3D) => void) | null = null;
+  /** The bodies `listen` has heard, each once. */
+  private readonly listened = new WeakSet<Remote>();
+
+  /**
+   * A body's one `Play.onEvent` listener (PR 1103's review: the box's five reds in `remoteFootsteps.test.ts`, a second
+   * listener on every body): made when the page hears the others' footfalls (`steps`) or draws their clip callbacks, at
+   * the body's build or once a clip hook is set, never twice; none with neither (the map viewer's watcher). Its footfalls
+   * go to `steps` (PF-25: one of the three heard this frame, alive) -- a hostage's never (HX-2) --, every callback to the
+   * clip hook as it stands.
+   */
+  private listen(r: Remote): void {
+    const steps = r.escortee === null ? this.steps : null;
+    if ((!steps && !this.clipCalls) || this.listened.has(r)) return;
+    this.listened.add(r);
+    const { id, view } = r;
+    r.play.onEvent((e) => {
+      if (e.kind === 'callback') this.clipCalls?.(view.group, e.name, id);   // research 91 s23.2 (`FUN_0028c9e0` D:L134430-134436)
+      if (!steps) return;
+      if (this.heard && !this.heard.has(id)) return;                // PF-25: not one of the three this frame
+      const step = r.snap?.alive ? remoteFootfall(e, r.snap) : null;
+      if (step) steps(id, step, r.snap!.feet, r.snap!.yaw);
+    });
   }
 
   /**
@@ -1218,6 +1293,17 @@ export class RemotePlayers {
     if (this.queueHeard(id, mark, e, life)) return;
     const r = this.remotes.get(id);
     if (r) this.applyHeard(r, e, 0);
+  }
+
+  /**
+   * LATER 810 (`./remoteAfterShot`): another body's bolt or pump worked, on its copy's own stance and speed. Answers
+   * whether there is a living body here to do it.
+   */
+  afterShot(id: number, family: ReloadItem, reloadTime: number, since: number): boolean {
+    const r = this.remotes.get(id);
+    if (!r || r.snap?.alive === false) return false;
+    r.play.remoteAfterShot?.(family, reloadTime, since);
+    return true;
   }
 
   /**
@@ -1302,7 +1388,7 @@ export class RemotePlayers {
     }
     if (e.kind === 'flinch') {
       if (r.snap?.alive === false) return;                       // a drawn corpse plays none (as the event at once did)
-      r.flinch = { clip: e.clip, t: startAt, ...(origin !== undefined ? { start: origin } : {}) }; r.under = null;
+      pushFlinch(r, e.clip, startAt, origin);
     } else { r.flinch = null; r.under = null; }
     r.play.stopRemoteReload?.(e.kind);
   }
@@ -1338,10 +1424,10 @@ export class RemotePlayers {
     const queued = this.queueHeard(id, mark, { kind: 'death' }, life);
     if (!queued) this.heardQueue.delete(id);
     if (r) {
-      r.deathClip = clip; r.deadFor = 0; r.fadeAge = 0;
+      r.deathClip = clip; r.deadFor = 0; r.fadeAge = 0; r.deathStart = { token: {}, live: true };   // C93: heard as it happened
       // LATER 1883 fold 1: under its mark, the flinch it ends is ended at the drawn death (`applyHeard`), not at the event
       if (!queued) { r.flinch = null; r.under = null; r.play.stopRemoteReload?.('death'); }   // REMOTE-RELOAD: the body is gone, and its reload clip
-    } else if (clip) this.pendingDeaths.set(id, clip);
+    } else if (clip) { this.pendingDeaths.set(id, clip); this.pendingAges.delete(id); }   // C93: played from now, live
   }
   private readonly pendingDeaths = new Map<number, string>();
   /**
@@ -1353,17 +1439,19 @@ export class RemotePlayers {
    * room chose. Dropped by the seat's leaving (`forget`), another room (`clear`), a new death heard (`died`,
    * `hydrateCorpse`) and, at the rebuilt copy's first frame, a snapshot alive (`restored`).
    */
-  private readonly keptDeaths = new Map<number, { clip: string | null; deadFor: number; fadeAge: number; at: number; realAt: number }>();
+  private readonly keptDeaths = new Map<number, { clip: string | null; deadFor: number; fadeAge: number; at: number; realAt: number; start: { token: object; live: boolean } | null }>();
   /** LATER 939: the frames' clamped and real seconds summed (`frame`), the kept deaths' clocks. */
   private clock = 0;
   private realClock = 0;
   /** LATER 939: a body's death as it is built (`add`, `addEscortee`): a kept one at its age now, else the pending pair. */
-  private deathAtBuild(id: number): { deathClip: string | null; deadFor: number; fadeAge: number; restored: boolean } {
+  private deathAtBuild(id: number): { deathClip: string | null; deadFor: number; fadeAge: number; restored: boolean; deathStart: { token: object; live: boolean } | null } {
     const k = this.keptDeaths.get(id);
     this.keptDeaths.delete(id);
-    if (k) return { deathClip: k.clip, deadFor: k.deadFor + (this.clock - k.at), fadeAge: k.fadeAge + (this.realClock - k.realAt), restored: true };
+    if (k) return { deathClip: k.clip, deadFor: k.deadFor + (this.clock - k.at), fadeAge: k.fadeAge + (this.realClock - k.realAt), restored: true, deathStart: k.start };
     const age = this.pendingAges.get(id) ?? 0;
-    return { deathClip: this.pendingDeaths.get(id) ?? null, deadFor: age, fadeAge: age, restored: false };
+    // C93: a death heard before the body was built (`died`: no age) is live; a joiner's corpse (`hydrateCorpse`) is not.
+    const clip = this.pendingDeaths.get(id) ?? null;
+    return { deathClip: clip, deadFor: age, fadeAge: age, restored: false, deathStart: clip !== null && !this.pendingAges.has(id) ? { token: {}, live: true } : null };
   }
   /** PF-28: a joiner's corpse's age (seconds), for a body not drawn yet (its first snapshot follows the welcome). */
   private readonly pendingAges = new Map<number, number>();
@@ -1388,7 +1476,9 @@ export class RemotePlayers {
     this.deathsHeard.add(id);                                    // NU-11b H1 (condition 2): the welcome's corpse is a heard death
     this.keptDeaths.delete(id);                                  // LATER 939: the envelope's corpse, not a kept one
     const r = this.remotes.get(id);
-    if (r) { r.deathClip = clip; r.deadFor = ageS; r.fadeAge = ageS; r.flinch = null; return; }
+    // C93: a death before; C93b-3: on a copy already drawn (a replay seek's re-lay), a fresh viewing's token -- its first
+    // key crosses nothing behind it, whichever way the seek went (`deathPose`'s `relaid`).
+    if (r) { r.deathClip = clip; r.deadFor = ageS; r.fadeAge = ageS; r.flinch = null; r.deathStart = { token: {}, live: false }; return; }
     if (clip) this.pendingDeaths.set(id, clip); else this.pendingDeaths.delete(id);
     this.pendingAges.set(id, ageS);
   }
@@ -1551,6 +1641,7 @@ export class RemotePlayers {
     for (const name of this.gearShown.get(id) ?? []) view.setGearVisible(name, true);   // XR-06: the satchel, if carried
     this.scene.add(view.group);
     const play = new Play();
+    play.setShadeMap(map.ai);                                     // BODY-SHADE: shaded by its map's AI maps, as the own body
     play.setBody(view, loaded);
     play.setFlyToggle(true);
     // GUARD-ANIM-SET (LATER 1024): drawn on its side's anim set, as the room poses it -- a Terrorist's walk, jog, crouch idle
@@ -1575,14 +1666,9 @@ export class RemotePlayers {
       trigger: r.snap?.trigger ?? false, aiming: r.snap?.aiming ?? false,
       ...(this.raiseField ? { raised: r.snap?.raised ?? false } : {}),   // ER-2: the owner's state (byte +0x7e)
     }));
-    const steps = this.steps;
-    if (steps) {
-      play.onEvent((e) => {
-        if (this.heard && !this.heard.has(id)) return;                // PF-25: not one of the three this frame
-        const step = r.snap?.alive ? remoteFootfall(e, r.snap) : null;
-        if (step) steps(id, step, r.snap!.feet, r.snap!.yaw);
-      });
-    }
+    // Its footfalls heard (`steps`) and its clip callbacks drawn (research 91 s23.2: a head-shot death's
+    // `knife_blood_squirt`, rooted on the body's group) through its one listener.
+    this.listen(r);
     this.remotes.set(id, r);
     this.prepareBody(r);                                          // FLASH-GLOW-BODIES: compiled at its spawn (`setPrepare`)
     return r;
@@ -1600,6 +1686,7 @@ export class RemotePlayers {
     const view = buildBody(loaded, map, lighting, { unmerged: true });   // R555: a hostage fades when rescued -- built unmerged, the fade exact
     this.scene.add(view.group);
     const play = new Play();
+    play.setShadeMap(map.ai);                                     // BODY-SHADE: shaded by its map's AI maps, as the own body
     play.setBody(view, loaded);
     play.setFlyToggle(true);
     play.setAnimSet(CIV_ANIM_SET);
@@ -1613,6 +1700,7 @@ export class RemotePlayers {
     };
     this.pendingDeaths.delete(id);
     this.pendingAges.delete(id);
+    this.listen(r);                                               // research 91 s23.2: its clip callbacks, as a player's body (no footfalls)
     this.remotes.set(id, r);
     this.prepareBody(r);                                          // FLASH-GLOW-BODIES: compiled at its spawn (`setPrepare`)
     return r;
@@ -1639,7 +1727,9 @@ export class RemotePlayers {
    * NU-6 P2 (research 324 §1.6, R324.7, §6 P2): the body's rocket launcher -- `hand`, the id raised in the hand, else
    * the kit's first launcher (`firstLauncher`; the kit the firearms were hung from, else the side's type's) carried on
    * the body's `launcher` node under `spinehi` at the `launcher` gear's offset (`REMOTE_LAUNCHER_MOUNT_READING`,
-   * `./heldItem` `launcherCarryMatrix`) -- re-placed only when the id or the node changes. Its model is the kit
+   * `./heldItem` `launcherCarryMatrix`); in the hand on that body's own `launcher` node under `rhand`, which the clip's own
+   * `launcher` track poses (LATER 2397: `Play.heldNode`, `./launcherHang` -- the page's own body's one way; was the
+   * `rifle` prop, 6.301 u from the hand) -- re-placed only when the id or the node changes. Its model is the kit
    * callback's own `launcher` (`SideKit`; the map builds every rocket launcher's model, `./loadMap` `heldWeapons`), asked
    * for the body's kit, or for one with the launcher in an equipment slot when the kit holds another (a raise the kit does
    * not hold). A copy, its scope nodes as the kit's (`./sights` `cloneHeld`). Was (until F2 of the review): the callback
@@ -1664,9 +1754,7 @@ export class RemotePlayers {
     r.launcher = { id, object, place };
     if (!object) return;
     if (!node) { object.removeFromParent(); return; }
-    node.add(object);
-    (place === 'carry' ? new Matrix4().fromArray(launcherCarryMatrix()) : new Matrix4())
-      .decompose(object.position, object.quaternion, object.scale);
+    hangLauncher(object, node, place);                            // LATER 2397: the own body's one way (`./launcherHang`)
   }
 
   /** NU-6 P2: the body's launcher taken off its node. */
@@ -1681,8 +1769,11 @@ export class RemotePlayers {
     const r = this.remotes.get(id);
     if (!r) return;
     // LATER 939: a dead copy's death kept for the copy built again (`keptDeaths`); `forget` and `clear` drop it after.
-    if (r.snap && !r.snap.alive) this.keptDeaths.set(id, { clip: r.deathClip, deadFor: r.deadFor, fadeAge: r.fadeAge, at: this.clock, realAt: this.realClock });
+    if (r.snap && !r.snap.alive) this.keptDeaths.set(id, { clip: r.deathClip, deadFor: r.deadFor, fadeAge: r.fadeAge, at: this.clock, realAt: this.realClock, start: r.deathStart ?? null });
+    // A kill heard and not drawn yet (its body still alive in the delayed view): its clip waits for the copy built again.
+    else if (r.snap?.alive && r.deathClip) { this.pendingDeaths.set(id, r.deathClip); this.pendingAges.delete(id); }
     r.wake?.keeper.clear();                                       // its wake stopped and forgotten with it
+    this.clipGone?.(r.view.group);                                // PR 1103's review: the effects rooted on it stop with it (`setClipCallbacks`)
     this.dropLauncher(r);
     this.scene.remove(r.view.group);
     r.play.setWeapon(null, []);

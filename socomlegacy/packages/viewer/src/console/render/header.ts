@@ -1,8 +1,8 @@
 import { pageVersion } from '../pageVersion';
 import { donationsHeaderHtml } from '../donations';
-import { DISCORD_INVITE, DISCORD_LABEL, discordMark, GITHUB_LABEL, GITHUB_REPO, githubMark } from '../discord';
+import { DISCORD_INVITE, DISCORD_LABEL, discordMark, GITHUB_LABEL, GITHUB_REPO, githubMark } from '../communityLinks';
 import { esc, ico, shoulder } from '../icons';
-import { CATS, homeItems, SAMPLE_DATA, type Adapters, type ConsoleState } from '../state';
+import { CATS, accountItems, homeItems, SAMPLE_DATA, type Adapters, type ConsoleState } from '../state';
 import { clock24 } from './theme';
 import { ownNameShown, streamerModeOn, STREAMER_TAG_WORDS } from '../../streamerMode';
 
@@ -75,7 +75,7 @@ export function keepClock(doc: Document, h24: () => boolean): void {
  *
  * LATER 291: the pad reaches Discord as Home's last row. On a wide layout that stop is this header icon (the list row
  * is hidden). At the phone rule the list row is the stop, so the icon takes no pad ring. The GitHub icon beside it (the
- * owner, 2026-11-12, `../discord`) is the same for Home's GitHub row, the stop after Discord's -- above `GITHUB_ROW_PX`
+ * owner, 2026-11-12, `../communityLinks`) is the same for Home's GitHub row, the stop after Discord's -- above `GITHUB_ROW_PX`
  * only; up to it Home's GitHub row is the stop (`githubRow`) and this icon is not shown (`../console.css`).
  */
 function discordPad(s: ConsoleState, a: Adapters, narrow: boolean, act: 'discord' | 'github' = 'discord'): boolean {
@@ -128,10 +128,33 @@ function streamerTagHtml(): string {
   return streamerModeOn() ? `<span class="cx-streamer-tag" data-streamer-tag role="status" title="Streamer mode is on (Ctrl+Shift+S)">${STREAMER_TAG_WORDS}</span>` : '';
 }
 
-export function headerHtml(s: ConsoleState, a: Adapters, narrow = false, now: Date = new Date(), githubRow = narrow): string {
+/** Browser adaptation. Keep the action index from the account list (`accountItems`) even when the menu groups the rows. */
+function accountMenuHtml(s: ConsoleState, a: Adapters): string {
   const signedIn = a.session.signedIn();
-  // STREAMER-P1 (OT.R152, a browser adaptation): the own account name reads YOU while details are Hidden (`ownNameShown`).
-  const persona = ownNameShown(a.session.persona());
+  const persona = signedIn ? a.session.persona() : '';
+  const linked = a.linked?.menu(s, a) ?? null;
+  const name = signedIn ? ownNameShown(persona) : linked?.title ?? 'Sign in';
+  const count = linked?.count ?? '';
+  const label = signedIn ? 'Account: ' + name : linked?.label ?? 'Profile options';
+  const items = accountItems(s, a);
+  const rows = items.map((x, i) => {
+    const current = linked?.active(x.act);
+    return `<li><button type="button" data-act="profileitem" data-i="${i}"${x.act.startsWith('linked:') ? ' data-linked' : ''}${current ? ' aria-current="true"' : ''} class="${x.disabled ? 'is-disabled' : ''}">
+      ${ico(current ? 'check' : x.icon)}<span class="cx-account-menu__label">${esc(x.title)}</span>${current ? '<span class="cx-account-active">Active</span>' : ''}
+    </button></li>`;
+  });
+  const split = linked?.split(items) ?? 0;
+  const group = split ? linked!.group(rows.slice(0, split).join('')) : '';
+  return `<div class="cx-account-menu"><details data-key="account-menu"${s.accountOpen ? ' open' : ''}>
+    <summary data-act="accountmenu" aria-expanded="${s.accountOpen}" aria-controls="cx-account-actions" class="cx-player ${signedIn || linked ? '' : 'is-out'}" aria-label="${esc(label)}">
+      <span class="cx-player__tile">${ico('user')}<i class="cx-player__dot${signedIn ? ' is-on' : ''}" aria-hidden="true"></i></span>
+      <span class="cx-player__name">${esc(name)}</span>${signedIn ? '' : count}${ico('right')}
+    </summary>
+    <nav id="cx-account-actions" aria-label="Profile options">${group}<ul>${rows.slice(split).join('')}</ul></nav>
+  </details></div>`;
+}
+
+export function headerHtml(s: ConsoleState, a: Adapters, narrow = false, now: Date = new Date(), githubRow = narrow): string {
   const proto = a.data === SAMPLE_DATA && a.states
     ? '<button class="cx-proto" type="button" data-act="states" title="Prototype only: switch disc, sign-in and controller states (P)">Prototype states</button>'
     : '';
@@ -145,12 +168,6 @@ export function headerHtml(s: ConsoleState, a: Adapters, narrow = false, now: Da
   const over = s.mode === 'overlay'
     ? `<button class="cx-prompt cx-overlayclose" type="button" data-act="press" data-b="circle" data-overlay-close aria-label="${esc(label)}" title="${esc(label)}">${cap ? `<span class="cx-shoulders" aria-hidden="true">${shoulder(esc(cap))}</span>` : ''}<span class="cx-label">Back to game</span></button>`
     : '';
-  const account = `<div class="cx-account-menu"><details data-key="account-menu"${s.accountOpen ? ' open' : ''}>
-    <summary data-act="accountmenu" aria-expanded="${s.accountOpen}" aria-controls="cx-account-actions" class="cx-player ${signedIn ? '' : 'is-out'}" aria-label="${signedIn ? 'Account: ' + esc(persona) : 'Profile options'}">
-      <span class="cx-player__tile">${ico('user')}<i class="cx-player__dot${signedIn ? ' is-on' : ''}" aria-hidden="true"></i></span><span class="cx-player__name">${signedIn ? esc(persona) : 'Sign in'}</span>${ico('right')}
-    </summary>
-    <nav id="cx-account-actions" aria-label="Profile options"><ul>${homeItems('profile', s, a).map((x, i) => `<li><button type="button" data-act="profileitem" data-i="${i}" class="${x.disabled ? 'is-disabled' : ''}">${ico(x.icon)}<span class="cx-account-menu__label">${esc(x.title)}</span></button></li>`).join('')}</ul></nav>
-  </details></div>`;
   const central = a.server.centralVersion?.() ?? null;
   const version = pageVersion();                                     // LR-40 (6): the build's release, not the package's 0.1.0
   const ver = versionLabel(version, central);
@@ -168,6 +185,6 @@ export function headerHtml(s: ConsoleState, a: Adapters, narrow = false, now: Da
       ${s.mode === 'overlay' ? '' : clockHtml(now, clock24(a))}
       <a class="cx-discord${discordPad(s, a, narrow) ? ' is-focused' : ''}" href="${DISCORD_INVITE}" target="_blank" rel="noopener noreferrer" aria-label="${esc(DISCORD_LABEL)}">${discordMark()}</a>
       <a class="cx-github${!githubRow && discordPad(s, a, narrow, 'github') ? ' is-focused' : ''}" href="${GITHUB_REPO}" target="_blank" rel="noopener noreferrer" aria-label="${esc(GITHUB_LABEL)}">${githubMark()}</a>
-      ${account}
+      ${accountMenuHtml(s, a)}
     </div>`;
 }

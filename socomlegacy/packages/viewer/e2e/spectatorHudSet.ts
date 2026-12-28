@@ -170,6 +170,7 @@ export const SCOREBOARD_HIDDEN: readonly HudElement[] = [
   'panel', 'rounds', 'mags', 'icon', 'firemode', 'compass', 'marks', 'action', 'actionSides', 'actionCaption', 'timer',
   'holdBar', 'c4FuseBar', 'bar', 'name', 'box', 'range', 'spectatorInfo', 'help', 'voice',
   'timerBar',   // ESCORT-TIMER-BAR (#979): the reticle's groups off with SELECT held, so its third group's bar goes (`SCOREBOARD_HIDES`)
+  'roundScore',   // HUD-ROUND-SCORE (a browser adaptation, no original): with the info box it stands beside (`SCOREBOARD_HIDES`)
 ];
 
 /** Why each element is asked drawn or hidden: the line of research 282 or 276 §7 that says so. */

@@ -16,7 +16,8 @@ import type { ChannelListEntry } from './worldOfSocomCommands';
  * 3. `FUN_002f8ed0` (D:L197558-197586): five of the list's six filter globals read again from their valves --
  *    GameTypeFilter, GamePlayerFilter, GameSpeedFilter, FF_FILTER, LockedFilter (S:0x3f5a38 .. S:0x3f5a90; not
  *    GamePasswordFilter, which keeps the value of the last game list asked, or the start's 2, `FUN_003042b0`
- *    D:L204390-204395) -- and GameList_ExtraInfo0, PageID 1, PageSize 999 (D:L197579-197583).
+ *    D:L204390-204395) -- and GameList_ExtraInfo0, PageID 1, PageSize 999 (D:L197579-197583; r0004 asks 100,
+ *    `AUTOPLAY_LIST_PAGE_SIZE_READING`).
  * 4. `FUN_002f8fd0` (D:L197591-197655), each entry: a non-success (S:0x3f5aa0) posts MP_MEDIUS_JOIN_GAME_FAILURE
  *    (S:0x3f5ac0) and clears FilterID 1 (D:L197610-197619); a success with a world id from 0 is made a record and kept
  *    as a candidate when (D:L197629-197639): its players are fewer than MaxPlayers less the spectator slots ('D'[4]),
@@ -27,13 +28,15 @@ import type { ChannelListEntry } from './worldOfSocomCommands';
  *    `PLAYER_TIER_PARKED_READING`: no tier, no refusal); every map of its play list is held (`FUN_002e33e0`,
  *    `MISSION_AVAILABLE_READING`). The entry with EndOfList then picks (step 5) and clears FilterID 1
  *    (D:L197647-197652).
- * 5. `FUN_002f9220` (D:L197658-197715), the pick: none, MP_MEDIUS_JOIN_GAME_FAILURE. Else the candidate with the most
- *    room -- MaxPlayers less MinPlayers -- and, between equals, the smaller GenericField2 (the response time the list's
+ * 5. r0004's `FUN_00316220` (D4:L218288-218351; reading (r0004), pending review; r0001 `FUN_002f9220` D:L197658-197715),
+ *    the pick: none, MP_MEDIUS_JOIN_GAME_FAILURE. Else the candidate with the most room -- MaxPlayers less the spectator
+ *    slots less MinPlayers (D4:L218313-218316; r0001 counted the slots as room, D:L197683-197684) -- and, between equals, the smaller GenericField2 (the response time the list's
  *    PING column reads); between equals again the first in the list's order (D:L197678-197692). Its world id is kept
  *    (`DAT_0066a5f0`), its name into GAMENAMEVAR, PlayerGamePassword emptied (D:L197693-197698); then its room -- the
  *    client's room record whose world id is the game's GenericField1 (`FUN_002e4410`, D:L197699): none,
  *    MP_MEDIUS_JOIN_GAME_FAILURE; found, the random-join flag set (`DAT_0066a5e8`), MP_RANDOM_GAME_FOUND (S:0x3f5ae0) and
- *    `JoinMPRoom` with the room's name (`FUN_002e3790`, D:L197706-197710).
+ *    `JoinMPRoom` with the room's name (`FUN_002e3790`, D:L197706-197710); where that join answers 0 -- no session, or
+ *    the lobby out of state 11 -- MP_MEDIUS_JOIN_GAME_FAILURE after it (r0004 only, D4:L218343-218346).
  *
  * **The join** is the path's own: the room's JoinChannel (state 19); its success, with the flag set, queues state 15 --
  * JoinGame for the kept world id -- instead of state 11 and MP_JOIN_ROOM (`FUN_002efc80` D:L191641-191652), and state
@@ -52,8 +55,16 @@ import type { ChannelListEntry } from './worldOfSocomCommands';
 export const AUTOPLAY_CLEAR_ROOM_FILTER = { filterId: 10 } as const;
 /** Step 2's SetGameListFilter0 (`FUN_002f8e50` D:L197547-197549: field 1, operator 3, baseline 1). */
 export const AUTOPLAY_PLAYER_FILTER: GameListFilterQuery = { filterField: 1, comparisonOperator: 3, baselineValue: 1 };
-/** Step 3's GameList_ExtraInfo0 (`FUN_002f8ed0` D:L197580-197581: PageID 1, PageSize 999). */
-export const AUTOPLAY_LIST_QUERY: GameListQuery = { pageId: 1, pageSize: 999 };
+/**
+ * AUTOPLAY_LIST_PAGE_SIZE_READING: step 3's GameList_ExtraInfo0 asks PageSize 100 in r0004's cbSetGameListFilter
+ * (`r0004:0x00315ed0`, D4:L218211; PageID 1 at D4:L218210), so a game past the first 100 listed is never a candidate.
+ * r0001, superseded by r0004 (OT.R97): `FUN_002f8ed0` asked 999 (D:L197581). Atlas lead L363. On the wire to our
+ * central, whose `/lobby/game-list` pages the filtered games from PageID 1 by PageSize (1..999 accepted). [reading,
+ * pending review]
+ */
+export const AUTOPLAY_LIST_PAGE_SIZE_READING = 100;
+/** Step 3's GameList_ExtraInfo0 (r0004 `0x00315ed0` D4:L218210-218211: PageID 1, `AUTOPLAY_LIST_PAGE_SIZE_READING`). */
+export const AUTOPLAY_LIST_QUERY: GameListQuery = { pageId: 1, pageSize: AUTOPLAY_LIST_PAGE_SIZE_READING };
 /** The ClearGameListFilter0 that ends the chain (`FUN_002f8fd0` D:L197617, D:L197651: FilterID 1). */
 export const AUTOPLAY_CLEAR_PLAYER_FILTER = { filterId: 1 } as const;
 
@@ -83,7 +94,11 @@ export interface AutoplayOptions {
   rooms: () => readonly ChannelListEntry[];
   /** `DAT_0044f3c8(name, argument)`: a named event into the built dialog. */
   event: (kind: number, text: string | null) => void;
-  /** The game found (D:L197693-197698): the lobby holds it for state 15's JoinGame (`GameLobbyCommands.randomGameFound`). */
+  /**
+   * The game found, before its room is looked up: the lobby writes its nine settings valves (r0004's `FUN_00316220` ->
+   * `FUN_00316450`, D4:L218325; reading (r0004), pending review, research 265 §2.7) and holds it for state 15's JoinGame
+   * (D4:L218326-218331; r0001 D:L197693-197698) (`GameLobbyCommands.randomGameFound`).
+   */
   found: (game: GameListEntry) => void;
   /**
    * The client's clan id (`DAT_0044f59c`: GetMyClans' `FUN_002e8bd0` writes it, D:L187810-187812, and -1 on a no-clan
@@ -123,10 +138,14 @@ export function autoplayCandidate(e: GameListEntry, o: { playerFilter: number; a
   // FUN_002e3490 (the rank bits, PLAYER_TIER_PARKED_READING) and FUN_002e33e0 (the play list held, MISSION_AVAILABLE_READING) admit every game here.
 }
 
-/** Step 5's choice (`FUN_002f9220` D:L197678-197692): the most MaxPlayers less MinPlayers, then the smaller GenericField2, then the first. */
+/**
+ * Step 5's choice (r0004 `FUN_00316220` D4:L218311-218323; reading (r0004), pending review): the most MaxPlayers less the
+ * spectator slots (+0x19e, GameStats D[4]) less MinPlayers, signed and never clamped, then the smaller GenericField2, then
+ * the first. r0001's `FUN_002f9220` D:L197678-197692 has no spectator term.
+ */
 export function autoplayPick(candidates: readonly GameListEntry[]): GameListEntry | null {
   let best: GameListEntry | null = candidates[0] ?? null;
-  const room = (g: GameListEntry): number => (g.maxPlayers & 0xffff) - (g.minPlayers & 0xffff);
+  const room = (g: GameListEntry): number => (g.maxPlayers & 0xffff) - gameStatsD(g.gameStats)[4]! - (g.minPlayers & 0xffff);
   for (const c of candidates) {
     if (room(c) > room(best!) || (room(c) === room(best!) && c.genericField2 < best!.genericField2)) best = c;
   }
@@ -177,7 +196,7 @@ export class AutoplaySearch {
     }
   }
 
-  /** Step 5 (`FUN_002f9220` D:L197658-197715). */
+  /** Step 5 (r0004 `FUN_00316220` D4:L218288-218351; r0001 `FUN_002f9220` D:L197658-197715). */
   private pick(): void {
     const best = autoplayPick(this.candidates);
     this.candidates = [];
@@ -186,6 +205,7 @@ export class AutoplaySearch {
     const room = this.o.rooms().find((r) => r.mediusWorldId === best.genericField1);
     if (!room) { this.post('MP_MEDIUS_JOIN_GAME_FAILURE'); return; }
     this.post('MP_RANDOM_GAME_FOUND');
-    this.o.briefing.joinRoomForRandomGame(room.lobbyName);
+    // A join that cannot start takes the kept popup down through #803 (D4:L218344-218346); the random-join flag stays set.
+    if (!this.o.briefing.joinRoomForRandomGame(room.lobbyName)) this.post('MP_MEDIUS_JOIN_GAME_FAILURE');
   }
 }

@@ -52,7 +52,7 @@ const FLOOR: GroundData = packGround(
 interface Up { launcher: boolean; item: number | null; mounted: boolean; thermalTurret: boolean }
 
 /** The firearm on a walking body, its frame as `main.ts` orders it (`matchFirearm.test.ts` `walking`), on the kit table. */
-function walking(kit: readonly number[]) {
+function walking(kit: readonly number[], mid: number | null = null) {
   const up: Up = { launcher: false, item: null, mounted: false, thermalTurret: false };
   const scene = new Scene();
   const fly = new FlyCamera(document.createElement('canvas'));
@@ -60,7 +60,7 @@ function walking(kit: readonly number[]) {
   const loadouts = new PlayerLoadout();
   const deps: MatchFirearmDeps = {
     scene, fly, walk, play: new Play(), remote: new RemotePlayers(scene), hud: new Hud(), loadouts, view: () => null,
-    map: () => null, body: () => null, net: () => null, blocked: () => false, refreshFog: () => {}, network: () => true,
+    map: () => (mid === null ? null : { camera: { mid } } as unknown as ReturnType<MatchFirearmDeps['map']>), body: () => null, net: () => null, blocked: () => false, refreshFog: () => {}, network: () => true,
     hands: hands({
       launcherUp: () => up.launcher, itemUp: () => up.item !== null, handItem: () => up.item,
       mounted: () => up.mounted, weapon: () => (up.mounted ? 205 : null), fireMode: () => (up.mounted ? 3 : null),
@@ -101,6 +101,26 @@ describe.skipIf(ZWEAPON === null)(`R4P-110 on the page: the drawn lens follows t
     expect([w.firearm.item(), itemClass(102)]).toEqual(['rifle', 'sniper']);
     w.scopeTo(5);
     expect(w.drawn()).toEqual([5, THERMAL_LENS]);
+  });
+
+  // B343 (research 232 s2; reading, pending review): the thermal lens's animation puts the map's own far range back (r0004
+  // `FUN_00292980` D4:L145289, CAMERA_PARAMS 69 flag 2 in `to_thermal_lens_fx`); a plain scope keeps its +300.
+  it('B343: the thermal scope sees no farther than the map\'s own range, at both levels; the same rifle without 195 +300', () => {
+    const range = (kit: readonly number[]): [number, string | null, number][] => {
+      const w = walking(kit);
+      return [5, 6].map((s) => { w.scopeTo(s); return [s, w.firearm.lens(), w.firearm.renderView().farExtra]; });
+    };
+    expect(range(Q110_KIT)).toEqual([[5, THERMAL_LENS, 0], [6, THERMAL_LENS, 0]]);
+    expect(range([102, 15, 126, 126, ITEM.C4])).toEqual([[5, 'to_scope_lens_fx', 300], [6, 'to_scope_lens_fx', 300]]);
+  });
+
+  it('B343: the aim ray is capped at the map\'s bare MID under the thermal scope, at MID + 300 under a plain one', () => {
+    const cap = (kit: readonly number[]): number => {
+      const w = walking(kit, 550);
+      w.scopeTo(5);
+      return w.firearm.fire.eyeReach();
+    };
+    expect([cap(Q110_KIT), cap([102, 15, 126, 126, ITEM.C4])]).toEqual([550, 850]);
   });
 
   // (a) The order: mounted, the turret's id; a LAW or RPG-7 up, the launcher's; an item up, the item; else the slot's.

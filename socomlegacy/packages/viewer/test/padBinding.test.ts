@@ -2,12 +2,12 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { padKey } from '../src/controllerInput';
 import { CROUCH_BIND, FEATURE_BIND_BASE, LISTEN_MS, PRONE_BIND, PadBinding, reopenPressurePad, type BindingEvent, type PadBindingStore } from '../src/padBinding';
 import { PRESSURE_PAD_ID, PRESSURE_PAD_INDEX, pressurePad } from '../src/pressurePad';
-import { bindHooks, FEATURE_BINDS_KEY, featureBindsRecord, PAGE_FEATURES, parseFeatureBinds } from '../src/padExtras';
-import { PAD_SELECTION_KEY } from '../src/setupPad';
+import { bindHooks, FEATURE_BINDS_KEY, featureBindsRecord, PAGE_FEATURES, parseFeatureBinds, storedFeatureBinds } from '../src/padExtras';
+import { GamePad, PAD_SELECTION_KEY } from '../src/setupPad';
 import { PAD_BUTTON_NAMES, SETUP_KEY, defaultController, parseController, setControllerStanceMode } from '../src/startupSettings';
 
 /**
@@ -333,6 +333,29 @@ describe('padBinding: the settings beside the bindings', () => {
     }
   });
 
+  // SEPARATE puts Prone on Triangle's button (`enterSeparate`): a question about Triangle moves Prone with it, or the
+  // action that took the button would be masked by Prone in a match (`ControllerInput`).
+  it('SEPARATE: a rebind that takes, or gives, Triangle\'s button moves the Prone bind that shares it', () => {
+    for (const [listening, held, answer, want] of [
+      [0, 3, 'swap', { bound: 3, triangle: 0, prone: 0 }], [2, 3, 'swap', { bound: 3, triangle: 2, prone: 2 }],
+      [2, 3, 'replace', { bound: 3, triangle: -1, prone: -1 }],
+      [3, 2, 'swap', { bound: 2, triangle: 2, prone: 2 }], [3, 0, 'swap', { bound: 0, triangle: 0, prone: 0 }],
+    ] as const) {
+      localStorage.clear();
+      const r = rig(), how = `${listening} onto ${held}, ${answer}`;
+      r.b.frame(r.now());
+      expect(r.b.enterSeparate(), how).toBe(true);
+      expect(r.b.prone(), how).toBe(3);
+      r.b.listen(listening);
+      r.step();
+      r.step(held);
+      expect(r.b.question(), how).toMatchObject({ action: listening, physical: held });
+      r.b.answer(answer);
+      expect({ bound: r.b.actions()[listening]!.physical, triangle: r.b.actions()[3]!.physical, prone: r.b.prone() }, how).toEqual(want);
+      expect(profile()!.prone, how).toBe(want.prone);
+    }
+  });
+
   it('setProne saves under the profile; Restore defaults unbinds both', () => {
     const r = rig();
     r.b.frame(r.now());
@@ -383,6 +406,20 @@ describe('padBinding: the settings beside the bindings', () => {
  */
 describe('padBinding: the second column (BIND-COLUMN)', () => {
   const SQUARE = 2, CROSS = 0, L1 = 4, R1 = 5, R3 = 11, PS = 16;
+  it('BXR-2: only Open start menu can capture Escape and edits to other rows preserve its binding', () => {
+    const r = rig();
+    r.b.frame(r.now());
+    const start = FEATURE_BIND_BASE + PAGE_FEATURES.findIndex(f => f.id === 'startMenu');
+    expect(r.b.bindName(start)).toBe('Open start menu');
+    r.b.listen(start, 0); key('KeyP');
+    expect(r.b.slotName(start, 0)).toBe('Key P');
+    r.b.listen(start, 0); key('Escape');
+    expect(r.b.slotTrigger(start, 0)).toEqual({ kind: 'key', code: 'Escape' });
+    r.b.listen(MIC, 0); key('Escape');
+    expect(r.b.listening()).toBe(MIC);
+    key('KeyM');
+    expect(storedFeatureBinds().startMenu[0]).toEqual({ kind: 'key', code: 'Escape' });
+  });
   const MIC = FEATURE_BIND_BASE + PAGE_FEATURES.findIndex((f) => f.id === 'mic');
   const stored = (): { version: number; second: unknown[]; primaryKeys: unknown[]; notCarried: unknown[] } | null => {
     for (let i = 0; i < localStorage.length; i++) {
@@ -557,6 +594,14 @@ describe('padBinding: the second column (BIND-COLUMN)', () => {
   });
 });
 
+/** A Sony 48-byte USB report 1 (`../src/pressurePad` `pressureReport`): sticks centred, and Triangle pressed firmly or nothing down. */
+function ds3Report(down?: 'triangle'): DataView {
+  const d = new DataView(new ArrayBuffer(48));
+  for (const i of [5, 6, 7, 8]) d.setUint8(i, 128);
+  if (down) { d.setUint8(21, 0xff); d.setUint8(2, 0x10); }
+  return d;
+}
+
 /**
  * LATER 2013 (i) (DS3-SXS-ROWS; product track, a browser adaptation, OT.R28): on load a DualShock 3 this origin was
  * already granted is re-opened (`pressurePad.reopen`, `getDevices()`, no chooser) and re-selected as the page's pad the
@@ -565,8 +610,9 @@ describe('padBinding: the second column (BIND-COLUMN)', () => {
 describe('padBinding: the granted DualShock 3 re-opened on load (LATER 2013 (i))', () => {
   const ds3 = () => ({
     vendorId: 0x054c, productId: 0x0268, opened: false,
+    send: (_e: { reportId: number; data: DataView }): void => {},
     async open() { this.opened = true; }, async close() { this.opened = false; },
-    addEventListener() {}, removeEventListener() {},
+    addEventListener(_t: string, cb: (e: { reportId: number; data: DataView }) => void) { this.send = cb; }, removeEventListener() {},
     async receiveFeatureReport() { return new DataView(new ArrayBuffer(8)); }, async sendReport() {},
   });
   const access = (devices: unknown[]) => {
@@ -579,14 +625,18 @@ describe('padBinding: the granted DualShock 3 re-opened on load (LATER 2013 (i))
     const store = memoryStore();
     store.save(PAD_SELECTION_KEY, 'auto');
     const selected: string[] = [];
-    const a = access([ds3()]);
+    const device = ds3();
+    const a = access([device]);
     expect(await reopenPressurePad({ access: a.hid, store, pad: { select: (k) => { selected.push(k); } } })).toBe(true);
     const key = `${PRESSURE_PAD_INDEX}:${PRESSURE_PAD_ID}`;
     expect(store.m.get(PAD_SELECTION_KEY)).toBe(key);
     expect(selected).toEqual([key]);
     expect(a.requested()).toBe(0);
     expect(pressurePad.status()).not.toBe('none');
-    // the page's reader picks it: a new machine over the same store reads the pressure pad as its chosen pad
+    // the page's reader picks it, once it has given a readable report (B251; before one the normal pad is read, below): a new
+    // machine over the same store reads the pressure pad as its chosen pad
+    device.send({ reportId: 1, data: ds3Report('triangle') });
+    device.send({ reportId: 1, data: ds3Report() });
     const b = new PadBinding({ pads: { getGamepads: () => [] }, now: () => 0, store });
     b.frame(0);
     expect(b.raw?.id).toBe(PRESSURE_PAD_ID);
@@ -629,5 +679,142 @@ describe('padBinding: the granted DualShock 3 re-opened on load (LATER 2013 (i))
     expect(store.m.get(PAD_SELECTION_KEY)).toBe('0:Some pad');
     expect(selected).toEqual([]);
     expect(pressurePad.status()).toBe('none');
+  });
+});
+
+/**
+ * B251 (product track, a browser adaptation, OT.R28 -- nothing of the game): Connect kept the player's pad dead while the
+ * WebHID reader had no readable frame, because its all-zero stand-in counted as a pad. The stand-in steps back in the
+ * pad list until the first readable frame, and after a long silence when the same pad is plainly there as a normal one.
+ */
+describe('B251: a pressure connection that gives nothing leaves the normal pad working', () => {
+  const KEY = `${PRESSURE_PAD_INDEX}:${PRESSURE_PAD_ID}`;
+  const DS3_ID = 'PLAYSTATION(R)3 Controller (Vendor: 054c Product: 0268)';
+  let t = 1000;
+  beforeEach(() => { t = 1000; vi.spyOn(performance, 'now').mockImplementation(() => t); });
+  afterEach(async () => { vi.unstubAllGlobals(); await pressurePad.disconnect(); vi.restoreAllMocks(); });
+
+  /** A granted 054c:0268 device: silent until `send`. */
+  const device = (o: { collections?: unknown; feature?: () => Promise<DataView> } = {}) => ({
+    vendorId: 0x054c, productId: 0x0268, opened: false, ...(o.collections ? { collections: o.collections } : {}),
+    send: (_e: { reportId: number; data: DataView }): void => {},
+    async open() { this.opened = true; }, async close() { this.opened = false; },
+    addEventListener(_t: string, cb: (e: { reportId: number; data: DataView }) => void) { this.send = cb; }, removeEventListener() {},
+    receiveFeatureReport: o.feature ?? (async () => new DataView(new ArrayBuffer(8))), async sendReport() {},
+  });
+  const hidOf = (d: unknown) => ({ requestDevice: async () => [d], getDevices: async () => [d], addEventListener() {}, removeEventListener() {} } as never);
+  /** The same pad as the browser lists it, Cross held. */
+  const normal = (o: { id?: string; index?: number; mapping?: string; down?: number[] } = {}) => {
+    const p = { ...pad(o.id ?? DS3_ID, 17, o.mapping ?? 'standard'), index: o.index ?? 0 };
+    hold(p, ...(o.down ?? [0]));
+    return p;
+  };
+  const listed = (...pads: Pad[]) => ({ getGamepads: () => pads });
+  const game = () => new GamePad({ waitForRest: false });
+  const allZero = (p: { buttons: readonly { pressed: boolean; value: number }[]; axes: readonly number[] }): boolean => p.buttons.every((b) => !b.pressed && b.value === 0) && p.axes.every((a) => a === 0);
+
+  it('nothing sent, the pressure pad chosen: the game reads the normal pad', async () => {
+    localStorage.setItem(PAD_SELECTION_KEY, KEY);
+    await pressurePad.connect(hidOf(device()));
+    const p = game().poll(listed(normal()))!;
+    expect(p.index).toBe(0);
+    expect(p.buttons[0]!.pressed).toBe(true);
+  });
+  it('nothing sent, Automatic, and the browser lists the pad without the standard mapping: still the normal pad', async () => {
+    localStorage.setItem(PAD_SELECTION_KEY, 'auto');
+    await pressurePad.connect(hidOf(device()));
+    const g = game();
+    g.poll(listed(normal({ mapping: '' })));
+    expect(g.input.raw?.index).toBe(0);
+  });
+  it('through Connect itself: the mapping screen reads the normal pad and the choice stays the pressure pad', async () => {
+    vi.stubGlobal('navigator', { hid: hidOf(device()) });
+    const b = new PadBinding({ pads: listed(normal()), now: () => t });
+    expect(await b.connectPressure()).toBe(true);
+    b.poll();
+    expect(b.raw?.index).toBe(0);
+    expect(b.selection()).toBe(KEY);
+    expect(localStorage.getItem(PAD_SELECTION_KEY)).toBe(KEY);
+  });
+  it('reports arriving with the button order not known: the normal pad, until the firm Triangle that settles it', async () => {
+    localStorage.setItem(PAD_SELECTION_KEY, KEY);
+    const d = device(), g = game(), pads = listed(normal());
+    await pressurePad.connect(hidOf(d));
+    d.send({ reportId: 1, data: ds3Report() });
+    expect(g.poll(pads)!.index).toBe(0);
+    d.send({ reportId: 1, data: ds3Report('triangle') });
+    const p = g.poll(pads)!;
+    expect(p.id).toBe(PRESSURE_PAD_ID);
+    expect(p.buttons[3]!.pressed).toBe(true);
+  });
+  it.each([
+    ['a DsHidMini mode this reader cannot read', { collections: [{ inputReports: [{ reportId: 2 }], featureReports: [] }] }],
+    ['SXS with feature reads of a wrong length', { collections: [{ inputReports: [{ reportId: 0 }], featureReports: [{ reportId: 0 }] }] }],
+    ['SXS with refused feature reads', { collections: [{ inputReports: [{ reportId: 0 }], featureReports: [{ reportId: 0 }] }], feature: async () => { throw new Error('refused'); } }],
+  ])('%s: the normal pad, though reports arrive', async (_name, o) => {
+    localStorage.setItem(PAD_SELECTION_KEY, KEY);
+    const d = device(o);
+    await pressurePad.connect(hidOf(d));
+    for (let i = 0; i < 3; i++) { d.send({ reportId: 0, data: new DataView(new ArrayBuffer(12)) }); await new Promise((r) => setTimeout(r, 0)); }
+    const p = game().poll(listed(normal()))!;
+    expect(p.index).toBe(0);
+    expect(p.buttons[0]!.pressed).toBe(true);
+  });
+  it('a short stall keeps the zero pad; a long one hands over to the same pad; back only at rest', async () => {
+    localStorage.setItem(PAD_SELECTION_KEY, KEY);
+    const d = device(), g = game(), pads = listed(normal());
+    await pressurePad.connect(hidOf(d));
+    d.send({ reportId: 1, data: ds3Report('triangle') });
+    d.send({ reportId: 1, data: ds3Report() });
+    expect(g.poll(pads)!.id).toBe(PRESSURE_PAD_ID);
+    t += 251;
+    const stalled = g.poll(pads)!;
+    expect(stalled.id).toBe(PRESSURE_PAD_ID);
+    expect(allZero(stalled)).toBe(true);
+    t += 2748;                                            // 2999 ms after the last frame
+    expect(g.poll(pads)!.id).toBe(PRESSURE_PAD_ID);
+    t += 2;                                               // 3001 ms
+    expect(g.poll(pads)!.index).toBe(0);
+    d.send({ reportId: 1, data: ds3Report('triangle') });  // reports are back, a button held
+    expect(g.poll(pads)!.index).toBe(0);
+    d.send({ reportId: 1, data: ds3Report() });
+    expect(g.poll(pads)!.id).toBe(PRESSURE_PAD_ID);
+  });
+  it.each([
+    ['another person\'s pad alone', () => [normal({ id: 'Other pad', down: Array.from({ length: 17 }, (_, i) => i) })]],
+    ['two DualShock 3s, so neither is known to be it', () => [normal(), normal({ index: 1 })]],
+  ])('a long stall with %s: the zero pad stays', async (_name, pads) => {
+    localStorage.setItem(PAD_SELECTION_KEY, KEY);
+    const d = device(), g = game(), source = listed(...pads());
+    await pressurePad.connect(hidOf(d));
+    d.send({ reportId: 1, data: ds3Report('triangle') });
+    d.send({ reportId: 1, data: ds3Report() });
+    g.poll(source);
+    t += 3001;
+    const p = g.poll(source)!;
+    expect(p.id).toBe(PRESSURE_PAD_ID);
+    expect(allZero(p)).toBe(true);
+  });
+  it('re-opened on load with nothing sent: the normal pad, beside another person\'s standard pad too', async () => {
+    expect(await reopenPressurePad({ access: hidOf(device()) })).toBe(true);
+    expect(localStorage.getItem(PAD_SELECTION_KEY)).toBe(KEY);
+    expect(game().poll(listed(normal()))!.index).toBe(0);
+    const p = game().poll(listed(normal({ id: 'Other pad', down: [] }), normal({ index: 1 })))!;
+    expect(p.id).toBe(DS3_ID);
+    expect(p.buttons[0]!.pressed).toBe(true);
+  });
+  it('a listen under way ends when the pad read changes: no binding lands under the other pad\'s profile', async () => {
+    const d = device(), p = normal({ down: [] });
+    vi.stubGlobal('navigator', { hid: hidOf(d) });
+    const b = new PadBinding({ pads: listed(p), now: () => t, holdMs: 0 });
+    await b.connectPressure();
+    b.frame(t);
+    expect(b.listen(2)).toBe(true);
+    b.frame(t += 16);
+    d.send({ reportId: 1, data: ds3Report('triangle') });
+    b.frame(t += 16);
+    expect(b.raw?.id).toBe(PRESSURE_PAD_ID);
+    expect(b.listening()).toBe(-1);
+    expect(b.input.config.bindings).toEqual(defaultController().bindings);
   });
 });

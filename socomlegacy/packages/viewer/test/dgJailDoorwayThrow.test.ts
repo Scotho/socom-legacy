@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { FsAssetSource } from '@s2u/archive/node';
 import {
-  actorToWorldPoint, GAME_FRAME_DT, gridCast, launchGrenade, M67, ROOM_START_TIE_RENDER_GRID_ADAPTATION, stepGrenade, throwAnim, throwAnimKey,
+  actorToWorldPoint, GAME_FRAME_DT, gridCast, launchGrenade, M67, POSED_RELEASE_HAND_READING, stepGrenade, throwAnim, throwAnimKey,
   type Grid, type HullCast, type ThrowStance, type V3,
 } from '@s2u/scene';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
@@ -18,14 +18,9 @@ import type { PlaySnapshot } from '../src/walk';
 
 /**
  * DG-JAIL-DOORWAY (`DG_JAIL_DOORWAY_OWNERS_ADAPTATION`, `../src/net/startLine`; an intentional divergence approved by the
- * owner (OT.R170), on a player's report of 2026-11-28: "desert glory where you can lean in the c4 wall and throw nades ...
- * its been a glitch since og s2"; and, of the port, "looking into the corner still allow it"). Desert Glory's jail is
- * shut by its C4 wall (`access1`, research 175 section 5.1) and the walls beside it, each a HOLLOW pair of faces wound
- * outward: the C4 wall 6 u apart (z 1257 and 1263), the jail's front wall left of it 3 u (z 1257 and 1260), the
- * partition that meets them 3 u (x 1620 and 1623). A hand throw's release point is the clip's hand, up to 10.5 u out from
- * the body (`THROW_ANIMS`, research 85), and the release clearance, the hand-open cast and the grenade's flight each
- * start at the hand and meet a hull face from its front only (research 256 section 5.3; research 85 section 5.1): a body
- * pressed to one of these walls puts the hand inside it, behind every face, and the grenade leaves by the far one.
+ * owner, OT.R170; research 256 section 5.5). Desert Glory's jail is shut by its C4 wall (`access1`, research 175 section
+ * 5.1) and the walls beside it: the C4 wall's faces z 1257 and 1263, the jail's front wall left of it z 1257 and 1260,
+ * the partition that meets them x 1620 and 1623. The rule keeps a hand throw from crossing them.
  *
  * Measured here on the MP6 fixture's own polygons, with the port's own mover, clearance, hand-open cast and flight -- a
  * unit run; no browser, no capture of the original. The rule under test (`throwStartWalled`) is asked only where the
@@ -126,7 +121,7 @@ function sweep(grid: Grid, cast: HullCast, spots: readonly V3[], stance: 'stand'
     const anim = throwAnim(k.power, AIM_SIN, state);
     if (!throwClear(grid, snap, k.power, AIM_SIN) || !handOpenClear(grid, snap, k.power, AIM_SIN)) continue;
     const key = throwAnimKey(anim);
-    const posed = key ? ROOM_START_TIE_RENDER_GRID_ADAPTATION[key]?.[1] : undefined;
+    const posed = key ? POSED_RELEASE_HAND_READING[key]?.[1] : undefined;
     const hands: ['posed' | 'table', V3 | null][] = [['table', null], ...(posed ? [['posed', actorToWorldPoint(feet, yaw, posed)] as ['posed', V3]] : [])];
     for (const [hand, at] of hands) {
       const { from, velocity } = launchOf(snap, k.power, AIM_SIN, state, anim, at);
@@ -166,7 +161,7 @@ describe.skipIf(!MP6_ZDB)(`DG-JAIL-DOORWAY: no hand grenade is released through 
     return (loaded = { grid, cast: gridCast(grid, (m as { defaultMaterial?: string }).defaultMaterial ?? '') });
   };
 
-  it('the premise: under the throw\'s own checks alone, bodies pressed to these walls throw into and out of the jail', async () => {
+  it('the premise: the throws the rule is asked of, without it', async () => {
     const { grid, cast } = await map();
     const spots = reachable(grid, 'stand');
     expect(spots.length, 'spots a body reaches near the doorway').toBeGreaterThan(20);
@@ -179,7 +174,7 @@ describe.skipIf(!MP6_ZDB)(`DG-JAIL-DOORWAY: no hand grenade is released through 
       ...KINDS.filter((k) => k.stance === 'stand').map((k) => `  ${k.label}: ${by(k.label, 'posed')} from the posed hand, ${by(k.label, 'table')} from the table point`),
       `  e.g. ${bare.through.slice(0, 3).map(show).join('\n       ')}`,
     ].join('\n'));
-    expect(bare.through.length, 'throws across the wall with no rule: the glitch').toBeGreaterThan(0);
+    expect(bare.through.length, 'throws across the wall with no rule').toBeGreaterThan(0);
     // The control: from open floor, hands clear of every wall, nothing crosses (no door or gap lets a grenade by).
     const open = sweep(grid, cast, STARTS.map((s): V3 => [s.x, 50, s.z]), 'stand', false);
     expect(open.letGo, 'the open-floor throws fly').toBeGreaterThan(100);
@@ -263,13 +258,13 @@ describe.skipIf(!MP6_ZDB)(`DG-JAIL-DOORWAY: no hand grenade is released through 
     expect(walled(grid, body, hand), 'intact again').toBe(true);
   }, 60_000);
 
-  it('the rule is this doorway\'s alone: the same hand in the same wall 60 u along the jail, or from open floor, is not asked', async () => {
+  it('the rule reads its own walls and its own box', async () => {
     const { grid } = await map();
     const body = (feet: V3, yaw: number): StartBody => ({ feet, yaw, posture: 'stand', moveRoot: null, peek: 0, groundNormalY: 1 } as StartBody);
     // In the box: the middle of the C4 wall, a hand 4 u past its near face (inside the slab).
     expect(walled(grid, body([1641, 50, 1269], 0), [1641, 64, 1259]), 'a hand inside the C4 wall').toBe(true);
-    // The jail's front wall well right of the doorway (x 1720: `di_jail_3` z 1257 still stands there), outside the box.
-    expect(walled(grid, body([1720, 50, 1250], 180), [1720, 64, 1260]), 'the same wall line 60 u along: not this rule\'s').toBe(false);
+    // Outside the box (x 1720).
+    expect(walled(grid, body([1720, 50, 1250], 180), [1720, 64, 1260]), 'outside the box').toBe(false);
     // Open floor in the C4 room: nothing between the body and its hand.
     expect(walled(grid, body([1641, 50, 1292], 0), [1644, 64, 1282]), 'a hand in the open').toBe(false);
   }, 60_000);

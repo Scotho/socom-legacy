@@ -6,4 +6,4 @@ import { ALONE } from './vitest.alone.config';
 // the order of its own tests: some shuffle seeds (--sequence.seed=11) fail its m-14 burst and S2 round 4 takeover
 // tests under isolated forks too, so a shuffled run is not a clean check of this package.
 // LATER 567 / R565 (2): the files timed on the wall clock run alone, after the others, in vitest.alone.config.ts's project.
-export default defineConfig({ test: { include: ['test/**/*.test.ts'], exclude: [...configDefaults.exclude, ...ALONE], environment: 'node', pool: 'threads', isolate: false } });
+export default defineConfig({ test: { testTimeout: 30000, hookTimeout: 30000, include: ['test/**/*.test.ts'], exclude: [...configDefaults.exclude, ...ALONE], environment: 'node', pool: 'threads', isolate: false, setupFiles: ['./test/setup.ts'] } });

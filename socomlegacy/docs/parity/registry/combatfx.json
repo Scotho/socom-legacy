@@ -610,7 +610,7 @@
   },
   {
    "id": "combatfx.grenade.blast.prone-cover",
-   "claim": "a blast that reaches a living prone SEAL does not push it: Prone cover (guard_prone_cover, motion.rdr playback 4.3, 16 keys: 3.78 s, NoInterrupt and NoFire bare) plays in place, sent to the others as an action code; no round inside it, and no reload (KNOCK_COVER_RELOAD_READING); the dead prone play the BODY list's prone clip",
+   "claim": "a blast that reaches a living prone SEAL does not push it: Prone cover (guard_prone_cover, motion.rdr playback 4.3, 16 keys: 3.78 s, NoInterrupt and NoFire bare) plays in place, sent to the others as an action code; no round inside it; online a reload is taken inside it and ends it (KNOCK_COVER_RELOAD_READING); the dead prone play the BODY list's prone clip",
    "level": "reading",
    "source": "FUN_0057e770 D:L441013-441027; motion.rdr guard_prone_cover",
    "note": "docs/research/218-the-permission-as-built.md",
@@ -627,7 +627,7 @@
     },
     {
      "file": "packages/central/test/roomKnock.test.ts",
-     "name": "an M67 beside a living prone SEAL: the blast event's fall is proneCover, the snapshot's action code names guard_prone_cover for 3.78 s, no push, no fire or reload inside it (NoFire bare, PF-17)",
+     "name": "an M67 beside a living prone SEAL: the blast event's fall is proneCover, the snapshot's action code names guard_prone_cover for 3.78 s, no push, no fire inside it (NoFire bare, PF-17)",
      "data": "none"
     },
     {
@@ -1072,14 +1072,14 @@
   },
   {
    "id": "combatfx.effects.casing.launch",
-   "claim": "the casing flies out at azimuth 170-190, zenith 30, 25-35 u/s along an unnormalised direction (18.6-26.1 u/s), under -98",
+   "claim": "the casing flies out at azimuth 170-190, zenith 30, 25-35 u/s: the direction is turned into its caller's frame and normalised there (LATER 1952 M2), under -98",
    "level": "reading",
-   "source": "FUN_00262690 D:L110465; FUN_0025cb00 D:L107099",
+   "source": "FUN_00262690 D:L110465; FUN_0025cb00 D:L107099; r0004 FUN_00263200 D4:L117365-117368, FUN_00269d40 D4:L120856-120891",
    "note": "docs/research/89-effects.md",
    "tests": [
     {
      "file": "packages/scene/test/effects.parity.test.ts",
-     "name": "flies out at 18.6-26.1 units a second (25-35 along an unnormalised 30-degree zenith), up, under -98",
+     "name": "flies out at 25-35 units a second in its caller's frame (the direction normalised there: LATER 1952 M2), up, under -98",
      "data": "none"
     },
     {

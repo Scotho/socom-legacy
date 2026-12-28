@@ -9,7 +9,7 @@ import { MatchBots } from '../src/bots/matchBots';
 import type { Point } from '../src/bots/navigation';
 
 /**
- * BOT-DOOR (Craig's live game 2755, MP2 Frostfire, v0.3.36): he closed an open door near the terrorist spawn and a CPU
+ * BOT-DOOR (Scotho's live game 2755, MP2 Frostfire, v0.3.36): he closed an open door near the terrorist spawn and a CPU
  * standing near it reopened it at the swing's end -- over and over, so the door stayed busy and his prompt vanished.
  * The original's AI uses a door only through a door task that names it (`FUN_005efa50`: its target door at the task's
  * +0x58, D:L502499-502505; the walk to its stand point, D:L502520-502521; the use, `FUN_002b44e0`, D:L502648-502654), the
@@ -34,7 +34,7 @@ async function frostfire() {
   const clips = simClipsFromBytes(MOTION!, READERC);
   let now = 0;
   const room = new Room(map, clips, { rules: 'respawn', heldLaunch: true, now: () => now, random: () => 0.5 }, null, kits);
-  room.hello(1, { send: () => {}, close: () => {} }, { type: 'hello', version: PROTOCOL_VERSION, name: 'Craig', map: map.stem }, '', { host: true, side: 'terrorist' });
+  room.hello(1, { send: () => {}, close: () => {} }, { type: 'hello', version: PROTOCOL_VERSION, name: 'Scotho', map: map.stem }, '', { host: true, side: 'terrorist' });
   // A seal seated (a launch wants both sides), idle at its own spawn far off: a second human who never presses anything.
   room.hello(2, { send: () => {}, close: () => {} }, { type: 'hello', version: PROTOCOL_VERSION, name: 'Seal', map: map.stem }, '', { side: 'seal' });
   const bots = new MatchBots(room, { random: () => 0.5, kits, navigation: { version: 2, map: map.stem, nodes: [] }, teamProfile: { seal: [], terrorist: [] } });

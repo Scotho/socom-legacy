@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { mapDisplayName } from '@s2u/archive/mapNames';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as replayView from '../../src/modern/replays/view';
 import { LAUNCHER_FIRST, classifyLauncherPath, replayPageOf } from '../../src/console/routes';
 import { mountReplayPage, REPLAY_PUBLIC_PAGE_ADAPTATION, type ReplayPageDisc } from '../../src/console/render/replayPublic';
 import { publicReplayEntryOf, type ReplayEntry } from '../../src/modern/replays/data';
@@ -48,18 +49,20 @@ function routes(table: Record<string, () => Response>): { fetch: typeof fetch; s
 const ENTRY_URL = `${BASE}/api/stats/replay/${ID}?match=${encodeURIComponent(MATCH)}`;
 const MATCH_URL = `${BASE}/api/stats/match/${encodeURIComponent(MATCH)}`;
 
-function disc(state: ReturnType<ReplayPageDisc['state']> = 'empty'): ReplayPageDisc & { set(s: ReturnType<ReplayPageDisc['state']>): void; chosen: string[] } {
+function disc(state: ReturnType<ReplayPageDisc['state']> = 'empty', looking = false): ReplayPageDisc & { set(s: ReturnType<ReplayPageDisc['state']>, looking?: boolean): void; chosen: string[] } {
   let now = state;
+  let look = looking;
   const subs = new Set<() => void>();
   const chosen: string[] = [];
   return {
     chosen,
     state: () => now,
+    checking: () => look,
     error: () => (now === 'error' ? 'That file is not a SOCOM II disc.' : ''),
     choose: async () => { chosen.push('image'); return false; },
     chooseFolder: async () => { chosen.push('folder'); return false; },
     onChange(cb) { subs.add(cb); return () => { subs.delete(cb); }; },
-    set(s) { now = s; for (const cb of [...subs]) cb(); },
+    set(s, l = false) { now = s; look = l; for (const cb of [...subs]) cb(); },
   };
 }
 function stage(): ReplayStage & { opened: { entry: ReplayEntry; ctx: ReplayStageContext }[] } {
@@ -123,6 +126,55 @@ describe('LCM-RP (RB-6): the public entry as the page reads it', () => {
 });
 
 describe('LCM-RP (RB-12): the page', () => {
+  const source = `/base/match/${encodeURIComponent(MATCH)}`;
+  it.each([
+    [`${window.location.origin}${source}?next=https://outside.invalid/`, true],
+    ['', false],
+    ['https://outside.invalid' + source, false],
+    [`${window.location.origin}/base/match/other`, false],
+    [`${window.location.origin}${source}/extra`, false],
+    [`${window.location.origin}/match/${encodeURIComponent(MATCH)}`, false],
+  ] as const)('offers HUD Back only for the originating leaderboard match detail (%s)', async (from, show) => {
+    frame();
+    const cameFrom = vi.spyOn(document, 'referrer', 'get').mockReturnValue(from);
+    const mount = vi.spyOn(replayView, 'mountReplayViewer');
+    const r = routes({ [ENTRY_URL]: () => json(200, entry()), [MATCH_URL]: () => json(200, matchAnswer) });
+    const went: string[] = [];
+    const page = mountReplayPage(document, window, { kind: 'replay', id: ID, match: MATCH }, {
+      base: BASE, pageBase: '/base/', fetch: r.fetch, disc: disc('ready'), stage: stage(), frame: () => {},
+      navigate: (h) => { went.push(h); },
+    });
+    try {
+      await settle();
+      const options = mount.mock.calls[0]![2];
+      if (show) expect(options).toHaveProperty('hudBack', 'Match');
+      else expect(options).not.toHaveProperty('hudBack');
+      root().querySelector<HTMLButtonElement>('[data-cx-viewer] [data-back]')!.click();
+      expect(went).toEqual([source]);
+    } finally {
+      page.dispose();
+      mount.mockRestore();
+      cameFrom.mockRestore();
+    }
+  });
+
+  it('LATER 3239: while the browser is asked for a kept disc the prompt says so, not that one is needed; the choosers stay', async () => {
+    frame();
+    const r = routes({ [ENTRY_URL]: () => json(200, entry()), [MATCH_URL]: () => json(200, matchAnswer) });
+    const d = disc('empty', true);
+    mountReplayPage(document, window, { kind: 'replay', id: ID, match: MATCH }, { base: BASE, fetch: r.fetch, disc: d, stage: stage(), frame: () => {}, navigate: () => {} });
+    const world = (): string => text(root().querySelector('[data-replay-world]'));
+    await vi.waitFor(() => { expect(world()).toMatch(/Checking for your disc/); });
+    expect(world()).not.toMatch(/Needs disc|being read/);
+    expect(root().querySelectorAll('[data-replay-disc]')).toHaveLength(2);
+    d.set('reading', true);
+    expect(world()).toMatch(/Reading the disc kept in this browser/);
+    expect(world()).not.toMatch(/Needs disc/);
+    d.set('empty');
+    expect(world()).toMatch(/Needs disc/);
+    expect(world()).not.toMatch(/Checking/);
+  });
+
   it('a visitor with no disc: the names, the match\'s scoreboard and the disc prompt in the world\'s place -- no world, no dead panel', async () => {
     frame();
     const r = routes({ [ENTRY_URL]: () => json(200, entry()), [MATCH_URL]: () => json(200, matchAnswer) });
@@ -290,6 +342,25 @@ describe('LCM-RP (RB-12): the page', () => {
     mountReplayPage(document, window, { kind: 'replay', id: ID, match: null }, { base: BASE, fetch: r4.fetch, disc: disc(), stage: stage(), frame: () => {}, navigate: () => {} });
     await settle();
     expect(root().querySelector('[data-replay-result]')).toBeNull();
+  });
+
+  it('HS-041: a 6-5 with one round\'s report missing is still the SEALs\' win; every round stored, a live or open match, and an answer without the tallies as before', async () => {
+    const rounds = (seals: number, terrorists: number) => Array.from({ length: seals + terrorists }, (_, i) => ({ round: i + 1, winner: i < seals ? 0 : 1, reason: 'x', ms: 1 }));
+    const players = [{ ...player('Ghostline', 0, 14, 5, 42), roundsWon: 6, roundsLost: 5 }, { ...player('Cinder', 1, 13, 8, 38), roundsWon: 5, roundsLost: 6 }];
+    const older = players.map(({ roundsWon: _w, roundsLost: _l, ...rest }) => rest);
+    const result = async (answer: unknown): Promise<string> => {
+      frame();
+      const r = routes({ [ENTRY_URL]: () => json(200, entry()), [MATCH_URL]: () => json(200, answer) });
+      mountReplayPage(document, window, { kind: 'replay', id: ID, match: MATCH }, { base: BASE, fetch: r.fetch, disc: disc(), stage: stage(), frame: () => {}, navigate: () => {} });
+      await settle();
+      return text(root().querySelector('[data-replay-result]'));
+    };
+    const lost = { ...matchAnswer, players, rounds: rounds(5, 5) };
+    expect(await result(lost)).toBe('SEALs win 6–5');
+    expect(await result({ ...lost, rounds: rounds(6, 5) })).toBe('SEALs win 6–5');
+    expect(await result({ ...lost, match: { ...matchAnswer.match, live: true, ended: null } })).toBe('Draw 5–5');
+    expect(await result({ ...lost, match: { ...matchAnswer.match, live: false, ended: null } })).toBe('Draw 5–5');
+    expect(await result({ ...lost, players: older })).toBe('Draw 5–5');
   });
 
   it('the render fold: every player\'s row holds the clan tag, the name and K / D / Score as their own cells, under named columns', async () => {

@@ -1,8 +1,7 @@
-import type { Loadout } from '@s2u/scene';
 import { Armory, ARMORY_PAD, type ArmoryCue, type ArmoryDeps } from '../../armory';
 import type { ArmoryData } from '../../armoryData';
 import { ARMORY_WHITE, WHITE_TEXEL, type ArmoryQuad, type ShownModel } from '../../armoryLayout';
-import type { ArmorySound } from '../../armoryState';
+import type { ArmoryExit, ArmorySound } from '../../armoryState';
 import { ArmoryView, frameOfClient, type ArmoryRenderer } from '../../armoryView';
 import { PAD_BUTTON, type PadButton } from '../../gamepad';
 import type { PadSnapshot } from '../pad';
@@ -106,8 +105,8 @@ export class ForgeLobbyArmory {
   private readonly armory: ArmoryLike;
   /** The session's store (FG.R21): the screen's records, in memory only. */
   private readonly memory = new Map<string, string>();
-  /** The type and kit chosen in this session, by side (what `Armory.open` takes). */
-  private readonly held = new Map<string, { type: number; kit: Loadout }>();
+  /** The type and kit chosen in this session with the picks that made it, by side (what `Armory.open` takes): a kit without its picks may not be reached again. */
+  private readonly held = new Map<string, ArmoryExit>();
   private sizes: Record<string, { width: number; height: number }> = {};
   private side: 'seal' | 'terrorist' | null = null;
   private prev: ReadonlySet<PadButton> | null = null;
@@ -126,7 +125,7 @@ export class ForgeLobbyArmory {
       clock: o.clock ?? ((): number => performance.now() / 1000),
       change: (exit, side) => {
         if (this.gone) return;
-        this.held.set(side, { type: exit.type, kit: exit.kit });
+        this.held.set(side, { type: exit.type, kit: exit.kit, picks: exit.picks });
         this.o.source()?.send(exit);
       },
       closed: () => { if (!this.gone && !this.closing) this.o.closed(); },

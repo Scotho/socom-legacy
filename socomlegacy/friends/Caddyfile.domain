@@ -1,0 +1,21 @@
+# Friends join over your own name (docs/FRIENDS.md). Run from the folder above this one:
+#   node --import tsx tools/friends-start.ts caddy domain
+# Caddy gets the certificate by itself: the name points to this computer, and ports 80 and 443 reach it.
+{
+	admin off
+}
+
+https://{$S2U_NAME} {
+	root * dist/viewer
+
+	# The visitor is whoever is connected to Caddy. A browser sends none of these headers: one of them means another
+	# server stands in between, and whose address this is can't be known. Refused, not guessed.
+	@between expression `header({'X-Forwarded-For': '*'}) || header({'X-Forwarded-Host': '*'}) || header({'X-Forwarded-Proto': '*'}) || header({'X-Real-Ip': '*'}) || header({'Forwarded': '*'}) || header({'Via': '*'}) || header({'Cf-Connecting-Ip': '*'}) || header({'True-Client-Ip': '*'})`
+	handle @between {
+		respond "another server stands between you and this one" 403
+	}
+
+	handle {
+		import routes.caddy {remote_host}
+	}
+}

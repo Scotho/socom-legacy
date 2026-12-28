@@ -107,4 +107,13 @@ describe('R4P-224: chargeGone in the replay fold (a seek after the removal lays 
     foldEvent(s, { type: 'chargeGone', pid: 9 } as ServerEvent, 501, 60, lookup);   // an unknown pid: nothing
     expect([...s.charges.keys()]).toEqual([2]);
   });
+
+  it("r0004 parity A20: a smoke's chargeGone (its thrower left) takes the smoke from the fold; another's stays", () => {
+    const s = emptyFold();
+    foldEvent(s, place(3, 'AN-M8', [10, 0, 5]), 100, 60);
+    foldEvent(s, place(4, 'AN-M8', [20, 0, 5]), 100, 60);
+    expect([...s.smokes.keys()]).toEqual([3, 4]);
+    foldEvent(s, { type: 'chargeGone', pid: 3 } as ServerEvent, 500, 60);
+    expect([...s.smokes.keys()]).toEqual([4]);
+  });
 });

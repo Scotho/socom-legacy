@@ -1,0 +1,9 @@
+# EPH script (tools/eph/script.ts grammar: <t_ms> <input> <pressure>). R4P-203, case r4p203-flat-prone: the CONTROL for r4p203-bank-prone.
+# Starts from r0004 save-state slot 5; run as r4p203-bank-prone (--yaw-turns 500:-95:1.5), the walk let go about 20 u sooner (near x 912, the bank's foot ~28 u ahead).
+# Tests: the same full Triangle (prone) on near-flat ground (floor normal ~(0.19, 0.98, -0.07)) with no face within the prone's reach.
+# Look: the prone's feet per frame with nothing to push off: the baseline the bank and wall cases are read against.
+# The probe reads posture +0x174, action, top play, feet, floor normal, velocity per frame; --raise logs the rifle word +0xf74 (raiseWord) and the yaw. The obstacle slot +0x1120 is NOT read by the probe: the push is read off the feet per frame.
+3000 lup 0.65
+3800 lup 0
+5500 triangle 1
+5800 triangle 0

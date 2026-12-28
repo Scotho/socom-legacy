@@ -2,7 +2,7 @@ import type { Settings } from '@s2u/card';
 import { pageSettings } from './pageStore';
 
 /**
- * SS-2 (H422 answered (a) by the owner, Craig, 2026-11-07; product track, **a browser adaptation** with no original): the
+ * SS-2 (H422 answered (a) by the owner, Scotho, 2026-11-07; product track, **a browser adaptation** with no original): the
  * look of the teammates' over-head name tags -- the original's (0.9, no distance term, D:L77539, D:L77427-77433) or the
  * port's adapted ones (`./hudTags` `TEAMMATE_NAME_DISTANCE_ADAPTATION`, LATER 671, OT.R101) -- kept in this browser.
  * Whether the tags are drawn at all is the card's TEAMMATE NAMES (`DISPLAY_MP_TEAM_NAMES` 0 / 1, the original's two
@@ -50,7 +50,7 @@ export function migrateTeamNames(
     if (value !== TEAM_NAMES_LEGACY_ORIGINAL_VALUE || name.toUpperCase() !== TEAM_NAMES_VALVE) return [name, value];
     if (settings.get(NAME_TAGS_KEY) === null) {
       saveNameTags('original', settings);
-      log(`[card] ${TEAM_NAMES_VALVE} 2 (the launcher's former "Original") read as 1; this browser's name tags set to Original (SS-2, H422)`);
+      log(`[card] ${TEAM_NAMES_VALVE} 2 (the launcher's former "Original") read as 1; this browser's name tags set to Original`);
     }
     return [name, 1];
   });

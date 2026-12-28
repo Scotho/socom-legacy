@@ -1,4 +1,6 @@
+import '../threeMeetingPlacesInstall';   // FIRST: three's meeting places closed before any three code runs (XBOX-PERF piece 3, a browser adaptation)
 import { PerspectiveCamera } from 'three';
+import { defaultHudPreferences } from '../hudPreferences';
 import { prototypeAnimationClips } from './animationAssets';
 import type { SourceRequest } from '../discSource';
 import type { LoadedMap } from '../loadMap';
@@ -53,6 +55,7 @@ function recordSoundPhase(sample: unknown) {
   soundHistory.record(sample); report.sound.loadPhases = soundHistory.snapshot();
 }
 let lobbySession: ReturnType<typeof createPrototypeLobbySession> | null = null;
+let modQueue: import('./modMessages').LiteModQueue | null = null;
 let games: PrototypeLobbyGame[] = [], selectedGame: PrototypeLobbyGame | null = null;
 const lobbyControls = element<HTMLFieldSetElement>('lobby-controls'), lobbyStatus = element('lobby-status');
 const readyButton = element<HTMLButtonElement>('ready'), switchButton = element<HTMLButtonElement>('switch-team');
@@ -106,12 +109,23 @@ findButton.onclick = async () => {
   findButton.disabled = true; joinButton.disabled = true; stopButton.disabled = false;
   const password = element<HTMLInputElement>('player-password').value;
   element<HTMLInputElement>('player-password').value = '';
+  // Session isolation (MODERATION-CORE below): the press itself drops what an earlier sign-in left unread, synchronously,
+  // before that session's logout is awaited -- so the wait never shows it to the next player, OK reveals none of it, and a
+  // Stop in the wait cannot skip the drop (Codex's finding on C87). The first press has no queue yet; it is made below.
+  let tell = modQueue?.signIn();
   try {
     await lobbySession?.close();
     if (stopped) return;
-    const { createPrototypeLobbySession: createSession } = await import('./lobbySession');
+    const [{ createPrototypeLobbySession: createSession }, { gamepadCross, operatorToast }, { liteModQueue }] =
+      await Promise.all([import('./lobbySession'), import('../operatorToast'), import('./modMessages')]);
     if (stopped) return;
-    const session = createSession(location.origin); lobbySession = session;
+    // MODERATION-CORE (a browser adaptation): a sign-in's moderation messages in the main page's toast, as it shows them;
+    // kept through Stop so a message told is still read (central marked it told as it answered). Session isolation: the
+    // reply carries no account id, so every press of Find drops what an earlier sign-in left unread (above), before
+    // anything is sent (`./modMessages` `liteModQueue`): one account's message never shows to another.
+    modQueue ??= liteModQueue(operatorToast(document, gamepadCross(window), null));
+    tell ??= modQueue.signIn();
+    const session = createSession(location.origin, { modMessages: tell }); lobbySession = session;
     lobbyStatus.textContent = 'Signing in';
     await session.login(element<HTMLInputElement>('player-name').value.trim(), password, element<HTMLInputElement>('register-player').checked);
     games = await session.games(Number(element<HTMLInputElement>('channel').value));
@@ -199,6 +213,8 @@ startButton.onclick = async () => {
       ? await (await import('./raw')).rawPrototype(canvas, map, models, payloadLimit, walking ? Object.keys(map.weapons ?? {}) : [], walking)
       : await (await import('./reference')).referencePrototype(canvas, map, models, walking);
     if (stopped) { await built.dispose(); return; }
+    // Renderer comparisons always start from the same layout, regardless of this browser's match settings.
+    built.hud?.customize(defaultHudPreferences());
     renderer = built; report.resources = built.stats; graphics = readGraphicsIdentity(canvas);
     const renderFrame = sceneFrame(camera, map.body, pose, map.origin);
     const archive = map.archive;
@@ -296,5 +312,6 @@ stopButton.onclick = async () => { await stop(); report.stage = 'stopped; reload
 window.addEventListener('pagehide', () => { void stop(); });
 // Explicit read-only test snapshot; no disc contents or personal paths.
 Object.assign(window, { xboxPrototypeReport: () => structuredClone(report),
-  xboxPrototypeMotion: () => runtime?.motion() ?? null });
+  xboxPrototypeMotion: () => runtime?.motion() ?? null,
+  xboxPrototypeStrike: (path: string) => runtime?.strike(path) ?? null });
 publish();

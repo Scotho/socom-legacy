@@ -54,6 +54,10 @@ The owner, in the merge controller's seat, asked whether mods should be availabl
 - **A boot with no mods** opens no store: the IndexedDB library is opened only once the page's flag `s2u.testroom.mods.v1` says a mod is kept (`lazyModLibrary`), and `ready` waits at most `MODS_READY_WAIT_ADAPTATION` (2 s) before the boot goes on with mods off and the panel says so. The disc listing is asked only while a mod is held (`wantsDisc`).
 - **A pick is bounded before it is read:** a folder at most 64 files and 2 GiB, a zip at most 2 GiB (`MOD_PICK_LIMITS`).
 
+## The three downloadable maps (2026-12-22, R4B-21)
+
+MODS takes the player's own `MP63.CDB`, `MP74.CDB` and `MP54.CDB` together -- loose, in a folder or in a zip -- or the one unzipped disk image that holds them, read 8 MiB at a time. Each member's SHA-1 and then the package's pinned SHA-256 are checked (`packages/archive/src/dlcMaps.ts`); a damaged or changed package is refused by its map's name and nothing is kept. The packages are unpacked on the device into `RUN/MP<n>.ZDB` files of one ordinary mod, `socom2-downloadable-maps`, off until the visitor switches it on. Nothing is hosted, fetched or sent. Each map's mode and the map its sounds come from are read from its package (research 367 sections 8 and 9). Until the maps are checked against the original (R4B-22), the row and the test room's Mods line say that they have not been.
+
 ## Load order
 
 The visitor's order is the list in the panel. Top is first. **The lower row wins.** Both mods stay loaded. The panel names the path, the winner, and the losers. A disabled mod does not override and does not conflict. **Enable mods** is the master switch. Off, the override table is empty and the conflicts stay on the panel.

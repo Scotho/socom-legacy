@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Matrix4, Mesh, SkinnedMesh, type Texture } from 'three';
 import type { MeshBasicNodeMaterial } from 'three/webgpu';
 import type { LoadedBody } from '../src/body';
 import { buildBody, type BodyView } from '../src/bodyView';
 import { DEFAULT_LIGHTING } from '../src/lighting';
+import { setBodyMerge } from '../src/bodyMerge';
 
 function fixture() {
   const identity = new Matrix4().toArray();
@@ -34,6 +35,9 @@ const material = (mesh: Mesh) => mesh.material as MeshBasicNodeMaterial;
 const texture = (view: BodyView) => material(skin(view)).map!;
 
 describe('shared body render resources (browser memory adaptation)', () => {
+  // P-1b: the merge is on by default; these cases hold the per-piece (switch-off) path, the merged one is held below
+  beforeAll(() => { setBodyMerge(false); });
+  afterAll(() => { setBodyMerge(true); });
   it("review F2 (c4, 2026-11-12): a throwing dispose listener on one resource never strands the body's other leases", () => {
     const { body, map } = fixture();
     const view = buildBody(body, map, DEFAULT_LIGHTING);
@@ -118,5 +122,29 @@ describe('shared body render resources (browser memory adaptation)', () => {
     expect(() => buildBody(invalid, map, DEFAULT_LIGHTING)).toThrow();
     expect(disposed).not.toHaveBeenCalled();
     a.dispose(); expect(disposed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('P-1b: merged bodies share their merged geometry (the same memory adaptation)', () => {
+  it('sixteen merged instances own one geometry a run and one a fitting surface, with their own materials and skeletons', () => {
+    const { body, map } = fixture();
+    const views = Array.from({ length: 16 }, () => buildBody(body, map, DEFAULT_LIGHTING));
+    try {
+      const perView = new Set(meshes(views[0]!).map((mesh) => mesh.geometry)).size;
+      expect(new Set(views.flatMap((view) => meshes(view).map((mesh) => mesh.geometry))).size).toBe(perView);
+      expect(new Set(views.map((view) => skin(view).skeleton)).size).toBe(16);
+      expect(new Set(views.map((view) => material(skin(view)))).size).toBe(16);
+    } finally { for (const view of views) view.dispose(); }
+  });
+
+  it('the shared merged geometry lives until its last borrower leaves', () => {
+    const { body, map } = fixture();
+    const a = buildBody(body, map, DEFAULT_LIGHTING), b = buildBody(body, map, DEFAULT_LIGHTING);
+    let freed = 0;
+    skin(a).geometry.addEventListener('dispose', () => { freed++; });
+    a.dispose();
+    expect(freed).toBe(0);
+    b.dispose();
+    expect(freed).toBe(1);
   });
 });

@@ -1,7 +1,7 @@
 import { mapLabel } from '@s2u/archive/mapNames';
 import { btn, esc, ico } from '../icons';
 import { screenHead } from './head';
-import { BROWSE_CUSTOM, BROWSE_KINDS, CUSTOM_UNAVAILABLE_LINE, OVERLAY_LOCK_WORDS, browseCustom, browseRows, countOf, pingBand, roomFull, visibleRooms, type Adapters, type BrowseCustomRow, type ConsoleState, type Room } from '../state';
+import { BROWSE_CUSTOM, BROWSE_KINDS, CUSTOM_UNAVAILABLE_LINE, OVERLAY_LOCK_WORDS, browseCustom, browseRows, countOf, discOutWords, pingBand, roomFull, visibleRooms, type Adapters, type BrowseCustomRow, type ConsoleState, type Room } from '../state';
 import { CUSTOM_WAITING_WORDS } from './lobbies';
 import { PROVIDER_CHARS_MAX } from '../../forge/lobby/packCheck';      // CMV-6
 import { packWords } from '../../packs/readiness';                      // CMV-6: a pack as a player reads it
@@ -95,7 +95,7 @@ export function drawerHtml(r: Room & { i: number }, s: ConsoleState, a: Adapters
     : r.sides ? tile('SEALS', `${r.sides.seals}/${half}`) + tile('TERRORISTS', `${r.sides.terr}/${half}`) : '';
   return `<aside class="cx-drawer" aria-label="Room ${esc(r.name)}">
     <div class="cx-drawer__map ${art ? '' : 'is-guide'}">
-      ${art ? `<img src="${esc(art)}" alt="${esc(mapLabel(r.map))}">` : `<span>${r.kind === 'room' ? 'Briefing room' : ready ? 'Map picture from your disc' : 'Needs disc'}</span>`}
+      ${art ? `<img src="${esc(art)}" alt="${esc(mapLabel(r.map))}">` : `<span>${r.kind === 'room' ? 'Briefing room' : ready ? 'Map picture from your disc' : discOutWords(a)}</span>`}
       <span class="cx-drawer__name">${esc(r.name)}</span>
     </div>
     <div class="cx-drawer__body">

@@ -14,6 +14,7 @@ import { drawnGameName, gameStatsD, MEDIUS_LOBBY_NAME_VAR, type GameListEntry } 
 import { clanField, type CreatedGame } from './createGameCommands';
 import type { LobbyClient } from './lobbyClient';
 import { SWAP_MARK_DOT_SHIFT, swapMarkCells } from './swapMark';
+import { WORLD_OF_SOCOM } from './worldOfSocomCommands';
 
 /**
  * The GAME LOBBY to the launch (`dlgGameLobby.rdr`, ONL-16a; web research 165, on research 159, 162, 157 §6, 169): the
@@ -113,6 +114,16 @@ export const SPECTATOR_LIST_VAR = 'BSPECLISTVAR';
 export const LOBBY_BOT_CAPTION_VARS = { seal: 'S2U_SEAL_BOTS', terrorist: 'S2U_TERRORIST_BOTS' } as const;
 
 /**
+ * [reading, pending review] The event r0004 posts a refused join's text with (`FUN_002baca0` D4:L167942-167983): the
+ * current dialog `dlgWorldOfSOCOM.rdr`, compared with its case, MP_MEDIUS_JOIN_ROOM_FAILURE (0x41d970), whose
+ * `OnJoinRoomFailure` shows the text 2 seconds and gives the menu back; any other, or none, MP_EJECT_SPECTATOR (0x41d750). r0001
+ * posts MP_EJECT_SPECTATOR on every dialog (D:L159206-159227), which SOCOM II ONLINE's file does not answer.
+ */
+function refusalEventOf(dialog: string | null): 'MP_MEDIUS_JOIN_ROOM_FAILURE' | 'MP_EJECT_SPECTATOR' {
+  return dialog === WORLD_OF_SOCOM ? 'MP_MEDIUS_JOIN_ROOM_FAILURE' : 'MP_EJECT_SPECTATOR';
+}
+
+/**
  * SVC-23f (research 264 §4.2-§4.3): the host's refusal of a spectator's join after VOTE ALL's eject (MaxSpectatorsValve 0,
  * `FUN_002bc620` D:L161396-161422, reason 2), as the joiner shows it: reason 2's text, "Too many spectators" (S:0x3f24b0),
  * formatted "%s" (S:0x3f2478) and posted with the event MP_EJECT_SPECTATOR (S:0x3f2530; `FUN_002b9150` D:L159215,
@@ -121,17 +132,28 @@ export const LOBBY_BOT_CAPTION_VARS = { seal: 'S2U_SEAL_BOTS', terrorist: 'S2U_T
  * BRIEFING ROOM answers it with `spectator_rejected` (DisconnectFromGameServer, POPUPDIALOG of the text, #527 on
  * JoiningAnim, SWITCHMENU to itself once the popup closes), the GAME LOBBY with its own (DisconnectFromGameServer,
  * POPUPDIALOG, KillPopup, ReturnToBriefingRoom).
+ * r0004 posts another event while SOCOM II ONLINE is up (`refusalEventOf`).
  */
 export const TOO_MANY_SPECTATORS_TEXT = 'Too many spectators';
 /**
  * CLAN-JOIN (research 308 §3.2-§3.3): the host's two clan refusals as the joiner shows them, through the same reader and
  * event as reason 2 (`FUN_002b9150` D:L159206-159227): reason 3 "Too many players" (S:0x3f24d0, D:L159211-159212) -- a
- * clan game's forced side full (`FUN_002bc620` D:L161357-161388) -- and reason 4 "Closed clan game" (S:0x3f24f0,
+ * clan game's forced side full (`FUN_002bc620` D:L161357-161388), or any game's players at MaxPlayersValve
+ * (D:L161327-161355; r0004 `FUN_002be260` D4:L170103-170132; `GAME_FULL_REFUSAL_ADAPTATION`) -- and reason 4 "Closed clan game" (S:0x3f24f0,
  * D:L159208-159209) -- an outsider's join of a members-only game (D:L161260-161284). The match server refuses the hello
  * with these reasons (`TOO_MANY_PLAYERS`, `CLOSED_CLAN_GAME`, server `room.ts`).
  */
 export const TOO_MANY_PLAYERS_TEXT = 'Too many players';
 export const CLOSED_CLAN_GAME_TEXT = 'Closed clan game';
+/** The match server's own words for a player's hello past its seats and its queue (server `room.ts`): shown as the original's reason 3. */
+export const GAME_FULL_REFUSAL_ADAPTATION = 'The game is full.';
+/**
+ * AUTOPLAY's JoinGame that is never answered (a dropped request, a 5xx, the transport's 30 s). `join_game`, and with it
+ * `abort_join`, starts only at state 17, so nothing of the file's would hide #806. What the original does when its library
+ * answers nothing is not read; the port ends it as a refused join: state 11 and MP_MEDIUS_JOIN_GAME_FAILURE (#803). On SOCOM
+ * II ONLINE alone: a briefing room's join has its own `monitor_timeout`.
+ */
+export const JOIN_GAME_UNANSWERED_ADAPTATION = 'state 11 and MP_MEDIUS_JOIN_GAME_FAILURE on SOCOM II ONLINE' as const;
 /** The Game Signal refusals `seatEnded` posts with MP_EJECT_SPECTATOR (reasons 2, 3 and 4). */
 const EJECT_TEXTS: ReadonlySet<string> = new Set([TOO_MANY_SPECTATORS_TEXT, TOO_MANY_PLAYERS_TEXT, CLOSED_CLAN_GAME_TEXT]);
 
@@ -193,6 +215,11 @@ export const PLAYER_TEAM = { seal: 0, terrorist: 8, spectator: 16 } as const;
 const JOIN_CONNECTED = 10;
 /** The game states the scripts test: `check_loop` waits for major 2; `CycleReadyButton` reads minor 2 (READY) / 1 (`FUN_002c3fc0` D:L165402-165406). */
 const MAJOR_LOBBY = 1, MAJOR_LAUNCHED = 2, MINOR_NOT_READY = 1, MINOR_READY = 2;
+/**
+ * LOBBY_CLOCK_AUTOPLAY_READING (research 165, SECOND-LOBBY): `mp_x_sec_clock` on the way into every game's lobby, 11 as JOIN GAME's and
+ * CREATE GAME's scripts write it; AUTOPLAY's script writes none, and what the console's clock then holds is not read.
+ */
+export const LOBBY_CLOCK_AUTOPLAY_READING = 11;
 /** The slot list's ready-dot column (`B_SEALLIST`'s third column: null.tif, ping_dot_red.tif, ping_dot_green.tif). */
 const DOT_NOT_READY = 1, DOT_READY = 2;
 /** `ReadyToLoad` and `SwitchSides` keep their next time at now + 5000 (`FUN_0027caf0` D:L125603-125611, `FUN_0027d100` D:L125823-125828). */
@@ -218,12 +245,12 @@ export const TEAM_SWITCH_ERROR_SPLIT_READING = 'the text handed whole; its split
  * `mp_net_errno` (r4 0x2bccb0-0x2bcd04 fires the event only), and the ARMORY's `OnNetError` branches on it: 32 shows #44
  * / #45 and SWITCHMENU(REBOOT), else the event's text and the BRIEFING ROOM. So a 32 left by an earlier error -- here
  * `seatEnded`'s `NET_ERRNO_DISCONNECTED_READING` -- would turn the Team Switch Error into the disconnect popup and a
- * reboot. Kept as the original reads: nothing written here. Whether the original clears `mp_net_errno` on its REBOOT or
- * a later join is not read. Settles: the writers of `mp_net_errno` traced in r0004 (a clear on REBOOT, the BRIEFING
- * ROOM or `JoinGameServer`), or a PCSX2 `--build r0004` run: a game left by a dropped connection, a new game joined,
+ * reboot. Kept as the original reads: nothing written here. The REBOOT clears it: r0004's is a new process (`FUN_0022ed10`
+ * D4:L87409-87427), its registry read anew, 0 in global_valves.rdr; the page writes that 0 at each relaunch (viewer
+ * `frontEnd.ts` `onLaunch`). Whether a later join clears it is not read. Settles: a PCSX2 `--build r0004` run: a game left by a dropped connection, a new game joined,
  * then a SWITCH TEAMS answer landing on the ARMORY. [reading]
  */
-export const TEAM_SWITCH_STALE_ERRNO_READING = 'no errno written; a stale 32 left as the original leaves it' as const;
+export const TEAM_SWITCH_STALE_ERRNO_READING = 'no errno written; a stale 32 left until a relaunch, as the original leaves it' as const;
 
 // ---- the readings and adaptations ----
 
@@ -271,17 +298,6 @@ export const GAME_JOIN_BY_DRAWN_NAME_READING = 'the game found by its drawn name
  * §3.4), each of which the page plays, so every listed game passes. [reading]
  */
 export const MISSION_AVAILABLE_READING = 'every listed game\'s play list passes: the server lists only the maps it offers' as const;
-
-/**
- * RANDOM_JOIN_SETTINGS_READING (ONL-15, research 265 §2): AUTOPLAY's pick (`FUN_002f9220` D:L197693-197698) keeps the
- * world id, GAMENAMEVAR, the player count and an empty PlayerGamePassword, and writes none of the settings valves a
- * listed join writes from the record (`FUN_002f83b0` D:L197176-197300: mp_game_sort_order, MaxPlayersValve,
- * MaxSpectatorsValve, mp_friendly_fire, mp_allow_respawn, EQlimit, mp_max_rounds, mp_max_round_time,
- * mp_rank_restrictions); the port writes none either (`randomGameFound`), so the GAME LOBBY shows them as the last game
- * left them. Where the console's lobby takes a random join's settings from (the game's peer session, presumably) is
- * not read. [reading]
- */
-export const RANDOM_JOIN_SETTINGS_READING = 'AUTOPLAY\'s join writes no settings valve (FUN_002f9220); their source in the console\'s lobby unread' as const;
 
 /**
  * PLAYER_TIER_PARKED_READING: `GameRejectsRank` tests the record's four rank bits against the player's tier
@@ -527,6 +543,24 @@ export const HOST_REPORT_WAIT_READING = 30_000;
 export const HOST_REPORT_BEFORE_JOIN_ADAPTATION = 'the host report sent before state 17; the screen goes on once it is settled; the socket opens on its answer (a placed game\'s door)' as const;
 
 /**
+ * PASSWORD_TRIES_LINE_ADAPTATION (PW-TRIES-LINE; the owner, 2026-12-13, on players' reports; a browser adaptation, no
+ * original -- the game's lobby has no tries limiter): central refuses a JoinGame that carries a password once its address
+ * or the game is past its wrong tries (HARD-FLOOD-2, `packages/central/src/lobbyHttp.ts`: HTTP 429 with InvalidPassword,
+ * the password never compared), so for the window the right password read "Password incorrect." like a wrong one. The
+ * transport marks that answer (`JoinGameReply.passwordTries`); the refusal itself stays `FUN_002edba0`'s -978 branch --
+ * state 11, MP_INVALID_PASSWORD, the room's `join_game_failure_password` -- and the line is raised after it as
+ * MP_SYSTEM_MESSAGE with `PASSWORD_TRIES_TEXT_ADAPTATION`: the screen's own `OnSystemMessage` popup (`UIanim.rdr`), the
+ * one a server's system message opens, closed by CROSS. An invite's join carries no password and is never limited.
+ */
+export const PASSWORD_TRIES_LINE_ADAPTATION = 'a JoinGame the password tries limiter refused (429): the -978 refusal as the original draws it, then its own line in OnSystemMessage\'s popup' as const;
+/**
+ * The line (`PASSWORD_TRIES_LINE_ADAPTATION`). Its wait is the limiter's window, `GAME_PASSWORD_WINDOW_MS_PLACEHOLDER`
+ * (`packages/match/src/limits.ts`), held to it by `tools/test/passwordTriesLine.test.ts`; no `#C` or `#B` (the popup's
+ * text setter reads them as codes, `../text/wrapped`).
+ */
+export const PASSWORD_TRIES_TEXT_ADAPTATION = 'Too many wrong passwords. This one was not checked. Wait 15 minutes, then try again.' as const;
+
+/**
  * GAME_SEAT_PASS_ADAPTATION (the server split, SA.R22 (1)-(2), (4); OT.R27; a browser adaptation of the transport, no
  * original): a **placed** game's successful JoinGame and the host's accepted world report answer the game's door and its
  * game token, both or neither; the lobby keeps the last such answer's pair for the game held and hands it to the
@@ -655,8 +689,11 @@ export const LOBBY_NAME_CUT_14_ADAPTATION = 14;
 // ---- the service, the socket, the bridge's messages ----
 
 export interface JoinGameQuery { mediusWorldId: number; joinType: number; gamePassword: string }
-/** SA-6b: `door` and `token` a placed game's success carries, both or neither (`GAME_SEAT_PASS_ADAPTATION`). */
-export interface JoinGameReply { status: number; mediusWorldId: number; door?: string; token?: string }
+/**
+ * SA-6b: `door` and `token` a placed game's success carries, both or neither (`GAME_SEAT_PASS_ADAPTATION`).
+ * PW-TRIES-LINE: `passwordTries` on a refusal that was central's password tries limiter's (`PASSWORD_TRIES_LINE_ADAPTATION`).
+ */
+export interface JoinGameReply { status: number; mediusWorldId: number; door?: string; token?: string; passwordTries?: true }
 /** A placed game's door and game token as central answered them (`GAME_SEAT_PASS_ADAPTATION`); the page pins the door at `open`. */
 export interface GameSeatPass { door: string; token: string }
 /** An answer's pair (`GAME_SEAT_PASS_ADAPTATION`): the pass, null with neither (a local game), 'half' with one without the other. */
@@ -707,7 +744,26 @@ export interface GameLobbySeat {
   id: number; name: string; team: LobbySide | null; ready: boolean; host: boolean; readyIn: number; bot?: boolean;
   /** WM.R21 (match `SWAP_QUEUE_OWNER`): the seat's SWITCH TEAMS ask stands -- the server's word, the mark's only source (`./swapMark`). */
   queued?: boolean;
+  /** LOBBY_COMING_BACK_ADAPTATION: the seat is held with no page behind it (the server's word); its name is drawn fainter. */
+  away?: boolean;
 }
+/** A player on the way back to the lobby (the bridge's `gameLobby` `awaited`): the name and the side kept, null for a watcher. */
+export interface AwaitedPlayer { name: string; team: LobbySide | null }
+/**
+ * LOBBY_COMING_BACK_ADAPTATION (the owner, 2026-12-24: "whether they still hold a position and they're coming back"; OT.R312,
+ * LATER 3609; product track, a browser adaptation with no original): the name of a player whose place the server keeps and
+ * whose page is not here is drawn in this grey, where the list's own names are (128, 128, 128). A hint to who waits: nothing
+ * reads it, and it goes on the server's word alone. The grey is the port's choice: under it a name is hard to read on the
+ * list's dark box at a phone's size.
+ */
+export const LOBBY_COMING_BACK_COLOR_ADAPTATION = [80, 80, 80] as const;
+/** The list as the page takes it: entries of another shape are none (an older server sends no list at all). */
+function awaitedOf(view: GameLobbyView | null): AwaitedPlayer[] {
+  const list: unknown = view?.awaited;
+  return Array.isArray(list) ? list.filter((p: Partial<AwaitedPlayer> | null): p is AwaitedPlayer =>
+    typeof p?.name === 'string' && (p.team === null || p.team === 'seal' || p.team === 'terrorist')) : [];
+}
+
 /**
  * The bridge's `gameLobby` message. `returned`: LOBBY-READY-DELAY (OT.R129, `LOBBY_AFTER_MATCH_FREE_OWNER`) -- the lobby is one
  * a match came back to and has not launched since (match `PreMatchView.returned`), so a page entering it fresh lays its
@@ -718,7 +774,7 @@ export interface GameLobbySeat {
  * `gameLobby.ts` `RESPAWN_LONE_START_ADAPTATION`) -- the room's word that one seat launches this respawn game, so the
  * "both teams" valve reads 0 (`gameLobby`); absent from an older server and in a classic game.
  */
-export interface GameLobbyView { seats: readonly GameLobbySeat[]; countdown: number | null; launched: boolean; refused?: string; botSettings?: BotSettings; nextMap?: string; returned?: true; loneStart?: true }
+export interface GameLobbyView { seats: readonly GameLobbySeat[]; countdown: number | null; launched: boolean; refused?: string; botSettings?: BotSettings; nextMap?: string; returned?: true; loneStart?: true; /** LOBBY_COMING_BACK_ADAPTATION: whose place is kept and who are not here; absent, nobody. */ awaited?: readonly AwaitedPlayer[] }
 
 /**
  * A game the lobby is entered for -- `enterGameLobby`'s argument: the record a listed game's join found (the briefing
@@ -726,6 +782,8 @@ export interface GameLobbyView { seats: readonly GameLobbySeat[]; countdown: num
  * (`gameStatsD`), as `FUN_002f83b0` reads them (D:L197176-197300).
  */
 export interface GameLobbyEntry {
+  /** Browser adaptation. The rotation's alternate positions, for current game details. */
+  variants?: number[];
   mediusWorldId: number;
   /** The game's whole name (`<name>$~<room>`, research 159 §3.3); GAMENAMEVAR takes it drawn. */
   gameName: string;
@@ -901,7 +959,10 @@ export class GameLobbyCommands {
   private rearmPending = false;
   /** OT.R129: a SWITCH TEAMS sent after a return, its answer (the side moved, or a refusal) not yet heard. */
   private switchAsked = false;
-  /** WM.R21: this seat's queued move landed (its last view `queued`, this one on the other side): the switch's end owed. */
+  /**
+   * WM.R21: this seat's queued move landed (its last view `queued`, this one on the other side), or HS-033: a watcher was
+   * given a place in the lobby: the switch's end owed.
+   */
   private lateRearm = false;
   /**
    * OT.R129: `ClanGameSwapSides(START)` answered 1 since the return -- only then does `mp_locked_game` 1 mark this host's
@@ -1030,10 +1091,11 @@ export class GameLobbyCommands {
 
   /**
    * **The entry** both paths call -- a listed game's join (`JoinMPGame`, above) and CREATE GAME's success (ONL-13): the
-   * game held (`DAT_0066a5f0`), its settings into the valves as `FUN_002f83b0` writes them (D:L197176-197300:
-   * mp_game_sort_order 'D'[6], MaxPlayersValve, MaxSpectatorsValve 'D'[4], mp_friendly_fire and mp_allow_respawn from
-   * RulesSet bits 0 and 1, EQlimit 'D'[5], mp_max_rounds 'D'[1], mp_max_round_time 'D'[2] x 60, mp_rank_restrictions
-   * 'D'[7]), the passwords cleared for an open game (D:L197303-197310), the first mission "mp<'D'[8]>" (D:L197342-197344),
+   * game held (`DAT_0066a5f0`), its settings into the valves (`writeSettingsValves`, r0004's `FUN_00316450`, called by the
+   * listed join at D4:L217928; r0001's `FUN_002f83b0` wrote them inline, D:L197176-197300: mp_game_sort_order 'D'[6],
+   * MaxPlayersValve, MaxSpectatorsValve 'D'[4], mp_friendly_fire and mp_allow_respawn from RulesSet bits 0 and 1, EQlimit
+   * 'D'[5], mp_max_rounds 'D'[1], mp_max_round_time 'D'[2] x 60, mp_rank_restrictions 'D'[7]) -- the random join's writer
+   * too (`randomGameFound`) -- the passwords cleared for an open game (D:L197303-197310), the first mission "mp<'D'[8]>" (D:L197342-197344),
    * GAMENAMEVAR (drawn, `GAME_NAME_DRAWN_CUT_READING`) and the three side lists emptied (D:L197346-197355). The game
    * socket is opened by `ConnectToGameServer` after, as the scripts ask it.
    *
@@ -1044,20 +1106,7 @@ export class GameLobbyCommands {
    * valves' sum, `FUN_002ef590` D:L191354-191363) counted the spectator slots twice.
    */
   enterGameLobby(game: GameLobbyEntry & { securityLevel?: number }, opts: { created?: boolean } = {}): void {
-    const d = gameStatsD(game.gameStats);
-    this.setValve('mp_game_sort_order', d[6]!);
-    // AS-17 / L72 (reading (r0004), pending review): r0004's JoinGame (`r0004:0x00315640` -> r4 0x316450, D4:L218354 on;
-    // r4 0x3164a8-0x3164e8) writes the total +0x24 less the spectator slots +0x19e ('D'[4]), 16 bits; r0001 copied the total.
-    // Not JoinGame's alone: r0004's random join (`FUN_00316220` D4:L218325) writes every valve through r4 0x316450 too --
-    // the port's `randomGameFound` still follows r0001 (`RANDOM_JOIN_SETTINGS_READING`; research 165, AS-17's second read).
-    if (opts.created !== true) this.setValve('MaxPlayersValve', ((game.maxPlayers & 0xffff) - d[4]!) & 0xffff);
-    this.setValve('MaxSpectatorsValve', d[4]!);
-    this.setValve('mp_friendly_fire', game.rulesSet & 1);
-    this.setValve('mp_allow_respawn', (game.rulesSet >> 1) & 1);
-    this.setValve('EQlimit', d[5]!);
-    this.setValve('mp_max_rounds', d[1]!);
-    this.setValve('mp_max_round_time', d[2]! * 60);
-    this.setValve('mp_rank_restrictions', d[7]!);
+    this.writeSettingsValves(game, opts.created === true);
     const sec = game.securityLevel;
     if (sec !== undefined && (sec & 1) === 0) this.setVar(PLAYER_GAME_PASSWORD_VAR, { type: 'string', value: '' });
     if (sec !== undefined && (sec & 4) === 0) this.setVar(SPECTATOR_GAME_PASSWORD_VAR, { type: 'string', value: '' });
@@ -1066,12 +1115,42 @@ export class GameLobbyCommands {
   }
 
   /**
-   * AUTOPLAY's game found (`FUN_002f9220` D:L197693-197698, ONL-15): its world id kept (`DAT_0066a5f0`) for state 15's
-   * JoinGame, its name into GAMENAMEVAR (drawn, `GAME_NAME_DRAWN_CUT_READING`) and PlayerGamePassword emptied -- and
-   * nothing more: the settings valves a listed join writes (D:L197176-197300) are not written on this path
-   * (`RANDOM_JOIN_SETTINGS_READING`). The port holds the record for its own match start (the first mission, 'D'[8]).
+   * The settings valves from the record: the port's form of r0004's `FUN_00316450` (D4:L218354-218488; reading (r0004),
+   * pending review, research 265 §2.7), whose two callers are the listed join (`FUN_00315640`, D4:L217928) and the random
+   * join (`FUN_00316220`, D4:L218325). Its nine, in its order, each PERM and told on a change: mp_game_sort_order 'D'[6]
+   * (D4:L218368-218369); MaxPlayersValve the total +0x24 less the spectator slots 'D'[4], 16 bits (D4:L218381-218382;
+   * r4 0x3164a8-0x3164e8, AS-17 / L72 -- r0001's `FUN_002f83b0` copied the total, D:L197193-197205); MaxSpectatorsValve
+   * 'D'[4] (D4:L218394-218395); mp_friendly_fire and mp_allow_respawn RulesSet (+0x30) bits 0 and 1 (`FUN_00300380`
+   * D4:L205292, `FUN_00300280` D4:L205240; D4:L218407-218423); EQlimit 'D'[5] (D4:L218435-218436); mp_max_rounds 'D'[1]
+   * (D4:L218448-218449); mp_max_round_time 'D'[2] x 60 (D4:L218461-218462); mp_rank_restrictions 'D'[7]
+   * (D4:L218474-218475). r0001's listed join wrote the same nine inline (`FUN_002f83b0` D:L197176-197300).
+   * `created` (LATER 232): CREATE GAME's success leaves MaxPlayersValve as the screen set it (`enterGameLobby`).
+   */
+  private writeSettingsValves(game: GameLobbyEntry, created: boolean): void {
+    const d = gameStatsD(game.gameStats);
+    this.setValve('mp_game_sort_order', d[6]!);
+    if (!created) this.setValve('MaxPlayersValve', ((game.maxPlayers & 0xffff) - d[4]!) & 0xffff);
+    this.setValve('MaxSpectatorsValve', d[4]!);
+    this.setValve('mp_friendly_fire', game.rulesSet & 1);
+    this.setValve('mp_allow_respawn', (game.rulesSet >> 1) & 1);
+    this.setValve('EQlimit', d[5]!);
+    this.setValve('mp_max_rounds', d[1]!);
+    this.setValve('mp_max_round_time', d[2]! * 60);
+    this.setValve('mp_rank_restrictions', d[7]!);
+  }
+
+  /**
+   * AUTOPLAY's game found (ONL-15) and the invite's (`INVITE_JOIN_ADAPTATION`, which runs AUTOPLAY's tail): r0004's random
+   * join (`FUN_00316220`, reading (r0004), pending review, research 265 §2.7) writes the nine settings valves through the
+   * listed join's own writer once the pick is final (`writeSettingsValves`, D4:L218325), then keeps the world id
+   * (`hold`, for state 15's JoinGame), the clan field, the name into GAMENAMEVAR (drawn, `GAME_NAME_DRAWN_CUT_READING`),
+   * the player count, and empties PlayerGamePassword (D4:L218326-218331; r0001's `FUN_002f9220` D:L197693-197698 the
+   * same but for the writer). No SpectatorGamePassword, no side lists, no JoinAsSpectator gate: those are the listed
+   * join's alone. The valves stand whatever the room's lookup after it finds (D4:L218332-218336). The port holds the
+   * record for its own match start (the first mission, 'D'[8]).
    */
   randomGameFound(game: GameLobbyEntry): void {
+    this.writeSettingsValves(game, false);
     this.setVar(PLAYER_GAME_PASSWORD_VAR, { type: 'string', value: '' });
     this.hold(game);
   }
@@ -1081,6 +1160,7 @@ export class GameLobbyCommands {
     const d = gameStatsD(game.gameStats);
     this.entry = {
       mediusWorldId: game.mediusWorldId, gameName: game.gameName, maxPlayers: game.maxPlayers, rulesSet: game.rulesSet, gameStats: game.gameStats,
+      ...(game.variants ? { variants: [...game.variants] } : {}),
       ...(game.lobbyId ? { lobbyId: game.lobbyId } : {}),
     };
     this.affiliation = clanAffiliationOf(game.genericField3 ?? 0);
@@ -1113,7 +1193,8 @@ export class GameLobbyCommands {
     d[4] = v['MaxSpectatorsValve'] ?? 0; d[5] = v['EQlimit'] ?? 0; d[6] = this.valve('mp_game_sort_order'); d[7] = v['mp_rank_restrictions'] ?? 0;
     game.playList.slice(0, 0x20).forEach((n, i) => { d[8 + i] = n; });
     const gameStats = [...d].map((b) => b.toString(16).padStart(2, '0')).join('');
-    this.enterGameLobby({ mediusWorldId: game.mediusWorldId, ...(game.lobbyId ? { lobbyId: game.lobbyId } : {}), gameName: game.gameName, maxPlayers: game.request.maxPlayers, rulesSet: ((v['mp_allow_respawn'] ? 2 : 0) | (v['mp_friendly_fire'] ? 1 : 0)), gameStats }, { created: true });   // LATER 232
+    this.enterGameLobby({ mediusWorldId: game.mediusWorldId, ...(game.lobbyId ? { lobbyId: game.lobbyId } : {}), gameName: game.gameName, maxPlayers: game.request.maxPlayers, rulesSet: ((v['mp_allow_respawn'] ? 2 : 0) | (v['mp_friendly_fire'] ? 1 : 0)), gameStats,
+      ...(game.request.variants ? { variants: game.request.variants } : {}) }, { created: true });   // LATER 232
     this.hosting = true;
     // Latched with the request (D:L190556): a clan id changed between the send and the reply is not the game's.
     this.createdClanField = game.request.genericField3 ?? clanField(v['CreateClanAffiliation'] ?? 0, this.o.clanId?.() ?? -1);
@@ -1152,16 +1233,17 @@ export class GameLobbyCommands {
    * until the next game's entry rewrites them; null before any game was held (the lobby's +0x84 zeroed by its
    * constructor, `FUN_002e0710` D:L182874-182885).
    */
-  currentGame(): { playList: number[]; mission: string } | null {
+  currentGame(): { playList: number[]; mission: string; variants?: number[] } | null {
     if (this.entry === null) return null;
-    return { playList: [...gameStatsD(this.entry.gameStats).subarray(8, 8 + 0x20)], mission: this.mission };
+    return { playList: [...gameStatsD(this.entry.gameStats).subarray(8, 8 + 0x20)], mission: this.mission,
+      ...(this.entry.variants ? { variants: [...this.entry.variants] } : {}) };
   }
 
   /**
    * State 15's entry (`FUN_002eda60` D:L190353-190402, phase 1): JoinGame with the world id, the join type
    * (JoinAsSpectator) and the password variable of that type. Its reply (`FUN_002edba0` D:L190405-190482): a refusal
    * queues state 11 and posts MP_INVALID_PASSWORD (-978), MP_BANNED_FROM_GAME (-972) or MP_MEDIUS_JOIN_GAME_FAILURE; a
-   * success queues state 17.
+   * success queues state 17. A refusal marked `passwordTries` adds its line (`PASSWORD_TRIES_LINE_ADAPTATION`).
    */
   private joinGame(): void {
     const svc = this.o.service, lobby = this.o.lobby;
@@ -1180,7 +1262,13 @@ export class GameLobbyCommands {
       lobby.queueState(LOBBY_STATE_LOGGED_IN);                                      // a refusal, or one without the other: no leave posted
       if (this.o.joinRefused?.(r.status, q.mediusWorldId)) return;
       this.post(r.status === STATUS_INVALID_PASSWORD ? 'MP_INVALID_PASSWORD' : r.status === STATUS_PLAYER_BANNED ? 'MP_BANNED_FROM_GAME' : 'MP_MEDIUS_JOIN_GAME_FAILURE');
-    }, () => { /* never answered: aux_join_game's monitor_timeout (30 s, #440) ends the wait */ });
+      if (r.passwordTries === true) this.post('MP_SYSTEM_MESSAGE', PASSWORD_TRIES_TEXT_ADAPTATION);     // PASSWORD_TRIES_LINE_ADAPTATION: the limiter's own line
+    }, () => {                                                                      // never answered
+      // In a briefing room aux_join_game's monitor_timeout (30 s, #440) ends the wait; AUTOPLAY has none yet (JOIN_GAME_UNANSWERED_ADAPTATION).
+      if (seq !== this.joinSeq || !lobby.up || lobby.state() !== LOBBY_STATE_JOIN_GAME || this.o.dialog?.() !== WORLD_OF_SOCOM) return;
+      lobby.queueState(LOBBY_STATE_LOGGED_IN);
+      this.post('MP_MEDIUS_JOIN_GAME_FAILURE');
+    });
   }
 
   /**
@@ -1223,16 +1311,16 @@ export class GameLobbyCommands {
     if (cmd.anim === CREATE_GAME_ANIM) {
       const list = this.o.uiVars.add(PLAYLIST_VAR, null, UIVAR_LONGEVITY.TEMPORARY).value;
       if (list.type !== 'array' || list.value.length === 0) {
-        const lobby = this.o.lobby;
-        if (lobby?.up && (this.o.roomWorldId?.() ?? -1) >= 0) lobby.queueState(LOBBY_STATE_LOGGED_IN);
+        this.backToRoom();
         return this.answer('ConnectToGameServer', cmd, false);
       }
       this.o.suspendMenuInput?.(CREATE_GAME_INPUT_PAUSE_S_READING);
     }
     this.o.uiVars.set(this.o.uiVars.add(GAME_LOBBY_CHAT_VAR, null, 2), { type: 'array', value: [] });   // D:L126462 -> FUN_002a76d0 D:L149534-149539
+    this.recordReset();
     this.connected = false; this.seatId = null; this.opened = false; this.versionAbortHeld = false;
     const socket = this.o.socket, id = this.worldId;
-    if (id < 0 || !socket) return this.answer('ConnectToGameServer', cmd, false);
+    if (id < 0 || !socket) { this.backToRoom(); return this.answer('ConnectToGameServer', cmd, false); }
     // The host: the socket only on a report accepted (its room made, research 159 §2); a report not accepted opens none
     // and answers 1, as the console's peer connect does, so the script's JoinGameServer 0 takes the failure.
     const pass = this.pass?.world === id ? { door: this.pass.door, token: this.pass.token } : undefined;   // SA-6b
@@ -1241,8 +1329,33 @@ export class GameLobbyCommands {
       return this.answer('ConnectToGameServer', cmd, true);
     }
     this.opened = pass ? socket.open(id, pass) : socket.open(id);
+    if (!this.opened) this.backToRoom();                                            // D:L126463-126468; r0004 `FUN_0027f740` D4:L133691-133695
     return this.answer('ConnectToGameServer', cmd, this.opened);
   };
+  /**
+   * SECOND-LOBBY (reading, pending review): the game record's valves as a new game starts with them, whatever the last one
+   * left. The original clears its record at every `ConnectToGameServer` (`FUN_0027e4c0` D:L126462 -> `FUN_002a9f00` ->
+   * `FUN_002a76d0`): `player_team` 0 (D:L149558-149564) and `late_joiner` 0 (D:L149565-149577) among them, and the major
+   * and the minor state 0 (D:L149542-149555), both 1 before `check_loop` first tests them (its `SETMENUSTATE`,
+   * `FUN_0027c9f0` D:L125573-125574; P:L7115-7116). The port has no `SetMenuState` row, so the 1s are written here. Without
+   * this a launch left in the middle kept the major state 2 until the room's first view: `check_loop` ran on to
+   * LOAD_SCREEN with no match behind it. A late seat still gets its `late_joiner` 1 from that view, and its 2 from READY.
+   * `mp_x_sec_clock`: `FUN_002a76d0` finds the valve and writes nothing (D:L149585-149586); 11 is what JOIN GAME's and
+   * CREATE GAME's scripts write on the way in (P:L4611, P:L6127). AUTOPLAY's writes none (P:L3690-3731), and whether the
+   * console's launch count then stood into the next lobby is not read: `LOBBY_CLOCK_AUTOPLAY_READING`, the same 11 there.
+   */
+  private recordReset(): void {
+    this.setValve('mp_major_game_state', MAJOR_LOBBY);
+    this.setValve('mp_minor_game_state', MINOR_NOT_READY);
+    this.setValve('late_joiner', 0);
+    this.setValve('player_team', PLAYER_TEAM.seal);
+    this.setValve('mp_x_sec_clock', LOBBY_CLOCK_AUTOPLAY_READING);
+  }
+  /** `FUN_002e3730` (D:L184739-184754; r0004 0x003005e0): the lobby up and a room held, state 11 queued. */
+  private backToRoom(): void {
+    const lobby = this.o.lobby;
+    if (lobby?.up && (this.o.roomWorldId?.() ?? -1) >= 0) lobby.queueState(LOBBY_STATE_LOGGED_IN);
+  }
   /** The socket asked open. */
   private opened = false;
 
@@ -1699,6 +1812,7 @@ export class GameLobbyCommands {
   gameLobby(view: GameLobbyView): void {
     const first = this.view === null;
     const wasQueued = this.own()?.queued === true;                     // WM.R21: the last view's ask, the server's word
+    const watched = this.own()?.team === null;                         // HS-033: a watcher in the last view
     const cancelled = this.view?.countdown != null && !this.view.launched && view.countdown === null && !view.launched;
     const lateEnded = this.lateJoiner && !view.launched;
     // LOBBY-START (EIGHTY_READY_HOST_PAGE_READING): a countdown new to a standing lobby
@@ -1744,6 +1858,9 @@ export class GameLobbyCommands {
       // (`rearmLate`); a press awaiting its answer after a return takes the OT.R129 path below.
       const queuedMove = wasQueued && this.seatSide !== null && own.team !== null && own.team !== this.seatSide;
       if (queuedMove && !(this.afterMatch && this.switchAsked)) this.lateRearm = true;
+      // HS-033 (match `SEAT_CLAIM_ADAPTATION`): a watcher given a place in the lobby. The disc's entry closed the ARMORY for
+      // the watcher and set no kit; the same end sets the side's kit and runs a player's entry (its `FromBriefing`).
+      if (watched && own.team !== null && !view.launched) this.lateRearm = true;
       // OT.R129 (`LOBBY_AFTER_MATCH_FREE_OWNER`): the room's answer to this seat's SWITCH TEAMS after a return -- the side
       // moved, or a refusal -- lets `switch_teams_anim`'s end run now (its WAIT passed: `rearm`), with `player_team` as told
       if (this.afterMatch && this.switchAsked && (view.refused !== undefined || (this.seatSide !== null && own.team !== this.seatSide))) {
@@ -1904,7 +2021,8 @@ export class GameLobbyCommands {
    * The seat ended by the server (the host's final closes, `GAME_FINAL_CLOSES`, or a refused hello). SVC-23f: a hello
    * refused "Too many spectators" (`refusal`, `TOO_MANY_SPECTATORS_TEXT`) -- or, CLAN-JOIN, "Too many players" or "Closed
    * clan game" (`TOO_MANY_PLAYERS_TEXT`, `CLOSED_CLAN_GAME_TEXT`) -- posts MP_EJECT_SPECTATOR with that text, as
-   * the host's join answer's reader does (`FUN_002b9150` D:L159215-159227), whichever dialog holds the join. VERSION-ABORT:
+   * the host's join answer's reader does (`FUN_002b9150` D:L159215-159227), but on SOCOM II ONLINE, AUTOPLAY's join,
+   * MP_MEDIUS_JOIN_ROOM_FAILURE (r0004, `refusalEventOf`). VERSION-ABORT:
    * a hello refused for its protocol version (`isVersionRefusal`) posts MP_VERSION_NUMBER_ERROR, as `FUN_002c0850` posts
    * it to the current dialog (D:L163320-163326) -- the BRIEFING ROOM's `version_failure_1` and the GAME LOBBY's
    * `version_failure_2` each go to `dlgNetAbort.rdr` -- with no errno written (`VERSION_REFUSAL_ABORT_READING`). Before the lobby:
@@ -1916,7 +2034,8 @@ export class GameLobbyCommands {
   seatEnded(code: number | null, refusal: string | null = null): void {
     const was = this.inLobby && !this.started;
     this.connected = false; this.seatId = null;
-    if (refusal !== null && EJECT_TEXTS.has(refusal)) { this.post('MP_EJECT_SPECTATOR', refusal); return; }
+    if (refusal === GAME_FULL_REFUSAL_ADAPTATION) refusal = TOO_MANY_PLAYERS_TEXT;
+    if (refusal !== null && EJECT_TEXTS.has(refusal)) { this.post(refusalEventOf(this.o.dialog?.() ?? null), refusal); return; }
     if (isVersionRefusal(refusal)) { this.versionAbort(); return; }   // VERSION_REFUSAL_ABORT_READING: no errno
     if (!was) return;
     this.inLobby = false;
@@ -2033,16 +2152,21 @@ export class GameLobbyCommands {
     // cell keeps the header's gold (FBA.R9).
     // IQ-183 (a browser adaptation, `../text/ownNameDisplay`): the own seat's name as the page draws it.
     const drawn = (s: GameLobbySeat): string => (this.seatId !== null && s.id === this.seatId ? ownNameDrawn(s.name) : s.name);
-    const name = (s: GameLobbySeat): UiVarValue => str(Array.from(drawn(s)).slice(0, LOBBY_NAME_CUT_14_ADAPTATION).join(''));   // LOBBY_NAME_CUT_14_ADAPTATION
+    const cut = (text: string): string => Array.from(text).slice(0, LOBBY_NAME_CUT_14_ADAPTATION).join('');   // LOBBY_NAME_CUT_14_ADAPTATION
+    const faint = (text: string): UiVarValue => label(cut(text), LOBBY_COMING_BACK_COLOR_ADAPTATION);
+    const name = (s: GameLobbySeat): UiVarValue => (s.away === true ? faint(drawn(s)) : str(cut(drawn(s))));
+    const awaited = awaitedOf(this.view);
     // WM.R21 (`./swapMark`, `SWAP_MARK_ADAPTATION`): a seat the server names `queued` -- its dot index shifted past the
     // disc's three (drawn blank on the marked design, the same dot on the disc's own) and its two mark cells after the
     // disc's four, so a design without the mark's columns draws the row as before; any other row the disc's four alone.
     const dot = (s: GameLobbySeat): number => (s.ready ? DOT_READY : DOT_NOT_READY) + (s.queued === true ? SWAP_MARK_DOT_SHIFT : 0);
     const side = (t: LobbySide): UiVarValue[] => seats.filter((s) => s.team === t)
-      .map((s) => ({ type: 'array', value: [name(s), int(this.told.get(s.id) ?? 0), int(dot(s)), s.bot ? label('BOT', this.botLabelColors.get(t)) : clan(this.clans.get(s.id) ?? ''), ...swapMarkCells(s.queued === true).map(int)] }));
+      .map((s) => ({ type: 'array', value: [name(s), int(this.told.get(s.id) ?? 0), int(dot(s)), s.bot ? label('BOT', this.botLabelColors.get(t)) : clan(this.clans.get(s.id) ?? ''), ...swapMarkCells(s.queued === true).map(int)] } as UiVarValue))
+      // LOBBY_COMING_BACK_ADAPTATION: after the seats, no medal, a blank dot (READY is not theirs to say), no tag
+      .concat(awaited.filter((p) => p.team === t).map((p): UiVarValue => ({ type: 'array', value: [faint(p.name), int(0), int(0), clan('')] })));
     this.setVar(SEAL_LIST_VAR, { type: 'array', value: side('seal') });
     this.setVar(TERRORIST_LIST_VAR, { type: 'array', value: side('terrorist') });
-    this.setVar(SPECTATOR_LIST_VAR, { type: 'array', value: seats.filter((s) => s.team === null).map((s) => ({ type: 'array', value: [name(s)] })) });
+    this.setVar(SPECTATOR_LIST_VAR, { type: 'array', value: [...seats.filter((s) => s.team === null).map(name), ...awaited.filter((p) => p.team === null).map((p) => faint(p.name))].map((cell) => ({ type: 'array', value: [cell] })) });
   }
 
   /** The entries by their table name. */

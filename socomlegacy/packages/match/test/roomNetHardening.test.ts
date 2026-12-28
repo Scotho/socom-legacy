@@ -479,7 +479,7 @@ describe('LOW-2 (research 223 s6): a fire, reload or throw refused stale is told
  * its thrower alone by the EXISTING `stale { request: 'throw', seq }` -- every refusal an honest page can reach, as
  * `placeCharge`'s are (LATER 929) -- so the page takes back the copy it launched. The original never refuses a launched
  * grenade (its console decides alone: `FUN_002c17b0` D:L163740-163770 has no refusal); the room's refusals are the port's.
- * A forged or old page's refusals (`unknown kind`, `slot`) stay untold.
+ * The others stay untold.
  */
 describe('LATER 1407: a hand throw the room refuses is told to its thrower alone (stale, request throw, its seq)', () => {
   type Inner = Record<string, unknown>;
@@ -522,7 +522,7 @@ describe('LATER 1407: a hand throw the room refuses is told to its thrower alone
     told(r, 'launch');
   });
   it("'unclear': told", () => told(refused((_s, _p, room) => { room.throwRelease = () => 'unclear'; }), 'unclear'));
-  it("'unknown kind' and 'slot' (a forged or old page's) stay untold", () => {
+  it('the others stay untold', () => {
     // A name no record has is no throwable on the wire (`kindOf` 'none': the launcher's lower), so 'unknown kind' is
     // reached with the room's record missing alone: held here by taking the record away.
     const k = refused((_s, _p, room) => { room.throwable = () => null; });
@@ -700,7 +700,7 @@ describe('NET-LOOK (OT.R38): ticks the room has no command for are ticks the loo
     expect(p.sim.walker.state.yaw).toBeCloseTo(sent.get(p.sim.seq)!, 2);   // facing the page's look at the command it ran
   });
 
-  it('a number skipped on purpose buys no look: one command 59 past the last, facing +125, turns the waited ticks and the bank', () => {
+  it('a skipped number and the look: one command 59 past the last, facing +125, turns the waited ticks and the bank', () => {
     const s = setup();
     s.join(1);
     const p = s.room.player(1)!;
@@ -742,7 +742,7 @@ describe('NET-LOOK (OT.R38): ticks the room has no command for are ticks the loo
   });
 
   /**
-   * NET-LOOK's lag-switch probes, re-run on protocol 11 (NET-WIRE, research 224 §4): the cover is zero, so a skip after any
+   * NET-LOOK's probes, re-run on protocol 11 (NET-WIRE, research 224 §4): the cover is zero, so a skip after any
    * prelude earns its own tick and the bank (`LOOK_SLACK_TICKS_PLACEHOLDER`, 4) and nothing more -- NET-LOOK's interim
    * bound (option (c)) let it 15 ticks more.
    */

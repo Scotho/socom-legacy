@@ -1,19 +1,24 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
-import { CLAYMORE_RULES, launchReportItem, tumbleQuaternion, weaponCategory, type Grid, type KitTable, type Loadout } from '@s2u/scene';
+import { meterPower } from '../reticle';
+import { airborne, fliesOnAfterBurst, CLAYMORE_RULES, GAME_FRAME_DT, launchReportItem, tumbleQuaternion, weaponCategory, type Grid, type KitTable, type Loadout } from '@s2u/scene';
 import type { FlyCamera } from '../camera';
 import { CAMERA_BLAST_EXEMPT_ITEMS, muzzleAnimation } from '../effectRules';
-import { EQUIPMENT_SLOTS, equipmentKind, launcherLowerSeconds, throwableOf } from '../equipment';
+import { EQUIPMENT_SLOTS, equipmentKind, launcherLowerSeconds, rocketRoundOf, throwableOf } from '../equipment';
 import { KitRounds } from '../firearms';
 import { launcherMovingLowerSeconds } from '../mover';
 import { RocketLauncher } from '../rocket';
 import type { NetClient } from '../net/client';
+import { lockFrames, rocketLockSeconds } from '../net/fireGate';
 import { ThrowWire } from '../net/throwWire';
+import { launcherKitRounds, pickupKitOf } from '../net/pickupRules';
 import type { Play } from '../play';
 import type { ThrowPose } from '../throwPose';
 import { handGrenade } from '../weaponRaise';
 import { GrenadeCore, type GrenadeItem, type GrenadeSource, type Live } from '../grenadeCore';
 import { explosionShake } from '../look';
-import type { ServerEvent } from '../net/protocol';
+import { JOIN_STATE_VERSION, type ServerEvent } from '../net/protocol';
+import { replayingKept } from '../net/keptEvents';
+import type { SceneHealth } from '../sceneHealth';
 import type { PlaySnapshot, WalkMode, WalkView } from '../walk';
 import type { SceneObject } from './sceneFrame';
 import { EffectMeshStyle, type EffectMeshFrame } from './particleStyle';
@@ -28,6 +33,7 @@ class PlacedGrenades extends GrenadeCore {
   private readonly drawn = new Map<Live, { object: SceneObject; shown: boolean; yaw: number }>();
   private nextId = 1 << 20;
   private readonly position = new Vector3(); private readonly turn = new Quaternion(); private readonly from = new Quaternion();
+  private readonly axisX = new Vector3(1, 0, 0); private readonly segment = new Vector3();
   private readonly scale = new Vector3(1, 1, 1); private readonly matrix = new Matrix4(); private readonly euler = new Euler();
   missingModels = 0;
   /** The held throw's arc as the core hands it each update (`arcDrawing`): its points, a segment's alpha each, its colour; null, none. */
@@ -67,17 +73,25 @@ class PlacedGrenades extends GrenadeCore {
     entry.object.matrix[12] = l.g.pos[0]; entry.object.matrix[13] = l.g.pos[1]; entry.object.matrix[14] = l.g.pos[2];
   }
   protected override liveVisible(l: Live, visible: boolean): void { const entry = this.drawn.get(l); if (entry) entry.shown = visible; }
-  /** `GrenadeThrower.drawLive`: between the last game frame's place and this one's; a hand grenade keeps its tumble, a launched round at rest lies on its side. */
+  /**
+   * `GrenadeThrower.drawLive`: between the last game frame's place and this one's; a hand grenade keeps its tumble, a launched
+   * round at rest lies on its side. Protocol 24: a scene round's copy on its own clock, a scene rocket in flight with its
+   * positive X along the segment just flown (`FUN_003cabe0` D:L320483-320536), before its first step along its velocity.
+   */
   protected override drawLive(l: Live): void {
     const entry = this.drawn.get(l);
-    if (!entry || l.g.state === 'detonated' || l.facing !== undefined) return;
-    const t = this.flight.alpha(), from = l.from, p = l.g.pos;
+    if (!entry || (l.g.state === 'detonated' && !fliesOnAfterBurst(l.g.record)) || l.facing !== undefined) return;
+    const t = (l.sceneClock ?? this.flight).alpha(), from = l.from, p = l.g.pos;
     const at: V3 = from ? [from.pos[0] + (p[0] - from.pos[0]) * t, from.pos[1] + (p[1] - from.pos[1]) * t, from.pos[2] + (p[2] - from.pos[2]) * t] : [p[0], p[1], p[2]];
     if (weaponCategory(l.g.record.id) === 0x79) {
       const [x, y, z, w] = tumbleQuaternion(l.g.tumble);
       this.turn.set(x, y, z, w);
       if (from) { const [fx, fy, fz, fw] = tumbleQuaternion(from.tumble); this.turn.slerpQuaternions(this.from.set(fx, fy, fz, fw), this.turn.clone(), t); }
-    } else this.turn.setFromEuler(this.euler.set(l.g.state !== 'flight' ? Math.PI / 2 : 0, entry.yaw, 0));
+    } else if (l.scene && weaponCategory(l.g.record.id) === 0xb9 && l.g.state === 'flight') {
+      if (from) this.segment.set(p[0] - from.pos[0], p[1] - from.pos[1], p[2] - from.pos[2]);
+      else this.segment.set(l.g.vel[0], l.g.vel[1], l.g.vel[2]);
+      if (this.segment.lengthSq() > 0) this.turn.setFromUnitVectors(this.axisX, this.segment.normalize());
+    } else this.turn.setFromEuler(this.euler.set(!airborne(l.g) ? Math.PI / 2 : 0, entry.yaw, 0));
     this.write(entry, at, this.turn);
   }
   protected override dropLive(l: Live): void { this.drawn.delete(l); }
@@ -100,8 +114,12 @@ class PlacedGrenades extends GrenadeCore {
  *
  * The rocket launchers are raised from their slot and fired with the trigger (`../rocket`), their rockets flown here.
  *
+ * C4 (LITE-BREACH, LATER 3007 (a)): planted by the Action button as on the full page -- the core given the page's world, whose
+ * scene destructibles are C4's targets (`world`; `../matchThrow` `setMap`'s `grenade.setWorld`, SUP-03), and its own
+ * `c4Target` and `plantC4` handed to the action lane (`./walkingObjectives`), the plant told the room by `place`'s `throw`.
+ *
  * NOT HERE YET (reported in `report().unsupported`): the launcher drawn in the hand and on the back, scorches, a joiner's catch-up
- * of projectiles already in the air.
+ * of a player's projectiles already in the air (a flying scene round's is here, protocol 24), the own C4's fuse bar (`../matchFirearm`'s `setC4FuseBar`; this page's HUD draws none).
  */
 export function walkingGrenades(d: {
   table: KitTable | null; models: readonly string[];
@@ -109,10 +127,20 @@ export function walkingGrenades(d: {
   fly: Pick<FlyCamera, 'shakeScreen'>; effects: WalkingEffects | null;
   sound(name: string, at: readonly [number, number, number]): void;
   ownId(): number;
+  /**
+   * A kept event's age at the adoption (`./keptSilent` `keptAged`, the runtime's adoption tick): null, unknown -- the throw
+   * dropped (R2737). Absent, every kept throw is dropped.
+   */
+  keptAged?(event: object, ageTicks: number): number | null;
+  /**
+   * LITE-BREACH (LATER 3007 (a)): the page's world, whose scene destructibles are C4's targets (`GrenadeCore.setWorld`, as
+   * `../matchThrow` `setMap` gives it: SUP-03, `SceneHealth.c4TargetAt`). Absent or null: none, C4 refused.
+   */
+  world?(): { health: Pick<SceneHealth, 'c4TargetAt' | 'blastAt'> } | null;
   /** The page's own throws; absent (a test of the others' alone), none can be asked. */
   own?: {
     play: Pick<Play, 'partPoint'> & Partial<Pick<Play, 'setItemRaise' | 'setRifleStowed' | 'weaponStats'>>;
-    walk: Pick<WalkMode, 'hold' | 'fireAim' | 'fireAllowed' | 'mode'> & Partial<Pick<WalkMode, 'placeRefused' | 'placeCanFireRefused' | 'launcherRaised' | 'launcherLowered' | 'launcherCleared' | 'onLauncherStickLower'>>; pose: ThrowPose;
+    walk: Pick<WalkMode, 'hold' | 'fireAim' | 'fireAllowed' | 'mode'> & Partial<Pick<WalkMode, 'placeRefused' | 'placeCanFireRefused' | 'launcherRaised' | 'launcherLowered' | 'launcherCleared' | 'onLauncherStickLower' | 'startBody'>>; pose: ThrowPose;
     /** The firearm in the hand's name (the room hears it at the launcher's lower), the view back to first person, a launch's report. */
     firearmName?(): string; zoomOne?(): void; report?(name: string, at: [number, number, number]): void;
     client(): NetClient | null; loadout(): Loadout; pistol(): boolean; viewState(): number;
@@ -122,18 +150,36 @@ export function walkingGrenades(d: {
     suspendFirearm(): void;
     /** The drawn body's right hand in the world, or null when the body is not drawn (first person, a scope). */
     hand(): Matrix4 | null;
+    /**
+     * R4P-248 (D4:L453015; LITE-BREACH fold F1): the own body's non-lethal health drops, counted as `../netPage` `ownHurts`
+     * counts them (`./walkingRuntime`): a count above the one seen cancels a release not yet out (`GrenadeCore.update`'s
+     * `hitCancel`) -- a hand throw's, a claymore's, a PMN's, C4's plant. Absent, none counted: no cancel.
+     */
+    hurts?(): number;
+    /**
+     * LATER 1456 (research 85 s4.3; the readers' D1): the serial of the last `hurt` the page heard (`../netPage`
+     * `lastHurtN`, kept by `./walkingRuntime`), echoed on the release request (`throwStart`'s `hurt`) as `../netPage`
+     * `throwStartEvent` echoes it; null or absent, the request goes unstamped.
+     */
+    hurtN?(): number | null;
   };
 }) {
   const byLower = new Map(d.models.map(name => [name.toLowerCase(), name]));
   const own = d.own ?? null;
+  let kitRounds = own ? new KitRounds(d.table, own.loadout()) : null;
   const core = new PlacedGrenades({ grid: d.grid, hullGrid: d.hull, snapshot: d.snapshot, view: d.view, listenerFeet: d.feet, dead: d.dead, online: () => true,
     ...(own ? { handPoint: (part: 'rhand' | 'lhand', p: V3) => own.play.partPoint(part, p), pistol: own.pistol, viewState: own.viewState,
       aim: () => own.walk.fireAim(), fireAllowed: () => own.walk.fireAllowed(), placeRefused: () => own.walk.placeRefused?.() ?? null,
-      placeCanFireRefused: () => own.walk.placeCanFireRefused?.() ?? false } : {}) },
+      placeCanFireRefused: () => own.walk.placeCanFireRefused?.() ?? false,
+      // `../matchThrow`'s source line (C4-GLASS cure B): the head the room judges a plant from, and the hip it measures C4's reach from.
+      startBody: () => own.walk.startBody?.() ?? null,
+      // `../matchThrow`'s `hurts` (R4P-248, D4:L453015): a non-lethal hit cancels a release not yet out (the fold's F1).
+      hurts: () => own.hurts?.() ?? 0 } : {}) },
     name => byLower.get(name.toLowerCase()) ?? null);
   if (own) core.hand = own.hand;
   core.setRecords([...(d.table?.throwables?.values() ?? [])]);
   core.setRounds([...(d.table?.rounds.values() ?? [])]);
+  core.setWorld(() => d.world?.() ?? null);   // `../matchThrow` `setMap` (SUP-03): C4's targets are the page's world's destructibles
   // The game's own explosion animations where the map holds them; the core's placeholder sprites are not drawn here.
   core.setPlaceholderBurst(() => false);
   const place = (pos: readonly number[]) => ({ node: new Matrix4().makeTranslation(pos[0]!, pos[1]!, pos[2]!), position: [pos[0]!, pos[1]!, pos[2]!] as V3 });
@@ -158,11 +204,22 @@ export function walkingGrenades(d: {
   ];
   // ---- the page's own throws (`../matchThrow`'s wiring of the same events) ----
   const wire = new ThrowWire({ client: () => { const client = own?.client(); if (!client) throw new Error('Throw transport has no client'); return client; },
-    staleThrow: (kind, slot, shot) => { counts.stale++; if (shot !== undefined) { rocket?.refund(shot); return; } if (slot === undefined) core.giveBack(kind); else core.giveBack(kind, slot); } });
+    staleThrow: (kind, slot, shot) => { counts.stale++; if (shot !== undefined) { rocket?.refund(shot); rocketLock = 0; return; } if (slot === undefined) core.giveBack(kind); else core.giveBack(kind, slot); } });
   // M7 (`../rocket`, research 94 section C4): the LAW and the RPG-7 -- raised from their slot, fired with the trigger. The
   // launcher's model is not drawn in the hand or on the back here (the rocket in the air is); its muzzle is the eye.
   const rocket = own ? new RocketLauncher({ snapshot: d.snapshot, grid: d.grid, aim: () => own.walk.fireAim() as { eye: V3; far: V3 } | null }) : null;
   let firearmReadyAt = 0, launcherDown = false, launcherWaits = false;
+  // `../matchThrow`'s `launcherSpent`, `rocketLock` and `launch` (`LAUNCHER_PULL_WAIT_READING`; r0004 `FUN_005c77f0`
+  // D4:L518112-518302, the RPG round's lock D4:L518305-518345): one rocket a press, a refused one asked again while held.
+  let launcherSpent = false, rocketLock = 0;
+  const launch = (): boolean => {
+    const id = rocket?.held() ?? null;
+    if (!rocket?.pull()) return false;
+    const round = id === null ? null : rocketRoundOf(id), keys = round === null ? undefined : d.table?.rounds.get(round);
+    launcherSpent = true;
+    rocketLock = round !== null && keys ? lockFrames(rocketLockSeconds(round, keys)) * GAME_FRAME_DT : 0;
+    return true;
+  };
   const raiseRefused = (): boolean => (own?.play.weaponStats?.().raise.weight ?? 1) < 1;
   const itemName = (id: number): string | null => d.table?.arsenal.items.get(id)?.name ?? throwableOf(d.table, id)?.name ?? null;
   const launcherSlot = (): number | null => { const up = rocket?.held() ?? null; if (up === null || !own) return null; const loadout = own.loadout(); return EQUIPMENT_SLOTS.find(slot => loadout[slot] === up) ?? null; };
@@ -180,11 +237,17 @@ export function walkingGrenades(d: {
     return EQUIPMENT_SLOTS.map(slot => d.table?.arsenal.items.get(loadout[slot])?.name ?? throwableOf(null, loadout[slot])?.name ?? null); };
   if (own) {
     offs.push(
-      core.on('equip', (on, item) => { own.suspendFirearm(); if (on) rocket?.lower(); if (!on) own.pose.letGo(); tellHand(on ? handItemId(item) : null); }),
+      core.on('equip', (on, item) => {
+        own.suspendFirearm(); if (on) rocket?.lower(); if (!on) own.pose.letGo();
+        // `../matchThrow`'s equip: out of a scope (zoom state 5 or more) to the first view with an item up (research 84 s7).
+        if (on && own.viewState() >= 5) own.zoomOne?.();
+        tellHand(on ? handItemId(item) : null);
+      }),
       core.on('throwStart', ({ anim, hold, slot }) => {
         const held = own.walk.hold(hold); own.pose.start(anim, held);
         const up = core.held();
-        startSeq = up !== null && handGrenade(core.recordOf(up)?.id) && own.client() ? wire.throwStartEvent(up, slot) : null;
+        // LATER 1456: stamped with the last hurt heard, as `../netPage` `throwStartEvent` stamps it (`lastHurtN ?? undefined`).
+        startSeq = up !== null && handGrenade(core.recordOf(up)?.id) && own.client() ? wire.throwStartEvent(up, slot, own.hurtN?.() ?? undefined) : null;
       }),
       core.on('cut', () => { own.pose.cut(); startSeq = null; }),
       core.on('throw', info => {
@@ -235,24 +298,62 @@ export function walkingGrenades(d: {
     event(event: ServerEvent): void {
       if (disposed) return;
       if (event.type === 'grenade' && event.id !== d.ownId()) {
-        const age = typeof event.age === 'number' && Number.isFinite(event.age) && event.age > 0 ? event.age : undefined;
+        const ownAge = typeof event.age === 'number' && Number.isFinite(event.age) && event.age > 0 ? event.age : undefined;
+        // `../netPage` `grenade` (Codex C85b (c); JOINER_KEPT_PRESENTATION_READING): a kept throw aged to the adoption by its
+        // receipt stamp and stepped there silently (`../grenadeCore` `startAged`), dropped unstamped (R2737); a kept
+        // Detonator's fire triggers nothing (its charges' own kept `detonate` events remove them).
+        if (replayingKept() && event.kind === 'Detonator') return;
+        const kept = replayingKept() ? d.keptAged?.(event, ownAge ?? 0) ?? null : ownAge ?? null;
+        if (replayingKept() && kept === null) return;
+        const age = kept !== null && kept > 0 ? kept : undefined;
         counts.launched++;
         core.launchRemote(event.kind as GrenadeItem, event.from, event.velocity, event.id, event.pid === undefined ? undefined : { pid: event.pid }, age);
-      } else if (event.type === 'detonate') core.detonateRemote(event.pid);
+      } else if (event.type === 'detonate') {
+        // `../netPage` `detonate` (JOINER_KEPT_PRESENTATION_READING): a charge that went off before the join is gone, no blast.
+        if (replayingKept()) core.removeRemote(event.pid); else core.detonateRemote(event.pid);
+      } else if (event.type === 'projectile') {
+        // F4 (`../netPage` `projectile`; `../grenadeCore` `correct`, `settleKept`): the room's KEPT reports of a throw kept from
+        // the load place it, its burst above all -- never this page's stepping alone. A LIVE report is not taken here yet: this
+        // page's copies fly and burst on their own (no `roomOwnsGrenades`; LATER 1965 is the full page's).
+        if (replayingKept()) core.correct(event);
+      }
       else if (event.type === 'chargeGone') core.removeRemote(event.pid);   // R4P-224: removed, no blast
       else if (event.type === 'sceneRound') core.fireScene(event.kind, event.at);
-      else if (event.type === 'roundStart' || event.type === 'welcome') { core.clearAir(); core.clearRoundEffects(); if (event.type === 'welcome') handTold = null; }
+      // Protocol 24 (`SCENE_FLIGHT_WIRE_ADAPTATION`; `../matchThrow`'s `sceneProjectile`): a flying scene round's phase.
+      else if (event.type === 'sceneProjectile') core.sceneProjectile(event.projectile);
+      // `../matchThrow` `roundStart`, which `../matchMount` `roundClear` also runs at an abandon (`../matchNet` `abandoned`):
+      // ROUND_END_EFFECTS_READING's backstop for a result never swept (research 283 s10).
+      else if (event.type === 'roundStart' || event.type === 'abandoned' || event.type === 'welcome') { core.clearAir(); core.clearRoundEffects();
+        if (event.type === 'welcome') {
+          handTold = null;
+          // Protocol 24 (`../joinState` `applyJoinState`, `../netPage`'s kept `since`): the scene rounds in the air, at the
+          // welcome's tick -- a kept welcome's, at the adoption's.
+          if (event.join?.v === JOIN_STATE_VERSION) core.hydrateSceneProjectiles(event.join.sceneProjectiles ?? [], event.tick + (d.keptAged?.(event, 0) ?? 0));
+        }
+      }
       else if (event.type === 'placed') core.tagOwn(event.kind, event.from, event.pid);
       else if (event.type === 'stale' && event.request === 'throw') wire.stale(event.seq);
+    },
+    /**
+     * Codex C107 (5), ROUND_END_EFFECTS_READING (research 283 §9; `FUN_002aa910` D:L151211-151219): the round's effects
+     * stopped at the engine's read of a result -- `../matchThrow` `roundEndEffects`' `clearRoundEffects`, at `../netPage`
+     * `sweepDrops`' moment -- every smoke pouring and every puff gone; the air and the marks stay for the round's start.
+     * The copies kept from the load are settled first (`stats`, F4: outside a replay it brings them to their age), so a
+     * smoke laid from a kept burst is stopped with the rest, not laid by the next step after the stop.
+     */
+    roundEnd(): void {
+      if (disposed) return;
+      core.stats(); core.clearRoundEffects();
     },
     frame(dt: number, real: number): void {
       if (disposed) return;
       core.update(dt, real);
       if (rocket) {
-        rocket.update(dt);
-        // LATER 192: a launcher's held trigger the raise or the clip's NoFire refused is asked again each frame; let go once it is not up or the body is dead.
+        rocket.update(dt); rocketLock = Math.max(0, rocketLock - dt);
+        // LATER 192: a launcher's refused held trigger (the raise, the clip's NoFire, its own wait) is asked again each frame; let go once it is not up or the body is dead.
         if (!rocket.up() || d.dead()) launcherDown = launcherWaits = false;
-        else if (launcherDown && launcherWaits && !raiseRefused() && own!.walk.fireAllowed()) { launcherWaits = false; rocket.pull(); }
+        if (!launcherDown && rocketLock <= 0) launcherSpent = false;
+        if (launcherDown && launcherWaits && !raiseRefused() && own!.walk.fireAllowed() && launch()) launcherWaits = false;
       }
       objects.length = 0; core.objects(objects);
     },
@@ -261,29 +362,64 @@ export function walkingGrenades(d: {
       if (disposed || !own) return;
       core.setRecords([...(d.table?.throwables?.values() ?? [])]);
       core.setKit(kitNames()); core.refill(); wire.clearPending(); startSeq = null; handTold = null; raisePhase = core.phase();
-      rocket?.setKit(d.table, own.loadout(), new KitRounds(d.table, own.loadout())); own.walk.launcherCleared?.(); own.play.setRifleStowed?.(false);
-      firearmReadyAt = 0; launcherDown = launcherWaits = false;
+      kitRounds = new KitRounds(d.table, own.loadout()); rocket?.setKit(d.table, own.loadout(), kitRounds); own.walk.launcherCleared?.(); own.play.setRifleStowed?.(false);
+      firearmReadyAt = 0; launcherDown = launcherWaits = launcherSpent = false; rocketLock = 0;
     },
     /** The kit's slots changed without a spawn (`takeEquipmentKit`): what is left in the rings is kept. */
-    kitChanged(): void { if (!disposed && own) { core.setRecords([...(d.table?.throwables?.values() ?? [])]); core.takeKit(kitNames()); rocket?.setKit(d.table, own.loadout(), new KitRounds(d.table, own.loadout())); } },
+    kitChanged(event?: Extract<ServerEvent, { type: 'kit' }>): void {
+      if (disposed || !own) return;
+      core.setRecords([...(d.table?.throwables?.values() ?? [])]);
+      if (event?.equipment || event?.detonator) core.takeRoomEquipment(kitNames(), event.equipment ?? [], event.detonator === true);
+      else core.takeKit(kitNames());
+    },
+    /**
+     * Review F2: `../matchFirearm`'s `launcherTaken` -- no launcher round, nothing (the held launcher and its pending state
+     * kept); else the shared `launcherKitRounds` (`../net/pickupRules`, the room's rule), handed to the launcher as
+     * `../matchThrow`'s `kitTaken` does (`rocket.setKit`). A page with no rings yet starts from the loadout's own.
+     */
+    launcherTaken(_slot: number, round: number | null, rounds: number): void {
+      if (disposed || !own || round === null) return;
+      const loadout = own.loadout();
+      kitRounds = launcherKitRounds(kitRounds ?? new KitRounds(d.table, loadout), d.table, loadout, loadout[round]!, rounds);
+      rocket?.setKit(d.table, loadout, kitRounds);
+    },
+    heldRounds: () => kitRounds?.held() ?? [],
+    pickupKit() {
+      const state = core.stats();
+      return own ? pickupKitOf(own.loadout(), d.table, slot => kitRounds?.held()[slot]?.rounds ?? 0,
+        state.leftByItem, state.equipmentSlots) : null;
+    },
     /** An item or a launcher is up: the trigger is its, not the firearm's. */
     equipped: () => core.equipped() || !!rocket?.up(),
+    /** R0004-GATES (`../actionWiring` `CHARGE_OFFER_LAUNCHER_READING`): a rocket launcher in the hand, as `../matchMount` lends `throws.rocket.up()`. */
+    launcherUp: (): boolean => !disposed && !!rocket?.up(),
+    /** LITE-BREACH (LATER 3007 (a)): the picker's `c4` source, the core's own (`GrenadeCore.c4Target`; `../actionWiring` `pageSources`). */
+    c4Target: (): number | null => disposed || !own ? null : core.c4Target(),
+    /** LITE-BREACH (LATER 3007 (a)): the `c4` context's fire, the core's own plant (`GrenadeCore.plantC4`; `../actionWiring` `fireTable`). */
+    plantC4: (): boolean => !disposed && !!own && core.plantC4(),
     /** SWAP-FIRE: the item up in the hand's `ID` (a throwable, a charge, the Detonator; `../matchThrow` `handItem`), null with none or a launcher up. */
     handItem: (): number | null => !disposed && core.equipped() && !rocket?.up() ? handItemId(core.held()) : null,
+    /** XBOX-METER: the power the throw meter is laid at (`../matchThrow` `throwPower`: `meterPower`, 0 with none left or no item up). */
+    throwPower: (): number => { if (disposed || !core.equipped()) return 0; const s = core.stats(); return meterPower(s.power, s.left); },
     /** The firearm still coming back up after a launcher's lower (`launcherLowerSeconds`, PF-21): its trigger waits. */
     firearmWaits: () => performance.now() < firearmReadyAt,
     /** The trigger with an item up: the wind-up while held, the throw at the let-go. */
     trigger(on: boolean): void {
       if (disposed || !own) return;
       if (rocket?.up()) {                                 // M7: the launcher's trigger, a rocket a pull
-        launcherDown = on; launcherWaits = on && (raiseRefused() || !own.walk.fireAllowed());
-        if (on && !launcherWaits) rocket.pull();
+        launcherDown = on;
+        if (!on && rocketLock <= 0) launcherSpent = false;
+        launcherWaits = on && !launcherSpent;
+        if (launcherWaits && !raiseRefused() && own.walk.fireAllowed() && launch()) launcherWaits = false;
         return;
       }
       if (on) core.pull(); else core.release();
     },
-    /** The input closed under a held wind-up (focus lost, a round screen): no throw is made of it (`GrenadeCore.cancelMenuHold`). */
-    cancelHold(): void { if (!disposed) core.cancelMenuHold(); },
+    /**
+     * The input closed under a held trigger (focus lost, a menu, a round screen): no throw is made of a wind-up
+     * (`GrenadeCore.cancelMenuHold`), and a launcher's waiting pull goes with it -- the wait can outlast the gate's closing.
+     */
+    cancelHold(): void { if (disposed) return; core.cancelMenuHold(); launcherDown = launcherWaits = false; },
     /** R2: the next item of the kit that can be taken up, or back to the firearm (`GrenadeCore.cycleInventory`). */
     cycle(): string { return disposed || !own || own.walk.mode() !== 'walk' ? 'rifle' : core.cycleInventory(); },
     /** A shoulder's firearm asked: the item goes away first. */
@@ -337,7 +473,7 @@ export function walkingGrenades(d: {
     },
     report() { const s = core.stats(); return { ...counts, shown: core.shown(), missingModels: core.missingModels, held: core.held(), phase: core.phase(), left: s.left, arcSegments: core.arcNow?.alphas.length ?? 0,
       launcher: rocket?.held() ?? null,
-      unsupported: ['the launcher drawn in the hand and on the back (its muzzle is the eye)', 'scorches', 'projectiles already in the air at a join'] }; },
+      unsupported: ['the launcher drawn in the hand and on the back (its muzzle is the eye)', 'scorches', 'projectiles already in the air at a join', 'the own C4\'s fuse bar'] }; },
     dispose(): void { if (disposed) return; disposed = true; for (const off of offs) off(); core.reset(); objects.length = 0; },
   };
 }

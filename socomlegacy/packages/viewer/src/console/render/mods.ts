@@ -26,7 +26,7 @@ const KIND_WORDS: Record<ModsRowView['kind'], string> = { hd: 'HD texture pack',
 /** One installed pack: its switch (a real switch button) and its Remove (a real button), in one row group. */
 function packRowHtml(r: ModsRowView, index: number, focused: boolean): string {
   // The owner, 2026-11-09: an installed HD pack's row credits its author (`ModsRowView.credit`).
-  const hint = [r.credit ? `${KIND_WORDS[r.kind]} by ${r.credit}` : KIND_WORDS[r.kind], r.detail, r.where].filter(Boolean).join(' · ');
+  const hint = [r.credit ? `${KIND_WORDS[r.kind]} by ${r.credit}` : KIND_WORDS[r.kind], r.detail, r.where, r.note].filter(Boolean).join(' · ');
   const text = `<span class="cx-r__text"><span class="cx-r__label">${esc(r.name)}</span><span class="cx-r__hint">${esc(hint)}</span></span>`;
   const sw = r.on === null ? '<span class="cx-r__value">Stored</span>'
     : `<button type="button" class="cx-mods__switch${r.on ? ' is-on' : ''}" role="switch" aria-checked="${r.on}" aria-label="${esc(`${r.name}: ${r.on ? 'on' : 'off'}`)}" data-act="mdrow" data-i="${index}"><span class="cx-r__pill" aria-hidden="true"><span class="cx-r__knob"></span></span></button>`;

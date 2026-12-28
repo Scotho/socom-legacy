@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { tacticalAllowed } from '../src/communications';
 import { EXTRACT_CAPTION_READING, gameCaption, roomModeName } from '../src/hudLayout';
-import { DESERT_GLORY_RESPAWN_ADAPTATION, ownerRespawnRoom } from '../src/net/rules';
+import { MAP_TABLE } from '@s2u/archive/mapNames';
+import { ownerRespawnRoom, RESPAWN_EVERY_MAP_ADAPTATION } from '../src/net/rules';
 import type { StreamPlay } from '../src/audio';
 import { RoundAudio, type RoundAudioOut } from '../src/roundAudio';
 import type { RoundCues } from '../src/roundCues';
@@ -50,16 +51,15 @@ describe('DGR A2 (OT.R137): the page in a respawn room on Desert Glory', () => {
     expect(tacticalAllowed(6, 5)).toBe(true);
   });
 
-  it('ownerRespawnRoom: MP6 under respawn rules, by stem or archive path; not classic, not MP71', () => {
+  it('ownerRespawnRoom: every map with a mission of its own under respawn rules (OT.R282), by stem or archive path; not classic, not SUPPRESSION\'s', () => {
     expect(ownerRespawnRoom('MP6', 'respawn')).toBe(true);
     expect(ownerRespawnRoom('mp6', 'respawn')).toBe(true);
     expect(ownerRespawnRoom('RUN/MP6.ZDB', 'respawn')).toBe(true);
     expect(ownerRespawnRoom('MP6', 'classic')).toBe(false);
-    expect(ownerRespawnRoom('MP71', 'respawn')).toBe(false);
-    expect(ownerRespawnRoom('MP2', 'respawn')).toBe(false);
-    const table = DESERT_GLORY_RESPAWN_ADAPTATION as Record<string, boolean>;
-    table.MP6 = false;
-    try { expect(ownerRespawnRoom('MP6', 'respawn')).toBe(false); } finally { table.MP6 = true; }
+    for (const { stem, type } of MAP_TABLE) expect(ownerRespawnRoom(stem, 'respawn'), stem).toBe(type !== 5);
+    const table = RESPAWN_EVERY_MAP_ADAPTATION as { on: boolean };
+    table.on = false;
+    try { expect([ownerRespawnRoom('MP71', 'respawn'), ownerRespawnRoom('MP6', 'respawn')]).toEqual([false, true]); } finally { table.on = true; }
   });
 
   it('no intro is invented: the respawn room on MP6 plays none (no start2); the classic room plays start\'s', () => {
@@ -77,7 +77,18 @@ describe('DGR A2 (OT.R137): the page in a respawn room on Desert Glory', () => {
     expect(q.calls).toEqual(['music TEST_CLASSIC_INTRO']);
   });
 
-  it('a map off the constant with no start2 keeps the existing fallback to start\'s intro in a respawn room', () => {
+  it('OT.R282: a VIP, a breach and a bomb map play no intro in a respawn room either, their own in a classic one', () => {
+    for (const map of ['MP52', 'MP61', 'MP72']) for (const respawn of [true, false]) {
+      const p = players(), a = new RoundAudio(p);
+      a.setCues({ ...MP6, map });
+      a.roundStart('seal', respawn, 0);
+      p.calls.length = 0;
+      a.frame(10);
+      expect(p.calls, `${map} respawn ${respawn}`).toEqual(respawn ? [] : ['music TEST_CLASSIC_INTRO']);
+    }
+  });
+
+  it('a map off the map table with no start2 keeps the existing fallback to start\'s intro in a respawn room', () => {
     const p = players(), a = new RoundAudio(p);
     a.setCues({ ...MP6, map: 'MP99' });
     a.roundStart('seal', true, 0);
@@ -90,6 +101,7 @@ describe('DGR A2 (OT.R137): the page in a respawn room on Desert Glory', () => {
 /**
  * DGR A2 (OT.R137), the re-read's D3 of 73022173e5: the ui's briefing room readers take the owner's map through a hook the
  * page hands (the ui tests stub it), so the page's two wiring lines are held here by their text: either one deleted, red.
+ * briefingRoomHost.ts's arrow is one const, shared by BriefingRoomCommands and the game details popup (GAME-DETAILS-POPUP).
  */
 describe("DGR A2 (OT.R137): the page hands the briefing room's readers the owner's respawn hook", () => {
   const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
@@ -97,11 +109,15 @@ describe("DGR A2 (OT.R137): the page hands the briefing room's readers the owner
   it('briefingRoomHost.ts: BriefingRoomCommands gets respawnAlso from ownerRespawnMap', () => {
     const src = read('briefingRoomHost.ts');
     expect(src).toContain("import { ownerRespawnMap } from '@s2u/archive/respawnMaps';");
-    expect(src).toContain('respawnAlso: (n: number, type: number) => ownerRespawnMap(`MP${n}`, type),');
+    expect(src).toContain('const respawnAlso = (n: number, type: number, variant?: string): boolean => ownerRespawnMap(`MP${n}`, type, variant);');
+    expect(src).toContain('new BriefingRoomCommands({');
+    const commands = src.slice(src.indexOf('new BriefingRoomCommands({'));
+    expect(commands.slice(0, commands.search(/\n {2}\}\);/))).toMatch(/\n {4}respawnAlso,\r?\n/);
+    expect(src).toContain('gameDetailsPopupView(e, m.missions?.() ?? [], respawnAlso, m.banLines)');
   });
   it("modern/lobbies/data.ts: lobbyGameDetails passes the same hook to gameDetails", () => {
     const src = read('modern/lobbies/data.ts');
     expect(src).toContain("import { ownerRespawnMap } from '@s2u/archive/respawnMaps';");
-    expect(src).toContain('return gameDetails(g.entry, missions, (n: number, type: number) => ownerRespawnMap(`MP${n}`, type));');
+    expect(src).toContain('return gameDetails(g.entry, missions, (n: number, type: number, variant?: string) => ownerRespawnMap(`MP${n}`, type, variant));');
   });
 });

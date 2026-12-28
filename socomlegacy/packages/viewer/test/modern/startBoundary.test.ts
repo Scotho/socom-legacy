@@ -11,7 +11,7 @@ import { beforeLaunch, launchPending, registerBeforeLaunch } from '../../src/mod
 import { createSession, endForLaunch, type ModernSession, type SessionSnapshot } from '../../src/modern/session';
 import type { LauncherSnapshot, LauncherState } from '../../src/modern/launcherState';
 
-vi.mock('../../src/touch', () => ({ touchDevice: vi.fn(() => false) }));
+vi.mock('../../src/touch', () => ({ touchDevice: vi.fn(() => false), wantsTouchControls: vi.fn(() => false) }));
 
 /**
  * MU-F2a (dot's compatibility review, 2026-10-10 05:28:33Z P1; re-raised 05:37:26Z): the shared START boundary. The

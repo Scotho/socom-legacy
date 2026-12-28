@@ -39,7 +39,7 @@ const MATCH: MatchPageData = {
     id: '41-3-5', map: 'MP2', mapName: 'Frostfire', mode: 'DEMOLITION', settings: { lobbyName: 'Scrims', respawn: false }, startedAt: STARTED,
     endedAt: STARTED + 31 * 60_000, ended: 'complete', counted: true, reason: null, replay: '/replays/abc', assistsTracked: true, live: false, region: 'us-central',
   },
-  players: [seat('Ghostline', 0), seat('Cinder', 1, { medal: 0, tag: '' })],
+  players: [seat('Ghostline', 0, { roundsWon: 1, roundsLost: 0 }), seat('Cinder', 1, { medal: 0, tag: '', roundsWon: 0, roundsLost: 1 })],
   rounds: [{ round: 1, winner: 0, reason: 'elimination', ms: 120_000 }],
   events: [{ round: 1, seq: 0, tick: 60, kind: 'kill', actor: 'Ghostline', target: 'Cinder', weapon: 'M4A1', part: 'head', how: 'weapon' }],
   awards: { mvp: { name: 'Ghostline', value: 10 }, topFragger: null, sharpshooter: null, mostAssists: null, firstBlood: null, bestRound: null },
@@ -150,17 +150,20 @@ describe('LCM-16: own documents, no launcher module', () => {
     expect(imports(read('src/leaderboard/main.ts')).sort()).toEqual(['../site/statsPage.css', './leaderboard.css', './leaderboardPage'].sort());
   });
 
-  it('the page modules import only the shell and the name helper: no console, net, renderer, @s2u/ui index or match module', () => {
+  it('the page modules import only the shell, the name helper and HS-041\'s shared result rule: no console, net, renderer, @s2u/ui index or other match module', () => {
     const imports = (src: string): string[] => [...src.matchAll(/^\s*import\s+(?:type\s+)?(?:[^'"]*from\s+)?['"]([^'"]+)['"]/gm)].map((m) => m[1]!);
     // WM-DATA-EV: the EVENTS tab's logic, a leaf -- held to importing nothing but the page's own types below, so the
     // page still reaches no game module through it
     // LATER 1798 2c: + the stats pages' formatters, glyphs, the board's DOM helpers and its key and pad grammar
     const allowed = new Set(['./site/playerLink', './projectSite/components', '../site/playerLink', '../projectSite/components', './matchPage', './matchEvents', '../site/statFormat', './api', '../site/glyphs', './focus',
       './site/statFormat', './site/glyphs', './leaderboard/dom', './leaderboard/statsNav',
+      '../../match/src/stats/sideRounds',                               // HS-041: a leaf too, held below
       ...LEADERBOARD_MODULES.map((m) => `./${m}`)]);
     for (const file of ['src/matchPage.ts', 'src/playerPage.ts', ...LEADERBOARD_MODULES.map((m) => `src/leaderboard/${m}.ts`)]) {
       for (const spec of imports(read(file))) expect(allowed.has(spec), `${file} imports ${spec}`).toBe(true);
     }
+    expect(imports(read('src/matchPage.ts'))).toContain('../../match/src/stats/sideRounds');
+    expect(imports(read('../match/src/stats/sideRounds.ts'))).toEqual([]);
     expect(imports(read('src/matchEvents.ts'))).toEqual(['./matchPage']);
     expect(read('src/matchEvents.ts')).toMatch(/^import type \{ MatchPageData \} from '\.\/matchPage';$/m);
   });

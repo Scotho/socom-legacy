@@ -1,3 +1,4 @@
+import { NO_BANS, type RoomBans } from './roomBans';
 import {
   appendGameLobbyChat, ArmoryProfileCommands, GameLobbyCommands, type LobbyTextChat, type ArmoryLoadoutProfile, type ArmoryLoadoutRecord, type ArmoryLoadoutService, type ArmoryLoadoutSide, type BotSetting, type LobbySide, type GameJoinService, type GameLobbyLobby, type GameLobbyMatchStart, type GameListEntry, type GameSocketPort,
   type GameLobbyVoicePort, type GameSeatPass, type JoinGameQuery, type JoinGameReply, type SeatQueueState, type UiCommandHost, type UiVarManager, type ValveStore, type WorldReportQuery, type ZAnimUiCommand,
@@ -12,7 +13,8 @@ import {
 import type { PadButton } from './gamepad';
 import { heardTalker, VOICE_SUSPENDED_MARK_PLACEHOLDER } from './hudVoice';
 import { NetClient, type NetWalk, type WebSocketLike } from './net/client';
-import { SERVER_UPDATE_CLOSE, type ServerEvent, type Team } from './net/protocol';
+import { KEPT_PRESENTATION_EVENTS } from './net/keptEvents';
+import { JOIN_STATE_VERSION, SERVER_UPDATE_CLOSE, type RoomPhase, type ServerEvent, type Team, type TurretWireYaw } from './net/protocol';
 
 /** OBF-4 (F4-1): the game's end close (4007, `match/src/gameRules.ts` GAME_ENDED_CLOSE), the seat's end a 4022 is read as. */
 const GAME_ENDED_CLOSE_CODE = 4007;
@@ -30,7 +32,7 @@ import { mountVoice, type MatchVoice, type MatchVoiceDeps, type VoiceState } fro
  * ONL-16a's page half (web research 165 §4): the game join's and the game lobby's requests to the room service --
  * `/lobby/join-game`, `/lobby/leave-game`, `/lobby/world-report` with the session's ticket as the bearer, at the page's
  * own origin, as the briefing room's (`./briefingRoomHost`) -- and the game's socket to the match server (SVC-07a,
- * research 159 §4): opened only through the page's pinned URL (`pinnedMatchSocket`, research 169 measure 7), its hello
+ * research 159 §4): opened only through the page's pinned URL (`pinnedMatchSocket`, an unpublished note), its hello
  * carrying `game` and `ticket`; the session held by it from its accepted hello (`LobbyClient.socketHolds(true)`) and let
  * go at every close (research 157 §6); its `welcome`, `gameLobby` and `roundStart` handed to `@s2u/ui`'s
  * `GameLobbyCommands`; a close the server made for good (`GAME_FINAL_CLOSES`) or a refused hello the seat's end, any
@@ -132,9 +134,16 @@ async function statusOf(res: Response): Promise<number | null> {
   } catch { return null; }
 }
 
+/**
+ * PW-TRIES-LINE (`PASSWORD_TRIES_LINE_ADAPTATION`, `@s2u/ui`): central's password tries limiter answers join-game 429 with
+ * InvalidPassword (-978) in its body, the password never compared (`packages/central/src/lobbyHttp.ts`, HARD-FLOOD-2); the
+ * transport passes that one on marked `passwordTries`. The door's own 429 (HARD-FLOOD) carries no status: never answered.
+ */
+const PASSWORD_TRIES_HTTP = 429, PASSWORD_TRIES_STATUS = -978;
+
 /** The three requests over the match server's `POST <base>/lobby/<op>` (`GAME_LOBBY_HTTP_ADAPTATION`). */
 export function fetchGameLobbyService(base: string, fetchFn: typeof fetch = (...a) => fetch(...a)): GameLobbyTransport {
-  const post = async <T>(op: string, body: unknown, ticket: string, read: (raw: unknown) => T, refused?: (status: number) => T, signal?: AbortSignal): Promise<T | Lost> => {
+  const post = async <T>(op: string, body: unknown, ticket: string, read: (raw: unknown) => T, refused?: (status: number, http: number) => T, signal?: AbortSignal): Promise<T | Lost> => {
     const res = await fetchFn(`${base}/lobby/${op}`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${ticket}` }, body: JSON.stringify(body),
       credentials: 'omit', cache: 'no-store', ...(signal ? { signal } : {}),
@@ -142,7 +151,7 @@ export function fetchGameLobbyService(base: string, fetchFn: typeof fetch = (...
     if (res.status === 401) return GAME_LOBBY_SESSION_LOST;
     if (!res.ok) {
       const status = refused ? await statusOf(res) : null;
-      if (status !== null && status !== 0) return refused!(status);
+      if (status !== null && status !== 0) return refused!(status, res.status);
       throw new Error(`${op}: HTTP ${res.status}`);
     }
     return read(await res.json());
@@ -161,7 +170,7 @@ export function fetchGameLobbyService(base: string, fetchFn: typeof fetch = (...
   return {
     loadLoadouts: (t) => loadout('GET', undefined, t, loadoutsOf),
     saveLoadout: (mission, side, profile, t) => loadout('PUT', { mission, side, profile }, t, () => undefined),
-    joinGame: (q, t, signal) => post('join-game', q, t, (r) => ({ ...ints(r, ['status', 'mediusWorldId'] as const), ...seatPassFields(r) }), (status) => ({ status, mediusWorldId: 0 }), signal),
+    joinGame: (q, t, signal) => post('join-game', q, t, (r) => ({ ...ints(r, ['status', 'mediusWorldId'] as const), ...seatPassFields(r) }), (status, http) => ({ status, mediusWorldId: 0, ...(http === PASSWORD_TRIES_HTTP && status === PASSWORD_TRIES_STATUS ? { passwordTries: true as const } : {}) }), signal),
     leaveGame: (t, signal) => post('leave-game', {}, t, (r) => ints(r, ['status'] as const), undefined, signal),
     worldReport: (q, t) => post('world-report', q, t, (r) => ({ ...ints(r, ['status'] as const), ...seatPassFields(r) })),
     // SA-6c (GAME_RETOKEN_ADAPTATION): the bearer on the account base -- the page's own origin -- never to a door.
@@ -237,16 +246,18 @@ export function sessionGameLobby(t: GameLobbyTransport, ticket: () => string | n
  * `sessionLost` (research 157) and the request rejected; any other failure rejected too -- the rows show nothing for it
  * (`@s2u/ui`'s armoryProfileCommands, research 167 §3).
  */
-export function sessionLoadouts(t: GameLobbyTransport, ticket: () => string | null, sessionLost: (ticket: string) => void): ArmoryLoadoutService {
-  const send = async <T>(ask: (held: string) => Promise<T | Lost>): Promise<T> => {
+export function sessionLoadouts(t: GameLobbyTransport, ticket: () => string | null, sessionLost: (ticket: string) => void,
+  profileRead?: () => void): ArmoryLoadoutService {
+  const send = async <T>(ask: (held: string) => Promise<T | Lost>, read?: () => void): Promise<T> => {
     const held = ticket();
     if (held === null) throw new Error('loadout: no ticket');
     const r = await ask(held);
     if (r === GAME_LOBBY_SESSION_LOST) { sessionLost(held); throw new Error('loadout: session lost'); }
+    if (read && ticket() === held) read();
     return r as T;
   };
   return {
-    load: () => send((h) => t.loadLoadouts?.(h) ?? Promise.resolve([])),
+    load: () => send((h) => t.loadLoadouts?.(h) ?? Promise.resolve([]), t.loadLoadouts ? profileRead : undefined),
     save: (mission, side, profile) => send((h) => t.saveLoadout?.(mission, side, profile, h) ?? Promise.resolve()),
   };
 }
@@ -271,9 +282,17 @@ export class LobbyTalk {
   private menu: TauntMenuDeps | null = null;
 
   constructor() {
+    // LANE SJ-CARRY round 5 (task 6): the adopter's optional hooks are forwarded as the adopter has them -- present while
+    // its deps carry one, absent (undefined, so the menu takes its own default) while they do not -- so a match mounted
+    // on the hand-off's input is the directly mounted one: the page's role (AD-10), the map's NODEACTION root and the
+    // radio's ask (lane SJ R3). `teamCommand` and `commandReady` are the talk input's own (`./voice/talkInput`).
+    const adopted = (): TauntMenuDeps | null => this.menu;
     this.input = new TalkInput({
       send: (c) => { this.menu?.send(c); }, custom: () => this.menu?.custom() ?? [], sound: (n) => { this.menu?.sound(n); },
       unsupported: (n) => { this.menu?.unsupported(n); }, entries: (root) => this.menu?.entries?.(root) ?? [],
+      get role(): TauntMenuDeps['role'] { const m = adopted(); return m?.role ? () => m.role!() : undefined; },
+      get nodeAction(): TauntMenuDeps['nodeAction'] { const m = adopted(); return m?.nodeAction ? () => m.nodeAction!() : undefined; },
+      get takeNodeActionAsk(): TauntMenuDeps['takeNodeActionAsk'] { const m = adopted(); return m?.takeNodeActionAsk ? () => m.takeNodeActionAsk!() : undefined; },
     });
   }
 
@@ -579,6 +598,16 @@ export interface GameLobbyHandOffFields extends GameLobbyMatchStart {
    * (`NetPageDeps.game.reseat`); absent for a local seat (it reconnects as today) or with no re-token wired.
    */
   reseat?: GameSeatProvider;
+  /**
+   * F3 (b) (the review of 150cf52954): every event the lobby's connection heard from its welcome to the launch, BY REFERENCE
+   * (each keeps its receipt stamp) and in the room's order -- `before`, those heard before the handed `roundStart`,
+   * replayed ahead of it; `after`, the rest, after it -- save the hand's own items, the lobby's own and the presentation-only
+   * (`LOBBY_HOST_NOT_KEPT`), at most LOBBY_HOST_EVENTS_ADAPTATION (`GameSocketHost.keepHeard`). The room welcomes a
+   * connection once (one hello each), so without them the match's fold would start at the lobby's welcome and miss the
+   * whole stay in the game's lobby. M1: the seat's own spawn this hand carries (`spawn`) is among them at its own place
+   * when the keep holds any -- `LobbyMatch.start` then replays it there, not by `spawn`'s rule. Absent with none.
+   */
+  heard?: { before: ServerEvent[]; after: ServerEvent[] };
 }
 /**
  * The hand-off with its game seat (`GameSeat`): the page's pinned socket and the login's ticket for a local game, or
@@ -589,7 +618,7 @@ export type GameLobbyHandOff = GameLobbyHandOffFields & GameSeat;
 export const GAME_LOBBY_MATCH_START = 'game-lobby-match-start' as const;
 
 export interface GameSocketHostOptions {
-  /** `pinnedMatchSocket`'s URL: any other is refused at the construction (research 169 measure 7). */
+  /** `pinnedMatchSocket`'s URL: any other is refused at the construction (an unpublished note). */
   pinned: PinnedSocketUrl;
   /** The session's ticket (`LobbyClient.ticket()`). */
   ticket: () => string | null;
@@ -648,6 +677,64 @@ export interface GameSocketHostOptions {
 export { GAME_HELLO_WAIT_MS_ADAPTATION };
 
 /** The game socket (`GameSocketPort` for `@s2u/ui`'s lobby): open, the bridge's three requests, the page's own close. */
+/**
+ * LOBBY_HOST_EVENTS_ADAPTATION (F3 (b) of the review of 150cf52954, the coordinator's bound; a browser adaptation: the
+ * page's memory, no original): the events the lobby's connection hears from its welcome to the launch, kept for the
+ * match's fold (`GameLobbyHandOff.heard`), at most this many. Counted by reading the room's send sites: in a full 16-seat
+ * round the kept kinds are dominated by each hand grenade's owner updates (`room.ts` `ownerUpdates`: one at most each 4
+ * ticks while it flies or rolls -- 15 a second -- then its rest and its burst: up to about 47 a throw before a 3 s fuse);
+ * the kills, spawns, turrets, doors, the bomb and the round's own add tens a minute; shots, impacts, voices and blasts are
+ * not kept, nor the lobby's own (`LOBBY_HOST_NOT_KEPT`). A busy round (a throw a seat a minute) makes about 900 a minute,
+ * the extreme (every seat throwing four throwables each 30 s life) about 6,200 -- but what is NOT superseded (a finished
+ * throw's event and its burst, every kill, spawn, plant, turret change and action) is at most about 350 a minute even
+ * then: about 5,300 in a fifteen-minute stay, which this bound holds with half again to spare once the superseded reports
+ * go first (`trimKeep`). About 250 bytes an event (a parsed report, its two arrays, its stamp): about 2 MB at the bound.
+ * Past it, the oldest goes and is counted (LOBBY_KEEP_READOUT); the room's 'joinState' request (LATER 2664) would replace
+ * the keep and its bound altogether.
+ */
+export const LOBBY_HOST_EVENTS_ADAPTATION = 8192;
+/**
+ * M5 (the third read of 5fd582fc6d): the keep is trimmed in batches -- once past LOBBY_HOST_EVENTS_ADAPTATION, and then
+ * down to it less this many when what is superseded frees fewer -- so its scan runs once in this many events at most, never
+ * on every event past the bound. An adaptation's size: an eighth of the bound.
+ */
+export const LOBBY_HOST_TRIM_BATCH = 1024;
+/**
+ * N4 (finding 2 of the second read of 1500ee8b05; an adaptation: the page's memory, no original): the most entries the
+ * keep's PROTECTED throws hold together -- a throw's launch while a report of it is kept, its burst report, its latest
+ * position and velocity reports (`trimKeep`) -- half the bound, so the trim always reaches its target and so runs at
+ * most once a batch. Past it, whole throws go (each launch with all its reports, never one without the other: N2, M5),
+ * the one an adopter needs least first: a throw whose burst is kept, the OLDEST burst first (a frag's burst leaves
+ * nothing, a smoke's cloud ends at its removal), and only then a live one (in flight or at rest), the oldest first. At
+ * the extreme rate the bound's count reads (every seat four throwables each 30 s: about 128 throws a minute, a launch
+ * and a burst each), it holds the finished throws of a sixteen-minute stay. Counted as overflow (`keepCount.dropped`).
+ */
+export const LOBBY_HOST_KEPT_THROWS_ADAPTATION = LOBBY_HOST_EVENTS_ADAPTATION / 2;
+/**
+ * LOBBY_HOST_EVENTS_ADAPTATION's read-out for the playtest instruments: `globalThis[LOBBY_KEEP_READOUT]` holds
+ * `GameSocketHost.keepStats()` -- the events kept, those dropped as superseded, and `dropped`, the OVERFLOW: events lost
+ * as the oldest past the bound (non-zero, the match's fold may lack an early plant, kill, turret change or action) --
+ * after each trim and at the launch.
+ */
+export const LOBBY_KEEP_READOUT = '__s2uLobbyKeep';
+/**
+ * What the lobby's keep does not keep (F3 (b)): the hand's own items, carried by their own rules (the welcome, the newest
+ * score re-dated, the kits held; the seat's own spawn, `keepHeard`); what is folded into the kept welcome or resets the
+ * keep (a promotion, a demotion: `queuedWelcome`; the room's abandon); the lobby's and the connection's own (its view, its
+ * chat and voice, its queue, a system line, a pong); and the presentation-only (`KEPT_PRESENTATION_EVENTS`).
+ */
+export const LOBBY_HOST_NOT_KEPT: ReadonlySet<string> = new Set([
+  'welcome', 'score', 'kitHeld', 'promoted', 'demoted', 'abandoned',
+  'gameLobby', 'chat', 'voiceFloor', 'voiceMembers', 'system', 'refused', 'seatComing', 'seatTold', 'seatClans', 'seats', 'queue', 'countdown', 'votes', 'spectatorVote', 'pong',
+  ...KEPT_PRESENTATION_EVENTS,
+]);
+
+/**
+ * F3 (b): one event the lobby's keep holds, by reference, with its place `n` in the socket's order and `r`, the room's
+ * rounds heard when it came (the third read of b179262263 (2): a projectile id is one round's).
+ */
+type KeptHeard = { ev: ServerEvent; n: number; r: number };
+
 /** ARMORY-SAVE: the lobby ARMORY's choice as the game socket keeps it (`GameSocketHost.loadout`). */
 type LobbyChoice = { side: NonNullable<NetClient['team']>; char: number; picks: { slot: number; id: number }[] };
 
@@ -672,6 +759,14 @@ export class GameSocketHost implements GameSocketPort {
   private roundEnded: { ev: Extract<ServerEvent, { type: 'roundOver' }>; at: number; n: number } | null = null;
   /** LATE-SPAWN-HANDOFF: the socket's events counted as they come -- the room's one ordered socket -- for their order. */
   private heard = 0;
+  /** F3 (b): every event heard since the welcome that the match's fold needs (`keepHeard`), by reference, with its place `n`. */
+  private keep: KeptHeard[] = [];
+  /**
+   * The third read of b179262263 (2): the room's rounds heard, counted at each `roundStart` -- the room restarts its
+   * projectile ids there (`room.ts` `clearAir`, PF-28's `pidSerial`), so a kept throw is one round's id (`trimKeep`).
+   */
+  private keepRound = 0;
+  private keepCount = { superseded: 0, dropped: 0 };
   /** LATE-SPAWN-HANDOFF: `roundStarted`'s place in the socket's order. */
   private roundStartedN = 0;
   /** LATE-SPAWN-HANDOFF (LATER 56): the seat's own last `spawn` heard in the lobby and its place in the order, or null. */
@@ -744,10 +839,10 @@ export class GameSocketHost implements GameSocketPort {
   link(): NetClient | null { return this.client; }
 
   /**
-   * LATER 1614 (a browser adaptation, load time only): the game's variant as the room's welcome told it (`day` / `night`,
+   * LATER 1614 (a browser adaptation, load time only): the game's variant as the room's welcome told it (named alternate,
    * DAY-7a), null before a welcome or for a plain game -- the lobby prepare keys on it (`./lobbyPrepare`).
    */
-  variant(): 'day' | 'night' | null { return this.welcome?.variant ?? null; }
+  variant(): import('@s2u/archive').MapVariant | null { return this.welcome?.variant ?? null; }
 
   private listenVoice(client: NetClient): void {
     this.offVoice?.();
@@ -799,6 +894,9 @@ export class GameSocketHost implements GameSocketPort {
       url: seat.url, map: '', name: this.o.name?.() ?? '', game: seat.game,
       ...(this.o.socket ? { socket: this.o.socket } : {}),
     }, idleWalk);
+    // ROOM-BANS (LATER 2834): a client still here is this game's dropped one (`open` drops another game's first), and a
+    // game's bans are fixed when it is made, so they stand until this socket's welcome names them (`bans`).
+    if (this.client) client.bans = this.client.bans;
     this.client = client;
     this.helloSince = this.now(); this.helloLapsed = false; this.helloHost = socketHost(seat.url);   // SA-55: the hello's wait from here
     this.welcome = null;
@@ -809,6 +907,7 @@ export class GameSocketHost implements GameSocketPort {
     this.seatLoadOwed = false;                                    // SEAT_QUEUE_BUTTON_ADAPTATION: nor an earlier seat's load
     this.lobbyLaunched = false;                                   // SEAT_QUEUE_BUTTON_ADAPTATION: until this socket's view says
     this.kitsHeld.clear();                                        // LATER 734: a new seat is told its own
+    this.resetKeep();                                             // F3 (b): nor the events of an earlier socket
     this.refusal = null;
     this.off = client.on((ev) => this.event(ev));
     this.listenVoice(client);
@@ -816,9 +915,12 @@ export class GameSocketHost implements GameSocketPort {
 
   private event(ev: ServerEvent): void {
     const n = ++this.heard;
+    this.keepHeard(ev, n);                                        // F3 (b): for the match's fold, from the welcome on
     switch (ev.type) {
       case 'welcome':
         this.welcome = ev; this.welcomeAt = this.now(); this.reached = true; this.attempts = 0;
+        this.wordDue = ev.phase !== undefined && ev.phase !== 'waiting'; this.launchedAway = false;
+        this.resetKeep();                                         // F3 (b): the fold starts from this welcome
         this.helloSince = null;                                   // SA-55: welcomed, never timed out by the hello's wait
         this.retokened = false;                                   // SA-41: a seat held, a later held hello's refusal re-tokens again
         this.roundNow = null;                                     // LATER 80: the welcome's own round stands until a round event
@@ -829,6 +931,17 @@ export class GameSocketHost implements GameSocketPort {
         break;
       // Kept before the lobby's rows hear it: the launch's view starts the match (`handOff`) from inside the feed.
       case 'gameLobby': {
+        // HS-033: the room's word to a page still in the match before (not launched, `nextMap`), heard on a socket of the lobby's
+        // own right after a welcome into a launched room: nothing to leave here, and the launched view follows. Not taken.
+        const word = this.wordDue && !ev.launched && ev.nextMap !== undefined;
+        // HS-033: the match on the new map is under way (`joined`): what the room told this connection at its welcome, heard
+        // as the lobby's own before the launched view starts the load. A second view not launched: that match is not the next.
+        const away = word || (ev.launched && (this.launchedAway || this.wordDue || this.joinedHeard.length > 0));
+        if (ev.launched) { const joined = this.joinedHeard; this.joinedHeard = []; this.joinedSeen = false; for (const e of joined) this.event(e); }
+        else if (this.joinedSeen) this.joinedHeard = [];
+        else this.joinedSeen = this.joinedHeard.length > 0;
+        this.wordDue = false; this.launchedAway = away;
+        if (word) break;
         this.seats = ev.seats;
         // ARMORY-SAVE: SWITCH TEAMS (or a swap) re-arms the seat from the record: a choice of the other side is forgotten.
         const own = this.welcome ? ev.seats.find((s) => s.id === this.welcome!.id) : undefined;
@@ -837,6 +950,11 @@ export class GameSocketHost implements GameSocketPort {
         // its abandon and its return after a game over (`room.ts` `abandon`, `returnToLobby`); a round starts only after a
         // launch (`startRound`) -- whether or not this socket heard the game's last `roundOver`.
         if (!ev.launched) this.roundNow = 1;
+        // M4 (the third read of 5fd582fc6d): the room back in its lobby (`room.ts` `returnToLobby`: no welcome, no abandoned;
+        // the bridge's view, not launched, is what this socket hears) -- nothing of the finished match is folded into the
+        // next: the keep starts afresh, and the welcome is the returned room's, as `adopt` makes it for a match page back.
+        // At ANY view not launched (whether or not this socket heard the launched one): the game's lobby holds no match.
+        if (!ev.launched) { this.welcome = returnedWelcome(this.welcome, this.keep.map((k) => k.ev)); this.resetKeep(); }   // N1: folded first
         // SEAT_QUEUE_BUTTON_ADAPTATION: a lobby back from its game (or not launched yet) owes no late seat's load
         this.lobbyLaunched = ev.launched;
         if (!ev.launched) this.seatLoadOwed = false;
@@ -888,6 +1006,7 @@ export class GameSocketHost implements GameSocketPort {
       // waiting room, every seat spawned again after it) -- no round of it, its clock or its seat's spawn is handed on.
       case 'abandoned':
         this.roundNow = 1;                                        // LATER 80
+        this.resetKeep();                                         // F3 (b): nothing of the abandoned level is folded
         this.roundStarted = null; this.roundEnded = null; this.scored = null; this.ownSpawn = null;
         this.feed?.abandoned?.();                                 // OT.R122: the held READY let go
         break;
@@ -955,6 +1074,16 @@ export class GameSocketHost implements GameSocketPort {
    * STORE LOADOUT alone keeps them on the account. Sent on an open socket by a player of that side only; remembered
    * for a reconnect's seat either way.
    */
+  /**
+   * ROOM-BANS: the bans of the room this host's socket is in, for the lobby ARMORY: the client's own (`NetClient.bans`, its
+   * welcome's and each staging push's), no copy kept here. So another room's are never named (LATER 2834): a game opened
+   * names none until its first welcome; the same game's reconnects keep its bans through every retry (`connect`), fixed
+   * as they are when it is made (`match/src/room.ts` `setRoomBans`), and each welcome names them afresh; a client back
+   * from a match (`adopt`) brings its room's, whether or not this host heard that welcome; none with no client (BACK,
+   * the seat's end, the hand-off).
+   */
+  bans(): RoomBans { return this.client?.bans ?? NO_BANS; }
+
   loadout(side: NonNullable<NetClient['team']>, choice: { char: number; picks: readonly { slot: number; id: number }[] }): void {
     this.choice = { side, char: choice.char, picks: choice.picks.map((p) => ({ slot: p.slot, id: p.id })) };
     this.sendChoice(this.choice);
@@ -1109,9 +1238,11 @@ export class GameSocketHost implements GameSocketPort {
    * review (low 1, defence in depth; `NetPage.release` answers null for one never welcomed): only a client the room
    * welcomed (its seat id set) is taken as welcomed -- reached, holding, never timed out; one with id 0 holds nothing
    * and is timed by the hello's wait from here (`GAME_HELLO_WAIT_MS_ADAPTATION`), as a socket of the lobby's own is.
+   * `joined`: `LobbyMatchReturn.joined`, taken at a launched view that directly follows the one which brought the client back (`event`).
    */
-  adopt(client: NetClient): void {
+  adopt(client: NetClient, heard: readonly ServerEvent[] = [], joined: readonly ServerEvent[] = []): void {
     this.drop();
+    this.joinedHeard = joined; this.joinedSeen = false; this.wordDue = false; this.launchedAway = false;
     client.rebind(idleWalk);
     this.client = client;
     this.off = client.on((ev) => this.event(ev));
@@ -1127,21 +1258,42 @@ export class GameSocketHost implements GameSocketPort {
     this.choice = null;                                           // ARMORY-SAVE: back from a match, the lobby re-arms from the record
     // OBF-3: the welcome kept is this lobby's socket's; a drop in the match seated the page's new socket, perhaps afresh
     // under another id -- the next match names this seat by the client's own (`adoptedWelcome`).
-    this.welcome = adoptedWelcome(this.welcome, client);
-    this.welcome = returnedWelcome(this.welcome);                // HOTFIX spin-spectate: as the returned room would welcome it
+    const seatBefore = this.welcome?.id;
+    this.welcome = adoptedWelcome(nextRoomWelcome(this.welcome, heard), client);
+    // HS-033: the lobby knows its own row by the seat's number, so a new one is told as a welcome's is (no standing result: the match is over).
+    if (this.welcome && welcomed && this.welcome.id !== seatBefore) this.feed?.welcomed(this.welcome.id, this.welcome.map);
+    // HOTFIX spin-spectate: as the returned room would welcome it. The third read of b179262263 (3): with the turret word
+    // the match heard (`LobbyMatchReturn.heard`) folded in -- the room keeps each gun's pose across the return.
+    this.welcome = returnedWelcome(this.welcome, heard);
     this.roundStarted = null;                                     // the match's rounds are over: none handed on with the next launch
     this.roundEnded = null; this.scored = null;
     this.ownSpawn = null;                                         // LATE-SPAWN-HANDOFF: nor the spawn of a round the match played
     this.kitsHeld.clear();                                        // LATER 734: the match's page heard its own tells
+    this.resetKeep();                                             // F3 (b): the match's page heard its own events
     this.roundNow = 1;                                            // LATER 80 (F1): the match's end is `returnToLobby`'s round 1
     this.feed?.seatTold?.(client.told.all());                     // ONL-34: the rounds' told pairs the match's client heard, back into the lists
     this.feed?.seatClans?.(client.clans.all());                   // AD-13: the tags told while the match held the client
   }
 
-  /** The match starts (`GameLobbyCommands.matchStart`): the client handed on open, this host no longer its listener. */
-  handOff(m: GameLobbyMatchStart): void {
+  /** `LobbyMatchReturn.joined` until the room's launched view takes it, and whether the view that brought the client back was heard. */
+  private joinedHeard: readonly ServerEvent[] = [];
+  private joinedSeen = false;
+  /** This socket's welcome was into a launched room and no view has come since (`event`'s `gameLobby`). */
+  private wordDue = false;
+  /** The room was launched when this page was let in: its first view after the welcome said so, with none not launched since. */
+  private launchedAway = false;
+
+  /**
+   * The match starts (`GameLobbyCommands.matchStart`): the client handed on open, this host no longer its listener. An
+   * adaptation: a seat let into a room already launched (`launchedAway`), a round under way, is a late one whatever the
+   * lobby's view said -- its page was a member of the lobby, and the match started while it was away. A launch the page
+   * was there for is never taken for one, whatever its welcome names: it waits for its `roundStart`, as ever.
+   */
+  handOff(launch: GameLobbyMatchStart): void {
     const client = this.client, ticket = this.o.ticket();
     if (!client || ticket === null) return;
+    const m = launch.lateJoiner || !this.launchedAway || !roundUnderWay(this.welcome) ? launch : { ...launch, lateJoiner: true };
+    this.joinedHeard = []; this.launchedAway = false;
     const talk = this.voice?.handOff();                            // ONL-16b: the lobby's voice let go, its talk input handed on (W20.R9)
     this.off?.(); this.off = null;
     this.offVoice?.(); this.offVoice = null;
@@ -1168,13 +1320,96 @@ export class GameSocketHost implements GameSocketPort {
     // A score older than the round handed on is an earlier round's clock: that round's total less its time run instead.
     const kitHeld = [...this.kitsHeld.values()];                   // LATER 734: the lobby's tells, every launch
     this.kitsHeld.clear();
+    // F3 (b): the events heard since the welcome, in the room's order: those before the round start handed on ahead of it
+    // (that start itself is the hand's, `n` its own place), the rest after it.
+    // M1 (the third read of 5fd582fc6d): the seat's own spawn the hand carries sits at its own place among them -- after a
+    // death of the seat the keep holds, when the room spawned it again after that death -- not ahead of them all by rule.
+    const cut = roundStart ? this.roundStartedN : -1;
+    const kept = own && this.keep.length > 0 ? [...this.keep, { ev: own.ev as ServerEvent, n: own.n, r: this.keepRound }].sort((a, b) => a.n - b.n) : this.keep;
+    const heard = kept.length > 0 ? { before: kept.filter((k) => k.n < cut).map((k) => k.ev), after: kept.filter((k) => k.n > cut).map((k) => k.ev) } : null;
+    this.readout();
+    this.keep = [];
     const now = this.now();
     const scored = this.scored;
     const score = !m.lateJoiner || !scored ? null
       : roundStart && scored.at < this.roundStartedAt ? restartedScore(scored.ev, Math.max(0, roundStart.seconds - (now - this.roundStartedAt) / 1000))
         : lessWait(scored.ev, (now - scored.at) / 1000);
-    this.o.matchStart?.({ ...m, client, ...this.seat(ticket), ...(this.reseater ? { reseat: this.reseater } : {}), held: true, welcome: roundWelcome(seatWelcome(this.welcome, client.team, this.seats), this.roundNow), roundStart, ...(score ? { score } : {}), ...(roundOver ? { roundOver } : {}), ...(spawn ? { spawn } : {}), ...(kitHeld.length > 0 ? { kitHeld } : {}), ...(talk ? { talk } : {}) });
+    this.o.matchStart?.({ ...m, client, ...this.seat(ticket), ...(this.reseater ? { reseat: this.reseater } : {}), held: true, welcome: roundWelcome(seatWelcome(this.welcome, client.team, this.seats), this.roundNow), roundStart, ...(score ? { score } : {}), ...(roundOver ? { roundOver } : {}), ...(spawn ? { spawn } : {}), ...(kitHeld.length > 0 ? { kitHeld } : {}), ...(talk ? { talk } : {}), ...(heard ? { heard } : {}) });
   }
+
+  /**
+   * F3 (b): `ev`, heard at `n`, kept for the match's fold when it is one the fold needs (not `LOBBY_HOST_NOT_KEPT`, not the
+   * seat's own spawn, which the hand carries) and a welcome came; past LOBBY_HOST_EVENTS_ADAPTATION, `trimKeep`.
+   */
+  private keepHeard(ev: ServerEvent, n: number): void {
+    if (!this.welcome || LOBBY_HOST_NOT_KEPT.has(ev.type)) return;
+    if (ev.type === 'spawn' && ev.id === this.welcome.id) return;
+    if (ev.type === 'roundStart') this.keepRound++;               // the third read of b179262263 (2): a new generation of ids
+    this.keep.push({ ev, n, r: this.keepRound });
+    if (this.keep.length > LOBBY_HOST_EVENTS_ADAPTATION) this.trimKeep();
+  }
+
+  /**
+   * F3 (b), the coordinator's word on the bound: what is SUPERSEDED goes first -- a throw's report once its burst is kept
+   * (the copy is laid at the room's burst point), or once later reports of it carry every field it carries (M5: so a live
+   * throw's only position report stays when its later come-to-rest carries the velocity alone) -- never a plant, a kill,
+   * a turret change or an action. When that frees less than a batch (LOBBY_HOST_TRIM_BATCH), the OLDEST go down to the bound
+   * less a batch and are counted (`keepCount.dropped`, LOBBY_KEEP_READOUT: the fold may then lack them) -- but never a burst
+   * report, nor a throw's latest report carrying a position or a velocity (M5: a dropped burst held its copy by
+   * `holdForRoom` to the round's end), nor a throw's own `grenade` event while one of its reports is held (N2).
+   * N4 (finding 2 of the second read of 1500ee8b05): those held throws are bounded too (LOBBY_HOST_KEPT_THROWS_ADAPTATION):
+   * past it, whole throws go first, a burst one before a live one, the oldest first -- so the oldest pass can always reach
+   * its target, and the next trim is a batch away.
+   * The third read of b179262263 (2): a throw is its round's AND its id's (`KeptHeard.r`; the room restarts its ids at each
+   * round's start, `room.ts` `clearAir`) -- an earlier round's finished burst never classes a later round's live throw of
+   * the same id as finished, nor goes out with it.
+   */
+  private trimKeep(): void {
+    const before = this.keep.length;
+    const key = (k: KeptHeard, pid: number): string => `${k.r}:${pid}`;
+    const burst = new Set<string>(), latestPos = new Set<string>(), latestVel = new Set<string>();
+    const gone = new Set<number>(), held = new Map<KeptHeard, string>(), reported = new Set<string>();
+    const newest = new Map<string, number>();                     // N4: each held throw's newest kept place, by its round and pid
+    const hold = (k: KeptHeard, id: string): void => { held.set(k, id); if (!newest.has(id)) newest.set(id, k.n); };
+    for (let i = this.keep.length - 1; i >= 0; i--) {
+      const k = this.keep[i]!, ev = k.ev;
+      // N2 (the fourth read): a throw's own launch is held while a report of it is -- its reports land on the copy that
+      // event makes (`correct` finds no pid without it), a burst smoke's cloud too.
+      if (ev.type === 'grenade' && ev.pid !== undefined && reported.has(key(k, ev.pid))) { hold(k, key(k, ev.pid)); continue; }
+      if (ev.type !== 'projectile') continue;
+      const id = key(k, ev.pid);
+      if (ev.state === 'detonated') { burst.add(id); hold(k, id); reported.add(id); continue; }
+      if (burst.has(id)) { gone.add(i); continue; }
+      let latest = false;
+      if (ev.pos && !latestPos.has(id)) { latestPos.add(id); latest = true; }
+      if (ev.velocity && !latestVel.has(id)) { latestVel.add(id); latest = true; }
+      if (latest) { hold(k, id); reported.add(id); } else gone.add(i);
+    }
+    if (gone.size > 0) { this.keep = this.keep.filter((_, i) => !gone.has(i)); this.keepCount.superseded += gone.size; }
+    // N4: the held throws past their share go whole -- a burst one before a live one, each the oldest (its newest place) first.
+    if (held.size > LOBBY_HOST_KEPT_THROWS_ADAPTATION) {
+      const size = new Map<string, number>();
+      for (const id of held.values()) size.set(id, (size.get(id) ?? 0) + 1);
+      const order = [...newest].sort(([a, na], [b, nb]) => Number(burst.has(b)) - Number(burst.has(a)) || na - nb);
+      const out = new Set<string>();
+      let over = held.size - LOBBY_HOST_KEPT_THROWS_ADAPTATION;
+      for (const [id] of order) { if (over <= 0) break; out.add(id); over -= size.get(id)!; }
+      this.keep = this.keep.filter((k) => { const id = held.get(k); if (id === undefined || !out.has(id)) return true; held.delete(k); this.keepCount.dropped++; return false; });
+    }
+    const target = LOBBY_HOST_EVENTS_ADAPTATION - LOBBY_HOST_TRIM_BATCH;
+    if (before - this.keep.length < LOBBY_HOST_TRIM_BATCH && this.keep.length > target) {
+      let over = this.keep.length - target;
+      this.keep = this.keep.filter((k) => { if (over > 0 && !held.has(k)) { over--; this.keepCount.dropped++; return false; } return true; });
+    }
+    this.readout();
+  }
+
+  private resetKeep(): void { this.keep = []; this.keepCount = { superseded: 0, dropped: 0 }; }
+
+  /** F3 (b): the keep's count for the playtest instruments (LOBBY_KEEP_READOUT): kept now, dropped as superseded, the overflow. */
+  keepStats(): { kept: number; superseded: number; dropped: number } { return { kept: this.keep.length, ...this.keepCount }; }
+
+  private readout(): void { (globalThis as Record<string, unknown>)[LOBBY_KEEP_READOUT] = this.keepStats(); }
 }
 
 /**
@@ -1192,6 +1427,15 @@ export function restartedScore(ev: Extract<ServerEvent, { type: 'score' }>, time
  */
 export function lessWait(ev: Extract<ServerEvent, { type: 'score' }>, seconds: number): Extract<ServerEvent, { type: 'score' }> {
   return ev.timeLeft === null || ev.clockHeld ? ev : { ...ev, timeLeft: Math.max(0, ev.timeLeft - seconds) };
+}
+
+/** The room's phases (`RoomPhase`) in which a round is under way: a welcome naming one lets the joiner through (`./lobbyMatch` `CLIENT_ROUND_WAIT_READING`). */
+const ROUND_UNDER_WAY: ReadonlySet<RoomPhase> = new Set<RoomPhase>(['play', 'expired', 'decided', 'over']);
+
+/** LOAD-HOLD: a welcome that seats the page in a round already under way -- its phase, or a ghost seat (`./lobbyMatch` `CLIENT_ROUND_WAIT_READING`). */
+export function roundUnderWay(welcome: Extract<ServerEvent, { type: 'welcome' }> | null): boolean {
+  if (!welcome) return false;
+  return welcome.ghost === true || (welcome.phase !== undefined && ROUND_UNDER_WAY.has(welcome.phase));
 }
 
 /**
@@ -1231,6 +1475,20 @@ export function queuedWelcome(
     ...(ev.char !== undefined ? { char: ev.char } : {}), ...(ev.armory ? { armory: ev.armory } : {}),
     ...(ev.ghostPlace ? { ghostPlace: ev.ghostPlace } : {}),   // GHOST-OWN-PLACE: the promotion's own place, as its `ghost`
   };
+}
+
+/**
+ * HS-033 (product track; an adaptation of the transport): the room can move to its next map while a player is away, and the
+ * page then hears the new room's welcome on the match's connection, not the lobby's (`LobbyMatchReturn.heard`). The lobby's
+ * own is of the room before: its map's version, its game type, its hostages and turrets. So the welcome heard replaces it
+ * when it names another map or another version of the map, which is when the game makes a new room (match `game.ts`,
+ * `nextMap`). One of the same room -- a player lost and back in the middle of the match -- does not: the world it names is
+ * the middle of the match that is now over.
+ */
+function nextRoomWelcome(welcome: GameLobbyHandOff['welcome'], heard: readonly ServerEvent[]): GameLobbyHandOff['welcome'] {
+  let last: GameLobbyHandOff['welcome'] = null;
+  for (const e of heard) if (e.type === 'welcome') last = e;
+  return welcome && last && (last.map !== welcome.map || last.variant !== welcome.variant) ? last : welcome;
 }
 
 /**
@@ -1278,12 +1536,56 @@ export function adoptedWelcome(
  * outside 'waiting') and stands no result; so: `ghost` false, `phase` 'waiting', the round's tick, its decision and the
  * old match's join envelope (its corpses, projectiles, ghosts and result -- `applyJoinState`'s replay) dropped. The
  * round is `roundWelcome`'s (1 after the return, `GameSocketHost.roundNow`). A welcome heard after the return (a fresh
- * hello, a promotion) replaces this one, so a true late joiner of the next match is welcomed as the room says.
+ * hello, a promotion) replaces this one, so a true late joiner of the next match is welcomed as the room says. N1 (the
+ * fourth read of bbc1a44985): every field the returned room's (research 174 s10.12's table), `heard` the events the lobby
+ * kept before the view (the turrets' releases among them), folded in before the keep is reset; the match page's return
+ * (`adopt`) hands none.
  */
-export function returnedWelcome(welcome: GameLobbyHandOff['welcome']): GameLobbyHandOff['welcome'] {
+export function returnedWelcome(welcome: GameLobbyHandOff['welcome'], heard: readonly ServerEvent[] = []): GameLobbyHandOff['welcome'] {
   if (!welcome) return welcome;
-  const { join: _join, startTick: _tick, decided: _decided, ghostPlace: _place, ...rest } = welcome;   // GHOST-OWN-PLACE: no ghost, no place
-  return { ...rest, ghost: false, phase: 'waiting' };
+  // N1 (the fourth read of bbc1a44985): THE RETURNED ROOM'S STATE, field by field (`room.ts` `returnToLobby`, in its order:
+  // `resetMatch`, `clearAir`, `resetTurrets` -- the window's only sends, each held turret's release -- then the bridge's
+  // view, the seats' start spawns, the score). Research 101's JOINER_KEPT_PRESENTATION_READING row holds the table. What
+  // the return resets is set to its reset; what the room resets only at the next round 1's start (`startRound`), which
+  // every launch's replay reaches before its adoption, is set to what that start lays, or left for it to tell whole -- so
+  // nothing of the finished match is laid only to be undone a moment later in the same replay.
+  const {
+    join: _join, startTick: _tick, decided: _decided, ghostPlace: _place, resumed: _resumed, countdown: _countdown, waiting: _waiting,
+    objective: _objective, chopper: _chopper, timerBar: _bar, sceneDead: _dead, turrets: told, hostages, ...rest
+  } = welcome;
+  // `resetTurrets`: every occupant released (its broadcast precedes the view, and the keep is reset at the view: folded
+  // here first), the rounds refilled; a gun stays where it was left (the last told yaw and pitch).
+  // N4 (finding 1 of the second read of 1500ee8b05): each `turret` event is the turret's whole state (`room.ts`
+  // `turretWire`), which names the pitch only off level: one with none is a level gun, never the pitch told before it.
+  // The refill is the placement's `ammoInit`, which the lobby does not hold: a turret left free before the return keeps
+  // the rounds last told here, and the page lays the refill at the next round 1's start, which every launch's replay
+  // reaches before its adoption (`TurretPage` at `roundStart`, as the room's `startRound` refills it again).
+  const turrets = new Map<number, TurretWireYaw>();
+  for (const t of told ?? []) turrets.set(t.id, t);
+  for (const ev of heard) {
+    // The third read of b179262263 (3): a welcome the match heard (a reconnect's) is the room's turrets then, whole: the
+    // list restarts from it (a free gun at its rest is not listed, `room.ts` `welcomeTurret`).
+    if (ev.type === 'welcome') { turrets.clear(); for (const t of ev.turrets ?? []) turrets.set(t.id, t); continue; }
+    if (ev.type !== 'turret') continue;
+    const was = turrets.get(ev.id);
+    turrets.set(ev.id, {
+      id: ev.id, occupant: null, ammo: ev.ammo,
+      ...(typeof ev.gunYaw === 'number' ? { gunYaw: ev.gunYaw } : was && typeof was.gunYaw === 'number' ? { gunYaw: was.gunYaw } : {}),
+      ...(typeof ev.gunPitch === 'number' ? { gunPitch: ev.gunPitch } : {}),
+    });
+  }
+  const released = [...turrets.values()].map((t): TurretWireYaw => ({
+    id: t.id, occupant: null, ammo: t.ammo, ...(typeof t.gunYaw === 'number' ? { gunYaw: t.gunYaw } : {}), ...(typeof t.gunPitch === 'number' ? { gunPitch: t.gunPitch } : {}),
+  }));
+  return {
+    ...rest, ghost: false, phase: 'waiting',
+    // `clearAir` (nothing flying, no drops), `lastResult` null, every seat at a start slot: the envelope empty.
+    join: { v: JOIN_STATE_VERSION, projectiles: [], corpses: [], ghosts: [], drops: [] },
+    ...(released.length > 0 ? { turrets: released } : {}),
+    // Round 1's `extraction.reset` lays each hostage at its start, alive, then `tellAll` tells its state: the hostages as
+    // the welcome named them (their bodies and characters), at that reset.
+    ...(hostages ? { hostages: hostages.map(({ deathClip: _clip, age: _age, ...h }) => ({ ...h, alive: true, ai: 0x17, leader: null, rescuer: null, opacity: 1 })) } : {}),
+  };
 }
 
 /** The seats of the bridge's last `gameLobby` view (each one's room id, name and side; null a watcher's), or none yet. */
@@ -1331,7 +1633,7 @@ export function seatWelcome(welcome: GameLobbyHandOff['welcome'], team: NetClien
  * (`MATCH_END_RETURN_READING`, `./lobbyMatch`) -- listened to again, rebound to the idle walk, the session still held by
  * it (nothing told), its closes handled as before.
  */
-export interface GameSocketAdopt { adopt(client: NetClient): void }
+export interface GameSocketAdopt { adopt(client: NetClient, heard?: readonly ServerEvent[], joined?: readonly ServerEvent[]): void }
 
 export interface GameLobbyMount {
   recoverLobby?: import('@s2u/ui').GameLobbyCommandsOptions['recoverLobby'];
@@ -1378,7 +1680,7 @@ export interface GameLobbyMount {
 }
 
 /** The mount (`FrontEndSession`'s one call): the rows, the gate, the lobby's states 15 and 17, the game socket; `frame` once a frame. */
-export function connectGameLobby(host: UiCommandHost, m: GameLobbyMount): { commands: GameLobbyCommands; socket: GameSocketHost | null; profile: ArmoryProfileCommands; voice: GameLobbyVoice | null; frame(): void } {
+export function connectGameLobby(host: UiCommandHost, m: GameLobbyMount): { commands: GameLobbyCommands; socket: GameSocketHost | null; profile: ArmoryProfileCommands; profileRead(): boolean; voice: GameLobbyVoice | null; frame(): void } {
   const lobby = m.lobby;
   const gameToken = m.service?.gameToken?.bind(m.service);
   const socket = m.pinned && lobby ? new GameSocketHost({
@@ -1423,12 +1725,13 @@ export function connectGameLobby(host: UiCommandHost, m: GameLobbyMount): { comm
   commands.register(host);
   // ONL-17 on SVC-24 (research 167): the ARMORY's records, keyed by the game's mission, over the same transport.
   // The shared ARMORY on the lobby's page (`./lobbyArmory`) stores through the same rows.
+  let profileRead = false;
   const profile = new ArmoryProfileCommands({
     valves: m.valves, mission: () => commands.missionName(),
-    service: m.service && lobby ? sessionLoadouts(m.service, () => lobby.ticket(), (t) => { lobby.sessionLost(t); }) : undefined,
+    service: m.service && lobby ? sessionLoadouts(m.service, () => lobby.ticket(), (t) => { lobby.sessionLost(t); }, () => { profileRead = true; }) : undefined,
   });
   profile.register(host);
   // ONL-16b: the ARMORY's entry clears the lobby's talk flag first (`FUN_0027d8c0` D:L126098), then the records' row.
   if (voice) host.setHandler('InitializeOnlineArmory', (cmd, row, time) => { voice.armory(); return profile.InitializeOnlineArmory(cmd, row, time); });
-  return { commands, socket, profile, voice, frame: () => { socket?.frame(); voice?.frame(); } };
+  return { commands, socket, profile, profileRead: () => profileRead && !profile.pending().loading, voice, frame: () => { socket?.frame(); voice?.frame(); } };
 }

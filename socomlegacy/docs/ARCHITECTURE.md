@@ -90,7 +90,7 @@ The mission's boot, menus, card and online front end are built in three packages
 the engine (`zUI`/`zAnim`/`zInput` -> `ui`, `zMPEG` -> `fmv`, `zSave` -> `card`), so that `viewer` does not grow by
 another screen's worth of state. The spec is
 [`specs/2026-10-01-web-sprint-6-package-boundaries.md`](specs/2026-10-01-web-sprint-6-package-boundaries.md) (ruling
-W6.R2 of the [sprint 6 plan](plans/2026-10-01-web-sprint-6-foundations.md); R7 voided its card filesystem, scrambler
+W6.R2 of the sprint 6 plan; R7 voided its card filesystem, scrambler
 and writers -- its section 1 still lists them as they were planned).
 
 **The rule, enforced.** `ui`, `fmv` and `card` are pure, DOM-free and run under Node. A browser object -- a `Storage`,
@@ -179,6 +179,5 @@ approach and several modules that do not care which game made the bytes. A path 
   [`roadmap/PLATFORM.md`](roadmap/PLATFORM.md): each subsystem, its package and path, its status and its test.
 - [`DATA_SOURCES.md`](DATA_SOURCES.md): every kind of data, where it comes from and how it was verified.
 - [`PROCESS.md`](PROCESS.md): the stack and how the work was done.
-- [`corpus/llms.txt`](corpus/llms.txt): the same knowledge as structured records for an assistant.
-- The design specs and plans under [`specs/`](specs/) and [`plans/`](plans/) ([the plans' index](plans/README.md)).
-- [`HUMAN_TASKS.md`](HUMAN_TASKS.md): what only the owner can do or decide, and what waits on it.
+- The design specs and plans under [`specs/`](specs/) and `plans/` (the plans' index).
+- `HUMAN_TASKS.md`: what only the owner can do or decide, and what waits on it.

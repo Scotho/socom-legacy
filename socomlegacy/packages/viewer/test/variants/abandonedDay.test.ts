@@ -229,7 +229,9 @@ describe('the variant-data switch by acceptance (DAY-R1b)', () => {
   });
 
   it('the accepted data directories are MAP_VARIANTS\' accepted rows, MP5-day and MP8-day today (OT.R158)', () => {
-    expect([...ACCEPTED_VARIANT_DATA_DIRS].sort()).toEqual(MAP_VARIANTS.filter((v) => v.accepted).map((v) => `${v.stem}-${v.variant}`).sort());
+    // OT.R251: Frostroads (MP72 'xmas') is an accepted row once it opens, but its pair never rides the variant-data glob:
+    // it reaches a build only through CROSSROADS_XMAS_BUNDLED (7f0dbdf7dc), so the source leaves 'xmas' out (profiles.ts).
+    expect([...ACCEPTED_VARIANT_DATA_DIRS].sort()).toEqual(MAP_VARIANTS.filter((v) => v.accepted && v.variant !== 'xmas').map((v) => `${v.stem}-${v.variant}`).sort());
     expect(ACCEPTED_VARIANT_DATA_DIRS).toEqual(['MP5-day', 'MP8-day']);
   });
 

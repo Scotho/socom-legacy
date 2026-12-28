@@ -117,6 +117,23 @@ describe('the design reader (FUN_00381550 D:L277197-277422)', () => {
   });
 });
 
+describe('r0004 adds three bindings to the SOCOM II ONLINE menu (FUN_0039fa90, the image 0x3a00c8-0x3a1f50; WOS_JOIN_REFUSED_BINDINGS_READING)', () => {
+  const own = [r('EVENT', 'MP_MEDIUS_JOIN_GAME_FAILURE', 'ANIMATION', 'OnRandomGameFailure')];
+  it("a script library naming dlgWorldOfSocom.rdr, its case ignored: MP_INVALID_PASSWORD, MP_BANNED_FROM_GAME and MP_EJECT_SPECTATOR to OnRandomGameFailure, last and in that order", () => {
+    const d = loadDialog(dialog('SCRIPT_LIBRARY', ['dlgWorldOfSOCOM.rdr', 'uianim.rdr'], 'ANIMATIONS', own));
+    expect(d.bindings.map((b) => [b.kind, b.name, b.animation, b.argument])).toEqual([
+      ['event', 'MP_MEDIUS_JOIN_GAME_FAILURE', 'OnRandomGameFailure', null],
+      ['event', 'MP_INVALID_PASSWORD', 'OnRandomGameFailure', null],
+      ['event', 'MP_BANNED_FROM_GAME', 'OnRandomGameFailure', null],
+      ['event', 'MP_EJECT_SPECTATOR', 'OnRandomGameFailure', null],
+    ]);
+    expect(d.bindings.slice(1).map((b) => b.code)).toEqual(['MP_INVALID_PASSWORD', 'MP_BANNED_FROM_GAME', 'MP_EJECT_SPECTATOR'].map((n) => DIALOG_EVENTS[n]));
+  });
+  it('any other dialog keeps the file\'s bindings alone', () => {
+    expect(loadDialog(dialog('SCRIPT_LIBRARY', ['dlgMenu.rdr', 'uianim.rdr'], 'ANIMATIONS', own)).bindings).toHaveLength(1);
+  });
+});
+
 describe('a CONTROLS / OBJECTS record (FUN_00383360 D:L278260-278342)', () => {
   it('NAME, TYPE, XPOS, YPOS, OPACITY (default 1), CHILDOF; a NAME of three tokens is its first', () => {
     const d = loadDialog(dialog('OBJECTS', [

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * LATER 1913 MAP-BRIGHTNESS-LIST (product track, **a browser adaptation** with no original; the owner, Craig, 2026-11-30:
+ * LATER 1913 MAP-BRIGHTNESS-LIST (product track, **a browser adaptation** with no original; the owner, Scotho, 2026-11-30:
  * "we were meant to have a launcher sub-ui with each maps per map brightness"): Options > Display carries a
  * 'Brightness per map' link row directly after Saturation, which pushes a Settings panel (the Theme & background / Export
  * pattern) with one row per offered map (`@s2u/ui` `FIRST_RELEASE_MAPS`, in order, by display name) at LATER 1666's
@@ -91,12 +91,13 @@ describe('LATER 1913: the Display row', () => {
 });
 
 describe('LATER 1913: the panel', () => {
-  it('lists every FIRST_RELEASE_MAPS map in order by display name, then Reset all to 100%', () => {
+  it('lists every FIRST_RELEASE_MAPS map in order by display name, an offered day version after its map (HS-080), then Reset all to 100%', () => {
     const r = openPanel();
     const rows = optRowsNow(r.S, r.A);
-    expect(rows.length).toBe(FIRST_RELEASE_MAPS.length + 1);
-    expect(rows.slice(0, -1).map((x) => x.label)).toEqual(MAP_BRIGHTNESS_LIST_ORDER.map((n) => mapDisplayName(n)));
-    expect(rows.slice(0, -1).map((x) => x.id)).toEqual(MAP_BRIGHTNESS_LIST_ORDER.map((n) => mapBrightnessListRow(`MP${n}`)));
+    const day = (n: number): boolean => n === 5 || n === 8;
+    expect(rows.length).toBe(FIRST_RELEASE_MAPS.length + 2 + 1);
+    expect(rows.slice(0, -1).map((x) => x.label)).toEqual(MAP_BRIGHTNESS_LIST_ORDER.flatMap((n) => (day(n) ? [mapDisplayName(n), `${mapDisplayName(n)} (Day)`] : [mapDisplayName(n)])));
+    expect(rows.slice(0, -1).map((x) => x.id)).toEqual(MAP_BRIGHTNESS_LIST_ORDER.flatMap((n) => (day(n) ? [`MP${n}`, `MP${n}-day`] : [`MP${n}`]).map(mapBrightnessListRow)));
     expect(rows.map((x) => x.label)).toContain('The Mixer');
     expect(rows.map((x) => x.label)).toContain('Foxhunt');
     for (const x of rows.slice(0, -1)) {
@@ -179,7 +180,7 @@ describe('LATER 1913: the pad, the pointer and the touch in the panel', () => {
     expect(r.S.opt.row).toBe(0);
     r.c.press('down');
     expect(optRowsNow(r.S, r.A)[r.S.opt.row]!.label).toBe(mapDisplayName(MAP_BRIGHTNESS_LIST_ORDER[1]!));
-    for (let i = 0; i < 20; i++) r.c.press('down');
+    for (let i = 0; i < 22; i++) r.c.press('down');
     expect(optRowsNow(r.S, r.A)[r.S.opt.row]!.id).toBe(MAP_BRIGHTNESS_LIST_RESET_ROW);
     r.c.press('left');
     expect(r.S.opt.panel).toBeUndefined();

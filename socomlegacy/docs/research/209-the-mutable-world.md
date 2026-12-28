@@ -714,39 +714,11 @@ not ask for. Held by `grenade.test.ts` (the camera turned or the feet away mid-c
 the pane slid in its own plane plants nothing; gone or refusing plants nothing; the 99 s fallback asks the same
 three) and `accessBarriers.test.ts` (the barrier blown open mid-plant gives the C4 back). Not seen in a browser.
 
-**The room's fallback (2026-10-22, #398's fresh review F1; reading, pending review).** Online, a plant knocked before its
-callback falls to the kit's 99 s timer (`C4_KIT_TIMER_SECONDS`, `C4_FALLBACK_PLACEHOLDER`), and the page then plants at
-the saved point wherever the SEAL is -- the original's block above. The room judged reach and the line from the feet and
-head of the throw's arrival and refused it ('c4 reach', 'c4 walled'), so the page showed a charge the match did not have.
-Now the room's own mover marks the placing hold `cut` when it comes off before the callback (`room.ts` `noteThrowHold`),
-and a C4 throw arriving `C4_KIT_TIMER_SECONDS` after the hold's start is judged as the start saw it: reach from the
-start's feet, `c4Line` from the start's head and camera eye -- the save's own tests (`FUN_005be9a0` D:L475399-475419).
-The 99 s and the cut are counted in the player's own command ticks (`p.ran`, with the commands received and waiting),
-as the page counts its kit timer on the same capped frame time as its mover's ticks (`main.ts`, `matchMount.ts`: a
-frame's step at most 0.1 s), so a stalled or backgrounded page is not pushed out of the window by wall time. Counting
-the received queue (up to about `QUEUE_MAX` + `CREDIT_MAX` + the unrun ticks) leaves the room's event clock the only
-lower bound (#398's narrow check, F1): a throw is taken at most `FIRE_STALL_CREDIT_TICKS` + `FIRE_ARRIVAL_JITTER_TICKS`
-(24 ticks) short of the 99 s on the event clock -- about 45 ticks (0.75 s) in wall time, as the start's `at` may sit up
-to `FIRE_STALL_CREDIT_TICKS` under the server's clock -- and never sooner (a burst of the last second's commands sent
-with the throw is refused: `roomBarriers.test.ts`). The charge goes down only with C4 still in the hand: the original's timer plants only when
-the kit's current item is 0x97 at its end (D:L476887-476892); the room refuses ('c4 hand') once the firearm was
-swapped, a launcher taken up or a throw laid since the start (`handOff`).
+Online, a plant knocked before its callback falls to the kit's 99 s timer (`C4_KIT_TIMER_SECONDS`,
+`C4_FALLBACK_PLACEHOLDER`) -- the original's block above. The save's own tests are `FUN_005be9a0`'s (D:L475399-475419). The
+original's timer plants only when the kit's current item is 0x97 at its end (D:L476887-476892).
 
-A forged page gains no point it could not name at the start and no earlier time. It needs no knock, though: it can end
-the hold `replaced` at will by asking another hold over the placing -- a reload, a throw or the other placing
-(`holdOverHold`, `HOLD_OVER_PLACE_READING` 'replaced', the port's reading) -- where the original pushes a throw or the
-other placing over the placing and resumes it when it pops (`FUN_00588bc0` D:L446105-446291, `FUN_0028dc90`
-D:L135150-135214) rather than falling back. Of those the throw takes the hand ('c4 hand') and the other placing
-replaces the start (`placeStart`); a reload's `replaced` still hands the plant to the fallback, and what the original
-does to a C4 placing under the reload's own clear (`FUN_005a82e0` -> `FUN_0058a4d0`, D:L462925-462926) is not read.
-Nor does `handOff` see a weapon exchange or a pickup during the 99 s (named, not built: #398's narrow check, F3): the
-room tracks only the firearm swap, a launcher taken up and a throw's hold, so a page that exchanges or picks up a
-weapon and still sends the fallback's throw is planted -- only a forged page reaches it, and the original, its kit's
-current item no longer 0x97 at the timer's end, would not plant. A launcher lowered by C4's own equip (the page's
-order: the lower on the last command sent, the placing's hold on the next) is down by the hold's command and is no
-hand change (`roomBarriers.test.ts`).
-Residual: the line is judged against the geometry at the arrival, so a door shut across it during the 99 s refuses
-where the page and the original plant (LATER 282). Held by `roomBarriers.test.ts`.
+This part isn't published.
 
 ### 16.1 Readings (LATER 122)
 

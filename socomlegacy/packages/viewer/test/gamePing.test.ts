@@ -11,7 +11,7 @@ import { createSelection } from '../src/modern/lobbies/selection';
 import { BASE, fakeFetch, fakeLauncher, fakeSession, game, lobbyFixture, room, signedInRoutes } from './modern/lobbies/fixtures';
 
 /**
- * GAME-PING (product track, a browser adaptation; Craig's "go", 2026-10-31/11-01): a listed game's PING is the page's
+ * GAME-PING (product track, a browser adaptation; Scotho's "go", 2026-10-31/11-01): a listed game's PING is the page's
  * own round trip to its room's host door (LATER 455's probe), banded by the original's bounds on GenericField2
  * (`FUN_002e2ce0` D:L184438-184452: under 300, under 600, else red), in the in-game game list and the console's rooms
  * list; the wire still carries 65000. Fake probes, clocks and doors; the door names are invented.

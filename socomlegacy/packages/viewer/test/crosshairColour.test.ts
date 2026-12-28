@@ -28,10 +28,10 @@ import { mountShell } from './console/shell';
  * CROSSHAIR-COLOUR (product track, **a browser adaptation** with no original; proposed for the owner's ruling): the
  * reticle's resting colour as a setting kept in this browser. The original draws the four arms -- white bitmaps -- in a
  * colour of its own (`FUN_00215c10`): (200, 200, 24) at rest, green on a teammate, red on an identified enemy, grey over a
- * blocked muzzle, a climb or an unarmed rocket, black with nothing left to fire (`../src/reticle` `GAME_COLOUR`). The
- * setting replaces the resting colour alone, by the same tint: Original, the default, is the game's own and changes
- * nothing; a named colour or the player's own hex code (Custom) is drawn at rest. Every other colour is the game's signal
- * and stays, whichever is chosen.
+ * blocked muzzle, a climb or an unarmed rocket, dark grey (24, 24, 24; LATER 2040) with nothing left to fire
+ * (`../src/reticle` `GAME_COLOUR`). The setting replaces the resting colour alone, by the same tint: Original, the
+ * default, is the game's own and changes nothing; a named colour or the player's own hex code (Custom) is drawn at rest.
+ * Every other colour is the game's signal and stays, whichever is chosen.
  */
 function memory(initial: Record<string, string> = {}): { data: Map<string, string>; settings: Settings } {
   const data = new Map(Object.entries(initial));
@@ -260,7 +260,7 @@ describe("CROSSHAIR-COLOUR: the reticle's resting colour (`Reticle.setRestTint`)
     expect(r.state().colour).toBe('rest');                       // the game's state is unchanged: only the tint drawn for it
   });
 
-  it("only the resting colour: a teammate's green, an enemy's red, the greys and the black are the game's, and rest comes back as chosen", () => {
+  it("only the resting colour: a teammate's green, an enemy's red, the greys and the empty dark grey are the game's, and rest comes back as chosen", () => {
     const r = made();
     r.setRestTint(CYAN);
     for (const c of SIGNALS) {

@@ -19,6 +19,16 @@ describe('Weapon Exchange browser input ownership', () => {
       .toEqual({ ...noInput(), reload: true });
   });
 
+  it('a mark of how a button is held, seen while the menu is open, is back with the button\'s next press', () => {
+    for (const [mark, on] of [['pairedReload', { action: true, reload: true }], ['stanceTimed', { stance: true }], ['stanceCancelled', {}]] as const) {
+      const capture = new ExchangeInput();
+      const held = { ...noInput(), ...on, [mark]: true };
+      expect(capture.frame(held, true), mark).toEqual(noInput());
+      expect(capture.frame(noInput(), false), mark).toEqual(noInput());
+      expect(capture.frame(held, false), mark).toEqual(held);
+    }
+  });
+
   it('swallows captured keyboard repeats and keyup, even after the menu closes', () => {
     const capture = new ExchangeInput();
     expect(capture.key('KeyX', true, true)).toBe(true);

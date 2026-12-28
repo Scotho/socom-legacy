@@ -1,20 +1,23 @@
 import { heldSlotNames, SOUND_PLACES } from './heldSlots';
 import {
-  MOTION, NODE_CALLER, NODE_ROOT, siBeginState, siScriptTick, SOUND_NEW_PLAY, SOUND_STOP, SOUND_STOP_ON_EXIT, type CollisionOwner, type EffectCondition, type EffectOp, type EffectProgram, type Grid,
+  launchMotion, MOTION, motionWritesRotation, NODE_CALLER, NODE_ROOT, siBeginState, siScriptTick, SOUND_NEW_PLAY, SOUND_STOP, SOUND_STOP_ON_EXIT, stepMotion, type CollisionOwner, type EffectCondition, type EffectOp, type EffectProgram, type Grid,
   type ObjectMotion, type ParticleSource, type SiPose, type SiQuat, type SiScript, type SiSubRun,
 } from '@s2u/scene';
 import { groundPolygons, type GroundData } from './mover';
-import { AUTOSTART_INITIAL_READING, under, type MapMeta } from './mapMeta';
-import type { EnvWire } from './net/protocol';
+import { AUTOSTART_INITIAL_READING, mapRootName, under, type MapMeta } from './mapMeta';
+import { NodePathSet } from './nodePathIndex';
+import { TICK_HZ, type EnvWire, type ScenePresentationWire } from './net/protocol';
 import { EffectRun, isForgeScriptProgram, opacityTick, type EffectHost } from './effectRunner';
 import { valveApply, valveTest } from './doors';
 import { apply4 } from './doorMath';
+import { boundedPresentation } from './sceneProjectile';
 import { placeRefs, SceneHealth, SKIP_EFFECTS_VALVE, type SceneMeta, type SceneProgram, type SceneRunContext } from './sceneHealth';
 import { NodeFrame, profileStrokeTick, runsProfileStroke, runsScroll, scrollTick, type Vec3 } from './sceneScroll';
 import { CAMERA_EFFECTS_NODE, CameraEffects, eulerQuat, normalize as normalizeQuat, publishCameraEffects, quatMul } from './cameraEffects';
 import { fromToHold, isGateLeverProgram, leverHold } from './gates';
 import { CRANE_SWING_NODE_READING } from './cranes';
-import { mul16, siPoseDelta } from './siScriptPose';
+import { mul16, setRotation, siPoseDelta } from './siScriptPose';
+import { boxHeight, eulerYXZ, motionWorldOf, quatYXZ } from './motionWorld';
 
 /**
  * The world's mutable state (MAP-02; socomlegacy/docs/research/209-the-mutable-world.md s8-s10): one per room and one per
@@ -77,9 +80,10 @@ export interface WorldHooks {
   /**
    * XR-04: a program's `CALL_ANIMATION` of an animation the map's set lacks -- the common set's (`CZANIM`) effects,
    * Crossroads' `fire_explode_med` and `dust_explode_long` -- at the calling program's root (`COMMON_EFFECT_CALL_READING`);
-   * a presentation run's only (ruling PF.R26).
+   * a presentation run's only (ruling PF.R26). `at` (the rendered round's finding 1): the call's place, when the command
+   * carries one (flag 8: its node's world origin, `CALL_PLACE_POSITION_READING`) -- where the effect stands then.
    */
-  call?(name: string, path: string | null): void;
+  call?(name: string, path: string | null, at?: readonly [number, number, number]): void;
   /**
    * A Forge switch's script's `MESSAGE` (`EffectOp.forge`, `../forge/placedAccess` `scriptPrograms`; the owner,
    * 2026-11-08; a browser adaptation): the message window's post. A disc program's MESSAGE is not posted -- a raw-text one
@@ -111,15 +115,28 @@ export interface WorldHooks {
    * (D:L107312-107316) -- on the room's run only (a page's run of a death the room decided is presentation, PF.R26): the
    * room fires it (`Room.sceneRound`). Was `BRIDGE_FIRE_WEAPON_READING` (PF.R32): the command fell through. LATER 1038:
    * `by` the run's presser (`WorldRunContext.by`, the context's type-9 entry, which `FUN_0025ccb0` makes the round's
-   * owner, D:L107285-107300), null for a run with none.
+   * owner, D:L107285-107300), null for a run with none. Lane SJ (`CALL_PLACE_POSITION_READING`): `context` the run's
+   * type-5 position, given when the command's flag 2 asks for it (D:L107210-107228) and the run holds one, or for a round
+   * at ROOT of a program with no root (`CALL_PLACE_ROOT_FIRE_READING`); added to the offset before the node's matrix, if
+   * any, carries it. Null otherwise. Sandstorm piece 2 (research 174 section 11; `SCENE_FIRE_LIVE_NODE_READING`): `live`,
+   * for a command decoded with its direction (`EffectOp` `fireWeapon`'s `direction`), the round's world point and
+   * direction as the nodes stand at the command (`WorldState.fireTransform`); null when a named node gives no matrix or
+   * the direction node (+9) names nothing placed, undefined for a hand-built command with no direction.
    */
-  fire?(op: Extract<EffectOp, { op: 'fireWeapon' }>, path: string | null, by: number | null): void;
+  fire?(op: Extract<EffectOp, { op: 'fireWeapon' }>, path: string | null, by: number | null, context?: readonly [number, number, number] | null,
+    live?: { point: [number, number, number]; direction: [number, number, number] } | null): void;
   /**
    * V13-3c (`SCENE_DEATH_ON_WIRE_READING` 'targetOffOrTold'): a destructible's death this world decided and ran -- its
    * health at 0 (`SceneHealth`'s hit or blast, `FUN_00273a50` D:L120980-120989) -- by its record's id; never a death
    * taken from the wire (`takeDeath`). The room tells every page (`Room`'s `sceneDeath`).
    */
   died?(id: number): void;
+  /**
+   * LATER 3178, the breach's point (research 174 section 10.15): a running program's `EXECUTE_ACTION` started action
+   * `action` (its `MapMeta.actions` index) -- not a press, and not a destructible's own death (`WorldRunContext.death`),
+   * whose points the room gives by `ACTION_POINTS_ACTOR_READING`.
+   */
+  executed?(action: number): void;
   /**
    * LATER 951 (research 436): a program's `OBJECT_TRANSLATE_STATE` set a placed node's translation -- every placement at
    * or under `path` moved by `delta`, a column-major 4x4 translation from the node's rest (`WorldView.moveNode`): a sky
@@ -231,9 +248,21 @@ export const DEBRIS_NODE_READING = 'saveParent' as const;
  * `*_demo_site1`'s `fire_explode_med` (twice) and `dust_explode_long`, the common set's (`CZANIM`) -- goes to the page's
  * effects by the `call` hook, at the calling program's root (an arch's `worldmodel/seal_demo_1`), on a presentation run
  * only; the room ignores it [reading: the command's own node byte (ref 3 `damage_point` in its payload, research 213
- * s2.1; `SCENE_INSTANCE_SCOPE_READING`) is not decoded, and the +0x18 f32 (30 up) is not applied].
+ * s2.1; `SCENE_INSTANCE_SCOPE_READING`) is not decoded, and the +0x18 f32 (30 up) is not applied]. A call that carries a
+ * place (flag 8, decoded since: `place`) hands the hook that place's world origin, where the page draws the effect
+ * (`CALL_PLACE_POSITION_READING`; research 174 s10.13: the breach strikes' `law_impact`).
  */
 export const COMMON_EFFECT_CALL_READING = 'callerRoot' as const;
+
+/**
+ * WORLD_RANDOM_FIXED_READING (research 174 s10.12, s10.13; the port's own, pending review): the unit draw a scene
+ * program's `RANDOM_WEIGHT` takes on a run that is neither an autostart's (`autostartRandom`) nor a page's presentation
+ * (`presentationRandom`) -- the room's world -- is 0.5, fixed, the draw the tests were written against. The original draws
+ * `rand() / 2^31` there too (`FUN_0025dcf0` D:L107790-107791); a random draw on the room could steer a state the pages
+ * cannot follow, and which of the disc's random branches steer state is not censused. Settled by that census (every
+ * `RANDOM_WEIGHT` of the 22 maps' room-run programs, and what each branch writes).
+ */
+export const WORLD_RANDOM_FIXED_READING = 0.5;
 
 /** `tag_NODE_PARAMS`' `m_active` (bit 0) and `m_hasDI` (bit 12; `@s2u/scene` `probe.ts` `modelGate`). */
 const NODE_ACTIVE = 1, NODE_HAS_DI = 1 << 12;
@@ -338,35 +367,117 @@ export const SI_SCRIPT_MOTION_PLACEHOLDER = 'runsTheScript' as const;
  * K3). The airstrikes (MP62 / MP82's `f18_plane`, MP73's `chopper1`) are the radio's actions: the room runs the use on
  * its silent world (`Room.useAction`: the flight on the room's world, which draws nothing and sends no pose) and each page
  * plays the room's `action` event as a presentation run (`./actionPage`, PF.R26), so each page flies its own from the
- * event. MP62's and MP82's jet flies there; MP73's chopper does NOT: `airstrike`'s `control` flies `follow_path1` / `2`
+ * event. MP62's and MP82's jet flies there. MP73's chopper did not: `airstrike`'s `control` flies `follow_path1` / `2`
  * only on the valve `setairstrike` 1 / 2, which `airstrike_1` / `_2` set before their CALL, and a presentation run sets
- * no valve -- on the page MP73's airstrike chopper never moves (pinned by `siScriptMotionDisc.test.ts`; a reading of the
- * disc's records, not a decision: how a presentation run might honour a program's own valve is the owner's, PF.R26).
+ * no valve. Since protocol 24 an aircraft action's presentation run keeps its valves in a private store seeded from the
+ * room's journal (`SCENE_PRESENTATION_JOURNAL_ADAPTATION`, `hydratePresentation`; the world's own valves untouched, PF.R26
+ * kept), so MP73's chopper flies on the page from the room's tick (`siScriptMotionDisc.test.ts`). That way of honouring a
+ * program's own valve is the main controller's way A of 2026-12-19, filed as the default; it is the owner's to confirm.
  * [placeholder: a capture of host and client on MP6 and MP52 -- whether both draw the same flyover pick and the same
  * chopper track at the same time -- settles it, and one of a client on MP73 after another's radio call; a room-driven
  * pose would be a wire change, named to the owner first.]
  */
 export const CMD26_NET_RUN_PLACEHOLDER = 'eachPageItsOwn' as const;
 
+/** Sandstorm piece 2 (research 174 section 11): `WorldState.fireTransform`'s reading, its sources and what settles it there. */
+export const SCENE_FIRE_LIVE_NODE_READING = 'the firing node and the direction node as they stand at the command (FUN_0025ccb0, FUN_00269170)' as const;
+
 /**
- * SCENE_NODE_MOTION_PLACEHOLDER (V13-3c; research 386 §3.3, §3.5, §8; H99, PF.R29): a death's `OBJECT_MOTION` on a
- * placed map node -- MP12's `ant_part_fly1` on each of `ant_parts`' five parts (lifetime 5 s), `spinner_hit`'s on
- * `spinner_ant` (4 s), the Ruins tower's `tower_part_fly` -- flies the node in the original; the port draws no flight
- * (the world's drawing has no per-node transform). Where the program that moves it never turns that node off itself, a
- * page's run -- a death off the wire (PF.R26), or the page's own in offline play -- draws in the flight's stead the node fading from 1 to 0 over
- * the motion's own `lifetime` and gone from the drawing at its end -- a motion with a launch only (`FLIGHT_FLAGS`; a spin
- * with no launch is `OBJECT_MOTION_SPIN_READING`'s since R364; the 8 flights that also carry 0x100 fade, their spin not
- * drawn; the flight's own parity gaps are LATER 1952) -- the page's drawing only: the world's flags, the
- * room's and the wire's, are untouched, and the round's reset draws it back at opacity 1. Where the program turns it off
- * (Blizzard's `toilet_flypart1`, MP6's `crate_part_fly`: their own wait, fade and off) the motion draws nothing, as
- * before. The room's run, a display run (an autostart's spin, `spinner_ant_start`) and a joiner's silent state draw
- * nothing. Not the original's look: the part's flight, its landing and its resting place are not drawn. Settled by a
- * page-side flight of a placed node from the decoded motion (`@s2u/scene` `effectMotion.ts`) and a capture of the Ruins'
- * antenna blown (H421). DF-6 (research 175 §5.1.1): it covers the collision too -- the flown node's polygons ride its
- * flight in the original (the collider is the node's, research 281 §4.3, research 92 §2) and stay where they stood in
- * the port's hull, active (Desert Glory's 22 hp-1 props: an unseen cup or lamp still stops a round where it stood).
+ * SCENE_NODE_MOTION_PLACEHOLDER (V13-3c; research 386 §3.3, §3.5, §8; H99, PF.R29; LATER 1952 batch 5, R366 (a)): a
+ * death's `OBJECT_MOTION` flight on a placed map node -- MP12's `ant_part_fly1` on each of `ant_parts`' five parts,
+ * `spinner_hit`'s on `spinner_ant`, the Ruins tower's `tower_part_fly`, the 124 MP part-flies -- flies on a page's run
+ * (a death off the wire, PF.R26, or the page's own in offline play) by the original's tick (`flightBegin`,
+ * `@s2u/scene` `effectMotion.ts`; reading, pending review): it lands, bounces and rests where the hull stops it, and its
+ * program's own off, wait and fade follow as written -- but without the hit's velocity (SCENE_HIT_VELOCITY_PLACEHOLDER)
+ * and off the polygons' floor alone (MOTION_FLOOR_AI_MAP_PLACEHOLDER). What stays a placeholder: (1) the COLLISION -- the flown node's
+ * polygons ride its flight in the original (the collider is the node's, research 281 §4.3, research 92 §2) and stay where
+ * they stood in the port's hull, active (DF-6, research 175 §5.1.1: Desert Glory's 22 hp-1 props: an unseen cup or lamp
+ * still stops a round where it stood); the part rests drawn with no collider of its own (the owner's known difference,
+ * R366: 52 such rests); (2) the ROOM's runs and a display run do not fly it (an aircraft
+ * tree's page run does: protocol 24 marks it `display` for its drawn flags only) -- the command ends at once there, as before,
+ * so the room's world, its flags and the wire are untouched. Before batch 5 the page drew the node fading over the
+ * motion's lifetime instead ('fadeOverLifetime'). Settled by the full flight with the room's collision (R366 (b)), after
+ * its own collider read, and a capture of the Ruins' antenna blown (H421).
  */
-export const SCENE_NODE_MOTION_PLACEHOLDER = 'fadeOverLifetime' as const;
+export const SCENE_NODE_MOTION_PLACEHOLDER = 'pageFlightHullStands' as const;
+/**
+ * The killing hit's velocity, which a flight under 0x800 adds to its own (r0004 begin `FUN_00263200` D4:L117440-117460: the
+ * run's type-6 entry times +0x18): `FUN_00274960` hands the death the round's velocity, or for a blast the push from its
+ * centre, 1000 x (1 - distance / radius) (D4:L127650-127697). The page's flight adds none: a page learns of a death by its
+ * id alone (`sceneDeath`), and pages that knew the hit would throw the piece unlike those that did not. So Desert Glory's 6
+ * cups, 4 plates, 9 outdoor lights and 3 ashtrays, which have no launch of their own, fall straight down. Owed: the
+ * velocity on the wire.
+ */
+export const SCENE_HIT_VELOCITY_PLACEHOLDER = 'none' as const;
+
+/**
+ * DEBRIS_WORLD_CHILD_READING (LATER 1952 batch 5, its review's F1 and the fresh read pilot/reads/debris-reparent-read-fable.md;
+ * research 89 s2; reading, pending review): a part-fly makes its node a child of the WORLD ROOT before its flight -- its
+ * own `OBJECT_DELETE_CHILD` (command 54, `FUN_0025fa30` D4:L114913-114917) and `OBJECT_ADD_CHILD` (53, `FUN_0025fab0`
+ * D4:L114934-114951) to the reference named as the map (`mp12`, `mp6`: `FUN_00269e00` returns the root for its own name,
+ * D4:L120906-120912), after a translate with flag 2 has set its translation to its world place (the call's type-5 entry,
+ * D4:L114049-114073, L117745-117763); `destroy_*`'s part-flies go through `OBJECT_MAKE_WORLDCHILD`. So the tick's local
+ * translation (D4:L116467-116469, L116742) is its world place: the page flies the WORLD place against the hull and writes
+ * back the own translation that puts it there under its parent, which it keeps (`ownOf`). The save-parent bit only records
+ * the parent (`FUN_0026c1b0` D4:L122285-122293) for the reset to restore (`FUN_0026c000` D4:L122224-122236). Commands 53 /
+ * 54 run on a page's run since batch 5c (`setups`, DEBRIS_SETUP_ROTATION_READING), and MP12's `tower_part_fly` names `m17`, renamed
+ * `mp12` at load (D4:L123538-123559; `./sceneHealth` `R0004_NAME_EDITS`). Pending the H421 capture (the root's runtime name).
+ */
+export const DEBRIS_WORLD_CHILD_READING = 'flownInTheWorld' as const;
+
+/** The main gravity command 21's +0x10 scales (-98: `./effectRules` `ZANIM_GRAVITY`, not imported into the shared world). */
+const FLIGHT_GRAVITY = -98;
+
+/** A unit quaternion's inverse. */
+function conj(q: readonly number[]): SiQuat { return [-q[0]!, -q[1]!, -q[2]!, q[3]!]; }
+
+/** The own translation that places a node of frame `f` at world point `w` (the inverse of `NodeFrame.place`). */
+function ownOf(f: NodeFrame): (w: Vec3) => Vec3 {
+  const r = f.rest, o = f.place(r);
+  const col = (k: number): Vec3 => { const e: Vec3 = [r[0], r[1], r[2]]; e[k] = e[k]! + 1; const q = f.place(e); return [q[0] - o[0], q[1] - o[1], q[2] - o[2]]; };
+  const [a, b, c] = [col(0), col(1), col(2)];                         // rows: the world change of a unit own change
+  const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+  if (Math.abs(det) < 1e-12) return (w) => [r[0] + w[0] - o[0], r[1] + w[1] - o[1], r[2] + w[2] - o[2]];
+  const k = 1 / det;
+  const inv = [
+    (b[1] * c[2] - b[2] * c[1]) * k, (a[2] * c[1] - a[1] * c[2]) * k, (a[1] * b[2] - a[2] * b[1]) * k,
+    (b[2] * c[0] - b[0] * c[2]) * k, (a[0] * c[2] - a[2] * c[0]) * k, (a[2] * b[0] - a[0] * b[2]) * k,
+    (b[0] * c[1] - b[1] * c[0]) * k, (a[1] * c[0] - a[0] * c[1]) * k, (a[0] * b[1] - a[1] * b[0]) * k,
+  ];
+  return (w) => {
+    const d = [w[0] - o[0], w[1] - o[1], w[2] - o[2]];               // d = e * M (row vector): e = d * M^-1
+    return [
+      r[0] + d[0]! * inv[0]! + d[1]! * inv[3]! + d[2]! * inv[6]!,
+      r[1] + d[0]! * inv[1]! + d[1]! * inv[4]! + d[2]! * inv[7]!,
+      r[2] + d[0]! * inv[2]! + d[1]! * inv[5]! + d[2]! * inv[8]!,
+    ];
+  };
+}
+
+/**
+ * DEBRIS_SETUP_ROTATION_READING (LATER 1952 batch 5c; pilot/reads/debris-reparent-read-fable.md; research 89 s2; reading,
+ * pending review): the rotation a part flies with. A part-fly takes its node off its parent (54), may turn it onto a
+ * reference (19, flags 0: the reference's world 3x3, `FUN_002642a0` D4:L117671-117677), and adds it to the map's root
+ * (53), so its world 3x3 is its OWN 3x3 -- the reference's, else its own local one (`crate_part_fly`, `tower_part_fly`)
+ * -- never the world 3x3 it had under its parent. The page keeps the part under its parent and draws parent^-1 x that
+ * (`WorldState.setups`, `flightBegin`); the euler seed and the height take it too. A flight not made a world child is
+ * drawn as before. The rotate's reference is framed by `./mapMeta` (its world 3x3). Every part-fly on MP12 / MP6 rolls
+ * (0x200, the file's euler 0, no 0x100): from its first tick the roll writes the 3x3 from the euler (D4:L116813-116820),
+ * so the set-up's 3x3 is read only by that tick's height (D4:L116423-116455); what a player sees is the euler drawn as
+ * the WORLD rotation -- before 5c it was drawn as the own one under a turned parent (MP6's `beer1` parts ~95 degrees off).
+ * `OBJECT_MAKE_WORLDCHILD` records its node a world child with the world 3x3 it had (its transform kept). Not run: a second
+ * flight of the same world child in a round seeds from the rotation drawn under its parent, not its world 3x3 (the review
+ * of 5c, F5; the tick-1 height and a 0x100 seed only; no disc program seen to do it).
+ */
+export const DEBRIS_SETUP_ROTATION_READING = 'theSetUpRotation' as const;
+
+/**
+ * DEBRIS_BOX_READING (LATER 1952 batch 5; research 89 s2): the box a flight's height is taken from is the node's own
+ * (+0x40 min, +0x4c max: the disc's `tag_NODE_PARAMS` bbox, `meta.motion.frames`), unless the node's +0x5f bit 6 is set,
+ * where r0004 takes another object's box (`FUN_002630c0` of the handle at +0x64, D4:L116425-116428): that branch is not
+ * read and the page uses the node's own. A node with no box flies with height 0.
+ */
+export const DEBRIS_BOX_READING = 'theNodesOwn' as const;
 
 /**
  * BOAT_ROCK_PLACEHOLDER (DF-9, research 387 §12): a scene program's `OBJECT_MOTION_FROM_TO` rotation (flag 0x40) on a
@@ -476,7 +587,7 @@ export const SCENE_TRANSLATE_OFFSET_FRAME_READING = 'cameraTurn' as const;
 export const INVALIDATE_ANIMATION_READING = { refusesLaterStarts: true, untilSetRestart: true } as const;
 
 /**
- * The motions `SCENE_NODE_MOTION_PLACEHOLDER` fades: a launch -- `MOTION.FIXED_LAUNCH` (0x8), `RANDOM_LAUNCH` (0x10) or
+ * The motions `SCENE_NODE_MOTION_PLACEHOLDER` flies (`flightBegin`): a launch -- `MOTION.FIXED_LAUNCH` (0x8), `RANDOM_LAUNCH` (0x10) or
  * `CALLER_VELOCITY` (0x800), the flags under which `@s2u/scene` `effectMotion.ts`'s tick moves the node (`FUN_00262690`
  * D:L110463, research 89 §2). A motion without one (a spin, `ANGULAR` 0x100; a roll) turns its node where it stands.
  */
@@ -583,6 +694,15 @@ export function quatOfMatrix(m: readonly number[]): SiQuat {
  * (`WorldState.runDisplay`): its active commands draw, the world's own flags untouched.
  */
 type WorldRunContext = SceneRunContext & {
+  /**
+   * Protocol 24 (lane MAPS; research 174 section 11.7; `SCENE_PRESENTATION_JOURNAL_ADAPTATION`): a page's presentation run of
+   * an action whose tree flies a node by command 26 (`actionHasFlight`; MP73's helicopter): its valves are read from and
+   * written to the page's private presentation store, never the world's own (PF.R26 kept), and the drawing it changes
+   * is noted so a reconstruction can put it back.
+   */
+  flightPresentation?: boolean;
+  /** The run is a destructible's own death (`SceneHealth`), or a program it called: `WorldHooks.executed` is not told. */
+  death?: true;
   display?: boolean;
   /** AS-1: an autostart program. Its `RANDOM_WEIGHT` draws `WorldState.autostartRandom`. */
   autostart?: boolean;
@@ -605,12 +725,77 @@ type WorldRunContext = SceneRunContext & {
    * arguments and, when the presser's id (`+4`) is not negative, 9 and that id on the stack before the terminator
    * (0x2b45a8-0x2b45bc: `bltz` on the id, then `sd` of 9, the id and 0 at 0(sp), 8(sp) and 16(sp); the decompiler shows
    * the register arguments only, D:L156826-156838); a peer's copy of the press passes the presser it names
-   * (D:L160543). Only the run `executeAction` starts for a press carries it: a `CALL_ANIMATION`'s callee is given a
-   * context of the command's own entries (`FUN_0025d5c0` D:L107755-107768; `callAnimation` drops it), and a program's
-   * `EXECUTE_ACTION` names no player.
+   * (D:L160543). The run `executeAction` starts for a press carries it, and so does the callee of a `CALL_ANIMATION`
+   * whose flag bit 0 copies the context (`FUN_0025d5c0` D:L107577-107593; `callAnimation`, LATER 3178); without the bit
+   * the callee has none, and a program's `EXECUTE_ACTION` names no player.
    */
   by?: number;
+  /**
+   * Lane SJ (`CALL_PLACE_POSITION_READING`; reading, pending review): the context's type-5 entry, a world position -- the
+   * place a `CALL_ANIMATION` with flag 8 hands its callee (`FUN_0025d5c0` D:L107620-107646). A `FIRE_WEAPON` with flag 2
+   * reads it (D:L107210-107228), and so does one at ROOT in a program with no root (`CALL_PLACE_ROOT_FIRE_READING`).
+   * Absent for every other run.
+   */
+  position?: readonly [number, number, number];
 };
+
+/**
+ * CALL_PLACE_POSITION_READING (lane SJ cards R1, R4, R5; research 174 section 10.8; reading, pending review): a
+ * `CALL_ANIMATION` with flag 8 resolves the node at +10 (`FUN_0026f4e0`) and walks it and its parents (`FUN_00310980`
+ * D:L212141-212148: each node's own matrix applied to the point by `FUN_00308640`, up to a type-6 node) from the origin:
+ * the node's world position, here its placement's world matrix (`MapMeta.worlds`) and the nearest moved node over it
+ * (`nodeMoved`), as `soundPlace` reads a node. That point goes to the callee as a type-5 context entry (D:L107641-107646;
+ * `WorldRunContext.position`); it is not the callee's root: a callee's -7 answers the run's `+0x3c`, else its own root
+ * reference (`FUN_0026f4e0` D:L118163-118176), so a rootless callee's -7 names no node. A `FIRE_WEAPON` with flag 2
+ * adds the type-5 position to its offset (D:L107210-107228, `FUN_00272720` finds the entry by its type) before its node,
+ * if one resolves, carries it (D:L107229-107233). The callee's own callees get no position: the copy of the running
+ * context a call's flag 1 makes (D:L107577-107593) is not decoded. Supersedes the closed #848's reading of the same
+ * calls (the callee rooted at the place node). MP61 and MP62's air strikes do not take this path: their
+ * `knockdown_everything` fires with no flag 2 (LANE SJ-CARRY round 3's diagnostic); their rounds are
+ * `CALL_PLACE_ROOT_FIRE_READING`'s.
+ */
+export const CALL_PLACE_POSITION_READING = 'flag 8: the place node world position, a type-5 entry a flag-2 FIRE_WEAPON adds' as const;
+
+/**
+ * CALL_PLACE_ROOT_FIRE_READING (LANE SJ-CARRY round 4; research 174 section 10.8): a `FIRE_WEAPON` at ROOT (-7), with no
+ * flag 2 and no offset, in a program with no root (`Anim_Params` root 0), run by a `CALL_ANIMATION` with a place, goes
+ * off at that place's world position (the run's `position`). PROVEN FOR THE CAPTURED ROUNDS by the capture
+ * SUJO-STRIKE-r0004 (the original running, r0004): MP61's `knockdown_everything`, so called from `destroy_strike_1/2`,
+ * born at astrike1 (375.00 52.00 1413.79), astrike2_1, the pigeon coop and astrike2_2. HOW the original's code gets
+ * there is not read: by the reading of research 174 section 10.8 the command's -7 names nothing in such a callee and its
+ * flags add no position. Held to exactly that shape; every other FIRE_WEAPON is as before. What would settle the
+ * mechanism: the weapon's fire as `FUN_0025ccb0` calls it, read for where a round with no position goes.
+ */
+export const CALL_PLACE_ROOT_FIRE_READING = 'a rootless callee called with a place fires at ROOT from the place (proven: SUJO-STRIKE-r0004; the code path not read)' as const;
+
+// The call-place offset placeholder is retired (the final read's F1, research 174 s10.8, s10.13): a call's flag 0x10 vector
+// (`EffectOp` `call` `from`) starts the place's point and its flag 0x20 vector (`plus`) is added after
+// (`FUN_0025d5c0` D:L107622-107636): `callPoint`, `nodePoint`.
+
+/**
+ * CALL_START_FRAME_READING (LANE SJ-CARRY round 5; research 174 section 10.8; LATER 2447 on this branch, filed on
+ * agent/next as LATER 2449): a `CALL_ANIMATION` starts its callee in the tick it is called -- `callAnimation` ->
+ * `runProgram`, whose `run.update(0)` runs the callee's timeless head at once. A KNOWN DEPARTURE in timing, named and
+ * not corrected: against the capture SUJO-STRIKE-r0004 (the original running) MP61's strike is 2 to 3 frames early in
+ * the room (access2 at 18.02 s against +543 ticks, 18.10 s; the rounds about 20.03 s against +604, 20.13 s), the waits
+ * agreeing (540 and 600 frames). The original's start rule is NOT READ: the reading that would fit is a start deferred
+ * to the next frame's update (research 89), one frame a call, which explains three of the four frames at +543 and four
+ * of +604, not the fourth at +543. The dev-disc test's windows (17.5, 19.5, 24 s) cannot see it. Confidence: the lead
+ * is measured against the capture (the capture's ticks, the room's times as the box reported them, not re-run here);
+ * its cause a reading not yet made. The correction stays LATER (it moves every map's calls; a census first).
+ */
+export const CALL_START_FRAME_READING = 'a called program starts in the tick it is called (2-3 frames early against SUJO-STRIKE-r0004; the start rule not read)' as const;
+
+/**
+ * CALL_FREE_INSTANCE_READING (LANE SJ-CARRY round 3, named in round 5; research 174 sections 10.3 and 10.8; LATER 2441):
+ * a `CALL_ANIMATION` starts its callee only on a free instance (`instanceFree`): `CZAnim::GetAvailable` (`FUN_00270ef0`
+ * D:L119142-119216) gives none while the animation runs unless its `Anim_Params` flags carry the copy bit 0x80, and
+ * then under `(flags & 0x7ffff) >> 13` live copies (0: no limit). Confidence: PROVEN FOR THE CAPTURED STRIKES by
+ * SUJO-STRIKE-r0004 (Whiskey re-picked at +5 s and +17 s: one round, one change of access2); the rule as it reaches
+ * every other map's calls is a reading, pending review (EVERY MAP: `zzSujoCensus.devdisc.test.ts` prints each callee's
+ * copy bit).
+ */
+export const CALL_FREE_INSTANCE_READING = 'a call starts its callee only on a free instance: no second start without the copy bit 0x80 (FUN_00270ef0)' as const;
 
 /** LATER 782: a node's frame where the meta holds none (a map built by hand). */
 const IDENTITY16: readonly number[] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -681,10 +866,6 @@ export class WorldState {
   private readonly displayed = new Set<string>();
   /** DF-6 (`INVALIDATE_ANIMATION_READING`): the animations invalidated this round, by name (case aside); none after the reset. */
   private readonly invalidated = new Set<string>();
-  /** V13-3c (`SCENE_NODE_MOTION_PLACEHOLDER`): the nodes a death's motion has taken from the drawing, until the reset. */
-  private readonly flown = new Set<string>();
-  /** V13-3c: the motions fading now -- the node, the seconds run, the motion's lifetime. */
-  private fading: { path: string; t: number; lifetime: number }[] = [];
   /** PB-9b: each node's last opacity a program wrote (the `opacity` hook's, `WorldView.setNodeOpacity`'s): `basePulse`. */
   private readonly opacities = new Map<string, number>();
   /**
@@ -695,8 +876,14 @@ export class WorldState {
   private readonly translations = new Map<string, Vec3>();
   /** CMD26-MOTION (`SI_SCRIPT_MOTION_PLACEHOLDER`): each node's own rotation as a command 26 last wrote it, by path. */
   private readonly rotations = new Map<string, SiQuat>();
+  /**
+   * LATER 1952 batch 5c (DEBRIS_SETUP_ROTATION_READING): a page run's part-fly set-up per node -- the world rotation a
+   * rotate (19, flags 0) gave it from its reference, and whether an `OBJECT_ADD_CHILD` (53) made it a child of the map's
+   * root -- read by `flightBegin`; an `OBJECT_DELETE_CHILD` (54) starts it afresh; the round's reset clears it.
+   */
+  private readonly setups = new Map<string, { basis: SiQuat | null; rows: readonly number[] | null; worldChild: boolean }>();
   /** CMD26-MOTION: the nodes a command 26 has posed (their translation in `translations`, their rotation in `rotations`). */
-  private readonly posed = new Set<string>();
+  private readonly posed = new NodePathSet();
   /** CMD26-MOTION: each scene program's set's SoftImage scripts (`SceneProgram.scripts`), built at the first command 26. */
   private scriptsBy: WeakMap<EffectProgram, readonly (SiScript | null)[]> | null = null;
   /** LATER 951 (`CAMERA_NODE_READING`): the camera's world place as the page last set it (`setCamera`), or null (none). */
@@ -712,6 +899,27 @@ export class WorldState {
   private readonly uvOffsets = new Map<string, [number, number]>();
   /** P8's review F2: per predicted press (`WorldRunContext.tree`), each node's opacity before its runs first wrote it. */
   private readonly treeOpacity = new WeakMap<object, Map<string, number | undefined>>();
+  /**
+   * Protocol 24 (`SCENE_PRESENTATION_JOURNAL_ADAPTATION`): the page's private valves of its aircraft presentation trees
+   * (`presentationValves`), whether this world is a page's for them (`presentationPage`), the drawing those trees changed
+   * before they first wrote it (`presentationPoses`, `presentationDisplay`), whether a reconstruction is running
+   * (`hydratingPresentation`: no one-shot sound, no particle, no common effect), and the journal of running action trees
+   * (`presentationActions`: an id, the action, its age, the valves it started from, its tree token).
+   */
+  private readonly presentationValves = new Map<string, number>();
+  private readonly presentationPoses = new Map<string, { translation?: Vec3 | null; rotation?: SiQuat | null; posed: boolean }>();
+  private readonly presentationDisplay = new Map<string, boolean>();
+  private presentationPage = false;
+  private hydratingPresentation = false;
+  private presentationSerial = 0;
+  private readonly presentationSeen = new Set<number>();
+  /** Protocol 24: the round (the room's epoch) the journal held is of, or null before a room named one (`presentationRound`). */
+  private presentationEpoch: number | null = null;
+  /** `aircraftNodes`' answer, computed once: the programs are the map's. */
+  private aircraft: ReadonlySet<string> | null = null;
+  /** The aircraft the room's state last laid has on (`apply`): drawn only while a tree of this page shows them (`heldBack`). */
+  private readonly roomAircraft = new Set<string>();
+  private readonly presentationActions: { id: number; action: number; age: number; valves: [string, number][]; tree: object }[] = [];
   /**
    * SUP-03: the deaths run with `skip_effects` reading 1 (`SceneRunContext.silent`): the room's world
    * (`ROOM_SKIP_EFFECTS_READING`); a page's runs its effects (false).
@@ -732,9 +940,19 @@ export class WorldState {
   runForgeScripts = false;
   /**
    * The unit draw those programs' `RANDOM_WEIGHT` and ranged `WAIT`s take (`FUN_0025dcf0` D:L107783-107792, `rand() /
-   * 2^31`). Other scene programs keep 0.5, the draw their tests were written against.
+   * 2^31`). A page's presentation run draws `presentationRandom`; any other run `WORLD_RANDOM_FIXED_READING`.
    */
   autostartRandom: () => number = Math.random;
+  /** LATER 1952 batch 5: a page flight's own draws (each console draws its own: the flight is presentation). */
+  flightRandom: () => number = Math.random;
+  /**
+   * The rendered round's finding 2 (research 174 s10.13): the unit draw a page's PRESENTATION run of a disc program (the
+   * room's program played back on the page, PF.R26: it turns no node and sets no valve) takes for its `RANDOM_WEIGHT` --
+   * each console draws its own (`FUN_0025dcf0` D:L107790-107791) -- so a strike's radio says any of its three lines. Any
+   * other run keeps `WORLD_RANDOM_FIXED_READING`: the room's world, and (Codex C85 (e)) a Forge script's presentation,
+   * which writes its own valves on the page.
+   */
+  presentationRandom: () => number = Math.random;
   /**
    * LATER 409 F1: the effect runner's ambient effects (`EffectData.ambient`, lower case) -- the autostarts it plays,
    * found by `effectData.ts` `draws` over the map's set and the effect library (a `CALL_ANIMATION` into the common set
@@ -816,6 +1034,7 @@ export class WorldState {
    */
   reset(): void {
     this.resets_++;                          // LATER 1784: counted (`resets`)
+    const shown = [...this.displayed];       // what display and aircraft runs have drawn: put back below, once the flags are the opening's
     // PB-9b: the running animations stopped first, as `FUN_002232a0` stops the sets (`FUN_0026c2e0`, D:L75851-75866)
     // before the saved references come back -- each stop runs its cleanup (`EffectRun.stop`): a base's pulse turns its
     // outline off.
@@ -828,7 +1047,8 @@ export class WorldState {
     this.released.clear();
     this.deferredStarts = [];
     this.displayed.clear();
-    this.unfly();
+    this.setups.clear();
+    this.roomAircraft.clear();
     this.unpose();
     const was = new Map(this.own);
     const changed: string[] = [];
@@ -846,6 +1066,9 @@ export class WorldState {
     // GAME_VALVES_KEPT_ADAPTATION: the game's round valves told by the room stay; the rest cleared.
     const keep = [...this.kept].flatMap((n) => (this.valves.has(n) ? [[n, this.valves.get(n)!] as const] : []));
     this.valves.clear();
+    this.presentationValves.clear(); this.presentationActions.length = 0;       // protocol 24: the journal is the round's
+    this.presentationPoses.clear(); this.presentationDisplay.clear();
+    this.presentationSeen.clear(); this.presentationSerial = 0; this.presentationPage = false;
     for (const [n, v] of keep) this.valves.set(n, v);
     this.used.clear();
     this.completed.clear();                  // LATER 976: `+0x3e` cleared at the round (D:L157454)
@@ -853,6 +1076,9 @@ export class WorldState {
     this.runs = [];
     this.health.reset();
     this.sync(was, changed, true);
+    // `sync` tells the drawing only of flags that CHANGED: a node a run had drawn whose flag was off already (a page that
+    // slept through a strike's end) would stay drawn with nothing left to move it.
+    for (const path of shown) this.display(path, false);
     // AS-1: the sets started again (`FUN_0026c600`), the page's programs with them. The opening commands above are the
     // room's; the programs are not (`runAutostartPrograms`) -- but a Forge layout's own scripts are (`runForgeScripts`).
     if (this.runAutostartPrograms || this.runForgeScripts) this.startAutostarts();
@@ -893,7 +1119,7 @@ export class WorldState {
    * (`FUN_002bb5b0` D:L160627-160646; research 174), never a second use. (2) A FORGE switch's once-a-round use
    * (USED_SWITCH_PROMPT_ADAPTATION, the owner's, FG.R2). A disc switch's second use is the original's to allow (LATER 976):
    * refused only while its program runs, or for a `one_shot` record after a completed run (`executeAction`); most end their
-   * own use by turning their node off, so the pick finds nothing, but MP73's radios turn back on at 10 s and are called again.
+   * own use by turning their node off, so the pick finds nothing, but MP73's radios turn back on (35.5 s after the call, research 174 section 11.8) and are called again.
    */
   actionUsed(id: number): boolean {
     return this.used.has(id);
@@ -905,6 +1131,7 @@ export class WorldState {
    * asks (`FUN_00592d50` D:L452009) and the door pick reads (`./doors`): 'busy' while its program runs (`+0x10`); 'used' for
    * a `one_shot` record once a run has completed (bit 3 with `+0x3e`; r0004 `+0x43` / `+0x42`), and for a used Forge switch
    * (USED_SWITCH_PROMPT_ADAPTATION). The valve's lock (99) is the pick's own test (`actionAtPick`).
+   * RADIO_SAME_ROW_BUSY_READING (research 174 section 11.8): so MP73's row just called stays 'busy' past its radio's return.
    */
   actionRefusal(id: number): 'busy' | 'used' | null {
     const a = this.meta.actions[id];
@@ -959,6 +1186,9 @@ export class WorldState {
     // SUP-02 (SCENE_DEATH_ON_WIRE_READING): the live destructibles before the room's state is laid on.
     const live = this.scene.destructibles.filter((d) => !this.health.isSpent(d.id) && this.isActive(d.targetPath));
     const gone = this.scene.destructibles.filter((d) => this.health.isSpent(d.id) && !this.isActive(d.targetPath));
+    // JOIN_SILENT_READING on an aircraft (research 174 s11.7): the room's flag is taken, its drawing is the page's own tree's.
+    this.roomAircraft.clear();
+    for (const path of this.aircraftNodes()) if (want.get(path) === true) this.roomAircraft.add(path);
     this.lay(want);
     for (const d of gone) if (this.isActive(d.targetPath)) this.health.revive(d.id);
     // The room ran one death where several records' targets went off: one a distinct target (the first record bound to
@@ -971,6 +1201,20 @@ export class WorldState {
       && !off.some((e) => e !== d && called.get(e.id)!.has(d.anim.toLowerCase())));
     // PF.R26: the page's run is presentation only (`SceneRunContext.presentation`): nothing to lay back afterwards.
     for (const d of died) this.health.takeDeath(d.id, !silent);
+  }
+
+  /**
+   * The caller gone, or under a new number (research 174 section 10.15; reading, pending review): every running program
+   * that carries the presser `from` carries `to` from here, or nobody (null). A leaver's id finds no player at a later
+   * launch (r0001 `FUN_005998b0` D:L455524, `FUN_0025ccb0` D:L107283-107300; r0004 `FUN_0059f3b0` D4:L496543,
+   * D4:L113626-113642), so his programs run on as ones nobody pressed. The room's to call (match `room.ts`).
+   */
+  rebindPresser(from: number, to: number | null): void {
+    for (const { run } of this.runs) {
+      const ctx = run.context as WorldRunContext;
+      if (ctx.by !== from) continue;
+      if (to === null) delete ctx.by; else ctx.by = to;
+    }
   }
 
   /**
@@ -1025,12 +1269,12 @@ export class WorldState {
 
   /** One step of the world's running programs (MAP-06: the deaths' sequences, the actions' animations). */
   step(dt: number): void {
+    for (const a of this.presentationActions) a.age += dt;      // protocol 24: the journal's ages, on the world's clock
     // FORGE_SCRIPT_START_AFTER_HUD_ADAPTATION: the Forge programs the round's reset started, now the HUD's round has.
     if (this.deferredStarts.length) { const starts = this.deferredStarts; this.deferredStarts = []; for (const s of starts) s(); }
     for (const r of [...this.runs]) r.run.update(dt);
     this.countCompleted();
     this.runs = this.runs.filter((r) => !r.run.finished);
-    this.stepFades(dt);
   }
 
   /**
@@ -1049,42 +1293,11 @@ export class WorldState {
   }
 
   /**
-   * Whether the node at `path` is drawn: active (`isActive`) and not taken from the drawing by a death's motion
-   * (`SCENE_NODE_MOTION_PLACEHOLDER`), at or above it.
+   * Whether the node at `path` is drawn: active (`isActive`) at or above it (since LATER 1952 batch 5 a death's motion
+   * flies the node rather than taking it from the drawing).
    */
   drawn(path: string): boolean {
-    if (!this.isActive(path)) return false;
-    for (const f of this.flown) if (under(path, f)) return false;
-    return true;
-  }
-
-  /** `SCENE_NODE_MOTION_PLACEHOLDER`: each fading node's opacity on, and at its lifetime's end, gone from the drawing. */
-  private stepFades(dt: number): void {
-    if (this.fading.length === 0) return;
-    const left: { path: string; t: number; lifetime: number }[] = [];
-    for (const f of this.fading) {
-      f.t += dt;
-      if (f.t < f.lifetime) {
-        for (const h of [...this.hooks]) h.opacity?.(f.path, 1 - f.t / f.lifetime);
-        left.push(f);
-        continue;
-      }
-      for (const h of [...this.hooks]) h.opacity?.(f.path, 0);
-      this.flown.add(f.path);
-      this.emit(f.path, false);
-    }
-    this.fading = left;
-  }
-
-  /** The round's reset of `SCENE_NODE_MOTION_PLACEHOLDER`: each faded or fading node drawn again, at opacity 1. */
-  private unfly(): void {
-    const paths = new Set([...this.flown, ...this.fading.map((f) => f.path)]);
-    this.flown.clear();
-    this.fading = [];
-    for (const path of paths) {
-      for (const h of [...this.hooks]) h.opacity?.(path, 1);
-      this.emit(path, this.isActive(path));
-    }
+    return this.isActive(path);
   }
 
   /** Whether a scene program is running (a death's sequence, an action's animation). */
@@ -1192,7 +1405,8 @@ export class WorldState {
 
   /** LATER 1246: a command of `JIGGLE_PROGRAM` on its `camera_effects`, in a run that is not silent (not the room's). */
   private jiggles(program: EffectProgram, node: number, ctx: WorldRunContext): boolean {
-    return !ctx.silent && program.name === JIGGLE_PROGRAM && program.nodes[node]?.toLowerCase() === CAMERA_EFFECTS_NODE;
+    // Protocol 24 (the fourth fresh review's F7): an aircraft rebuild shakes no camera for a past moment.
+    return !ctx.silent && !this.hydratingPresentation && program.name === JIGGLE_PROGRAM && program.nodes[node]?.toLowerCase() === CAMERA_EFFECTS_NODE;
   }
 
   /** LATER 1183: the camera's 3x3 (its x, y and z axes, three numbers each), or null (the vector added unturned). */
@@ -1242,13 +1456,232 @@ export class WorldState {
     if (wrecked !== null) return wrecked;
     const v = valve.toLowerCase();
     const i = this.meta.actions.findIndex((a) => a.valve.toLowerCase() === v);
-    if (i < 0 || this.actionRefusal(i) !== null) return false;                          // FUN_002b44e0 D:L156797-156800
+    if (i < 0) return false;
+    // Protocol 24: an aircraft action's page presentation follows the room's admission, which its snapshot may already
+    // show running (busy) when its `action` event is played.
+    const flight = this.actionHasFlight(i);
+    if (!(presentation && flight) && this.actionRefusal(i) !== null) return false;    // FUN_002b44e0 D:L156797-156800
     const a = this.meta.actions[i]!;
     const lib = this.program(a.anims[0] ?? '');
     if (!lib) return false;
     const nodes = placeRefs(this.meta, lib.program.nodes, lib.search, lib.program.root, a.path, lib.parents);
+    if (flight) {
+      // Protocol 24 (`SCENE_PRESENTATION_JOURNAL_ADAPTATION`): the journal's entry -- the valves it starts from (the
+      // world's own on the room, the page's private ones on a page).
+      tree ??= {};
+      this.presentationPage ||= presentation;
+      this.presentationActions.push({ id: ++this.presentationSerial, action: i, age: 0,
+        valves: [...(presentation ? this.presentationValves : this.valves)], tree });
+    }
     // DF-6 review F2: an animation invalidated this round starts nothing (INVALIDATE_ANIMATION_READING): false.
-    return this.runProgram(lib.program, { root: nodes[lib.program.root] ?? null, nodes, caller: a.path, valve: a.valve, silent, presentation, ...(tree ? { tree } : {}), ...(by !== undefined ? { by } : {}) }, i) !== null;
+    return this.runProgram(lib.program, { root: nodes[lib.program.root] ?? null, nodes, caller: a.path, valve: a.valve, silent, presentation,
+      ...(flight && presentation ? { flightPresentation: true, display: true } : {}),
+      ...(tree ? { tree } : {}), ...(by !== undefined ? { by } : {}) }, i) !== null;
+  }
+
+  /**
+   * Protocol 24: whether the action's tree flies a node by command 26 (`OBJECT_MOTION_SI_SCRIPT`) -- its program or any
+   * program it calls, by name, on the map's set. A static test of the decoded programs, no map named: on the disc,
+   * MP73's radios (the helicopter), MP62's and MP82's (the jets).
+   */
+  actionHasFlight(action: number): boolean {
+    const seen = new Set<string>();
+    const visit = (name: string): boolean => {
+      const key = name.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      const p = this.program(name)?.program;
+      return !!p && p.sequences.some((sq) => sq.ops.some((o) => o.op === 'siScript' || (o.op === 'call' && visit(o.anim))));
+    };
+    return visit(this.meta.actions[action]?.anims[0] ?? '');
+  }
+
+  /**
+   * The nodes an aircraft action's own tree flies for its strike alone: flown by its command 26, off as the map opens, and
+   * turned both on and off by the same tree -- on the disc MP73's `chopper1` and MP62's and MP82's `f18_plane`, and none of
+   * what a strike leaves standing or felled (MP82's `whats_left`, MP62's `wall_strike`). Placed as the calls place them.
+   */
+  private aircraftNodes(): ReadonlySet<string> {
+    if (this.aircraft) return this.aircraft;
+    const out = new Set<string>();
+    this.meta.actions.forEach((a, i) => {
+      if (!this.actionHasFlight(i)) return;
+      const flown = new Set<string>(), on = new Set<string>(), off = new Set<string>(), seen = new Set<string>();
+      const visit = (name: string, scope: string | null): void => {
+        const lib = this.program(name);
+        if (!lib || seen.has(name.toLowerCase())) return;
+        seen.add(name.toLowerCase());
+        const nodes = placeRefs(this.meta, lib.program.nodes, lib.search, lib.program.root, scope, lib.parents);
+        for (const sq of lib.program.sequences) for (const o of sq.ops) {
+          if (o.op === 'siScript') for (const s of o.subs) { const p = nodes[s.node]; if (p) flown.add(p); }
+          if (o.op === 'active') { const p = nodes[o.node]; if (p) (o.on ? on : off).add(p); }
+          if (o.op === 'call') visit(o.anim, nodes[lib.program.root] ?? null);
+        }
+      };
+      visit(a.anims[0] ?? '', a.path);
+      for (const p of flown) if (on.has(p) && off.has(p) && this.initialOwn.get(p) === false) out.add(p);
+    });
+    return this.aircraft = out;
+  }
+
+  /**
+   * Whether `path` is at or under an aircraft only the room's state has on: a joiner is sent no journal
+   * (`JOIN_SILENT_READING`), so nothing on his page would move it and it would stand at its rest place for the strike's
+   * length. It is left out of the drawing until a tree of this page shows it (`displayed`); its flag stays the room's.
+   */
+  private heldBack(path: string): boolean {
+    for (const a of this.roomAircraft) if (under(path, a) && !this.displayed.has(a)) return true;
+    return false;
+  }
+
+  /**
+   * Protocol 24: the round (the room's epoch) this world is in, as the welcome or the round's start names it (`./net/client`).
+   * The journal is the round's and its ids start at 1 in each, so one of another round is dropped: its trees (their held
+   * voices stopped), the drawing they changed put back, the ids seen forgotten. The same round again changes nothing: a page
+   * that reconnects within it keeps the flight it draws. `reset` has dropped the journal already where it ran.
+   */
+  presentationRound(epoch: number): void {
+    const was = this.presentationEpoch;
+    this.presentationEpoch = epoch;
+    if (was === null || was === epoch) return;
+    this.dropPresentation();
+    this.presentationValves.clear();
+    this.presentationSeen.clear(); this.presentationSerial = 0; this.presentationPage = false;
+  }
+
+  /** Protocol 24: the journal's trees dropped (their held voices stopped) and the drawing they changed put back. */
+  private dropPresentation(): void {
+    const trees = new Set(this.presentationActions.map((a) => a.tree));
+    for (const r of this.runs) if (trees.has((r.run.context as WorldRunContext).tree!)) this.dropSlots(r.run);
+    this.runs = this.runs.filter((r) => !trees.has((r.run.context as WorldRunContext).tree!));
+    this.presentationActions.length = 0;
+    this.restorePresentationDrawing();
+  }
+
+  /**
+   * Protocol 24 (`SCENE_PRESENTATION_JOURNAL_ADAPTATION`; a browser transport adaptation): the journal -- the running
+   * aircraft action trees, each its id, its action, its age in seconds and the valves it started from -- and the valves
+   * now (the page's private ones on a page, the world's own on the room). Finished trees are pruned.
+   */
+  presentationState(): ScenePresentationWire {
+    const alive = (tree: object): boolean => this.runs.some((r) => !r.run.finished && (r.run.context as WorldRunContext).tree === tree);
+    for (let k = this.presentationActions.length - 1; k >= 0; k--) if (!alive(this.presentationActions[k]!.tree)) this.presentationActions.splice(k, 1);
+    return {
+      valves: [...(this.presentationPage ? this.presentationValves : this.valves)],
+      actions: this.presentationActions.map(({ tree: _tree, ...a }) => ({ ...a, valves: a.valves.map(([k, val]) => [k, val] as [string, number]) })),
+    };
+  }
+
+  /**
+   * Protocol 24 (`SCENE_PRESENTATION_JOURNAL_ADAPTATION`): the room's journal laid on a page. With `liveAction` (the room's
+   * `action` event): that action's newest tree started at once, its valves the journal's, the trees already running
+   * kept with their clocks and their held voices. Without (a welcome, a seek, a reconnect): the page's trees brought to
+   * the journal -- advanced when they are the same trees and behind it, else rebuilt: every tree started at its turn and
+   * the whole stepped silently on the room's 1/TICK_HZ ticks to the journal's age (no one-shot sound, no particle, no
+   * common effect), the held loops still running then resumed. A rebuild first puts back the drawing the old trees
+   * changed. Never writes the world's own valves (PF.R26).
+   */
+  hydratePresentation(told: ScenePresentationWire, liveAction?: number): void {
+    const state = boundedPresentation(told);                             // SCENE_WIRE_BOUNDS_ADAPTATION: before any work on it
+    const newest = liveAction === undefined ? undefined : state.actions.filter((a) => a.action === liveAction).at(-1);
+    if (newest && this.presentationSeen.has(newest.id)) return;
+    const alive = this.presentationActions.filter((a) => this.runs.some((r) =>
+      !r.run.finished && (r.run.context as WorldRunContext).tree === a.tree));
+    const held = (id: number): typeof alive[number] | undefined => alive.find((a) => a.id === id);
+    const gaps = state.actions.map((a) => a.age - (held(a.id)?.age ?? NaN));
+    // The same live set, behind the room by one gap: advanced, nothing replayed.
+    if (!newest && state.actions.length && alive.length === state.actions.length &&
+        gaps.every((g) => Number.isFinite(g) && g >= -1e-9) && Math.max(...gaps) - Math.min(...gaps) < 1e-9) {
+      const gap = Math.max(0, ...gaps);
+      this.hydratingPresentation = true;
+      try {
+        for (let t = 0; t < gap - 1e-9; t += 1 / TICK_HZ) this.advancePresentation(Math.min(1 / TICK_HZ, gap - t));
+      } finally { this.hydratingPresentation = false; }
+      this.resumePresentationSlots();
+      return;
+    }
+    const start = (a: ScenePresentationWire['actions'][number]): void => {
+      const record = this.meta.actions[a.action];
+      if (!record) return;
+      const tree = {};
+      if (this.executeAction(record.valve, false, true, tree)) {
+        const entry = this.presentationActions.find((p) => p.tree === tree);
+        if (entry) { entry.id = a.id; entry.valves = a.valves.map(([k, val]) => [k, val]); }
+        this.presentationSerial = Math.max(this.presentationSerial, a.id);
+      }
+      this.presentationSeen.add(a.id);
+    };
+    // A live confirmation adds its new tree; the trees already running keep their clocks and held voices.
+    if (newest && state.actions.every((a) => a.id === newest.id || held(a.id)) &&
+        alive.every((a) => state.actions.some((x) => x.id === a.id))) {
+      this.presentationPage = true;
+      for (const [k, val] of newest.valves) this.presentationValves.set(k, val);
+      start(newest);
+      return;
+    }
+    // A rebuild: the old trees dropped (their held voices stopped), the drawing they changed put back.
+    this.dropPresentation();
+    this.presentationPage = true;
+    const actions = [...state.actions].sort((a, b) => b.age - a.age || a.id - b.id);
+    this.presentationValves.clear();
+    for (const [k, val] of actions[0]?.valves ?? state.valves) this.presentationValves.set(k, val);
+    const duration = actions[0]?.age ?? 0;
+    let elapsed = 0, next = 0;
+    this.hydratingPresentation = true;
+    try {
+      for (;;) {
+        while (next < actions.length && duration - actions[next]!.age <= elapsed + 1e-9) {
+          const a = actions[next++]!;
+          // The wire reader's F3: each tree starts from the valves IT started from on the room, as a live start does (a
+          // change the room made between two trees -- a program not an aircraft's -- reaches the later one).
+          for (const [k, val] of a.valves) this.presentationValves.set(k, val);
+          this.hydratingPresentation = a.id !== newest?.id;
+          start(a);
+          this.hydratingPresentation = true;
+        }
+        if (elapsed >= duration - 1e-9) break;
+        // A seek long after the last action: once its trees ended, no clock work remains.
+        if (next >= actions.length && !this.runs.some((r) => !r.run.finished &&
+          this.presentationActions.some((a) => a.tree === (r.run.context as WorldRunContext).tree))) break;
+        const untilNext = next < actions.length ? duration - actions[next]!.age - elapsed : Infinity;
+        // The room's tree tick: a child a tick's update starts first advances on the next tick.
+        const dt = Math.min(1 / TICK_HZ, duration - elapsed, untilNext);
+        this.advancePresentation(dt);
+        elapsed += dt;
+      }
+    } finally { this.hydratingPresentation = false; }
+    this.resumePresentationSlots();
+  }
+
+  /** Protocol 24: a rebuild's first step -- each pose channel and drawn flag the old aircraft trees wrote, put back. */
+  private restorePresentationDrawing(): void {
+    const paths = [...this.presentationPoses.keys()];
+    for (const [path, before] of this.presentationPoses) {
+      if (before.translation !== undefined) {
+        if (before.translation === null) this.translations.delete(path); else this.translations.set(path, before.translation);
+      }
+      if (before.rotation !== undefined) {
+        if (before.rotation === null) this.rotations.delete(path); else this.rotations.set(path, before.rotation);
+      }
+      if (before.posed) this.posed.add(path); else this.posed.delete(path);
+    }
+    this.presentationPoses.clear();
+    for (const path of paths) this.emitPose(path);
+    for (const [path, before] of this.presentationDisplay) this.display(path, before);
+    this.presentationDisplay.clear();
+  }
+
+  /** Protocol 24: the journal's trees alone stepped `dt` (a reconstruction's tick). */
+  private advancePresentation(dt: number): void {
+    for (const a of this.presentationActions) a.age += dt;
+    const trees = new Set(this.presentationActions.map((a) => a.tree));
+    for (const r of [...this.runs]) if (trees.has((r.run.context as WorldRunContext).tree!)) r.run.update(dt);
+    this.countCompleted();
+    this.runs = this.runs.filter((r) => !r.run.finished);
+  }
+
+  private resumePresentationSlots(): void {
+    for (const r of this.runs) if ((r.run.context as WorldRunContext).flightPresentation) this.resumeSlots(r.run);
   }
 
   /**
@@ -1340,7 +1773,15 @@ export class WorldState {
    * caller's root (`SCENE_INSTANCE_SCOPE_READING`), the effects to the hooks.
    */
   private readonly sceneHost: EffectHost = {
-    random: (run) => ((run.context as WorldRunContext).autostart ? this.autostartRandom() : 0.5),
+    random: (run) => {
+      const ctx = run.context as WorldRunContext;
+      // Codex C85 (e): a page's own draw only where the outcome is presentation alone -- a disc program's presentation run
+      // (PF.R26: no node, no valve; its random branches pick a sound, particles or a WAIT). A Forge script's run (its
+      // programs are named `forge_*`: `./effectRunner` `isForgeScriptProgram`, `./forge/placedAccess`) writes its own
+      // valves on the page (FORGE_SCRIPT_VALVE_ADAPTATION), so it takes the room's draw.
+      if (ctx.autostart) return this.autostartRandom();
+      return ctx.presentation && !run.program.name.startsWith('forge_') ? this.presentationRandom() : WORLD_RANDOM_FIXED_READING;
+    },
     // LATER 2025 (2): the animation's end stops its stop-on-exit slots (`FUN_0026fd20`; `endSlots`).
     ended: (run) => this.endSlots(run),
     test: (c: EffectCondition, run: EffectRun): boolean => {
@@ -1358,7 +1799,11 @@ export class WorldState {
         case 'active': {
           const p = at(op.node);
           if (p !== null && ctx.forgeScript) { this.setActive(p, op.on); return; }    // FORGE_SCRIPT_ACTIVE_ADAPTATION
-          if (p !== null && ctx.display) { this.display(p, op.on); return; }
+          if (p !== null && ctx.display) {
+            // Protocol 24: the drawn flag an aircraft tree changes, noted before its first write (a rebuild puts it back).
+            if (ctx.flightPresentation && !this.presentationDisplay.has(p)) this.presentationDisplay.set(p, this.displayed.has(p));
+            this.display(p, op.on); return;
+          }
           if (p !== null && !ctx.presentation && !(ctx.silent && op.on && this.debris.has(p))) this.setActive(p, op.on);
           return;
         }
@@ -1382,18 +1827,35 @@ export class WorldState {
           // writes no valve (PF.R26) -- but a Forge switch's own valve and its scripts' flags are no room's wire: every
           // page plays every press of them in order (the room's `action` events), so it keeps them itself, and a toggle's
           // next pull, or an `if` on a flag, plays what the room's run does. A disc program's valves are as before.
+          // Protocol 24 (`SCENE_PRESENTATION_JOURNAL_ADAPTATION`): an aircraft tree's page run writes its private store,
+          // so its own branches (MP73's `setairstrike`, the route counters) follow the room's -- never the world's valves.
+          if (ctx.presentation && ctx.flightPresentation && name !== null) {
+            this.presentationValves.set(name, valveApply(this.valveIn(ctx, name), op.operation, op.operand));   // keyed as the world's (the fourth review's F6)
+            return;
+          }
           if (ctx.presentation && !(name !== null && isForgeScriptValve(name))) return;
           if (name !== null) this.setValve(name, valveApply(this.valveIn(ctx, name), op.operation, op.operand));
           return;
         }
-        case 'executeAction': this.executeAction(op.anim, ctx.silent, ctx.presentation === true, ctx.tree); return;
+        case 'executeAction':
+          if (this.executeAction(op.anim, ctx.silent, ctx.presentation === true, ctx.tree) && ctx.death !== true) {
+            const v = op.anim.toLowerCase(), action = this.meta.actions.findIndex((a) => a.valve.toLowerCase() === v);
+            if (action >= 0) for (const h of [...this.hooks]) h.executed?.(action);
+          }
+          return;
         case 'call': {
           if (this.ambientOwned(ctx)) return;
           // Research 386 §3.3: flag 4 hands the callee the node at +9 as its NODE_CALLER (`FUN_0025d5c0` D:L107605-107613,
           // a type-3 context entry; `FUN_0026f4e0` D:L118164-118168) -- none when it names no placed node (no entry made);
           // without the flag the caller's own is passed on. Blizzard's `toilet_flypart1` fades and turns off its own part.
-          this.callAnimation(op.anim, ctx, op.caller === undefined ? ctx.caller : at(op.caller));
-          return;
+          // CALL_PLACE_POSITION_READING: flag 8's node (`place`) gives the callee its world position (a type-5 entry); a
+          // node not placed gives none (`FUN_0026f4e0` returns 0, no entry made, D:L107620-107621).
+          const place = op.place === undefined ? null : at(op.place);
+          const callee = this.callAnimation(op.anim, ctx, op.caller === undefined ? ctx.caller : at(op.caller), this.callPoint(place, op.from, op.plus), op.inherits === true);
+          // Flag 0x200 (research 174 section 11.8): the caller's sequence is held here while the callee it started lives
+          // (`FUN_0025d5c0`'s tick `FUN_0025d550`, D:L107466-107480: the call slot's instance, `FUN_00270e40`); a call that
+          // started nothing holds nothing, and the tick's time goes on untouched. MP73's radios: 3 s, the helicopter's whole program, 7 s, the radio back.
+          return op.holds && callee ? (dt: number) => (callee.finished ? dt : false) : undefined;
         }
         case 'sound':
           if (this.ambientOwned(ctx)) return;
@@ -1406,6 +1868,7 @@ export class WorldState {
           // LATER 2025 (2): a `~` loop the program also re-places or stops holds a slot (`soundSlot`, `heldSlotNames`);
           // every other SOUND keeps the one-shot path below (MP71's gulls, the doors' and gates' sounds).
           if (op.flags !== undefined && heldSlotNames(run.program).has(op.sound)) { this.slotSound(op, run, at, ctx.root); return; }
+          if (this.hydratingPresentation) return;                     // protocol 24: a rebuild plays no past one-shot
           if (op.newPlay === false) return;
           {
             // Flag 2 names the node (a hand-built op, with no flags, names it when it names one).
@@ -1415,6 +1878,7 @@ export class WorldState {
           }
           return;
         case 'particles':
+          if (this.hydratingPresentation) return;                     // protocol 24: a rebuild throws no past particle
           if (this.ambientOwned(ctx)) return;
           for (const h of [...this.hooks]) h.particles?.(op.source, ctx.root);
           return;
@@ -1437,8 +1901,19 @@ export class WorldState {
           }
           if (ctx.presentation || ctx.display) return;
           const path = op.node === 0 ? null : at(op.node);
-          if (op.node !== 0 && path === null) return;                 // a node no placement carries: no round
-          for (const h of [...this.hooks]) h.fire?.(op, path, ctx.by ?? null);   // LATER 1038: the run's presser
+          // CALL_PLACE_POSITION_READING: flag 2 adds the run's type-5 position (D:L107210-107228); with it the round has a
+          // place even when its node names nothing placed (a rootless callee's -7).
+          // CALL_PLACE_ROOT_FIRE_READING (proven for the captured rounds, SUJO-STRIKE-r0004): a program with no root, called
+          // with a place, fires at ROOT -- no flag 2, no offset -- from that place: MP61's strikes' `knockdown_everything`.
+          const atPlace = !op.atContext && op.offset === undefined && op.node === NODE_ROOT && run.program.root === 0 && ctx.position !== undefined;
+          const context = (op.atContext || atPlace) && ctx.position ? ctx.position : null;
+          if (op.node !== 0 && path === null && context === null) return;   // a node no placement carries: no round
+          // SCENE_FIRE_LIVE_NODE_READING: where the nodes stand NOW, and which way (a decoded command's alone). A direction
+          // node that names nothing placed leaves the original's direction unwritten (D:L107272-107281): no live transform.
+          const directionPath = op.directionNode ? at(op.directionNode) : null;
+          const live = op.direction === undefined ? undefined
+            : op.directionNode && directionPath === null ? null : this.fireTransform(op, path, directionPath, context);
+          for (const h of [...this.hooks]) h.fire?.(op, path, ctx.by ?? null, context, live);   // LATER 1038: the run's presser
           return;
         }
         // DF-6 (INVALIDATE_ANIMATION_READING): the named animation, or this one, refuses its later starts this round.
@@ -1449,9 +1924,44 @@ export class WorldState {
         // is not run.
         // LATER 1246 (`JIGGLE_PROGRAM`): `camera_jiggle`'s own turn of `camera_effects` is run on this world's node, which the
         // page's camera reads (`./cameraEffects`); a room's run (`silent`) turns nothing.
-        case 'rotate':
-          if (this.jiggles(run.program, op.node, ctx)) this.cameraEffects.rotate(op);
+        // LATER 1952 batch 5c (DEBRIS_SETUP_ROTATION_READING): a page run's rotate with flags 0 onto a placed reference sets
+        // the node's 3x3 to the reference's world 3x3 (`FUN_002642a0` D4:L117671-117677, its translation kept, L117690),
+        // recorded for its flight; the other flags (1 / 2 the euler, 4 the identity) are not run (BOAT_ROCK_PLACEHOLDER).
+        case 'rotate': {
+          if (this.jiggles(run.program, op.node, ctx)) { this.cameraEffects.rotate(op); return; }
+          if (ctx.display || ctx.silent || op.flags !== 0) return;
+          const p = at(op.node), ref = op.ref !== 0 ? at(op.ref) : null;
+          if (p === null || ref === null) return;                     // no reference: the 3x3 untouched (D4:L117671)
+          const set = this.setups.get(p) ?? { basis: null, rows: null, worldChild: false };
+          const rw = this.frameOf(ref).world;
+          set.basis = quatOfMatrix(rw); set.rows = rw;
+          this.setups.set(p, set);
           return;
+        }
+        // LATER 1952 batch 5c: `OBJECT_DELETE_CHILD` (54, `FUN_0025fa30` D4:L114913-114917) starts a part-fly's set-up;
+        // `OBJECT_ADD_CHILD` (53, `FUN_0025fab0` D4:L114934-114951) to the reference named as the map (`mapRootName`)
+        // makes the node a world child for its flight. An add to any other parent is not run (the page keeps the tree).
+        // `OBJECT_MAKE_WORLDCHILD` (6; r0001 `FUN_00263b30` D:L111373-111398, its world transform kept: research 213 s2.3;
+        // its r0004 twin not looked up): the `destroy_*` path -- a world child whose world 3x3 is the one it had (the review
+        // of 5c, F4). The page takes its REST world 3x3: a turn a script gave it or an ancestor first is not carried.
+        case 'makeWorldChild': {
+          const c = ctx.display || ctx.silent ? null : at(op.node);
+          if (c !== null) { const cw = this.frameOf(c).world; this.setups.set(c, { basis: quatOfMatrix(cw), rows: cw, worldChild: true }); }
+          return;
+        }
+        case 'deleteChild': {
+          const c = ctx.display || ctx.silent ? null : at(op.child);
+          if (c !== null) this.setups.set(c, { basis: null, rows: null, worldChild: false });
+          return;
+        }
+        case 'addChild': {
+          const c = ctx.display || ctx.silent ? null : at(op.child);
+          if (c === null || !mapRootName(run.program.nodes[op.parent], this.meta.stem)) return;
+          const set = this.setups.get(c) ?? { basis: null, rows: null, worldChild: false };
+          set.worldChild = true;
+          this.setups.set(c, set);
+          return;
+        }
         // LATER 951 (research 436): `FUN_00263890`, once a tick (a looped autostart runs it again each tick).
         case 'translate': this.translateTick(op, run.program, at); return;
         // LATER 1381 (`./gates` `leverHold`): a lever gate's program holds on its presser's command and its handle's timed
@@ -1471,9 +1981,8 @@ export class WorldState {
             set: (t) => { this.translations.set(p, [...t]); },
           });
         }
-        // SCENE_NODE_MOTION_PLACEHOLDER (V13-3c): a page's presentation run of a death draws, in the flight's stead, the
-        // node fading over the motion's lifetime and gone at its end -- unless its program turns that node off itself.
-        // A flight still ends at once (what follows it is not held); a spin with no launch holds (`spinBegin`, R364).
+        // SCENE_NODE_MOTION_PLACEHOLDER (V13-3c; LATER 1952 batch 5): a page's presentation run of a death flies the node
+        // and holds the sequence until the flight is done (`flightBegin`); a spin with no launch holds (`spinBegin`, R364).
         case 'motion': {
           if (this.jiggles(run.program, op.motion.node, ctx)) return this.cameraEffects.motion(op);
           // OBJECT_MOTION_SPIN_READING (R364): a spin with no launch turns its node on the command's own clock, in every
@@ -1482,17 +1991,15 @@ export class WorldState {
             return this.spinBegin(op.motion, run.program, ctx, at);
           }
           // The review's F2: a page's own death (offline play, `SceneHealth.apply` on a world whose `skipEffects` is
-          // false) fades too; the room's runs are silent (`ROOM_SKIP_EFFECTS_READING`) and draw nothing.
-          if (ctx.display || ctx.silent) return;
-          const m = op.motion, p = at(m.node);
-          // The review's F1: a flight only -- a launch (`effectMotion.ts`'s tick moves the node only under these flags);
-          // a spin with no launch went to `spinBegin` above (R364).
-          if ((m.flags & FLIGHT_FLAGS) === 0) return;
-          if (p === null || !(m.lifetime > 0) || this.flown.has(p) || this.fading.some((f) => f.path === p)) return;
-          if (run.program.sequences.some((s) => s.ops.some((o) => o.op === 'active' && !o.on && o.node === m.node))) return;
-          this.fading.push({ path: p, t: 0, lifetime: m.lifetime });
-          for (const h of [...this.hooks]) h.opacity?.(p, 1);
-          return;
+          // false) flies too; the room's runs are silent (`ROOM_SKIP_EFFECTS_READING`) and a display run draws the room's:
+          // neither flies (SCENE_NODE_MOTION_PLACEHOLDER), and the command ends at once there, as before.
+          // Protocol 24 (its fourth fresh review's F4): an aircraft tree's page run is marked `display` for its drawn flags only;
+          // its flights fly as every presentation run's do (MP82's `access_part_fly`, a 0x2d3 flight in its tree).
+          if ((ctx.display && !ctx.flightPresentation) || ctx.silent) return;
+          // A flight only -- a launch (`effectMotion.ts`'s tick moves the node only under these flags); a spin with no
+          // launch went to `spinBegin` above (R364). LATER 1952 batch 5: the page flies it (`flightBegin`).
+          if ((op.motion.flags & FLIGHT_FLAGS) === 0) return;
+          return this.flightBegin(op.motion, at);
         }
         // LATER 782 (SCROLL_MOTION_PLACEHOLDER): the travel form, its node's visuals moved by its mover's travel -- a
         // node not placed ends it at once, as `FUN_00260b40` does (D:L109562-109570); the projected form ends at once.
@@ -1568,7 +2075,7 @@ export class WorldState {
       const path = sub.node === 0 ? null : at(sub.node);
       return {
         sub, script: scripts?.[sub.script] ?? null, resolved: path !== null, state: siBeginState(),
-        write: (pose: SiPose) => { if (path !== null) this.setPose(path, pose); },
+        write: (pose: SiPose) => { if (path !== null) this.setPose(path, pose, run.context as WorldRunContext); },
       };
     });
     let clock = 0;
@@ -1592,11 +2099,104 @@ export class WorldState {
    * CMD26-MOTION: a command 26's write of the node's own translation (`FUN_003157d0`) and rotation (`FUN_00315790`), kept
    * (`nodePose`), and the drawing told its move from the rest (`WorldHooks.translate`, `./siScriptPose` `siPoseDelta`).
    */
-  private setPose(path: string, pose: SiPose): void {
+  private setPose(path: string, pose: SiPose, ctx?: WorldRunContext): void {
+    if (ctx?.flightPresentation) {
+      // Protocol 24: the pose channels an aircraft tree writes, noted before its first write (a rebuild puts them back).
+      let before = this.presentationPoses.get(path);
+      if (!before) { before = { posed: this.posed.has(path) }; this.presentationPoses.set(path, before); }
+      if (pose.translation && before.translation === undefined) before.translation = (this.translations.get(path)?.slice() as Vec3 | undefined) ?? null;
+      if (pose.rotation && before.rotation === undefined) before.rotation = (this.rotations.get(path)?.slice() as SiQuat | undefined) ?? null;
+    }
     if (pose.translation) this.translations.set(path, [pose.translation[0], pose.translation[1], pose.translation[2]]);
     if (pose.rotation) this.rotations.set(path, [pose.rotation[0], pose.rotation[1], pose.rotation[2], pose.rotation[3]]);
     this.posed.add(path);
     this.emitPose(path);
+  }
+
+  /**
+   * LATER 1952 batch 5 (research 89 s2; reading, pending review): command 21's FLIGHT of a placed node on a page's run --
+   * r0004 begin `FUN_00263200` and tick `FUN_00261ee0` as `@s2u/scene` `effectMotion.ts` runs them. The tick reads the
+   * node's LOCAL translation (+0x30, D4:L116467-116469), probes the world with it unconverted and writes it back
+   * (`FUN_00332d70` D4:L116742): right for a world child, which a part-fly makes its node first (`OBJECT_MAKE_WORLDCHILD`,
+   * DEBRIS_NODE_READING). The page does not reparent, so it flies the node's WORLD place (`NodeFrame.place`) against the
+   * hull and writes back the own translation that puts it there; the rotation roll and tumble write is the node's own
+   * (right where its parent does not turn: `DEBRIS_WORLD_CHILD_READING`). The +9 frame is that node's world 3x3; 0x100 seeds the euler from the
+   * node's rotation; roll and tumble write the rotation (`motionWritesRotation`). The height is the node's box through
+   * its 3x3, each tick (D4:L116423-116455; the box `meta.motion.frames`' from the disc's node, `DEBRIS_BOX_READING`).
+   * A bounce plays its sound under 0x20 at the event's place; its sequence is not started (MOTION_BOUNCE_SEQUENCE_PLACEHOLDER).
+   * Under 0x100 alone the node turns in its own frame as `spinBegin` turns it. Holds the sequence until the tick is done (rest or
+   * lifetime), the time left over handed on. Its collision is SCENE_NODE_MOTION_PLACEHOLDER's.
+   */
+  private flightBegin(m: ObjectMotion, at: (node: number) => string | null): ((dt: number) => false | number) | undefined {
+    const p = at(m.node);
+    if (p === null) return undefined;                                // a node not placed: done at once (D4:L116400-116402)
+    // A node `./mapMeta` holds no frame of (its rest unknown here) is not flown: done at once, as before batch 5.
+    if (!this.meta.motion?.frames.has(p)) return undefined;
+    const frame = this.frameOf(p);
+    const fp = m.frame !== 0 ? at(m.frame) : null;
+    const fw = fp !== null ? this.frameOf(fp).world : null;
+    const rows: Vec3[] | null = fw ? [[fw[0]!, fw[1]!, fw[2]!], [fw[4]!, fw[5]!, fw[6]!], [fw[8]!, fw[9]!, fw[10]!]] : null;
+    const q0 = this.rotations.get(p) ?? quatOfMatrix(frame.own);
+    const box = this.meta.motion?.frames.get(p)?.box ?? null;
+    const turns = motionWritesRotation(m.flags);
+    // Batch 5c (DEBRIS_SETUP_ROTATION_READING): a world child flies with its own 3x3 as its WORLD rotation -- the rotate's
+    // reference's where one ran -- drawn under the parent the page keeps: own = parent^-1 x world (`siPoseDelta`'s
+    // world = parent x own). Not made one: as before (its own rotation drawn as its own).
+    const set = this.setups.get(p);
+    const child = set?.worldChild === true;
+    const wq0: SiQuat = child ? (set!.basis ?? q0) : q0;
+    const qp = normalizeQuat(quatMul(quatOfMatrix(frame.world), conj(quatOfMatrix(frame.own))));
+    const drawn = (q: readonly number[]): SiQuat => {
+      const r = child ? normalizeQuat(quatMul(conj(qp), q as SiQuat)) : q;
+      return [r[0]!, r[1]!, r[2]!, r[3]!];
+    };
+    // The height reads the node's LOCAL 3x3 at the tick's start (D4:L116423-116455, L116432-116434), before the rotation
+    // block writes it (D4:L116798-116833): the rotation last written, else the node's own (a world child's: the set-up's)
+    // -- `written`, `wq0` (the review of 5c, F1). Only the 3x3 is read (`boxHeight`).
+    let written: SiQuat | null = null;
+    // Nothing written yet: the node's raw rows, any scale kept (the second review's F1) -- a world child's from its set-up
+    // (the rotate's reference, `makeWorldChild`'s own world), else its own (posed: its pose's rotation); once the tick
+    // writes the 3x3 its scale is dropped as the original's rewrite drops it (`FUN_00324510`).
+    const rest3: readonly number[] = child && set!.rows ? set!.rows : this.rotations.has(p) ? setRotation([...frame.own], q0) : frame.own;
+    const basis = (): readonly number[] => (written ? setRotation([...frame.world], written) : rest3);
+    const back = ownOf(frame);
+    const height = (): number => (box ? boxHeight(box, basis()) : 0);
+    // The caller's velocity 0: SCENE_HIT_VELOCITY_PLACEHOLDER.
+    const s = launchMotion(m, frame.place(this.translations.get(p) ?? frame.rest), rows, this.flightRandom, FLIGHT_GRAVITY, 0, [0, 0, 0], eulerYXZ(wq0));
+    // The tick switches the node off around each probe (vtable +0x38, D4:L116490-116491, L116515, L116626-116630): its own
+    // polygons (the hull's, which stay where it stood: SCENE_NODE_MOTION_PLACEHOLDER) are left out (the review's F2).
+    // Another flown piece's stay where it stood too, where the original meets it where it is now (`FUN_002ef7a0` D4:L195280-195292):
+    // the same placeholder. The Ruins' tower's three pieces have none; some of MP6's, MP7's and MP9's props do.
+    const world = motionWorldOf(this.grid, 0, (poly) => !under(poly.path, p));
+    // 0x100 turns the node in its own frame first (D4:L116798-116812, as `spinBegin`); roll / tumble then overwrite it
+    // with the euler (D4:L116813-116833). The review's F3: `cig_fly1..6` (0x153).
+    const spins = (m.flags & MOTION.ANGULAR) !== 0 && m.angular !== null && !turns;
+    let q = wq0;
+    const w: Vec3 = m.angular ? [m.angular.w[0], m.angular.w[1], m.angular.w[2]] : [0, 0, 0];
+    return (dt) => {
+      const h = height();
+      s.halfHeight = 0.5 * h; s.tolerance = h * m.tolerance;
+      const before = s.elapsed;
+      for (const b of stepMotion(m, s, dt, world)) {
+        if ((m.flags & MOTION.IMPACT_SOUND) === 0) continue;
+        const sound = b.entry?.sound ?? m.sound;
+        const ref = b.entry?.refSpeed ?? m.refSpeed;
+        if (sound) for (const hk of [...this.hooks]) hk.sound?.(sound, p, ref > 0 ? Math.min(1, b.speed / ref) : 1, [...b.point]);
+      }
+      const t = back(s.position);
+      if (spins) {
+        const step = s.elapsed - before;
+        q = normalizeQuat(quatMul(q, eulerQuat(w[0] * step, w[1] * step, w[2] * step)));
+        const acc = m.angular!.accel;
+        w[0] += acc[0] * step; w[1] += acc[1] * step; w[2] += acc[2] * step;
+      }
+      // Only roll / tumble / 0x100 write the 3x3 (D4:L116798-116833); a still world child is DRAWN with its set-up rotation
+      // but its rows stand, scale and all, for the next tick's height (the third review's F1).
+      written = turns ? quatYXZ(s.euler) : spins ? [q[0], q[1], q[2], q[3]] : null;
+      const shown = written ?? (child ? wq0 : null);
+      this.setPose(p, shown ? { translation: t, rotation: drawn(shown) } : { translation: t });
+      return s.done ? Math.max(0, dt - (s.elapsed - before)) : false;
+    };
   }
 
   /**
@@ -1625,7 +2225,7 @@ export class WorldState {
       if (draws) {                                               // a zero step still rewrites the 3x3 (D4:L116798-116807)
         const q0 = this.rotations.get(p) ?? quatOfMatrix(this.frameOf(p).own);
         const q = normalizeQuat(quatMul(q0, eulerQuat(w[0] * step, w[1] * step, w[2] * step)));
-        this.setPose(p, { rotation: [q[0], q[1], q[2], q[3]] });
+        this.setPose(p, { rotation: [q[0], q[1], q[2], q[3]] }, ctx);
       }
       w[0] += accel[0] * step; w[1] += accel[1] * step; w[2] += accel[2] * step;
       return left;
@@ -1647,16 +2247,11 @@ export class WorldState {
     return parent === null ? own : mul16(this.poseDelta(parent), own);
   }
 
-  private posedAncestor(path: string): string | null {
-    let best: string | null = null;
-    for (const q of this.posed) if (q !== path && under(path, q) && (best === null || q.length > best.length)) best = q;
-    return best;
-  }
+  private posedAncestor(path: string): string | null { return this.posed.above(path); }
 
   private emitPose(path: string, delta: readonly number[] = this.poseDelta(path)): void {
     for (const h of [...this.hooks]) h.translate?.(path, delta as number[]);
-    const below = [...this.posed].filter((q) => q !== path && under(q, path)).sort((a, b) => a.length - b.length);
-    for (const q of below) { const d = this.poseDelta(q); for (const h of [...this.hooks]) h.translate?.(q, d); }
+    for (const q of this.posed.below(path)) { const d = this.poseDelta(q); for (const h of [...this.hooks]) h.translate?.(q, d); }
   }
 
 
@@ -1701,19 +2296,74 @@ export class WorldState {
    * A `CALL_ANIMATION` of the set's animation `name` from a run of context `ctx` (`FUN_0025d5c0`), its callee's
    * NODE_CALLER `caller`: the one path a scene program's call and a door program's (`doorCall`) take. The callee's
    * references placed under the caller's root (`SCENE_INSTANCE_SCOPE_READING`), its run the caller's context otherwise.
-   * False when the set has no animation of the name -- the page's effect then (`COMMON_EFFECT_CALL_READING`), on a
-   * presentation run, at the caller's root.
+   * The run it started; null when no instance is free, and when the set has no animation of the name -- the page's effect then (`COMMON_EFFECT_CALL_READING`), on a
+   * presentation run, at the caller's root. `position`: the call's flag-8 place, the callee's type-5 entry
+   * (`CALL_PLACE_POSITION_READING`); none without it, never the caller's. `inherits`: the call's flag bit 0, by which the
+   * callee keeps the press's presser (LATER 3178). The original copies every entry of the context, the caller's type 3
+   * and type 5 ahead of the call's own; the port copies the presser alone (research 174 s10.15, "Open").
    */
-  private callAnimation(name: string, ctx: WorldRunContext, caller: string | null): boolean {
+  private callAnimation(name: string, ctx: WorldRunContext, caller: string | null, position?: readonly [number, number, number], inherits = false): EffectRun | null {
     const lib = this.program(name);
-    if (!lib) { if (ctx.presentation) for (const h of [...this.hooks]) h.call?.(name, ctx.root); return false; }
+    // The rendered round's finding 1 (research 174 s10.13): a common effect called with a place stands at the place
+    // (`CALL_PLACE_POSITION_READING`) -- MP61's and MP62's strikes' `law_impact`, whose program's root may be an empty locator.
+    if (!lib) { if (ctx.presentation && !this.hydratingPresentation) for (const h of [...this.hooks]) h.call?.(name, ctx.root, position); return null; }
+    // LANE SJ-CARRY round 3 (reading, pending review): the call starts its callee through `CZAnim::GetAvailable` (`FUN_00270ef0`
+    // D:L119142-119216, from D:L107764), which starts nothing when no instance is free (`instanceFree`): MP61's Whiskey
+    // picked again while `f18_airstrike_1` (0x22) runs strikes once. No page effect stands in for it.
+    // CALL_FREE_INSTANCE_READING (LATER 2441). CALL_START_FRAME_READING: the callee starts in this tick (`runProgram`'s
+    // `update(0)`), 2-3 frames early against SUJO-STRIKE-r0004; the correction is LATER 2447 (agent/next's 2449).
+    if (!this.instanceFree(lib.program)) return null;
     const nodes = placeRefs(this.meta, lib.program.nodes, lib.search, lib.program.root, ctx.root, lib.parents);
-    // LATER 1038 (the review of 077e8ec19c, F1): the callee is not given the press's presser -- `FUN_0025d5c0` builds
-    // its context of the command's own entries and ends the list with a type 10, no 9 (D:L107755-107768).
-    const { by: _presser, ...inherited } = ctx;
-    this.runProgram(lib.program, { ...inherited, root: nodes[lib.program.root] ?? null, nodes, caller });
-    return true;
+    // LATER 3178 (CALLED_ROUND_OWNER_READING, match `src/room.ts`): the callee is given the press's presser when the call's
+    // flag bit 0 copies the context (`FUN_0025d5c0` D:L107577-107593), and none without it. Was: never (LATER 1038's F1).
+    const { by: presser, position: _theirs, ...inherited } = ctx;
+    return this.runProgram(lib.program, { ...inherited, ...(inherits && presser !== undefined ? { by: presser } : {}), root: nodes[lib.program.root] ?? null, nodes, caller, ...(position ? { position } : {}) });
   }
+
+  /**
+   * LANE SJ-CARRY round 3 (reading, pending review; research 174 section 10.3): whether a start of `program` finds an
+   * instance -- `CZAnim::GetAvailable` (`FUN_00270ef0` D:L119142-119216; research 89 "The rule", research 106), the rule
+   * the effect player already applies (`./effects` `effectInstanceLimit`, R4P-255 EFFECT-CAP): an instance not running,
+   * else a copy only where the `Anim_Params` flags carry the copy bit 0x80 and the live chain is under
+   * `(flags & 0x7ffff) >> 13` (0: no limit). Counted over this world's live runs of the name. Asked by `callAnimation`
+   * (`FUN_0025d5c0`'s start); an action's own run keeps its own test (`actionRefusal`, the action's `+0x10`).
+   * Named `CALL_FREE_INSTANCE_READING` (LANE SJ-CARRY round 5).
+   */
+  private instanceFree(program: EffectProgram): boolean {
+    const limit = (program.flags & 0x80) === 0 ? 1 : (program.flags & 0x7ffff) >> 13;
+    if (limit === 0) return true;
+    const name = program.name.toLowerCase();
+    let live = 0;
+    for (const r of this.runs) if (!r.run.finished && r.run.program.name.toLowerCase() === name) live++;
+    return live < limit;
+  }
+
+  /**
+   * A placed node's world position (`CALL_PLACE_POSITION_READING`, `FUN_00310980`): its placement's world matrix
+   * (`MapMeta.worlds`) applied to `from` (a call's flag-0x10 vector, else the origin), then the move of the nearest moved node at
+   * or above it (`nodeMoved`), as `soundPlace` reads a node; undefined when the meta holds no matrix for it.
+   */
+  private nodePoint(path: string, from?: readonly number[]): readonly [number, number, number] | undefined {
+    const world = this.meta.worlds?.get(path);
+    if (!world) return undefined;
+    let p = apply4(world as number[], from?.[0] ?? 0, from?.[1] ?? 0, from?.[2] ?? 0);
+    let mover: string | null = null;
+    for (const m of this.moves.keys()) if (under(path, m) && (mover === null || m.length > mover.length)) mover = m;
+    if (mover !== null) p = apply4(this.moves.get(mover)!, p[0], p[1], p[2]);
+    return [p[0], p[1], p[2]];
+  }
+  /**
+   * The final read's F1 (research 174 s10.13): a `CALL_ANIMATION`'s type-5 point (`FUN_0025d5c0` D:L107620-107646): the
+   * place node's chain carrying the flag-0x10 vector (`from`, else its origin: `FUN_00310980`, `nodePoint`), then the
+   * flag-0x20 vector added (`plus`, `FUN_00309240`) -- from the origin of the world when no place resolves. Undefined
+   * when the call gives none.
+   */
+  private callPoint(place: string | null, from?: readonly number[], plus?: readonly number[]): readonly [number, number, number] | undefined {
+    let p = place === null ? undefined : this.nodePoint(place, from);
+    if (plus) p = [(p?.[0] ?? 0) + plus[0]!, (p?.[1] ?? 0) + plus[1]!, (p?.[2] ?? 0) + plus[2]!];
+    return p;
+  }
+
 
   /**
    * DF-4 (`./doors` `DOOR_CALL_READING`): a door program's `CALL_ANIMATION` of `name` (`DoorHooks.call`) run on this
@@ -1726,7 +2376,8 @@ export class WorldState {
    * animation of the name: nothing runs.
    */
   doorCall(_door: { path: string; valve: string }, name: string): boolean {
-    return this.callAnimation(name, { root: null, nodes: [], caller: null, valve: null, silent: this.skipEffects }, null);
+    this.callAnimation(name, { root: null, nodes: [], caller: null, valve: null, silent: this.skipEffects }, null);
+    return this.program(name) !== undefined;
   }
 
   /**
@@ -1736,18 +2387,35 @@ export class WorldState {
   private display(path: string, on: boolean): void {
     if (on) this.displayed.add(path); else this.displayed.delete(path);
     const ancestors = [...this.own].every(([root, own]) => own || root === path || !under(path, root));
-    this.emit(path, on ? ancestors : this.isActive(path));
+    const shown = on ? ancestors : this.isActive(path) && !this.heldBack(path);
+    this.emit(path, shown);
+    if (shown) this.hideStillOff(path, this.ownOff());
+  }
+
+  /** The nodes whose own flag is off. */
+  private ownOff(): string[] { return [...this.own].filter(([, on]) => !on).map(([path]) => path); }
+
+  /** After `path` is drawn on, the view having drawn all beneath it (protocol 24, #1082's 3a12226448): the nodes still off under it hidden again. */
+  private hideStillOff(path: string, off: readonly string[]): void {
+    // PB-9b: a node a display run has on stays drawn (`display`).
+    for (const r of off) if (r !== path && under(r, path) && !this.displayed.has(r)) this.emit(r, false);
+    for (const r of this.roomAircraft) if (r !== path && under(r, path) && this.heldBack(r)) this.emit(r, false);
   }
 
   /** A valve as a program reads it: `skip_effects` is 1 in a joiner's replay (`SceneRunContext.silent`). */
   private valveIn(ctx: SceneRunContext, name: string): number {
+    if ((ctx as WorldRunContext).flightPresentation) return this.presentationValves.get(name) ?? this.valve(name);   // protocol 24: keyed as the world's
     const game = ctx.game?.get(name) ?? ctx.game?.get(name.toLowerCase());   // R77: a display run's handed round valves
     if (game !== undefined) return game;
     return ctx.silent && name.toLowerCase() === SKIP_EFFECTS_VALVE ? 1 : this.valve(name);
   }
 
   /** LATER 2025 (2): each run's sound slots (`FUN_0026e7c0`), by name: its key, whether it holds a voice, its 0x200 mark. */
-  private readonly slots = new WeakMap<EffectRun, Map<string, { key: string; voice: boolean; stopOnExit: boolean }>>();
+  private readonly slots = new WeakMap<EffectRun, Map<string, {
+    key: string; voice: boolean; stopOnExit: boolean;
+    /** Protocol 24: whether the audio was told the voice (a rebuild's are held silent, `resumeSlots` starts them); its last place, volume and node. */
+    audible: boolean; place: [number, number, number] | null; volume: number; path: string | null;
+  }>>();
   /** R617 (2): the voices an ended run released to play out (no 0x200), by key and name -- dropped at the reset. */
   private readonly released = new Map<string, string>();
   private slotSerial = 0;
@@ -1771,9 +2439,14 @@ export class WorldState {
     let byName = this.slots.get(run);
     if (!byName) this.slots.set(run, byName = new Map());
     let slot = byName.get(op.sound);
-    if (!slot) byName.set(op.sound, slot = { key: `${++this.slotSerial}:${op.sound}`, voice: false, stopOnExit: false });
+    if (!slot) byName.set(op.sound, slot = { key: `${++this.slotSerial}:${op.sound}`, voice: false, stopOnExit: false, audible: false, place: null, volume: op.volume, path: at(op.node) ?? root });
     if ((flags & SOUND_STOP_ON_EXIT) !== 0) slot.stopOnExit = true;
     const tell = (verb: 'start' | 'place' | 'stop', where: [number, number, number] | null): void => {
+      // Protocol 24: a rebuild keeps the slot's state and tells the audio nothing; only what the audio heard is stopped.
+      if (verb !== 'stop') { slot!.place = where; slot!.volume = op.volume; }
+      if (this.hydratingPresentation && verb !== 'stop') return;
+      if (verb !== 'start' && !slot!.audible) return;
+      slot!.audible = verb !== 'stop';
       for (const h of [...this.hooks]) {
         if (h.soundSlot) h.soundSlot(slot!.key, verb, op.sound, where, op.volume);
         else if (verb === 'start') h.sound?.(op.sound, at(op.node) ?? root, op.volume, where);   // HELD_SLOT_ONE_SHOT_ADAPTATION
@@ -1798,9 +2471,28 @@ export class WorldState {
     if (!byName) return;
     this.slots.delete(run);
     for (const [name, slot] of byName) {
-      if (!slot.voice) continue;
+      if (!slot.voice || !slot.audible) continue;
       if (!slot.stopOnExit) { this.released.set(slot.key, name); continue; }   // released to play out (census part 2)
       for (const h of [...this.hooks]) h.soundSlot?.(slot.key, 'stop', name, null, 1);
+    }
+  }
+
+  /** Protocol 24: a rebuild drops an old tree's runs without their cleanup: each voice the audio heard stopped here. */
+  private dropSlots(run: EffectRun): void {
+    const byName = this.slots.get(run);
+    this.slots.delete(run);
+    if (byName) for (const [name, slot] of byName) if (slot.audible) for (const h of [...this.hooks]) h.soundSlot?.(slot.key, 'stop', name, null, 1);
+  }
+
+  /** Protocol 24: after a rebuild, each voice still held and not yet heard is started where it stands. */
+  private resumeSlots(run: EffectRun): void {
+    const byName = this.slots.get(run);
+    if (byName) for (const [name, slot] of byName) if (slot.voice && !slot.audible) {
+      slot.audible = true;
+      for (const h of [...this.hooks]) {
+        if (h.soundSlot) h.soundSlot(slot.key, 'start', name, slot.place, slot.volume);
+        else h.sound?.(name, slot.path, slot.volume, slot.place);
+      }
     }
   }
 
@@ -1855,6 +2547,58 @@ export class WorldState {
   }
 
   /**
+   * A placed node's world matrix as it stands now (`FUN_00310980` D:L212141-212148 walks the node and its parents, each
+   * matrix as it is): its placement's rest matrix (`MapMeta.worlds`, else `fireNodes`, else a framed node's) carried by
+   * the move of the nearest posed node at or over it -- a command 26's, a spin's (`poseDelta`, which composes the posed
+   * ancestors) -- else by the nearest moved node's (`nodeMoved`: a door's leaf, as `soundPlace` reads one). A pose and a
+   * move over one node are not composed (LATER 1953, as `poseDelta`'s). Undefined when the meta holds no matrix for it.
+   */
+  private nodeMatrix(path: string): number[] | undefined {
+    const world = this.meta.worlds?.get(path) ?? this.meta.fireNodes?.get(path) ?? this.meta.motion?.frames.get(path)?.world;
+    if (!world) return undefined;
+    const posed = this.posed.has(path) ? path : this.posedAncestor(path);
+    if (posed !== null) return mul16(this.poseDelta(posed), world);
+    let mover: string | null = null;
+    for (const m of this.moves.keys()) if (under(path, m) && (mover === null || m.length > mover.length)) mover = m;
+    return mover === null ? Array.from(world) : mul16(this.moves.get(mover)!, world);
+  }
+
+  /**
+   * SCENE_FIRE_LIVE_NODE_READING (Sandstorm piece 2, research 174 section 11; reading, pending review): a `FIRE_WEAPON`'s
+   * world point and direction at the command. The point: the command's offset (flag +4 bit 0) plus the context's
+   * position (bit 1), carried through the world matrix of the node at +8 as it stands now (`FUN_0025ccb0`
+   * D:L107206-107233: `FUN_00310980` on the resolved node); no node, the sum itself. The direction: with no direction
+   * node (+9 zero) the vector at +0x20 as stored (D:L107266-107270); else `FUN_00269170` (D:L114345-114361) -- the
+   * vector and the origin both carried through the direction node's world matrix as points, their difference (the
+   * translation cancels: the matrix's 3x3 on the vector), then `FUN_00309110` (D:L207447-207456): times the reciprocal of
+   * its length when that is not 0, no epsilon. Null when a named node has no matrix here. One case is the port's own
+   * choice, not the original's: a direction node (+9) that names nothing placed. The original still launches the round
+   * with the direction left unwritten (its stack word, D:L107186-107196 never set, D:L107272-107281); the port fires no
+   * round (the caller hands null). No command on the disc reaches it: the direction nodes are 0, 4, 5 and the
+   * campaign's -6 (`test/fireWeaponCensus.devdisc.test.ts`). The room reads it for a round
+   * that flies (match `room.ts` `sceneRound`); MP73's helicopter firepoints move under `chopper1`'s command-26 pose.
+   * [reading: transcribed and re-read; settled by the capture SANDSTORM-STRIKE-r0004 -- each rocket's birth point against
+   * `firepoint_left` / `firepoint_right`'s world position that tick, and its velocity's direction.]
+   */
+  fireTransform(op: { offset?: readonly number[]; direction?: readonly number[] }, path: string | null,
+    directionPath: string | null, context: readonly number[] | null): { point: [number, number, number]; direction: [number, number, number] } | null {
+    const origin = path === null ? null : this.nodeMatrix(path);
+    const frame = directionPath === null ? null : this.nodeMatrix(directionPath);
+    if ((path !== null && !origin) || (directionPath !== null && !frame)) return null;
+    const off = op.offset ?? [0, 0, 0];
+    const p: [number, number, number] = [off[0]! + (context?.[0] ?? 0), off[1]! + (context?.[1] ?? 0), off[2]! + (context?.[2] ?? 0)];
+    const d = op.direction ?? [0, 0, 0];
+    const direction: [number, number, number] = frame
+      ? [frame[0]! * d[0]! + frame[4]! * d[1]! + frame[8]! * d[2]!, frame[1]! * d[0]! + frame[5]! * d[1]! + frame[9]! * d[2]!, frame[2]! * d[0]! + frame[6]! * d[1]! + frame[10]! * d[2]!]
+      : [d[0]!, d[1]!, d[2]!];
+    if (frame) {
+      const length = Math.hypot(direction[0], direction[1], direction[2]);
+      if (length !== 0) { const k = 1 / length; direction[0] *= k; direction[1] *= k; direction[2] *= k; }
+    }
+    return { point: origin ? apply4(origin, p[0], p[1], p[2]) : p, direction };
+  }
+
+  /**
    * A node moved from its rest -- a door's leaf (`DoorPage`'s `move`, the `DoorSet`'s `inv(W0) W`, row-major): every
    * placement at or under `path` stands moved by `delta` (`soundPlace`; `FUN_00310980` reads each node's matrix as it is
    * now). The latest move a path, kept until the next.
@@ -1904,17 +2648,15 @@ export class WorldState {
     const owners = this.ground.owners;
     // R4B-09 (research 383): a node r0004 switched off at load stays off, whatever the zAnim references say.
     for (let i = 0; i < owners.length; i++) setOwnerActive(owners[i]!, this.base[i], !owners[i]!.switchedOff && activeIn(this.own, owners[i]!.path));
-    const off = [...this.own].filter(([, on]) => !on).map(([path]) => path);
+    const off = this.ownOff();
     for (const path of changed) {
       const on = this.own.get(path) ?? true;
       if ((was.get(path) ?? true) === on) continue;
       if (!on) { this.emit(path, false); continue; }
       if (!this.isActive(path)) continue;                     // an ancestor is still off: it stays hidden
+      if (this.heldBack(path)) continue;                      // an aircraft only the room's state has on
       this.emit(path, true);
-      // PB-9b: a node a display run has on stays drawn (`display`).
-      for (const r of off) if (r !== path && under(r, path) && !this.displayed.has(r)) this.emit(r, false);
-      // V13-3c (`SCENE_NODE_MOTION_PLACEHOLDER`): a node a death's motion took from the drawing stays out of it.
-      for (const r of this.flown) if (under(r, path)) this.emit(r, false);
+      this.hideStillOff(path, off);
     }
     if (!bump) return;
     this.grid.revision++;

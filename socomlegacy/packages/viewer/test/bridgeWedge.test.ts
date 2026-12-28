@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { buildGrid, isWallSurface, probeGround, segmentHits, selectFloor, type Grid, type WorldPoly } from '@s2u/scene';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { simMapFromBytes } from '../src/simMap';
@@ -9,6 +9,7 @@ import { WorldState } from '../src/worldState';
 import { Traversal } from '../src/traversal';
 import { BODY_RADIUS, groundGrid, groundPolygons, probeLiftOf, wallProbeHeights, Walker, WEDGE_PUSH_OUT_ADAPTATION } from '../src/mover';
 import { CLIMBABLE, footStepOffset } from '../src/climb';
+import { pacer, turn } from './support/equalInTurns';
 
 /**
  * HOTFIX BRIDGE-WEDGE, HF2-slim (Trello c22ltqhr; research 217 s2.10; LATER 620, LATER 283). Reading, pending capture,
@@ -22,6 +23,14 @@ import { CLIMBABLE, footStepOffset } from '../src/climb';
  *    (`WEDGE_PUSH_OUT_ADAPTATION`): a stand-in for the segment body's resolution until SEGMENT-BODY lands. Bounded: it
  *    never touches a body with no penetration (the last block holds it).
  */
+
+/**
+ * Issue #1108: one turn of the event loop before each test, and a turn each 100 ms through the MP2 walk hash's 1,000
+ * ticks (`pacer`): the file's 40 tests ran with no turn between them, and it held vitest's worker 11.8 s in one stretch on the hub (60 s
+ * is the worker's RPC timeout). The same walkers, ticks and inputs in the same order; the hash and every expectation as
+ * before.
+ */
+beforeEach(async () => { await turn(); });
 
 const quad = (pts: number[], ditype: number, path: string): WorldPoly => ({
   modelName: 'worldmodel', path, region: 0, ditype, material: 25, ptcount: 4, cameratype: 0, points: Float32Array.from(pts),
@@ -165,7 +174,7 @@ function walkOut(make: () => Walker): number[] {
 const MP72 = fixture('RUN/MP72.ZDB');
 
 /**
- * The playtest's case (2026-11-01, `game_MP72_3201`, player 6, ticks 95100-95116): with `terrorist_demo_1`'s arch
+ * The playtest's case: with `terrorist_demo_1`'s arch
  * destroyed, a running jump off the deck comes down at (1676.4, 84.3, 1419.3), v (8.9, -84.8, 64.4), over the rubble's
  * fin (`arch=arch/destroyed`, the plane z 1422.31, its one face toward -z, top 80.39) into the slot between it and
  * `destroyed/dia`'s face at z 1425.33 (toward -z) -- 3.02 wide, the floor 57.6 -- and stood wedged at (1675.8, 57.6,
@@ -525,7 +534,10 @@ for (const c of FACE_DROPS) {
     // its landing pushes the clip and writes stance 0 (r0004 0x5b52b0; capture B90-PC4), the prone kept as the request; when
     // the clip frees the body (tick 38) the prone gate refuses it -- an obstacle near, the trunk (`proneRefused`,
     // PRONE_GATE_READING, FUN_00552ec0 D:L418935-418940: 'kept', the request left and asked every tick) -- so the drop now
-    // rests STANDING at the same point, prone pending. LATER 687's question (a prone body at the rest, the one-sided headroom)
+    // rests STANDING at the same point, prone pending. R0004-MOVER row 4 (2026-12-14; STANCE_REFUSED_REQUEST_READING,
+    // reading, pending review): r0004's gate writes a prone the obstacle caster refuses back to the stance (D4:L457673-457677),
+    // so that refusal now DROPS the request -- the drop rests standing with none pending, the gate's answer 'reset'; the
+    // rest's point is unchanged. LATER 687's question (a prone body at the rest, the one-sided headroom)
     // is asked of that body laid prone where it rests (`w.stance = 'prone'`, a synthetic placement as the drop itself is:
     // no route reaches the rest, below); measured 2026-11-22, its answers are the ones pinned before 1349.
     // CAVEAT (the controller's 1349 bar): both HF2-slim drops start at ZERO height above their rest (a synthetic placement).
@@ -557,8 +569,8 @@ for (const c of FACE_DROPS) {
         if (c.stance === 'prone') {
           const dropped = drop();
           expect(dropped.stance, 'LATER 1349: the clip landing stands the drop').toBe('stand');
-          expect(dropped.pendingStance, 'LATER 1349: the prone kept as the request').toBe('prone');
-          expect(dropped.stanceGate('prone'), 'LATER 1349: the prone re-take refused by the obstacle term (the trunk)').toBe('kept');
+          expect(dropped.pendingStance, 'row 4: the prone request the trunk refuses is written back (was LATER 1349\'s kept request)').toBeNull();
+          expect(dropped.stanceGate('prone'), 'LATER 1349: the prone re-take refused by the obstacle term (the trunk); row 4: written back').toBe('reset');
           const w = laid();
           expect(w.stanceGate('stand'), 'the trunk faces are met from behind: headroom clear').toBe('open');
           press(w);
@@ -759,7 +771,9 @@ describe.skipIf(!MP2)(`HF2-slim's cost cut leaves every walker state as it was${
     const inputs = walkers.map(() => ({ forward: 1, right: 0, boost: false }));
     const hash = createHash('sha256');
     let airborne = 0, launched = 0, stood = 0;
+    const pace = pacer();
     for (let t = 0; t < 1000; t++) {
+      await pace();
       for (let i = 0; i < walkers.length; i++) {
         const w = walkers[i]!;
         if (t % 45 === 0) { inputs[i] = { forward: rnd() < 0.7 ? 1 : 0, right: rnd() < 0.3 ? 1 : 0, boost: false }; w.state.yaw = rnd() * 360; }

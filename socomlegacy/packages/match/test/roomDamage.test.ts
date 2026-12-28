@@ -88,10 +88,10 @@ const tok = (tab: number): string => `tab${tab}`.padEnd(22, '_');
  * Terrorists, JOIN_TIE_SIDE_ADAPTATION) -- at `at[i]` (feet on the floor), each side's kit; the combat report on (it
  * changes nothing the room does) so the applied damage can be read.
  */
-function setup(at: readonly V3[], opts: { allowFriendlyFire?: boolean; random?: () => number; deathlessSeat?: string; ruleHost?: RoomRuleHost } = {}, terrorist: Loadout = KIT, seal: Loadout = KIT, cpu = false) {
+function setup(at: readonly V3[], opts: { allowFriendlyFire?: boolean; random?: () => number; deathlessSeat?: string; ruleHost?: RoomRuleHost; launchCountdownS?: number; rules?: 'classic'; roundSeconds?: number } = {}, terrorist: Loadout = KIT, seal: Loadout = KIT, cpu = false, on: SimMap = map()) {
   let seed = 1;
   const random = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  const room = new Room(map(), null, { now: () => 0, random, combatReport: true, ...opts }, null, kits(terrorist, seal));
+  const room = new Room(on, null, { now: () => 0, random, combatReport: true, ...opts }, null, kits(terrorist, seal));
   const sides = originalSeating(at.length);                     // the original's join rule, forced (JOIN_TIE_SIDE_ADAPTATION)
   const cs = at.map((_, i) => {
     const c = new Client(cpu && i === 0 ? true : undefined);
@@ -328,6 +328,77 @@ describe('PF-22: damage as the victim\'s console applies it (research 219 s1)', 
     }
   });
 
+  /**
+   * An AI victim's Backblast arm (r0004 `FUN_005b2360` D4:L506155-506165): the firer found by id; the same body, or a side
+   * bit shared (`+200` of each), and the hit is refused, whatever the friendly-fire switch. A hostage's 0xC0020000 shares
+   * one with either side; a VIP's 0x40020000 with the SEALs alone. [reading; never seen running]
+   */
+  describe('a hostage behind the launcher', () => {
+    const HOSTAGE = 0xc0020000, VIP = 0x40020000;
+    /** `firer` (1 a Terrorist, 2 a SEAL) at the origin, a teammate far off (3 a SEAL, 4 a Terrorist); the first escortee 30 west of him. */
+    const behind = (gameType: 3 | 4, firer: 1 | 2, allowFriendlyFire = false) => {
+      const far = (i: number): V3 => [-100 * i, 0, 600], start = (i: number) => ({
+        name: `E${i + 1}`, character: `mp_fem${i + 1}`, loc: { map: 0, x: 0, z: 0 }, at: [-30 - 300 * i, 0, 0] as V3, yaw: 0, team: gameType === 4 ? HOSTAGE : VIP,
+      });
+      const s = setup([1, 2, 3, 4].map((id): V3 => (id === firer ? [0, 0, 0] : far(id))), { allowFriendlyFire, launchCountdownS: 0, rules: 'classic', roundSeconds: 360 }, KIT, KIT, false,
+        { ...map(), gameType, escortees: [0, 1, 2].map(start) });
+      expect([s.room.player(1)!.team, s.room.player(2)!.team]).toEqual(['terrorist', 'seal']);
+      const h = s.room.extraction!.hostages[0]!;
+      expect(h.at[0]).toBeCloseTo(-30, 3);
+      expect(h.start.team).toBe(gameType === 4 ? HOSTAGE : VIP);
+      return { ...s, h, full: [...h.health.hp] };
+    };
+    /** He faces east (yaw -90) and fires up the sky, his back to the hostage. */
+    const fires = (s: ReturnType<typeof behind>, firer: 1 | 2, leaves = false): void => {
+      s.raise(firer, -90);
+      const from = s.eye(firer);
+      s.rocket(firer, [from[0] + 200 * Math.cos(0.3), from[1] + 200 * Math.sin(0.3), from[2]], from);
+      expect(s.c[2 - firer]!.of('grenade').filter((g) => g.kind === 'LAW HEAT')).toHaveLength(1);
+      if (leaves) s.room.leave(firer);
+      s.run(0.2);
+    };
+
+    it.each([
+      { mode: 'Extraction', gameType: 4, side: 'SEAL', firer: 2 }, { mode: 'Extraction', gameType: 4, side: 'Terrorist', firer: 1 },
+      { mode: 'Escort', gameType: 3, side: 'SEAL', firer: 2 },
+    ] as const)('$mode, a $side fires: nothing, friendly fire on or off', ({ gameType, firer }) => {
+      for (const allow of [false, true]) {
+        const s = behind(gameType, firer, allow);
+        fires(s, firer);
+        expect(s.h.health.hp, `allow ${allow}`).toEqual(s.full);
+      }
+    });
+
+    it('Escort, a Terrorist fires: the VIP is hurt, no side bit shared', () => {
+      for (const allow of [false, true]) {
+        const s = behind(3, 1, allow);
+        fires(s, 1);
+        expect(sum(s.h.health.hp), `allow ${allow}`).toBeLessThan(sum(s.full));
+      }
+    });
+
+    it('the firer gone before it goes off: hurt, on either map', () => {
+      for (const gameType of [3, 4] as const) {
+        const s = behind(gameType, 2);
+        fires(s, 2, true);
+        expect(sum(s.h.health.hp), `type ${gameType}`).toBeLessThan(sum(s.full));
+      }
+    });
+
+    it('the same hostage still takes a SEAL\'s bullet, frag and rocket', () => {
+      const body = (s: ReturnType<typeof behind>): V3 => [s.h.at[0], s.h.at[1] + 9.5, s.h.at[2]];
+      const bullet = behind(4, 2);
+      bullet.face(2, body(bullet)); bullet.shoot(2, body(bullet));
+      expect(sum(bullet.h.health.hp), 'the bullet').toBeLessThan(sum(bullet.full));
+      const frag = behind(4, 2);
+      frag.drive(2, 0.2); frag.drop(2); frag.fuse();
+      expect(sum(frag.h.health.hp), 'the frag').toBeLessThan(sum(frag.full));
+      const rocket = behind(4, 2);
+      rocket.raise(2, 90); rocket.rocket(2, body(rocket)); rocket.run(0.5);
+      expect(sum(rocket.h.health.hp), 'the rocket').toBeLessThan(sum(rocket.full));
+    });
+  });
+
   it('friendly fire on (allowFriendlyFire): a teammate\'s round lands; the backblast\'s own-side refusal stands', () => {
     const s = setup([[0, 0, 0], [0, 0, -600], [0, 0, 600], [100, 0, 0]], { allowFriendlyFire: true });
     s.face(1, [100, 12, 0]); s.shoot(1, [100, 12, 0]);
@@ -341,7 +412,7 @@ describe('PF-22: damage as the victim\'s console applies it (research 219 s1)', 
   });
 
   /**
-   * Craig's report (2026-11-02): "the 'hurt' sound can be heard amongst allies". The original sounds every body's hurt grunt
+   * Scotho's report (2026-11-02): "the 'hurt' sound can be heard amongst allies". The original sounds every body's hurt grunt
    * on every console (research 81 section 14: the replicated part ratios, research 193 row 12, reach the health setter
    * `FUN_005477a0`, whose only test is a change on a live body, D:L412826-412833, and its controller's `+0x54` plays 0x3b
    * at the body); its one team test is the friendly-fire gate (`FUN_005ac670`, research 219). These pin the room's

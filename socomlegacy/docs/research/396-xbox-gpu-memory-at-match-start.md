@@ -241,7 +241,7 @@ and `xbox-gpu-rederive/` (the flag's re-derivation: the generated instrument, ea
 - **Whose it is.** Written by **Chris** (GitHub `imbennyhim`) and his seat's agent, on `agent/xbox-lobby-capture`, head
   **ed3b8efd0f** (base 08cb24485, v0.3.36), as the draft pull request #631: "Handoff: unresolved Xbox Edge browser
   shutdown investigation". The physical Xbox runs are Chris's, played on his Series X. The desktop replies in its thread
-  are the owner's controller seat's (Craig's Claude), from the same nights.
+  are the owner's controller seat's (Scotho's Claude), from the same nights.
 - **Why it is here.** The owner approved closing #631 once its measurements were saved into this note ("Approved", said in
   the main controller's seat, redotcom-2f, 2026-11-11 at about 21:20Z, and relayed by it to the Xbox lane, redotcom-c4).
   - This section keeps the handoff's findings and the thread's measurements.

@@ -158,7 +158,7 @@ Its scripts are `dlgOnlineOptions.rdr`, `uianim.rdr` and `UIMemCardAnim.rdr`; it
 - **The path**: `POST /lobby/owner-fields` `{ description }` -> `{ description }` (`LOBBY_OWNER_PATHS`, mounted when
   `lobbyHandler` is given `ownerFields`). The account is the bearer's (`identify`), never the body's; a body with any
   key but `description`, or no string `description`, is refused 400; no bearer 401.
-- **Research 169 §4's negative test for this path** (`ownerFields.test.ts`): a record with every field away from its
+- **an unpublished note's negative test for this path** (`ownerFields.test.ts`): a record with every field away from its
   default and a non-zero tail, before and after -- only offsets +0x9f..+0xe0 differ; the rating, kills, games, the
   position, the hometown and the gender read back the same; the other account's bytes are unchanged; bodies naming
   `rating`, `accountId`, `hometown`, `gender` or `kills` are refused and write nothing.
@@ -299,12 +299,14 @@ callbacks, transcribed in `AutoplaySearch` (`packages/ui/src/screens/autoplayCom
    (`FUN_002e3490`; `PLAYER_TIER_PARKED_READING`: no tier, no refusal); every map of its play list is held
    (`FUN_002e33e0`; `MISSION_AVAILABLE_READING`). The EndOfList entry then picks and clears FilterID 1 (D:L197647-197652).
 5. **The pick** (`FUN_002f9220` D:L197658-197715): no candidate, MP_MEDIUS_JOIN_GAME_FAILURE. Otherwise the candidate
-   with the largest MaxPlayers less MinPlayers; between equals the smaller GenericField2 (the response time); between
+   with the largest MaxPlayers less MinPlayers (r0004 takes the spectator slots off as well, and the port with it: §2.7); between equals the smaller GenericField2 (the response time); between
    equals again the first in the list's order (D:L197678-197692: a later candidate replaces the best only when strictly
    larger, or equal and strictly faster). Not "the first game the filters admit": the roomiest, then the fastest. Its
    world id kept (`DAT_0066a5f0`), its clan field noted (`FUN_002e9ab0`: no reader in the port), its name into
    GAMENAMEVAR, the player count kept (`DAT_0066a998`: no reader in the port), PlayerGamePassword emptied
-   (D:L197693-197698); then its room -- the client's room record whose world id is the game's GenericField1
+   (D:L197693-197698) -- r0001's; **r0004** (the specification, OT.R97) writes the nine settings valves first, through
+   the listed join's own writer (`FUN_00316220` -> `FUN_00316450`, D4:L218325), then keeps the same (D4:L218326-218331):
+   §2.7, reading (r0004), pending review; then its room -- the client's room record whose world id is the game's GenericField1
    (`FUN_002e4410`, D:L197699): none, MP_MEDIUS_JOIN_GAME_FAILURE; found, the random-join flag (`DAT_0066a5e8`),
    MP_RANDOM_GAME_FOUND (S:0x3f5ae0; the menu's `random_game_found` popup) and `FUN_002e3790` with the room's name
    (D:L197706-197710).
@@ -325,10 +327,14 @@ client's room list, the lobby's lists, AUTOPLAY's candidates and the random-join
 `FUN_002f4fc0(0)` (0x2ef434) -- nor the state's other phases.
 SOCOM II ONLINE binds it to `join_game` (#806, `ConnectToGameServer`, `CheckJoinMP`, `JoinGameServer`,
 `SWITCHMENU(dlgGameLobby.rdr)`); no other dialog of the path binds it, so the port posts it at every state 17 entry, as
-the original. `GameLobbyCommands.randomGameFound` holds the picked record (the world id; GAMENAMEVAR drawn; the empty
-password; for the port's own match start, the first mission 'D'[8]) and writes **none of the settings valves** a listed
-join writes (D:L197176-197300), as `FUN_002f9220` writes none: `RANDOM_JOIN_SETTINGS_READING` (§6).
+the original. `GameLobbyCommands.randomGameFound` writes **the nine settings valves** a listed join writes, through the
+same private writer (`writeSettingsValves`, the port's `FUN_00316450`), then holds the picked record (the world id;
+GAMENAMEVAR drawn; the empty password; for the port's own match start, the first mission 'D'[8]) -- r0004's random join
+(§2.7; 2026-12-18, LATER 1539's valve half). *Until then it wrote none, as r0001's `FUN_002f9220` writes none
+(`RANDOM_JOIN_SETTINGS_READING`, retired, §6).*
 
+- **A join that fails after the pick** (refused, a wrong password, a ban, no answer) gives the menu back as r0004's
+  does: research 343 §3.4 (A08, 2026-12-22; reading, pending review).
 - **The gate retired.** AUTOPLAY's row left `PARKED_ROWS` (OT.R8's gate, research 158); SOCOM II ONLINE's entry list
   names `GetMissionInformation` (ONL-15) and the five join rows (`JoinMPGame`, `CheckJoinMP`, `ConnectToGameServer`,
   `JoinGameServer`, `DisconnectFromGameServer`, ONL-16a's `GameLobbyCommands`) as existing bodies
@@ -362,15 +368,70 @@ Nothing here is measured on the original running. The recomp captures of ONLINE 
 filtered list for a seeded game set against the recomp's, and AUTOPLAY's pick against a recomp run with two or more
 games are the proven level: ONL-32's (the roadmap block's acceptance).
 
+### 2.7 r0004's random join and the invite: the nine settings valves (LATER 1539's valve half, 2026-12-18)
+
+*Reading (r0004), pending review* -- a read-only reader's report (source only, nothing run), its key lines re-checked at
+the source by the XBOX-PERF controller and again by the builder; `D4:L<line>` = a line of r0004's export, `D:L<line>`
+r0001's. r0004 is the specification (OT.R97).
+
+1. **`FUN_00316450` writes nine valves** (D4:L218354-218488), each looked up PERM through `FUN_0036f620` and told on a
+   change, in this order, from the record (the GameStats 'D' bytes from +0x19a): mp_game_sort_order +0x1a0 ('D'[6]);
+   MaxPlayersValve the u16 total +0x24 less the spectator slots +0x19e ('D'[4]), 16 bits; MaxSpectatorsValve +0x19e;
+   mp_friendly_fire and mp_allow_respawn RulesSet +0x30 bits 0 and 1 (`FUN_00300380` D4:L205292, `FUN_00300280`
+   D4:L205240); EQlimit +0x19f ('D'[5]); mp_max_rounds +0x19b ('D'[1]); mp_max_round_time +0x19c ('D'[2]) x 60;
+   mp_rank_restrictions +0x1a1 ('D'[7]). The names are r0004's strings table (0x4214b0, 0x421580, 0x421490, 0x421680,
+   0x4216a0, 0x4214a8, 0x421458, 0x421470, 0x4214d0). It is exactly the port's listed join (`GameLobbyCommands.
+   enterGameLobby`), which r0004's listed join reaches through the same writer (`FUN_00315640`, D4:L217928).
+2. **The random join (`FUN_00316220`) calls it at D4:L218325**, after the pick is final, only when a candidate exists
+   (none: the join-failure post, D4:L218302-218305), and BEFORE the room lookup (D4:L218332), so the valves stand when
+   the room is missing (D4:L218333-218336) or its join fails. Otherwise its path is r0001's `FUN_002f9220` line for line
+   (D4:L218326-218348 against D:L197693-197712: the world id, the clan field, the name, the player count, the emptied
+   PlayerGamePassword at D4:L218330-218331, the room), but for a failure post after the room's join (D4:L218343-218346;
+   L387; the port posts it since 2026-12-22: `AutoplaySearch.pick`). It writes no SpectatorGamePassword, no side lists, no play list, and has no
+   JoinAsSpectator gate (the listed join's alone). Its ranking (D4:L218313-218316) subtracts the spectator slots too,
+   where r0001's (D:L197683-197684) does not: a signed int, no clamp; the ties as r0001's (D4:L218317-218322). built 2026-12-22 (reading (r0004), pending review): `autoplayPick`.
+   The room join answers 0 when there is no session or the lobby is out of state 11 (`FUN_00300640` D4:L205387-205392);
+   the failure then follows the found event, and the random-join flag stays set. The port's invite says #426 there.
+3. **Neither build has a game invitation.** The ELF's invitations are the clan's (AcceptInvitation `FUN_002784d0`
+   D4:L129614-129630 -> RespondToClanInvitation `FUN_00305990`) and the friends list's (`FUN_0031dd50`
+   D4:L222934-222953); the held game id is written only by the lobby's reset, the create, the persistent create's join
+   by name, the listed join and the random join. The port's invite (`INVITE_JOIN_ADAPTATION`, ui `inviteJoin.ts`) runs
+   AUTOPLAY's tail through `randomGameFound`, so r0004's writer is its original too.
+4. **A second writer, in both builds, a separate item (LATER 3010):** the joiner's game-state update (`FUN_002c2440`
+   D4:L171999-172301; r0001 `FUN_002c0850`) rewrites five of the nine (round time, friendly fire, respawn, EQlimit, max
+   rounds) from the host's packet during the session, listed joins included. The port has no such refresh in the front
+   end's valves.
+
+**Ported** (2026-12-18): one private writer, `GameLobbyCommands.writeSettingsValves`, the nine in `FUN_00316450`'s
+order; `enterGameLobby` calls it (CREATE GAME's success still skipping MaxPlayersValve, LATER 232) and
+`randomGameFound` calls it first, then empties PlayerGamePassword, then holds the game -- nothing else added to the
+random path. `RANDOM_JOIN_SETTINGS_READING` retired (§6). Held by `packages/ui/test/screens/gameLobbyR4JoinCreate.test.ts`
+(the nine as the listed join writes them, over stale valves; the password; SpectatorGamePassword and the side lists
+untouched; no watcher gate), `autoplay.test.ts` (GAME DETAILS after a listed join then AUTOPLAY; the room missing) and
+`inviteJoin.test.ts` (an invite's EQlimit; a refused invite writes nothing). Unit tests against the transcription; no
+capture.
+
+**Unsure** (the reader's): that 0x421508 is the empty string (inferred from the strings table's gap between
+PlayerGamePassword at 0x4214f0 and SpectatorGamePassword at 0x421510); that the update's game object is
+`FUN_002a8e80`'s (inferred); when the first update reaches the lobby (untraced); whether a host that took over the
+session sends a world report (unread). What would settle the level: a capture of r0004 AUTOPLAY into a game whose round
+time, friendly fire and EQlimit differ from the last game's, GAME DETAILS read at the GAME LOBBY's first frame and
+after.
+
 ## 6. Placeholders and readings
 
 | name | value | what it stands in for | what would settle it | status |
 |---|---|---|---|---|
 | `PLAYER_DESCRIPTION_AT_LOGIN_PLACEHOLDER` (ui `screens/onlineOptionsCommands.ts`) | `'unset until SetPlayerDescription answers'`: the variable absent, the description's WRAPPEDTEXT empty until the player sets it in the session | the login's own-stats read, which sets `PlayerDescription` from the stored record's +0x9f (`FUN_002fa8f0` D:L198401-198402). **Its cost on TRIANGLE's discard**: after a reload the record holds "abc" and the dialog opens blank (its WRAPPEDTEXT adds the variable with no value, `widgets/widgetSet.ts` `follow`); ONSTART's `CopyUIVar` copies that empty value to `TEMPPlayerDescription`; the player types "xyz", which is stored; TRIANGLE's restore copies the empty value back and `SetPlayerDescription` sends nothing (no string) -- the record keeps the discarded "xyz" while the page shows blank, where the original restores "abc" and re-sends it | **owed to SVC-15a** (segment 06, PLAYER INFO's lookup; sprint 18): the page asking its own account's record there at the login, the variable set from its +0x9f, as the original's own-stats read does. SVC-15a, not an OPT-15 follow-up, because it is the task that serves a stored record to a page (by account, with the served fields filled); a second read path for one field would duplicate it. Its block carries the dated line | retired 2026-10-11 by SVC-15a (research 268 §1.7): the own-stats read built -- `OnlineOptionsCommands.readOwnRecord` at state 11's entry, `PlayerDescription` from the own record's +0x9f |
-| `RANDOM_JOIN_SETTINGS_READING` (ui `screens/gameLobbyCommands.ts`, ONL-15) | `'AUTOPLAY's join writes no settings valve (FUN_002f9220); their source in the console's lobby unread'` | AUTOPLAY's pick keeps the world id, GAMENAMEVAR, the player count and an empty PlayerGamePassword (`FUN_002f9220` D:L197693-197698) and writes none of the settings valves a listed join writes (`FUN_002f83b0` D:L197176-197300); the port writes none either (`randomGameFound`), so the GAME LOBBY shows them as the last game left them. Where the console's lobby takes a random join's settings from (the game's peer session, presumably) is not read | a read of the game lobby's own writes of those valves after a join (the DME session's callbacks), or ONL-32's capture of the GAME LOBBY reached by AUTOPLAY | open |
+| `RANDOM_JOIN_SETTINGS_READING` (ui `screens/gameLobbyCommands.ts`, ONL-15) | `'AUTOPLAY's join writes no settings valve (FUN_002f9220); their source in the console's lobby unread'` | AUTOPLAY's pick keeps the world id, GAMENAMEVAR, the player count and an empty PlayerGamePassword (`FUN_002f9220` D:L197693-197698) and writes none of the settings valves a listed join writes (`FUN_002f83b0` D:L197176-197300); the port writes none either (`randomGameFound`), so the GAME LOBBY shows them as the last game left them. Where the console's lobby takes a random join's settings from (the game's peer session, presumably) is not read | a read of the game lobby's own writes of those valves after a join (the DME session's callbacks), or ONL-32's capture of the GAME LOBBY reached by AUTOPLAY | retired 2026-12-18 by LATER 1539's valve half (§2.7; reading (r0004), pending review): r0004's random join writes the nine valves through the listed join's writer (`FUN_00316220` -> `FUN_00316450`, D4:L218325), and the port's `randomGameFound` writes them (`writeSettingsValves`). The in-session refresh of five of them is LATER 3010's |
 | `AUTOPLAY_PICK_PLACEHOLDER` (never code; the brief's name) | -- | AUTOPLAY's pick rule, should `FUN_002f8fd0` be unread | -- | *note only*; resolved as a reading (§2.4): the candidates `FUN_002f8fd0` keeps, then `FUN_002f9220`'s largest MaxPlayers less MinPlayers, the smaller GenericField2, the first in the list's order |
+| `WOS_JOIN_REFUSED_BINDINGS_READING` (ui `dialog.ts`, A08) | MP_INVALID_PASSWORD, MP_BANNED_FROM_GAME, MP_EJECT_SPECTATOR | the three bindings r0004's design reader adds to SOCOM II ONLINE, each to `OnRandomGameFailure` (`FUN_0039fa90`, image 0x3a00c8-0x3a1f50; research 343 §3.4) | a capture of an r0004 AUTOPLAY join refused for a password or a ban, #803 on the screen | reading, pending review (2026-12-22) |
+| `ABORT_JOIN_KILLS_POPUP_READING` (ui `zanimRuntime.ts`, A08) | `join_game`, `abort_join` | r0004's CALL_SEQUENCE and STOP_SEQUENCE hide the popup for that animation and sequence (`FUN_0025dd50` D4:L113755-113781, `FUN_0025dc80` D4:L113726-113752; research 343 §3.4) | a capture of an r0004 AUTOPLAY join whose game server never answers, the popup gone at #440's time | reading, pending review (2026-12-22) |
+| `AUTOPLAY_LIST_PAGE_SIZE_READING` (ui `screens/autoplayCommands.ts`) | `100` | AUTOPLAY's first game list's PageSize (PageID 1): r0004 (the spec, OT.R97) cbSetGameListFilter `r0004:0x00315ed0` D4:L218210-218211; superseded r0001 `FUN_002f8ed0` 999 (D:L197580-197581). Atlas lead L363 | a trace of r0004's GameList_ExtraInfo0 request on a server listing more than 100 games (PageSize on the wire) | reading, pending review (2026-12-19) |
 | `GAME_TYPE_FILTER_READING` (was ui `screens/briefingRoomCommands.ts`; research 162 §6) | -- | GameTypeFilter's test for a non-zero value | -- | retired 2026-10-10 by ONL-15 (§2.2): `FUN_002e31e0` transcribed, `gameTypePasses` |
 | `ONLINE_OPTIONS_FIRST_WRITE_PLACEHOLDER` (never code) | -- | when `MPLOCALSOP1-5` / `MPTAUNTMSG1-5` are first written, and whether an offline SAVE writes them (roadmap 04 OPT-15's unknown) | -- | *note only*; resolved as a reading (§1.4): the first SAVE after `dlgNetLogin`'s ONSTART; an offline SAVE before any online session writes none (f0's card), every later one writes them |
+
+2026-12-19 (atlas lead L363; reading, pending review): AUTOPLAY's list asks one page of 100 games, r0004's, over §2.4's 999 (r0001's, superseded by r0004, OT.R97). Re-read at r0004 cbSetGameListFilter `r0004:0x00315ed0` (body from D4:L218186): the GameList_ExtraInfo0 request is zeroed, PageID set to 1 (D4:L218210) and PageSize to 100 (D4:L218211), then sent with the 0x21 timeout (D4:L218212), as r0001's `FUN_002f8ed0` does with 999 (D:L197580-197582). AUTOPLAY then picks from that list, so in r0004 a game past the first 100 the server lists is never a candidate. In code: `AUTOPLAY_LIST_PAGE_SIZE_READING` in `AUTOPLAY_LIST_QUERY` (`packages/ui/src/screens/autoplayCommands.ts`); the invite join (`INVITE_JOIN_ADAPTATION`, `screens/inviteJoin.ts`, a browser adaptation with no original) does NOT take it: it has its own query, `INVITE_JOIN_LIST_QUERY_ADAPTATION` (PageID 1, PageSize 999, central's largest page), because central lists the games by world id ascending and the invited game, the newest, is listed last -- a page of 100 would lose it past 100 listed games (the review of 2026-12-19, corrected the same day; `inviteJoin.test.ts` refuses a tie to AUTOPLAY's size). Our central's `/lobby/game-list` (`packages/central/src/lobby.ts` `gameList`, `lobbyHttp.ts` `pageOf`) accepts a PageSize of 1..999 and returns the filtered staging and active games, by world id, sliced from (PageID - 1) x PageSize for PageSize: 100 means the first 100, as in r0004, with no change to central. Pinned in `packages/ui/test/screens/autoplay.test.ts`. What would prove it: a trace of r0004's request on a server listing more than 100 games.
 
 ## 7. What is left
 
@@ -391,7 +452,11 @@ games are the proven level: ONL-32's (the roadmap block's acceptance).
   as the scripts hold it but is not driven by the screen test (the rig mounts no `CopyUIVar`).
 - **The text filter**: H-next d / SVC-23's (`CHAT_FILTER_PLACEHOLDER`).
 - **The proven level**: OPT-19's recomp captures of ONLINE OPTIONS and its toggle-and-card-diff runs (H25).
-- **ONL-15's (§2), what is left.** `RANDOM_JOIN_SETTINGS_READING` (§6). The proven level -- the recomp captures of
+- **ONL-15's (§2), what is left.** ~~`RANDOM_JOIN_SETTINGS_READING` (§6).~~ *(2026-12-18, LATER 1539's valve half: the
+  random and invite joins write the nine valves, r0004's `FUN_00316450` at D4:L218325, §2.7; reading (r0004), pending
+  review.)* Its ranking with the spectator slots (D4:L218313-218316) and the failure
+  post after its room's join (D4:L218343-218346; L387) were built 2026-12-22 (reading (r0004), pending review). Still open: the joiner's in-session refresh
+  of five of the nine valves (`FUN_002c2440`; LATER 3010). The proven level -- the recomp captures of
   ONLINE FILTERS and AUTOPLAY's pane, the filtered list for a seeded set against the recomp's, AUTOPLAY's pick with two
   or more games -- is ONL-32's. The page's mount (`packages/viewer`: the missions to the briefing room, `AutoplaySearch`
   over `/lobby/clear-filter`, `randomGame`, `OnlineFiltersCommands`, `NumMultiMissions` at each launch) is driven by no

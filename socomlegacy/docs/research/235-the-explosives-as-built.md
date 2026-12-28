@@ -22,7 +22,8 @@
   JSDocs); `packages/viewer/src/sceneHealth.ts` (`SCENE_BLAST_REACH_PLACEHOLDER`'s JSDoc). The tests:
   `packages/scene/test/projectile.test.ts`, `packages/match/test/roomBlast.test.ts`, `roomBarriers.test.ts`,
   `roomJoin.test.ts`. PF-36: `projectile.ts` (`ThrowableRecord.volatile`, its parser line, `CLAYMORE.volatile`,
-  `volatileQueues`, `raySphere` and the readings of §6), `room.ts` (`fire`'s charges, `blast`'s charges, `chargeHit`,
+  `volatileQueues`, `chargeHullsOf`, `rayChargeHull`, `copyRoundDir` (S2U-285; was `raySphere`, retired) and the
+  readings of §6), `room.ts` (`fire`'s charges, `blast`'s charges, `chargeHit`,
   `flyGrenades`'s queue, `placed` from `throwGrenade`/`placeCharge`), `viewer/src/net/protocol.ts` (`placed`,
   `detonate`), `viewer/src/grenade.ts` (`tagOwn`, `detonateRemote`, `OWN_PID_READING`); the tests `projectile.test.ts`,
   `match/test/roomVolatile.test.ts`, `viewer/test/grenade.test.ts`. No game or emulator was run; no server but the
@@ -38,7 +39,7 @@
 | What does it not change? | the radius, the fragments, the friendly-fire gate, the health and shield rules, the cones, the direct hit, movement collision, penetration | 194 §7 A11 |
 | Which rounds carry `Volitile`? (PF-36) | `Claymore Ammo` (17) and `PMN Ammo` (44) alone of the 39 rows, a bare field (ammo `+0x28 & 1`) | `FUN_003d4400` D:L326522-326525; the fixture; 194 §9 A21 |
 | What does it do? | damage on the charge at rest -- a round's or a blast's, nonzero at GetDamage's 1.0 minimum, the charge not already going off -- queues its detonation | `FUN_003c69c0` L318206-318216; `FUN_003c7600` D:L318763-318767 (§3) |
-| What does the port leave open? | the hit geometry (a 5-unit sphere), the queue-to-explosion timing (the next frame), the chain's credit (the charge's owner), the online sender gates | §4, §6, §7 |
+| What does the port leave open? | whether a round stops at the charge (the model's own polygons since S2U-285, §4.1; was a 5-unit sphere), the queue-to-explosion timing (the next frame), the chain's credit (the charge's owner), the online sender gates | §4, §6, §7 |
 
 ## 1. `IgnoreExplosionDI` and its two consumers
 
@@ -152,7 +153,7 @@ the projectile as its owner: vtable 0x4083f0 (`CProjectileNodeEx`), whose `+8` h
 |---|---|---|
 | `GetDamage(1.0, incoming, target+0x54)` nonzero | L318206-318207 | `volatileQueues(base)` on the base at the charge (below) |
 | the target's state `+0x0a` not 5 or 6 (going off) | L318208-318214 | `VOLATILE_STATE_GATE_READING`: not `'detonated'`/`'removed'`, no `trigger`, not already queued |
-| offline, or the target's `+4` bit 3 (the local owner; writers D:L474035-474037, L479350-479364) | L318214 | the room is the one authority (`VOLATILE_SENDER_GATE_READING`, note only) |
+| offline, or the target's `+4` bit 3 (the local owner; writers D:L474035-474037, L479350-479364) | L318214 | `CHARGE_JUDGE_READING` (§4.2, S2U-285): the round the owner's console would see -- his own as fired, another player's as that console fires it for its copy of him. The port judges so (OT.R266). *Was* (to 2026-12-16): no gate, the room judging every shooter's own round (`VOLATILE_SENDER_GATE_READING`, note only) |
 | state `+0x0a = 3`, stage `+8 = 2` | L318215-318216 | the room's queue (`Flying.queued`), `trigger` at the next frame |
 | online, `002c1420` when `+4` has 0x08 and 0x04 and not 0x10 and subtype `+9` is not 1 or 2 (unsigned: 0 passes) | L318217-318221 | the `detonate` event to every page (the room's broadcast; `VOLATILE_SENDER_GATE_READING`) |
 
@@ -185,11 +186,13 @@ back still does ..."). Unlike `sceneBlast`'s PF.R11 stand-in, where "the claymor
 on node `+0x94` at its `+0x1c` target) call the interface with the incoming projectile. The room's two are:
 
 - **A round** (`Room.fire`): once the round's walk is done (the bodies, the world, a scene destructible that takes it,
-  MAP-06), each resting volatile charge whose sphere of **`CHARGE_HIT_RADIUS_PLACEHOLDER` = 5 units** (`raySphere`,
-  `@s2u/scene`) the round enters **before where the walk stopped** -- the surface it stopped at, else the range spent --
-  is struck, nearest first: `chargeHit(f, bulletDamage(record, distance) / 14, shooter)`. A muzzle inside the sphere
-  strikes it only facing it (the direction's dot with centre minus muzzle at or over 0): a prone shooter at his charge
-  firing away does not set it off. **The charge is no surface of the walk** (`CHARGE_ROUND_PASS_READING = 'passes
+  MAP-06), each resting volatile charge one of whose **own collision polygons** (`CHARGE_HULL_READING`, §4.1;
+  `rayChargeHull`, `@s2u/scene`) the round enters **before where the walk stopped** -- the surface it stopped at, else
+  the range spent -- is struck, nearest first: `chargeHit(f, bulletDamage(record, distance) / 14, shooter)`. **Which
+  round**: the owner's own as fired, another player's as the owner's console fires it for its copy of him
+  (`CHARGE_JUDGE_READING`, OT.R266, §4.2). A prone shooter beside his charge firing away does not set it off. *Was* (to S2U-285, 2026-12-16): a sphere of
+  `CHARGE_HIT_RADIUS_PLACEHOLDER` = 5 units about the charge (`raySphere`), a muzzle inside it striking only facing it.
+  **The charge is no surface of the walk** (`CHARGE_ROUND_PASS_READING = 'passes
   untouched'`): it neither cuts the round's range (`penetrate`'s 0.97 for a body) nor stops it, so the round ends at
   the next real surface and the `shot` event's `to` names that surface, never the charge (the fix round of the review
   of d76fc4ac: as an extra surface of the walk at `BODY_PENETRATION`, a range cut short past the charge made it the
@@ -199,8 +202,263 @@ on node `+0x94` at its `+0x1c` target) call the interface with the incoming proj
 - **A blast** (`Room.blast`), after the players' loop and before `sceneBlast`: each other resting volatile charge
   within `Explosion_Radius` of the point, the backblast's cone applied (`backblastReaches`), the line from the blast's
   lift (`sightFrom(point, charge)`) to the charge clear of the hull -- skipped for IgnoreExplosionDI, as the players'
-  `seen` is (PF-35, §1) -- is `chargeHit(f2, fragmentDamage(...) / 14, owner)`. The distance is to the charge's centre
-  (the bounds owed with the sphere). No friendly-fire gate: the callback has none, the charge is no body.
+  `seen` is (PF-35, §1) -- is `chargeHit(f2, fragmentDamage(...) / 14, owner)`. The distance is to the charge's centre,
+  its rest point: §4.1's polygons are the round's hull only, and whether the original's explosion measures to the
+  charge's point or to its model is owed (*was*: "the bounds owed with the sphere", to S2U-285). No friendly-fire
+  gate: the callback has none, the charge is no body.
+
+**4.1 The charge's hit geometry** (S2U-285, 2026-12-16; `CHARGE_HULL_READING`, reading, pending review). A player's
+report: a PMN set off from about 100 feet, through a body, ten shots in ten, where the original asks for an angle up
+close. The cause was the placeholder sphere: 5 units (half a metre) about the charge's point, so a round passing a PMN
+by a few units still met it. What the original does: `CZProjectile::PreFireProjectile` (`FUN_003caf60`
+D:L320625-320646) gives a `Volitile` round's instance node the collision pieces of its first child -- the model's
+node -- and binds the damage interface there (§3, "The bind"), so `HandleImpact`'s dispatch (`FUN_003c8920`
+D:L319417-319418) reaches the charge only when the round's intersect meets one of those pieces. The pieces are the
+model's on the disc: each map's `WEAP_GEO.ZED` (`parseSceneGraph`), the roots `claymore` and `PMN_mine`, neither with a
+child node. On the five committed fixture maps (MP2, MP6, MP11, MP71, MP72), the same on each:
+
+| model | pieces | extent (units, model space, y up) | its `nparams` box (drawing) |
+|---|---|---|---|
+| `claymore` | 5 quads: top, back, front, two sides; open underneath | x -1.50..1.51, y 0..3.00, z -0.68..-0.02 | x -1.50..1.51, y 0..3.34, z -0.70..0 |
+| `PMN_mine` | 7: a hexagonal top and six sides; open underneath | x -0.73..0.73, y 0..0.62, z -0.65..0.65 | x -0.83..0.94, y 0..0.62, z -0.71..0.71 |
+
+So a PMN is a puck 1.47 across and 0.62 high (about 15 cm by 6 cm), and a claymore a box 3.0 by 3.0 by 0.66 in front of
+its point along its facing. The pose: the charge's rest point, turned about the vertical by its placer's facing
+(`FUN_005bc730` sets it with the SEAL's orientation, research 85 s9.7; the page draws it so, `grenade.ts`
+`createLive`), the model's -z to the facing. The port: `simMapFromBytes` reads the polygons by model name
+(`SimMap.chargeHulls`, `chargeHullsOf`; a Forge map keeps its base's, an authored map its library's,
+`ContentLibrary.chargeHulls`), and `Room.fire` casts the round against the posed polygons of the charge's
+`ThrowableRecord.model` (`rayChargeHull`: the ray taken into model space, the first face entered from its front -- the
+bullet line's own one-sided test, viewer `round.ts` `BULLET_LINE_ONE_SIDED_READING`, the pieces being ordinary
+collision polygons of the round's intersect; their normals point outward on both models). A map
+without them (one built by hand) gives the round no charge to strike. Held by `packages/match/test/roomVolatile.test.ts`
+(a round from 100 feet passing 3 units over a PMN leaves it resting; the next, into its side, sets it off),
+`chargeHullsDisc.test.ts` (the fixtures' polygons equal the room tests' transcription `helpers/chargeHulls.ts`; the
+room's reader gives them; the disc's `Claymore` and `PMN Mine` records name the two models) and `projectile.test.ts`
+(`rayChargeHull`). What is not read: whether the original round stops at the charge (`CHARGE_ROUND_PASS_READING`),
+and capture B. ~~The other 17 maps' archives~~: the 22 multiplayer archives hold the same (MINES-324, 2026-12-22). A body in front of the charge shields it only as it cuts the round: the round goes
+on past a body (`BODY_PENETRATION`, research 398) with its range cut to 0.97 of what was left, so the report's "through a
+guy's body" stands where the round still crosses the charge's own faces before where it stops -- and since reader C's M1
+on #1126 (2026-12-21) that holds for the copy's round of §4.2 too, which is walked through the same bodies.
+
+**4.2 Whose round sets the charge off** (S2U-285, 2026-12-16; `CHARGE_JUDGE_READING`, reading, pending review).
+**The port follows it** (the owner's OT.R266, 2026-12-22: "all mines original behaviour, new ruling from me"), as it did
+from S2U-285 to v0.4.45; for some hours of 2026-12-22 (MINES-324) it judged every round as fired. With
+§4.1's hull an aimed round from 100 feet still set a PMN off nearly every time -- the M4A1's cone at rest is about half
+a unit wide at that range (research 84) against a puck 1.47 across -- where the players of the original say another
+side's mine wants an angle up close. The geometry is not the reason; the gate §3 lists as the local owner's is.
+
+- **The callback runs on one console.** Online, `CZProjectile::OnWeaponHit` (`FUN_003c69c0` D:L318208-318214) queues
+  the detonation only where the charge's `+4` bit 3 is set, and its writers set that bit to "this body is this
+  console's own player" -- the placing (`FUN_005bc730` D:L474035-474037) and `CZKit::Fire` for every round
+  (`FUN_005c5340` D:L479350-479364). So a resting claymore or PMN is set off by a round on **its placer's console
+  alone**, which then tells the others (D:L318217-318221, §3).
+- **What that console sees of another player's shot.** Not his round. A remote player's fire reaches a console as a
+  count of pulls (research 193 §13: SealObject field 0x8b, `FUN_002bbf10`, the reader `FUN_002be150`
+  D:L162443-162455), and `CRemoteCtrl::PreTick` (`FUN_005e6400` D:L497472-497495) takes one a game frame and fires the
+  **copy's** kit: from the copy's firepoint, along the copy's body heading (the node's forward row, negated) scaled by
+  sqrt(1 - y^2), with the height `y` read from the body's `+0x228`. That float is the SealObject's field 0x7d
+  (research 193 §4.1's "a float ·128", unidentified there): the shooter's console keeps the fired round's direction y
+  at each pull (`SaveFireMessage`, `FUN_002bbf10` D:L160895-160916), the writer `FUN_002bd640` (D:L161921-162073) sends it times 128 as a signed byte --
+  the aim goal's y when no pull was kept since the last send -- and the reader `FUN_002be150` (D:L162249-162460)
+  divides by 128 and holds it within -1..1. Neither `CZKit::Fire` nor the weapon's `Fire` (`CZWeapon::Fire`,
+  `FUN_003d2d70` D:L325541-325699) turns the direction it is given: the cone and the line to the
+  point under the reticle are the local player's pull loop's (`FUN_005be9a0`), which the copy's fire never enters.
+  *Read in the atlas's matched source* (`docs/atlas/decomp/tree/src/gamez/zkit/remote_control.cpp`,
+  `zfts/fts_net_seal.cpp`, `zfts/fts_remote.cpp`, `zkit/seal_kit.cpp`, `zweapon/zwep_weapon.cpp`,
+  `zweapon/zwep_projectile.cpp`) on a host without the Ghidra export: **the lines within the two net functions'
+  ranges, and every `D:L` above, are owed their re-read at the export by the reviewer.**
+- **So the copy's round differs from the shooter's in three ways**, each of which a puck 1.47 across feels: (1) its
+  height is a 128th of the direction's y, truncated toward zero (the float stored to a byte): up to 2.3 units at 100
+  feet, 0.1 at 14 units, always the flatter side -- over the charge; (2) it runs along the **body's heading**, not from
+  the muzzle to the point under the reticle, so it stays beside the reticle's line by the muzzle's own sideways
+  offset at every range; (3) it has no cone. Hence the original's experience: from range another player's mine is
+  not hit; close, steeply down, with the muzzle's line (not the reticle) on it, it is.
+- **The port** (`Room.fireAt`; S2U-285, and again since OT.R266, 2026-12-22): a resting charge whose owner is the shooter is
+  judged by his round as fired (his console is the owner's): its own line, up to where its own walk stopped (`stopAt`);
+  every other one -- an enemy's, a team-mate's, a departed owner's -- by the copy's round:
+  `copyRoundDir(frame.yaw, dir.y)` (`@s2u/scene`) from the round's own muzzle, walked through the world and the
+  bodies (`roundPath` with the bodies rewound along the copy's own direction, `rewoundBodies(p, from, cd, reach, at)`: a
+  charge is struck only before where that line stops). *Reading, pending review*: the copy fires its kit
+  (`FUN_005e6400` D:L497483-497494 into `FUN_005c6510`), and its round is walked as any round is, the PERSON records
+  with the world (`FUN_003c9b70`, research 398), so a body on the copy's line cuts it as it cuts the round itself; the
+  bodies are where the shooter saw them (`at`), not where the owner's console holds them (not modelled, below).
+  *Was* (#1126 to 2026-12-21, reader C's M1): walked without the bodies, so a round a body spent short of another
+  player's charge could still set it off through that body. The copy's round is one a pull (a shotgun's
+  first ray: the count is bumped at pellet 0, D:L479495). A turret's round keeps its own line (the copy fires the
+  turret's; unread). **A dying man's traded round differs from the original**: the port judges it as a living man's, by the
+  copy's line, so it can set another's mine off; there the body's tick `FUN_00551ec0` (D:L418512-418528) runs a dead body's
+  controller by another slot (`CRemoteCtrl`'s `FUN_005e6310` D:L497333, a fade alone, no pull), so once the owner's console
+  holds him dead no copy fires. When his death reaches that console against his last pulls is not read. All of it stands after every refusal a round has (rate, magazine, look and cone, muzzle and
+  its walls): a refused round has no copy's round. A solo room judges every round as fired (the gate's offline arm,
+  D:L318214), but for its instrument (below). The damage at the charge, the queue and the credit are §3-§4's, unchanged.
+  *Was* (MINES-324, some hours of 2026-12-22, never released): every player's round as fired, whoever set the charge down,
+  the main controller's application of OT.R254 to mines, which OT.R266 replaces.
+- **What is not modelled** (each named in `CHARGE_JUDGE_READING`'s doc): the copy's place and turn on the owner's
+  console -- eased toward the net position and slerped toward the net heading (`FUN_005e6400` D:L497399-497461,
+  research 193 §8), the heading sent as 16 bits -- where the port takes the shooter where he is and facing as he faces
+  at the shot; the byte's send policy (a pull replayed against a later packet's aim-goal height); the frame the pull
+  is replayed on (the owner's console fires it some frames later: a charge already gone, or a shooter since turned);
+  the copy's own posed firepoint (the port takes the shooter's muzzle); whether the copy's one `Fire` of a shotgun
+  makes more than one round (the pellet loop is the local pull loop's; the port casts one). The errors do not all go one way:
+  the first four make the original's copy's round less like the shooter's than ours, but the copy's own firepoint stands
+  nearer the reticle's line than the muzzle we take, so ours asks for more than the original did (measured below). *Was*:
+  "the port errs to the easy side". A departed owner's charge: in the
+  original it is removed with him (LATER 3259), and no console would own it; the port keeps it and judges it as
+  another's.
+- **MINES-324, the re-read and the numbers** (2026-12-22; S2U-324, a player's report on v0.4.45 that the other side's
+  mines cannot be shot, on Frostroads; LATER 3179; reading, pending review). Re-read at the r0001 export: the gate
+  (`FUN_003c69c0` D:L318206-318221), bit 3's two writers (D:L474037, D:L479364, each comparing the body with
+  `FUN_002b3580`'s, the console's own player), the kept height (`FUN_002bbf10` D:L160913, called with the fired direction
+  at D:L479496), the byte (`FUN_002bd640` D:L162057) and its reading back (`FUN_002be150` D:L162412), the heading sent
+  (D:L161968), the copy's line and fire (`FUN_005e6400` D:L497472-497493), its firepoint (`FUN_005df370`, the shooter's
+  own function), and `CZWeapon::Fire` (`FUN_003d2d70`), which passes the direction on unturned. The line to the point
+  under the reticle is the local pull's alone (`FUN_005be9a0` D:L475550). **r0004 is the same**: the gate
+  `r0004:0x003e8b40` (D4:L343989), the copy's fire `r0004:0x005edbd0` (its line D4:L539719), the byte D4:L170833 and
+  D4:L171192; the ten functions compared differ in addresses, or in lines that do not touch this. The mines' polygons are
+  METAL_THIN (0.35), so the walk (`FUN_003c9b70`, which passes over a material of 1.0) does call the mine's interface.
+  *Difference (2) above is the whole of it up close.* The M4A1's posed muzzle stands to the right of the reticle's line
+  (the port's pose at the raise 1: standing 1.9 level to 3.5 steeply down, crouched 2.4 to 3.5, prone 1.7), and a PMN is
+  0.73 to a side, a claymore 1.5: with the reticle **on** the mine the copy's line passes beside it at every range. The
+  share of rounds that set the mine off, the reticle on five points of it, in a `Room` on Crossroads (Frostroads gave the
+  same numbers; the claymore turned about 28 degrees off the shooter; "before" is the 5-unit sphere up to v0.4.44):
+
+  | mine | stance | 15 units | 30.5 (10 ft) | 91.4 (30 ft) | 304.8 (100 ft; 5 to 10 rounds) | before |
+  |---|---|---|---|---|---|---|
+  | PMN | stand, crouch, prone | 0% | 0% | 0% | 0% | 100% |
+  | claymore | stand | 0% | 0% | 20% | 0% | 100% |
+  | claymore | crouch | 0% | 0% | 19% | 20% | 100% |
+  | claymore | prone | 0% | 20% | 19% | 11% | 100% |
+
+  The round as fired, against the same polygons, strikes 100% (but a claymore from 15 units prone, 0%: the muzzle is
+  already at it). The reticle has to be held to the mine's **left**: a claymore from 10 feet 1.5 to 4 units, a PMN 2.5 to
+  3.5 (prone 1.5 to 2). So "close, steeply down, it is" above holds for the muzzle's line, not for the reticle's; the unit
+  test's near shot leaves the body's middle, not the posed muzzle. *Not proven*: the sideways offset is the port's
+  pose, not a console's, and a smaller one (the idle's 1.34 crouched, research 217 s1.3) would let a claymore's middle be
+  struck; capture B's online pair measures it.
+  The prone 0% at 15 units is geometry, not a fault: the prone rifle's muzzle stands 14.0 ahead of the feet, so 1 unit
+  short of the mine and 1.7 to its right, level with the near end of a mine turned that way, and the line runs behind its
+  back. Turned the other way by as much, the mine is struck by 7 of 9 aim points; from 18 units, by 6 of 9 this way round
+  and 8 of 9 the other (computed on a flat floor, `centreClaim` and `rayChargeHull`).
+- **The original running** (r0004, two consoles on a LAN game, FROSTFIRE, friendly fire off, 2026-12-22;
+  the shooter behind the claymores, crouched or standing as the table says; the rounds' lines read off both consoles' projectile slots; the shadow
+  lane's archives J2-MINES-1 (claymores 1 to 3) and J2-MINES-2 (the rest), whose slots were computed again for this note, and
+  their table, `agent-mail/evidence/next-batch-2026-12-21/shadow-lane/RESULTS-WAITING.md`, outside the repository).
+  Offsets are the line's at the mine, from its middle; the box is 1.5 to a side and 3.0 high. The stance is read off the round's
+  start over the shooter's feet: 6.1 to 7.1 crouched, 9.1 to 9.9 standing and looking 26 to 38 degrees down (11.2 to 12.0
+  standing at 18 to 22, the rounds after a blast had thrown him). *Was*: "the shooter standing" for all of them.
+
+  | mine | shooter, distance | stance | reticle | rounds | shooter's own line | the line on the owner's console | went off |
+  |---|---|---|---|---|---|---|---|
+  | 1 | another, 35.6 | crouched | on it | 10 | 0.57 left | 1.74 right | no (its Detonator set it off afterwards) |
+  | 2 | its owner, 30.5 | standing, an SR-25 | on it | 1 | 0.55 left, 2.3 up | the same: his own | yes, the first round |
+  | 3 | another, 30.5 | crouched | on it | 3 | 0.20 right, 2.7 up | 2.55 right, 3.1 up | no |
+  | 3 | another, 30.5 | crouched | about 2 left | 1 | 1.57 left, outside the box | 0.38 right, 1.9 up | yes, on both consoles |
+  | 4 | another, 22.0 | standing | on it | 2 | 0.24 left, 3.2 up | 1.5 right, 4.6 up | no |
+  | 4 | another, 22.0 | standing | about 1.6 left | 5 | 1.25 left, 2.4 up | 0.2 right, 3.6 up, over it | no |
+  | 5 | another, 30.5, a new game | crouched | on it | 2 | 0.5 right, 2.7 to 2.8 up | 2.8 right, 3.1 and 4.8 up | no |
+  | 5 | another, 30.5 | crouched | about 2.3 left | 1 | 1.83 left, 1.6 up, outside the box | 0.11 right, 1.9 up | yes |
+  | PMN 3 | another, 30.5, an M4A1 | crouched | on it | 3 | 0.46 to 0.48 right, 0.60 up | 2.7 right | no |
+  | PMN 3 | another, 30.5 | crouched | left | 2 | 3.10 left, 0.41 up; 2.01 left, 0.37 up: outside it | 0.91 left, 2.74 up; 0.15 right, 2.65 up: over it | no |
+  | PMN 3 | another, 30.5 | crouched | left | 1 | 2.0 left, outside it | 0.15 right, 0.70 up and falling | yes |
+
+  (The PMN's hull is 0.73 to a side and 0.62 high.) One rule fits all eleven blocks, the five claymores' and the PMN's:
+  the mine goes off when the round's line on the **owner's console** passes through its hull, not when the shooter's does.
+  The shooter's own line says the other thing in eight of the ten blocks by another player: through the
+  hull and no blast on claymores 1, 3, 4 and 5 and the PMN, outside it and a blast on claymores 3 and 5 and the PMN.
+  *The strength of it*: the online rule is **observed on the original**, for a claymore with two blasts by another player
+  (n = 2, two games), the clean cases; the PMN (n = 1) only supports it, its blast's line crossing the middle at 0.70 up,
+  just over the hull's 0.62, and counted as through because it was falling into the far half. More than a reading of the
+  code, not filed as proven: no stated tolerance, and its review owed. The heights went out in 128ths, as read, and
+  sometimes **stale**: in four rounds, each after the aim had moved, the copy flew flatter than the round it stood for
+  (0.2109 down for 0.2948, 0.2188 for 0.3042 and for 0.3039, the PMN's; 0.1406 for 0.2211, claymore 5's). That fits the
+  byte's send policy, which is not modelled; without it the PMN's round 2.01 left would have met the hull.
+  **Where the port and the capture disagree** (measured 2026-12-22 in a `Room`, each block in its own stance, the posed M4A1
+  muzzle, the reticle where the table puts it; `roomMineAsFired.test.ts`). *The outcome*: the same in all eight claymore blocks
+  and with the reticle on the PMN. For the PMN's left rounds the table gives the shooter's own line, not the reticle. By that
+  line: (a) the blast, 2.00 left, stands on the edge here, our copy's line 0.73 right against a hull of 0.73 (its own line 1.97
+  left leaves the mine, 2.02 left sets it off) where the original's passed 0.15 right; (b) the round 2.01 left, on the same
+  edge, left it there only by the stale height; (c) **the round 3.10 left sets it off here** (our copy 0.4 left, 0.3 up) and did not there,
+  where the copy passed 0.91 left, beside the hull, and over it. With the reticle 2.5 left (the own line's 0.47 added back, an estimate) the port sets it off.
+  *The start*: the original starts the copy's round at the copy's own posed `firepoint` node (`FUN_005e6400` D:L497483 through
+  `FUN_005df370` D:L493821-493841, the node's place kept at `+0x14b0`), a pose and so no constant on the disc. In the capture it
+  stood 0.75 to 1.0 **right** of the shooter's own muzzle (0.4 to 0.5 standing at 18 to 22 degrees down), and 0.3 higher
+  crouched, 1.1 to 1.3 higher standing at 26 to 38: 2.2 to 2.35 right of the body's middle crouched, 1.7 to 1.8 standing. The
+  port takes the shooter's muzzle as our page poses it, itself 2.65 to 2.8 right crouched and 3.35 to 3.45 standing at 22 units,
+  where the shooter's own stood 1.25 to 1.6 and 0.8 to 1.05: so **our copy starts too far right**, by 0.3 to 0.55 from 30.5
+  units and more and by about 1.6 from 22 (1.2 with the pose read at the round's own angle, not at the look's). *At the mine*
+  the copy's line then runs 2.3 to 2.7 right of the shooter's own from 30.5 units and 3.0 from 22, the original's 1.95 to 2.35
+  and 1.45 to 1.75, so another's mine asks our reticle up to half a unit further left from 30 units and over a unit from
+  22; and 0.1 to 0.25 above it crouched, 0.55 to 0.65 standing (0.41 to 0.57 by a second reader's arithmetic), the original's 0.3 to 0.6 and 1.2 to 1.4 (more when stale).
+  Claymore 4 at 1.6 left is the case: untouched in both, but there the line passed over it (0.2 right, 3.6 up) and here beside
+  it (1.8 right, 1.5 up); held 2 to 4 left from 22 units the port sets it off, which no block tried. No constant is put
+  in: prone, the pistols and the other weapon classes are not measured, and a sideways one alone would set claymore 4 off.
+  *An observation from the capture's blocks, not a rule read in the code*: at the mine the copy's line ran 1.95 to 2.35 units
+  right of the shooter's **own** line (claymores 1, 3 and 5, the PMN) -- not the port's 1.7 to 3.5 above, which is from the
+  **reticle's** line -- and higher than it, on claymores 1 to 4 by 0.3 to 0.4 at about 13 degrees down, 1.2 at 26, and 1.2
+  to 1.4 at 35 to 38; at claymore 2 the copy's launch point itself stood 1.1 higher. That fits the item "not modelled"
+  above, the copy's own posed firepoint. *Beside it*: a PMN went off within 6 frames of an enemy put 10.0 units from
+  it, with no round fired, and another did not in 15 s of one standing 12.0 away (`ProximityDistance` 1 m, 10 units).
+- **What the page shows** (MINES-324; read, not run in a browser). The page asks its own round nothing about a mine
+  (`fireCore.ts` `ray`): its marks, tracer and impact are those of the round's walk, which passes a charge untouched
+  (`CHARGE_ROUND_PASS_READING`), so a round that strikes a mine still marks the ground or the wall behind it, and the
+  blast comes with the room's `detonate`. The room judges the shooter's own mine by the very line the page sent and drew,
+  and **anybody else's by the copy's line, which the page never draws** (OT.R266): with the reticle on an enemy's mine the
+  shooter sees his tracer, the round's mark and impact on the ground or wall behind the mine, as a clean hit would look, and
+  the mine stays; no hit mark, no sound and no word says why. The other way about, a reticle to its left sets it off
+  though the tracer passes beside it. On his own mine they can still differ:
+  (1) a round the room refuses (cone, muzzle, rate) is drawn and sets nothing off; (2) a body the room rewinds onto the
+  line may spend the round's range; (3) a mine set down, gone or queued on one side a moment before the other; and
+  (4), agreeing with each other but not with the reticle: the page's eye ray looks through a mine to the ground behind it
+  (`segmentHit` on the world's grid), so the round is aimed at that point and, the muzzle standing **below and to the
+  right** of the eye's line, passes below and to the right of where the reticle rests on the mine, the more the farther
+  the point is. With the reticle on the mine's middle, the least distance *beyond* that middle, along the eye's ray, at
+  which the round misses (units; computed 2026-12-22 with the port's camera, posed M4A1 muzzle and hulls, the claymore
+  facing the shooter, no cone; the second reader's figures agree but for the prone claymore, 46.5, 49.5 and 143.5):
+
+  | mine, stance | 10 feet | 30 feet | 100 feet |
+  |---|---|---|---|
+  | PMN, standing | 3.5 | 6.5 | 17.5 |
+  | PMN, crouched | 2 | 5.5 | 16.5 |
+  | PMN, prone | 5 | 7.5 | 21.5 |
+  | claymore, standing | 13 | 32.5 | 97 |
+  | claymore, crouched | 8.5 | 29 | 95.5 |
+  | claymore, prone | 37 | 46.5 | 136.5 |
+
+  That is 1.04 to 1.09 times the eye's distance to a PMN, 1.16 to 1.7 to a claymore: flat ground close behind stops the
+  eye's ray in time in the cases measured, but a ledge is not needed to lose it -- ground falling a few degrees behind
+  the mine is enough from 100 feet. *Was* "about 1.7 times" for a PMN: that counted the sideways offset alone.
+  **The original's aim ray does stop on a mine, so here the page departs from it** (reading, pending review, r0001):
+  `FUN_005aa6e0` (D:L464117-464125) casts the camera's line through `FUN_0031e160` (D:L220105-220119) and `FUN_002d4780`
+  (D:L175736-175795) over every live node of the world's grid, only the shooter's own node switched off. A node is taken
+  when it is active and marked as holding polygons (`FUN_002d2890` D:L174789-174790; `FUN_003caf60` gives the mine's node
+  its polygons, D:L320625-320640, and `FUN_00313d60` sets the mark, D:L214008): the bullet query's own two gates
+  (`FUN_002d3030` D:L175073-175074). A polygon is taken with surface bit 1 set, bit 19 clear and a material not VOLUMETRIC
+  (D:L174844-174862), and kept as the aim point unless its bits 18-19 read 1, or its material is VOLUMETRIC, LIQUID or of
+  0.98 PENETRATION and more (D:L464148-464160). The mines' twelve polygons have bits 0-1 set, bits 18-19 zero and material
+  26, METAL_THIN, 0.35 (MP2, MP6 and MP72): all are kept, and the nearest hit is the aim point (D:L464164-464172, D:L464273).
+  No test of an entity's kind, owner or side stands in it. *Doubt*: the node method called last in `FUN_003caf60`
+  (vtable +0x40) is not read, and no capture shows the reticle on a mine with nothing close behind it. **The reticle has no
+  rule of its own for a mine**: its colour and name come from the hit node's owner cast to a body (`FUN_00215c10`
+  D:L69993, `FUN_005aa690` D:L464004, `FUN_0059acd0`), which a mine's node gives none of, so it stays at rest.
+- **The blasts were not at fault** (MINES-324): on both maps the M67, HE, C4, a claymore, a PMN, the launched rounds and
+  the rockets set an enemy PMN and claymore off in every measured case whose line `FUN_003c80e0` leaves clear, and in no
+  other (C4 without the line). The port ends that line at the mine's rest point where the original ends it at the node's
+  bounds midpoint (`FUN_003c7ee0` D:L319049-319056): the outcome was the same in all of them.
+- **Held by** `packages/scene/test/projectile.test.ts` (`copyRoundDir`: the heading, the truncation toward zero both
+  ways, the unit length) and `packages/match/test/roomVolatile.test.ts` ("CHARGE_COPY_OWN_ADAPTATION ...": the original's
+  rule in the instrument, the far round into its side leaving it, the near steep one setting it off; "another player's PMN is
+  judged by the round its owner's console fires ...", the same in a server's room), and
+  by `packages/match/test/roomMineAsFired.test.ts` (both mines, his own, the other side's, a team-mate's and a departed
+  owner's, 10, 30 and 100 feet, three stances, from the posed muzzle: the reticle on his own sets it off and on another's
+  never, held to its left from 10 feet it does; the capture's blocks above; walls, the refusals, a shotgun's later pellet, a
+  dying man's round, a turret's) and `enemyMinesFrostroads.disc.test.ts` (Frostroads and stock Crossroads).
+- **The solo test room's instrument** (`CHARGE_COPY_OWN_ADAPTATION`; a browser adaptation, no original):
+  `RoomOptions.chargeCopyOwn`, read only in a `solo` room, judges a charge by the original's online rule above, the placer's own as another's, so one person
+  can try the server rooms' rule alone -- `/testroom?devmode&minecopy` (viewer `main.ts`). No server room reads the switch.
+- **Owed**: the rest of capture B's online pair (owner list 5): 30 and 100 feet, crouched and prone, which settle the three differences and the copy's firepoint; the replay's frame; the
+  page's aim ray stopping on a resting mine as the original's does (read above, not built; LATER 3246, wanted by OT.R266). The `D:L` re-read above was made on 2026-12-22 (MINES-324), and waits for its
+  own reviewer.
 
 **`chargeHit`** (`room.ts`): `volatileQueues(base)`, the charge volatile, at rest, not triggered and not queued -- else
 nothing; then `queued` and **`{ type: 'detonate', pid, by }`** to every page (`by` the shooter, or the blast's owner,
@@ -278,8 +536,11 @@ review of d76fc4ac).
 | `VOLATILE_STATE_GATE_READING` | scene `projectile.ts` (`room.ts` `chargeHit`) | `'not detonated, not triggered'`: states 5/6 refused (L318208-318214) as `'detonated'`, `'removed'`, `trigger` or the room's queue. Owed: capture B (a simultaneous fuse, hit and Detonator) |
 | `VOLATILE_CHAIN_TIMING_READING` | scene `projectile.ts` (`room.ts` `flyGrenades`) | `'next game frame'`: the queue becomes `trigger` (`+0xc4`) at the next frame's start, whatever the list's order (§4). Owed: the source's state-3-to-explosion timing and chain order (194 §9 L209; 198 §4.1 WP11) |
 | `VOLATILE_CREDIT_READING` | scene `projectile.ts` (`room.ts` `blast`) | `'charge owner'`: the chained blast is the charge's own, its owner's kills; the shooter nothing; a departed owner's 'orphan' (§4). Owed: read or capture B (the original's credit for a chained detonation) |
-| `VOLATILE_SENDER_GATE_READING` (*note only*; named in server `room.ts` `chargeHit`'s doc) | -- | the online local-owner gate (`+4` bit 3, L318214) and the sender gates (`FUN_002c1420` on `+4` 0x08 and 0x04 set, 0x10 clear, subtype `+9` not 1 or 2, L318217-318221): the room is the one authority and tells every page (§3). Owed: capture B (online replication of a chained detonation) |
-| `CHARGE_HIT_RADIUS_PLACEHOLDER` | scene `projectile.ts` (`room.ts` `fire`) | `5` units: the sphere about a resting charge a round must enter; a muzzle inside it strikes only facing the charge (§4). Owed: the claymore's and the PMN's model bounds and the original's collision surfaces that reach the interface ("geometry reach owed"; capture B) |
+| `VOLATILE_SENDER_GATE_READING` (*note only*; named in server `room.ts` `chargeHit`'s doc) | -- | the sender gates (`FUN_002c1420` on `+4` 0x08 and 0x04 set, 0x10 clear, subtype `+9` not 1 or 2, L318217-318221): the room is the one authority and tells every page (§3). The local-owner gate (`+4` bit 3, L318214) it also named is built for a round since 2026-12-16, as `CHARGE_JUDGE_READING` (§4.2); for a blast it stays the room's own (a blast is the room's, the same on every console). Owed: capture B (online replication of a chained detonation) |
+| `CHARGE_JUDGE_READING` | scene `projectile.ts` (`copyRoundDir`, `REMOTE_ROUND_Y_STEPS`; `room.ts` `fire`) | `'owner console'`, reading, pending review: a resting charge is set off by a round only on its placer's console (`FUN_003c69c0` D:L318208-318214), where another player's round is the one fired for his copy (`FUN_005e6400` D:L497472-497495): the body's heading, the fired line's height in 128ths, no cone (§4.2). The copy's round walks the bodies as the round does (reader C's M1, 2026-12-21); in a solo room every round is judged as fired (the gate's offline arm, `DAT_0045a0c1` == 0, D:L318214; reader C's M2). The server rooms judge by it (OT.R266, 2026-12-22; not for some hours of that day, MINES-324). For a claymore the rule was observed on the original (n = 2 blasts by another player; a PMN supports it, n = 1; eleven blocks agreeing, §4.2). Re-read at both exports, r0004 the same, and measured (MINES-324, 2026-12-22, §4.2: the reticle on the mine sets no PMN off). Owed: that re-read's review; the copy's eased place and turn, the byte's send policy and the replay's frame (not modelled); a turret's copy round; capture B's online pair |
+| `CHARGE_COPY_OWN_ADAPTATION` | `room.ts` (`RoomOptions.chargeCopyOwn`; viewer `main.ts` `&minecopy`) | `'solo test room'`: a playtest instrument, no original -- in a solo room the placer's own charge is judged as another's by the original's online rule (§4.2). Never a server room's |
+| `CHARGE_HIT_RADIUS_PLACEHOLDER` (retired) | *note only* (was scene `projectile.ts`, `room.ts` `fire`) | retired 2026-12-16 (S2U-285), replaced by `CHARGE_HULL_READING` (§4.1). *Was*: `5` units, the sphere about a resting charge a round must enter; a muzzle inside it struck only facing the charge |
+| `CHARGE_HULL_READING` | scene `projectile.ts` (`rayChargeHull`, `chargeHullsOf`; viewer `simMap.ts` `chargeHulls`; `room.ts` `fire`) | `'model collision polygons'`, reading, pending review: the charge's own collision polygons off the map's `WEAP_GEO.ZED`, posed at its rest point and its placer's facing; the first face the round enters from its front, as the bullet line meets any hull face (§4.1). The 22 multiplayer archives hold the same (MINES-324, 2026-12-22). Owed: capture B (a claymore shot) |
 | `CHARGE_ROUND_PASS_READING` | scene `projectile.ts` (`room.ts` `fire`) | `'passes untouched'`: the charge is no surface of the round's walk -- no range cut, no stop; the round ends at the next real surface (`shot.to`), no hit counted (§4). Owed: read (whether `FUN_003c8920` stops at, or is slowed by, the charge's node) |
 | `OWN_PID_READING` | viewer `grenade.ts` (`tagOwn`; `room.ts` `throwGrenade`, `placeCharge`) | `'placed event'`: the room tells the thrower or placer alone its pid; the page tags its own copy by kind and launch point -- a port rule, no original counterpart (§4); the wiring owed (§5) |
 
@@ -296,9 +557,11 @@ review of d76fc4ac).
   round and a Detonator on the same frame -- each recording the target's state `+0x0a` and stage `+8`, its `+4` owner
   flags and the hit callback (194 §9's original sequence). They settle `VOLATILE_CHAIN_TIMING_READING`,
   `VOLATILE_CREDIT_READING`, `VOLATILE_STATE_GATE_READING` and `VOLATILE_SENDER_GATE_READING`.
-- PF-36, the geometry reach (`CHARGE_HIT_RADIUS_PLACEHOLDER`): the claymore's and the PMN's model bounds and which of
-  their collision surfaces reach the interface (`FUN_003caf60`'s bind, third argument 0: not every child) -- a disc
-  read of the models the fixture lacks; and whether a round stops at the charge (`CHARGE_ROUND_PASS_READING`).
+- PF-36, the geometry reach: ~~the claymore's and the PMN's model bounds and which of their collision surfaces reach the
+  interface~~ read 2026-12-16 (S2U-285, §4.1: the model's own pieces, `CHARGE_HULL_READING`); the 22 archives
+  hold the same (MINES-324, 2026-12-22); still owed: whether a round stops at the charge (`CHARGE_ROUND_PASS_READING`).
+- S2U-285, whose round (§4.2, `CHARGE_JUDGE_READING`): ~~the `D:L` re-read at the export~~ made 2026-12-22 (MINES-324, §4.2; its own review still to come); capture B's online pair; the
+  copy's eased place and turn, the byte's send policy and the replay's frame, not modelled.
 - ~~PF-36, the wiring (§5)~~ LANDED in wave 4, once, in ONE-WIRE's modules (§5); still owed: the gate's browser run of
   a claymore shot in the room going off on its owner's page and the others'.
 

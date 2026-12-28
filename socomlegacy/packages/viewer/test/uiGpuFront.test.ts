@@ -480,7 +480,7 @@ describe("GM-12b: the page's loop and the session's close (source inspection: th
 describe('GM-12b: styles.css carries #front-end-gpu', () => {
   const css = readFileSync(resolve(fileURLToPath(import.meta.url), '../../src/styles.css'), 'utf8');
   it('SCREEN POSITION\'s translate and the standby rule (hidden from sight and from the pointer, its box kept)', () => {
-    expect(css).toContain('#view, #front-end, #front-end-gpu, canvas.s2u-match { translate: var(--s2u-origin-x, 0px) var(--s2u-origin-y, 0px); }');
+    expect(css).toContain('#view, #front-end, #front-end-gpu, #front-end-text, canvas.s2u-match { translate: var(--s2u-origin-x, 0px) var(--s2u-origin-y, 0px); }');
     expect(css).toContain(`#front-end-gpu.${UI_GPU_STANDBY_CLASS} { visibility: hidden; }`);
   });
 });

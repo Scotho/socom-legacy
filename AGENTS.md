@@ -1,6 +1,6 @@
 # AGENTS.md -- the rules for an agent working in SOCOM Legacy
 
-This repository is the browser client of a 1:1 port of SOCOM U.S. Navy SEALs II (PS2, US) to TypeScript and three.js.
+This repository contains the public release of a 1:1 port of SOCOM U.S. Navy SEALs II (PS2, US) to TypeScript and three.js.
 The rules below bind any coding agent (Claude Code, Codex, others) working here; [`CONTRIBUTING.md`](CONTRIBUTING.md)
 is the same for people.
 
@@ -13,7 +13,7 @@ is the same for people.
   or trace of the original running.
 - **An unknown is named**, never guessed: a `*_READING` or `*_PLACEHOLDER` constant, listed in its research note
   (`socomlegacy/docs/research/`). The placeholder ledger refuses an unlisted one; it reads sources that stay in the
-  project's working repository, so it runs there, on every contribution as it is applied -- not yet in this one.
+  project's working repository, so it runs there, when a contribution is applied -- not yet in this one.
 - **A browser adaptation** with no original is labelled as one and never changes the game's own behaviour.
 - **A preference the original does not support is reported, not applied.**
 - **When two implementations disagree, the original decides**, not the author.
@@ -38,9 +38,8 @@ rendered browser run, a capture comparison, source inspection), never merged int
 
 ## The layout
 
-- `socomlegacy/packages/` -- the client: `viewer` (the page), `ui`, `scene`, `sound`, `mesh`, `gs`, `archive`, `fmv`,
-  `card`, `creator-contracts`, `forge-agent-protocol`, and `match`'s browser half (the room, bots, hostages, replay
-  format; the server's process is not in this repository).
+- `socomlegacy/packages/` holds the client, shared simulation and any server packages in this release.
+  See [local setup](socomlegacy/docs/SETUP.md) for the client, Central, Host and Match commands and prerequisites.
 - `socomlegacy/tools/` -- the disc tools and their tests. `socomlegacy/docs/` -- MISSION, PROCESS, DATA_SOURCES, the
   research notes, the specs, the roadmap. `shared/` -- the design system and fonts.
 - References in notes and comments to plans, numbered rulings, `ref/desktop`, `SOCOM_PC_ROOT` or `agent-mail` point

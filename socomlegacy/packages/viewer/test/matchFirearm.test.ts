@@ -15,6 +15,7 @@ import { Button, type Command } from '../src/net/protocol';
 import { HOSTAGE_PART_MAX } from '../src/net/damage';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { FlyCamera } from '../src/camera';
+import { Effects } from '../src/effects';
 import { Fire, type FireEvent, type FireSource, type FireWeapon, type ReloadEndReason } from '../src/fire';
 import { KitRounds } from '../src/firearms';
 import { Hud, RangeFinder } from '../src/hud';
@@ -724,6 +725,15 @@ describe("PAR-54: a mounted turret's tracer goes as the rifle's does (research 2
     expect(firearm.fire.tracerVisible()).toBe(false);
     firearm.fireFrame(1 / 60, true);
     expect(firearm.fire.tracerVisible()).toBe(false);
+  });
+
+  it("this page's own mounted round plays the ally's tracer (FUN_005cc9d0 D4:L521427-521433: the side, whatever is held)", () => {
+    const { firearm, walk } = rig({ hands: hands({ mounted: () => true }) });
+    vi.spyOn(walk, 'grid').mockReturnValue(wall());
+    const drawn = vi.spyOn(Effects.prototype, 'onRound').mockImplementation(() => undefined);
+    firearm.turretRound({ ...firearm.record('rifle'), id: 205, name: 'PKM TURRET', maximumRange: 800, piercing: 0 }, [5, 20, -2], [0, 0, -1], null, 4);
+    expect(drawn.mock.calls.map(([e]) => (e.type === 'round' ? [e.tracer, e.tracerKind] : e.type))).toEqual([[true, 'ally']]);
+    drawn.mockRestore();
   });
 });
 
@@ -1480,7 +1490,7 @@ describe('NU-3b G4: the name and the bar under the throw meter', () => {
  * pip's offset, `Fire.blockedMuzzle`, against the bloom's unhalved size), nothing left in the hand's mode
  * (`Fire.magazineTotal`, a round mode's ring, an item's count) and a climb's clip on top (`walk.traversal().clip()`).
  */
-describe('NU-3b C5: aimReticle greys a blocked muzzle and a climb, blacks an empty weapon', () => {
+describe('NU-3b C5: aimReticle greys a blocked muzzle and a climb, dark-greys an empty weapon (LATER 2040)', () => {
   const rgba = (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(255) });
   const setUp = (over: Partial<FirearmHands> = {}) => {
     const r = rig({ hands: hands(over) });
@@ -1504,7 +1514,7 @@ describe('NU-3b C5: aimReticle greys a blocked muzzle and a climb, blacks an emp
     expect(colour()).toBe('rest');
   });
 
-  it('every magazine empty: the black; a round left anywhere: the rest; an item\'s count of none: the black', () => {
+  it('every magazine empty: the empty dark grey; a round left anywhere: the rest; an item\'s count of none: the empty dark grey', () => {
     const { firearm } = setUp();
     const total = vi.spyOn(firearm.fire, 'magazineTotal').mockReturnValue(0);
     firearm.aimReticle(1 / 60);
@@ -3210,7 +3220,7 @@ describe('a hidden tab: another player\'s rounds start no effect run, and their 
   });
 });
 
-// TRIGGER-SWAP (Craig's report, 2026-11-09): a grenade up with R1 held, the primary taken, would not fire until R1 was let
+// TRIGGER-SWAP (Scotho's report, 2026-11-09): a grenade up with R1 held, the primary taken, would not fire until R1 was let
 // go and pressed again. The original's trigger is the pad's level, stepped every frame whatever is in the hand
 // (`FUN_00594cf0` D:L453543-453567, the controller's +0x118: 2 pressed, 1 held, 3 let go, 0 up), and the firearm's kit
 // frame fires on 1 or 2 (`FUN_005c0ae0` D:L476420) once its own gates lift; the slot change leaves the level alone

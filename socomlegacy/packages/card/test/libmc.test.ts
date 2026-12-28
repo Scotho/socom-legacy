@@ -515,6 +515,29 @@ describe('Delete (MemoryCard.cpp:871-922)', () => {
   });
 });
 
+describe('H20 (the owner, 2026-12-13, R2503: "memory card timing: the recomp\'s instant answers"): no card latency', () => {
+  it('every command -- a whole save written, a format -- is answered at the next Sync, never 0 ("still running"), whatever its size', () => {
+    const s = withSave();
+    const seen: number[] = [];
+    const answered = (cmd: number, result: number): void => {
+      const r = s.mc.sync();
+      seen.push(r.ret);
+      expect(r).toEqual({ ret: 1, cmd, result });
+    };
+    const fd = s.mc.open(0, 0, `/${DIR}/BIG`, FIO.O_WRONLY | FIO.O_CREAT);
+    expect(fd).toBeGreaterThanOrEqual(0);
+    answered(MC_CMD.Open, fd);
+    expect(s.mc.write(fd, 256 * 1024, { big: true })).toBe(256 * 1024);   // a quarter megabyte: no per-KB wait
+    answered(MC_CMD.Write, 256 * 1024);
+    expect(s.mc.close(fd)).toBe(Succeed);
+    answered(MC_CMD.Close, Succeed);
+    expect(s.mc.format(0, 0)).toBe(Succeed);
+    answered(MC_CMD.Format, Succeed);
+    expect(seen).not.toContain(0);
+    expect(s.mc.sync()).toEqual({ ret: -1 });                          // nothing left running
+  });
+});
+
 describe('Sync, the FAILED line and the trace knob (MemoryCard.cpp:604-624, :1564-1606, :146-150)', () => {
   it('Sync: -1 when nothing is pending, then 1 with the last command and its result, once', () => {
     const s = withSave();

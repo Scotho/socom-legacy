@@ -124,16 +124,26 @@ export function cloneHeld(object: Object3D, loadout: readonly number[] | null, w
 }
 
 /**
+ * [placeholder] The scope ANOTHER player's sniper rifle shows on the ground: the plain one. The original puts the held
+ * weapon's own node into the world (`FUN_0059f730` D:L458417-458438), so a dropped rifle keeps the thermal scope its kit
+ * gave it; the drop's message does not carry that kit (research 234 s7). The page's own dropped rifle keeps its own.
+ */
+export const DROPPED_SCOPE_PLACEHOLDER = 'the plain scope' as const;
+
+/**
  * A world drop's model (`./drops` `dropModels`' `held`, the one factory `./main` and `./matchMount` hand it): a FRESH copy
  * of the page's held model (LATER 922: a taken drop's copy is released for good), off the own shadow's layer (LATER
  * 2271: research 82 §6 (round 4) -- only the local player casts, and a weapon on the ground is no part of it, the page's
  * own dropped one included). Made here, on the page's side: `./drops` is in the shared sim's headless boundary. Null for
- * no model.
+ * no model. `item`: the weapon it is, whose own parts it shows (the 552SD its suppressor, the 552 none) and not the page's
+ * kit's, which the shared model carries. `own`: the page's kit when its own seat dropped it, for the thermal scope alone
+ * (`FUN_0059f730`: the node as it was held); another's scope is not on the wire, `DROPPED_SCOPE_PLACEHOLDER`.
  */
-export function dropCopy(held: Object3D | null): Object3D | null {
+export function dropCopy(held: Object3D | null, item?: number, own: readonly number[] | null = null): Object3D | null {
   if (!held) return null;
   const copy = held.clone(true);
   unmarkCasters(copy);
+  if (item !== undefined) showScopeNodes(copy, own && thermalFitted(own) ? [ITEM.THERMAL] : [], item);
   return copy;
 }
 

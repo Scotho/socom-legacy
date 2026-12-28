@@ -30,4 +30,23 @@ describe.skipIf(!PACK)(`FLE-1 test 0: the pose step's three roots, constant on e
       for (const [k, y] of ys.entries()) expect(y, `${name} key ${k}`).toBeCloseTo(want, 4);
     });
   }
+  // The stricter reader of 51e748f689 (research 151 s10.11): `FALL_AIR_PUSH_POSE_STEP_PLACEHOLDER`'s bound from the launch,
+  // its root less the fall clip's, through this reader -- -0.0234 (*was* -0.028 from the rounded `RUNNING_JUMP_ROOT`).
+  it('seal_runningjump_launch\'s skel_root stands at 10.5742 on every key: -0.0234 against the fall clip\'s', () => {
+    const clips = parseMotionZar(Zar.parse(new Uint8Array(readFileSync(PACK))));
+    const rootYs = (name: string): number[] => {
+      const root = clips.find((c) => c.name === name)!.parts.find((p) => p.name === 'skel_root')!;
+      const ys: number[] = [];
+      for (let i = 1; i < root.translations.length; i += 3) ys.push(root.translations[i]!);
+      return ys;
+    };
+    const launch = rootYs('seal_runningjump_launch'), fall = rootYs('seal_runningjump_in_air');
+    expect(launch.length).toBeGreaterThan(0);
+    expect(fall.length).toBeGreaterThan(0);
+    for (const [k, y] of launch.entries()) {
+      expect(y, `seal_runningjump_launch key ${k}`).toBeCloseTo(10.5742, 4);
+      // against the disc's own fall root (10.597656), not the rounded constant
+      for (const f of fall) expect(y - f, `key ${k} less the fall clip's root`).toBeCloseTo(-0.02344, 5);
+    }
+  });
 });

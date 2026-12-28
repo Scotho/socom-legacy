@@ -5,9 +5,7 @@ import { SEAL_NONCE_HEX_LENGTH, sealFrame, sealKey, unsealFrame } from '../src/n
 
 /**
  * THE SNAPSHOT SEAL (`../src/net/seal`; a BROWSER ADAPTATION of the port's own WebSocket wire, with no original; the
- * product track, the owner's request of 2026-12-05). It is OBFUSCATION, NOT CRYPTOGRAPHY: a tool written against the
- * clear snapshot frame reads nothing from a sealed one until its author follows the page's own code. It hides nothing
- * from a page that runs our code; only the fog of war removes information. Written blind (R589): no run on the host
+ * product track, the owner's request of 2026-12-05). Written blind (R589): no run on the host
  * that wrote it.
  */
 

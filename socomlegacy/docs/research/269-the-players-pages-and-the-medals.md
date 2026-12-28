@@ -358,7 +358,10 @@ The transport is ours (OT.R27): `/lobby/ladder-list`, `/lobby/total-rankings` an
 origin with the session's ticket as the bearer, no credentials, not cached; a 401 handed to the lobby client's
 `sessionLost` (state 2, MP_MEDIUS_ERROR, `OnMultiplayerDisconnect` on both dialogs); any other refusal or shape a
 request never answered; an answer that lands under a ticket no longer held never answered (as SVC-15a's
-`sessionPlayerInfo`).
+`sessionPlayerInfo`). *2026-12-22 (HS-214, `REQUEST_FAILED_ADAPTATION`, research 311 §3.7):* both are now requests that
+failed: a page's frees the paging, with the page's start and rows as before the press; PLAYER INFO's draws "Could not
+retrieve player information."; my position's on PLAYER RANKING goes `FUN_002eb340`'s own way for a failure, the page
+from 1 (D:L189130-189131); and PLAYER INFO shows the newest player asked for, whatever order the answers land in.
 
 1. **My position by name** (`LADDER_POSITION_BY_NAME_ADAPTATION`, a browser adaptation of the request): 0xf1 carries my
    account id (+0x18), which the page does not hold (its login answers a ticket; `OWN_RECORD_BY_NAME_ADAPTATION`'s
@@ -514,7 +517,8 @@ request never answered; an answer that lands under a ticket no longer held never
     Friends list?" with the buttons "Yes" / "No", IF `SitAndSpin == 1` `AddFriendDirectly(INPUT_STRING)`); else: the
     fader, the popup of a literal "Are you sure you wish to reject this friend invitation?" with #246 NO / #253 YES, IF
     `SitAndSpin == 2` (YES, the second button) `RejectFriend(INPUT_STRING)`. TRIANGLE `OnConfirmListReturn`; its
-    ON_UPDATE_UIVAR `OnConfirmationListUpdate` tests `TestUIVar(ConfirmationListVar)` -- **a name no code sets** (the
+    ON_UPDATE_UIVAR `OnConfirmationListUpdate` tests `TestUIVar(ConfirmationListVar)` -- *(r0001's; superseded by
+    r0004, OT.R97: see the 2026-12-19 paragraph below, "r0004's confirmation-list test"; the r0001 text kept:)* **a name no code sets** (the
     ELF's variable is FriendConfirmationListVar, S:0x3f6120), so the test is always false and the update runs
     `OnConfirmListReturn` whenever the list is active: after any answer the focus goes back to its button. Built as the
     record has it.
@@ -599,7 +603,7 @@ friends list 0x44fdc0 (pointers to the reply's 0xd0-byte rows) and the requests 
   `/lobby/friend-remove` `{ accountId }`, `/lobby/friend-events` `{}` -- at the page's own origin, `Authorization: Bearer
   <ticket>`, no credentials, not cached; each answer checked field by field. `sessionFriendList` reads the ticket at
   each request (none: no request) and hands a 401 to the lobby client's `sessionLost` (state 2, MP_MEDIUS_ERROR, which
-  FRIENDS binds to `OnMultiplayerDisconnect`); any other refusal or shape is a request never answered.
+  FRIENDS binds to `OnMultiplayerDisconnect`); any other refusal or shape is a request that failed (until 2026-12-22, HS-214: one never answered).
   `connectFriendList` mounts the rows once on the session (`frontEnd.ts`), so SOCOM II ONLINE's pane, FRIENDS, the usage
   agreement's `GetFriendInvitations` and PLAYER INFO's FRIEND origin share the two lists, as the console's; its
   `frame` runs the poll on the page's clock. The server is SVC-16's, unchanged; the rows' online state is what
@@ -656,7 +660,8 @@ friends list 0x44fdc0 (pointers to the reply's 0xd0-byte rows) and the requests 
    up to a second late.
 3. **The replies' order and the session** (`FRIEND_LIST_LATEST_REPLY_ADAPTATION`, `FRIEND_TICKET_ADAPTATION`, browser
    adaptations): a list reply taken only for the latest request under the ticket still held; every other answer acts only
-   under the ticket its request began with.
+   under the ticket its request began with. *2026-12-22 (HS-214, `REQUEST_FAILED_ADAPTATION`, research 311 §3.7):* a
+   list request that failed puts back the records of the newest answer, the ones the drawn list still shows.
 4. **Unchanged, for the owner**: the lists are one way and a confirmation cannot be withdrawn (research 268 §2.3, §2.7;
    H191's default, as the original). REMOVE FRIEND takes the friend off the remover's list only.
 
@@ -668,6 +673,10 @@ friends list 0x44fdc0 (pointers to the reply's 0xd0-byte rows) and the requests 
 | `FRIEND_EVENTS_POLL_MS_ADAPTATION` (ui `screens/friendListCommands.ts`) | `1000` | no original: LobbyExt 0x06 and Lobby 0x44 are pushes; the page polls the server's mailbox (§3.3) | nothing to settle: a labelled adaptation of the transport | adaptation |
 | `FRIEND_LIST_LATEST_REPLY_ADAPTATION` (ui `screens/friendListCommands.ts`) | `'a list reply taken only for the latest request, under the ticket still held'` | no original: the console's replies come in order on one connection (§3.6 item 3) | nothing to settle: a labelled adaptation of the transport | adaptation |
 | `FRIEND_TICKET_ADAPTATION` (ui `screens/friendListCommands.ts`) | `'an answer acts only under the ticket its request began with'` | no original: the console's chain dies with its connection (§3.6 item 3) | nothing to settle: a labelled adaptation of the transport | adaptation |
+| `FRIEND_ADD_NUMERIC_READING` (ui `screens/friendListCommands.ts`) | `atoi(text) !== 0 \|\| text.startsWith('0')` | r0004 (the spec, OT.R97) UIAddFriendDirectly `r0004:0x0027b050` (D4:L131190-131191): AddToBuddyList is sent only for a non-null text whose `atoi` is non-zero or whose first character is '0'; otherwise nothing is sent or shown and the row answers 1 (D4:L131193). Superseded r0001 `FUN_00279fb0` (D:L124246-124248): `atoi` of any non-null text, account 0 included. Atlas lead L361 | a capture of r0004's wire with a friend added by a name (no AddToBuddyList seen) | reading, pending review (2026-12-19) |
+| `FRIEND_INVITATION_TEST_READING` (ui `screens/menuCommands.ts`) | `['ConfirmationListVar', 'FriendConfirmationListVar']` | r0004's TestUIVar `r0004:0x00279180`: the first name (case-blind, `r0004:0x00198b80`) is found as the second (D4:L130128-130132); the second, once found, answers `r0004:0x0031eb30`, a request to me held (the count `DAT_004531d4` not 0, D4:L223479-223483), in place of its value (D4:L130150-130152); the count read as the requests list by its layout (0x40-byte records, the name at +0x1c, D4:L223357-223362; r0001's `DAT_0044fe04`, §3.2), the port's seat `FriendListCommands.invitationRecords()` (2026-12-19, lead L380) | a capture of r0004: FRIENDS with a request pending, CONFIRM open, an update while it is open; whether the list stays open | reading, pending review |
+
+2026-12-19 (atlas lead L361; reading, pending review): `AddFriendDirectly` follows r0004 -- a friend ID that is not a number sends no add (`FRIEND_ADD_NUMERIC_READING`). Re-read at r0004 UIAddFriendDirectly `r0004:0x0027b050` (body D4:L131178-131194): the text is taken as r0001 takes it (the command's name or, for `INPUT_STRING`, the running animation's input string; D4:L131186-131189), then AddToBuddyList (`0x0031df00`, r0001's `FUN_00300b70`) is called only when the text is non-null and its `atoi` (`FUN_00191490`) is non-zero or its first byte is '0' (D4:L131190-131191); on the refused branch nothing else happens -- no event, no line, no list asked -- and the row returns 1 as the sent branch does (D4:L131193). r0001 `FUN_00279fb0` (D:L124246-124248) sends `atoi` of any non-null text. So "0", "007" and " 43" still send (accounts 0, 7, 43) while "Carol", "x7" and " 0" (a leading space, `atoi` 0) send nothing. Pinned in `packages/ui/test/screens/friendListScreen.test.ts`. A named difference (the review of 2026-12-19): the decision rests on the port's shared `atoi` (`packages/ui/src/screens/menuCommands.ts`, not changed here), which wraps to 32 bits and whose `\s` skips Unicode spaces, where r0004's `0x00191490` is a base-10 strtol (`0x0019ad20` -> `0x0019aae8`) skipping the ctype table's bit-8 white space (D4:L17650) and clamping to the 64-bit LONG_MIN / LONG_MAX with ERANGE (D4:L17669-17688), its result typed 32 bits by the export (D4:L10526-10535). So "4294967296" reads 0 in the port (no add) and, in r0004, 0 or not by whether the caller sees the wrapper's low word or the whole register -- the export does not settle it, the wrapper's instructions in the ELF would; a text led by a Unicode space is skipped by the port's `atoi`, not by r0004's table for ASCII. The test pins the port's answer, labelled as the port's. What would prove it: a capture of r0004's wire with a friend added by a name.
 
 `PLAYER_INFO_ORIGIN_LISTS_PLACEHOLDER` (§2.5) is narrowed, not retired: its FRIEND list is held now (§3.4), the CLAN and
 BRIEFING lists remain. *[2026-10-15: retired -- BRIEFING by SVC-15, CLAN by PLAYER-INFO-CLAN (§2.5).]* The readings this page leans on are listed where they live: `WORLD_LOBBY_STATE_READING` and
@@ -677,6 +686,19 @@ tests), per-instance CALL inputs ([research 363](363-native-ui-call-inputs.md)),
 
 `INPUT_STRING_CALLED_READING` (research 165 §1) is retired, 2026-10-23 (MLS-PASS): original flag 1 copies the
 caller's instance inputs; a later keyboard event cannot replace them. Research 363 records the reviewed reading.
+
+**r0004's confirmation-list test (2026-12-19, lead L380; reading, pending review).** r0001's TestUIVar `FUN_00278200`
+answers the named variable's value (D:L123344-123364), so `OnConfirmationListUpdate`'s test of the bare
+`ConfirmationListVar` -- a name no code sets -- read false, and every update of the rows while CONFIRM's or REJECT's
+list was open (`ConfirmationListActive` 1) returned it (`OnConfirmListReturn`). r0004's `r0004:0x00279180` reads that
+name as `FriendConfirmationListVar` and answers, for it, whether a request to me is held
+(`FRIEND_INVITATION_TEST_READING`): the open list now stays open through an update while a request is pending, and
+returns when none is. CONFIRM FRIEND's and REJECT FRIEND's own tests of `FriendConfirmationListVar` take the same
+branch; the port draws one row per held request, so their answer does not change. The port's seat for the count is the
+friends list's requests to me, handed to `MenuCommands` as `friendInvitationsPending` (viewer `frontEnd.ts`, the
+world rig); without it none is held. The tests: ui `test/screens/menuCommands.test.ts` (the predicate) and
+`test/screens/friendListScreen.test.ts` (the page over the machine: CONFIRM's list kept open as a second request
+arrives). What would prove it: the capture named in the row above.
 
 ### 3.8 The tests, and the runs (unit tests and the page over the machine; no browser, no capture)
 
@@ -966,9 +988,12 @@ A string variable (type 3) gives its text. A missing variable gives "UNKNOWN" (S
   (D:L80038-80049). The walk stops at 8 (D:L80030), and the slots left over are emptied (D:L80056-80060).
 - **The place:** x 24 (0x18), y 254 + 16 + 16.8 i, which is 270 + 16.8 i (D:L79214), at scale 0.8 and alpha 110.
   The team rows leave spectators out (`FUN_0022de60` D:L80605).
-- **The colour:** the slots' colour is not set here. It is the text object's own default (`FUN_003631c0`'s virtual
-  initialiser, unread). The port draws the details' (115, 115, 115) (`SPECTATOR_RGB_READING`, §5.6). ONL-32's
-  capture settles it (§7).
+- **The colour:** the slots' colour is not set here. It is the text object's own default, white: r0004's
+  `FUN_00381750` starts it at 255, 255, 255 (D4:283168-283170), and `FUN_0022ac30` sets the slots' scale and their
+  alpha 110 alone (D4:85469-85478). The set-up's one call through the object's table (`FUN_00380aa0`, r0001's
+  `FUN_003631c0`) is not resolved to its function, but no function of the text's own code (0x37f020-0x381c90) writes the
+  colour besides the maker *(read 2026-12-22, C-4; until then the port drew the details' (115, 115, 115))*. The
+  port draws it so (`SPECTATOR_RGB_READING`, §5.6). ONL-32's capture settles it (§7).
 - **The port:** the room's `score` frame names the spectators (`room.ts` `scoreEvent`, the lobby's `spectators()`).
   They reach `NetPage` -> `Hud.setScoreRows` -> the board's cap of 8 and its cut. Both matches take this one wiring
   (research 101 §7, SVC-25's audit).
@@ -1016,7 +1041,7 @@ font alone.
 
 | name | value | what it stands in for | what would settle it | status |
 |---|---|---|---|---|
-| `SPECTATOR_RGB_READING` (viewer `scoreboard.ts`) | `[115, 115, 115]` | the SPECTATORS names' colour: `FUN_0022ac30` sets only their scale and alpha 110 (D:L79212-79216); the colour is the text object's own default (`FUN_003631c0`'s virtual initialiser, unread). The port draws the details' | ONL-32's recomp capture of an online round with SELECT held and a spectator; or a read of the text object's initialiser | reading |
+| `SPECTATOR_RGB_READING` (viewer `scoreboard.ts`) | `[255, 255, 255]` | the SPECTATORS names' colour: `FUN_0022ac30` sets only their scale and alpha 110 (D:L79212-79216; r0004 D4:85469-85478); the colour is the text object's own white (r0004 `FUN_00381750` D4:283168-283170), over the GS's 128 and clamped after the texel. *Was* the details' (115, 115, 115) until 2026-12-22 (C-4) | ONL-32's recomp capture of an online round with SELECT held and a spectator | reading, pending review |
 | `SPECTATOR_ORDER_READING` (viewer `scoreboard.ts`) | `'the room\'s: its queue head first, then the watchers in join order'` | the spectators' order: the original walks its player list (`DAT_004362e8`, D:L80021-80055), whose insertion order is unread; the port lists the room's lobby order (`net/lobby.ts`). The two agree while no spectator is queued behind a watcher | a read of the player list's insert, or the same capture with a spectator queued behind a watcher | reading |
 | `CLAN_TAG_OVERRUN_READING` (viewer `scoreboard.ts`) | `'the whole tag, uncut'` | a clan tag of 14 or 15 characters, past `FUN_0022a290`'s 16-byte buffer (D:L79043-79051): what the console draws is unread; the port draws the whole tag. No tag reaches the board yet (the clans' half) *(one does since CLAN-TAG-ROUND, research 275: the published state's 15 at most)* | the same capture with a member whose tag is 14 or 15 characters | reading |
 

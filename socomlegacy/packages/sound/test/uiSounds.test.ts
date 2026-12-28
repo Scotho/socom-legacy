@@ -107,12 +107,25 @@ describe('the front end\'s table (FUN_001f4860: HUDUI, SMUS, UIVOICE, then GROUP
     expect(t.resolve('SND_HST_01').kind).toBe('stream');
   });
 
-  it('GROUPS/UI\'s two groups are objects with their members; another group block is not loaded', () => {
+  it('GROUPS/UI\'s two groups are objects with the members the table holds; another group block is not loaded', () => {
     const t = table();
     const g = t.resolve('SND_HS_OPDV');
-    expect(g.kind === 'group' ? [g.group.block, g.group.members] : g.kind).toEqual(['UI', ['SND_HST_01', 'SND_HST_02']]);
+    // SND_HST_02 is in no loaded block here: FUN_00347f00 keeps a member only when its lookup finds one (D:L244892-244899).
+    expect(g.kind === 'group' ? [g.group.block, g.group.members] : g.kind).toEqual(['UI', ['SND_HST_01']]);
     expect(t.resolve('SND_VO_OPDV').kind).toBe('group');
     expect(t.resolve('SND_A_DISPLAY').kind).toBe('silent');
+  });
+
+  it('a group keeps DYNAMIC_WEIGHTS and each member\'s WEIGHT, 0 when absent; a member spelt in another case is not found (FUN_00347f00)', () => {
+    const t = new UiSoundTable();
+    t.loadBlock(['SETS', ['UIVOICE', [stream('SND_A', 'A'), stream('SND_B', 'B'), stream('SND_c', 'C')]]], 'UIVOICE', null);
+    t.loadGroups(['GROUPS', ['UI', [
+      ['G', 'DYNAMIC_WEIGHTS', ['0.05'], 'ENTRIES', [['SND_A'], ['SND_C', 'WEIGHT', ['9']], ['SND_B', 'WEIGHT', ['2.5']]]],
+      ['H', 'ENTRIES', [['SND_B']]],
+    ]]], 'UI');
+    const of = (n: string): unknown => { const r = t.resolve(n); return r.kind === 'group' ? [r.group.members, r.group.weights, r.group.dynamicWeights] : r.kind; };
+    expect(of('G')).toEqual([['SND_A', 'SND_B'], [0, 2.5], Math.fround(0.05)]);
+    expect(of('H')).toEqual([['SND_B'], [0], 0]);
   });
 
   it('the off switch DAT_0048dd28 silences every lookup and loads nothing', () => {

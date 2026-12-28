@@ -12,7 +12,7 @@ import { EXCLUDED, PROFANITY_SLURS_OWNER, PROFANITY_WORDS, PROFANITY_WORDS_COMMI
 
 /**
  * PSR-6 (R4P.R11; product track, **a browser adaptation** with no original): a client-side profanity filter over other
- * players' chat, kept in this browser (the owner, Craig, 2026-11-23: "Include but add a profanity filter setting in the
+ * players' chat, kept in this browser (the owner, Scotho, 2026-11-23: "Include but add a profanity filter setting in the
  * logical places to disable it"; then "Open list, default OFF"). Since 2026-12-02 Slurs only by default (the owner: "Large
  * priority for tonight. The ingame slur filter default on.", then "Slurs only and make this a priority."). The list is
  * LDNOOBW's `en` (CC BY 4.0), trimmed by redotcom, and the slur list a subset of it; the matcher is whole words,

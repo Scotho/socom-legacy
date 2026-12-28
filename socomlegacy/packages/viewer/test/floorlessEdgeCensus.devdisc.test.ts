@@ -7,6 +7,7 @@ import { isGroundSurface, isWallSurface, polygonNormal, probeGround, selectFloor
 import { simMapFromBytes } from '../src/simMap';
 import { probeLiftOf, Walker, type Stance } from '../src/mover';
 import { CENSUS_BAND_LOW, stepCrossing } from './helpers/faceCrossing';
+import { turn } from './support/equalInTurns';
 
 /**
  * LATER 1148, phase A: THE CENSUS of floorless edges (research 444, s4). A MEASUREMENT of the port, not a parity pin:
@@ -210,7 +211,7 @@ function crossesXZ(p0x: number, p0z: number, p1x: number, p1z: number, ax: numbe
   return t > 0 && t <= 1 && u > 0 && u < 1;
 }
 
-function wallRuns(grid: Grid, stem: string): WallRun[] {
+async function wallRuns(grid: Grid, stem: string): Promise<WallRun[]> {
   const faces: WorldPoly[] = [];
   for (const object of grid.objects) {
     if (object.kind !== 'collision') continue;
@@ -219,6 +220,7 @@ function wallRuns(grid: Grid, stem: string): WallRun[] {
   const stride = Math.max(1, Math.floor(faces.length / MAX_WALLS));
   const out: WallRun[] = [];
   for (let i = 0; i < faces.length && out.length < MAX_WALLS; i += stride) {
+    await turn();                                              // issue #1108: a turn of the loop each face
     const poly = faces[i]!, n = polygonNormal(poly.points);
     if (!n) continue;
     const h = Math.hypot(n[0], n[2]);
@@ -312,12 +314,21 @@ function wallRuns(grid: Grid, stem: string): WallRun[] {
   return out;
 }
 
-function censusOf(src: MapSource): MapResult {
+/**
+ * Issue #1108: the census turns the event loop (`turn`) between its maps and inside each -- after the map's load and
+ * its edge scan, after each candidate walked, before each wall face -- so no stretch holds vitest's worker past its 60 s
+ * RPC timeout (as one synchronous pass over every map it held it 61 s and ended the run with `Timeout calling
+ * onTaskUpdate`). No turn falls inside the edge scan, whose `P1_BUDGET_MS` is wall-clock time. The same maps, in the
+ * same order, the same work and the same expectations.
+ */
+async function censusOf(src: MapSource): Promise<MapResult> {
   const t0 = Date.now();
   const empty = { truncated: false, edgeSamples: 0, found: 0, candidates: [], held: {}, short: {}, walls: [], wallsPassed: 0 };
   if (!src.path) return { stem: src.stem, skipped: 'no ZDB on the dev disc or in the fixtures', ...empty, ms: 0 };
   const grid = simMapFromBytes(new Uint8Array(readFileSync(src.path)), `RUN/${src.stem}.ZDB`).grid;
+  await turn();
   const { candidates: all, samples, truncated } = findCandidates(grid, src.stem);
+  await turn();
   const stride = Math.max(1, Math.ceil(all.length / MAX_WALKS));
   const walked: Candidate[] = [];
   for (const s of SEEDS[src.stem] ?? []) {
@@ -328,13 +339,16 @@ function censusOf(src: MapSource): MapResult {
   }
   walked.push(...all.filter((_, i) => i % stride === 0));
   const held: Record<string, number> = {}, short: Record<string, number> = {};
-  for (const c of walked) for (const g of GAITS) {
-    const r = walkOff(grid, c, g.stance, g.stick);
-    c.walks[g.key] = r;
-    if (r !== 'unplaceable' && r.result === 'held') held[g.key] = (held[g.key] ?? 0) + 1;
-    if (r !== 'unplaceable' && r.result === 'short') short[g.key] = (short[g.key] ?? 0) + 1;
+  for (const c of walked) {
+    for (const g of GAITS) {
+      const r = walkOff(grid, c, g.stance, g.stick);
+      c.walks[g.key] = r;
+      if (r !== 'unplaceable' && r.result === 'held') held[g.key] = (held[g.key] ?? 0) + 1;
+      if (r !== 'unplaceable' && r.result === 'short') short[g.key] = (short[g.key] ?? 0) + 1;
+    }
+    await turn();
   }
-  const walls = wallRuns(grid, src.stem);
+  const walls = await wallRuns(grid, src.stem);
   return { stem: src.stem, truncated, edgeSamples: samples, found: all.length, candidates: walked, held, short, walls, wallsPassed: walls.filter((w) => w.passed).length, ms: Date.now() - t0 };
 }
 
@@ -397,8 +411,9 @@ const SOURCES = mapSources();
 const ANY = SOURCES.some((s) => s.path);
 
 describe.skipIf(!ANY)(`LATER 1148 census: floorless edges the ground walk holds at, and walls walked into${ANY ? '' : ' (no dev disc and no fixtures -- skipped)'}`, () => {
-  it(`measures ${SOURCES.map((s) => s.stem).join(', ')}`, () => {
-    const results = SOURCES.map(censusOf);
+  it(`measures ${SOURCES.map((s) => s.stem).join(', ')}`, async () => {
+    const results: MapResult[] = [];
+    for (const src of SOURCES) results.push(await censusOf(src));   // one map after another, as `SOURCES.map` ran them
     console.log(results.map(say).join('\n'));
     if (process.env.P1_BASELINE) console.log(compare(results, process.env.P1_BASELINE));
     if (process.env.P1_OUT) writeFileSync(process.env.P1_OUT, JSON.stringify(results, null, 1));

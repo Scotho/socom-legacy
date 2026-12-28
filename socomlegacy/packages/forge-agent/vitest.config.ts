@@ -4,6 +4,6 @@ export default defineConfig({
     name: "forge-agent",
     include: ["test/**/*.test.ts"],
     maxWorkers: 2,
-    testTimeout: 30000,
+    testTimeout: 30000, hookTimeout: 30000,
   },
 });

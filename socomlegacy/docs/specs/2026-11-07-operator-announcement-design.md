@@ -6,7 +6,7 @@
 > line numbers below are that head's). Nothing was built or run. The plan that builds it is written from this document
 > (`../plans/TEMPLATE.md`); this document holds no rule: the rules are the root `AGENTS.md`.
 
-**The owner's word (Craig, 2026-11-07, in the seat, verbatim):** "An operator central announcement toast, that shows
+**The owner's word (Scotho, 2026-11-07, in the seat, verbatim):** "An operator central announcement toast, that shows
 up like the server reset message (but is closable) that allows us to send players a message in games. Make it global
 or specific to a single game." Asked whether the restart warning itself should move into the closable toast or stay
 exactly as it is: **"Approved. Stay."**
@@ -19,7 +19,7 @@ touched -- it keeps carrying the restart warning as today.
 
 ## 1. Intent
 
-An operator -- Craig, Chris, or a community host's operator -- types one command on the server's box and every
+An operator -- Scotho, Chris, or a community host's operator -- types one command on the server's box and every
 player it names sees a panel they can read and close: in the lobby, in the briefing room, while a match loads, and in
 a round. The panel reaches a single game ("game 3783: the host restarts after this round; rejoin from the lobby") or
 everyone ("the playtest ends at 23:00Z; thank you"). It is not a chat line that fades in seven seconds, and it does not

@@ -102,7 +102,7 @@ describe('WM-PACKS-CHIP: the HUD\'s chip', () => {
     const hud = read('hud.ts');
     expect(hud).not.toMatch(/drawPackApplyChip\(/);
     expect(hud.match(/chipDrawer\(this\.frame/g)?.length).toBe(1);
-    expect(hud).toMatch(/if \(chipDrawer\) all\.push\(\.\.\.chipDrawer\(this\.frame, this\.sizes\(\)\)\);/);
+    expect(hud).toMatch(/if \(chipDrawer\) all\.push\(\.\.\.chipDrawer\(this\.frame, shared && readsHudSizes\(chipDrawer\) \? shared : this\.sizes\(\)\)\);/);
   });
   it('the feed installs the chip drawer on the HUD hook; its off clears it, and leaves another drawer', () => {
     expect(hudChipDrawer()).toBeNull();

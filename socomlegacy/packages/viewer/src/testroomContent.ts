@@ -5,7 +5,7 @@ import {
 import { collisionLines } from '@s2u/scene';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, type Object3D } from 'three';
 import { CONTENT_VALUE_PREFIX, contentMapValue, customMapRows, customRowLabel, customRowSentence, CUSTOM_MAPS_GROUP, CUSTOM_VALUE_PREFIX, SAVE_VALUE_PREFIX, type CustomMapRow } from './forge/customMaps';
-import { layoutGround, prototypePolygons, type PieceHull } from './forge/ground';
+import { layoutGround, propHull, prototypeCut, type PieceHull } from './forge/ground';
 import { composeMatchMap } from './forge/matchMap';
 import { FORGE_SAVES_KEY, readSaveList, type NamedSave } from './forge/saves';
 import { SAVES_DB_NAME, SavesStore } from './forge/savesStore';
@@ -193,8 +193,11 @@ export function composeStaticPieces(base: LoadedMap, layout: Pick<Layout, 'piece
     if (p.content) { hulls.push({ owner, content: p.content, m: p.m }); return; }
     const id = parseAssetId(p.asset);
     const lib = id ? libraries.get(id.archive) : undefined;
-    const polys = lib && id ? prototypePolygons(lib, id.model) : null;
-    if (polys) hulls.push({ owner, polys, m: p.m });
+    const cut = lib && id ? prototypeCut(lib, id.model) : null;
+    if (!cut) return;
+    const hull = propHull(layout.base ?? { kind: 'map', archive: base.archive }, p.asset, cut, { owner, m: p.m });
+    if (hull.lentTree && p.collision === false) return;        // LATER 3289: it meets nothing and uses up no limit, as in the room
+    hulls.push(hull);
   });
   const ground = layoutGround(base.ground, hulls, resolve);
   const piecesOnly: Layout = {

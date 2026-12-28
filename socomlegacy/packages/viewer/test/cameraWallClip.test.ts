@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   ALL_LAYERS, buildGrid, isWallSurface, materialTable, polygonNormal, probeFloor, probeGround, segmentHits, surfaceMaterial, type CollisionOwner, type Grid, type GridParams, type WorldPoly,
@@ -240,9 +242,10 @@ describe('the eye stays this side of a wall (LATER 279)', () => {
     // The pass's eye (the game's, `aim`): the original's minimum puts it past the face.
     expect(v.aim.eye[2]).toBeCloseTo(0.35, 2);
     expect(pastWall(grid, v.aim.target, v.aim.eye)).not.toBeNull();
-    // H309 ("no see through anywhere"): the drawn eye is stepped back to the target's side (NEAR_CLEARANCE_ADAPTATION).
-    expect(v.eye[2]).toBeLessThan(0);
-    expect(pastWall(grid, v.target, v.eye)).toBeNull();
+    // CAMERA C1 (LATER 2248; research 90 §10.2): the drawn eye is the pass's, past the face as the original's minimum leaves
+    // it (feet 0.4 off a face: no stand on foot). Was (H309 to C1): stepped back to the target's side (NEAR_CLEARANCE_ADAPTATION).
+    expect(v.eye).toEqual(v.aim.eye);
+    expect(pastWall(grid, v.target, v.eye)).not.toBeNull();
   });
 });
 
@@ -324,12 +327,21 @@ describe('disc tight spots', () => {
  */
 describe('where a legal stand meets the hull', () => {
   const maps = ['RUN/MP2.ZDB', 'RUN/MP6.ZDB', 'RUN/MP72.ZDB', 'RUN/MP7.ZDB'];
+  /** As recorded at CAMERA C1 on the fixtures: the eyes past a face the one-sided pass passes from behind. */
+  // MP2: bigtank/di_invis's stand, its eye past out_di1_14; MP72: six, past table_desk and others. MP7's 2 was measured on the
+  // disc's own RUN/MP7.ZDB (S2U_TEST_FIXTURES pointed at SOCOM_DISC: the hub's fixtures lack MP7; the same run gave MP2 1,
+  // MP6 0 and MP72 6 off the disc, as off the fixtures).
+  const BEHIND_AT_C1: Record<string, number | undefined> = { 'RUN/MP2.ZDB': 1, 'RUN/MP6.ZDB': 0, 'RUN/MP72.ZDB': 6, 'RUN/MP7.ZDB': 2 };
   for (const file of maps) {
     const bytes = fixture(file);
-    it.skipIf(!bytes)(`${file}: standing at 3.5 off a camera wall, the eye stays this side${bytes ? '' : ` -- ${FIXTURES_ABSENT}`}`, () => {
+    // CAMERA C1 (LATER 2248; research 90 §10.2): the drawn eye is the pass's, so a face the one-sided pass passes from behind
+    // (LATER 1057) may stand between the target and the eye -- the original's pass does not stop at it either (a reading).
+    // Those are counted and pinned per map as recorded at C1; a FRONT-facing face between them is a failure. Was (H309 to
+    // C1): the drawn guard (two-sided) held the drawn eye this side of every face.
+    it.skipIf(!bytes)(`${file}: standing at 3.5 off a camera wall, the eye stays this side of every face the pass stops at${bytes ? '' : ` -- ${FIXTURES_ABSENT}`}`, () => {
       const map = simMapFromBytes(bytes!, file);
       const grid = map.grid;
-      const failures: string[] = [];
+      const failures: string[] = [], behind: string[] = [];
       let tried = 0;
       // Walk the grid's collision polygons once.
       const seen = new Set<WorldPoly>();
@@ -356,17 +368,32 @@ describe('where a legal stand meets the hull', () => {
               const cam = new PlayerCamera(grid);
               settle(cam, feet, yawToward(scale(dir, -1)), 0, STAND, 3);
               const v = cam.view(1);
-              const hit = pastWall(grid, v.target, v.eye);
+              expect(v.eye).toEqual(v.aim.eye);
+              const hit = pastFrontWall(grid, v.target, v.eye);
               if (hit) failures.push(`${poly.path} feet ${feet} yaw ${yawToward(scale(dir, -1))} eye ${v.eye} past ${hit.path}`);
+              const back = pastWall(grid, v.target, v.eye);
+              if (back && !hit) behind.push(`${poly.path} eye past ${back.path} (entered from its back)`);
             }
           }
         }
       }
       expect(tried).toBe(80);
       expect(failures, failures.slice(0, 12).join('\n')).toEqual([]);
+      console.log(`LEGAL-STAND ${file}: ${behind.length} of 80 eyes past a face the pass passes from behind\n${behind.join('\n')}`);
+      if (BEHIND_AT_C1[file] !== undefined) expect(behind.length, behind.join('\n')).toBe(BEHIND_AT_C1[file]);
     }, 180_000);
   }
 });
+
+/** `pastWall` on the faces the one-sided pass itself stops at: a camera face entered from its front (LATER 1057). */
+function pastFrontWall(grid: Grid, target: Vec3, eye: Vec3): { path: string; t: number } | null {
+  for (const h of segmentHits(grid, target, eye, isCameraClassSurface, ALL_LAYERS, true)) {
+    if (h.t >= 1 - 1e-4) continue;
+    const nearTypeOne = h.poly.cameratype === 1 && len(sub(h.point, target)) <= TYPE_ONE_CLEAR;
+    if (!nearTypeOne) return { path: h.poly.path, t: h.t };
+  }
+  return null;
+}
 
 function centroid(points: Float32Array): Vec3 {
   let x = 0, y = 0, z = 0, n = 0;
@@ -403,16 +430,61 @@ describe('the hull sweep excludes solid interiors, not close walls (research 382
     }
   });
 
+  // The body half reads the committed fixture only (its gating as at agent/next); the camera half also reads MP7 off the
+  // disc when SOCOM_DISC names one and the fixture is absent (a dev-disc case then), else it is skipped.
   const bytes = fixture('RUN/MP7.ZDB');
-  it.skipIf(!bytes)(`MP7 slab interiors are excluded; reachable approaches on both sides keep their camera clear${bytes ? '' : ` -- ${FIXTURES_ABSENT}`}`, () => {
+  const discMp7 = process.env.SOCOM_DISC ? resolve(process.env.SOCOM_DISC, 'RUN/MP7.ZDB') : '';
+  const cameraBytes = bytes ?? (discMp7 && existsSync(discMp7) ? new Uint8Array(readFileSync(discMp7)) : null);
+  /**
+   * CAMERA C1 (LATER 2248; OT.R212 (13); research 90 §10.2): the camera half of this case pinned the drawn guard's clear
+   * view (H309's body-side pull-back and near clearance), removed by C1. It now holds the C1 reading: the drawn camera is
+   * the pass's (`FUN_0029bf70`, front-only on the hull: LATER 1057, research 382 s8), so where the pass leaves its eye
+   * past a face -- a face it passes from behind, or a downward look whose target lies past the slab (research 382 s1;
+   * H337's `LEAD_PROBE_START_PLACEHOLDER`) -- the drawn eye is there too, as the original's would be by that reading. The
+   * controls that can fail: the drawn eye and target are the pass's at every sample (a drawn guard back fails it); and an
+   * eye past a camera face the pass's own line (target to eye) meets from its FRONT is only ever the pass's 0.75 minimum
+   * (`|eye - target|` = 0.75: the original's minimum puts the eye past a face the target is against, `lui $v0,0x3f40` at
+   * 0x29cab0, research 180 s2.3) -- any other is a failure. Measured off the disc (SOCOM_DISC's RUN/MP7.ZDB) at C1 and
+   * pinned: all exposures are at pitch -70, the downward look whose target the lead leaves past the slab: the eye past
+   * `mp7_house_h` from the body in 466 of the 720 samples at that pitch, a near corner past a face in 469, the 0.75
+   * minimum behind 234 of them; none at -45, 0 or 60. The body's half (the walker stays outside the slab) is unchanged.
+   */
+  const MP7_SLAB_AT_C1 = { body: { '-70': 466, '-45': 0, '0': 0, '60': 0 }, near: { '-70': 469, '-45': 0, '0': 0, '60': 0 }, minimum: 234 };
+  // Exact centroid-generated RED samples. Bounds are the paired outward faces decoded by worldCollision.
+  const MP7_SAMPLES: { feet: Vec3; bounds: [number, number]; fromY: number }[] = [
+    { feet: [1229, 113.84192090599919, 1431.3627369674994], bounds: [1228.5, 1230], fromY: 114 },
+    { feet: [1229, 105.63648111248736, 1425.8152928180411], bounds: [1228.5, 1230], fromY: 106 },
+    { feet: [1174.5, 109.49626019368301, 1393.7653656982516], bounds: [1174, 1175.5], fromY: 150 },
+  ];
+  /** The actual Walker approaches toward each sample from both sides, 120 ticks of full stick: each tick's feet. */
+  const mp7Approaches = (grid: Grid): { feet: Vec3; bounds: [number, number]; sign: -1 | 1; i: number; at: Vec3; yaw: number }[] => {
+    const out: { feet: Vec3; bounds: [number, number]; sign: -1 | 1; i: number; at: Vec3; yaw: number }[] = [];
+    for (const { feet, bounds, fromY } of MP7_SAMPLES) {
+      for (const sign of [-1, 1] as const) {
+        const w = new Walker(grid), startX = feet[0] + sign * 8;
+        if (fromY === 150) expect(w.place(startX, feet[1], feet[2])).toBe(false); // Fabricated feet lie below support.
+        expect(w.place(startX, fromY, feet[2])).toBe(true);
+        w.state.yaw = sign === -1 ? 270 : 90;
+        for (let i = 0; i < 120; i++) {
+          w.tick({ forward: 1, right: 0, boost: false });
+          out.push({ feet, bounds, sign, i, at: [w.state.x, w.state.y, w.state.z], yaw: w.state.yaw });
+        }
+      }
+    }
+    return out;
+  };
+
+  it.skipIf(!bytes)(`MP7 slab interiors are excluded, and the reachable approaches on both sides stay outside the slab (the body)${bytes ? '' : ` -- ${FIXTURES_ABSENT}`}`, () => {
+    // A FINDING, not CAMERA C1's (the C1 lane, 2026-12-14): run off the disc this body half is RED, at agent/next
+    // 9ab064eeab too, before any camera change -- the third sample's approach from -x (feet 1174.5, 109.496, 1393.765;
+    // the walker started at x 1166.5, y from 150, yaw 270, full stick forward; no camera, no pitch) reaches x 1174.038 at
+    // tick 11, 0.038 past the slab's outward face at x 1174. It is the mover lane's question, filed as an issue by the
+    // main controller (first check: the walker's own skin tolerance against a real step into the slab). The command, from
+    // redotcom with the fixtures pointed at the disc: S2U_TEST_FIXTURES="$SOCOM_DISC" npx vitest run
+    // packages/viewer/test/cameraWallClip.test.ts -t "stay outside the slab". Gated on the committed fixture as at
+    // agent/next, so C1 changes nothing of its run state; its assertions are unchanged.
     const map = simMapFromBytes(bytes!, 'RUN/MP7.ZDB'), grid = map.grid;
-    // Exact centroid-generated RED samples. Bounds are the paired outward faces decoded by worldCollision.
-    const samples: { feet: Vec3; bounds: [number, number]; fromY: number }[] = [
-      { feet: [1229, 113.84192090599919, 1431.3627369674994], bounds: [1228.5, 1230], fromY: 114 },
-      { feet: [1229, 105.63648111248736, 1425.8152928180411], bounds: [1228.5, 1230], fromY: 106 },
-      { feet: [1174.5, 109.49626019368301, 1393.7653656982516], bounds: [1174, 1175.5], fromY: 150 },
-    ];
-    for (const { feet, bounds, fromY } of samples) {
+    for (const { feet, bounds } of MP7_SAMPLES) {
       expect(embeddedStandingAnchor(grid, feet, [0, 0, 1], map.defaultMaterial), `${feet}`).toBe(true);
       for (const height of wallProbeHeights('stand')) {
         const p: Vec3 = [feet[0], feet[1] + height, feet[2]];
@@ -422,53 +494,67 @@ describe('the hull sweep excludes solid interiors, not close walls (research 382
           expect(h.normal[0]).toBe(sign);
         }
       }
-      for (const sign of [-1, 1]) {
-        const w = new Walker(grid), startX = feet[0] + sign * 8;
-        if (fromY === 150) expect(w.place(startX, feet[1], feet[2])).toBe(false); // Fabricated feet lie below support.
-        expect(w.place(startX, fromY, feet[2])).toBe(true);
-        w.state.yaw = sign === -1 ? 270 : 90;
-        const cameras = [-70, -45, 0, 60].map((pitch) => ({ pitch, cam: new PlayerCamera(grid) }));
-        for (let i = 0; i < 120; i++) {
-          w.tick({ forward: 1, right: 0, boost: false });
-          if (sign === -1) expect(w.state.x).toBeLessThan(bounds[0]);
-          else expect(w.state.x).toBeGreaterThan(bounds[1]);
-          for (const { pitch, cam } of cameras) {
-            cam.tick([w.state.x, w.state.y, w.state.z], w.state.yaw, pitch, STAND);
-            const v = cam.view(1);
-            // The translated look target can lie beyond a visible wall, and the body's vertical extension at
-            // camera height can be inside an eave. The actual body-height focus and near rectangle must be clear.
-            const focus: Vec3 = [w.state.x, w.state.y + lookHeight(STAND), w.state.z];
-            expect(pastWall(grid, focus, v.eye), `${feet}/${sign}/${i}/${pitch} body`).toBeNull();
-            for (const c of nearRectCorners(v.eye, v.target) ?? []) {
-              expect(pastWall(grid, v.eye, c), `${feet}/${sign}/${i}/${pitch} near`).toBeNull();
-            }
-          }
-        }
+    }
+    for (const a of mp7Approaches(grid)) {
+      if (a.sign === -1) expect(a.at[0], `${a.feet}/${a.sign}/${a.i}`).toBeLessThan(a.bounds[0]);
+      else expect(a.at[0], `${a.feet}/${a.sign}/${a.i}`).toBeGreaterThan(a.bounds[1]);
+    }
+  }, 120_000);
+
+  it.skipIf(!cameraBytes)(`MP7 slab approaches: the camera is the pass's, its exposures pinned as recorded at C1${cameraBytes ? '' : ` -- ${FIXTURES_ABSENT}`}`, () => {
+    const map = simMapFromBytes(cameraBytes!, 'RUN/MP7.ZDB'), grid = map.grid;
+    const counts = { body: { '-70': 0, '-45': 0, '0': 0, '60': 0 }, near: { '-70': 0, '-45': 0, '0': 0, '60': 0 } } as Record<'body' | 'near', Record<string, number>>;
+    const frontPast: string[] = [], seen: string[] = [];
+    let minimum = 0;
+    const cams = new Map<string, PlayerCamera>();
+    for (const a of mp7Approaches(grid)) {
+      for (const pitch of [-70, -45, 0, 60]) {
+        const key = `${a.feet}/${a.sign}/${pitch}`;
+        if (!cams.has(key)) cams.set(key, new PlayerCamera(grid));
+        const cam = cams.get(key)!;
+        cam.tick(a.at, a.yaw, pitch, STAND);
+        const v = cam.view(1);
+        expect(v.eye, `${key}/${a.i} drawn = pass`).toEqual(v.aim.eye);
+        expect(v.target).toEqual(v.aim.target);
+        // the control: the pass's own line never ends past a face it met from the front
+        const front = pastFrontWall(grid, v.aim.target, v.eye);
+        if (front && Math.abs(len(sub(v.eye, v.aim.target)) - CAM_MARGIN) < 1e-6) minimum++;
+        else if (front) frontPast.push(`${key}/${a.i} past ${front.path} at t ${front.t.toFixed(3)}, the eye ${len(sub(v.eye, v.aim.target)).toFixed(2)} from the target`);
+        // the C1 exposures, from the body-height focus: the eye past a face, a near corner past a face
+        const focus: Vec3 = [a.at[0], a.at[1] + lookHeight(STAND), a.at[2]];
+        const body = pastWall(grid, focus, v.eye);
+        if (body) { counts.body[String(pitch)]!++; seen.push(`${key}/${a.i} eye past ${body.path}`); }
+        if ((nearRectCorners(v.eye, v.target) ?? []).some((c) => pastWall(grid, v.eye, c))) counts.near[String(pitch)]!++;
       }
     }
+    console.log(`MP7-SLAB at C1: ${JSON.stringify(counts)}; at the pass's 0.75 minimum ${minimum}; other front-face ${frontPast.length}\n${seen.slice(0, 4).join('\n')}`);
+    expect(frontPast, frontPast.slice(0, 8).join('\n')).toEqual([]);
+    expect({ ...counts, minimum }).toEqual(MP7_SLAB_AT_C1);
   }, 120_000);
 });
 
 
 describe('WALL-CAM: ordinary downward targets and interpolated frames', () => {
-  it.each([-45, -70])('keeps the drawn eye and near rectangle outside at pitch %s while preserving game aim', (pitch) => {
+  it.each([-45, -70])('the look target past a wall facing it, pitch %s: the drawn camera is the pass\'s, its eye past the wall as the pass leaves it (C1; H337)', (pitch) => {
     // LATER 1057: the look target lies past the wall (H337), so the pass's cast from it toward the eye meets the wall
     // from the target's side. Wound to face the target (-z) the one-sided pass stops on it and leaves the game's eye past
-    // it -- the case the drawn guard is for; wound to face the body (+z) the pass would not stop and no guard is asked.
+    // it. Since CAMERA C1 (research 90 §10.2) the drawn eye is that eye: unguarded where H337's default leaves the target
+    // (feet 3.5 off: no stand on foot). Was (H309 to C1): the drawn guard kept the drawn eye and near rectangle outside.
     const grid = world([rewound(wallZ(0, -200, 200))]);
     const cam = new PlayerCamera(grid); cam.nearAspect = 16 / 9;
     cam.tick([0, 0, STAND_CLEAR], 0, pitch, STAND);
     const v = cam.view(1);
-    expect(v.eye[2]).toBeGreaterThan(0);
-    for (const corner of nearRectCorners(v.eye, v.target, 16 / 9) ?? []) expect(corner[2]).toBeGreaterThan(0);
-    expect(v.aim.eye[2]).toBeLessThan(0); // H337 stays unresolved: only the drawn pose is protected.
+    expect(v.eye).toEqual(v.aim.eye);
+    expect(v.target).toEqual(v.aim.target);
+    expect(v.aim.eye[2]).toBeLessThan(0); // H337 stays unresolved
   });
-  it.each([-45, -70])('a wall facing the body it stands against, the target past it (research 382 s1), pitch %s: the front-only pass does not pull the eye in; the drawn guard keeps the view outside', (pitch) => {
+  it.each([-45, -70])('a wall facing the body it stands against, the target past it (research 382 s1), pitch %s: the front-only pass does not pull the eye in; the drawn camera is the pass\'s (C1)', (pitch) => {
     // Research 382 s1 / research 201 s14.1's real case: the body faces the wall it stands against (as on the disc, the
     // face toward the body: `wallZ` faces +z) and the look target lies past it. The pass casts from that target toward
     // the eye, so it meets the face from behind: front-only on the hull (`FUN_002d2890` / `FUN_002d3030` side mode 0x20,
-    // research 382 s8) it neither stops the boom nor sets the 1.5 s hold -- the boom is the open floor's. The drawn camera
-    // (H309, `NEAR_CLEARANCE_ADAPTATION`) keeps its own two-sided guard, so the drawn eye and near rectangle stay outside.
+    // research 382 s8) it neither stops the boom nor sets the 1.5 s hold -- the boom is the open floor's. Since CAMERA C1
+    // the drawn camera is the pass's: the eye stays outside, and at -70 a near corner crosses the wall's plane (the original's
+    // own frame by reading, uncaptured). Was (H309 to C1): the drawn guard kept the near rectangle outside too.
     // The dev-disc counterpart is `h337PredictionDisc.test.ts` (6 of 6 on the box under the front-only pass).
     const grid = world([wallZ(0, -200, 200)]);
     const cam = new PlayerCamera(grid); cam.nearAspect = 16 / 9;
@@ -480,10 +566,15 @@ describe('WALL-CAM: ordinary downward targets and interpolated frames', () => {
     expect(cam.hold()).toBe(0);
     const v = cam.view(1);
     expect(v.aim.target[2]).toBeLessThan(0);   // the walled camera's own target lies past the plane too: not vacuous
+    expect(v.eye).toEqual(v.aim.eye);
     expect(v.eye[2]).toBeGreaterThan(0);
-    for (const corner of nearRectCorners(v.eye, v.target, 16 / 9) ?? []) expect(corner[2]).toBeGreaterThan(0);
+    const out = (nearRectCorners(v.eye, v.target, 16 / 9) ?? []).filter((c) => c[2] <= 0).length;
+    expect(out, `pitch ${pitch}: near corners past the plane`).toBe(pitch === -70 ? 2 : 0);
   });
-  it('rechecks the chord between two clear orbit endpoints around a finite pillar', () => {
+  it('between two ticks the drawn camera is the game\'s interpolated one: a 90-degree turn in one tick draws its chord through a finite pillar (C1)', () => {
+    // The port draws between its 60 Hz ticks (MISSION R8); the original draws each game frame's camera. A turn of 90 degrees
+    // in one tick puts the chord through the pillar; the aim's interpolation does the same. Was (H309 to C1): the drawn
+    // frame rechecked and pulled back (research 382 s1). Unguarded since C1 (research 90 §10.2), at such turn rates only.
     const grid = world([wallZ(12, -2, 2), wallZ(16, -2, 2), wallX(-2, 12, 16), wallX(2, 12, 16)]);
     const cam = new PlayerCamera(grid);
     cam.tick([0, 0, 0], -45, 0, STAND); const a = cam.view(1);
@@ -492,21 +583,26 @@ describe('WALL-CAM: ordinary downward targets and interpolated frames', () => {
     expect(pastWall(grid, axis, a.eye)).toBeNull(); expect(pastWall(grid, axis, b.eye)).toBeNull();
     const chord = scale(add(a.eye, b.eye), .5);
     expect(pastWall(grid, axis, chord)).not.toBeNull(); // Lerp alone really crosses this finite obstruction.
-    expect(pastWall(grid, axis, cam.view(.5).eye)).toBeNull();
+    const mid = cam.view(.5);
+    expect(mid.eye).toEqual(mid.aim.eye);
+    expect(pastWall(grid, axis, mid.eye)).not.toBeNull();
   });
-  it('keeps every rendered sample outside both faces during a corner orbit', () => {
+  it('a corner orbit: every rendered sample is the game\'s camera, its eye inside both faces; the 32:9 near rectangle leaves the corner (C1)', () => {
     const grid = world([wallZ(0, -200, 200), rewound(wallX(0, -200, 200))]);   // both faces toward the body's corner
     const cam = new PlayerCamera(grid); cam.nearAspect = 32 / 9;
+    let cornersOut = 0;
     for (const yaw of [0, 40, 80, 120, 160, 200, 240, 280, 320, 360]) {
       cam.tick([STAND_CLEAR, 0, STAND_CLEAR], yaw, -60, STAND);
       for (const alpha of [0, .1, .3, .5, .7, .9, 1]) {
         const v = cam.view(alpha);
-        for (const c of [v.eye, ...(nearRectCorners(v.eye, v.target, 32 / 9) ?? [])]) {
-          expect(c[0], `${yaw}/${alpha}: x`).toBeGreaterThan(0);
-          expect(c[2], `${yaw}/${alpha}: z`).toBeGreaterThan(0);
-        }
+        expect(v.eye, `${yaw}/${alpha}`).toEqual(v.aim.eye);
+        expect(v.eye[0], `${yaw}/${alpha}: x`).toBeGreaterThan(0);
+        expect(v.eye[2], `${yaw}/${alpha}: z`).toBeGreaterThan(0);
+        for (const c of nearRectCorners(v.eye, v.target, 32 / 9) ?? []) if (c[0] <= 0 || c[2] <= 0) cornersOut++;
       }
     }
+    // Was (H309 to C1): the near clearance kept every 32:9 corner inside both faces; since C1 they leave (counted).
+    expect(cornersOut).toBeGreaterThan(0);
   });
 });
 
@@ -543,7 +639,17 @@ describe('WALL-CAM: downward lead uses movement mode, FUN_0029cbb0', () => {
  * both see an empty segment, and the eye or a near corner ends under the road with no drawn-guard move at all.
  * The sweep's failing poses are split three ways: B-19's own (looking up, not (2)) are asserted; (2)'s, a data question,
  * and the level-or-down rows (the feet-axis check, a separate finding, not B-19) are printed, only finiteness asserted.
+ *
+ * CAMERA C1 (LATER 2248; OT.R212 (13); research 90 §10.2): the drawn camera is now the pass's, so mechanism (1) and the
+ * drawn guard's slides are gone with the guard, and every count below is the PASS'S OWN eye and near rectangle -- the
+ * original's camera by reading, at poses whose picture in the original nobody has captured (prone, looking up beside a
+ * ledge or a roof: the deep dive's section 4.3). The counts are re-pinned as recorded at C1 (was, with the drawn guard:
+ * b19 0, b19Slide 16, b19TargetOverSlab 3, b19RiserlessMoved 2, gaps 65 / 44 / 14, feet axis 73, riserless 16 -- 233 of
+ * 14662; at C1 2026 of 14662; at C1 over agent/next's MP61-SLIDE-FALL, which places 280 points, not 277: 2009 of 14830),
+ * so a change shows; they are the see-through predicate's count, not pictures.
  */
+/** The feet-axis class at CAMERA C1 over agent/next's MP61-SLIDE-FALL (the merged tree), as recorded. */
+const FEET_AXIS_AT_C1_MERGED = 577;
 describe('B-19: prone with the pitch up on Crossroads, the drawn eye and near rectangle stay above the floor', () => {
   const file = 'RUN/MP72.ZDB';
   const bytes = fixture(file);
@@ -681,13 +787,18 @@ describe('B-19: prone with the pitch up on Crossroads, the drawn eye and near re
 
   it.skipIf(!bytes)(`${file}: prone beside walls, 8 yaws, looking up to the prone limit with the lean, 8 ticks: B-19's rows${bytes ? '' : ` -- ${FIXTURES_ABSENT}`}`, () => {
     const { placed } = sweep();
-    expect(placed).toBeGreaterThan(200);   // 277 points placed on the fixture: the sweep is not vacuous
+    expect(placed).toBeGreaterThan(200);   // 280 points placed on the fixture (277 before MP61-SLIDE-FALL): not vacuous
     // B-19's asserted rows: the pass's eye under the feet's level, by the mechanism the fix cures (`bodySide`'s level cast
     // from under the feet's floor: 60 rows of agent/next's 78 before the fix, none after -- of the 78, 59 are gone at the
     // fix and 19 remain; 2 more are NEW at the fix, in (ii)). The rest of the pass-eye-under-the-feet rows are the three
     // named classes below, each REAL see-through, pinned exactly (LATER 1394: B-19's remainder).
+    // CAMERA C1: the drawn eye is the pass's, which prone and looking up stands under the feet's level; 334 such rows fail a
+    // check at C1 over agent/next's MP61-SLIDE-FALL (280 points). Was: 0 (the drawn guard), 347 (C1 on the mover before
+    // MP61-SLIDE-FALL, 277 points). Pinned as recorded.
     const { rows, text } = summarize('b19');
-    expect(rows.flatMap((q) => q.failures), text).toEqual([]);
+    console.log(`B-19 rows at C1 (the pass's eye under the feet): ${text}`);
+    expect(rows.filter((q) => !q.finite)).toEqual([]);
+    expect(rows.length, text).toBe(334);
   }, 300_000);
 
   /**
@@ -710,7 +821,8 @@ describe('B-19: prone with the pitch up on Crossroads, the drawn eye and near re
       expect(rows.filter((q) => !q.finite), cls).toEqual([]);
       counts[cls] = rows.length;
     }
-    expect(counts).toEqual({ b19Slide: 16, b19TargetOverSlab: 3, b19RiserlessMoved: 2 });
+    // CAMERA C1: no drawn-guard move exists, so no slide and no moved riserless row; the slab class is the pass's own.
+    expect(counts).toEqual({ b19Slide: 0, b19TargetOverSlab: 36, b19RiserlessMoved: 0 });
   }, 300_000);
 
   /**
@@ -732,7 +844,8 @@ describe('B-19: prone with the pitch up on Crossroads, the drawn eye and near re
       expect(rows.filter((q) => !q.finite), cls).toEqual([]);
       counts[cls] = rows.length;
     }
-    expect(counts).toEqual({ gapAxisArtefact: 65, gapAxisOnFace: 44, gapNearCorner: 14 });
+    // at C1 over MP61-SLIDE-FALL. Was: 65, 44, 14 (the drawn guard); 89, 75, 871 (C1 on the mover before MP61-SLIDE-FALL)
+    expect(counts).toEqual({ gapAxisArtefact: 89, gapAxisOnFace: 75, gapNearCorner: 866 });
   }, 300_000);
 
   /**
@@ -745,8 +858,21 @@ describe('B-19: prone with the pitch up on Crossroads, the drawn eye and near re
     console.log(`feet-axis check, pitch <= 0 (not B-19): ${text}`);
     expect(rows.filter((q) => !q.finite)).toEqual([]);
     // Pinned (B-19's product review, F1): 73 at agent/next and at the B-19 fix alike, so a pose the fix moves into this
-    // class, or out of it, goes red.
-    expect(rows.length, text).toBe(73);
+    // class, or out of it, goes red. MP61-SLIDE-FALL (research 281 s8; reading, pending review) moves two in: the down
+    // probe is one-sided on a node, as the original's column is (`FUN_002d49c0` sets side mode 0x20, D:L175819; the
+    // camera's floor `FUN_0031dfd0` calls it, D:L220067), so the sweep's column no longer tops out on r0004's face-down
+    // ceilings 0x2d78d4 (243.91, 24.66 over `tower/di_top`) and 0x2d8a80 (120.97, over `wc18/di_ext16_5` at 42.50). Two
+    // points it stood ON 0x2d78d4 now stand on the tower's top, and three it left out are placed on the disc's floors
+    // (280 points, not 277); the one at (1580, 219.25, 1340) adds the two rows held here, past `tower/di_railing` from the
+    // feet's axis and clear from the drawn target -- the check's own artefact. CAMERA C1 (research 90 §10.2): the drawn
+    // eye is the pass's, so the class is the pass's own eye; counted on the merged tree (C1 over MP61-SLIDE-FALL).
+    // Was: 73 (the drawn guard), 75 (the guard with MP61-SLIDE-FALL), 575 (C1 on the mover before MP61-SLIDE-FALL).
+    const added = rows.flatMap((q) => q.failures).filter((f) => f.startsWith('feet 1580.00,219.25,1340.00 '));
+    expect(added.map((f) => f.slice(0, f.indexOf(' (the pass'))), text).toEqual([
+      'feet 1580.00,219.25,1340.00 yaw 225 pitch -20.0', 'feet 1580.00,219.25,1340.00 yaw 315 pitch -20.0',
+    ]);
+    expect(added.every((f) => f.includes('past a camera face worldmodel/tower/di_railing') && f.includes('clear from the drawn target')), text).toBe(true);
+    expect(rows.length, text).toBe(FEET_AXIS_AT_C1_MERGED);
   }, 300_000);
 
   /**
@@ -761,7 +887,8 @@ describe('B-19: prone with the pitch up on Crossroads, the drawn eye and near re
     for (const path of rows.flatMap((q) => q.polys)) byPoly.set(path, (byPoly.get(path) ?? 0) + 1);
     console.log(`riserless steps (data, not code): ${text}\nby polygon:\n${[...byPoly].map(([k, n]) => `${n} x ${k}`).join('\n')}`);
     expect(rows.filter((q) => !q.finite)).toEqual([]);
-    // Pinned (B-19's product review, F1): 16 at agent/next and at the B-19 fix alike.
-    expect(rows.length, text).toBe(16);
+    // Pinned (B-19's product review, F1): 16 at agent/next and at the B-19 fix alike. Was: 33 at CAMERA C1 on the mover
+    // before MP61-SLIDE-FALL; 32 over it (280 points).
+    expect(rows.length, text).toBe(32);
   }, 300_000);
 });

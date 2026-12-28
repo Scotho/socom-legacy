@@ -5,7 +5,7 @@ import {
   actorToWorldPoint, BACKBLAST_CONE, BOUNCE_SOUND_SPEED, BACKBLAST_CONE_AXIS_READING, backblastAxis, inCone, BOUNCE_LIFT, decalEntry, GRENADE_BLAST, buildGrid, CROUCH_MOVING_SPEED_SQ, explosionDamage, FIRST_BOUNCE_DAMPING, GAME_FRAME_DT, gridCast,
   heldPower, impactRange, isToss, launchGrenade, M67, materialTable, maxThrowDistance, maxThrowSpeed, parseMotionZar,
   releaseSeconds, throwClipSeconds, HE, AN_M8, MARK141, CLAYMORE, CLAYMORE_COUNT_LIVE_READING, CLAYMORE_RULES, claymoreCone, countsTowardClaymoreLimit, PLACE_CLAYMORE_ANIM, weaponCategory, bouncesByType, flashLevel, blindStrength, BLIND_KEYS, REST_SPEED, SOILS, soilsTable, stepGrenade, stepThrowPower, surfaceMaterial, THROW_ANIMS, THROW_PARAMS,
-  throwableRecord, throwAnim, CHARGE_HIT_RADIUS_PLACEHOLDER, raySphere, VOLATILE_MIN_DAMAGE_READING, VOLATILE_READING, volatileQueues, throwElevation, throwVelocity, materialAnim, parseAnimSets, parseSceneGraph, parseWorldRoot, worldCollision,
+  throwableRecord, throwAnim, CHARGE_HULL_READING, CHARGE_JUDGE_READING, chargeHullsOf, copyRoundDir, rayChargeHull, VOLATILE_MIN_DAMAGE_READING, VOLATILE_READING, volatileQueues, throwElevation, throwVelocity, materialAnim, parseAnimSets, parseSceneGraph, parseWorldRoot, worldCollision,
   type CollisionOwner, type Grenade, type GrenadeEvent, type GridParams, type HullCast, type SurfaceMaterial, type V3, type WorldPoly,
 } from '../src/index';
 
@@ -292,7 +292,8 @@ describe('the flight against a hull (PreTick 0x3ca5a0, HandleBounce 0x3c8f50, Ha
     const smoke = launchGrenade([0, 10, 0], [20, 0, 0], AN_M8);
     const ev = fly(smoke, hull([floorAt(0)]), 45);
     expect(ev.find((x) => x.e.kind === 'explode')!.t).toBeCloseTo(3, 1);
-    expect(ev.find((x) => x.e.kind === 'remove')!.t).toBeCloseTo(40, 1);
+    // HS-049: `Timer2` is counted past the early returns of states 4 and 5 (r0004 D4:L345899-345913, L345937): two frames later.
+    expect(ev.find((x) => x.e.kind === 'remove')!.t).toBeCloseTo(40 + 2 * GAME_FRAME_DT, 1);
     expect(explosionDamage(0, AN_M8)).toBe(0);
     const flash = launchGrenade([0, 10, 0], [20, 0, 0], MARK141);
     expect(fly(flash, hull([floorAt(0)]), 3).find((x) => x.e.kind === 'explode')!.t).toBeCloseTo(1.5, 1);
@@ -546,15 +547,57 @@ describe('the transcribed tables against the game\'s files', () => {
     expect(VOLATILE_READING).toBe('damage queues a detonation');
   });
 
-  // PF-36: the charge's hit sphere (CHARGE_HIT_RADIUS_PLACEHOLDER) and GetDamage's minimum (VOLATILE_MIN_DAMAGE_READING).
-  it("raySphere gives the entry distance of a ray into a sphere within its reach (null for a miss, behind or past the reach); volatileQueues is GetDamage's 1.0 minimum on the base before its x14 (FUN_003c7600 D:L318763-318767)", () => {
-    expect(CHARGE_HIT_RADIUS_PLACEHOLDER).toBe(5);
-    expect(raySphere([0, 0, 0], [1, 0, 0], 100, [50, 3, 0], 5)).toBeCloseTo(50 - 4, 9);
-    expect(raySphere([0, 0, 0], [1, 0, 0], 100, [50, 6, 0], 5)).toBeNull();      // passes 6 off: a miss
-    expect(raySphere([0, 0, 0], [1, 0, 0], 100, [-50, 0, 0], 5)).toBeNull();     // behind the muzzle
-    expect(raySphere([0, 0, 0], [1, 0, 0], 40, [50, 0, 0], 5)).toBeNull();       // past the reach
-    expect(raySphere([0, 0, 0], [1, 0, 0], 100, [2, 0, 0], 5)).toBe(0);          // the muzzle inside it, facing it
-    expect(raySphere([0, 0, 0], [-1, 0, 0], 100, [2, 0, 0], 5)).toBeNull();      // a muzzle inside the radius facing away misses
+  // PF-36: the charge's hit geometry (S2U-285: CHARGE_HULL_READING, was a sphere of 5) and GetDamage's minimum (VOLATILE_MIN_DAMAGE_READING).
+  it("rayChargeHull gives the first face of a charge's polygons a ray crosses within its reach, the model posed at its point and turned by its facing (null for a miss, behind or past the reach); volatileQueues is GetDamage's 1.0 minimum on the base before its x14 (FUN_003c7600 D:L318763-318767)", () => {
+    expect(CHARGE_HULL_READING).toBe('model collision polygons');
+    // A box 2 wide (x), 1 high (y), 0.5 deep in front of its origin (z -0.5..0), open underneath: a claymore's shape.
+    const q = (...pts: number[][]): Float32Array => Float32Array.from(pts.flat());
+    const box = [
+      q([-1, 1, 0], [1, 1, 0], [1, 1, -0.5], [-1, 1, -0.5]),          // top
+      q([-1, 0, 0], [1, 0, 0], [1, 1, 0], [-1, 1, 0]),                // back (z 0)
+      q([-1, 0, -0.5], [-1, 1, -0.5], [1, 1, -0.5], [1, 0, -0.5]),    // front (z -0.5)
+      q([1, 0, 0], [1, 0, -0.5], [1, 1, -0.5], [1, 1, 0]),            // +x side
+      q([-1, 0, 0], [-1, 1, 0], [-1, 1, -0.5], [-1, 0, -0.5]),        // -x side
+    ];
+    const at = [50, 0, 0];
+    // Unturned (no facing): the front at z -0.5; a round down -z from z 10 at the box's middle meets its back first.
+    expect(rayChargeHull([50, 0.5, 10], [0, 0, -1], 100, at, undefined, box)).toBeCloseTo(10, 9);
+    // A shot along +x at height 0.5 through z -0.25 enters the -x side at x 49.
+    expect(rayChargeHull([0, 0.5, -0.25], [1, 0, 0], 100, at, undefined, box)).toBeCloseTo(49, 9);
+    expect(rayChargeHull([0, 1.2, -0.25], [1, 0, 0], 100, at, undefined, box)).toBeNull();     // 0.2 over its top: a miss
+    expect(rayChargeHull([0, 0.5, 0.1], [1, 0, 0], 100, at, undefined, box)).toBeNull();       // 0.1 behind its back: a miss
+    expect(rayChargeHull([100, 0.5, -0.25], [1, 0, 0], 100, at, undefined, box)).toBeNull();   // behind the muzzle
+    expect(rayChargeHull([0, 0.5, -0.25], [1, 0, 0], 40, at, undefined, box)).toBeNull();      // past the reach
+    // Facing +x (the model's -z turned to +x): the box now spans x 50..50.5 and z -1..1, so the same +x shot enters at
+    // x 50 (its back), and a shot along +z at x 50.25 enters its side at z -1; at x 50.6, in front of it, nothing.
+    expect(rayChargeHull([0, 0.5, -0.25], [1, 0, 0], 100, at, [1, 0, 0], box)).toBeCloseTo(50, 9);
+    expect(rayChargeHull([50.25, 0.5, -10], [0, 0, 1], 100, at, [1, 0, 0], box)).toBeCloseTo(9, 9);
+    expect(rayChargeHull([50.6, 0.5, -10], [0, 0, 1], 100, at, [1, 0, 0], box)).toBeNull();
+    // A facing's height is dropped (the turn is about the vertical alone); a vertical one leaves the model unturned.
+    expect(rayChargeHull([50.25, 0.5, -10], [0, 0, 1], 100, at, [3, 4, 0], box)).toBeCloseTo(9, 9);
+    expect(rayChargeHull([50, 0.5, 10], [0, 0, -1], 100, at, [0, 1, 0], box)).toBeCloseTo(10, 9);
+    // One-sided, as the bullet line meets a hull face: a muzzle inside the box strikes nothing, and a round up through
+    // its open underside meets the top from behind -- nothing.
+    expect(rayChargeHull([50, 0.5, -0.25], [1, 0, 0], 100, at, undefined, box)).toBeNull();
+    expect(rayChargeHull([50, -5, -0.25], [0, 1, 0], 100, at, undefined, box)).toBeNull();
+    expect(rayChargeHull([50, 5, -0.25], [0, -1, 0], 100, at, undefined, box)).toBeCloseTo(4, 9);   // down onto its top
+    // chargeHullsOf: each root with collision, by name, its polygons' points; a root without any is left out.
+    const hulls = chargeHullsOf([{ name: 'claymore', collision: box.map((points) => ({ points })) }, { name: 'detonator', collision: [] }]);
+    expect([...hulls.keys()]).toEqual(['claymore']);
+    expect(hulls.get('claymore')).toEqual(box);
+    // CHARGE_JUDGE_READING: the line another console fires its copy of the shooter along -- the body's heading (yaw 0 faces
+    // -z, yaw 90 faces -x), its height the fired line's y truncated toward zero to a 128th (a signed byte), the rest scaled
+    // to a unit line. -0.05 x 128 = -6.4 -> -6/128; 0.999 -> 127/128; a level round stays level.
+    expect(CHARGE_JUDGE_READING).toBe('owner console');
+    const level = copyRoundDir(0, 0);
+    expect(level[0]).toBeCloseTo(0, 12); expect(level[1]).toBe(0); expect(level[2]).toBeCloseTo(-1, 12);
+    const down = copyRoundDir(90, -0.05);
+    expect(down[1]).toBe(-6 / 128);
+    expect(down[0]).toBeCloseTo(-Math.sqrt(1 - (6 / 128) ** 2), 12); expect(down[2]).toBeCloseTo(0, 12);
+    expect(copyRoundDir(0, 0.05)[1]).toBe(6 / 128);               // toward zero both ways: flatter, never steeper
+    expect(copyRoundDir(0, -0.0078)[1]).toBe(-0);                 // under a 128th: level
+    expect(copyRoundDir(0, 0.999)[1]).toBe(127 / 128);
+    expect(Math.hypot(...copyRoundDir(37, -0.6))).toBeCloseTo(1, 12);
     expect(VOLATILE_MIN_DAMAGE_READING).toBe(1);
     expect([volatileQueues(0), volatileQueues(0.99), volatileQueues(1), volatileQueues(2.6), volatileQueues(Number.NaN)]).toEqual([false, false, true, true, false]);
   });

@@ -45,6 +45,13 @@ export const UI_CUE_SOURCE: Readonly<Record<UiCue, 'selection' | 'back' | 'popup
 
 /** The same cue no faster than this (ms): a held D-pad repeats slower, so a fast repeat never stacks the sound. */
 export const UI_SOUND_MIN_GAP_MS = 60;
+/**
+ * AUDIO-CONSTRUCT-GATE mend (4) (R1856; a browser adaptation, ours -- no original: the PS2 has no autoplay gate): where the
+ * gate holds the context, the last cue asked while none exists is kept and played once when it comes, if it is no older
+ * than this; older, dropped. The base made the context inside the click, so its first click's cue sounded; the gate's
+ * ask takes a few milliseconds on a healthy device, and this bound keeps that cue without playing a stale one late.
+ */
+export const UI_SOUND_FIRST_CUE_HOLD_MS_ADAPTATION = 250;
 
 /** A cue rendered: the dry mix, both sides, at its rate. */
 export interface UiVoice { left: Float32Array; right: Float32Array; sampleRate: number }
@@ -106,8 +113,15 @@ export function cueFor(before: CueSnap, after: CueSnap, b: Button): UiCue | null
 
 /** What the player needs; the page hands in the real ones (`liveUiSounds`), a test its own. */
 export interface UiSoundDeps {
-  /** The page's audio context, made at the first gesture (autoplay rules); null where Web Audio is absent. */
-  context(): AudioContext | null;
+  /**
+   * The page's audio context, made at the first gesture (autoplay rules); null where Web Audio is absent; undefined NOT
+   * YET (AUDIO-CONSTRUCT-GATE, `../audioGate`: the device has not answered) -- nothing latched, asked again later.
+   */
+  context(): AudioContext | null | undefined;
+  /** AUDIO-CONSTRUCT-GATE: whether a context is wanted at all -- sounds on and the disc's voices read; absent, always. */
+  wanted?(): boolean;
+  /** AUDIO-CONSTRUCT-GATE mend (4): whether a cue asked with no context is kept (`UI_SOUND_FIRST_CUE_HOLD_MS_ADAPTATION`): where the gate acts. */
+  holdCue?(): boolean;
   /** A cue's sound, off the disc (`discVoices`); null before a disc is there, and for a cue with none. */
   voice(cue: UiCue): UiVoice | null;
   /** Settings > Audio's "Launcher sounds" (CX-52), and the page's own gate (never over a game page). */
@@ -133,47 +147,69 @@ export interface UiSounds {
 export function uiSounds(deps: UiSoundDeps): UiSounds {
   let ctx: AudioContext | null = null;
   let made = false;
+  /** AUDIO-CONSTRUCT-GATE mend (3) (R1849): closed stays closed -- the gate's answer after the close makes nothing. */
+  let closed = false;
   const last = new Map<UiCue, number>();
+  /** AUDIO-CONSTRUCT-GATE mend (4): the last cue asked while no context ran, where the gate acts; played once, if fresh. */
+  let held: { cue: UiCue; at: number } | null = null;
+  const flush = (): void => {
+    const h = held;
+    held = null;
+    if (h && !closed && deps.now() - h.at <= UI_SOUND_FIRST_CUE_HOLD_MS_ADAPTATION) play(h.cue);
+  };
+  const play = (cue: UiCue): boolean => {
+    // A suspended context would queue the cue and play every queued one at once when it resumes: none then.
+    if (!ctx || ctx.state !== 'running') {
+      if (!closed && deps.holdCue?.()) held = { cue, at: deps.now() };
+      return false;
+    }
+    if (!deps.enabled() || deps.hidden()) return false;
+    const t = deps.now();
+    const prior = last.get(cue);
+    if (prior !== undefined && t - prior < UI_SOUND_MIN_GAP_MS) return false;
+    const v = deps.voice(cue);
+    if (!v || v.left.length === 0) return false;
+    last.set(cue, t);
+    try {
+      const buffer = ctx.createBuffer(2, v.left.length, v.sampleRate);
+      buffer.getChannelData(0).set(v.left);
+      buffer.getChannelData(1).set(v.right);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      const gain = ctx.createGain();
+      gain.gain.value = Math.max(0, Math.min(1, deps.volume())) * LISTENING_GAIN_PLACEHOLDER;
+      source.connect(gain);
+      gain.connect(ctx.destination);
+      source.start();
+      return true;
+    } catch {
+      return false;
+    }
+  };
   return {
     unlock() {
+      if (closed) return Promise.resolve();
       if (!made) {
+        // AUDIO-CONSTRUCT-GATE: no context with the sounds off or no disc's voices; a "not yet" (undefined) latches nothing.
+        if (deps.wanted && !deps.wanted()) return Promise.resolve();
+        let c: AudioContext | null | undefined;
+        try { c = deps.context(); } catch { c = null; }
+        if (c === undefined) return Promise.resolve();
         made = true;
-        try { ctx = deps.context(); } catch { ctx = null; }
+        ctx = c;
       }
       const c = ctx;
-      if (!c || c.state === 'running') return Promise.resolve();
-      return c.resume().catch(() => { /* the next gesture tries again */ });
+      if (!c) return Promise.resolve();
+      if (c.state === 'running') { flush(); return Promise.resolve(); }
+      return c.resume().then(flush, () => { /* the next gesture tries again */ });
     },
     running: () => ctx?.state === 'running',
     close() {
+      closed = true;
       const c = ctx;
       ctx = null;
       try { void c?.close?.(); } catch { /* already closed */ }
     },
-    play(cue) {
-      // A suspended context would queue the cue and play every queued one at once when it resumes: none then.
-      if (!ctx || ctx.state !== 'running' || !deps.enabled() || deps.hidden()) return false;
-      const t = deps.now();
-      const prior = last.get(cue);
-      if (prior !== undefined && t - prior < UI_SOUND_MIN_GAP_MS) return false;
-      const v = deps.voice(cue);
-      if (!v || v.left.length === 0) return false;
-      last.set(cue, t);
-      try {
-        const buffer = ctx.createBuffer(2, v.left.length, v.sampleRate);
-        buffer.getChannelData(0).set(v.left);
-        buffer.getChannelData(1).set(v.right);
-        const source = ctx.createBufferSource();
-        source.buffer = buffer;
-        const gain = ctx.createGain();
-        gain.gain.value = Math.max(0, Math.min(1, deps.volume())) * LISTENING_GAIN_PLACEHOLDER;
-        source.connect(gain);
-        gain.connect(ctx.destination);
-        source.start();
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    play,
   };
 }

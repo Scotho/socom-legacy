@@ -1,5 +1,5 @@
 /**
- * LUI-21 (LUI.R8; the owner's exception of 2026-12-09, "Grant the exception and build it"; PRODUCT track, a browser
+ * LUI-21 (PRODUCT track, a browser
  * adaptation with no original -- the original has no overhead picture of a map): the projection of a map's overhead
  * picture, world x/z to a picture pixel and back, and the JSON record beside each picture (`shared/map-overheads/`).
  * Pure: no disc, no DOM, no three -- the render tool (`./map-overheads.ts`) and its page side (`./mapOverheadScene.ts`)
@@ -182,8 +182,7 @@ export interface OverheadRecord {
 
 const ADAPTATION = 'LUI-21 (LUI.R8): our own render of the map from straight above, an orthographic camera fitted to its '
   + 'collision hull, every world and prop draw the map builds at its disc pose, no fog, the clip planes at the hull top and '
-  + 'bottom with the stated clearance; a browser adaptation with no original. Rendered from the disc: game data, kept '
-  + 'under the owner exception (OT.R34, RS.R8; 2026-12-09).';
+  + 'bottom with the stated clearance; a browser adaptation with no original.';
 
 export function overheadRecord(a: {
   map: string; mapName: string; build: string; sourceModified: boolean; hull: OverheadHull; projection: OverheadProjection;

@@ -1,0 +1,8 @@
+# EPH script (tools/eph/script.ts grammar: <t_ms> <input> <pressure>). R4P-203 (walls: the obstacle slot and the wall push; L103, FEEL-M-WALLS), case r4p203-wall-walk.
+# Starts from r0004 save-state slot 18 (M51 worldmodel/guardwall g19733's south face, appflags 4, plane 0.983 x - 0.184 z = 3162.3; the feet at (3826.5, -182.91, 3175.3), yaw 102.6, standing, in control; looked at 2026-12-13, shadow1).
+# Run: probe.ts --build r0004 --state 18 --raise --raise-records 1 --yaw-turns 300:<rel>:1.5 --trials 3 --shots, rel in 0, +30, -30, +60, -60 (the approach angle against the face's inward normal; read the walked heading off the feet).
+# Tests: a walk (lup 0.5) into the face held 3 s: where the body stops (the stand-off, ResolveWallContact r0004 0x0054f0a0's plane limit 1.2, D4:L454622/454626) and whether it slides along the face, then the release.
+# Look: the feet's distance to the plane at rest; the slide speed along it while held; any push back after the release.
+# The probe reads posture +0x174, action, top play, feet, floor normal, velocity per frame; --raise logs the rifle word +0xf74 (raiseWord) and the yaw. The obstacle slot +0x1120 is NOT read by the probe: the push is read off the feet per frame.
+2500 lup 0.5
+5500 lup 0

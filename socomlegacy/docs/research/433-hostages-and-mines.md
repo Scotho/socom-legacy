@@ -299,7 +299,7 @@ PMN at fuse 0 trips in flight inside 10 u, not at 10.5 u).
   CLOSED -- one minute per hostage a SEAL kills, one rise a frame, the code agreeing -- in s0, s6 (with the port's
   timing difference and the wounded hostage), s8, `extraction.ts`'s doc of `PENALTY_COALESCE_READING` (no code),
   research 237 (s3, its row and the capture list), research 101's row (and the HX-1 heading's count, 14 -> 16, the box's
-  `roundLedger.test.ts` finding) and the registry's `objective.extraction.penalty-coalesce`; reading, pending review.
+  another test finding) and the registry's `objective.extraction.penalty-coalesce`; reading, pending review.
 - **A bisect note** (8f's second read, note 8): between 5490bf5093 (`penaltyMinute` per rise) and 6a14da9e34 (the
   re-pin of `roomExtraction.test.ts`'s two kills in one tick) central's `roomExtraction.test.ts` is red; a bisect over
   this branch would stop there.

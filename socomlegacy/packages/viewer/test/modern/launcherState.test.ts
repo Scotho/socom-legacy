@@ -19,7 +19,7 @@ import { dirRequest } from '../../src/discSource';
  * and the refusal, went with the old layout; the page entry publishes the reading, the refusal and the launch's
  * `in-game` (`src/pageEntry.ts` `offerDisc`), and the store is driven directly here where `Startup` drove it.
  */
-vi.mock('../../src/touch', () => ({ touchDevice: vi.fn(() => false) }));
+vi.mock('../../src/touch', () => ({ touchDevice: vi.fn(() => false), wantsTouchControls: vi.fn(() => false) }));
 
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 const html = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../setup/index.html'), 'utf8');

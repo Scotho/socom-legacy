@@ -20,6 +20,18 @@ const T = Date.UTC(2026, 10, 28, 16, 5);
 const fetchOf = (http: number, body: unknown): typeof fetch => (async () => new Response(JSON.stringify(body), { status: http })) as unknown as typeof fetch;
 
 describe('MODERATION-CORE: the login carries its messages to the page once', () => {
+  it('never confirms a deferred batch containing a message the client could not read', async () => {
+    const calls: string[] = [];
+    const service = fetchAccountService(BASE, async url => {
+      calls.push(new URL(String(url)).pathname);
+      return Response.json({ status: 0, ticket: 'tkt', messages: [
+        { id: 3, kind: 'warn', at: T, until: null }, { id: 4, kind: 'unknown' },
+      ] });
+    }, undefined, undefined, { modMessages: () => true, deferMessages: true });
+    expect(await service.login({ name: 'K', password: PW })).toEqual({ status: 0, ticket: 'tkt' });
+    await Promise.resolve();
+    expect(calls).toEqual(['/account/login']);
+  });
   it('a success with messages hands them to the hook and answers the screens as before', async () => {
     const told: unknown[] = [];
     const service = fetchAccountService(BASE, fetchOf(200, { status: 0, ticket: 'tkt', messages: [{ id: 3, kind: 'warn', at: T, until: null, reason: 'invented' }, { bad: 1 }] }),

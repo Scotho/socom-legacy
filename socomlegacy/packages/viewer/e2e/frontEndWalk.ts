@@ -3,6 +3,7 @@ import type { FrontEndWindowHook } from '../src/frontEnd';
 import type { MatchWindowHook } from '../src/matchMount';
 import { installStartupPads } from './startupDevices';
 import { focusGameRow } from './gameRow';
+import { REGISTER_QUESTION, throughPrivacyNotice, USER_AGREEMENT } from './privacyNotice';
 import { SETUP } from './urls';
 
 /**
@@ -78,7 +79,10 @@ export async function open(browser: Browser, port: number): Promise<{ page: Page
   return { page, errors };
 }
 
-/** LOGIN to the SOCOM II ONLINE menu, a new player name registered on the way (NO to the persona form's card save). */
+/**
+ * LOGIN to the SOCOM II ONLINE menu, a new player name registered on the way (NO to the persona form's card save), the
+ * privacy notice read and continued at CONNECT (`./privacyNotice` `throughPrivacyNotice`; the sign-in pair, H546).
+ */
 export async function toOnlineMenu(p: Page, name: string): Promise<void> {
   await at(p, 'dlgNetLogin.rdr', 'login_btn');
   await pressUntil(p, 'Enter', 'DNAS', (s) => s.dialog !== 'dlgNetLogin.rdr');
@@ -103,9 +107,9 @@ export async function toOnlineMenu(p: Page, name: string): Promise<void> {
   await key(p, 'Backspace');
   await popup(p, 'save to the memory card? YES / NO');
   await key(p, 'ArrowRight');
-  await key(p, 'Enter');                                              // NO
-  await until(p, 'dlgNetConnect: the name not found, register it?', (s) => s.dialog === 'dlgNetConnect.rdr' && s.popup);
-  await key(p, 'Enter');                                              // YES
+  // NO, then YES: the login and the registration each held for the privacy notice (`./privacyNotice`).
+  await throughPrivacyNotice(p, name, () => key(p, 'Enter'), REGISTER_QUESTION);
+  await throughPrivacyNotice(p, name, () => key(p, 'Enter'), USER_AGREEMENT);
   await at(p, 'dlgUsagePolicy.rdr', 'YesAccept');
   await pressUntil(p, 'Enter', 'the online menu', (s) => s.dialog === 'dlgWorldOfSOCOM.rdr');
   await until(p, 'the message of the day', (s) => s.dialog === 'dlgWorldOfSOCOM.rdr' && s.focused === 'popup_motd_button' && s.ready);

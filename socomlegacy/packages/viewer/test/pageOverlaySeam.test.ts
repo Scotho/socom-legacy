@@ -164,6 +164,22 @@ describe('MU2-10: what the overlay reads of the page kind (the session and the r
   const mountOf = (s: unknown): FrontEndMount => ({ canvas: document.createElement('canvas'), status: '', session: Promise.resolve(s as never), stop: () => {} });
   const settle = async (): Promise<void> => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
 
+  it('offers ONLINE selection only before CONNECT with no live ticket or round', async () => {
+    let signed = false;
+    const pick = () => true;
+    let covered = true;
+    const fe = { ...feSession('idle'), invite: { covering: () => covered }, lobby: { ...lobby, loggedIn: () => signed }, persona: { onlinePicker: () => pick } };
+    const reads = overlayPageReads({ kind: 'front-end', frontEnd: mountOf(fe) });
+    await settle();
+    expect(reads.onlinePicker()).toBeNull();
+    covered = false;
+    expect(reads.onlinePicker()).toBe(pick);
+    signed = true;
+    expect(reads.onlinePicker()).toBeNull();
+    signed = false; fe.match.phase = 'loading';
+    expect(reads.onlinePicker()).toBeNull();
+  });
+
   it('front end: the game\'s own lobby client once its session is made; a round runs while its match loads or plays', async () => {
     const fe = feSession('idle');
     const reads = overlayPageReads({ kind: 'front-end', frontEnd: mountOf(fe) });

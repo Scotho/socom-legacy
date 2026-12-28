@@ -92,7 +92,7 @@ describe('the two matches\' sources of the lines', () => {
   it('/testroom\'s served round: the ARMORY title bar\'s stand-ins -- the server\'s name (or LOCAL) and the room\'s map', () => {
     expect(servedRoomDetails('US East (Ohio)', 'CROSSROADS')).toEqual({ comeFromLan: false, lobby: 'US East (Ohio)', game: 'CROSSROADS' });
     expect(servedRoomDetails(null, 'CROSSROADS').lobby).toBe(ARMORY_SERVER_NAME_READING);
-    for (const server of ['Craig', null]) {
+    for (const server of ['Scotho', null]) {
       const n = armoryNames({ online: true, server, room: 'FROSTFIRE' });
       expect(servedRoomDetails(server, 'FROSTFIRE')).toEqual({ comeFromLan: false, lobby: n.room, game: n.game });
     }
@@ -104,7 +104,7 @@ describe('the two matches\' sources of the lines', () => {
     expect(servedRoomDetails(null, 'CROSSROADS', { region: 'us-east', lobbyName: 'Night Ops' })).toEqual({ comeFromLan: false, lobby: 'us-east', game: 'Night Ops' });
     expect(servedRoomDetails(null, 'CROSSROADS', { region: 'us-east', lobbyName: null })).toEqual({ comeFromLan: false, lobby: 'us-east', game: 'CROSSROADS' });
     expect(servedRoomDetails(null, 'CROSSROADS', { region: null, lobbyName: 'Night Ops' })).toEqual({ comeFromLan: false, lobby: ARMORY_SERVER_NAME_READING, game: 'Night Ops' });
-    expect(servedRoomDetails('Craig', 'CROSSROADS', { region: null, lobbyName: null })).toEqual({ comeFromLan: false, lobby: 'Craig', game: 'CROSSROADS' });
+    expect(servedRoomDetails('Scotho', 'CROSSROADS', { region: null, lobbyName: null })).toEqual({ comeFromLan: false, lobby: 'Scotho', game: 'CROSSROADS' });
     for (const none of [null, undefined]) expect(servedRoomDetails(null, 'CROSSROADS', none)).toEqual({ comeFromLan: false, lobby: ARMORY_SERVER_NAME_READING, game: 'CROSSROADS' });
     // the frame's other realm hands it: anything not a non-empty string is none
     const odd = { region: 7, lobbyName: '' } as unknown as { region: string | null; lobbyName: string | null };
@@ -193,12 +193,13 @@ describe('the spectators (FUN_0022cc10 D:L80025-80062)', () => {
     expect(SPECTATOR_ORDER_READING).toMatch(/queue head first, then the watchers in join order/);
   });
 
-  it('in SPECTATOR_RGB_READING (115, 115, 115) at alpha 110: the slots\' own colour is unread', () => {
-    expect([...SPECTATOR_RGB_READING]).toEqual([115, 115, 115]);
+  it('in SPECTATOR_RGB_READING, the text object\'s own white (255, 255, 255: FUN_00381750, D4:283168-283170), at alpha 110 (FUN_0022ac30, D4:85470-85478)', () => {
+    expect([...SPECTATOR_RGB_READING]).toEqual([255, 255, 255]);
     const { quads } = scoreboardLayout(PS2, { ...info, rows: [], spectators: ['Zed'] }, SIZES);
     const zed = drawn(quads, 'Zed', SX, 270);
     expect(zed.length).toBe(3);
-    for (const q of zed) expect(q.rgba).toEqual([115 / 128, 115 / 128, 115 / 128, 110 / 128]);
+    // Over 1, as the original's bytes are over 128: the shader's MODULATE clamps after the texel (`./hud`), not here.
+    for (const q of zed) expect(q.rgba).toEqual([255 / 128, 255 / 128, 255 / 128, 110 / 128]);
   });
 });
 

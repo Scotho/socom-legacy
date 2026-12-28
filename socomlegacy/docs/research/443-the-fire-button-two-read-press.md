@@ -123,14 +123,7 @@
   the port's clock, not the console's. Pinned by `viewer test/firePressParity.test.ts` "the MP51 trace". The browser
   spec `viewer e2e/gameplayAudioFollowup.spec.ts` holds each R1 state over at least one step (4 walk ticks), so its
   claim does not rest on the phase.
-- **The room's gate** (`net/fireGate.ts`): re-derived for rounds on whole steps (the "less a tick" and
-  `FIRE_SCHEDULE_SLACK_ADAPTATION`). CPU seats keep today's bounds (§1: the AI bypasses the pad).
-- **The gate's slack, TRIED AND NOT TAKEN** (the main controller e09c6f3d's ruling, 2026-11-17 about 05:05Z):
-  `FIRE_SCHEDULE_SLACK_ADAPTATION` stays 2. Slack 1 passes every honest train at 30, 60 and 144 Hz and on uneven frames,
-  and the bots pass at both. But slack 1 lets a forged every-command claim land 11 rounds where 2 lands 1
-  (`match/test/roomRifleJitterBloom.test.ts` (b)). It is the port's own guard, so it is not changed tonight.
-  `fireCycleTicks` (wait × 60 − 1) is kept: two rounds a wait apart, each named at the tick at or before its step, can
-  still be a tick short.
+- This part isn't published.
 - **The protocol:** 17→18 (`PROTOCOL_VERSION`; LATER 1141 will take the next). No frame changes, so a 17 recording
   decodes under 18 on the live decoders (`match/src/replay/format.ts`; pinned by `match/test/replayFormat.test.ts`'s
   protocol-17 case). **Before any deploy: the page and the match server ship together; a 17 peer and an 18 peer refuse

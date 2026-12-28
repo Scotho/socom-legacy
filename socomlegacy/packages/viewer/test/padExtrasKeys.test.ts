@@ -2,9 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOUND_KEYS_MARKER, ControllerInput, boundKeys, takeBindsNotice } from '../src/controllerInput';
 import { noInput, PAD_BUTTON } from '../src/gamepad';
-import { FEATURE_BINDS_KEY, featureBindsRecord, FEATURE_DEFAULT_BINDS, padBindsRecord, padExtrasKeyOf, parsePadBinds, type PadBinds, type Trigger } from '../src/padExtras';
+import { FEATURE_BINDS_KEY, parseFeatureBinds, featureBindsRecord, FEATURE_DEFAULT_BINDS, padBindsRecord, padExtrasKeyOf, parsePadBinds, type PadBinds, type Trigger } from '../src/padExtras';
 import { MIC_ENABLED_KEY } from '../src/gameMicrophone';
 import { installStreamerHotkey, readStreamer, STREAMER_KEYS } from '../src/streamerMode';
+import { StartMenuKeys } from '../src/startMenuKeys';
 import { SETUP_KEY } from '../src/startupSettings';
 
 /**
@@ -269,3 +270,42 @@ describe('fix round 4: a key released out of sight is never held on', () => {
   });
 });
 
+
+it('BXR-2: Escape defaults to Open start menu, survives storage only there and can be rebound', () => {
+  const esc = { kind: 'key', code: 'Escape' } as const;
+  expect(parseFeatureBinds(null).startMenu).toEqual([esc, null]);
+  const slots = { ...FEATURE_DEFAULT_BINDS, scoreboard: [esc, null], startMenu: [{ kind: 'key', code: 'KeyP' }, esc] } as const;
+  const binds = parseFeatureBinds(featureBindsRecord(slots));
+  expect(binds.startMenu).toEqual(slots.startMenu);
+  expect(binds.scoreboard).toEqual([null, null]);
+});
+
+it('BXR-2: the match consumes one keyboard START on the next frame and leaves editing, blur and blocked input alone', () => {
+  let enabled = true;
+  const keys = new StartMenuKeys(() => enabled);
+  keys.bind(window);
+  try {
+    key('keydown', 'Escape');
+    key('keyup', 'Escape');
+    expect(keys.take()).toBe(true);
+    expect(keys.take()).toBe(false);
+    key('keydown', 'Escape', { repeat: true });
+    key('keydown', 'Escape', { isComposing: true });
+    key('keydown', 'Escape', {}, document.body.appendChild(document.createElement('input')));
+    expect(keys.take()).toBe(false);
+    key('keydown', 'Escape');
+    window.dispatchEvent(new Event('blur'));
+    expect(keys.take()).toBe(false);
+    key('keydown', 'Escape');
+    enabled = false;
+    expect(keys.take()).toBe(false);
+    enabled = true;
+    localStorage.setItem(FEATURE_BINDS_KEY, featureBindsRecord({ ...FEATURE_DEFAULT_BINDS, startMenu: [{ kind: 'key', code: 'KeyP' }, null] }));
+    key('keydown', 'Escape');
+    expect(keys.take()).toBe(false);
+    key('keydown', 'KeyP');
+    expect(keys.take()).toBe(true);
+  } finally { keys.unbind(); }
+  key('keydown', 'KeyP');
+  expect(keys.take()).toBe(false);
+});

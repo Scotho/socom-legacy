@@ -24,17 +24,16 @@ branches, the lobby ARMORY's selection rows (ONL-17, PLAT-34), most maps' own ob
 autostart, the three HDD maps), and the feel values that stand on named placeholders (recoil, spread, reload). Since
 that re-score `main` has landed, not yet in STATUS's count: the launcher's redesign (v0.3.0, PR #521), r0004 as the
 specification for gameplay and the front end (MISSION OT.R97; its rows land one at a time as **reading, pending
-review**, [the r0004 plan](docs/plans/r0004-option-b.md)), the redesigned replay viewer (RV2, PR #637) and an HD
+review**, the r0004 plan), the redesigned replay viewer (RV2, PR #637) and an HD
 texture pack built but held off (HD-HOLD, `ccc46f055`). Outside STATUS's count, as adaptations: the Forge's creator
-(no original, PR #520) and the authored multiplayer CPUs (MISSION OT.R81; STATUS leaves the lobby bots out). Nothing is pre-baked, and the repository holds no game asset beyond the small test
-fixtures RS.R8 allows (H71).
+(no original, PR #520) and the authored multiplayer CPUs (MISSION OT.R81; STATUS leaves the lobby bots out). Nothing is pre-baked, and the repository holds no
+disc files; the one exception is the picture data of two day maps.
 
 SOCOM 2 Legacy is a separate spin-off / sister project of [SOCOM Unzipped](https://github.com/Scotho/socom-unzipped).
 This repository owns its own browser site, research and match server. The repository root is one npm workspace: this
 application and the shared design system in `../shared` ([`../shared/ds`](../shared/ds/README.md)); the inherited
 sister-project landing site and publishing stack have been retired (2026-10-04, OT.R30). Nothing here publishes by
-itself: the deploy files are `deploy/`, and which build a host serves is the owner's (MISSION, OT.R31 with OT.R46 and
-OT.R94). It needs nothing from the recompilation and the recompilation needs nothing from it (see
+itself, and this copy holds no deploy files for a hosted server. It needs nothing from the recompilation and the recompilation needs nothing from it (see
 [What the viewer takes from the rest of the repository](#what-the-viewer-takes-from-the-rest-of-the-repository)).
 
 The project pages -- `/news`, `/roadmap`, `/journey`, `/archive`, `/server` and `/status` -- are Vite inputs of their own
@@ -45,7 +44,7 @@ bootstrap. Add future content through the [typed collection guide](packages/view
 
 **How the page starts.** At the page's base path the first screen is the **console launcher** (CX.R8, the owner,
 2026-10-12: the console layout "becomes the new launcher default"; CX-9, PRs #157 and #158), restyled by the launcher
-redesign of v0.3.0 (PR #521; [its plan](docs/plans/2026-10-26-launcher-redesign.md)) -- a browser adaptation with no
+redesign of v0.3.0 (PR #521; its plan) -- a browser adaptation with no
 original. Its categories are **Profile / Settings / Home / Online / Experiments**, Home the default (LR.R2). The old
 setup page of OT.R28 (its DISC LOADED panel and START GAME) is gone with CX-9b; `<base>setup` is now the plain disc
 page, where an image that opens mounts the front end at once (`packages/viewer/src/pageEntry.ts`).
@@ -53,7 +52,7 @@ page, where an image that opens mounts the front end at once (`packages/viewer/s
 **The disc.** Choose your SOCOM II disc image (.iso) or a folder holding the disc (DA-1, CX-10a) from the disc mark in
 Home's bottom row, which opens the disc's source menu (LR-24, LR.R23; Square on Play opens it too). The Disc row's
 cog (CX-16, CX-19) remains only in the launcher's overlay over a game (`packages/viewer/src/console/state.ts`, the
-source menu's open test; `console/grammar.ts`, LR-23's Square). Any disc but SCUS-97275 is refused (DA-2). It is read in this browser and never uploaded:
+source menu's open test; `console/grammar.ts`, LR-23's Square). Any disc that isn't a retail release of SOCOM II is refused (DA-2). It is read in this browser and never uploaded:
 the launcher extracts it into the browser's storage (DX-1, PR #234), so a later visit starts from it with no prompt
 and asks again only when that storage is cleared (DX-3, PR #239). Home's **Play** then mounts the game's front end:
 the opener's screens and movies, then the main menu (CX-6; OT.R19's menu flow). The remembered-disc and kept-copy
@@ -72,7 +71,7 @@ Sailor, Seal and Custom aiming presets; look speed, acceleration, aiming dead zo
 and fire-rate controls. The original OPTIONS menu also retains CONTROLLER OPTIONS and CONTROLLER PRESETS, editing the same saved settings. Mouse dragging
 sets the nearest percent; controller presses retain the two-percent aiming step. Changes apply live and save to
 the existing memory card; the page reports pending or refused saves. Browser pad calibration and remapping retain
-their per-controller browser profiles. See [the consolidation record](docs/plans/2026-11-08-unified-controller-settings.md).
+their per-controller browser profiles. See the consolidation record.
 
 **COD Modern** puts fire on RT/R2, zoom-in on LT/L2, jump on A/Cross, stance on B/Circle, and reload/use on X/Square. Y/Triangle takes the primary assigned weapon, LB/L1 the secondary assigned weapon, and RB/R1 opens the item menu. LS/L3 changes fire rate; RS/R3 is team chat/talk. It keeps SOCOM's stepped zoom, assigned weapon slots and stance rules, with no added sprint or melee. Explicit Separate-mode stance bindings still take their assigned buttons.
 
@@ -109,14 +108,9 @@ begins (SVC-20b; `packages/viewer/src/console/adapters/mic.ts`).
 `/testroom`, the map viewer and the match with all their parameters, keeps its direct path for development: only the
 disc section shows there, and an image loads at once.
 
-Run `npm run e2e:startup` for the startup checks in Chromium, Firefox, WebKit and emulated Android/iPhone layouts
-(`npx playwright install chromium firefox webkit` installs the matching test engines). Those device layouts and
-synthetic controller/permission tests do not replace testing physical devices. The implementation and validation
-record is in the [startup options plan](docs/plans/2026-10-03-startup-options.md).
-
 The setup page's startup media (the menu movie, its poster and the Crossroads captures under the ignored
-`public/startup/`) is gone with its pipeline (CX-13, 2026-10-17): nothing on any page has read it since CX-9b, so no
-tool makes it and no build ships it, the owner's OT.R34 exception unused. `public/maps` is never copied. The button mapping
+`public/startup/`) is gone with its pipeline (CX-13, 2026-10-17): nothing on any page has read it since CX-9b, so no tool
+makes it and no build ships it. `public/maps` is never copied. The button mapping
 screen's controller drawing is Sony's DUALSHOCK 4 line art (LATER 380, H313); Sony's source and usage notice is in
 `packages/viewer/src/assets/sony/NOTICE.txt` and ships as `licenses/sony-controller.txt`.
 
@@ -158,12 +152,12 @@ a **reading** -- transcribed from the disc or the decompilation and tested -- un
   to do or partial ([`docs/STATUS.md`](docs/STATUS.md); [`docs/MISSION.md`](docs/MISSION.md)), and almost every built
   value is a reading, not yet measured against the original running (STATUS; HUMAN_TASKS H24-H27). There is no
   recovered campaign enemy AI or original online service. Optional authored multiplayer CPUs -- their decisions an
-  adaptation (MISSION OT.R81) -- play Frostfire (MP2) and Vigilance (MP51) respawn games only (`BOT_MAPS`,
+  adaptation (MISSION OT.R81) -- play Frostfire (MP2), Vigilance (MP51) and Desert Glory (MP6) respawn games only (`BOT_MAPS`,
   `packages/match/src/botGates.ts`; B183, PR #606), on a host with the prepared bot
-  navigation graph ([BOTS-LAND](docs/plans/2026-10-24-bots-land.md); setup: [research 364 §2](docs/research/364-authored-multiplayer-bots.md#2-navigation-and-boundaries)). The campaign is out of scope for
+  navigation graph (BOTS-LAND; setup: [research 364 §2](docs/research/364-authored-multiplayer-bots.md#2-navigation-and-boundaries)). The campaign is out of scope for
   now. It does not connect to anyone else's server.
-- **Not a source of game data.** You supply your own disc (the page opens your `.iso` in the browser; nothing is
-  uploaded). The repository ships no archives, textures, models, sounds or code from the game.
+- **Not a source of game data.** You supply your own disc (the page opens your `.iso` in the browser; it is
+  never uploaded). The repository ships no archives, textures, models, sounds or code from the game.
 - **Not affiliated** with Sony Interactive Entertainment or Zipper Interactive.
 
 ## Documentation
@@ -173,33 +167,32 @@ a **reading** -- transcribed from the disc or the decompilation and tested -- un
 | [`docs/MISSION.md`](docs/MISSION.md) | the mission: the scope from boot to online, the sources of truth in order, validation, the campaign out of scope |
 | this README | running it, the controls, what the picture is made of, the known gaps |
 | [`docs/roadmap/`](docs/roadmap/README.md) | the mission as segments and tasks, the owner's calls; [`SPRINTS.md`](docs/roadmap/SPRINTS.md): the order, the two seats, the owner windows |
-| [`docs/HUMAN_TASKS.md`](docs/HUMAN_TASKS.md) | what only the owner can do or decide, with its source and what waits on it |
+| `docs/HUMAN_TASKS.md` | what only the owner can do or decide, with its source and what waits on it |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | the packages, their boundaries, the sim shared by page and server, the front end's packages and its state flow as built, adapting it to another PS2 game |
 | [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md) | every kind of data: where it comes from, the code that reads it, how it was verified; the legal stance |
 | [`docs/PROCESS.md`](docs/PROCESS.md) | the stack and the development process: ground truth, research notes, rulings, AI agents |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | the web project's conventions (the repository's rules are [`../CONTRIBUTING.md`](../CONTRIBUTING.md)) |
-| [`docs/corpus/llms.txt`](docs/corpus/llms.txt) | the same knowledge as structured records for an AI assistant |
 | [`docs/research/`](docs/research/) | the evidence: the web project's research notes, from 71, each citing the disc files and decompiled functions it read |
-| [`docs/specs/`](docs/specs/), [`docs/plans/`](docs/plans/) | the sprints' specs and plans ([the plans' index](docs/plans/README.md)); a plan's Log is the record of every task and number |
+| [`docs/specs/`](docs/specs/), `docs/plans/` | the sprints' specs and plans (the plans' index); a plan's Log is the record of every task and number |
 
 **Start here if you are a new agent or contributor:** read [`docs/MISSION.md`](docs/MISSION.md) first, then
 [`docs/STATUS.md`](docs/STATUS.md) for what is built, the roadmap ([`docs/roadmap/README.md`](docs/roadmap/README.md)),
-and [`docs/HANDOFF.md`](docs/HANDOFF.md) with the open plans ([the plans' index](docs/plans/README.md)) for what is in
-flight; a plan's `## Log` is its live state. The match side's first sprints, kept as the record, are web sprint 5, "the armory" ([plan](docs/plans/2026-09-30-web-sprint-5-armory.md)), and web sprint 4, "the
-arsenal" ([spec](docs/specs/2026-09-30-web-sprint-4-arsenal-design.md), [plan](docs/plans/2026-09-30-web-sprint-4-arsenal.md));
+and `docs/HANDOFF.md` with the open plans (the plans' index) for what is in
+flight; a plan's `## Log` is its live state. The match side's first sprints, kept as the record, are web sprint 5, "the armory" (plan), and web sprint 4, "the
+arsenal" ([spec](docs/specs/2026-09-30-web-sprint-4-arsenal-design.md), plan);
 before them, web sprint 3, "the round"
-([spec](docs/specs/2026-09-29-web-sprint-3-multiplayer-design.md), [plan](docs/plans/2026-09-29-web-sprint-3-multiplayer.md)),
+([spec](docs/specs/2026-09-29-web-sprint-3-multiplayer-design.md), plan),
 web sprint 2, "the SEAL in the world"
-([spec](docs/specs/2026-09-28-web-sprint-2-the-seal-in-the-world-design.md), [plan](docs/plans/2026-09-28-web-sprint-2.md)),
+([spec](docs/specs/2026-09-28-web-sprint-2-the-seal-in-the-world-design.md), plan),
 web sprint 1, "the engine's world" ([spec](docs/specs/2026-09-28-web-sprint-1-the-engines-world-design.md),
-[plan](docs/plans/2026-09-28-web-sprint-1.md)), and the viewer's first design and polish
+plan), and the viewer's first design and polish
 ([design](docs/specs/2026-09-20-web-map-viewer-design.md), [polish](docs/specs/2026-09-26-web-map-viewer-polish-design.md)).
 The byte-level format authority is [`docs/research/72-mp-map-archive-anatomy.md`](docs/research/72-mp-map-archive-anatomy.md),
 and the meaning of every vertex lane is [`packages/mesh/SEMANTICS.md`](packages/mesh/SEMANTICS.md). Comments in the
 code cite research notes by number (`research 84 §3` is a note in `docs/research/` here, from 71 up; `PC research NN` is
 the desktop's, `desktop@be557831:docs/research/`, whose numbers overlap these) and the decompilation's Ghidra function names
 (`FUN_00xxxxxx`). The behaviour every change is checked against, maps and pictures included, is pinned down in the
-Playwright specs under [`packages/viewer/e2e/`](packages/viewer/e2e/) (`npm run e2e`); the viewer's chrome is the s2u
+Playwright specs under [`packages/viewer/e2e/`](packages/viewer/e2e/); the viewer's chrome is the s2u
 design system, read in place from `../shared/ds/` (`index.html` links `/src/ds/index.css`, which
 `packages/viewer/vite.config.ts` aliases there; no copy since 2026-09-29).
 
@@ -226,7 +219,7 @@ brighten, blend) in the order the engine drew them, and puts a fly camera in fro
   SCUS-97275). The viewer needs only those 22 archives, about 224 MB. See the next section for where
   to get them. A player needs neither: since web sprint 1 the page opens the `.iso` itself
   (the setup page's **Choose disc image**, or drop the file on the page; the test room's disc section the same) and reads the archives out of it as ISO9660 in
-  the browser, byte for byte what the served tree would hold, nothing uploaded anywhere.
+  the browser, byte for byte what the served tree would hold; the disc is never uploaded.
 
 ### What the viewer takes from the rest of the repository
 
@@ -262,7 +255,6 @@ Run from `socomlegacy/` (npm finds the workspace root, the repository's, itself;
 | `VIEWER_BASE=/socomlegacy/ npm run build` | the same, to be served under a path prefix (the site's, `/socomlegacy/`) |
 | `VITE_S2U_MULTIPLAYER=off npm run build` | the same, single player: multiplayer off in this build (a local single-player build; see **Multiplayer off** below) |
 | `VITE_S2U_MAP_ALLOWLIST=MP2,MP51 npm run build` | the same, its map picker limited to those maps (the match server reads the same variable; see **The map allowlist** under **Multiplayer server**) |
-| `npm run e2e` | Playwright: loads all three fixture maps, asserts the stats, toggles the overlays, writes screenshots |
 
 CREATE GAME offers RESPAWN on every server that hosts games (OT.R71, the owner 2026-10-22). To play a respawn match
 on the local stack, which needs the served extract above and `SOCOM_DISC` naming the disc directory that contains
@@ -272,7 +264,7 @@ players select READY. The native respawn setting uses one 20-minute round. `--re
 development opt-in before OT.R71) and changes nothing; it and the respawn game work with `--split` too. Ctrl+C in the
 stack's terminal stops its own children.
 
-**The page and the test room** (the owner, 2026-10-04, OT.R19 in [the online path's plan](docs/plans/2026-10-02-online-path-target.md):
+**The page and the test room** (the owner, 2026-10-04, OT.R19 in the online path's plan:
 "the default load is the menu flow now"). At its base path (`http://localhost:5173/`, `/socomlegacy/` on the site) and
 every path under it but `/testroom` (and, on a development build, `/playtest`), the page is the game's front end alone -- the opener, the menus, the online path, the
 address's path following the menus (`/main`, `/main/online`, ...; [research 129](docs/research/129-the-menu-flow-routes.md))
@@ -317,34 +309,10 @@ last 1,024 combat reports the room sent this page and how many were let go (`doc
 | `npm run dump-sounds -- MP2 [dir] [.STEP_STONE ...]` | a map's 989snd sounds rendered to WAV, with each one's length, peak and RMS (`docs/research/81-sounds.md` §11) |
 | `npm run export-gltf -- RUN/MP2.ZDB` | one map's world mesh to a `.glb`, for Blender or a glTF validator |
 
-**The playtest room** (web sprint 33, [the design](docs/specs/2026-10-06-playtest-and-replay-design.md); a playtest
-instrument with no original, a development build's only): with `?devmode&playtest=<the session service's socket>` the
-page shows a build-context badge, **Mark this moment** (F8, the button, a pad chord placeholder) keeps the frame, a
-clip from a rolling video buffer and the telemetry, and the page's own room is recorded as `.s2r` replay segments
-(research 240, 241). The session service is `npx tsx packages/playtest/src/cli.ts start [--map <name|stem>] [--online]`
-from `socomlegacy/` (research 242): it resolves the target to a commit, starts the dev server and the browser on its own
-ports, keeps everything under the git-ignored `socomlegacy/.playtest/<session>/`, prints the ready sheet and closes after 45
-minutes without input. The match server records every room when `REPLAYS_DIR` is set (`packages/server`, research
-240 §6). Web sprint 34 added the session's verbs (`observe`, `note`, `state`, `decide`, `close`, `export`, `handoff`,
-`dispose`), the live media-first report and the durability gate (`docs/playtests/`, research 242, 243, 246, 247). Web
-sprint 35 added the **replay mode** (`/testroom?devmode&replay=<a segment's localhost URL>`: a recorded segment drawn
-as a spectator sees a match -- play, pause, 0.25-4x, step, seek, the spectator's three modes; research 244), the replay
-embedded in the closed session's report with a seek per observation and a timeline, **fix now** (`formalise`,
-`fixnow`, `fix`: a prepared branch and brief, five result states) and the **focused retest** (`start --retest <obs>`,
-`confirm`: human confirmation as its own evidence kind; research 243 §6-7). Web sprint 36 records **every hosted match** when `REPLAYS_DIR` is set (`packages/server`: a
-`.s2r` and a sidecar per match, swept by `REPLAYS_BUDGET_MB` and `REPLAYS_KEEP_DAYS`, listed and fetched at `/replays` and
-`/replays/<id>` by its participants' accounts and the operator; research 245); where players find them is the owner's
-row, and until then the test room's replay mode opens a hosted one by its URL. Web sprint 37 made the tooling one
-command: `start --online` launches its own match server with the session's own accounts (`DATA_DIR` under the session),
-both servers and the printed link on loopback (`127.0.0.1`), one account per window; a page on another server is warned
-and its segment marked "not recorded"; `words` keeps what the player says after the close; `close --dir` closes a
-session whose process died (`abandoned`); a replay's seek restores the state at the target, but for the hostages, a running dance and a placed charge (research 243 §9, 244 §7, §7.2).
-
 ### Deploying
 
 `dist/viewer/` is a static site. The page reads the visitor's own disc image in the browser and asks the server for no
-game data: OT.R34's exception, the setup page's background video, is unused since CX-13 (no build ships it), and since
-OT.R94 no public host serves the extracted maps. On a development build `?devmode` reads a `maps/` directory beside it instead, holding what `extract-maps`
+disc file. On a development build `?devmode` reads a `maps/` directory beside it instead, holding what `extract-maps`
 wrote from your own disc (`maps/index.json`, `maps/RUN/*.ZDB`, and since web sprint 2 `maps/RUN/READERC.ZAR` and
 `maps/RUN/ZWEAPON.ZAR`, the SEAL's tuning and the weapon table; with the sound, `maps/RUN/SOUNDRDR.ZAR` and
 `maps/RUN/SOUNDS/BNKSTORE.ZAR`, and `maps/RUN/IRX/LIBSD.IRX` for the SPU2's reverb presets). The archives are the game's and are never part of the build. The sound banks are read
@@ -352,14 +320,13 @@ wrote from your own disc (`maps/index.json`, `maps/RUN/*.ZDB`, and since web spr
 67 MB store -- so the server must answer HTTP `Range` requests
 (nginx and Vite do); one that does not still works, fetching the whole store.
 
-The standalone static serving example is in `../shared/deploy/site/`. The match server's and the hosts' deploy files
-are `deploy/`; which build a host serves, and where, is the owner's (MISSION, OT.R46, OT.R94). No disc archive is ever
-part of a build or a deploy.
+This copy holds no deploy files for a hosted server. To let friends in from other computers, follow [Play with friends](docs/FRIENDS.md).
+No disc archive is part of a build.
 
 **Multiplayer off: `VITE_S2U_MULTIPLAYER=off`** (owner, 2026-09-30: SOCOM Legacy goes out on the site "in its current
 state with multiplayer disabled"; `packages/viewer/src/multiplayer.ts`). One build-time switch, on unless it says `off`
 (`0`, `false` and `no` too): `npm run dev` and a plain build keep multiplayer; a static-only build is
-`VITE_S2U_MULTIPLAYER=off npm run build` (the old site's publishing script is retired, OT.R30; socomunzipped.com is served from Scotho/socom-unzipped, OT.R31). **Multiplayer is off in that build**: the settings' **Online** section
+`VITE_S2U_MULTIPLAYER=off npm run build` (the old site's publishing script is retired, OT.R30). **Multiplayer is off in that build**: the settings' **Online** section
 (the switch, its line, the name) is not in the page; the panel's kicker is the plain title `Socom 2 Legacy`, with no PLAYERS
 ONLINE count; the `/rooms` poll never starts, so the page asks nothing of a match server;
 `online=`, `mp` and `server=` in the address are ignored and taken out of it; no match server is ever joined; and both
@@ -368,10 +335,6 @@ server's room run in the page, `packages/viewer/src/net/loopback.ts`) stays: it 
 WEAPON EXCHANGE and its `loadout` request included, which go to that room and never to a socket
 (`test/multiplayer.test.ts`). Set the multiplayer flag explicitly for each future release; the project pages
 deploy nothing.
-
-**Deploy the viewer before the maps.** Since web sprint 2 `index.json` is `{ maps, common }` -- the map list and
-the shared archives -- rather than a bare array. The new viewer reads both forms; an old viewer fails on the new
-index. So a server moving to web sprint 2 takes `dist/viewer/` first and the re-extracted `maps/` after it.
 
 ## Layout
 
@@ -387,8 +350,7 @@ Everything below is relative to `socomlegacy/`.
 | `packages/viewer` | the Vite app: renderer, shading graph, fly camera, map picker, overlays, diagnostics panel, the Playwright e2e |
 | `packages/central`, `packages/match`, `packages/host` | the multiplayer server, split by the server split (`docs/plans/2026-10-17-server-split.md`, landed by PR #296): `match` the rooms and the game (one process a game after SA-7), running the viewer's shared sim (`packages/viewer/src/sim.ts`), classic and, since OT.R71, respawn (`RESPAWN_RULES_ENABLED` on); `central` the services, the lobby, the store and the process's entry (`src/main.ts`); `host` a community host's supervisor (Node, `ws`; `src/main.ts`, `src/supervisor.ts`): its node key, its door and the games it runs |
 | `tools/` | the extractor, the dump/export tools, the comparison instruments, the release sweep, the bot load test, `build-corpus.ts` |
-| `docs/research/`, `docs/corpus/` | the research notes (from 71) and the AI-readable corpus built from them (`llms.txt`, `records.jsonl`, `sections.jsonl`) |
-| `deploy/` | the multiplayer server's Docker image, Compose with Caddy, systemd unit and `deploy.sh` |
+| `docs/research/` | the research notes (from 71) |
 | `docs/specs/`, `docs/plans/` | the viewer's own design specs and plan, kept here rather than in the repository's `docs/superpowers/` so the recomp's agents do not have to read past them |
 | `public/maps/`, `test-fixtures/` (ignored) | your extracted game data; never committed |
 
@@ -402,8 +364,7 @@ nothing else -- no sources, readings or debug keys, which live in this README's 
 (`viewer/src/controlsList.ts`, `padControlGroups`, `controlGroups`, `chooseTab`). The Mouse & Keyboard tab describes a local
 build: a release build has no keyboard input (OT.R29) and no mouse look (OT.R38, "Controller only": no pointer lock, no
 locked click, no mouse drag, no Mouse look section), so there its keys and its mouse do nothing; a finger's drag on a touch
-screen still looks, at most at the full stick's rate (a browser adaptation, OT.R38). In a match the room holds every
-look to the stick's law whatever the input (research 223 §8).
+screen still looks, at most at the full stick's rate (a browser adaptation, OT.R38).
 
 **Playing as a SEAL is reCOM mode**, the settings' **Mode** switch (**Explore** / **Play**, owner 2026-09-29). In
 reCOM mode the page also has walk mode, the SEAL's body, the rifle, the HUD, the Sound and Mouse look sections and the
@@ -437,8 +398,7 @@ site's; **Multiplayer off** under **Deploying**) there is no **Online** section,
 "Multiplayer · off in this build".
 
 The panel's first line is **PLAYERS ONLINE** (owner, 2026-09-29; `packages/viewer/src/playersOnline.ts`): the players --
-not the watchers, the Explore pages that only look on -- in the matches of the Shared service -- a deployed page's own
-origin's `/rooms`, a local page's local stack's (TRS-1, TRS-2; `sharedRooms`) -- or on the local server (`http://localhost:8787/rooms`) when Online is Local. It
+not the watchers, the Explore pages that only look on -- in the page's own site's matches (its `/rooms`) or on the local server (`http://localhost:8787/rooms`) when Online is Local. It
 shows a dash while the count is not known (the server not answering), never 0. The **Map** picker says the same count
 after a map's name when anyone is on it (`FROSTFIRE · Suppression (MP2) · 3 playing`; nothing for none), in the option's
 own text, so a screen reader hears it with the map. The page asks about every 20 s while it is visible, not at all while
@@ -458,7 +418,7 @@ The settings, in the panel's order:
 | **Picture** | Modern (fits your screen) · PS2 (640x448 on 4:3) | `view=modern` · `view=ps2` | `s2u.viewer.look` |
 | **Mouse look** (Play; a local build only, OT.R38) | sensitivity 0.05-4x (1x); invert up / down (off); equal up / down (off) | -- | `s2u.viewer.mouseLook` |
 | **Sound** (Play) | volume 0-100% (100%); mute (off) | -- | `s2u.viewer.volume`, `s2u.viewer.muted` |
-| **Online** | Off · Shared (a deployed page's own origin's `/ws`; on a local page the local stack's, `ws://127.0.0.1:5340/ws`, `npm run dev:stack`; TRS-1, TRS-2, `packages/viewer/src/online.ts`) · Local (`ws://localhost:8787/ws`, `npm start -w @s2u/central`; offered only on a local page) | `online=off` · `shared` · `local` | `s2u.viewer.online` |
+| **Online** | Off · Local (`ws://localhost:8787/ws`, a server on this computer; offered only on a local page) | `online=off` · `local` | `s2u.viewer.online` |
 | **Your name** (Online) | up to 30 characters; blank is the game's `Player####` guest name | -- | `s2u.mp.name` |
 | **Advanced** | the developer's diagnostic switches, lighting and fog | -- | not remembered |
 
@@ -468,16 +428,13 @@ first visit. The fold of the panel itself is remembered (`s2u.viewer.panelOpen`)
 
 **Shareable links** (owner, 2026-09-29; `viewer/src/shareUrl.ts`; at `/testroom` since OT.R19). The page's state lives in its address and follows every
 change (`history.replaceState`: no reload, no history entries), so copying the address bar gives a friend the same setup:
-`mode=play` or `mode=explore`, `map=MP2`, `view=modern` or `view=ps2`, `online=off`, `shared` or `local`. On load the
+`mode=play` or `mode=explore`, `map=MP2`, `view=modern` or `view=ps2`, `online=off` or `local`. On load the
 address beats what the browser remembers; a setting the address leaves out takes the remembered choice, which is then
 written in. A value the page does not know is ignored. `devmode`, `mp`, `server=`, `lag=` and `loss=` work as before
 and pass through untouched (never added), and so do `fly` and `kit=` with `devmode` (without it they are ignored and
 taken out); `server=` (or `mp`) beats `online=` and implies it. `rules=classic` or `rules=respawn` (OT.R71) picks the
 match's rules ahead of the test room's remembered Rules choice, and passes through untouched. The retired `redotcom`
 parameter has no effect and is taken out.
-A link with `online=shared` drops the friend into the same map's match -- as a player with `mode=play`, watching with
-`mode=explore`.
-
 **Online** joins the map's match on that server: in reCOM mode as a player, in the map viewer as a spectator who watches
 (Space follows the next player, V the free camera) and never takes a player's place. The line under it says what the
 connection is doing -- connecting, online and the number of players, or "server unreachable" and when it retries (2, 4,
@@ -489,8 +446,8 @@ posts "There must be players on both teams to launch" (the original's lobby line
 connection closed before its welcome, with the reason (`msg: 'refused'`, `msg: 'closed before welcome'`).
 
 **Local is offered only on a local page** (owner, 2026-09-29): a page served from `localhost`, `127.0.0.1`, `[::1]` or a
-`.localhost` name shows Off · Shared · Local; anywhere else -- a deployed build -- the Local option is not rendered at
-all, the switch shows Off · Shared, and an `online=local` link or a remembered Local falls back to Off (written back
+`.localhost` name shows Off · Local; anywhere else -- a deployed build -- the Local option is not rendered at
+all, the switch shows Off, and an `online=local` link or a remembered Local falls back to Off (written back
 into the address as `online=off`).
 
 ### Flying (Explore; in Play only with `?devmode`)
@@ -812,8 +769,10 @@ Settled on 2026-09-26 (the polish spec linked at the top):
   blended twin, `viewer/src/lodFade.ts`). The "scaled" range `GetScaledRangeSquared`, a stub in reCOM,
   is SOCOM II's range squared over the magnification on screen (`FUN_00290aa0`; `LOD_SCALE_READING`), so
   at 9x the bands act as if the camera were 3x closer; night vision and the binoculars push the fog's far
-  end and the far clip out by 200 units, every scope by 300, restored on leaving (`FUN_001f1470`;
-  `VIEW_RANGE_EXTRA_READING`). The world takes both as the frame's render view (`zoom.ts` `renderView`);
+  end and the far clip out by 200 units, every scope but a thermal one by 300, restored on leaving (`FUN_001f1470`;
+  `VIEW_RANGE_EXTRA_READING`); a thermal scope ends at the map's own range, which its lens animation puts back
+  (r0004 `FUN_00292980`; reading, pending review; research 232 §2). The world takes both as the frame's
+  render view (`zoom.ts` `renderView`);
   the two frame loops pass it once their one-line wiring lands (research 232 §7), plain range until then.
   The last copy at a spot stays drawn at every range by the owner's word (H92), where the game culls it.
 - **Facades face the camera because the disc says so.** `m_facade` (node flags bits 8-9) marks the
@@ -938,7 +897,7 @@ firearm model of the map's weapon library, decoded once with the map, built on f
 (`IconTextureName`); 2X doubles the firearms' magazines, at most ten (`FUN_005c75f0`, research 94 §A7). A pick (WEAPON
 EXCHANGE, above; the hook's `setLoadout`) waits for the next spawn -- in classic, the next round. The match's room owns
 the kit (W4.R6): it replays the picks, holds the kit, keys its rate, reload lock, cone, damage and falloff by the player's
-own slot records -- never the page's claim -- the arsenal read from `SOCOM_DISC` at the server's start; the others are
+own slot records, the arsenal read from `SOCOM_DISC` at the server's start; the others are
 drawn with the kit their spawn named and the item their body holds. Without `ZWEAPON.ZAR` the kit is the baked M4A1
 SD and Mark 23 of before. **The equipment follows the loadout** (web sprint 4 M7, research 94 §C4-§C5): the pouch is the
 three equipment slots' (`viewer/src/equipment.ts`); the LAW and the RPG-7 are raised from their slot and fire their
@@ -1061,8 +1020,8 @@ of the ELF -- the ammo box's `newweapnbkrnd.tif` over x -10..160, y 364..439, th
 
 `public/maps/` is git-ignored, and so is everything the tools write into it and into `test-fixtures/` —
 archives, PNGs, `.glb` files and Playwright screenshots — regenerated from your disc by `npm run extract-maps`
-and never committed. The one exception is `test-fixtures/`' small committed tier that RS.R8 allows (H71; its
-list is `test-fixtures/MANIFEST.json`); nothing else from the disc is in the repository. SOCOM II: U.S. Navy SEALs and all of its assets — models,
+and never committed. The repository holds no disc files; the one exception is the picture data of two day maps
+(`packages/viewer/src/variants/data/`). SOCOM II: U.S. Navy SEALs and all of its assets — models,
 textures, maps, audio — are the property of Sony Interactive Entertainment, developed by Zipper
 Interactive. This project is not affiliated with, endorsed by, or connected to Sony Interactive
 Entertainment.
@@ -1093,6 +1052,11 @@ on `/ws`, all on one port. It reads `RUN/` (`MP*.ZDB`, `MOTION_P.ZAR`,
 `READERC.ZAR`) from `SOCOM_DISC`, your own copy of the disc, which it never serves. It plays every map that copy
 holds, or those of them `MAPS` names (OT.R45: the default list is what CREATE GAME offers, not a wall).
 
+To play on this computer, use `npm run play:all` from the repository root ([setup guide](docs/SETUP.md)); for friends on
+other computers, follow [Play with friends](docs/FRIENDS.md). The command below starts the server alone. Without more
+settings nobody can sign up on it, and the test room's online rooms are off. It listens on all of the computer's network
+addresses unless `HOST` names one.
+
 ```
 SOCOM_DISC=/path/to/disc npm start -w @s2u/central        # PORT 8787; MAPS, IDLE_KICK_MS, ROUND_SECONDS, MAX_ROUNDS, RULES, SERVER_NAME, TRUST_PROXY
 ```
@@ -1105,18 +1069,16 @@ the switch, on; a test may turn it off. Split hosts say they play respawn, and c
 one that does (a host of the release before would play it classic). `MAX_ROUNDS` is the game's `mp_max_rounds` (11,
 the create-game default): the match length and the count the round-start banner shows.
 
-Join from the viewer with Settings > Online > **Local** (this server on its default port), or with
+Where the test room's online rooms are on (the server says so when it starts), join from the viewer with Settings > Online > **Local** (this server on its default port), or with
 `/testroom?mode=play&mp&server=ws://localhost:8787/ws` (`wss://` behind TLS). A hello with `watch: true` (the map viewer's) joins
 as a spectator outside the queue: never promoted, sharing the spectators' room with it.
 
-To run it on a host, `deploy/` holds a Dockerfile (an esbuild bundle in a slim Node 22 image, build context the repository root), a
-compose file with Caddy for HTTPS, a systemd unit for the no-Docker case, and `deploy.sh`. The owner's steps, the
-Lightsail size and the firewall are in [`deploy/README.md`](deploy/README.md). The disc is mounted read-only at run
-time and is never part of an image.
+To let friends in from other computers, follow [Play with friends](docs/FRIENDS.md). This copy holds no Docker or systemd files.
+Your disc is never part of a build.
 
 ### Playing a match
 
-Choose Settings > Online (Shared, or Local on a local page) in reCOM mode, or open the test room with `/testroom?mode=play&mp` (the
+Choose Settings > Online (Local, on a local page) in reCOM mode, or open the test room with `/testroom?mode=play&mp` (the
 server at this page's host, `/ws`) or `/testroom?mode=play&mp&server=wss://host/ws`, on the map you want: each map is its own match. The page joins as a SEAL or a Terrorist by the game's join rule (research 91
 §7); past 16 players it spectates, and is moved in, first come first served, when a place frees up.
 
@@ -1186,8 +1148,7 @@ version refuse each other at the hello, and the old page shows the original's ve
 plan's PV-1) carries the player's view's tail, [research 402](docs/research/402-the-players-view.md) section 3: three
 bytes after the command's last -- the page's view state, the scope's sway x and y (a command 15 -> 18 bytes) -- and
 three after the body's `peek` -- the view state with the owner's command clock, and the sway (a body 52 -> 55); the page
-fills the command's, the room the body's from the seat's last live command, zeroed only for a player on the body's other
-side. A `.s2r` of protocol 11 to 15 plays on the frozen 15 decoders
+fills the command's, the room the body's from the seat's last live command. A `.s2r` of protocol 11 to 15 plays on the frozen 15 decoders
 (`packages/viewer/src/net/codecV15.ts`). Protocol 15 (PROTO-15, V19.R10, 2026-11-11) changes no
 frame: the mover's rules moved -- LADDER-CLIMB's ladder mounted on the Action press, AIR-PROBE's frame-end floor probe,
 STEEP-LAUNCH's push -- and a 14 side and a 15 side would step differently from the same commands; a `.s2r` of protocol
@@ -1220,8 +1181,7 @@ the kit; a `shot` names its item; a kill line names the weapon by its `DisplayNa
 which build a public host serves is the owner's (MISSION, OT.R94).
 
 `?lag=100&loss=2` runs the page's latency and
-loss injector (ms each way, % of frames). `npx tsx tools/mp-bots.ts --spawn-server --disc test-fixtures` measures a
-server under 16 bots and 8 spectators.
+loss injector (ms each way, % of frames).
 
 ### The map allowlist
 
@@ -1233,29 +1193,3 @@ with it, and the picker never offers a map the server refuses; `MAPS`, the serve
 deploy's `env.example`), may be set beside it only to the same maps, and a token that is no map stem stops the server.
 The picker shows each map's own label either way. From Chris's browser-beta-v5, where it held his LAN package to the
 three maps he had checked.
-
-### LAN playtest (a developer tool)
-
-`tools/lan-playtest.ts` plays a match between two computers on one home network, on our match server (a browser / LAN
-adaptation with no original, from Chris's browser-beta-v5 launcher; not a player-facing package, and no ZIP):
-
-```
-npx tsx tools/lan-playtest.ts host --disc /path/to/disc [--maps MP2,MP51] --build   # the computer with the disc
-npx tsx tools/lan-playtest.ts join --address <an address host printed> [--maps MP2,MP51] --build
-```
-
-`host` checks the disc for what the server reads, starts `packages/central/src/main.ts` on port 8787 of every interface
-with the allowlist, and prints its home-network addresses; `join` takes one of them -- an address on the home network
-only (10/8, 172.16/12, 192.168/16, 169.254/16), so the tool reaches our own server there and nothing else -- and checks
-the server's `/health`. Each then serves the viewer it built (`--build`: `dist/lan-playtest/`, with the same allowlist
-and no `/rooms` poll) on `127.0.0.1:5174` only: GET and HEAD, nothing outside the site, `no-store`, and a CSP that lets
-the page reach itself and the host's server alone. It prints the page's address and what to do: choose your own disc
-image, take a seat (the ARMORY, on the seat only), alive swap in game (R2's item menu, L1 / L2 or `1` / `2` the main
-weapon / sidearm), and dead use WEAPON EXCHANGE, as in any match. The host's server runs with the combat report on
-(`COMBAT_REPORT=1`, research 127: each hit, miss and refusal to its own players only, saved in the `&devmode` playtest
-report); `host --no-combat-report` leaves it off, and the ready message says which. `--map`, `--port`, `--site-port` and
-`--no-open` are in the tool's header. While it runs, the host's `/metrics` answers on the home network too; `host --loopback` binds the
-server to 127.0.0.1 instead (both seats on one computer: `join --address 127.0.0.1` with another `--site-port`, and
-without `--build`, which would empty the `dist/lan-playtest/` the host is serving). The page each player opens is the test room, `http://127.0.0.1:5174/testroom?mode=play&map=...&server=...` (OT.R19: the
-base path is the menus, and the site's server answers `/testroom` with the built page). The browser it opens is the bare site address, which redirects to that play address (cmd.exe would split
-the full one at its `&`).

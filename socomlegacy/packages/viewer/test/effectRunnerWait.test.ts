@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { EffectOp, EffectProgram } from '@s2u/scene';
+import { GAME_FRAME_DT, type EffectOp, type EffectProgram } from '@s2u/scene';
 import { EffectRun, WAIT_EQUALITY_HOLD_READING, COUNTED_WAIT_FRAME_READING, type EffectHost } from '../src/effectRunner';
 
 /**
@@ -47,7 +47,7 @@ function run(ops: EffectOp[], ticks: number, dt: number | ((k: number) => number
 describe('LATER 1426: the shared runner WAIT, in the original form (research 89 s1)', () => {
   it('names its two readings', () => {
     expect(WAIT_EQUALITY_HOLD_READING).toBe(1e-9);
-    expect(COUNTED_WAIT_FRAME_READING).toMatch(/tick/);
+    expect(COUNTED_WAIT_FRAME_READING).toMatch(/game frame/);   // H494 (the owner, 2026-12-13): not the port's tick
   });
 
   it("D1: a WAIT reached with dt > 0 (after a LOOP's restart) accrues from the tick it begins in", () => {
@@ -81,8 +81,9 @@ describe('LATER 1426: the shared runner WAIT, in the original form (research 89 
   });
 
   it('D3: a counted wait leaves dt whole for the next timed command', () => {
-    const r = run([frames(2), timed, mark(1)], 5);
-    expect(r.at(1)).toEqual([2]);                     // N ticks after its begin tick (the begin tick is count 1)
+    const r = run([frames(2), timed, mark(1)], 8);
+    // H494: two game frames (0.0667 s) after its begin tick -- tick 5 at 60 Hz (4/60 s falls short); the begin tick is count 1
+    expect(r.at(1)).toEqual([5]);
     expect(r.firstDt).toEqual([F]);
   });
 
@@ -141,5 +142,42 @@ describe('LATER 1426: the shared runner WAIT, in the original form (research 89 
       expect(at, `${s} s`).toBeGreaterThan(Math.fround(s));
       expect(before, `${s} s`).toBeLessThanOrEqual(Math.fround(s));
     }
+  });
+});
+
+describe('H494: a counted WAIT counts the original\'s game frames, not the runner\'s ticks (the owner, 2026-12-13)', () => {
+  /** The first tick (from the begin's, 0) whose time since the begin reaches n game frames: where the original's count passes n. */
+  const firstAt = (n: number, dt: (k: number) => number): number => {
+    let t = 0, k = 0;
+    while (t < n * GAME_FRAME_DT - 1e-12) t += dt(++k);
+    return k;
+  };
+
+  it('100 frames is 3.34 s: at the room\'s 60 Hz it ends on tick 201 (200.2 ticks), not on tick 100', () => {
+    expect(100 * GAME_FRAME_DT).toBeCloseTo(3.3367, 4);
+    expect(run([frames(100), mark(1)], 260).at(1)).toEqual([201]);
+    expect(run([frames(80), mark(1)], 200).at(1)).toEqual([firstAt(80, () => F)]);   // MP1's and MP9's part flights' 80
+  });
+
+  it('on the original\'s own grid (dt = one game frame) it ends N ticks after its begin tick, as the original\'s count does', () => {
+    for (const n of [1, 2, 3, 5, 100]) expect(run([frames(n), mark(1)], 120, GAME_FRAME_DT).at(1), `${n} frames`).toEqual([n]);
+  });
+
+  it('the display\'s rate does not change its length: two frames at 144 Hz end on tick 10, not tick 2', () => {
+    expect(run([frames(2), mark(1)], 20, 1 / 144).at(1)).toEqual([10]);
+  });
+
+  it('a jittered display rate: each end is the first frame at or past N game frames after the begin', () => {
+    let seed = 777;
+    const rnd = (): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const dts: number[] = [0];
+    for (let i = 1; i <= 600; i++) dts.push(1 / 144 + (rnd() - 0.5) * 0.004);   // 80 frames (2.67 s) take some 385 of them
+    for (const n of [1, 2, 4, 10, 80]) expect(run([frames(n), mark(1)], 600, (k) => dts[k]!).at(1), `${n} frames`).toEqual([firstAt(n, (k) => dts[k]!)]);
+  });
+
+  it('two counted waits in a row: the second counts from its own begin tick (the first\'s end), dt still untouched', () => {
+    // 2 frames end on tick 5 (4/60 s is short of 0.0667 s); the second begins on tick 5 and ends 5 ticks later, on tick 10.
+    const r = run([frames(2), mark(1), frames(2), timed, mark(2)], 20);
+    expect([r.at(1), r.at(2), r.firstDt]).toEqual([[5], [10], [F]]);
   });
 });

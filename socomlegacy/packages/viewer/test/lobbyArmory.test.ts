@@ -1,20 +1,26 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { NO_BANS, type RoomBans } from '../src/roomBans';
 import { parseRdr, Zar, type RdrNode } from '@s2u/archive';
-import { arsenalOf, parseUiLayout, type UiOp, type UiProgram } from '@s2u/scene';
+import { arsenalOf, FULL_SLOT, parseUiLayout, type Side, type UiOp, type UiProgram } from '@s2u/scene';
 import {
   DIALOG_BUTTON_STATES, DIALOG_BUTTONS, loadDialog, NO_PAD, UI_TICK_SECONDS, VALVE_TYPE, ValveStore, type ArmoryLoadoutProfile, type DialogDesign, type PadSlotName,
   type UiModelGeometry, type UiSoundCues, type ZAnimRtSet,
 } from '@s2u/ui';
 import { FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import type { ArmoryData } from '../src/armoryData';
+import { ARMORY_SEND_DEBOUNCE_MS } from '../src/armorySend';
 import { ARMORY_WHITE } from '../src/armoryLayout';
 import { ARMORY_MODEL_TEXTURE } from '../src/armoryRaster';
+import { pinnedMatchSocket } from '../src/connectHost';
 import { FrontEndSession, matchMenuHold } from '../src/frontEnd';
+import { GameSocketHost } from '../src/gameLobbyHost';
 import { PAD_BUTTON, type PadButton, type PadLike, type PadSource } from '../src/gamepad';
 import { MenuPageInput } from '../src/menuInput';
 import { GamePad } from '../src/setupPad';
+import type { WebSocketLike } from '../src/net/client';
+import type { ServerEvent } from '../src/net/protocol';
 import {
   ARMORY_STICK_ARMING_READING, ARMORY_STICK_SAME_FRAME_READING, LOBBY_ARMORY_DIALOG, LOBBY_DIALOG, LobbyArmory, type LobbyArmoryPorts,
 } from '../src/lobbyArmory';
@@ -70,13 +76,14 @@ const GUN: UiModelGeometry = {
   })),
 };
 
-function rig(o: { data?: ArmoryData | null; team?: number | null; pulloutLive?: boolean } = {}) {
+function rig(o: { data?: ArmoryData | null; team?: number | null; pulloutLive?: boolean; bans?: RoomBans } = {}) {
   const valves = new ValveStore();
   const set = (n: string, v: number): void => { valves.acquire(n, VALVE_TYPE.PERM); valves.set(n, v, VALVE_TYPE.PERM); };
   const get = (n: string): number => valves.acquire(n, VALVE_TYPE.PERM).value;
   if (o.team !== null) set('player_team', o.team ?? 0);
   const modes: number[] = [], sounds: string[] = [], loads: string[] = [], cues: unknown[] = [];
   let backs = 0, record: ArmoryLoadoutProfile | null = null;
+  const sent: { side: Side; char: number; picks: readonly { slot: number; id: number }[] }[] = [];
   const ports: LobbyArmoryPorts = {
     load: (m) => { loads.push(m); return Promise.resolve(o.data === undefined ? DATA : o.data); },
     model: (n) => (n === 'sig_commandoUI' ? GUN : null), modelTextures: (n) => (n === 'sig_commando' ? px(2) : null),
@@ -92,6 +99,8 @@ function rig(o: { data?: ArmoryData | null; team?: number | null; pulloutLive?: 
     },
     mission: () => 'mp2', sound: (n, cue) => { sounds.push(n); cues.push(cue); }, back: () => { backs++; },
     ...(o.pulloutLive === undefined ? {} : { pulloutLive: o.pulloutLive }),
+    ...(o.bans ? { bans: () => o.bans! } : {}),                         // ROOM-BANS
+    loadout: (side, choice) => { sent.push({ side, ...choice }); },
   };
   const l = new LobbyArmory(ports);
   const tick = (dialog: string | null = LOBBY_ARMORY_DIALOG, popup = false, down: PadSlotName[] = [], stick: readonly [number, number] = [0, 0]): void => {
@@ -100,7 +109,7 @@ function rig(o: { data?: ArmoryData | null; team?: number | null; pulloutLive?: 
   };
   const press = (b: PadSlotName, dialog: string | null = LOBBY_ARMORY_DIALOG): void => { tick(dialog, false, [b]); tick(dialog); for (let i = 0; i < 90; i++) tick(dialog); };
   const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
-  return { l, valves, set, get, modes, sounds, cues, loads, backs: () => backs, tick, press, settle, record: () => record };
+  return { l, valves, set, get, modes, sounds, cues, loads, sent, backs: () => backs, tick, press, settle, record: () => record };
 }
 
 describe('the shared ARMORY on the game lobby\'s page (./lobbyArmory)', () => {
@@ -331,7 +340,7 @@ describe('the session hosts the shared ARMORY on the lobby\'s dlg_equipment_mp.r
     run(3);
     await new Promise((r) => setTimeout(r, 0));
     s.machine.queue.switchMenu(LOBBY_ARMORY_DIALOG);                         // the lobby's weaponselect CROSS
-    run(4);
+    run(6);                                                                  // the switch's frames: the ARMORY opens at the build (B327)
     expect(s.machine.shell()?.currentName).toBe(LOBBY_ARMORY_DIALOG);
     expect(s.lobbyArmory?.hosting()).toBe(true);
     expect(s.last.some((i) => i.kind === 'sprite' && i.texture === 'multplay_back.tif')).toBe(true);
@@ -353,6 +362,60 @@ describe('the session hosts the shared ARMORY on the lobby\'s dlg_equipment_mp.r
     expect(frames.some(([d]) => d === LOBBY_DIALOG)).toBe(true);
     expect(s.machine.shell()?.currentName).toBe(LOBBY_DIALOG);
     expect(s.lobbyArmory?.hosting()).toBe(false);
+  });
+});
+
+/**
+ * B327: the ARMORY entered through the lobby's fade to black. The menus take no input while a switch is in flight
+ * (`r0004:0x003836a0`, D4:L284427-284434) and drop a request that comes before the fader is black (`r0004:0x00383c30`,
+ * D4:L284545 on), so a shared screen that took a Triangle there closed for good on a dialog nothing would leave.
+ */
+describe('B327: no press reaches the shared ARMORY while the lobby still fades to it', () => {
+  async function fading() {
+    const s = new FrontEndSession({
+      disc: { dialog: (n) => DIALOGS[n] ?? null, sets: SETS, faces: [], captions: null, loader: {}, missing: [] },
+      startDialog: LOBBY_DIALOG, armory: { load: () => Promise.resolve(DATA) },
+    });
+    vi.spyOn(s.gameLobby.commands, 'missionName').mockReturnValue('mp2');
+    s.opener.valves.acquire('player_team', VALVE_TYPE.PERM);
+    const pad = { down: [] as PadSlotName[] };
+    s.input.source = { read: () => ({ ...NO_PAD, down: new Set(pad.down) }) };
+    let t = 0;
+    const run = (n: number): void => { for (let i = 0; i < n; i++) { t += 1000 * UI_TICK_SECONDS + 0.01; s.advance(t); } };
+    const at = () => ({ dialog: s.machine.shell()?.currentName, hosting: s.lobbyArmory!.hosting(), open: s.lobbyArmory!.armory.isOpen() });
+    s.advance(0);
+    run(3);
+    await new Promise((r) => setTimeout(r, 0));
+    s.machine.shell()!.screen.fader!.opacity = 0;                             // the lobby up, as `menu_fade_up` leaves it
+    run(3);
+    const steps = vi.spyOn(s.lobbyArmory!.armory, 'input');
+    s.machine.queue.switchMenu(LOBBY_ARMORY_DIALOG);                          // CROSS on ARMORY
+    return { s, pad, run, at, steps };
+  }
+  const UP = { dialog: LOBBY_ARMORY_DIALOG, hosting: true, open: true }, LOBBY = { dialog: LOBBY_DIALOG, hosting: false, open: false };
+
+  it.each([1, 2, 5, 10])('Triangle %i ticks after the switch was asked: the ARMORY opens, and the next Triangle leaves it', async (after) => {
+    const { s, pad, run, at, steps } = await fading();
+    run(after);
+    expect(s.machine.shell()!.switchState).toBeGreaterThan(0);                // the fade still runs
+    pad.down = ['TRIANGLE']; run(4); pad.down = []; run(60);
+    const first = at();
+    pad.down = ['TRIANGLE']; run(4); pad.down = []; run(60);
+    expect([first, at()]).toEqual([UP, LOBBY]);
+    expect(steps).toHaveBeenCalledTimes(1);
+  });
+
+  it('a tap in the fade is no press, and a button held from the fade into the open screen is none', async () => {
+    const { s, pad, run, at, steps } = await fading();
+    run(5);
+    expect(at()).toEqual({ dialog: LOBBY_ARMORY_DIALOG, hosting: false, open: false });
+    s.input.tap(320, 224);
+    pad.down = ['TRIANGLE']; run(60);
+    expect(at()).toEqual(UP);
+    expect(steps).not.toHaveBeenCalled();
+    pad.down = []; run(1);
+    pad.down = ['TRIANGLE']; run(4); pad.down = []; run(60);
+    expect(at()).toEqual(LOBBY);
   });
 });
 
@@ -438,7 +501,7 @@ describe('OBF-2: one ARMORY and one listener over a match\'s whole life (the fro
       fn();
       return { steps: steps - s0, once: pads - p0 === ticks - t0, live: live - l0 };
     };
-    const atArmory = (): void => { s.machine.queue.switchMenu(LOBBY_ARMORY_DIALOG); run(4); };   // the lobby's weaponselect CROSS
+    const atArmory = (): void => { s.machine.queue.switchMenu(LOBBY_ARMORY_DIALOG); run(6); };   // the lobby's weaponselect CROSS
     const life: [string, unknown, unknown][] = [];
     const expectArmory = (label: string): void => {
       life.push([`${label}: the ARMORY up`, [s.machine.shell()?.currentName, host.hosting(), armory.isOpen(), s.lobbyArmory === host], [LOBBY_ARMORY_DIALOG, true, true, true]]);
@@ -505,11 +568,360 @@ describe('OBF-2: one ARMORY and one listener over a match\'s whole life (the fro
     const run = (n: number): void => { for (let i = 0; i < n; i++) { clock.t += 1000 * UI_TICK_SECONDS + 0.01; s.advance(clock.t); } };
     s.advance(0); run(3);
     await new Promise((r) => setTimeout(r, 0));
-    s.machine.queue.switchMenu(LOBBY_ARMORY_DIALOG); run(4);
+    s.machine.queue.switchMenu(LOBBY_ARMORY_DIALOG); run(6);
     expect(host.hosting()).toBe(true);
     grab = true; run(1);                                                     // a part of the page keeps the source it saw mid-frame
     s.input.source = kept!; run(2);                                          // and hands it back after the frame
     down = ['DOWN']; run(5); down = []; run(12);
     expect(steps).toBe(1);                                                   // one press, one step
+  });
+});
+
+describe('ROOM-BANS: the lobby ARMORY opens on the room\'s bans', () => {
+  it('its world names the socket\'s bans; none, none', async () => {
+    const bans = { items: [54], grenades: 3 as const };
+    for (const [given, want] of [[bans, bans], [undefined, undefined]] as const) {
+      const r = rig(given ? { bans: given } : {});
+      r.tick('dlgGameLobby.rdr');
+      await r.settle();
+      r.tick();
+      expect(r.l.hosting()).toBe(true);
+      expect(r.l.armory.context()!.bans).toEqual(want);
+    }
+  });
+});
+
+// LATER 2834 (2): the rules the screen stands on -- the room's bans and its equipment preset (`EQlimit`) -- kept to while it
+// is open, and by the choice kept for its next opening. The map offers the 552 (57, SEAL 1's and 2's own) and the M4A1 (54).
+describe('LATER 2834: an open lobby ARMORY keeps to the room\'s rules as they stand', () => {
+  const M4A1 = 54, OWN = [57, 15, 121, 126, 194], BANNED: RoomBans = { items: [M4A1], grenades: 9 };
+  const opened = async (o: { bans: RoomBans }) => {
+    const r = rig(o);
+    r.tick(LOBBY_DIALOG); await r.settle(); r.tick();
+    expect(r.l.hosting()).toBe(true);
+    return r;
+  };
+  /** The screen's own place: what an untouched screen keeps. */
+  const at = (r: Awaited<ReturnType<typeof opened>>) => { const s = r.l.armory.state()!; return { screen: s.screen, row: s.row, column: s.column, committed: s.committed, openedAt: s.openedAt, kits: s.kits.map((k) => [...k]) }; };
+
+  it('the bans named while it is open: still the ARMORY, on the new rules -- the banned weapon no longer offered, no switch to the lobby', async () => {
+    const o = { bans: NO_BANS };
+    const r = await opened(o);
+    r.press('CROSS');                                                        // SEAL 1's rows, the 552
+    o.bans = BANNED;                                                         // the socket's welcome (or a push) names them
+    r.tick();
+    expect(r.l.armory.context()!.bans).toEqual(BANNED);
+    expect([r.l.hosting(), r.l.armory.isOpen(), r.backs()]).toEqual([true, true, 0]);
+    expect([r.l.armory.state()!.screen, r.l.armory.state()!.row]).toEqual(['row', 1]);   // LATER 2992: where the player was
+    r.press('RIGHT');
+    expect(r.l.armory.state()!.kits[0]![0]).toBe(57);                        // Right steps to no M4A1
+    expect(r.sounds.filter((s) => s === '.METAL')).toEqual([]);
+  });
+
+  it('the same rules again (each staging push a new object), and none named at all (the seat gone, no client to name them): nothing changes', async () => {
+    const o: { bans: RoomBans } = { bans: BANNED };
+    const r = await opened(o);
+    r.press('CROSS'); r.press('DOWN');
+    const was = at(r), heard = r.sounds.length;
+    for (const next of [{ items: [M4A1], grenades: 9 as const }, NO_BANS, { items: [M4A1], grenades: 9 as const }]) {
+      o.bans = next;
+      for (let i = 0; i < 30; i++) r.tick();
+      expect(at(r)).toEqual(was);
+      expect(r.l.armory.context()!.bans).toEqual(BANNED);                    // never an offer the room would refuse
+    }
+    expect([r.sounds.length, r.backs()]).toEqual([heard, 0]);
+  });
+
+  it('a choice the new bans refuse is not kept: the type\'s own kit shown, in the lobby\'s valves and sent to the room', async () => {
+    const o = { bans: NO_BANS };
+    const r = await opened(o);
+    r.press('RIGHT'); r.press('CROSS'); r.press('RIGHT');                    // SEAL 2 with the M4A1
+    expect(r.l.armory.state()!.applied).toEqual({ type: 1, kit: [M4A1, 15, 121, 126, 194] });
+    o.bans = BANNED;
+    r.tick();
+    expect(r.l.armory.state()!.applied).toEqual({ type: 1, kit: OWN });
+    expect(r.l.armory.state()!.kits[1]).toEqual(OWN);
+    expect(['MpCharSet', 'primsel'].map(r.get)).toEqual([2, 8]);             // SEAL 2, the 552
+    r.tick(LOBBY_DIALOG);
+    expect(r.sent.at(-1)).toEqual({ side: 'seal', char: 1, picks: [] });
+  });
+
+  // The review's F6: the WHOLE list of what the room was sent, so a stale choice flushed ahead of its replacement is seen.
+  it('a refused choice still in the send\'s debounce: the room is sent its replacement alone, never the refused one first', async () => {
+    const o = { bans: NO_BANS };
+    const r = await opened(o);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      r.press('RIGHT'); r.press('CROSS'); r.press('RIGHT');                  // SEAL 2 with the M4A1, not sent yet
+      expect(r.sent).toEqual([]);
+      o.bans = BANNED;
+      r.tick();                                                              // rebuilt; the type's own kit in its place
+      expect(r.sent).toEqual([]);
+      vi.advanceTimersByTime(ARMORY_SEND_DEBOUNCE_MS);
+      expect(r.sent).toEqual([{ side: 'seal', char: 1, picks: [] }]);
+      r.tick(LOBBY_DIALOG); vi.advanceTimersByTime(1000);                    // left: nothing more to send
+      expect(r.sent).toEqual([{ side: 'seal', char: 1, picks: [] }]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a choice kept from an earlier opening: re-opened under bans that refuse it, the type\'s own kit; under bans that do not, the choice', async () => {
+    for (const [bans, kit, picks] of [
+      [BANNED, OWN, []],
+      [{ items: [62], grenades: 9 }, [M4A1, 15, 121, 126, 194], [{ slot: 0, id: M4A1 }]],   // another weapon's ban: the choice stands
+      [{ items: [57], grenades: 9 }, [M4A1, 15, 121, 126, 194], []],         // the 552's: the type's own kit has the M4A1 now
+      [{ items: [], grenades: 3 }, [57, 15, 121, 255, 194], []],             // two lethal grenades past the limit: the own kit, cut to it
+    ] as [RoomBans, number[], unknown[]][]) {
+      const o = { bans: NO_BANS };
+      const r = await opened(o);
+      r.press('CROSS'); r.press('RIGHT');
+      r.tick(LOBBY_DIALOG);                                                  // the lobby; the choice held
+      o.bans = bans;
+      r.tick();
+      expect(r.l.armory.state()!.applied, JSON.stringify(bans)).toEqual({ type: 0, kit });
+      expect(r.l.armory.state()!.kits[0], JSON.stringify(bans)).toEqual(kit);
+      r.tick(LOBBY_DIALOG);
+      expect(r.sent.at(-1), JSON.stringify(bans)).toEqual({ side: 'seal', char: 0, picks });   // what the room was last sent
+    }
+  });
+
+  it('from one room into another on the same map: forgotten through the BRIEFING ROOM; even with no dialog between, never a banned item', async () => {
+    const o = { bans: NO_BANS };
+    const r = await opened(o);
+    r.press('CROSS'); r.press('RIGHT');
+    r.tick(LOBBY_DIALOG); r.tick('dlgMPBriefingRoom.rdr'); r.tick(LOBBY_DIALOG);
+    r.tick();
+    expect(r.l.armory.state()!.applied).toBe(null);                          // nothing kept: no choice made in this room
+    r.press('CROSS'); r.press('RIGHT'); r.tick(LOBBY_DIALOG);
+    o.bans = BANNED;
+    r.tick(LOBBY_DIALOG); r.tick();
+    expect(r.l.armory.state()!.kits[0]).toEqual(OWN);
+  });
+
+  it('the equipment preset changed while it is open: the new preset\'s screen; back to none, a kit only the preset gave is not kept', async () => {
+    const r = await opened({ bans: NO_BANS });
+    r.set('EQlimit', 1);                                                     // PISTOLS ONLY
+    r.tick();
+    expect([r.l.armory.context()!.eqLimit, r.l.hosting(), r.backs()]).toEqual([1, true, 0]);
+    expect(r.l.armory.state()!.kits[0]).toEqual([FULL_SLOT, 16, 123, 122, FULL_SLOT]);
+    r.press('CROSS');                                                        // chosen under it
+    expect(r.l.armory.state()!.applied?.kit).toEqual([FULL_SLOT, 16, 123, 122, FULL_SLOT]);
+    r.set('EQlimit', 0);
+    r.tick();
+    expect([r.l.armory.context()!.eqLimit, r.l.armory.state()!.kits[0]]).toEqual([0, OWN]);
+  });
+
+  it('under the launch count\'s pull-out: popup 47 stays up, told once, and its last window is counted from its first showing', async () => {
+    const o = { bans: NO_BANS };
+    const r = await opened(o);
+    r.set('ArmoryClock', 5); r.set('mp_x_sec_clock', 4);
+    r.tick(LOBBY_ARMORY_DIALOG, true);
+    for (let i = 0; i < 30; i++) r.tick(LOBBY_ARMORY_DIALOG, true);          // 1 s of its 5
+    o.bans = BANNED;
+    for (let i = 0; i < 110; i++) r.tick(LOBBY_ARMORY_DIALOG, true);         // past 4.5 s from its first showing
+    expect(r.l.armory.context()!.bans).toEqual(BANNED);
+    expect(r.l.armory.state()!.pulledAt).not.toBe(null);
+    expect(r.sounds.filter((s) => s === '.METAL').length).toBe(1);
+    r.tick(LOBBY_ARMORY_DIALOG, true, ['TRIANGLE']);
+    expect([r.l.armory.isOpen(), r.backs()]).toEqual([false, 0]);            // the script's own SWITCHMENU takes the player back
+  });
+
+  // Over the game socket itself (`GameSocketHost.bans`): a game's bans are fixed when it is made, so its reconnect keeps them.
+  const overSocket = () => {
+    const pinned = pinnedMatchSocket('?mp', { protocol: 'https:', host: 'site.test', origin: 'https://site.test' }, false);
+    const sockets: WebSocketLike[] = [];
+    let t = 0;
+    const host = new GameSocketHost({
+      pinned, ticket: () => 'tkt', holds: () => {}, now: () => t,
+      socket: () => { const s = { binaryType: '', readyState: 1, send: () => {}, close: () => {} } as unknown as WebSocketLike; sockets.push(s); return s; },
+    });
+    const welcome = (): void => {
+      sockets.at(-1)!.onopen?.({});
+      sockets.at(-1)!.onmessage?.({ data: JSON.stringify({ type: 'welcome', id: 2, version: 9, map: 'MP2', tick: 0, role: 'player', team: 'seal', queue: 0, name: 'socomc', players: [], rules: 'classic', round: 0, rounds: 11, ghost: false, bans: BANNED } as unknown as ServerEvent) });
+    };
+    const closed = (code: number): void => { sockets.at(-1)!.onclose?.({ code, reason: '' } as never); host.frame(); };
+    /** The next socket opened after the backoff, its welcome still to come. */
+    const retried = (): void => { const n = sockets.length; for (let i = 0; i < 300 && sockets.length === n; i++) { t += 100; host.frame(); } expect(sockets.length).toBe(n + 1); };
+    host.open(7);
+    return { host, welcome, closed, retried, o: { get bans(): RoomBans { return host.bans(); } } };
+  };
+
+  it('opened before the game\'s first welcome, when its bans are not known: it takes them at the welcome', async () => {
+    const g = overSocket();
+    const r = await opened(g.o);
+    expect(r.l.armory.context()!.bans).toBe(undefined);
+    g.welcome(); r.tick();
+    expect(r.l.armory.context()!.bans).toEqual(BANNED);
+  });
+
+  it('opened during an outage -- the first retry not welcomed, then a second: no banned weapon offered, none sent', async () => {
+    for (const retries of [1, 2]) {
+      const g = overSocket();
+      g.welcome();
+      for (let i = 0; i < retries; i++) { g.closed(1006); g.retried(); }
+      const r = await opened(g.o);
+      expect(r.l.armory.context()!.bans, `retry ${retries}`).toEqual(BANNED);
+      r.press('CROSS'); r.press('RIGHT');                                    // Right steps to no M4A1
+      expect(r.l.armory.state()!.kits[0]).toEqual(OWN);
+      r.tick(LOBBY_DIALOG);                                                  // left before the welcome: what the socket keeps for it
+      expect(r.sent).toEqual([{ side: 'seal', char: 0, picks: [] }]);
+    }
+  });
+
+  it('open across a drop, its retries and the welcome: not rebuilt at all, the same screen and row', async () => {
+    const g = overSocket();
+    g.welcome();
+    const r = await opened(g.o);
+    r.press('CROSS'); r.press('DOWN');
+    const was = at(r), open = vi.spyOn(r.l.armory, 'open'), close = vi.spyOn(r.l.armory, 'close');
+    expect([was.screen, was.row]).toEqual(['row', 2]);
+    const same = (when: string): void => { for (let i = 0; i < 10; i++) r.tick(); expect([at(r), r.l.armory.context()!.bans, g.host.bans()], when).toEqual([was, BANNED, BANNED]); };
+    g.closed(1006); same('dropped');
+    g.retried(); same('the first retry, not welcomed');
+    g.closed(1006); same('it failed');
+    g.retried(); same('the second');
+    g.welcome(); same('welcomed');
+    expect([open.mock.calls.length, close.mock.calls.length]).toEqual([0, 0]);
+  });
+
+  it('the seat\'s end under the open screen: no client, so no bans named; the screen is not rebuilt while its dialog stands', async () => {
+    const g = overSocket();
+    g.welcome();
+    const r = await opened(g.o);
+    r.press('CROSS'); r.press('DOWN');
+    const was = at(r);
+    g.closed(4007);                                                          // the game's end: the seat's, for good
+    expect(g.host.bans()).toEqual(NO_BANS);
+    for (let i = 0; i < 10; i++) r.tick();
+    expect([at(r), r.l.armory.context()!.bans]).toEqual([was, BANNED]);
+  });
+});
+
+// LATER 2992 with 2991: the open screen takes new rules where it stands. Four types, each its own first weapon or grenade,
+// over a layout with the opening's own script (`UiEquipSwitch`: `ActivateButton`, which plays SELECTION), as the disc's has.
+describe('LATER 2992: the open lobby ARMORY keeps its place when the room\'s rules change', () => {
+  const M4A1 = 54, BANNED: RoomBans = { items: [M4A1], grenades: 9 }, ELSE: RoomBans = { items: [62], grenades: 9 };
+  const OWN4 = [[57, 15, 121, 126, 194], [54, 15, 121, 126, 194], [57, 15, 126, 121, 194], [57, 15, 194, 121, 126]];
+  const typed = DATA.roster!.characters[0]!;
+  const FOUR: ArmoryData = {
+    ...DATA,
+    layout: {
+      ...layout, animations: [{ ...layout.animations[0]!, animation: 'UiEquipSwitch' }, ...layout.animations],
+      controls: parseUiLayout([['SCREENS', ['LIBRARIES', [], 'OBJECTS', [], 'CONTROLS', [obj('NAME', ['EquipMpSealBtn'], 'TYPE', ['BUTTON'], 'SPEC', ['ANIMATIONS', [obj('EVENT', ['ONACTIVATE'], 'ANIMATION', ['OnMpSealBtnAct'])]])]]]]).controls,
+    },
+    scripts: [{ set: 'dlg_equipment_mp.rdr', programs: [
+      ...PROGRAMS, program('UiEquipSwitch', [{ op: 'ui', command: { node: null, op: 0, fn: 'ActivateButton', arg: 'EquipMpSealBtn', loc: 0, extra: [] } }]),
+      program('OnMpSealBtnAct', [{ op: 'sound', sound: '.SLIDE', flags: 0x80, newPlay: true, node: 0 }]),
+    ] }],
+    roster: { ...DATA.roster!, characters: OWN4.map((loadout, index) => ({ ...typed, column: `Seal${index + 1}` as 'Seal1', index, loadout: loadout as never })) },
+  };
+  const opened = async (bans: RoomBans = NO_BANS) => {
+    const o: { bans: RoomBans; data: ArmoryData } = { bans, data: FOUR };
+    const r = rig(o);
+    r.tick(LOBBY_DIALOG); await r.settle(); r.tick(); r.tick();
+    expect(r.sounds).toContain('.METAL');                                    // the opening's own script ran: ActivateButton's SELECTION
+    const st = () => r.l.armory.state()!;
+    const place = () => { const x = st(); return [x.screen, x.column, x.committed, x.row]; };
+    /** Left for the lobby: every change the room was sent, the waiting one with it. */
+    const left = () => { r.tick(LOBBY_DIALOG); return r.sent; };
+    return { ...r, o, st, place, left };
+  };
+
+  it('on the character select, the cursor on the third: still the third, and CROSS commits and sends the third', async () => {
+    const r = await opened();
+    r.press('RIGHT'); r.press('RIGHT');
+    expect(r.place()).toEqual(['select', 2, null, 1]);
+    r.o.bans = ELSE; r.tick();
+    expect(r.l.armory.context()!.bans).toEqual(ELSE);
+    expect(r.place()).toEqual(['select', 2, null, 1]);
+    r.press('CROSS');
+    expect(r.place()).toEqual(['row', 2, 2, 1]);
+    expect(r.left()).toEqual([{ side: 'seal', char: 2, picks: [] }]);
+  });
+
+  it('the cursor on the third with another type chosen before: the third still, not the chosen one', async () => {
+    const r = await opened();
+    r.press('CROSS'); r.press('TRIANGLE'); r.press('RIGHT'); r.press('CROSS');   // SEAL 1 chosen, the confirm's YES: the select again
+    r.press('RIGHT'); r.press('RIGHT');
+    expect(r.place()).toEqual(['select', 2, 0, 1]);
+    r.o.bans = ELSE; r.tick();
+    expect(r.place()).toEqual(['select', 2, 0, 1]);
+    r.press('CROSS');
+    expect(r.st().committed).toBe(2);
+    expect(r.left().at(-1)).toEqual({ side: 'seal', char: 2, picks: [] });
+  });
+
+  it('in the rows, on the third type\'s third row: still there, its clocks too; nothing sent', async () => {
+    const r = await opened();
+    r.press('RIGHT'); r.press('RIGHT'); r.press('CROSS'); r.press('DOWN'); r.press('DOWN');
+    const was = { ...r.st() };
+    expect(r.place()).toEqual(['row', 2, 2, 3]);
+    await new Promise((f) => setTimeout(f, ARMORY_SEND_DEBOUNCE_MS + 50));   // the commit on its way to the room
+    expect(r.sent).toEqual([{ side: 'seal', char: 2, picks: [] }]);
+    r.o.bans = ELSE; r.tick();
+    expect(r.l.armory.context()!.bans).toEqual(ELSE);
+    expect(r.st()).toEqual(was);
+    expect(r.left()).toEqual([{ side: 'seal', char: 2, picks: [] }]);
+  });
+
+  it('on a row whose item is banned: the same row, an allowed item on it, and the room sent that alone', async () => {
+    const r = await opened();
+    r.press('RIGHT'); r.press('CROSS');                                      // SEAL 2: the M4A1 its own
+    await new Promise((f) => setTimeout(f, ARMORY_SEND_DEBOUNCE_MS + 50));
+    r.o.bans = BANNED; r.tick();
+    expect(r.place()).toEqual(['row', 1, 1, 1]);
+    expect(r.st().kits[1]).toEqual([57, 15, 121, 126, 194]);
+    expect(r.l.armory.uivar('Char2PrimaryWeaponDescr')).toBe(ARSENAL.items.get(57)!.description);
+    expect(r.left()).toEqual([{ side: 'seal', char: 1, picks: [] }, { side: 'seal', char: 1, picks: [] }]);   // the commit; its kit's replacement
+  });
+
+  it('an edited kit of a type not chosen now: kept where the rules allow it, the type\'s own where they do not', async () => {
+    for (const [bans, kit] of [[ELSE, [M4A1, 15, 121, 126, 194]], [BANNED, [57, 15, 121, 126, 194]]] as const) {
+      const r = await opened();
+      r.press('CROSS'); r.press('RIGHT');                                    // SEAL 1 with the M4A1
+      r.press('TRIANGLE'); r.press('RIGHT'); r.press('CROSS');               // back to the select, SEAL 3 committed
+      r.press('RIGHT'); r.press('RIGHT'); r.press('CROSS');
+      r.o.bans = bans; r.tick();
+      expect([r.place(), r.st().kits[0]], JSON.stringify(bans)).toEqual([['row', 2, 2, 1], kit]);
+    }
+  });
+
+  it('the grenade limit alone, lowered: the kit past it is the type\'s own cut to it, in place', async () => {
+    const r = await opened();
+    r.press('CROSS'); r.press('DOWN');
+    r.o.bans = { items: [], grenades: 3 }; r.tick();
+    expect([r.place(), r.st().kits[0]]).toEqual([['row', 0, 0, 2], [57, 15, 121, 255, 194]]);
+  });
+
+  it('a button held across the change is no press; one pressed in its very frame acts where the player stood, under the new rules', async () => {
+    const held = await opened();
+    held.press('RIGHT'); held.press('RIGHT');
+    held.tick(LOBBY_ARMORY_DIALOG, false, ['UP', 'RIGHT']);                  // RIGHT: the fourth; held from here
+    expect(held.st().column).toBe(3);
+    held.o.bans = ELSE;
+    for (let i = 0; i < 30; i++) held.tick(LOBBY_ARMORY_DIALOG, false, ['UP', 'RIGHT']);
+    expect([held.place(), held.sent]).toEqual([['select', 3, null, 1], []]);
+
+    const cross = await opened();
+    cross.press('RIGHT'); cross.press('RIGHT');
+    cross.o.bans = ELSE; cross.tick(LOBBY_ARMORY_DIALOG, false, ['CROSS']);
+    expect(cross.place()).toEqual(['row', 2, 2, 1]);                         // the third, which the player saw
+    expect(cross.left()).toEqual([{ side: 'seal', char: 2, picks: [] }]);
+
+    const step = await opened();
+    step.press('RIGHT'); step.press('RIGHT'); step.press('CROSS');
+    step.o.bans = BANNED; step.tick(LOBBY_ARMORY_DIALOG, false, ['RIGHT']);  // the M4A1 was next
+    expect([step.place(), step.st().kits[2]]).toEqual([['row', 2, 2, 1], [57, 15, 126, 121, 194]]);
+    expect(step.left()).toEqual([{ side: 'seal', char: 2, picks: [] }]);
+  });
+
+  it('LATER 2991: a change plays no sound and runs no opening script again', async () => {
+    const r = await opened();
+    r.press('RIGHT');
+    const heard = r.sounds.length, start = vi.spyOn(r.l.armory.scripts()!, 'start'), open = vi.spyOn(r.l.armory, 'open'), close = vi.spyOn(r.l.armory, 'close');
+    r.o.bans = ELSE;
+    for (let i = 0; i < 30; i++) r.tick();
+    expect(r.l.armory.context()!.bans).toEqual(ELSE);
+    expect(r.sounds.slice(heard)).toEqual([]);
+    expect([start.mock.calls, open.mock.calls, close.mock.calls]).toEqual([[], [], []]);
   });
 });

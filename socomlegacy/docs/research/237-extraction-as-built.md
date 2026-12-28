@@ -456,6 +456,13 @@ could shoot one. The port's gate (`ffRefuses`) takes the hostage as an `Escortee
 because to the gate every shooter is its teammate. The escortee bit alone lets the hit through, at once, before the
 spectator test and the backblast branch. A mutation that removes that line turns the friendly-fire test red.
 
+**One hit is spared since 2026-12-22: its own side's Backblast** (reading, pending review; never seen running). For an AI
+victim hit by item 0x9f, r0004's handler finds the firer by id and refuses the hit when he is the victim or shares a side
+bit with it (`FUN_005b2360` D4:L506129-506165), whatever the friendly-fire switch. An Extraction hostage (0xC0020000) shares
+a bit with either side. An Escort VIP (0x40020000) shares one with the SEALs alone, so a Terrorist's Backblast still hurts
+it. A firer who has left is not found, and his Backblast lands. The room asks this in `hostageRefuses`, for the gate is
+given the shooter's team, not the hostage's. The capture LATER 619 asks for has not been made.
+
 **What a hit on a hostage does not do.** It sends no `hurt` (no page owns the body) and no flinch (the escortee's lists
 are HX-2's). It writes no combat report and counts no shot hit (PF-26's `countShot` counts players).
 
@@ -512,7 +519,7 @@ The page's aim goes with it: `remotePlayers.ts` `aimBody` gives a hostage its dr
 No_weapon pose) as a player's, so the claim point (`aimDistance`, LATER 1141's vouching) and the order's pick
 (`aimBodies`, `orderPick`) meet the posed body the room meets; a copy not yet played falls back to the idle set
 (`aimVolumes`), as the room does without motion (viewer `test/remoteAim.test.ts`; `test/pageAimAlloc.test.ts`'s
-reference path follows). Central `test/roomHostageOrderEye.test.ts` (HX-OBEY) modelled the
+reference path follows). Another test (HX-OBEY) modelled the
 page's offer on the idle set: its page pick now takes the posed body (the room's live pose standing in for the copy the
 file does not draw), and its grate case aims at the posed body's middle. That case's `cast.blocked` empty had held only
 because the idle kneel was never met on its line; with the posed body met, a kept `METAL_GRATE` face about 1 u ahead of
@@ -730,7 +737,7 @@ bookkeeping.
 | `SCENE_NODE_TRANSFORM_PLACEHOLDER` | viewer `worldState.ts` (the scene host's `translate` / `rotate` / `fromTo`) | `'drawsNothing'` (DF-6, 2026-11-08; research 175 §5.1.1): a run's `OBJECT_TRANSLATE_STATE` (18), `OBJECT_ROTATE_STATE` (19) or `OBJECT_MOTION_FROM_TO` (22) on a placed map node moves it in the original; the world has no per-node transform, so the node stands where placed -- MP6's `translate_sky` (the dome held at the camera), `bee1..5` and `bug1..8` (looped flights; the bugs placed nowhere), `camera_jiggle`. A callee's own -6 is `SCENE_NODE_MOTION_PLACEHOLDER`'s (research 386 §8), the jets command 26's (`SI_SCRIPT_MOTION_PLACEHOLDER`, above). Settles: a page-side per-node transform from the decoded commands (research 106 §4's motion; the build `SCENE_NODE_MOTION_PLACEHOLDER` owes, LATER 766's flight) and a capture of Desert Glory's sky and bees; pinned: `viewer/test/desertGloryScene.test.ts` | open |
 | `HOSTAGE_HEALTH_READING` | scene `character.ts` (HX-2's; 238 §5) | HX-2's name since the merge of HX-2: the character the table is read from (`mp_hostage_extract`, `healthOf`); HX-1's literal is `HOSTAGE_PARTS` (server `extraction.ts`), the read's values, the room not yet reading `character.rdr` itself (§7). Listed at 238 §5 |
 | `HOSTAGE_VOLUMES_PLACEHOLDER` | -- | retired at the merge of HX-2 (2026-10-06): the room hits a hostage on its own skeleton's capsules, HX-2's `volumesOf({ escortee })` (238 §1.8), by the record's index |
-| `HOSTAGE_FF_READING` | server `extraction.ts` (`Room.hostageRefuses`, `ffRefuses`) | `'always hittable'`: the escortee bit lets every hit through with friendly fire off (disassembly 0x5ac720-0x5ac74c; 199 s2, V5 s12.3); the hostage shares a bit with both sides |
+| `HOSTAGE_FF_READING` | server `extraction.ts` (`Room.hostageRefuses`, `ffRefuses`) | `'always hittable, but for a Backblast from its own side'`: the escortee bit lets every hit through with friendly fire off (disassembly 0x5ac720-0x5ac74c; 199 s2, V5 s12.3); the hostage shares a bit with both sides, a VIP with the SEALs; a present firer's Backblast on a shared bit is refused (r0004 D4:L506129-506165) |
 | `HOSTAGE_ELIMINATION_READING` | server `extraction.ts` | `'never counted'`: `FUN_002b23a0` D:L155569 counts a hostage to 17/30/31, never 00/08 (190 C2, V2 #14) |
 | `RESCUE_WIN_HOLD_READING` | viewer `net/rules.ts` | `2 + 2 + 20 + 1` = 25 s: the rescue branch's WAIT 2, WAIT 2, `success` (190 C2's table; V2 claim 12) |
 | `HOSTAGE_KILL_WIN_HOLD_READING` | viewer `net/rules.ts` | `2 + 20 + 1` = 23 s: the hostage-kill branch's WAIT 2, `failure`; the same value as `eliminatedHoldS('MP6')` (190 C2; V2 claim 12) |

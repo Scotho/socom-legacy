@@ -127,7 +127,12 @@ describe('RAISE-1577: a trigger held through a gate counts as held once the gate
   it('RED: `main.ts`\'s `padFrame` hands the firearm the pad\'s level under the loading hold', () => {
     const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/main.ts'), 'utf-8');
     const start = src.indexOf('function padFrame(');
-    const hold = src.slice(src.indexOf('if (loadingJoin.blocked) {', start), src.indexOf('return;', start));
+    const guard = src.indexOf('if (loadingJoin.blocked || hudEditor?.active()) {', start);
+    const end = src.indexOf('return;', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(guard).toBeGreaterThan(start);
+    expect(end).toBeGreaterThan(guard);
+    const hold = src.slice(guard, end);
     expect(hold).toContain('firearm.holdLevel(padMerged.fire)');
   });
   it('RED: the match page (`./matchMount`) hands the firearm THIS frame\'s merged level under its hold, for any page', () => {

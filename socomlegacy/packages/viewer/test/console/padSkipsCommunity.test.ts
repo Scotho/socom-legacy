@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bootConsole, type ConsolePage } from '../../src/console/app';
-import { isCommunityAct } from '../../src/console/discord';
+import { isCommunityAct } from '../../src/console/communityLinks';
 import { pageList } from '../../src/console/grammar';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
 import { HOME_CATEGORY, homeItems } from '../../src/console/state';

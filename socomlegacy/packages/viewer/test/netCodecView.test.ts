@@ -38,7 +38,7 @@ const NOT_A_STATE = [13, 15, 200, -1, 2.5, Number.NaN];
 
 describe('WIRE-16: protocol 16 and the frames\' sizes (research 402 s3)', () => {
   it('the view came with 16 (VIEW_SINCE_PROTOCOL), the raise with 14; the version is 17 since WM-DATA-17 (the hand byte, ./netCodecHand.test.ts)', () => {
-    expect(PROTOCOL_VERSION).toBe(21);   // 21 GUARD-ANIM-SET's (PR #1033: traversal code 25, a Terrorist posed on the Guard set; no frame change); 20 LATER 1805's (library instance ids appended; no frame change); LATER 1141 (the round's `at`, research 441)
+    expect(PROTOCOL_VERSION).toBe(24);   // 24 Sandstorm's flying scene round on the wire (lane MAPS, 2026-12-19; no frame change); 23 the movement batch's (the owner's 'yes on protocol bump', 2026-12-15: mover rules a page predicts and the room runs; no frame change); 22 the radio menu's (lane SJ: an action naming a tcm record is a picked menu row; no frame change); 21 GUARD-ANIM-SET's (PR #1033: traversal code 25, a Terrorist posed on the Guard set; no frame change); 20 LATER 1805's (library instance ids appended; no frame change); LATER 1141 (the round's `at`, research 441)
     expect(VIEW_SINCE_PROTOCOL).toBe(16);
     expect(RAISED_SINCE_PROTOCOL).toBe(14);
   });

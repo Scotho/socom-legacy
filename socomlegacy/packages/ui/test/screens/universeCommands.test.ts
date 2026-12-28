@@ -106,6 +106,29 @@ describe('the universe query (FUN_002fb340 phase 0) and its two halves', () => {
     expect(list.newsCount).toBe(2);
   });
 
+  it('a first answer that comes after a second query is left out: no universe twice', async () => {
+    const list = new UniverseList({ uiVars: new UiVarManager() });
+    const slow = fakeService(null, false), next = fakeService({ universes: [entry({ name: 'New' })], news: [news('two')] });
+    list.start(slow.service);
+    list.start(next.service);
+    await flush();
+    slow.answer({ universes: [entry({ name: 'Old' })], news: [news('one')] });
+    await flush();
+    expect([list.count, list.name(0), list.newsCount, list.news(0)]).toEqual([1, 'New', 1, 'two']);
+  });
+
+  it('a new boot starts with neither list, as the console\'s program does: the news is not repeated', async () => {
+    const list = new UniverseList({ uiVars: new UiVarManager() });
+    const { service } = fakeService({ universes: [entry()], news: [news('hello')] });
+    list.start(service);
+    await flush();
+    list.reboot();
+    expect([list.count, list.newsCount, list.ended]).toEqual([0, 0, false]);
+    list.start(service);
+    await flush();
+    expect([list.count, list.newsCount]).toEqual([1, 1]);
+  });
+
   it('a service that never answers leaves the worker running (the 90-s watchdog is the screen\'s)', async () => {
     const list = new UniverseList({ uiVars: new UiVarManager() });
     const job = list.job({ query: () => Promise.reject(new Error('unreachable')) });

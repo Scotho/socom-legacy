@@ -245,6 +245,14 @@ is the clip's pop, a frame and a half-step past the push's clock -- the 93rd com
 this row's end is that pop*) (above: 1.530 s for an uncut standing reload, 1.164 s for one started
 moving, against `reloadSeconds`' 1.6 and 1.2 -- the lock still ends 0.07 s and 0.04 s late; a later task's, with
 `reloadSeconds`' callers); the respawn replay's null `holdPeriod` (research 150 §5 owed (3)) unchanged.
+*Built 2026-11-25 by RELOAD-LOCK-POP (joined 2026-12-23, HS-095; research 251 §12.5 "RELOAD-LOCK-POP"; the uncut still clip; reading,
+pending review):* the room's `cutAt` ends `reloadUntil` (and `lockClock` by the same shift) 2 commands past the port's
+60 Hz pop command (`RELOAD_POP_ROUND_COMMANDS`: the gap to the original's frame-grid pop -- the original fires in the
+pop's own frame), never past the start's end; the page's pose hands `Fire` the pop (`poppedLockNote`) and `Fire` frees a
+margin tick past the room's, never before it. The 2 is a reading backed by a capture summary (AUTORELOAD-ORIG-PC2, record 397ffcb2 in the bucket; the frame totals proven for the standing rifle and pistol): PC 2 on r0004, legs 2/6 and 7, push to round
+47 / 51 game frames for the rifle / pistol -- the rifle's 95th command (its own timer's end too, unmoved), the pistol's
+103rd (was the 107th). A reload started moving keeps the start's length (no still clip: the overlay's 1.164 s against
+1.2 stays owed, a row of its own); a room without the clips keeps it too (the existing clipless gap, research 251).
 
 ## 3. The knock and Prone cover (PF-19)
 
@@ -255,7 +263,7 @@ Ruling PF.R38. Code: `packages/viewer/src/net/blast.ts` (`blastKnock`'s prone br
 `packages/viewer/src/locomotion.ts` (`SEAL_ANIMS.proneCover`), `packages/viewer/src/net/protocol.ts` (`ACTION_CODES`
 + `'proneCover'` appended, the `blast` event's `knock.fall`), `packages/viewer/src/net/fireCapability.ts` (the action's
 clip), `packages/viewer/src/walk.ts` (`WalkMode.knockCovered`), `packages/match/src/room.ts` (`Room.layKnock`, `blast()`
-through it, `kill()` through `releaseMove`, `reload()`'s `'proneCover'` drop). Tests: `netBlast.test.ts` (PF-19's
+through it, `kill()` through `releaseMove`, `reload()`'s pop of the cover). Tests: `netBlast.test.ts` (PF-19's
 describe and the fixture's), `knock.test.ts`, `netCodec.test.ts`, `locomotion.test.ts` (`ACTION_CLIPS` on the fixture),
 `central/test/roomKnock.test.ts` (new), the gate rows of §4.
 
@@ -306,13 +314,33 @@ Seal anim set includes `GLOBAL`): `MOTION_P.ZAR` 16 keys, `motion.rdr` playback 
   clips (`MOTION_CLIPS` from `SEAL_ANIMS`): no change to `main.ts`'s clip list;
 - **the round** is refused by the clip's own `NoFire ()` (PF-17: `fireCapability` reads the action's clip, `'nofire'` in
   the room, `WalkMode.fireAllowed()` on the page);
-- **the reload** is refused in the room (`'proneCover'`, before any magazine moves) and by `WalkMode.knockCovered()` on the
-  page -- `KNOCK_COVER_RELOAD_READING = 'refused'`: the reload's gates as read (`FUN_005c2a90`: `FUN_005a7ab0` and
-  `FUN_005b4340(actor, 3)` on motion bit 0x4, §2.1) do not name it -- `Prone cover` carries bit 0x2 -- so this is the port's
-  reading of a `NoInterrupt ()` clip on top of the stack; owed a capture.
+- **the reload is taken inside it online** (HS-064 part 2; r0004, two readers; reading, pending review) --
+  `KNOCK_COVER_RELOAD_READING = 'taken'`. The gates of the reload's start (`FUN_005c9f60` D4:L519399-519415) and
+  `FUN_005ba680` for action 3 ask the top's motion bit 0x4 (D4:L510885); the cover is pushed with bit 0x2 (`FUN_00583ad0`
+  D4:L481605-481607). The one gate that knows this knock is the mark `+0x1060` 0x10 (D4:L510832), and the knock writes it
+  only outside a network game (D4:L481621-481623): online nothing refuses from the cover's first frame, by the button or by
+  the empty magazine under a held trigger. A still body's reload clears the stack to its base before its clip goes on
+  (`FUN_005ae000` D4:L503998-504001), so the prone reload clip REPLACES the cover (`Walker.reloadPopsCover`). The page
+  (`WalkMode.reloadStarted`, the command it rode kept as `KeptCommand.reload` so every re-run lays it again) and the room
+  (`Room.reload`) both pop it once the command after the reload's own has run. A page's reload named past the knock's
+  command, sent before it heard the blast, stands. **Offline** the mark refuses it to the cover's end, as before
+  (`Fire.beginReload`, `FireSource.knockCovered`, asked with no match alone).
+  **Which side of the knock a reload is on.** The room decides one named S once command S + 1 has run, so a knock laid
+  after S or before it is under it and the cover goes (`WalkMode.reloadedPast`: named on the knock's `after` or past it);
+  one named earlier was already on the body and the knock pops it, on both ends. **A reload the room refuses** (named in
+  a flinch window the page had not heard of, or answered `stale`) left the room's cover on: the page puts its own back at
+  that command and runs the commands since again (`WalkMode.reloadRefused`); a second blast on the same command lays the
+  same cover and changes nothing, and a cover laid late, where the mover stood, comes back from there. The room tells two
+  refusals that were silent, a reload inside the reload's lock and one under a swap, by the same existing `stale`. Three
+  rare ones stay silent: no other magazine, too many requests waiting, one settled at a reset. Not put back: a cover whose
+  refusal comes while a move or a held peek runs on the page (a re-run would drop the move). The bots (`tools/mp-bots.ts`) wait for the cover's end by
+  the instrument's own choice. A reload asked during a STANDING knock's landing or get-up is another rule (LATER 3506).
+  Not built: the bolt's and the pump's after-shot clip goes through the same pop (D4:L503998-504001, no test of which of
+  the two asked); in the port the cover plays on over it. *Was* (PF-19) `'refused'` on both ends, the port's reading of a
+  `NoInterrupt ()` clip on top of the stack.
 
 Which gate refuses when, with PF-17 and PF-18: inside a flinch the reload is refused `'flinch'` and the round taken (§2);
-inside `Prone cover` the round is refused `'nofire'` and the reload `'proneCover'`; a blast never flinches (cause 4,
+inside `Prone cover` the round is refused `'nofire'` and the reload taken (HS-064 part 2; was refused `'proneCover'`); a blast never flinches (cause 4,
 D:L461402), so the two windows meet only when a round's flinch came first -- each drop names its own gate, flinch first.
 
 `PRONE_COVER_CAMERA_READING` (note only): what the camera does through the 3.78 s is not read; the port's camera follows
@@ -321,7 +349,7 @@ the mover as for any action.
 ### 3.3 The lethal case, unchanged
 
 A blast that kills lays its knock as before (the corpse thrown, D:L441001), **on a SEAL in a move too** since 2026-11-14 (`KNOCK_LETHAL_IN_MOVE_READING = 'knock'`, the main controller's ruling, reading (reviewed 2026-11-14, PASS WITH FINDINGS (high), folded)): the move released (D:L440993), then the knock (the throw D:L441041-441077, `FUN_005807d0`; velocity D:L441064-441069), before `Room.kill` -- the original kills first (`FUN_00547aa0` D:L459606 / D:L459611) and knocks the dead after (D:L459613); no visible difference in the tests, owed with H111's capture.
-Was (PF-19 to 2026-11-14) `'kill-releases'`: `Room.kill` released the move and the corpse fell plain from where it was -- in replay 61e1f23ebba5c58d (Vigilance) a SEAL killed mid `seal_climbcrate` landed soft and stood 59.5 s.
+Was (PF-19 to 2026-11-14) `'kill-releases'`: `Room.kill` released the move and the corpse fell plain from where it was -- in a replay (Vigilance) a SEAL killed mid `seal_climbcrate` landed soft and stood 59.5 s.
 Owed: the ladder's trace and H111's capture of a lethal one.
 The dead prone: no cover, the BODY list's prone death clip (`deathClip('blast', ..)`).
 
@@ -330,13 +358,13 @@ The dead prone: no cover, the BODY list's prone death clip (`deathClip('blast', 
 Until then the page begins a reload inside `Prone cover` that the room drops (`'proneCover'`), and the two magazines part
 as PF-18's §2.1 describes for the flinch. Nothing else: the clip is asked for by `SEAL_ANIMS` (no `main.ts:1515` token), and
 `netPage.ts` hands the blast's knock to `WalkMode.knock` as before. *Wired (sprint 28 wave 4, 2026-10-06), as written;
-the front end's match (`matchFirearm.ts`, `matchMount.ts`) the same, wave 4's fix round 2.*
+the front end's match (`matchFirearm.ts`, `matchMount.ts`) the same, wave 4's fix round 2.* *HS-064 part 2: undone -- the
+cover is its own hook, `knockCovered`, asked offline alone (§3.2).*
 
 **The knock's round trip (wave 4's fix round 2, 2026-10-06).** The room lays the knock after command `after` (the
 `blast` event's) and the victim's page lays it when the event arrives, about a round trip later -- PF-18's window, for
-the knock. The reload: a page's reload named past `after` is dropped `'proneCover'` by the room, and the page undoes it
-when the `blast` event (knock `fall` 'proneCover') arrives (`netPage.ts`, the `reloadSeq` PF-18 keeps;
-`netPageGame.test.ts`). The round is **not** undone (owed): a round the page fires in that round trip under the knock
+the knock. The reload: a page's reload named past `after` is taken by the room inside the cover and stands on the page
+(HS-064 part 2, §3.2; `netPageGame.test.ts`; was dropped `'proneCover'` and undone). The round is **not** undone (owed): a round the page fires in that round trip under the knock
 clip's `NoFire` (`Prone cover`'s, §3.2; the falls' clips the same if theirs refuse) is dropped `'nofire'` by the room
 before its magazine moves (room.ts `fire`), while the page drew it and spent it -- one round apart until the next
 refill or reload. No page undo of a round exists to reuse.
@@ -387,8 +415,8 @@ knock path of `blast()`; `knockOutcome` reads the body the tick it lands, and th
 | `FLINCH_INTERRUPT_READING` | -- | *note only*: mask 0x2's role (`FUN_005a2690` D:L460018-460025) since read -- it refuses stab, CQB and restraint (179 §11.5); the uncut flinch's end built at its last key on the one-shot clock (PAR-58, research 230 §5.2); its interruption (the stick's cut built by PAR-60, research 230 §5.2.1, `FLINCH_CUT_DELAY_READING`; an airborne actor's hold, D:L443049-443052, unread whether reachable -- *read by PAR-65, research 230 §5.2.4: a flinch pushed in the air is covered by the fall, which the hold meets; a clipless landing hands it back whole*) and stacking unread; the port holds the flinch to that end whatever plays over it, and a flinch over an open one keeps the window's start and runs it to the new clip's end (flag 0x4 never cleared between; the second event carries the merged window). Owed: a read and a capture (194 A03) |
 | `KNOCK_LADDER_STATE_READING` | viewer `net/blast.ts` | `'released'` (PF.R38): a knock on a SEAL on a ladder, a hang or mid-climb ends the move where it is and lays the knock from there (`releaseMove`, `Room.kill`'s lines; `FUN_0057e770` D:L440981-441027 has no state gate). Owed: a recomp trace of a blast beside a ladder -- whether the fall keeps `actor+0x174` 5 (179 s11.7, 194 A04) |
 | `KNOCK_SWAP_COMPLETE_READING` | viewer `net/blast.ts` | `'completed'`: a pending swap is completed at once (`FUN_005a5da0` D:L461653-461756), the swap's clip off the mover (`Walker.completeSwap`), the page's kit ending at its target, the hand-off forced. Owed: a capture of a blast mid-swap |
-| `KNOCK_LETHAL_IN_MOVE_READING` | viewer `net/blast.ts` (server) | `'knock'` (2026-11-14, the main controller's ruling; reading (reviewed 2026-11-14, PASS WITH FINDINGS (high), folded)): a blast that kills a SEAL in a move knocks the corpse after the release, as the original (D:L440993, D:L441000-441001; the throw D:L441041-441077, `FUN_005807d0`, velocity D:L441064-441069; the original kills before it knocks, D:L459606/459611 then D:L459613); was `'kill-releases'` (no knock, a plain fall; replay 61e1f23ebba5c58d's corpse stood 59.5 s). Owed: the ladder's recomp trace, H111's capture |
-| `KNOCK_COVER_RELOAD_READING` | viewer `net/blast.ts` (server) | `'refused'`: a reload inside `Prone cover` is dropped `'proneCover'` by the room and refused by `WalkMode.knockCovered()` on the page; the reload's gates as read (`FUN_005c2a90`, bit 0x4) do not name bit 0x2 (D:L441018-441020). Owed: a capture of a reload pressed under a blast, prone |
+| `KNOCK_LETHAL_IN_MOVE_READING` | viewer `net/blast.ts` (server) | `'knock'` (2026-11-14, the main controller's ruling; reading (reviewed 2026-11-14, PASS WITH FINDINGS (high), folded)): a blast that kills a SEAL in a move knocks the corpse after the release, as the original (D:L440993, D:L441000-441001; the throw D:L441041-441077, `FUN_005807d0`, velocity D:L441064-441069; the original kills before it knocks, D:L459606/459611 then D:L459613); was `'kill-releases'` (no knock, a plain fall; a replay's corpse stood 59.5 s). Owed: the ladder's recomp trace, H111's capture |
+| `KNOCK_COVER_RELOAD_READING` | viewer `net/blast.ts` (viewer, server) | `'taken'` (HS-064 part 2; r0004, reading, pending review): online a prone reload inside `Prone cover` begins and replaces it (§3.2; `FUN_005ba680` D4:L510832-510885, `FUN_005ae000` D4:L503998-504001); offline the knock's mark refuses it (D4:L481621-481623). Owed: a capture of a reload pressed under a blast, prone |
 | `PRONE_COVER_CAMERA_READING` | -- | *note only*: what the camera does through `Prone cover`'s 3.78 s is not read; the port's camera follows the mover as for any action. Owed: a capture |
 | `RELOAD_STANDIN_HOLD_READING` | -- | *note only*: the crouched and prone shotgun reload, pump and `Rifle m203 reload` hold the mover on the rifle's still clips' `NoInterrupt` and `playback` (research 150 §5 owed (1)), kept at the owner's hold (HUMAN_TASKS H77); under it the lock (the family's clip) can end before the hold, and the rest is refused `'nofire'` (s2.2). Owed: the family's own clip as the hold once H77 is reopened |
 

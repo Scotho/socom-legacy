@@ -11,6 +11,7 @@ import { under } from './mapMeta';
 import { placeRefs } from './sceneHealth';
 import { groundPolygons, type GroundData } from './mover';
 import { TICK_HZ, type DoorWire } from './net/protocol';
+import { replayingKept } from './net/keptEvents';
 
 /**
  * Death Trap's and Enowapi's lever gates (MAP-07; socomlegacy/docs/research/175 §5.3, 174 §5). They are SWITCH records in
@@ -647,8 +648,12 @@ export class GateSet {
     const i = this.byAction.get(action);
     const lever = i === undefined ? undefined : this.gates[i]!.spec.levers.find((l) => l.action === action);
     if (!lever) return false;
-    const run = new EffectRun(lever.program, this.presentHost(lever, read));
+    // L2 (R2749, JOINER_KEPT_PRESENTATION_READING; the review of 150cf52954): a pull kept from the load is its end state
+    // alone -- its handles drawn where its run leaves them, at once (no turn held, its waits passed), nothing left running.
+    const kept = replayingKept();
+    const run = new EffectRun(lever.program, this.presentHost(lever, read, kept));
     run.update(0);
+    if (kept) { for (let k = 0; k < 600 && !run.finished; k++) run.update(0.1); return true; }
     if (!run.finished) this.presents.push(run);
     return true;
   }
@@ -712,6 +717,22 @@ export class GateSet {
       g.predicted = null;
       this.pose(g, [0, 0, 0]);
     }
+  }
+
+  /**
+   * The round's reset of what a page presents of its levers (`present`; research 174 s5, "The round's reset", reading):
+   * `FUN_002ac0e0` (D:L151976-151991) calls `FUN_002b5510` (D:L157445-157456), which stops the running animations, and the
+   * zAnim restore puts back what the node references saved -- `action_reset` names the lever transforms. So the page's
+   * presentation runs are stopped, a turn under way is dropped, and every handle a pull turned is drawn at rest: its move
+   * from rest is none (each `gatehand` rests with no rotation, research 174 s5.1). The leaf (the room's pose, `applyWire`)
+   * and the lever valves (the page world's, `WorldState.reset`) are not this call's.
+   */
+  restHandles(): void {
+    for (const r of this.presents) r.stop();
+    this.presents = [];
+    this.turning.clear();
+    for (const path of this.handleTurn.keys()) this.hooks.turned?.(path, Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1));
+    this.handleTurn.clear();
   }
 
   /**
@@ -827,7 +848,7 @@ export class GateSet {
    * 0x60, 0.5 s -- drawn by `step`, the run held on it as the room's is (`leverHold`, LATER 1381), as on the presser's
    * `aiAnimate`. Every other command (the sounds, the leaf's slide) does nothing here.
    */
-  private presentHost(lever: GateLeverSpec, read: (name: string) => number): EffectHost {
+  private presentHost(lever: GateLeverSpec, read: (name: string) => number, kept = false): EffectHost {
     const own = new Map<string, number>();
     const name = (v: { valve: string; context?: true }): string => (v.context ? lever.valve : v.valve);
     const value = (n: string): number => (own.has(n) ? own.get(n)! : read(n));
@@ -845,7 +866,7 @@ export class GateSet {
         const now = this.handleTurn.get(h.path) ?? quatOfMatrix(h.local);
         const from: Quat = (op.flags & 1) === 0 && (op.flags & 0x20) !== 0 ? rot.from : now;
         const to: Quat = op.flags & 1 ? quatMul(rot.to, from) : rot.to;
-        if (op.seconds <= 0) { this.turning.delete(h.path); this.turn(h, to); return; }
+        if (op.seconds <= 0 || kept) { this.turning.delete(h.path); this.turn(h, to); return; }   // L2: a kept pull's turn at its end
         this.turn(h, from);
         this.turning.set(h.path, { h, from, to, seconds: op.seconds, t: 0 });
         // LATER 1381: the turn holds the run (`leverHold`), as the room's host and the world's run hold theirs.

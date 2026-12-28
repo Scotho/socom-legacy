@@ -1,12 +1,12 @@
 import { Vector3, type Camera } from 'three';
-import { segmentHit, segmentHits, SEAL_TUNING, surfaceMaterial, type Grid, type WorldPoly } from '@s2u/scene';
+import { segmentHit, segmentHits, SEAL_TUNING, type Grid, type WorldPoly } from '@s2u/scene';
 import type { Stance } from './walk';
 import { MAP_FOV } from './accuracy';
-import { ACTION_SECONDS, isCameraClassSurface, PRONE_ROOT, PROBE_LIFT_FLOOR_R0004, STANCE } from './mover';
+import { ACTION_SECONDS, isCameraClassSurface, PRONE_ROOT, STANCE } from './mover';
 import { deathEye, deathFar, lookDownView, orbit, type DeathCamera, type DeathStick } from './deathCamera';
 import { cameraEffectsTurn, turnLook } from './cameraEffects';
 import {
-  CAM_BACK, CAM_CLOSE, CAM_FAR, CAM_MARGIN, HEAD_EYE_WALL_BACK_PLACEHOLDER, headEye, localCamera, lookHeight, peekShift, ramp, scopeEyeHeight, scopePeekShift, toWorld,
+  CAM_BACK, CAM_CLOSE, CAM_FAR, CAM_MARGIN, headEye, localCamera, lookHeight, peekShift, ramp, scopeEyeHeight, scopePeekShift, toWorld,
   LEAD_DOWN, CAM_HOLD, CAM_REGROW, cameraPass, canSeeMask, isPeekCameraSurface, newPassState, TYPE_ONE_CLEAR, type LocalCamera, type PassState, type Vec3,
 } from './cameraRig';
 import { cameraFloor } from './floorPick';
@@ -127,26 +127,29 @@ export type { LocalCamera, PassState, Vec3 };
  * it itself, `FUN_002d4fd0(0)` D:L143678: bit 18 skipped, bit 19 tested, no material) and its hits pass
  * `FUN_0029cd20`'s cameratype-1 picker (D:L143689); the port's probe uses that mode and picker (research 382 §3).
  *
- * **The near rectangle, after the pass.** `FUN_0029bf70` stops the eye 0.75 short of a face (research 180 §2.3, the
- * minimum at `0x29cab0`). The projection's near plane stays the map's 4 (research 90 §5). A live match fits the
- * window, not the PS2 aspect (`main.ts` `fit`, `matchMount.ts` `fit`). The half-height is `4 * tan(vfov)` ≈ 1.82
- * and the half-width is that times the frame's aspect. At the game's frame (`GAME_ASPECT`, `tan(hfov) / tan(vfov)`
- * ≈ 1.54) the original's camera cuts a face the 0.75 probes left inside the rectangle (the same code path at the same
- * aspect: a reading) -- and the owner ruled it off (H309, 2026-10-23: "no see through anywhere"): at every aspect
- * `clearNearRect` moves the rendered eye until the live rectangle is clear of camera faces (`NEAR_CLEARANCE_ADAPTATION`,
- * an intended divergence by the owner's ruling; research 90 §10, LATER 279). The game's eye stays the pass's. A face
- * parallel to the view is not cleared by pulling the eye in along the boom: the corner stays in the face, so the step
- * is still along the face normal. That slide used to leave the look target where it was, so the drawn view yawed off
- * the aim and the reticle (`viewFar` of the pass, projected through the drawn camera) left the frame's centre. The
- * drawn look target now takes the same slide, and the view stays parallel to the aim. A wall directly behind the eye
- * is not in the forward rectangle, so the pull-in research 90 measured is unchanged.
+ * **The drawn camera is the game's (CAMERA C1, LATER 2248; OT.R212 (13), the owner's ruling of 2026-12-07 that the
+ * original's camera returns whole; research 90 §10.2).** `FUN_0029bf70` stops the eye 0.75 short of a face (research
+ * 180 §2.3, the minimum at `0x29cab0`), `FUN_0029bc90` looks from that eye at the target (D:L143105-143140), and the
+ * picture is drawn from that node: one camera draws and aims (CAM-SEETHROUGH-r0004, a capture of r0004, unreviewed: the
+ * camera's `+0xd8` equals the drawn node's position in all 1663 rows). The projection's near plane stays the map's 4
+ * (research 90 §5). So the frame is drawn from the pass's eye toward the pass's target, and the reticle sits on the
+ * frame's exact centre (`FUN_00216770` D:L70421-70424; `./reticle` `hudAim`, `WalkMode.aimCentred`). Was (H309,
+ * 2026-10-23 to C1): the DRAWN eye moved until the live near rectangle was clear of camera faces (`clearNearRect`,
+ * `NEAR_CLEARANCE_ADAPTATION`), the drawn target and eye pulled back off faces from the body's axis
+ * (`HEAD_EYE_WALL_BACK_PLACEHOLDER`, the peek's two anchors and, from WALL-CAM, every pose), so the picture's centre left
+ * the aim line and the reticle the frame's centre (`RETICLE_DISPLACED_CAMERA_AIM_ADAPTATION`'s displaced branch): all
+ * removed. What it guarded is unguarded again where the original's camera itself leaves it (research 90 §10.2): a face
+ * the 0.75 feelers leave inside the near rectangle (wider on a window wider than the PS2 frame: a live match fits the
+ * window, `main.ts` `fit`, `matchMount.ts` `fit`), a face the one-sided pass passes from behind (LATER 1057), and an eye
+ * the 0.75 minimum puts past a face the target is against. Was too (2026-11-22 to 2026-12-15): the jump's overhead cap
+ * (`JUMP_OVERHEAD_CAMERA_ADAPTATION`), removed on the owner's answer of 2026-12-15 ("remove the jump cap"; research 90
+ * §10.3): in a jump the drawn camera is the pass's too, over a low roof as the original's (B-20, a capture). The one drawn
+ * step left is the dead player's look-down guard (`PlayerCamera.draw`), a view the original never draws.
  *
  * **A peek.** The look target is re-placed on the eye-to-aim line, about 5 to the side. `cameraPass` casts from
  * that target, so a target already past a face leaves the eye in the room (the 0.75 minimum), as the original's
- * pass does; its side ray ends a lean held into a wall (`FUN_00594cf0`, `./traversal`). With the near clearance, at
- * every aspect (H309), the drawn camera's peek target is pulled back the way `headEye` pulls the scope's eye: level from
- * the body's axis, 0.1 short of a camera face, and the same cast then pulls the drawn eye back if the 0.75 minimum still
- * put it through. Research 90 §10.
+ * pass does; its side ray ends a lean held into a wall (`FUN_00594cf0`, `./traversal`). The drawn camera is the pass's
+ * in a peek too (C1).
  */
 
 /** The camera's tick: the mover's (`walk.ts`), the port's 60 Hz tick -- not the game's frame, `GAME_FRAME_DT` (PF.R8, research 208). */
@@ -208,42 +211,13 @@ export function viewFar(eye: Vec3, target: Vec3, far: Vec3): Vec3 {
 const NEAR_PLANE = 4;
 /**
  * The game's frame, width over height, `tan(hfov) / tan(vfov)` ≈ 1.54, at every map's camera record
- * `cameras/camera fov (0.6109 0.4276)` (research 72): the near rectangle's corners and the camera-clearance probes. Kept
+ * `cameras/camera fov (0.6109 0.4276)` (research 72): the near rectangle's corners (`headViewNear`'s default). Kept
  * on the record's 0.6109, not `MAP_FOV`'s loader 35 deg (LATER 1765), until LATER 1293 (a) settles the frame: 1765 moves
  * the cone only and leaves the camera as it was (the controller's R98).
  */
 export const GAME_ASPECT = Math.tan(0.6109) / Math.tan(MAP_FOV.vfov);
-/**
- * NEAR_CLEARANCE_ADAPTATION (#479, Fuse's push, taken over; research 90 §10, LATER 279): an intended divergence by the
- * owner's ruling (H309, Craig, 2026-10-23, in the merge controller's seat: "no see through anywhere"). At every aspect
- * the DRAWN eye is moved until the live near rectangle's corners are clear of camera faces (`clearNearRect`), and a
- * peek's drawn target and eye are pulled back off a face (`headEye`); the original's pass (`FUN_0029bf70`) has neither,
- * and at its own frame cuts such a face (a reading). The game's eye -- the shot's, the order's, the perception's, the
- * listener's (`CameraView.aim`, `WalkMode.gameCamera`) -- stays the pass's. Was: only past the game's frame (the merge
- * controller's split, 2026-10-23), then ramped in from it (Craig's "gradually"), both superseded by H309's answer.
- */
-export const NEAR_CLEARANCE_ADAPTATION = 'every aspect, the drawn camera only' as const;
 /** Half-height of the near plane at `MAP_FOV`'s vertical angle. The half-width is this times the aspect. */
 const NEAR_HALF_H = NEAR_PLANE * Math.tan(MAP_FOV.vfov);
-/**
- * How far a near corner sits off a face after a push, and the smallest push. Not a reading of the original: the
- * gap that keeps the corner off the face once the eye has moved (research 90 §10).
- */
-const NEAR_CLEAR = 0.08;
-const NEAR_PUSH_MIN = 0.05;
-/** A single step's cap. A graze needs more than the gap; it does not need a step across the room. Not a reading. */
-const NEAR_PUSH_MAX = 8;
-/**
- * Below this, moving the eye along an axis does not carry the corner off the face. A face nearly parallel to the
- * view rotates the rectangle, and the corner then moves a fraction of the eye's step (research 90 §10).
- */
-const NEAR_SLOPE_MIN = 0.05;
-const NEAR_ITERS = 8;
-/** A look target with two camera faces inside this reach is inside a solid, not standing in the open beside one. */
-const BURY_REACH = 1;
-
-const dot = (a: readonly number[], b: readonly number[]): number => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
-
 /**
  * The four corners of the near rectangle, eye looking at `target`, at `aspect` (width/height). The same set
  * `PerspectiveCamera.unproject` gives for NDC z = -1 at vertical `MAP_FOV`, that aspect and near 4 (the pairing
@@ -270,7 +244,7 @@ export function nearRectCorners(eye: Vec3, target: Vec3, aspect = GAME_ASPECT): 
 }
 
 /**
- * HEAD_VIEW_NEAR_ADAPTATION (OBF-1; OBF.R1, Craig, 2026-10-30, seat redotcom-20: "Just like the camera seeing through
+ * HEAD_VIEW_NEAR_ADAPTATION (OBF-1; OBF.R1, Scotho, 2026-10-30, seat redotcom-20: "Just like the camera seeing through
  * the wall, first person or zoom should not see through the wall"): H309's "no see through anywhere" carried to the
  * view from the head -- first person, the night vision, the binoculars and the scope. `FUN_0029ae50` (D:L142565-142624)
  * stands that eye 2.5 ahead of the skeleton root standing and crouched (`./cameraRig` `scopeEye`): 1.0 off a wall the
@@ -319,166 +293,30 @@ export function headViewNear(grid: Grid | null, eye: Vec3, look: Vec3, aspect: n
   return t < 1 ? Math.max(HEAD_VIEW_NEAR_MIN, NEAR_PLANE * t * HEAD_VIEW_NEAR_SHARE) : null;
 }
 
-/** Two or more camera faces within `BURY_REACH` of the target: the target is inside a post, not out in the open. */
-function buriedTarget(grid: Grid, target: Vec3, accept: (p: WorldPoly) => boolean): boolean {
-  const dirs: Vec3[] = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]];
-  let n = 0;
-  for (const d of dirs) {
-    const h = segmentHit(grid, target, add(target, scale(d, BURY_REACH)), accept);
-    if (h && h.t < 0.999 && stopsCamera(h, target)) n++;
-  }
-  return n >= 2;
-}
-
 /**
- * JUMP_OVERHEAD_CAMERA_ADAPTATION (PR #842, Benny's, carried; research 90 s10.1): an intended divergence by the owner's
- * ruling (H309, "no see through anywhere"; for jumps, 2026-11-22: "No see-through: take the fix"). On the player's own
- * camera, while the body is AIRBORNE (a jump, a fall, a knock, a let-go) or in the standing jump's or the launch's action
- * on the floor (`PlayerCamera.jumping`), the drawn look point is held `CAM_MARGIN` under the first camera face over the
- * body's axis and the drawn eye lowered by as much. The original's running jump sees over such a roof (B-20's capture);
- * a fall's frame in the original is unmeasured. Watched cameras (the spectator's follow, a player's view, a replay, the
- * Xbox prototype) do NOT take it: they keep the original's frame. The game's eye is never moved.
- */
-export const JUMP_OVERHEAD_CAMERA_ADAPTATION = 'the own drawn camera, airborne or in the jump/launch action' as const;
-/** `JUMP_OVERHEAD_CAMERA_ADAPTATION`'s overhead cast starts this far over the feet, clear of the ground stood on (its own). */
-const JUMP_OVERHEAD_AXIS_BASE_ADAPTATION = 1;
-
-/**
- * A face the clearance may move for. `FUN_0029cd20` passes over cameratype 1 within 2.75 of the target; the near
- * rectangle does too, or a sheet the main probe ignores would pull the eye in (research 90 §10).
+ * A face the look-down's own guard may move for. `FUN_0029cd20` passes over cameratype 1 within 2.75 of the target; the
+ * guard does too, or a sheet the main probe ignores would pull the drawn camera in (research 90 §10).
  */
 function stopsCamera(hit: { point: Vec3; poly: WorldPoly }, target: Vec3): boolean {
   return hit.poly.cameratype !== 1 || length(sub(hit.point, target)) > TYPE_ONE_CLEAR;
 }
 
 /**
- * Keep the eye at least `CAM_MARGIN` from the target, unless that step would cross a camera face. The check is from
- * the point already on the safe side: the 0.75 minimum is what puts the eye through a face the target is against,
- * and staying closer is the departure (research 90 §10).
- */
-function separate(grid: Grid, target: Vec3, after: Vec3, accept: (p: WorldPoly) => boolean): Vec3 {
-  const off = sub(after, target);
-  const reached = length(off);
-  if (!(reached > 1e-8 && reached < CAM_MARGIN)) return after;
-  const clamped = add(target, scale(off, CAM_MARGIN / reached));
-  const crossed = segmentHits(grid, after, clamped, accept).some((h) => h.t > 0.001 && h.t < 0.999 && stopsCamera(h, target));
-  return crossed ? after : clamped;
-}
-
-/** The corner's signed distance off `plane`, positive on the eye's side of the face. `span` is the look, eye to target. */
-function cornerPen(eye: Vec3, span: Vec3, index: number, plane: Vec3, nrm: readonly number[], sign: number, aspect: number): number | null {
-  const corners = nearRectCorners(eye, add(eye, span), aspect);
-  if (!corners) return null;
-  return dot(sub(corners[index]!, plane), nrm) * sign;
-}
-
-/**
- * How far to move the eye along a unit `dir` so corner `index` sits `NEAR_CLEAR` off the plane. The gap alone is
- * the step only when the corner moves with the eye; the finite difference is that ratio, with the look target
- * translated by the same step so the rectangle does not yaw. Null when the axis does not carry the corner off the face.
- */
-function cornerStep(eye: Vec3, span: Vec3, dir: Vec3, pen: number, index: number, plane: Vec3, nrm: readonly number[], sign: number, aspect: number): number | null {
-  const eps = 0.05;
-  const moved = add(eye, scale(dir, eps));
-  const next = cornerPen(moved, span, index, plane, nrm, sign, aspect);
-  if (next === null) return null;
-  const slope = (next - pen) / eps;
-  if (!(slope > NEAR_SLOPE_MIN)) return null;
-  return Math.min(Math.max((NEAR_CLEAR - pen) / slope, NEAR_PUSH_MIN), NEAR_PUSH_MAX);
-}
-
-/** Land at `to` unless that step crosses a camera face, in which case stop just short of it, then apply `separate`. */
-function shiftEye(grid: Grid, target: Vec3, from: Vec3, to: Vec3, accept: (p: WorldPoly) => boolean): Vec3 {
-  const blocked = segmentHits(grid, from, to, accept).find((h) => h.t > 0.001 && h.t < 0.999 && stopsCamera(h, target));
-  if (!blocked) return separate(grid, target, to, accept);
-  const nrm = blocked.normal;
-  const sign = dot(sub(from, blocked.point), nrm) >= 0 ? 1 : -1;
-  return separate(grid, target, add(blocked.point, scale(nrm, sign * NEAR_PUSH_MIN)), accept);
-}
-
-/**
- * The rendered eye, after `cameraPass`. Not `FUN_0029bf70`: the pass's 0.75 segments stay as read. This only moves
- * the eye the frame is drawn from, so the near rectangle does not enter a camera face (research 90 §10).
- *
- * The look span (`target - eye` on entry) is fixed. A resolved eye and that span are the drawn look: the caller
- * places the look target at `eye + span`, so a lateral slide (the only step that clears a face parallel to the view)
- * translates the camera and does not yaw it off the aim. The focus `target` is the body-side target supplied by the
- * presentation guard; the crossing test, the 0.75 separation and the type-1 filter use it.
- */
-function clearNearRect(grid: Grid | null, target: Vec3, eye: Vec3, accept: (p: WorldPoly) => boolean, aspect: number, span = sub(target, eye)): Vec3 {
-  if (!grid) return eye;
-  const along = unit(span);
-  const back = scale(along, -1);
-  let out = eye;
-  const buried = buriedTarget(grid, target, accept);
-  for (let n = 0; n < NEAR_ITERS; n++) {
-    const before = out;
-    const cross = !buried
-      ? segmentHits(grid, target, out, accept).find((h) => h.t > 0.001 && h.t < 0.999 && stopsCamera(h, target))
-      : undefined;
-    if (cross) {
-      const nrm = cross.normal;
-      const sign = dot(sub(target, cross.point), nrm) >= 0 ? 1 : -1;
-      out = separate(grid, target, add(cross.point, scale(nrm, sign * NEAR_PUSH_MIN)), accept);
-    } else {
-      const look = add(out, span);
-      const corners = nearRectCorners(out, look, aspect);
-      if (!corners) return out;
-      let pushed = false;
-      for (let i = 0; i < corners.length; i++) {
-        const corner = corners[i]!;
-        const face = segmentHit(grid, out, corner, accept);
-        if (!face || face.t <= 0.001 || !stopsCamera(face, target)) continue;
-        const nrm = face.normal;
-        const sign = dot(sub(out, face.point), nrm) >= 0 ? 1 : -1;
-        const pen = dot(sub(corner, face.point), nrm) * sign;
-        // H309's adaptation, not the original's: a corner is cleared when it lies past the face (pen < 0), however
-        // near the face's crossing sits to the corner. A cut on the hit's t (was t >= 0.999) skipped a corner a few
-        // thousandths past (LATER 1057's corner orbit: t 0.9995, the corner 0.0029 through), and the loop stopped
-        // there. A corner on the face or the eye's side of it is not a crossing. Each push sets the corner NEAR_CLEAR
-        // off the face it met, so a corner once cleared is not met again by that face.
-        if (pen >= 0) continue;
-        const axes = [scale(nrm, sign), along, back];
-        let move = scale(nrm, sign * NEAR_PUSH_MIN);
-        for (const dir of axes) {
-          if (length(dir) < 1e-8) continue;
-          const step = cornerStep(out, span, dir, pen, i, face.point, nrm, sign, aspect);
-          if (step === null) continue;
-          move = scale(dir, step);
-          break;
-        }
-        const next = shiftEye(grid, target, out, add(out, move), accept);
-        if (length(sub(next, out)) < 1e-5) continue;
-        out = next;
-        pushed = true;
-        break;
-      }
-      if (!pushed) return out;
-    }
-    if (length(sub(out, before)) < 1e-5) return out;
-  }
-  return out;
-}
-
-/** The placed camera: the eye, the look-at target (`FUN_0029bc90` looks from one to the other) and the aim point. */
-/**
  * The camera between two ticks. `eye` and `target` are the DRAWN camera's (the frame's view); `aim` is the game's: the
- * pass's eye and target (`FUN_0029bf70`), the shot's and the order's (`WalkMode.placed`). They differ only by the drawn
- * camera's presentation (#479's review F1, research 382): body-side pull-backs (`HEAD_EYE_WALL_BACK_PLACEHOLDER`) and the near clearance
- * (`NEAR_CLEARANCE_ADAPTATION`, H309). A clearance slide moves `eye` and `target` by the same vector, so the drawn view
- * stays parallel to the aim; the aim point then sits off the frame's centre by the slide's parallax, and the reticle
- * follows it there under RETICLE_DISPLACED_CAMERA_AIM_ADAPTATION's default, the round's line (`./reticle` `hudAim`).
- * `slid` (AIM-AT-REST, the review's F2): the drawn camera is NOT the game's -- a body-side pull-back, the near clearance
- * or the jump's overhead cap moved its eye or look point at either tick drawn or at this frame's recheck. False, the
- * drawn pair is the pass's (the airborne lift aside, which moves the drawn camera and its aim point alike, `./walk`
- * `follow`), and the reticle sits on the frame's exact centre (`./reticle` `hudAim`).
+ * pass's eye and target (`FUN_0029bf70`), the shot's and the order's (`WalkMode.placed`). Since CAMERA C1 (LATER 2248;
+ * research 90 §10.2) they are the same pair, the dead player's look-down guard aside (no reticle is drawn then). Was:
+ * the jump's overhead cap (`JUMP_OVERHEAD_CAMERA_ADAPTATION`, removed 2026-12-15, research 90 §10.3), and before C1 the
+ * body-side pull-backs (`HEAD_EYE_WALL_BACK_PLACEHOLDER`) and the near clearance (`NEAR_CLEARANCE_ADAPTATION`) too.
+ * `slid` (AIM-AT-REST, the review's F2): the drawn camera is NOT the game's -- the look-down's guard moved its eye at
+ * either tick drawn. False, the drawn pair is the pass's (the airborne lift aside, which moves the drawn camera and its
+ * aim point alike, `./walk` `follow`), and the reticle sits on the frame's exact centre (`./reticle` `hudAim`).
  */
 export interface CameraView {
   eye: Vec3; target: Vec3; far: Vec3; aim: { eye: Vec3; target: Vec3 }; slid?: boolean;
   /** DEATH_LOOK_DOWN_ADAPTATION (`./deathCamera` `lookDownView`): the drawn view's own up; absent, the world's. */
   up?: Vec3;
 }
-type TickView = { eye: Vec3; target: Vec3; far: Vec3; aimEye: Vec3; aimTarget: Vec3; feet: Vec3; peek: number; jump: boolean; slid: boolean; up?: Vec3 };
+type TickView = { eye: Vec3; target: Vec3; far: Vec3; aimEye: Vec3; aimTarget: Vec3; slid: boolean; up?: Vec3 };
 const WORLD_UP: Vec3 = [0, 1, 0];
 
 /**
@@ -553,18 +391,11 @@ export class PlayerCamera {
   peek = 0;
 
   /**
-   * `JUMP_OVERHEAD_CAMERA_ADAPTATION`'s gate, the next tick reads: the body is AIRBORNE (a jump, a fall, a knock, a
-   * let-go) or in the standing jump's or the launch's action on the floor. On the ground otherwise it found faces over
-   * the body's axis that are no roof over the player (a road slab beside a prone body, a sloped roof's edge) and put the
-   * drawn eye under the floor (Crossroads; seat-movement's B-19 sweep). Only this flag opens the cap: a drawn offset
-   * that is no jump (a turret's catch-up restart, LATER 96) does not (#842's review, F1). No floor on the drop inside the
-   * gate: decided, not shown to bite (review F2; a LATER row).
-   */
-  jumping = false;
-
-  /**
-   * The frame's width/height this tick (`FlyCamera.aspect`, which `fit` wrote from the canvas, or the PS2 aspect
-   * in that presentation): the near clearance's rectangle (`NEAR_CLEARANCE_ADAPTATION`).
+   * The frame's width/height this tick (`FlyCamera.aspect`, which `fit` wrote from the canvas, or the PS2 aspect in that
+   * presentation). READ BY NOTHING since CAMERA C1 (LATER 2248): it sized the near clearance's rectangle
+   * (`NEAR_CLEARANCE_ADAPTATION`, removed); the drawn camera no longer depends on the window. Kept only because its
+   * writers live in other lanes' files (`./walk` `cameraTick`, `./matchNet`, `./povCamera`, the Xbox prototype's
+   * `walkingMatch`); their removal is owed with them (research 90 §10.2).
    */
   nearAspect = GAME_ASPECT;
 
@@ -683,11 +514,10 @@ export class PlayerCamera {
         if (word !== 0) this.canSeeRegion = word;                  // `FUN_00291f90` ignores 0 (D4:L144937)
       }
     }
-    // H309's drawn-camera protection also covers an ordinary downward target beyond a wall (research 382 §1).
-    // Neither the target nor the pass's eye is a safe anchor: each is pulled back from the body's axis.
-    const draw = this.draw(feet, target, passed, accept, this.peek !== 0, this.jumping);
-    const next: TickView = { eye: draw.eye, target: draw.target, far, aimEye: passed, aimTarget: target,
-      feet: [feet[0]!, feet[1]!, feet[2]!] as Vec3, peek: this.peek, jump: this.jumping, slid: draw.slid,
+    // CAMERA C1 (LATER 2248; research 90 §10.2, §10.3): the drawn camera is the pass's eye and target, the look-down's own
+    // guard aside (the look-down runs while `lookDownView` hands its own up).
+    const draw = this.draw(target, passed, accept, viewUp !== undefined);
+    const next: TickView = { eye: draw.eye, target: draw.target, far, aimEye: passed, aimTarget: target, slid: draw.slid,
       ...(viewUp ? { up: viewUp } : {}) };
     this.prev = this.cur ?? next;
     this.cur = next;
@@ -700,10 +530,9 @@ export class PlayerCamera {
 
   /**
    * The camera between the last two ticks, `alpha` of the way (the mover's part-tick); null before the first tick.
-   * `lift` (JUMP_OVERHEAD_CAMERA_ADAPTATION): the drawn body's offset from the simulated one (MISSION R8's airborne
-   * height, `./walk` `follow`) -- the drawn eye and look point are returned moved by it, and the frame's recheck is made
-   * where they are drawn. The offset was added after the recheck, so in the air it carried the eye up to a game frame's
-   * travel through a ceiling, a lintel or a slope the recheck had cleared. The game's aim is not moved by it.
+   * `lift`: the drawn body's offset from the simulated one (MISSION R8's airborne height, a turret's catch-up restart,
+   * `./walk` `follow`) -- the drawn eye and look point are returned moved by it, a plain offset (since the jump cap's
+   * removal, research 90 §10.3, no recheck). The game's aim is not moved by it.
    */
   view(alpha: number, lift?: readonly number[]): CameraView {
     const cur = this.cur, prev = this.prev ?? cur;
@@ -712,93 +541,55 @@ export class PlayerCamera {
     const lifted = lift !== undefined && (lift[0] !== 0 || lift[1] !== 0 || lift[2] !== 0);
     const up = (p: Vec3): Vec3 => lifted ? [p[0] + lift[0]!, p[1] + lift[1]!, p[2] + lift[2]!] : p;
     const eye = up(lerp(prev.eye, cur.eye, t)), target = up(lerp(prev.target, cur.target, t));
-    // Safe endpoints need not have a safe chord around a corner. Recheck the frame actually drawn, without
-    // advancing the pass's timers or touching the interpolated game aim (H309, research 382 §1).
-    const simFeet = lerp(prev.feet, cur.feet, t);
-    const draw = this.draw(up(simFeet), target, eye,
-      (t < 1 ? prev.peek : cur.peek) !== 0 ? isPeekCameraSurface : isCameraClassSurface,
-      (t < 1 ? prev.peek : cur.peek) !== 0,
-      t < 1 ? prev.jump : cur.jump, simFeet[1]);                         // the flag alone (review F1); the lift only moves the recheck
     const far = lerp(prev.far, cur.far, t);
     const aim = { eye: lerp(prev.aimEye, cur.aimEye, t), target: lerp(prev.aimTarget, cur.aimTarget, t) };
     // LATER 1246 (`./cameraEffects`): the node `camera_effects`' turn multiplied into the view (`FUN_002998f0`
     // D:L142020-142024) -- the look turned about the eye in the camera's axes, the eye still; the drawn look, the game's
     // and the aim point alike, so the frame, the reticle's ray (D:L142028), the use pick and the shot all carry it.
     const turn = cameraEffectsTurn();
-    // AIM-AT-REST: displaced at either tick this frame lies between, or by the recheck here.
-    const slid = (t < 1 && prev.slid) || (t > 0 && cur.slid) || draw.slid;
+    // AIM-AT-REST: displaced at either tick this frame lies between (the look-down's guard).
+    const slid = (t < 1 && prev.slid) || (t > 0 && cur.slid);
     // DEATH_LOOK_DOWN_ADAPTATION: the look-down's own up, between the two ticks' (the world's where a tick has none).
     const ownUp = prev.up || cur.up ? { up: unit(lerp(prev.up ?? WORLD_UP, cur.up ?? WORLD_UP, t)) } : {};
-    if (!turn) return { eye: draw.eye, target: draw.target, far, aim, slid, ...ownUp };
+    if (!turn) return { eye, target, far, aim, slid, ...ownUp };
     return {
-      eye: draw.eye, target: turnLook(draw.eye, draw.target, turn), far: turnLook(aim.eye, far, turn),
+      eye, target: turnLook(eye, target, turn), far: turnLook(aim.eye, far, turn),
       aim: { eye: aim.eye, target: turnLook(aim.eye, aim.target, turn) }, slid, ...ownUp,
     };
   }
 
-  /** Presentation only: preserve the ordinary look span and the existing peek correction; never change the game pass. */
-  private draw(feet: readonly number[], target: Vec3, eye: Vec3, accept: (p: WorldPoly) => boolean, peek: boolean, jump = false, castFloor = -Infinity): { eye: Vec3; target: Vec3; slid: boolean } {
-    // JUMP_OVERHEAD_CAMERA_ADAPTATION: the look point rises with the jump (the posed root's 15.08, the feet in a running
-    // jump), and under a low roof, a lintel or a catwalk it rose through the face over the head -- the pass is cast from
-    // it and every guard here trusts it, so the eye followed it out and the frame showed the room through its ceiling.
-    // The body's axis is the safe side upward too: the first face over it, from just above the feet to the higher of the
-    // look point and the eye, holds the look point `CAM_MARGIN` under it, the eye down by as much; and an anchor still
-    // over that face is pulled back from the axis under it, not from the axis at its own height -- which stood above
-    // the room, where a level line met nothing and the eye stayed out past the wall behind the body (Frostfire's
-    // tunnels and pipeworks, the report's place). Drawn only; the game's eye (the shot's, the room's) is the pass's as
-    // before. AN INTENDED DEPARTURE by the owner's ruling (H309, "no see through anywhere"; confirmed for jumps
-    // 2026-11-22): the original's RUNNING jump lifts its view over such a roof too (B-20, a capture of r0004 at
-    // Frostfire's tunnel mouths, counts unreviewed; research 90 §10.1), and this ruled it off. Under a roof within its
-    // head ray the original REFUSES the jump (its roof ray, r0004 0x584670 at 0x583530; B-20's capture: the standing jump
-    // 6 of 6), which the port asks since B-20 (`./mover` `jumpClear`): there this cap only guards a fall or a knock.
-    // Only airborne or in the jump's action (`jumping`): otherwise `top` is Infinity and the frame is next's exactly.
-    const top = jump ? this.overheadTop(feet, Math.max(target[1], eye[1]), target, accept, castFloor) : Infinity;
-    const drop = Math.min(0, top - target[1]);
-    if (drop < 0) { target = [target[0], target[1] + drop, target[2]]; eye = [eye[0], eye[1] + drop, eye[2]]; }
-    const bodySide = (point: Vec3): Vec3 => {
-      if (!this.grid) return point;
-      // Level from the body's axis, or -- the point over the face above the body -- from the axis under that face.
-      // B-19 (H309, product track): a point UNDER the feet (prone with the pitch up, the pass's eye below the floor's
-      // level) is levelled from the look target's height on the axis, not its own: a cast at the point's height starts
-      // under the floor and met a roof edge or a stair's underside, dragging the drawn eye and target 10-39 u (Crossroads;
-      // seat-movement's sweep, cameraWallClip.test.ts). Drawn only; the game's eye is the pass's.
-      const level = point[1] < feet[1]! ? Math.max(target[1], feet[1]!) : point[1];
-      const axis: Vec3 = [feet[0]!, Math.min(level, top), feet[2]!];
-      const hit = segmentHits(this.grid, axis, point, accept).find((h) => stopsCamera(h, target));
-      return hit ? add(hit.point, scale(unit(sub(axis, point)), HEAD_EYE_WALL_BACK_PLACEHOLDER)) : point;
-    };
-    const focus = bodySide(target);
-    const pulled = bodySide(eye);
-    // Keep the existing peek's two-anchor presentation; ordinary poses preserve their original look span.
-    const span = peek ? sub(focus, pulled) : sub(target, eye);
-    const aspect = Number.isFinite(this.nearAspect) && this.nearAspect > 0 ? this.nearAspect : GAME_ASPECT;
-    const out = clearNearRect(this.grid, focus, pulled, accept, aspect, span);
-    // AIM-AT-REST: each guard hands its input back unmoved when it moves nothing (`bodySide`'s point, `clearNearRect`'s
-    // eye), so the drawn camera is displaced exactly when one of them, or the cap, moved something.
-    const slid = drop < 0 || focus !== target || pulled !== eye || out !== pulled;
-    return { eye: out, target: add(out, span), slid };
-  }
-
-  /** The height `CAM_MARGIN` under the first face over the body's axis, from just over the feet up to `upTo`; none, Infinity. */
-  private overheadTop(feet: readonly number[], upTo: number, target: Vec3, accept: (p: WorldPoly) => boolean, castFloor = -Infinity): number {
-    if (!this.grid) return Infinity;
-    // JUMP-CAMERA-DIP (Craig's playtest, 2026-11-22, a release blocker): the cast never starts under the SIMULATED feet
-    // (`castFloor`): a drawn lift lagging below them started it under the ground, which it met from below and capped the
-    // drawn eye under (on a ramp, often on flat ground); and a LIQUID surface (a wading body's water) is no roof.
-    const baseY = Math.max(feet[1]!, castFloor) + JUMP_OVERHEAD_AXIS_BASE_ADAPTATION;
-    const base: Vec3 = [feet[0]!, baseY, feet[2]!], top: Vec3 = [feet[0]!, upTo, feet[2]!];
-    if (top[1] <= base[1]) return Infinity;
-    // ... and the body's OWN GROUND is no roof: an UP-facing face within the walker's floor window over the simulated feet
-    // (`PROBE_LIFT_FLOOR_R0004.stand`, the r0004 floored root the walk picks its floor under) is the ground the body is
-    // over -- running uphill, the airborne feet sit just under the slope at their own column (MP64: walkable terrain 1.46
-    // over the feet). A down-facing underside always counts, and an up-facing slab far over the head (Frostfire's
-    // refinery roof, modelled up-facing) still does.
-    const feetY = baseY - JUMP_OVERHEAD_AXIS_BASE_ADAPTATION;
-    const ownGround = (h: { normal: readonly number[]; point: readonly number[] }): boolean =>
-      h.normal[1]! > 0 && h.point[1]! - feetY < PROBE_LIFT_FLOOR_R0004.stand;
-    const hit = segmentHits(this.grid, base, top, accept)
-      .find((h) => !surfaceMaterial(h.poly.material).liquid && !ownGround(h) && stopsCamera(h, target));
-    return hit ? hit.point[1] - CAM_MARGIN : Infinity;
+  /**
+   * The drawn camera from the game's eye and target: the same pair (CAMERA C1, LATER 2248; OT.R212 (13); research 90
+   * §10.2), unmoved and `slid` false, but in the dead player's look-down (`lookDown`, DEATH_LOOK_DOWN_ADAPTATION's own
+   * guard, below). Never changes the game's pass. Was (H309 to C1): the body-side pull-backs of the target and the eye
+   * (`HEAD_EYE_WALL_BACK_PLACEHOLDER`, the peek's two anchors, every pose from WALL-CAM) and the near clearance
+   * (`clearNearRect`, `NEAR_CLEARANCE_ADAPTATION`) on every frame; and (2026-11-22 to 2026-12-15) the jump's overhead cap
+   * (`JUMP_OVERHEAD_CAMERA_ADAPTATION`, its overhead cast `overheadTop` and its levelling of an eye over the roof): all
+   * removed, the cap on the owner's answer of 2026-12-15 (research 90 §10.3; B-20's capture: the original's running jump
+   * sees over the roof).
+   */
+  private draw(target: Vec3, eye: Vec3, accept: (p: WorldPoly) => boolean, lookDown = false): { eye: Vec3; target: Vec3; slid: boolean } {
+    // DEATH_LOOK_DOWN_ADAPTATION's own guard (C1's review F1; the controller's ruling, 2026-12-14; research 90 §10.2): the
+    // look-down (`./deathCamera` `lookDownView`) is a view of the port's own that the original never draws (its death
+    // camera orbits the body, `FUN_00297a30`), so OT.R212 (13)'s return to the original's camera does not reach it. It
+    // stands the eye about 28 over the body and the one-sided pass, cast up from the body, passes an up-facing roof; so
+    // the line from the look target up to the eye is cast BOTH sides and the eye is put where the pass would put it had
+    // the face met it from its front: `max(CAM_MARGIN, |hit - target| - CAM_MARGIN)` along that line (the look's
+    // direction kept, so the view still looks straight down at the body). The distance is the pass's own 0.75, reused;
+    // the two-sided cast is this adaptation's, not the original's. Never asked of a living player's camera.
+    // C110-1 (the third reader, 2026-12-16): bounded by the face found -- the eye never on or past it. A face nearer the
+    // target than twice the 0.75 puts the eye halfway to it (the pass's 0.75 floor would put it through the face), and a
+    // face anywhere up to the eye counts (was: one in the line's last 0.1 % was dropped and the eye left over it).
+    let guarded = false;
+    if (lookDown && this.grid) {
+      const hit = segmentHits(this.grid, target, eye, accept).find((h) => h.t > 0.001 && h.t <= 1 && stopsCamera(h, target));
+      if (hit) {
+        const d = length(sub(hit.point, target));
+        eye = add(target, scale(unit(sub(eye, target)), Math.max(Math.min(CAM_MARGIN, d / 2), d - CAM_MARGIN)));
+        guarded = true;
+      }
+    }
+    return { eye, target, slid: guarded };
   }
 
   /** The pass's distance, `DAT_003de268`. */

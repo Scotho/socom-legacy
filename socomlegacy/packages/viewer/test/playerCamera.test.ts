@@ -247,10 +247,12 @@ describe('the pass against the hull (FUN_0029bf70)', () => {
     expect(cam.distance()).toBeCloseTo(28.75, 2);
   });
 
-  it('the four side probes push the eye 0.75 off a wall beside it; the drawn eye then clears the near rectangle', () => {
+  it('the four side probes push the eye 0.75 off a wall beside it; the drawn eye is that eye (CAMERA C1), a near corner in the wall', () => {
     // A wall along the view line 0.5 to the eye's right (+x at yaw 0): the +side probe ends 0.25 inside it.
-    // FUN_0029bf70 still stops 0.75 short. The 16:9 near plane is wider than that (research 90 §10), so the eye the
-    // frame is drawn from is pushed further off the wall, along it, not back toward the player.
+    // FUN_0029bf70 stops 0.75 short. The near rectangle is wider than that (research 90 §10), so a corner stands in the
+    // wall: the original's own frame at this pose, a reading (a body 0.5 off a wall's line is no stand on foot). Was (H309
+    // to C1): the drawn eye pushed off the wall along it at every aspect (NEAR_CLEARANCE_ADAPTATION; -2.855 at 16:9),
+    // removed by CAMERA C1 (LATER 2248; research 90 §10.2): the drawn eye is the pass's at every aspect.
     const grid = world([floor(0), wallX(0.5, 5, 60)]);
     const local = localCamera(STAND, 0);
     const target = toWorld(ORIGIN, 0, local.target);
@@ -262,32 +264,19 @@ describe('the pass against the hull (FUN_0029bf70)', () => {
     const passed = cameraPass(grid, target, eye0, newPassState());
     expect(passed[0]).toBeCloseTo(0.5 - CAM_MARGIN, 6);
     expect(passed[2]).toBeCloseTo(28.75, 6);
-    // H309 ("no see through anywhere"): at the game's frame (the default) and at 4:3 the drawn eye is pushed off the wall
-    // too (NEAR_CLEARANCE_ADAPTATION), its rectangle clear; the game's eye stays the pass's.
-    for (const aspect of [GAME_ASPECT, 4 / 3]) {
-      const game = new PlayerCamera(grid);
-      game.nearAspect = aspect;
-      settle(game, ORIGIN, 0, 0, STAND);
-      const v = game.view(1);
-      expect(v.eye[0], `aspect ${aspect}`).toBeLessThan(passed[0] - 1);
-      expect(v.aim.eye[0]).toBeCloseTo(passed[0], 6);
-      for (const c of nearRectCorners(v.eye, v.target, aspect)!) expect(segmentHit(grid, v.eye, c, isCameraSurface)).toBeNull();
+    for (const aspect of [GAME_ASPECT, 4 / 3, 16 / 9]) {
+      const cam = new PlayerCamera(grid);
+      cam.nearAspect = aspect;
+      settle(cam, ORIGIN, 0, 0, STAND);
+      const v = cam.view(1);
+      expect(v.eye[0], `aspect ${aspect}`).toBeCloseTo(passed[0], 6);
+      expect(v.eye[2]).toBeCloseTo(passed[2], 6);
+      expect(v.eye).toEqual(v.aim.eye);
+      expect(v.target).toEqual(v.aim.target);
+      expect(v.slid).toBe(false);
+      const corners = nearRectCorners(v.eye, v.target, aspect)!;
+      expect(corners.some((c) => segmentHit(grid, v.eye, c, isCameraSurface) !== null), `aspect ${aspect}: a corner in the wall`).toBe(true);
     }
-    // A 16:9 window: the wider rectangle pushes the drawn eye further off the wall.
-    const cam = new PlayerCamera(grid);
-    cam.nearAspect = 16 / 9;
-    settle(cam, ORIGIN, 0, 0, STAND);
-    const eye = cam.view(1).eye;
-    // The look translates with the eye, so a lateral step moves the corner one-to-one and the eye stops at the gap
-    // (research 90 §10). Was -3.27 while the look stayed put and the rectangle yawed, which needed a longer step.
-    expect(eye[0]).toBeCloseTo(-2.855, 2);
-    expect(eye[2]).toBeCloseTo(28.75, 6);
-    // #479's review F1: only the drawn eye moves; the game's (the shot's and the order's) stays the pass's.
-    expect(cam.view(1).aim.eye[0]).toBeCloseTo(passed[0], 6);
-    expect(cam.view(1).aim.eye[2]).toBeCloseTo(passed[2], 6);
-    const corners = nearRectCorners(eye, cam.view(1).target, 16 / 9);
-    expect(corners).not.toBeNull();
-    for (const c of corners!) expect(segmentHit(grid, eye, c, isCameraSurface)).toBeNull();
   });
 
   /**
@@ -305,10 +294,12 @@ describe('the pass against the hull (FUN_0029bf70)', () => {
     return aimPoint(three, far)[0];
   }
 
-  it('walking up beside a wall, the aim point stays at the frame centre and the near rectangle stays clear', () => {
+  it('walking up beside a wall, the aim point stays at the frame centre: the drawn view is the game\'s (CAMERA C1)', () => {
     // The wall runs along the boom (x = 0.5, through the eye's z). Feet close in +x until the eye is beside it,
-    // the case the side-probe test settles at the origin. The pass may nudge the eye; the drawn view must not
-    // yaw off the aim, and the near corners must still miss the face.
+    // the case the side-probe test settles at the origin. The pass may nudge the eye; the drawn view is the pass's, so the
+    // aim point is the frame's centre. Was (H309 to C1): the near rectangle kept clear of the wall by the drawn eye's
+    // slide, the view kept parallel to the aim; since C1 the corners meet the wall once the feet are within about 2.3 of
+    // its line (no stand on foot: the body rests 5.39 or more off a wall, `arcadeStandoffDisc.devdisc.test.ts`).
     const grid = world([floor(0), wallX(0.5, -40, 80)]);
     for (const aspect of [GAME_ASPECT, 16 / 9, 21 / 9]) {
       const cam = new PlayerCamera(grid);
@@ -320,19 +311,18 @@ describe('the pass against the hull (FUN_0029bf70)', () => {
         const v = cam.view(1);
         const nx = aimScreenX(cam, aspect);
         trace.push(`x ${x.toFixed(1)} screen ${nx.toFixed(3)} eye ${v.eye[0]!.toFixed(2)} aim ${v.aim.eye[0]!.toFixed(2)}`);
-        expect(Math.abs(nx - 0.5), `aspect ${aspect} feet x ${x} screen ${nx}\n${trace.join('\n')}`).toBeLessThan(0.02);
-        expect(Math.abs(nx - prev), `aspect ${aspect} feet x ${x} jumped ${nx - prev}`).toBeLessThan(0.02);
-        // The shot's eye stays the pass's (a side nudge of at most 0.75), not the drawn eye's slide.
+        expect(Math.abs(nx - 0.5), `aspect ${aspect} feet x ${x} screen ${nx}\n${trace.join('\n')}`).toBeLessThan(1e-6);
+        expect(Math.abs(nx - prev), `aspect ${aspect} feet x ${x} jumped ${nx - prev}`).toBeLessThan(1e-6);
+        // The shot's eye stays the pass's (a side nudge of at most 0.75), and the drawn eye is it.
         expect(Math.abs(v.aim.eye[0] - x), `aspect ${aspect} feet x ${x} aim ${v.aim.eye[0]}`).toBeLessThan(CAM_MARGIN + 0.05);
+        expect(v.eye).toEqual(v.aim.eye);
+        expect(v.slid).toBe(false);
         prev = nx;
-        const corners = nearRectCorners(v.eye, v.target, aspect);
-        expect(corners, `aspect ${aspect}`).not.toBeNull();
-        for (const c of corners!) expect(segmentHit(grid, v.eye, c, isCameraSurface), `aspect ${aspect} feet x ${x}`).toBeNull();
       }
     }
   });
 
-  it('a ceiling over the eye: the pass stops 0.75 short, the drawn eye clears the near rectangle', () => {
+  it('a ceiling over the eye: the pass stops 0.75 short, the drawn eye is that eye (CAMERA C1), a top corner in the ceiling', () => {
     const ceiling = quad([-50, 22, 20, 50, 22, 20, 50, 22, 40, -50, 22, 40], 3, 'worldmodel/ceiling');
     const grid = world([floor(0), ceiling]);
     const local = localCamera(STAND, 0);
@@ -344,21 +334,18 @@ describe('the pass against the hull (FUN_0029bf70)', () => {
     ]);
     const passed = cameraPass(grid, target, eye0, newPassState());
     expect(passed[1]).toBeCloseTo(22 - CAM_MARGIN, 6);
-    const game = new PlayerCamera(grid);                                 // the game's frame: cleared too (H309)
-    settle(game, ORIGIN, 0, 0, STAND);
-    expect(game.view(1).eye[1]).toBeLessThan(passed[1] - 1);
-    expect(game.view(1).aim.eye[1]).toBeCloseTo(passed[1], 6);
-    for (const c of nearRectCorners(game.view(1).eye, game.view(1).target, GAME_ASPECT)!) expect(segmentHit(grid, game.view(1).eye, c, isCameraSurface)).toBeNull();
-    const cam = new PlayerCamera(grid);
-    cam.nearAspect = 16 / 9;                                              // a 16:9 window
-    settle(cam, ORIGIN, 0, 0, STAND);
-    const eye = cam.view(1).eye;
-    // Same translation as the side wall: the corner moves with the eye, so the step is the gap, not the yawed one (was 19.87).
-    expect(eye[1]).toBeCloseTo(20.065, 2);
-    expect(eye[1]).toBeLessThan(22 - CAM_MARGIN);
-    const corners = nearRectCorners(eye, cam.view(1).target, 16 / 9);
-    expect(corners).not.toBeNull();
-    for (const c of corners!) expect(segmentHit(grid, eye, c, isCameraSurface)).toBeNull();
+    // Was (H309 to C1): the drawn eye cleared down under the ceiling (20.065 at 16:9); since C1 it is the pass's.
+    for (const aspect of [GAME_ASPECT, 16 / 9]) {
+      const cam = new PlayerCamera(grid);
+      cam.nearAspect = aspect;
+      settle(cam, ORIGIN, 0, 0, STAND);
+      const v = cam.view(1);
+      expect(v.eye[1], `aspect ${aspect}`).toBeCloseTo(passed[1], 6);
+      expect(v.eye).toEqual(v.aim.eye);
+      expect(v.slid).toBe(false);
+      const corners = nearRectCorners(v.eye, v.target, aspect)!;
+      expect(corners.some((c) => segmentHit(grid, v.eye, c, isCameraSurface) !== null), `aspect ${aspect}: a corner in the ceiling`).toBe(true);
+    }
   });
 });
 
@@ -450,7 +437,9 @@ describe('walk mode\'s camera (W2.1)', () => {
   };
   afterEach(() => { for (const m of made.splice(0)) m.unbindKey(); });
 
-  it('the window\'s aspect reaches the near rectangle: a wider one pushes further, a square one less (H309: every aspect)', () => {
+  it('the window\'s aspect no longer moves the drawn camera (CAMERA C1): 16:9, 21:9 and a square draw the game\'s eye', () => {
+    // Was (H309 to C1): the near clearance read the window's aspect (`PlayerCamera.nearAspect`), so a 21:9 window pushed the
+    // drawn eye off the wall at x 3.8 and a square one did not; removed (research 90 §10.2).
     const params: GridParams = { atomCount: 8192, posts: 16, cellDim: 100, cellsX: 4, cellsZ: 4, originX: -200, originZ: -200 };
     const polys = [floor(0), wallX(3.8, 5, 60)];
     const ground = packGround(params, polys, polys.map((p, i) => ({ modelName: p.modelName, path: `${p.path}#${i}`, first: i, count: 1 })));
@@ -470,19 +459,14 @@ describe('walk mode\'s camera (W2.1)', () => {
     const eye16 = stand(16 / 9);
     const eye21 = stand(21 / 9);
     const square = stand(1);
-    expect(eye21.drawn[0]).toBeLessThan(eye16.drawn[0] - 0.4);
-    // The wall at x 3.8 is past the 16:9 rectangle's half-width (3.24), and the square's: neither needs a push there.
-    expect(square.drawn[0]).toBeCloseTo(eye16.drawn[0], 4);
-    expect(square.drawn[2]).toBeCloseTo(eye16.drawn[2], 4);
-    // #479's review F1: the drawn camera moves, the game's eye (the shot's and the order's) does not -- whatever the window.
-    expect(eye21.aim).toEqual(square.aim);
-    expect(eye16.aim).toEqual(square.aim);
+    for (const e of [eye16, eye21, square]) {
+      expect(e.drawn).toEqual(e.aim);
+      expect(e.drawn).toEqual(square.aim);
+    }
     // #479's re-review F1, F2, F4: the use prompt's ray (`lookAim`), the perception cone's apex and the listener
-    // (`gameCamera`) take the game's eye, never the pushed one -- on the ground MISSION R8's lift is 0.
-    expect(eye21.drawn).not.toEqual(eye21.aim);
+    // (`gameCamera`) take the game's eye -- on the ground MISSION R8's lift is 0.
     expect(eye21.look).toEqual(eye21.aim);
     expect(eye21.game?.eye).toEqual(eye21.aim);
-    expect(eye21.game?.eye).not.toEqual(eye21.drawn);
     expect(eye21.game?.target).toEqual(square.game?.target);
   });
 
@@ -496,7 +480,7 @@ describe('walk mode\'s camera (W2.1)', () => {
     expect(mode.gameCamera()).toBeNull();
   });
 
-  it('lifted by MISSION R8\'s drawn offset beside the wall at 21:9: the use prompt\'s eye and the game camera are the game\'s eye plus the lift, never the pushed one', () => {
+  it('lifted by MISSION R8\'s drawn offset beside the wall at 21:9: the use prompt\'s eye, the game camera and the drawn eye are the game\'s eye plus the lift (CAMERA C1)', () => {
     // #479's second re-review F1: the private drawnEye/drawnTarget (lookAim's, gameCamera's) lift the game's eye, not frameEye.
     const params: GridParams = { atomCount: 8192, posts: 16, cellDim: 100, cellsX: 4, cellsZ: 4, originX: -200, originZ: -200 };
     const polys = [floor(0), wallX(3.8, 5, 60)];
@@ -520,7 +504,8 @@ describe('walk mode\'s camera (W2.1)', () => {
       expect(look.eye[k]!, `the use prompt's eye, axis ${k}`).toBeCloseTo(s.eye[k]! + d[k]!, 6);
       expect(game.eye[k]!, `the game camera's eye, axis ${k}`).toBeCloseTo(s.eye[k]! + d[k]!, 6);
     }
-    expect(Math.abs(s.drawnEye[0] - look.eye[0]), 'the pushed (drawn) eye stands off the use prompt\'s').toBeGreaterThan(0.4);
+    // Was (H309 to C1): the drawn eye pushed off the wall, more than 0.4 off the use prompt's; since C1 it is the same eye.
+    for (let k = 0; k < 3; k++) expect(s.drawnEye[k]!, `the drawn eye, axis ${k}`).toBeCloseTo(look.eye[k]!, 6);
   });
 
   it('enters in third person at the rest pitch, the camera behind and over the feet; the hook reads it', () => {
@@ -784,81 +769,105 @@ describe('the peek on the camera (web research 86 section 4.2; FUN_0029a950, FUN
   });
 });
 
-describe('JUMP_OVERHEAD_CAMERA_ADAPTATION: a jump under a roof keeps the drawn camera in the room', () => {
+/**
+ * THE JUMP'S OVERHEAD CAP REMOVED (the owner's answer of 2026-12-15, read back as "agreed: remove the jump cap"; research 90
+ * §10.3). B-20, a capture of r0004 (D:/s2u-records/B20-PC1): the original's running jump at Frostfire's tunnel mouths lifts
+ * its camera's target and eye over the roof for about 0.26 s, and its video shows the view above it (`cameraC1.test.ts`
+ * pins the captured peak at mouth B). So in a jump the drawn camera is the pass's, as everywhere (CAMERA C1). Was
+ * (2026-11-22 to 2026-12-15): `JUMP_OVERHEAD_CAMERA_ADAPTATION` (#842) held the drawn look point `CAM_MARGIN` under the first
+ * face over the body's axis while airborne or in the jump's or the launch's action, lowered the eye with it, levelled an eye
+ * still over the face back under it and rechecked the lifted frame; its own fixes (JUMP-CAMERA-DIP: water, the ground met
+ * from below, a ramp) kept it from dropping the eye under the floor. These cases held all of it; they now hold its absence.
+ */
+describe('the jump: the drawn camera is the game\'s, under a roof as in the open (the jump cap removed)', () => {
   /** `floor(h)` is wound facing down: the underside of a roof at `h`, with no face above it (a room's ceiling). */
   const roofed = (h: number): Grid => world([floor(0), floor(h)]);
   const jumped = (grid: Grid, feet: Vec3, root: number): PlayerCamera => {
     const cam = new PlayerCamera(grid);
     settle(cam, ORIGIN, 0, INIT_AIM_PITCH, STAND, 60);
-    cam.jumping = true;                                                   // the walk's gate: the jump's action / the air
     cam.tick(feet, 0, INIT_AIM_PITCH, root, 1 / 60, true);
     cam.tick(feet, 0, INIT_AIM_PITCH, root, 1 / 60, true);
     return cam;
   };
 
-  it('standing, the eye and the look point are under the roof; the standing jump\'s root and a running jump\'s feet leave them there', () => {
+  it('under a roof at 23-30, the standing jump\'s root and a running jump\'s feet: the drawn eye and look point are the pass\'s', () => {
+    // Was: held under the roof (the eye and the look point under h, the body seeing its eye).
+    let over = 0;
     for (const h of [23, 24, 26, 28, 30]) {
       const grid = roofed(h);
       for (const [feet, root] of [[ORIGIN, STAND], [ORIGIN, 15.08], [[0, 6, 0], STAND], [[0, 12, 0], STAND]] as [Vec3, number][]) {
         const v = jumped(grid, feet, root).view(1);
-        expect(v.eye[1], `roof ${h}, feet ${feet[1]}, root ${root}: the eye`).toBeLessThan(h);
-        expect(v.target[1], `roof ${h}, feet ${feet[1]}, root ${root}: the look point`).toBeLessThan(h);
-        expect(segmentHit(grid, [feet[0], feet[1] + 1, feet[2]], v.eye), `roof ${h}, feet ${feet[1]}, root ${root}: the body sees its eye`).toBeNull();
+        expect(v.eye, `roof ${h}, feet ${feet[1]}, root ${root}: the drawn eye`).toEqual(v.aim.eye);
+        expect(v.target, `roof ${h}, feet ${feet[1]}, root ${root}: the drawn look point`).toEqual(v.aim.target);
+        expect(v.slid === true).toBe(false);
+        if (v.target[1] > h) over++;
       }
     }
+    expect(over, 'the look point rises over a low roof in some of these jumps, as B-20\'s does').toBeGreaterThan(0);
   });
 
-  it('with no roof over the body the jump\'s camera is the pass\'s own, untouched; the game\'s aim is the pass\'s under a roof too', () => {
-    const open = new PlayerCamera(world([floor(0)]));
-    settle(open, ORIGIN, 0, INIT_AIM_PITCH, STAND, 60);
-    open.jumping = true;
-    open.tick(ORIGIN, 0, INIT_AIM_PITCH, 15.08, 1 / 60, true); open.tick(ORIGIN, 0, INIT_AIM_PITCH, 15.08, 1 / 60, true);
-    const free = open.view(1);
-    close(free.eye, free.aim.eye, 6);
-    close(free.target, free.aim.target, 6);
+  it('the posed root\'s 15.08 under a roof at 23: the look point is the game\'s, over the roof (was: held under it)', () => {
     const under = jumped(roofed(23), ORIGIN, 15.08).view(1);
     expect(under.aim.target[1]).toBeCloseTo(15.08 + 10, 6);                // the game's look point: the posed root's, as before
-    expect(under.target[1]).toBeLessThan(23);
+    close(under.target, under.aim.target, 9);
+    expect(under.target[1]).toBeGreaterThan(23);
   });
 
-  it('the airborne lift is rechecked where it is drawn: a lift that would carry the eye through the roof is held under it', () => {
+  it('the airborne lift is the plain offset of the drawn camera, under a roof as in the open; the game\'s aim is not lifted', () => {
+    // Was: under the roof the lifted frame was rechecked and held under it.
     const still = new PlayerCamera(world([floor(0)]));
     settle(still, ORIGIN, 0, INIT_AIM_PITCH, STAND, 60);
     const h = still.view(1).eye[1] + 1.5;                                   // a roof the standing camera clears
-    const cam = new PlayerCamera(roofed(h));
-    cam.jumping = true;                                                     // airborne: the walk's gate (review F1)
-    settle(cam, ORIGIN, 0, INIT_AIM_PITCH, STAND, 60);
-    const flat = cam.view(1), lifted = cam.view(1, [0, 2.5, 0]);
-    expect(flat.eye[1]).toBeLessThan(h);
-    expect(flat.eye[1] + 2.5).toBeGreaterThan(h);                           // the lift added after the recheck crossed it
-    expect(lifted.eye[1]).toBeLessThan(h);
-    close(lifted.aim.eye, flat.aim.eye, 6);                                 // the game's aim is not lifted
-    // In the open the lift is the plain offset.
-    const openLift = still.view(1, [0, 2.5, 0]), openFlat = still.view(1);
-    close(openLift.eye, [openFlat.eye[0], openFlat.eye[1] + 2.5, openFlat.eye[2]], 6);
-    close(openLift.target, [openFlat.target[0], openFlat.target[1] + 2.5, openFlat.target[2]], 6);
+    for (const grid of [roofed(h), world([floor(0)])]) {
+      const cam = new PlayerCamera(grid);
+      settle(cam, ORIGIN, 0, INIT_AIM_PITCH, STAND, 60);
+      const flat = cam.view(1), lifted = cam.view(1, [0, 2.5, 0]);
+      close(lifted.eye, [flat.eye[0], flat.eye[1] + 2.5, flat.eye[2]], 6);
+      close(lifted.target, [flat.target[0], flat.target[1] + 2.5, flat.target[2]], 6);
+      close(lifted.aim.eye, flat.aim.eye, 6);                               // the game's aim is not lifted
+    }
   });
 
-  it('a drawn offset that is no jump (a turret catch-up restart) does not open the cap: under the roof it is the plain offset (review F1)', () => {
-    const still = new PlayerCamera(world([floor(0)]));
-    settle(still, ORIGIN, 0, INIT_AIM_PITCH, STAND, 60);
-    const h = still.view(1).eye[1] + 1.5;
-    const cam = new PlayerCamera(roofed(h));                                // `jumping` false: on the floor
-    settle(cam, ORIGIN, 0, INIT_AIM_PITCH, STAND, 60);
-    const flat = cam.view(1), lifted = cam.view(1, [0, 2.5, 0]);
-    const capped = new PlayerCamera(roofed(h)); capped.jumping = true;
-    settle(capped, ORIGIN, 0, INIT_AIM_PITCH, STAND, 60);
-    const cl = capped.view(1, [0, 2.5, 0]);
-    // The cap did not open: the overhead axis clamp pulls the capped eye in (z 10.57 here); the uncapped one stays back
-    // (z 18.71). The lift still moves the recheck (the ruling), so the near clearance (H309) keeps it under the roof.
-    expect(lifted.eye[2]).toBeGreaterThan(cl.eye[2] + 4);
-    expect(lifted.eye[1]).toBeLessThan(h);
-    close(lifted.aim.eye, flat.aim.eye, 6);                                 // the game's aim is not lifted
+  it('no cap is left in the module: no JUMP_OVERHEAD_CAMERA_ADAPTATION, no gate on the camera', async () => {
+    const pc = await import('../src/playerCamera');
+    expect('JUMP_OVERHEAD_CAMERA_ADAPTATION' in pc).toBe(false);
+    expect('jumping' in new PlayerCamera(null)).toBe(false);
   });
 });
 
-describe('JUMP_OVERHEAD_CAMERA_ADAPTATION: the walk feeds the gate (review F4)', () => {
-  it('on the floor standing and prone the gate is shut; from the jump through the air it is open; after the landing shut', () => {
+describe('JUMP-CAMERA-DIP (Scotho\'s playtest, 2026-11-22) cannot recur: in a jump the drawn eye is the pass\'s, over the water and the floor', () => {
+  // The report: "the majority of the time when my character jumps, the camera is going underneath the screen and jumping
+  // back up"; the cap met a wading body's WATER surface over its axis, or the ground from below, and put the drawn eye under
+  // it. With the cap removed (research 90 §10.3) nothing casts over the body's axis: the same three cases, the drawn eye the
+  // pass's and over the water and the floor.
+  const upFacing = (y: number): WorldPoly => rewound(floor(y));
+  const LIQUID = materialTable().findIndex((m) => m.liquid);
+  const water = (y: number): WorldPoly => ({ ...upFacing(y), material: LIQUID, path: 'worldmodel/water' });
+  const jumpIn = (grid: Grid, pitch: number): PlayerCamera => {
+    const cam = new PlayerCamera(grid);
+    settle(cam, ORIGIN, 0, pitch, STAND, 60);
+    cam.tick(ORIGIN, 0, pitch, 15.08, 1 / 60, true);
+    cam.tick(ORIGIN, 0, pitch, 15.08, 1 / 60, true);
+    return cam;
+  };
+  it('WATER, wading 8 over the feet; THE GROUND FROM BELOW, a lift of -2; THE RAMP, ground 1.46 over the feet: the eye stays over them', () => {
+    expect(LIQUID).toBeGreaterThanOrEqual(0);
+    for (const pitch of [INIT_AIM_PITCH, 0]) {
+      const wading = jumpIn(world([upFacing(0), water(8)]), pitch).view(1);
+      expect(wading.eye).toEqual(wading.aim.eye);
+      expect(wading.eye[1], `pitch ${pitch}: over the water`).toBeGreaterThan(8);
+      const ramp = jumpIn(world([upFacing(-20), upFacing(1.46)]), pitch).view(1);
+      expect(ramp.eye).toEqual(ramp.aim.eye);
+      expect(ramp.eye[1], `pitch ${pitch}: over the ramp`).toBeGreaterThan(15);
+    }
+    const below = jumpIn(world([upFacing(0)]), INIT_AIM_PITCH).view(1, [0, -2, 0]);
+    expect(below.eye[1], 'the lift from below: over the floor').toBeGreaterThan(0);
+  });
+});
+
+describe('the walk\'s jump draws the game\'s camera (the jump cap removed)', () => {
+  it('from the jump through the air to the landing, every frame\'s drawn camera is the game\'s: the mark at the exact centre', () => {
+    // Was (review F4): the walk fed the cap's gate, open from the jump through the air, shut after the landing.
     const fly = new FlyCamera(canvas());
     fly.setScale(0.1);
     const mode = new WalkMode(fly);
@@ -866,52 +875,78 @@ describe('JUMP_OVERHEAD_CAMERA_ADAPTATION: the walk feeds the gate (review F4)',
     mode.bindKey();
     try {
       mode.setMode('walk');
-      const inner = mode as unknown as { walker: { jump(): boolean; airborne: boolean; action: { name: string } | null; stance: string }; player: PlayerCamera };
+      const inner = mode as unknown as { walker: { jump(): boolean; airborne: boolean; action: { name: string } | null } };
       const frames = (n: number): void => { for (let i = 0; i < n; i++) mode.frame(TICK); };
       frames(10);
-      expect(inner.player.jumping, 'standing on the floor').toBe(false);
       expect(inner.walker.jump(), 'a standing jump starts').toBe(true);
       frames(1);
-      let open = 0, airborneShut = 0;
+      let air = 0;
       for (let i = 0; i < 300 && (inner.walker.airborne || inner.walker.action !== null); i++) {
-        if (inner.player.jumping) open++;
-        else if (inner.walker.airborne) airborneShut++;
+        air++;                                                             // in the jump's action or in the air
+        expect(mode.aimCentred(), `frame ${i}`).toBe(true);
         frames(1);
       }
-      expect(open, 'the gate was open in the jump').toBeGreaterThan(0);
-      expect(airborneShut, 'never shut while airborne').toBe(0);
-      frames(3);
-      expect(inner.walker.airborne || inner.walker.action !== null, 'landed and settled').toBe(false);
-      expect(inner.player.jumping, 'after the landing').toBe(false);
+      expect(air, 'the jump ran').toBeGreaterThan(0);
     } finally {
       mode.unbindKey();
     }
   });
 });
 
-describe.skipIf(!MP2)(`JUMP_OVERHEAD_CAMERA_ADAPTATION on Frostfire's hull${MP2 ? '' : ` (${FIXTURES_ABSENT})`}`, () => {
-  it('under the refinery\'s low roof (23.6 over the floor) a standing jump\'s eye stays where the body sees it, at every facing', async () => {
+/**
+ * The refinery's low roof on Frostfire's hull (the report of 2026-11-19, "In frostfire going into tunnels if you jump you
+ * can see through the whole map", which #842's cap answered). Since the cap's removal the jump's drawn camera is the pass's
+ * there too (B-20's original sees over this roof's tunnels in a running jump); recorded per facing.
+ */
+const REFINERY_JUMP_OVER_AT_C110: number[] = [0, 90, 180, 270];   // the eye 5.70 over the 23.6 roof (yaw 180: 2.59)
+/** As recorded at CAMERA C1: the standing facings at Frostfire's refinery spot whose drawn (= the pass's) eye is over the roof. */
+const REFINERY_STANDING_OVER_AT_C1: number[] = [0, 90, 270];   // the eye 2.11 over the 23.6 roof at each; yaw 180 1.01 under
+/**
+ * The port's own arithmetic at the refinery spot, a pose SET BY HAND (in play a standing jump under a roof this low is
+ * refused by the jump's roof ray, as the original's is): the drawn eye's height over the roof face, standing at the rest
+ * pitch and on the standing jump's posed root (15.08), at yaws 0, 90, 180 and 270. Not a parity value: no capture of the
+ * original at this pose exists; pinned so a change to the pass or the rig at this roof shows.
+ */
+const REFINERY_EYE_OVER_ROOF_PORT = { standing: [2.11, 2.11, -1.01, 2.11], jump: [5.70, 5.70, 2.59, 5.70] };
+describe.skipIf(!MP2)(`Frostfire's refinery roof, standing and in a jump: the drawn camera is the pass's${MP2 ? '' : ` (${FIXTURES_ABSENT})`}`, () => {
+  it('under the refinery\'s low roof (23.6 over the floor), standing and in a standing jump, at every facing: recorded, the eye\'s height over the roof the port\'s own arithmetic', async () => {
     // The report (Discord, 2026-11-19): "In frostfire going into tunnels if you jump you can see through the whole map".
     const map = await loadMap(new FsAssetSource(FIXTURES), 'RUN/MP2.ZDB');
     const grid = groundGrid(map.ground!);
     const feet: Vec3 = [396, 138, 852], hip: Vec3 = [feet[0], feet[1] + 10, feet[2]];
     const roof = segmentHit(grid, [feet[0], feet[1] + 1, feet[2]], [feet[0], feet[1] + 40, feet[2]], isCameraSurface)!;
     expect(roof.point[1] - feet[1]).toBeCloseTo(23.6, 1);
-    for (const yaw of [0, 90, 180, 270]) {
+    // CAMERA C1 (LATER 2248; research 90 §10.2): standing (no jump) the drawn camera is the pass's. The refinery's roof is
+    // modelled up-facing on the disc, so the one-sided pass (LATER 1057) passes it from below and, at the rest pitch
+    // (looking down: the eye over the look point), its eye stands OVER the roof at some facings -- the game's eye (the
+    // shot's) already did before C1; the drawn guard hid it from the picture. Recorded, not a ruling: what the original
+    // shows standing here is B-20's capture's standing frames to read (research 90 §10.2). In a jump (the standing jump's
+    // posed root, 15.08), since the jump cap's removal (research 90 §10.3), the drawn camera is the pass's too. Was: held
+    // under the roof, the body seeing its eye.
+    const standingOver: number[] = [], jumpOver: number[] = [];
+    for (const [n, yaw] of [0, 90, 180, 270].entries()) {
       const cam = new PlayerCamera(grid);
       settle(cam, feet, yaw, INIT_AIM_PITCH, STAND, 40);
-      expect(segmentHit(grid, hip, cam.view(1).eye, isCameraSurface), `standing, yaw ${yaw}`).toBeNull();
-      cam.jumping = true;
+      const standing = cam.view(1);
+      expect(standing.eye[1] - roof.point[1], `standing, yaw ${yaw}: the eye over the roof (the port's arithmetic)`).toBeCloseTo(REFINERY_EYE_OVER_ROOF_PORT.standing[n]!, 2);
+      expect(standing.eye, `standing, yaw ${yaw}`).toEqual(standing.aim.eye);
+      if (segmentHit(grid, hip, standing.eye, isCameraSurface)) standingOver.push(yaw);
+      console.log(`REFINERY standing yaw ${yaw}: eye ${standing.eye.map((n) => n.toFixed(2)).join(',')} (${(standing.eye[1] - roof.point[1]).toFixed(2)} over the roof)`);
       cam.tick(feet, yaw, INIT_AIM_PITCH, 15.08, 1 / 60, true); cam.tick(feet, yaw, INIT_AIM_PITCH, 15.08, 1 / 60, true);
       const v = cam.view(1);
       expect(v.aim.target[1], `yaw ${yaw}: the game's look point is over the roof`).toBeGreaterThan(roof.point[1]);
-      expect(v.eye[1], `yaw ${yaw}: the drawn eye is under it`).toBeLessThan(roof.point[1]);
-      expect(segmentHit(grid, hip, v.eye, isCameraSurface), `the jump, yaw ${yaw}`).toBeNull();
+      expect(v.eye, `the jump, yaw ${yaw}: the drawn eye is the pass's`).toEqual(v.aim.eye);
+      expect(v.target, `the jump, yaw ${yaw}: the drawn look point is the pass's`).toEqual(v.aim.target);
+      expect(v.eye[1] - roof.point[1], `the jump, yaw ${yaw}: the eye over the roof (the port's arithmetic)`).toBeCloseTo(REFINERY_EYE_OVER_ROOF_PORT.jump[n]!, 2);
+      if (segmentHit(grid, hip, v.eye, isCameraSurface)) jumpOver.push(yaw);
+      console.log(`REFINERY jump yaw ${yaw}: eye ${v.eye.map((n) => n.toFixed(2)).join(',')} (${(v.eye[1] - roof.point[1]).toFixed(2)} over the roof)`);
     }
+    expect(standingOver, 'standing facings whose drawn eye the body cannot see (over the roof), as recorded at C1').toEqual(REFINERY_STANDING_OVER_AT_C1);
+    expect(jumpOver, 'jump facings whose drawn eye the body cannot see, as recorded at the cap\'s removal').toEqual(REFINERY_JUMP_OVER_AT_C110);
   });
 });
 
-describe(`JUMP_OVERHEAD_CAMERA_ADAPTATION is the jump's only (Crossroads, no jump)${fixture('RUN/MP72.ZDB') ? '' : ` (${FIXTURES_ABSENT})`}`, () => {
+describe(`a prone body not jumping (Crossroads; was the jump cap's own regression, #842)${fixture('RUN/MP72.ZDB') ? '' : ` (${FIXTURES_ABSENT})`}`, () => {
   // #842's overhead cap ran on every camera: a prone body beside an upper road slab (wc10/di_road10) or under the edge of
   // a sloped roof (wc16/di_roof16) had a face over its axis below the look point, and the drawn eye was put CAM_MARGIN
   // under it -- here under the floor (cameraWallClip's B-19 sweep, seat-movement's row diff: 165 poses moved, 69 under
@@ -934,60 +969,6 @@ describe(`JUMP_OVERHEAD_CAMERA_ADAPTATION is the jump's only (Crossroads, no jum
         expect(v.eye[1], `feet ${feet.join(',')} yaw ${yaw}: the drawn eye over the feet`).toBeGreaterThan(feet[1]);
         if (yaw === 180) close(v.eye, next180, 1);
       }
-    }
-  });
-});
-
-describe('JUMP-CAMERA-DIP (Craig\'s playtest, 2026-11-22): the jump\'s overhead cap ignores water and the ground under the body, and never casts from under the floor', () => {
-  // The report: "the majority of the time when my character jumps, the camera is going underneath the screen and jumping
-  // back up. this was every time in the water and while climbing a ramp, usually while on flat ground too"; the same with
-  // the camera aimed level. The cap met a wading body's WATER surface over its axis, or -- the drawn lift lagging below the
-  // simulated feet -- the ground from below, and put the drawn eye CAM_MARGIN under it. A real roof can be modelled facing
-  // up (Frostfire's refinery), so the fix keys on the material and on where the cast starts, not on the face's direction.
-  const upFacing = (y: number): WorldPoly => rewound(floor(y));
-  /** A water surface: the engine's first LIQUID material (`materialTable`, the SOILS key). */
-  const LIQUID = materialTable().findIndex((m) => m.liquid);
-  const water = (y: number): WorldPoly => ({ ...upFacing(y), material: LIQUID, path: 'worldmodel/water' });
-  const jumpIn = (grid: Grid, pitch: number): PlayerCamera => {
-    const cam = new PlayerCamera(grid);
-    settle(cam, ORIGIN, 0, pitch, STAND, 60);
-    cam.jumping = true;
-    cam.tick(ORIGIN, 0, pitch, 15.08, 1 / 60, true);
-    cam.tick(ORIGIN, 0, pitch, 15.08, 1 / 60, true);
-    return cam;
-  };
-  it('WATER: wading (the water surface 8 over the feet), a jump keeps the drawn eye over the water, aimed at rest and level', () => {
-    expect(LIQUID).toBeGreaterThanOrEqual(0);
-    const grid = world([upFacing(0), water(8)]);
-    for (const pitch of [INIT_AIM_PITCH, 0]) {
-      const v = jumpIn(grid, pitch).view(1);
-      expect(v.eye[1], `pitch ${pitch}: the drawn eye`).toBeGreaterThan(8);
-      expect(v.target[1], `pitch ${pitch}: the look point`).toBeGreaterThan(8);
-    }
-  });
-  it('THE GROUND FROM BELOW: a drawn lift that starts the overhead cast under an up-facing ground does not drop the camera under it', () => {
-    const grid = world([upFacing(0)]);
-    const cam = jumpIn(grid, INIT_AIM_PITCH);
-    const v = cam.view(1, [0, -2, 0]);                                     // the drawn feet a little under the simulated
-    expect(v.eye[1], 'the drawn eye').toBeGreaterThan(0);
-    expect(v.target[1], 'the look point').toBeGreaterThan(0);
-  });
-  it('THE RAMP: running uphill, the airborne feet sit just under the slope at their own column (MP64: 1.46 under walkable terrain); that ground is no roof', () => {
-    // seat-movement's MP64 frame at c481097c1b: sim feet y 121.17, the up-cast met worldmodel/walkable_terrain_2062
-    // (n.y 0.908, up-facing) at 122.63 and put the drawn eye 0.90 over the feet. The walker's own floor window
-    // (PROBE_LIFT_FLOOR_R0004.stand, 11.48 over the feet) is the ground the body is over, not a roof.
-    const grid = world([upFacing(-20), upFacing(1.46)]);
-    for (const pitch of [INIT_AIM_PITCH, 0]) {
-      const v = jumpIn(grid, pitch).view(1);
-      expect(v.eye[1], `pitch ${pitch}: the drawn eye`).toBeGreaterThan(15);
-    }
-  });
-  it('a ROOF still caps the jump, as #842 asks (H309): a down-facing underside and an up-facing slab met from below alike', () => {
-    for (const roof of [floor(24), upFacing(24)]) {
-    const grid = world([upFacing(0), roof]);
-    const v = jumpIn(grid, INIT_AIM_PITCH).view(1);
-    expect(v.eye[1]).toBeLessThan(24);
-    expect(v.target[1]).toBeLessThan(24);
     }
   });
 });

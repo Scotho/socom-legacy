@@ -1,4 +1,4 @@
-import { Zar, type AssetSource } from '@s2u/archive';
+import { headerMission, Zar, type AssetSource } from '@s2u/archive';
 import {
   armoryTypeAllowed, DEFAULT_ARMORY_TYPE, DEFAULT_SIDEARM, DEFAULT_WEAPON, DOUBLED_CLASSES, EMPTY_ITEM, FULL_SLOT, HE, HELD_RIFLE, HELD_SIDEARM, ITEM,
   itemClass, M67, parseMissionList, parseTurretDefs, readKitTable, readMapArsenal, type GameType, type KitTable, type MissionEntry, type Loadout, type MapArsenal, type Pick, type Side, type TurretDef, type WeaponRecord,
@@ -6,7 +6,8 @@ import {
 import { magazinesCarried } from './magazines';
 import { MAX_LOADOUT_PICKS, type LoadoutRefusal } from './net/protocol';
 import { gameTypeOf } from './net/rules';
-import { equipmentLimit, equipmentLimitKit } from './equipmentLimit';
+import { equipmentLimit, equipmentLimitKit, equipmentLimitValves } from './equipmentLimit';
+import { bansKit, hasBans, NO_BANS, roomBans, sameBans, type RoomBans } from './roomBans';
 
 /**
  * The runtime kit (web sprint 4, M3/M4; spec §4's goal, W4.R2, W4.R6): what a SEAL or a Terrorist carries is a
@@ -198,6 +199,8 @@ export class PlayerLoadout {
   private table: KitTable | null = null;
   private map: MapArsenal | null = null;
   private limit = 0;
+  /** ROOM-BANS: the trusted room's bans and grenade limit (`setRoomBans`), none until told. */
+  private bans: RoomBans = NO_BANS;
   private current: Loadout = BAKED_LOADOUT;
   private readonly next: Record<Side, Loadout | null> = { seal: null, terrorist: null };
   private readonly confirmed: Record<Side, Pick[]> = { seal: [], terrorist: [] };
@@ -221,6 +224,7 @@ export class PlayerLoadout {
     this.table = table;
     this.map = map;
     this.limit = 0;
+    this.bans = NO_BANS;
     this.next.seal = this.next.terrorist = null;
     this.confirmed.seal = [];
     this.confirmed.terrorist = [];
@@ -246,6 +250,19 @@ export class PlayerLoadout {
   }
 
   equipmentLimit(): number { return this.limit; }
+
+  /** ROOM-BANS: the trusted room's bans, as its welcome and staging push name them; a change drops the picks as a new limit does. */
+  setRoomBans(value: unknown): void {
+    const next = roomBans(value);
+    if (sameBans(next, this.bans)) return;
+    this.bans = next;
+    for (const side of ['seal', 'terrorist'] as const) {
+      this.next[side] = null; this.confirmed[side] = []; this.accepts[side] = [];
+      this.staged[side] = null; this.was[side] = null;
+    }
+  }
+
+  roomBans(): RoomBans { return this.bans; }
 
   /**
    * The ARMORY's type for the side's next spawn (`ChangeCharacterType(n)`, research 95 §4.2 S1a): a type the map's side
@@ -404,13 +421,19 @@ export class PlayerLoadout {
 
   /** What the side's next spawn will take if nothing changes: its pick, or the developer's kit; null for the type's own. */
   pending(side: Side): Loadout | null {
-    return this.next[side] ?? (this.limit === 0 ? this.dev : null);
+    return this.next[side] ?? (this.limit === 0 && !hasBans(this.bans) ? this.dev : null);
   }
 
   /** The kit the side's picks are replayed from: the developer's kit, else the side's type's own, else the baked one. */
   base(side: Side): Loadout {
     const base = this.dev ?? typeLoadout(this.map, side, this.types[side]) ?? BAKED_LOADOUT;
-    return equipmentLimitKit(base, this.map?.valves ?? new Map(), side, this.limit);
+    return this.typeKit(base, side);
+  }
+
+  /** A type's kit as the room builds it: EQlimit's, then ROOM-BANS' swaps and limit (`Room.typeKit`). */
+  private typeKit(base: Loadout, side: Side): Loadout {
+    const valves = this.map?.valves ?? new Map<string, number>();
+    return bansKit(equipmentLimitKit(base, valves, side, this.limit), this.bans, equipmentLimitValves(valves, this.limit), side);
   }
 
   /** The side's confirmed picks since the map's match began, in order: the `loadout` request's list. */
@@ -473,7 +496,7 @@ export class PlayerLoadout {
     this.body = { side, type };
     const given = wireKit(opts.kit);
     const pick = given ?? (opts.network ? null : this.pending(side));
-    this.current = pick ?? equipmentLimitKit(typeLoadout(this.map, side, type) ?? BAKED_LOADOUT, this.map?.valves ?? new Map(), side, this.limit);
+    this.current = pick ?? this.typeKit(typeLoadout(this.map, side, type) ?? BAKED_LOADOUT, side);
     return this.current;
   }
 
@@ -542,6 +565,18 @@ export function kitGameType(kits: KitSource | null, stem: string): GameType | un
   }
   const type = list ? gameTypeOf(stem, list) : 0;
   return type || undefined;
+}
+
+/**
+ * A map's game type as the original's mission list holds it: the disc's row (`kitGameType`), or, for a map the list
+ * lacks, the row the original adds from the package's own header (`@s2u/archive` `headerMission`; `FUN_002c91a0`
+ * D:L168735-168762: a mission already listed is kept). [reading, pending review; research 367 section 8]
+ */
+export function mapGameType(kits: KitSource | null, stem: string, bytes: Uint8Array): GameType | undefined {
+  const listed = kitGameType(kits, stem);
+  if (listed) return listed;
+  const own = headerMission(bytes);
+  return own && `MP${own.number}` === stem.toUpperCase() && own.type >= 1 && own.type <= 5 ? own.type as GameType : undefined;
 }
 
 const turretDefs = new WeakMap<KitSource, readonly TurretDef[] | null>();

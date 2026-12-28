@@ -9,17 +9,17 @@ import { mountTouch, TOUCH_LAYER_MARKUP } from '../src/matchTouch';
 import { NetPage, type NetPageDeps } from '../src/netPage';
 import type { WebSocketLike } from '../src/net/client';
 import { encodeSnapshot } from '../src/net/codec';
-import { RESPAWN_FADE_S, RESPAWN_PROMPT_S } from '../src/net/deaths';
-import { RESPAWN_FADE_S as ROOM_FADE_S, RESPAWN_PRESS_S as ROOM_PRESS_S } from '../../match/src/room';
+import { BODY_FADE_S, corpseShownS, RESPAWN_FADE_S, RESPAWN_PROMPT_S, SPAWN_FADE_IN_PER_S } from '../src/net/deaths';
+import { RESPAWN_FADE_S as ROOM_FADE_S, RESPAWN_PRESS_S as ROOM_PRESS_S, SPAWN_FADE_IN_PER_S as ROOM_FADE_IN } from '../../match/src/room';
 import type { Rules, ServerEvent } from '../src/net/protocol';
-import { TICK_HZ } from '../src/net/protocol';
+import { SNAPSHOT_HZ, TICK_HZ } from '../src/net/protocol';
 import type { RemotePlayers } from '../src/remotePlayers';
 import type { WalkMode } from '../src/walk';
 import { respawnPrompt } from '../src/respawnPrompt';
 import type { InputDevice } from '../src/weaponSelect';
 
 /** RSP-6: socket event -> shared page state -> shared spectator view -> real HUD, without a browser or room. */
-function page(rules: Rules = 'respawn', extra: Partial<NetPageDeps> = {}) {
+function page(rules: Rules = 'respawn', extra: Partial<NetPageDeps> = {}, welcomeTick = 0) {
   let socket: WebSocketLike | null = null, dead = false, corpseExpired = false, device: InputDevice = 'pad', last = 0;
   const hud = new Hud();
   hud.setVisible(true);
@@ -48,7 +48,7 @@ function page(rules: Rules = 'respawn', extra: Partial<NetPageDeps> = {}) {
   socket!.onopen?.({} as Event);
   const server = (ev: ServerEvent): void => { socket!.onmessage?.({ data: JSON.stringify(ev) } as MessageEvent); };
   server({
-    type: 'welcome', id: 1, version: 4, map: 'MP2', tick: 0, role: 'player', team: 'seal', queue: 0, name: 'Tester',
+    type: 'welcome', id: 1, version: 4, map: 'MP2', tick: welcomeTick, role: 'player', team: 'seal', queue: 0, name: 'Tester',
     players: [], rules, round: 1, rounds: 11, ghost: false, epoch: 0, env: { revision: 0, epoch: 0, states: [] },
   });
   const die = (): void => {
@@ -137,22 +137,200 @@ describe('respawn help (research 351)', () => {
     } finally { p.net.close(); }
   });
 
+  // LATER 1843's review (finding 1): the room sends a kill inside its tick, before that tick's snapshot, and snapshots
+  // only on even ticks (`room.ts` `stepRoom`), so the kill heard between 500 and 502 was the room's 501 or 502, and a
+  // press the page sends on a snapshot at H runs at the room's H + 1 at the earliest. At H = 1100 a kill at 502 would
+  // have 599 ticks at the press: short of the room's 10 s, so the page waits for 1102.
   it('B138: an ordinary death on a lagging room -- the corpse gone on the page, still unready until the room\'s 10 s as heard', () => {
     const p = page();
     try {
       p.snapshot(500);
       p.die();
+      p.snapshot(502);                                                 // the room's next snapshot: the kill was 501 or 502
       p.expireCorpse();
       p.frame(12000);
       p.snapshot(500 + 6 * TICK_HZ);
       expect(p.net.prompt()).toMatchObject({ respawnReady: false });
-      p.snapshot(500 + RESPAWN_FADE_S * TICK_HZ);                      // the room's: max(5, 10) s, not strict
+      p.snapshot(500 + RESPAWN_FADE_S * TICK_HZ);                      // a press now runs at 1101: 599 ticks past a kill at 502
+      expect(p.net.prompt(), 'a press the room may refuse is not offered').toMatchObject({ respawnReady: false });
+      p.snapshot(502 + RESPAWN_FADE_S * TICK_HZ);                      // the room's: max(5, 10) s, not strict
       expect(p.net.prompt()).toMatchObject({ respawnReady: true });
     } finally { p.net.close(); }
   });
 
+  // LATER 1843 (atlas LEADS L204; reading, pending review): the room's press waits > 5 s and the body's fade from the
+  // alpha it died with (`room.ts` `respawnReady`); a spawn fades in at 4.0/s. The page's ready follows the same rule on
+  // the room's ticks as heard. The kill and the spawn carry no tick: the spawn is dated by the last snapshot heard before
+  // it, the kill by the first heard after it (LATER 1843's review, finding 1; until that one comes, the last before it
+  // and one snapshot interval more): its alpha is never under the room's, its ready never early. The room's snapshots
+  // are on even ticks (`room.ts` `stepRoom`), so the sequences below are ones a room can send.
+  it('LATER 1843: killed the moment it spawned, the page is ready just past the room\'s 5 s, not at 10 s', () => {
+    const p = page();
+    try {
+      p.snapshot(500);
+      p.spawn();
+      p.die();                                                         // no snapshot between: inside the 0.25 s fade-in
+      expect(p.net.ownDeathAlpha()).toBeLessThan(0.25);
+      p.snapshot(502);                                                 // the room's next snapshot, after the kill
+      expect(p.net.ownDeathAlpha(), 'none lost: the same alpha').toBeLessThan(0.25);
+      p.expireCorpse();
+      p.frame(6000);
+      p.snapshot(500 + RESPAWN_PROMPT_S * TICK_HZ);
+      expect(p.net.prompt(), 'at 5 s: strict').toMatchObject({ respawnReady: false });
+      p.snapshot(502 + RESPAWN_PROMPT_S * TICK_HZ);
+      expect(p.net.prompt()).toMatchObject({ respawnReady: true });
+    } finally { p.net.close(); }
+  });
+
+  it('LATER 1843: killed whole (a second after the spawn), the page still waits the room\'s 10 s', () => {
+    const p = page();
+    try {
+      p.snapshot(500);
+      p.spawn();
+      p.snapshot(500 + TICK_HZ);
+      p.die();
+      p.snapshot(502 + TICK_HZ);
+      expect(p.net.ownDeathAlpha()).toBe(1);
+      p.expireCorpse();
+      p.frame(12000);
+      p.snapshot(500 + TICK_HZ + 9 * TICK_HZ);
+      expect(p.net.prompt()).toMatchObject({ respawnReady: false });
+      p.snapshot(502 + TICK_HZ + RESPAWN_FADE_S * TICK_HZ);
+      expect(p.net.prompt()).toMatchObject({ respawnReady: true });
+    } finally { p.net.close(); }
+  });
+
+  // LATER 1843's review (finding 1): the body outlives its 0.25 s fade-in while every snapshot between the spawn and the
+  // kill is lost (or a sealed frame the page cannot open is dropped). The room's kill is at its tick K, sent before
+  // K's snapshot, so the first snapshot heard after it is at K or later however many were lost; dating the kill by the
+  // last one heard before it (500) put the page's alpha at 0.13 and its ready just past 5 s, a press the room refuses.
+  it("LATER 1843's review (1): snapshots lost across the fade-in -- the kill dated by the first snapshot after it, the room's 10 s", () => {
+    const p = page();
+    try {
+      p.snapshot(500);
+      p.spawn();                                                       // the room's spawn at 501, before its snapshot 502
+      // 502 to 530 lost: the room's body lives 0.5 s, past its fade-in, while this page hears nothing
+      p.die();                                                         // the room's kill at 531, before its snapshot 532
+      p.snapshot(532);
+      expect(p.net.ownDeathAlpha(), 'the kill may be 0.5 s after the spawn: whole').toBe(1);
+      p.expireCorpse();
+      p.frame(12000);
+      p.snapshot(532 + RESPAWN_PROMPT_S * TICK_HZ + 2);                // past the room's 5 s: a 0.13 alpha's fade has run out
+      expect(p.net.prompt(), 'past 5 s: the room still wants its 10 s').toMatchObject({ respawnReady: false });
+      p.snapshot(530 + RESPAWN_FADE_S * TICK_HZ);                      // a press now runs at 1131: 599 ticks past a kill at 532
+      expect(p.net.prompt()).toMatchObject({ respawnReady: false });
+      p.snapshot(532 + RESPAWN_FADE_S * TICK_HZ);
+      expect(p.net.prompt(), 'the room\'s 10 s at the press').toMatchObject({ respawnReady: true });
+    } finally { p.net.close(); }
+  });
+
+  // The full page's twin of the Lite's kept own kill 11 s old (`xboxLiteKeptEvents.test.ts` (6b)): a kill heard after
+  // the room's snapshot 60, then 720 (11 s on). With the room's next snapshot (62) heard the kill was its 61 or 62, and the
+  // page is ready at 720; with none heard from 60 to 720 the kill could be the room's 719, so a press sent at 720 would
+  // run under 10 s after it and the page waits for the room's 10 s from there (LATER 1843's review, finding 1).
+  for (const [label, next, ready] of [['the room\'s next snapshot heard after the kill: ready at 11 s', true, true],
+    ['no snapshot heard from 60 to 720: the kill may be the room\'s 719, not ready', false, false]] as const) {
+    it(`a kill 11 s old as heard -- ${label}`, () => {
+      const p = page();
+      try {
+        p.snapshot(60);
+        p.die();
+        if (next) p.snapshot(62);
+        p.expireCorpse();
+        p.frame(11000);
+        p.snapshot(60 + 11 * TICK_HZ);
+        expect(p.net.prompt()).toMatchObject({ respawnReady: ready });
+        p.snapshot(720 + RESPAWN_FADE_S * TICK_HZ);
+        expect(p.net.prompt(), 'the room\'s 10 s from the latest the kill can be').toMatchObject({ respawnReady: true });
+      } finally { p.net.close(); }
+    });
+  }
+
+  // LATER 1843's review (finding 2): a seat back from a hold whose body left alive is spawned, and the room lays the
+  // kept kit on the new body with a `resume` sent in the same call (`room.ts` `spawn`, NET-RES.R11 (b)): its `seq` is
+  // the spawn's `after` and no snapshot comes between. The room dates that body's fade-in from its spawn (`spawnedAt`),
+  // so the page keeps the spawn's dating; clearing it held the page to 10 s while the room took the press past 5 s.
+  const resume = (seq: number) => ({
+    type: 'resume', id: 1, at: [0, 0, 0], yaw: 0, posture: 'stand', seq, health: [1, 1, 1, 1, 1, 1], armour: [0, 0, 0, 0, 0, 0],
+    loadout: [], rounds: [[], []], pouch: {}, weapon: 0, held: null, turret: null,
+  }) as unknown as ServerEvent;
+  it("LATER 1843's review (2): a returning seat's kit laid on its fresh spawn keeps the spawn's fade-in -- ready past 5 s", () => {
+    const p = page();
+    try {
+      p.snapshot(500);
+      p.server({ type: 'spawn', id: 1, at: [0, 0, 0], yaw: 0, after: 7 });
+      p.server(resume(7));                                             // the room's kit restoration, the same call
+      p.die();                                                         // killed inside the fresh spawn's fade-in
+      p.snapshot(502);
+      expect(p.net.ownDeathAlpha(), 'the fresh spawn\'s fade-in, not a whole body').toBeLessThan(0.25);
+      p.expireCorpse();
+      p.frame(6000);
+      p.snapshot(500 + RESPAWN_PROMPT_S * TICK_HZ);
+      expect(p.net.prompt(), 'at 5 s: strict').toMatchObject({ respawnReady: false });
+      p.snapshot(502 + RESPAWN_PROMPT_S * TICK_HZ);
+      expect(p.net.prompt(), 'past 5 s, as the room').toMatchObject({ respawnReady: true });
+    } finally { p.net.close(); }
+  });
+
+  // LATER 1843's review, its cure's review (finding 2 on the room's main return path): a rejoin is a new client, and the
+  // room handles its hello in one call -- the welcome (its `tick`: the room's tick at the hello), then `start` spawns the
+  // seat at that same tick and sends the kit's `resume` (`room.ts` `hello`, `start`, `spawn`); snapshots go out only at
+  // the end of a step, so the page hears none before that spawn. Every spawn this socket is told is at the welcome's
+  // tick or later, so with no snapshot heard the page dates the spawn by the welcome's tick, never after the room's.
+  for (const [label, kit] of [['a returning seat, its kit laid by the resume', true], ['a fresh joiner\'s first spawn', false]] as const) {
+    it(`LATER 1843's review (2): ${label}, spawned at its hello with no snapshot heard -- dated by the welcome's tick`, () => {
+      const p = page('respawn', {}, 500);                              // the welcome at the room's tick 500
+      try {
+        p.server({ type: 'spawn', id: 1, at: [0, 0, 0], yaw: 0, after: 7 });   // `start`, the same call: the room's 500
+        if (kit) p.server(resume(7));                                  // the kit's resume, the same call
+        p.die();                                                       // killed before the room's next snapshot
+        p.snapshot(502);
+        expect(p.net.ownDeathAlpha(), 'killed inside the fade-in of a spawn at the welcome\'s tick').toBeLessThan(0.25);
+        p.expireCorpse();
+        p.frame(6000);
+        p.snapshot(502 + RESPAWN_PROMPT_S * TICK_HZ);                  // B138: no snapshot heard at the kill, dated at 502
+        expect(p.net.prompt(), 'at 5 s: strict').toMatchObject({ respawnReady: false });
+        p.snapshot(504 + RESPAWN_PROMPT_S * TICK_HZ);
+        expect(p.net.prompt(), 'just past 5 s, as the room').toMatchObject({ respawnReady: true });
+      } finally { p.net.close(); }
+    });
+  }
+
+  it("LATER 1843's review (2): a resume that stands an existing body (not the spawn's own) counts the body whole", () => {
+    for (const [label, between] of [['a snapshot heard since the spawn', true], ['another command count', false]] as const) {
+      const p = page();
+      try {
+        p.snapshot(500);
+        p.server({ type: 'spawn', id: 1, at: [0, 0, 0], yaw: 0, after: 7 });
+        if (between) p.snapshot(502);
+        p.server(resume(between ? 7 : 9));
+        p.die();
+        p.snapshot(504);
+        expect(p.net.ownDeathAlpha(), label).toBe(1);
+      } finally { p.net.close(); }
+    }
+  });
+
+  it('LATER 1843: the page\'s alpha is never under the room\'s (one snapshot interval counted), and the own corpse fades from it', () => {
+    const p = page();
+    try {
+      p.snapshot(500);
+      p.spawn();
+      p.snapshot(500 + 6);                                             // six ticks heard: 0.1 s, alpha 0.4 at the room at least
+      p.die();
+      const every = Math.round(TICK_HZ / SNAPSHOT_HZ);
+      expect(p.net.ownDeathAlpha()).toBeCloseTo(SPAWN_FADE_IN_PER_S * (6 + every) / TICK_HZ, 9);
+      p.snapshot(500 + 6 + every);                                     // LATER 1843's review (1): none lost, the same alpha
+      expect(p.net.ownDeathAlpha()).toBeCloseTo(SPAWN_FADE_IN_PER_S * (6 + every) / TICK_HZ, 9);
+    } finally { p.net.close(); }
+    expect(corpseShownS('respawn', 'own', false, 0.5), 'half faded in: gone in half the fade').toBe(BODY_FADE_S / 2);
+    expect(corpseShownS('respawn', 'own')).toBe(BODY_FADE_S);
+    expect(corpseShownS('classic', 'own', false, 0)).toBe(Infinity);
+    expect(corpseShownS('respawn', 'other', false, 0)).toBe(Infinity);
+  });
+
   it("B138: the page's two gates are the room's numbers (`room.ts` RESPAWN_PRESS_S, RESPAWN_FADE_S)", () => {
-    expect([RESPAWN_PROMPT_S, RESPAWN_FADE_S]).toEqual([ROOM_PRESS_S, ROOM_FADE_S]);
+    expect([RESPAWN_PROMPT_S, RESPAWN_FADE_S, SPAWN_FADE_IN_PER_S]).toEqual([ROOM_PRESS_S, ROOM_FADE_S, ROOM_FADE_IN]);
   });
 
   it('the launch hold round-start retells the same load death age, without restarting its prompt/input wait', () => {

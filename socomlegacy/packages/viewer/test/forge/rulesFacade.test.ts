@@ -71,11 +71,11 @@ function rig(start: ForgeLayout = vaultFloor(), named: NamedSave[] = []) {
     hiddenKeys: () => new Set(), baseMap: () => null, charMap: () => null,
     view: () => ({ wireframe: false } as unknown as ReturnType<ForgeAgentEditor['view']>), snap: () => false, gridStep: () => 25,
     turnStep: () => 15, tool: () => 'select', gizmoMode: () => 'translate', camera: () => ({ x: 1, y: 2, z: 3, yaw: 0, pitch: 0 }),
-    named: () => named, namedAt: () => 0,
+    named: () => named, namedAt: () => 0, withGeometry: async (l) => l,
     history: { canUndo: () => false, canRedo: () => false, peekUndo: () => null, peekRedo: () => null, undo: vi.fn(), redo: vi.fn() } as unknown as ForgeAgentEditor['history'],
     inMatch: () => false, matchOfLobby: () => false, playing: () => false, statusText: () => '', clipboard: () => [],
     queryAssets: vi.fn(), checkPlacement: vi.fn(), starterContext: vi.fn(), missingPacks: () => [], missingPacksWords: () => '',
-    prepareLayout: vi.fn(async (l: Layout) => ({ missing: 0, dispose: vi.fn(), commit: () => { committed.push(l as ForgeLayout); layout = JSON.parse(JSON.stringify(l)) as ForgeLayout; } })),
+    restoreGeometry: vi.fn(), prepareLayout: vi.fn(async (l: Layout) => ({ missing: 0, dispose: vi.fn(), commit: () => { committed.push(l as ForgeLayout); layout = JSON.parse(JSON.stringify(l)) as ForgeLayout; } })),
     applyPicked: vi.fn(), changed: vi.fn(), refreshUndo: vi.fn(), edit: vi.fn(), noteMissingPacks: vi.fn(), adoptLayoutCamera: vi.fn(),
     copySelection: vi.fn(), collectCheck: vi.fn(async () => null), loadArchive: vi.fn(), setPalette: vi.fn(), lookAtPoint: vi.fn(),
     saveCamera: vi.fn(), persistNamed: vi.fn(async () => 'written' as const), startMatch: vi.fn(async () => undefined),
@@ -91,6 +91,22 @@ const refusal = async (p: Promise<unknown>): Promise<ForgeAgentError> => {
   expect(e).toBeInstanceOf(ForgeAgentError);
   return e as ForgeAgentError;
 };
+
+describe('saves.save keeps the edited geometry', () => {
+  it('the save names the geometry the page has written for it, and the list is read after that write', async () => {
+    const named: NamedSave[] = [];
+    const r = rig(vaultFloor(), named);
+    const order: string[] = [];
+    const ref = `geometry:${'a'.repeat(64)}`;
+    r.editor.withGeometry = async <L extends Layout>(l: L): Promise<L> => { await Promise.resolve(); order.push('geometry'); return { ...l, geometry: ref }; };
+    r.editor.namedAt = () => { order.push('list'); return 0; };
+    await r.run('saves.save', { name: 'Fort' });
+    expect(order).toEqual(['geometry', 'list']);
+    const [saves] = vi.mocked(r.editor.persistNamed).mock.calls[0]!;
+    expect(saves).toHaveLength(1);
+    expect(JSON.stringify(saves[0])).toContain(ref);
+  });
+});
 
 describe('FCW-32 round 2 (F1): rules.import adopts the pack as it is', () => {
   it('a pretty-printed pack: the layout requires the imported pack\'s own digest, and rules.export gives its files back', async () => {

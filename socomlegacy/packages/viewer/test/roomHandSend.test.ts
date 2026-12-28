@@ -12,8 +12,8 @@ import { mountThrowables, type MatchThrowDeps } from '../src/matchThrow';
 import { PlayerLoadout } from '../src/loadout';
 
 /**
- * ROOM-HAND task 2 (LATER 652; simulation track: the room's cone and its 'fire: hand' guard read what the page sends;
- * reading, pending review; ROOM_HAND_TRUST_ADAPTATION, `packages/match/src/room.ts`): the page tells the room the item
+ * ROOM-HAND task 2 (LATER 652; simulation track;
+ * reading, pending review; ROOM_HAND_ADAPTATION, `packages/match/src/room.ts`): the page tells the room the item
  * in its hand (`NetPage.handEvent`) on the last command it sent, once per change, a player's only; a new client starts
  * again from the firearm (null), as the room's hand does at a join and a spawn. The throwables part sends it at every
  * `equip` (`./matchThrow`), the id as `handItem` computes it (the record's, else the arsenal table's, the Detonator 193).

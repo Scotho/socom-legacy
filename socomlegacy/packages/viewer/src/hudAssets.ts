@@ -55,6 +55,15 @@ export const HUD_LIBRARIES = {
 
 export type HudBitmaps = Record<string, Rgba>;
 
+/**
+ * Lane SJ R9 (a loading choice, no behaviour of its own): HUD icons read only when the map's library holds them --
+ * `action_helo.tif`, the air-strike radios' record icon (`FUN_002209c0` D:L74562-74581 takes the record's `bitmap`).
+ * Kept out of `HUD_LIBRARIES` because `test/golden/hudBitmaps.json` pins that list's every bitmap off MP2 by size and
+ * pixels, and this one's pin is owed to a run with the fixtures (research 174 section 10); a library without it costs
+ * nothing (no diagnostic) and the HUD draws `action_x.tif` in its place.
+ */
+export const HUD_OPTIONAL_ICONS: Readonly<Partial<Record<keyof typeof HUD_LIBRARIES, readonly string[]>>> = { HUD: ['action_helo.tif'] };
+
 /** The HUD's bitmaps that are no weapon icon (the others -- `HUDW_TXR`'s `*_icon.tif`, `m60e.tif` ... -- are icons). */
 export const NOT_ICONS: ReadonlySet<string> = new Set([...HUD_LIBRARIES.HUD, ...HUD_LIBRARIES.HUD2, ...HUD_LIBRARIES.FONT, 'firemode.tif']);
 
@@ -91,7 +100,9 @@ export function readHud(bytes: Uint8Array, toc: ZdbEntry[], weaponIcons: readonl
       const child = key ? txr.child(key, 'texdat') : undefined;
       return key && child ? txr.data(child) : null;
     };
-    const decoded = decodeNamedTextures(texdat, PaletteTable.fromZars([pal]), names);
+    // Lane SJ R9: the optional icons this library holds (`HUD_OPTIONAL_ICONS`), never one it lacks.
+    const optional = (HUD_OPTIONAL_ICONS[lib as keyof typeof HUD_LIBRARIES] ?? []).filter((n) => !names.includes(n) && keys.some((k) => k.name.toLowerCase() === n));
+    const decoded = decodeNamedTextures(texdat, PaletteTable.fromZars([pal]), [...names, ...optional]);
     for (const d of decoded.diagnostics) diagnostics.push(`hud: ${d}`);
     for (const [name, rgba] of Object.entries(decoded.textures)) bitmaps[name] = flipRows(rgba);
   }

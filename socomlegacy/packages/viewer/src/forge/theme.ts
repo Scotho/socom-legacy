@@ -74,10 +74,39 @@ export function forgeTheme(): ForgeTheme {
   return isTheme(v) ? v : DEFAULT_FORGE_THEME;
 }
 
-/** A value a token may take: a colour or a length's words, short, with nothing that would close the declaration. */
+/** The colour functions a theme's colour may be written with; one may be mixed from others (`color-mix`). */
+const COLOUR_FUNCTIONS = 'rgb|rgba|hsl|hsla|oklch|color-mix';
+const COLOUR_FUNCTION_AT_START = new RegExp(`^(?:${COLOUR_FUNCTIONS})\\(`, 'i');
+const COLOUR_FUNCTION_OPEN = new RegExp(`(?<![a-z0-9_-])(?:${COLOUR_FUNCTIONS})\\(`, 'gi');
+
+/**
+ * ONE colour and nothing more (LATER 3313; the Forge review of 2026-12-22, row 50; a browser adaptation, the editor's
+ * own themes).
+ * A hex value, a plain word, or one colour function that is the whole value: every bracket in it belongs to a colour
+ * function of the list above, the brackets pair, the first one closes at the value's end, and between them stand only
+ * numbers, units, plain words, hex colours, commas and slashes. So nothing beside the colour rides in with it: the
+ * check before took anything that began as a colour function and ended in a bracket, and a shared theme file could
+ * make the editor fetch from another site whenever the theme was drawn. A colour worked out by another function
+ * (`calc`, a variable) is not taken either; the editor's own pickers write none.
+ */
+function colourOk(v: string): boolean {
+  if (/^#[0-9a-f]{3,8}$/i.test(v) || /^[a-z]+$/i.test(v)) return true;
+  if (!COLOUR_FUNCTION_AT_START.test(v) || !v.endsWith(')')) return false;
+  const marked = v.replace(COLOUR_FUNCTION_OPEN, '\u0001');
+  if (!/^[\u0001)a-z0-9#%.,/+\- \t]*$/i.test(marked)) return false;   // any other bracket, a quote, anything else: refused
+  let depth = 0;
+  for (let i = 0; i < marked.length; i++) {
+    const ch = marked[i];
+    if (ch === '\u0001') depth++;
+    else if (ch === ')' && (--depth < 0 || (depth === 0 && i !== marked.length - 1))) return false;
+  }
+  return depth === 0;
+}
+
+/** A value a token may take: one colour or a length's words, short, with nothing that would close the declaration. */
 export const tokenValueOk = (t: CustomToken, v: string): boolean =>
   v.length > 0 && v.length <= 64 && !/[;{}<>\\]/.test(v)
-  && (t.kind === 'length' ? /^\d{1,3}(\.\d+)?px$/.test(v) : /^(#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla|oklch|color-mix)\(.*\)|[a-z]+)$/i.test(v));
+  && (t.kind === 'length' ? /^\d{1,3}(\.\d+)?px$/.test(v) : colourOk(v));
 
 /** A custom theme read from what is stored or given, every unknown token or bad value dropped; null for none at all. */
 function customOf(raw: unknown): CustomTheme | null {

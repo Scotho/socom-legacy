@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import type { RdrNode } from '@s2u/archive';
 import {
   EMPTY_ITEM, FULL_SLOT, ITEM, VALVE_OF_ITEM, applyPicks, arsenalOf, autoFill, characterWeapons, itemClass, kitTableOf, mapArsenal,
-  menuValves, missionValves, pick, readArsenal, readKitTable, readMapArsenal, selectable, slotKindOf, slotLocked, valveAllows,
+  menuValves, missionValves, pick, readArsenal, readKitTable, readMapArsenal, sceneRoundOf, selectable, slotKindOf, slotLocked, valveAllows,
   ammoDisplayNameOf, countsHit, HIT_STAT_CLASSES_READING, type Arsenal, type Loadout,
 } from '../src/arsenal';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
@@ -42,6 +42,28 @@ const valves = new Map([
   ['Enable_ThermScope', 9],
 ]);
 const kit = (...ids: number[]): Loadout => ids as unknown as Loadout;
+
+describe('a locked slot (FULL_SLOT) is refilled only when the item that took it leaves', () => {
+  // `FUN_0023eca0` D:L89080-89131: the search for what a leaving item brought into its partner slot runs only when that
+  // item's SlotCost is 2 (D:L89082-89083), and looks for FULL_SLOT (-2) unless it is the LAW or the RPG-7.
+  it.each([
+    ['the pistol under Pistols only', kit(FULL_SLOT, 15, 121, 126, FULL_SLOT), 1, 5],
+    ['the shotgun under Shotguns only', kit(84, FULL_SLOT, 194, 126, FULL_SLOT), 0, 81],
+    ['an equipment item under Snipers only', kit(102, FULL_SLOT, 194, 126, FULL_SLOT), 2, 121],
+    ['another item beside the Satchel', kit(54, 15, ITEM.SATCHEL, FULL_SLOT, 121), 4, 126],
+  ] as const)('%s changed: the slot stays locked', (_what, before, slot, id) => {
+    const after = [...pick(arsenal, valves, 'terrorist', before, slot, id).loadout];
+    const want = [...before]; want[slot] = id;
+    expect(after).toEqual(want);
+  });
+
+  it('the Satchel put away: its second slot is filled again', () => {
+    const after = pick(arsenal, valves, 'seal', kit(54, 15, ITEM.SATCHEL, FULL_SLOT, 121), 2, 126).loadout;
+    expect(after[2]).toBe(126);
+    expect(after[3]).not.toBe(FULL_SLOT);
+    expect(slotKindOf(after[3]!)).toBe('equipment');
+  });
+});
 
 describe('the arsenal over a hand-built zweapon.rdr', () => {
   it('classes an item by its id range (FUN_003d1a60) and puts it in its slot kind', () => {
@@ -233,6 +255,20 @@ describe('the arsenal over a hand-built zweapon.rdr', () => {
     expect([...table.rounds.keys()]).toEqual([175, 171]);
     expect(table.rounds.get(175)).toMatchObject({ piercing: 0, record: { name: 'M203 FRAG', id: 175, muzzleVelocity: 270, armingDistance: 100, impact: true, fuse: 10 } });
     expect(table.rounds.get(171)!.piercing).toBe(2);
+    // FIRE_WEAPON resolves its weapon and ammunition independently (FUN_0025ccb0 D:L107197-107203).
+    const pair = sceneRoundOf(table, 'M203 FRAG', 'M203 HE Ammo');
+    expect(pair).toMatchObject({ piercing: 2,
+      record: { id: 175, name: 'M203 FRAG', ammo: 'M203 HE Ammo', ammoId: 20, explosionRadius: 100, armingDistance: 100 } });
+    // Resolve before cloning too: the populated cache must remain outside the worker payload.
+    const copied = structuredClone(table);
+    expect(copied).toEqual(table);
+    for (const candidate of [table, copied]) {
+      expect(sceneRoundOf(candidate, 'm203 frag', 'm203 he ammo')).toEqual(pair);
+      expect(sceneRoundOf(candidate, 'M203 FRAG', 'M203 FRAG Ammo')).toMatchObject({ piercing: 0,
+        record: { name: 'M203 FRAG', ammo: 'M203 FRAG Ammo', ammoId: 28, explosionRadius: 150 } });
+      expect(sceneRoundOf(candidate, 'M203 FRAG', 'missing')).toBeNull();
+      expect(sceneRoundOf(candidate, 'missing', 'M203 HE Ammo')).toBeNull();
+    }
   });
 });
 

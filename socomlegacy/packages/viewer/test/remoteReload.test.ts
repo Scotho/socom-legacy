@@ -26,7 +26,7 @@ const CLIPS = {
   clips: [
     still('seal_stand', 10), still('seal_crouch', 10), still('seal_prone', 10),
     still('seal_reload', 48), still('seal_crouch_reload', 57), still('seal_prone_reload', 51), still('seal_mv_reload', 36),
-    still('seal_reload_shotgun', 48),
+    still('seal_reload_shotgun', 48), still('seal_crouch_reload_shotgun', 48), still('seal_pump_shotgun', 20),
   ],
   table: null,
 };
@@ -96,6 +96,33 @@ describe('REMOTE-RELOAD: another body\'s reload heard starts its play\'s reload 
     play.remoteReload(null, 1.9, 'rifle', false);
     frame();
     expect(reload()).toBe('seal_crouch_reload');
+  });
+
+  it('LATER 810: another body\'s after-shot (Play.remoteAfterShot) plays its family\'s clip in the copy\'s own stance, and runs out', () => {
+    for (const [stance, family, clip] of [['stand', 'pump', 'seal_pump_shotgun'], ['crouch', 'shotgun', 'seal_crouch_reload_shotgun']] as const) {
+      const { play, frame, reload } = rig({ ...STAND, stance } as PlaySnapshot);
+      frame();
+      play.remoteAfterShot(family, 0, 0.5);
+      frame();
+      expect(reload()).toBe(clip);
+      for (let i = 0; i < 300; i++) frame();
+      expect(reload()).toBeNull();
+    }
+  });
+
+  it('a bolt whose half second ends under a reload begun since the shot starts no clip of its own: the reload runs on; an older reload gives way', () => {
+    const life = (before: number, bolt: boolean): number => {
+      const { play, frame, reload } = rig();
+      play.remoteReload('stand', 1.6, 'shotgun', false);
+      for (let i = 0; i < before; i++) frame();
+      if (bolt) play.remoteAfterShot('shotgun', 1.6, 0.5);
+      let n = before;
+      while (reload() !== null && n < 600) { frame(); n++; }
+      return n;
+    };
+    const alone = life(20, false);
+    expect(life(20, true), 'the reload begun a third of a second before').toBe(alone);
+    expect(life(60, true), 'one begun a second before').toBeGreaterThan(alone);
   });
 
   it('runs out by itself on its clock', () => {

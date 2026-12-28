@@ -313,7 +313,7 @@ export function domPopover(doc: Document, pads?: PadReader): DomPopover {
 }
 
 /** The words of the DOM chooser (DA.R7: what is kept, where, and how to delete it). */
-export const CHOOSER_LEAD = 'The game reads your own SOCOM II disc: choose its image (.iso) or a folder of its files. Its files are copied once into this browser\'s storage, and later starts read them from there. Nothing is uploaded; the launcher\'s Options delete them.';
+export const CHOOSER_LEAD = 'The game reads your own SOCOM II disc: choose its image (.iso) or a folder of its files. Its files are copied once into this browser\'s storage, and later starts read them from there. They are never uploaded; the launcher\'s Options delete them.';
 /** The `evicted` line (DX-3: the browser cleared the disc it kept). */
 export const EVICTED_LINE = 'This browser cleared the disc it kept: choose it again.';
 

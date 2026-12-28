@@ -11,7 +11,8 @@ import { ExtractStoreError, type ExtractStore } from './discExtractStore';
  *
  * A path outside the read set, a file not done, a file gone from storage, or one whose stored size is not the recorded
  * one is a **named miss** (`ExtractedMissError`), never a wrong byte; whether the page then falls back on the disc is
- * DX-3's. A **browser adaptation** (FI.R2, DA.R3): nothing of the game; nothing leaves the player's machine.
+ * DX-3's. A **browser adaptation** (FI.R2, DA.R3): nothing of the game; no file of the disc leaves the
+ * player's machine.
  */
 
 /** Why a path is not read from storage: `outside` the read set, `not-done`, `gone` from storage, or `changed` in size. */

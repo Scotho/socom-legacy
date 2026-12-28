@@ -11,6 +11,7 @@ import {
   ReplayWriter, seekIndex, type ReplayHeader, type ReplayRecord,
 } from '../src/replay/format';
 import { encodeSnapshot as encodeSnapshotPre337 } from '../../viewer/test/fixtures/codecPre337';
+import { emptyFold, foldEvent } from '../../viewer/src/replay/fold';
 import { withoutHands, withoutHandsUnchecked, withoutViewTails } from '../../viewer/test/fixtures/viewTail';
 
 const body = (id: number, x: number): BodyState => ({
@@ -113,11 +114,11 @@ describe('the .s2r versions (PT-01b)', () => {
     Buffer.from(encodeRecord({ kind: 'snap', tick: 2, bodies: [body(1, 10)] })),
   ]);
   it('refuses a replay recorded under a protocol it holds no decoder for, and readReplayHeader still names it', () => {
-    expect(REPLAY_PROTOCOLS).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
-    expect(PROTOCOL_VERSION).toBe(21);                           // 21 GUARD-ANIM-SET's (PR #1033: traversal code 25, a Terrorist posed on the Guard set; no frame change); 20 LATER 1805's (library instance ids appended; no frame change); LATER 1141 (research 441): the cone at the firepoint and the round's `at`, no frame change, an 18 recording on the live decoders; 18 LATER 1147 (research 443): the fire button's two-read press, no frame change, a 17 recording on the live decoders; 17 WM-DATA-17 (WM.R11): the body's hand byte, a body 56; 16 WIRE-16 (PV.R4): the player's view's bytes, a command 18 and a body 55; 15 PROTO-15 (V19.R10): the mover's rules (LC-1, AIR-PROBE, STEEP-LAUNCH); 14 ER-2: the command's `raised` bit; 13 PLANT-AIM (F2): the plant's pick; 12 SEP-POP (B1): the command's `separate` bit
+    expect(REPLAY_PROTOCOLS).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+    expect(PROTOCOL_VERSION).toBe(24);                           // 24 Sandstorm's flying scene round on the wire (lane MAPS, 2026-12-19; no frame change); 23 the movement batch's (the owner's 'yes on protocol bump', 2026-12-15: mover rules a page predicts and the room runs; no frame change); 22 the radio menu's (lane SJ: an action naming a tcm record is a picked menu row; no frame change); 21 GUARD-ANIM-SET's (PR #1033: traversal code 25, a Terrorist posed on the Guard set; no frame change); 20 LATER 1805's (library instance ids appended; no frame change); LATER 1141 (research 441): the cone at the firepoint and the round's `at`, no frame change, an 18 recording on the live decoders; 18 LATER 1147 (research 443): the fire button's two-read press, no frame change, a 17 recording on the live decoders; 17 WM-DATA-17 (WM.R11): the body's hand byte, a body 56; 16 WIRE-16 (PV.R4): the player's view's bytes, a command 18 and a body 55; 15 PROTO-15 (V19.R10): the mover's rules (LC-1, AIR-PROBE, STEEP-LAUNCH); 14 ER-2: the command's `raised` bit; 13 PLANT-AIM (F2): the plant's pick; 12 SEP-POP (B1): the command's `separate` bit
     for (const protocol of [PROTOCOL_VERSION + 1, 9]) {
       const bytes = fileOf({ protocol });
-      expect(() => decodeRecords(bytes)).toThrow(`unsupported replay protocol ${protocol} (this build decodes 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21)`);
+      expect(() => decodeRecords(bytes)).toThrow(`unsupported replay protocol ${protocol} (this build decodes 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)`);
       expect(readReplayHeader(bytes)?.protocol).toBe(protocol);
       expect(readReplayHeader(bytes)?.map).toBe('MP2');
     }
@@ -240,6 +241,71 @@ describe('the .s2r versions (PT-01b)', () => {
     expect((out.records[1] as Extract<ReplayRecord, { kind: 'snap' }>).bodies).toEqual(decodeSnapshot(encodeSnapshot({ tick: 4, own: null, bodies: [body(1, 10)] })).bodies);
   });
 
+  it('lane SJ (protocol 22, no frame change): a protocol-21 recording decodes on the live decoders, as a 22 one', () => {
+    // 22 changed what an action naming a tcm record means (a picked menu row), a page-to-room event the recording does not
+    // replay; no frame's layout moved, so a 21 recording's bytes read exactly as a 22 one's.
+    const records: ReplayRecord[] = [
+      { kind: 'header', header: { ...base, protocol: 21 } },
+      { kind: 'snap', tick: 4, bodies: [body(1, 10)] },
+      { kind: 'end', tick: 4, reason: 'closed' },
+    ];
+    const out = decodeRecords(Buffer.concat(records.map((r) => Buffer.from(encodeRecord(r)))));
+    expect(out.truncated).toBe(false);
+    expect((out.records[0] as Extract<ReplayRecord, { kind: 'header' }>).header.protocol).toBe(21);
+    expect((out.records[1] as Extract<ReplayRecord, { kind: 'snap' }>).bodies).toEqual(decodeSnapshot(encodeSnapshot({ tick: 4, own: null, bodies: [body(1, 10)] })).bodies);
+  });
+
+  it('the movement batch (protocol 23, no frame change): a protocol-22 recording decodes on the live decoders, as a 23 one', () => {
+    // 23 changed the mover's rules a page predicts and the room runs, which a recording does not re-run (it holds the
+    // room's snapshots); no frame's layout moved, so a 22 recording's bytes read exactly as a 23 one's.
+    const records: ReplayRecord[] = [
+      { kind: 'header', header: { ...base, protocol: 22 } },
+      { kind: 'snap', tick: 4, bodies: [body(1, 10)] },
+      { kind: 'end', tick: 4, reason: 'closed' },
+    ];
+    const out = decodeRecords(Buffer.concat(records.map((r) => Buffer.from(encodeRecord(r)))));
+    expect(out.truncated).toBe(false);
+    expect((out.records[0] as Extract<ReplayRecord, { kind: 'header' }>).header.protocol).toBe(22);
+    expect((out.records[1] as Extract<ReplayRecord, { kind: 'snap' }>).bodies).toEqual(decodeSnapshot(encodeSnapshot({ tick: 4, own: null, bodies: [body(1, 10)] })).bodies);
+  });
+
+  it('Sandstorm (protocol 24, no frame change): a protocol-23 recording decodes on the live decoders, as a 24 one', () => {
+    // 24 added the flying scene round's `sceneProjectile` event and the join envelope's `sceneProjectiles`, JSON alone;
+    // no frame's layout moved, so a 23 recording's bytes read exactly as a 24 one's.
+    const records: ReplayRecord[] = [
+      { kind: 'header', header: { ...base, protocol: 23 } },
+      { kind: 'snap', tick: 4, bodies: [body(1, 10)] },
+      { kind: 'end', tick: 4, reason: 'closed' },
+    ];
+    const out = decodeRecords(Buffer.concat(records.map((r) => Buffer.from(encodeRecord(r)))));
+    expect(out.truncated).toBe(false);
+    expect((out.records[0] as Extract<ReplayRecord, { kind: 'header' }>).header.protocol).toBe(23);
+    expect((out.records[1] as Extract<ReplayRecord, { kind: 'snap' }>).bodies).toEqual(decodeSnapshot(encodeSnapshot({ tick: 4, own: null, bodies: [body(1, 10)] })).bodies);
+  });
+
+  it('Sandstorm (protocol 24): the replay FORMAT stays 5 -- an event of a type a reader does not know decodes as any event, and its fold passes it over', () => {
+    // The main controller's ruling (b), 2026-12-19: the format stays 5 if a format-5 reader of today meets the new JSON
+    // events and skips them without error. A format-5 file's `event` record is JSON whatever its type: the decoder below
+    // (`decodeRecords`, unchanged by protocol 24) and the fold's lookup (`foldEvent`: a type outside `EVENT_CLASS` is not
+    // stateful, so nothing is folded) are a format-5 reader's. The type named here is one no build knows, standing for
+    // `sceneProjectile` as a reader before protocol 24 sees it.
+    expect(REPLAY_FORMAT_VERSION).toBe(5);
+    const future = { type: 'sceneProjectileFromAFutureBuild', projectile: { pid: 3, state: 'flight' } } as unknown as ServerEvent;
+    const records: ReplayRecord[] = [
+      { kind: 'header', header: { ...base, format: 5 } },
+      { kind: 'snap', tick: 4, bodies: [body(1, 10)] },
+      { kind: 'event', tick: 5, event: future },
+      { kind: 'end', tick: 6, reason: 'closed' },
+    ];
+    const out = decodeRecords(Buffer.concat(records.map((r) => Buffer.from(encodeRecord(r)))));
+    expect(out.truncated).toBe(false);
+    expect(out.records.map((r) => r.kind)).toEqual(['header', 'snap', 'event', 'end']);
+    expect((out.records[2] as Extract<ReplayRecord, { kind: 'event' }>).event).toEqual(future);
+    const state = emptyFold();
+    expect(() => foldEvent(state, future, 5, TICK_HZ)).not.toThrow();
+    expect(state).toEqual(emptyFold());
+  });
+
   it('WIRE-16 (PV-1), WM-DATA-17: a protocol-17 recording carries the view\'s tail, the hand and a body whose flags hold the reserved bit 17, every other field as given', () => {
     // PV.R4: bit 17 is reserved for the fog of war's lane and defined by nothing; a recording that holds it still decodes.
     const marked = { ...body(2, -40), flags: (1 << 17) | (1 << 16) | (1 << 6), view: 5, clock: 13, swayX: -30, swayY: 2.5, hand: 121 };
@@ -262,9 +328,9 @@ describe('the .s2r versions (PT-01b)', () => {
     expect((out.records[2] as Extract<ReplayRecord, { kind: 'cmd' }>).command).toMatchObject({ seq: 41, view: 12, swayX: 59.5, swayY: -0.5 });
   });
   it('refuses a replay of another format', () => {
-    const bytes = fileOf({ format: 5 });                          // FIRE-LAYER FL-2: 4 is read now
-    expect(() => decodeRecords(bytes)).toThrow('unsupported replay format 5 (this build reads 1, 2, 3, 4)');
-    expect(readReplayHeader(bytes)?.format).toBe(5);
+    const bytes = fileOf({ format: 7 });
+    expect(() => decodeRecords(bytes)).toThrow('unsupported replay format 7 (this build reads 1, 2, 3, 4, 5, 6)');
+    expect(readReplayHeader(bytes)?.format).toBe(7);
   });
   it('refuses a buffer whose first record is not a header', () => {
     const bytes = encodeRecord({ kind: 'snap', tick: 2, bodies: [] });
@@ -394,7 +460,7 @@ describe('SIMDROP-INSTR: the refusal record (format 3)', () => {
     kind: 'refusal', tick: 812, seat: 3, seq: 640, why: 'fire: cone: eye', eye: [10.5, 52.25, -3], aim: [1, 0, 0],
     locus: [10.5, 12.25, -3], distance: 40, lens: false, feet: [0, 20, 0], groundNormalY: 1, airborne: false, stance: 'crouch',
   };
-  // FIRE-LAYER FL-2 moved the version to 4 (its `rewind` record, `replayRewindRecord.test.ts`); format 3 is still read.
+  // FIRE-LAYER FL-2 moved the version to 4 (its `rewind` record, another test); format 3 is still read.
   const v3: ReplayRecord = { kind: 'header', header: { ...base, format: 3 } };
   it('the format the refusal came with is 3, and this build reads 1, 2 and 3 (and 4, FL-2)', () => {
     expect(REPLAY_FORMAT_VERSION).toBeGreaterThanOrEqual(3);

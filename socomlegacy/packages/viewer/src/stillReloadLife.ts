@@ -2,7 +2,7 @@ import { GAME_FRAME_DT } from '@s2u/scene';
 import type { MotionTable } from './motionTable';
 import type { Landing, Walker } from './mover';
 import { TICK_HZ } from './net/protocol';
-import { reloadMoving, type ReloadClipSource, type ReloadItem, type ReloadStance } from './reloadClip';
+import { reloadClip, reloadMoving, type ReloadClipSource, type ReloadItem, type ReloadStance } from './reloadClip';
 import { reloadCutAt, reloadCutOf, reloadEnded, reloadLifeSpec, type ReloadLifeSpec } from './reloadLock';
 
 /**
@@ -118,6 +118,16 @@ export class StillReloadLife {
    */
   family(): ReloadItem | null {
     return this.life?.spec.family ?? null;
+  }
+
+  /**
+   * C112's fold #1 (research 391 s14.9, `CAN_PITCH_TOP_READING`): the NAME of the still clip this life holds (null: none)
+   * -- `FUN_005a82e0`'s pick for the life's stance and family, not moving (`reloadClip`) -- for CanPitch's top
+   * (`Walker.oneShotClip`): the room's `reloadLife` names it the same way (`room.ts` `watchMoves`).
+   */
+  clip(): string | null {
+    const spec = this.life?.spec;
+    return spec ? reloadClip(spec.stance, false, spec.family) : null;
   }
 }
 

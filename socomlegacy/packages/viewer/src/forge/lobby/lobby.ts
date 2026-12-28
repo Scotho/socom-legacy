@@ -257,7 +257,12 @@ export function mountForgeLobby(host: HTMLElement, deps: ForgeLobbyDeps, o: Forg
     },
     talk: (down) => { voice.talk('pad', down); },
     notice: (text) => { if (!gone) view.notice(text); },
-    setShown: (on) => { if (gone) return; win.root.hidden = !on; prev = null; },
+    setShown: (on) => {
+      if (gone) return;
+      win.root.hidden = !on;
+      prev = null;
+      if (!on) { voice.talk('pad', false); voice.talk('pointer', false); }   // hidden, it reads no release of what is held
+    },
     key: (code) => !gone && screen === 'armory' && armory.key(code),
     dispose: () => {
       if (gone) return;

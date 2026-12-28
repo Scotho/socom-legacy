@@ -8,7 +8,7 @@ import { pixelRatioCap } from './matchViewport';
 import { readPreference, savePreference } from './startupSettings';
 
 /**
- * **The browser video settings -- a browser adaptation, no original** (CPS-4a, ruling CPS.R7; the owner, Craig,
+ * **The browser video settings -- a browser adaptation, no original** (CPS-4a, ruling CPS.R7; the owner, Scotho,
  * 2026-11-02, in the seat: "Start building out new video settings with sensible defaults in the client itself"). The
  * console drew one 640 x 448 frame on a television (`./renderer` `PS2_FRAME`): no original value stands behind a render
  * scale, a switch for the shadows or a frame-rate readout. Nothing here changes what the game does.
@@ -113,7 +113,7 @@ const isScale = (v: unknown): v is RenderScale => typeof v === 'string' && (REND
 /**
  * **The video settings v2 -- every row a browser adaptation, no original** (VS-1 of the video settings page, product
  * track; the plan `docs/plans/2026-11-07-video-settings-page.md` VS.R1-R9, the spec
- * `docs/specs/2026-11-07-video-settings-design.md` §4.1-§4.3; the owner, Craig, 2026-11-07, in the seat). The console
+ * `docs/specs/2026-11-07-video-settings-design.md` §4.1-§4.3; the owner, Scotho, 2026-11-07, in the seat). The console
  * drew one 640 x 448 frame on a television: no original value stands behind a preset, a render scale, a ceiling, a frame
  * cap, a shadow tier, a filter or a renderer choice. The rows change the cost or the smoothness of the same picture,
  * never what the game does (the spec §7). This task describes and keeps them; what draws each is VS-2..VS-7's.

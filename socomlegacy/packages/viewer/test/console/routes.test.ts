@@ -192,18 +192,25 @@ describe('CX-33: the launcher route table', () => {
       }
     });
 
-    it('LATER 923 (an existing limit): a persona whose HOST or NAME holds a dot is skipped by classifyLauncherPath', () => {
+    it('LATER 923: a persona whose HOST or NAME holds a dot is ours, so a refresh reopens its editor', () => {
       for (const base of BASES) {
         for (const x of dotted) {
           const path = editPath(x);
           const pathname = parsed(base, path);
           expect(pathname, `${base} ${JSON.stringify(x)}`).toBe(base + path);
-          // Today's value, not the wanted one: update this on purpose when LATER 923 lands.
-          expect(classifyLauncherPath(pathname, base, null), `${base} ${JSON.stringify(x)}`).toBe('skip');
+          expect(classifyLauncherPath(pathname, base, null), `${base} ${JSON.stringify(x)}`).toBe('ours');
           const s = createState(a);
           decodeLauncherPath(pathname, base, s, a);
+          expect(s.screen, `${base} ${JSON.stringify(x)}`).toBe('personaEdit');
           expect(s.pf.id, `${base} ${JSON.stringify(x)}`).toBe(x);
         }
+      }
+    });
+
+    it('LATER 923: every other path with a dot is still a file, never a launcher page', () => {
+      for (const p of ['favicon.ico', 'settings/a.b', 'profile/a.b', 'profile/personas.js', 'profile/personas/x/y.js',
+        'profile/personas/a.b/y', 'profile/record/a.b', 'profile/armory/seal/a.b', 'profile.x/personas/a', 'online/rooms/a.b']) {
+        for (const base of BASES) expect(classifyLauncherPath(base + p, base, null), base + p).toBe('skip');
       }
     });
 

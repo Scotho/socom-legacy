@@ -50,7 +50,7 @@ const PROFILE = JSON.stringify({ version: 1, bindings: [1, 0, 2, 3, 4, 5, 6, 7, 
 const SEED: Record<string, string> = {
   's2u.viewer.video2': JSON.stringify({ preset: 'auto', overlay: 'off' }),
   's2u.viewer.picture': 'ps2', 's2u.viewer.shape': '4:3', 's2u.viewer.detailDistance': '3', 's2u.viewer.nameTags': 'original',
-  's2u.viewer.clanTagsInLabels': 'hidden', 's2u.viewer.rangeReadout': 'on', 's2u.viewer.joinLeaveLine': 'off', 's2u.viewer.showFps': '1',
+  's2u.viewer.clanTagsInLabels': 'hidden', 's2u.viewer.rangeReadout': 'on', 's2u.viewer.joinLeaveLine': 'off', 's2u.viewer.roundScore': 'off', 's2u.viewer.showFps': '1',
   's2u.viewer.graphicsBackend': 'webgl2', 's2u.viewer.glowScale': 'half', 's2u.viewer.mapBrightness': JSON.stringify({ 'MP2.ZAR': 125, 'MP7.ZAR': 60 }),
   's2u.viewer.ambienceVolume': '70', 's2u.viewer.volume': '0.4', 's2u.viewer.muted': '1',
   's2u.startup.v1.stanceMode': 'separate', 's2u.startup.v1.pad.overlay': '17', 's2u.startup.v1.controllerLabels': 'xbox',
@@ -273,6 +273,15 @@ describe('LATER 1795: settings import', () => {
     expect(armoryRecord('{not json')).toBe(parseProfile('{not json'));
   });
 
+  it('HS-080: a day version\'s own brightness goes with the settings, its 100% too', () => {
+    const file = { format: SETTINGS_FILE_FORMAT, version: 1, exportedAt: 'x', categories: { display: { browser: { 's2u.viewer.mapBrightness': { MP5: 130, 'MP5-day': 100 } } } } };
+    const r = readSettingsFile(JSON.stringify(file));
+    if (!r.ok) throw new Error(r.error);
+    const to = deps({}, card());
+    importSettings(to, r.file, ['display']);
+    expect(JSON.parse(to.data.get('s2u.viewer.mapBrightness') ?? 'null')).toEqual({ MP5: 130, 'MP5-day': 100 });
+  });
+
   it("LATER 1666: a map brightness off the reader's steps is dropped, the rest written", () => {
     const file = { format: SETTINGS_FILE_FORMAT, version: 1, exportedAt: 'x', categories: { display: { browser: { 's2u.viewer.mapBrightness': { 'MP2.ZAR': 125, 'MP3.ZAR': 123, 'MP4.ZAR': 'x' } } } } };
     const r = readSettingsFile(JSON.stringify(file));
@@ -319,6 +328,30 @@ describe('BIND-COLUMN N1: the second column and the page features\' binds travel
     primaryKeys: [null, null, null, null, { kind: 'key', code: 'KeyQ' }, ...Array(11).fill(null)], notCarried: [{ button: 18, action: 'crouch' }] });
   const FEATURES = JSON.stringify({ version: 1, slots: { streamer: [null, { kind: 'key', code: 'F7' }], mic: [{ kind: 'key', code: 'KeyM', ctrl: true }, null] } });
   const FEATURE_KEY = 's2u.startup.v1.pad.extras.features';
+  it('keeps a local inline clear when an older Controls file arrives before the first binding read', () => {
+    const to = deps({ [FEATURE_KEY]: JSON.stringify({ version: 1, slots: { startMenu: [null, null] } }) });
+    const file = exportSettings(deps({ [FEATURE_KEY]: FEATURES }), ['controls']);
+    expect(importSettings(to, file, ['controls']).refused).toEqual([]);
+    expect(exportSettings(to, ['controls']).categories.controls?.browser?.[FEATURE_KEY]).toMatchObject({
+      slots: { startMenu: [null, null], ...JSON.parse(FEATURES).slots },
+    });
+  });
+  it('preserves START in Controls after an older page rewrites features, and imports a later clear', () => {
+    const custom = [{ kind: 'key', code: 'KeyP' }, null];
+    const file = (startMenu: unknown[]) => exportSettings(deps({
+      [FEATURE_KEY]: JSON.stringify({ version: 1, slots: { startMenu } }),
+    }), ['controls']);
+    const to = deps({}, card());
+    const exported = () => exportSettings(to, ['controls']).categories.controls?.browser?.[FEATURE_KEY];
+    expect(importSettings(to, file(custom), ['controls']).refused).toEqual([]);
+    to.data.set(FEATURE_KEY, FEATURES);
+    expect(exported()).toMatchObject({ slots: { startMenu: custom, ...JSON.parse(FEATURES).slots } });
+    importSettings(to, exportSettings(deps({ [FEATURE_KEY]: FEATURES }), ['controls']), ['controls']);
+    expect(exported()).toMatchObject({ slots: { startMenu: custom } });
+    expect(importSettings(to, file([null, null]), ['controls']).refused).toEqual([]);
+    to.data.set(FEATURE_KEY, FEATURES);
+    expect(exported()).toMatchObject({ slots: { startMenu: [null, null] } });
+  });
   it('a version 2 record and the feature record round-trip through export and import', () => {
     const from = deps({ ...SEED, [PAD_EXTRAS]: V2, [FEATURE_KEY]: FEATURES, 's2u.startup.v1.stanceSplit': '0.5' });   // DS3-SXS's OT.R177 split beside the binds
     const text = settingsFileText(exportSettings(from, ['controls']));
@@ -343,6 +376,50 @@ describe('BIND-COLUMN N1: the second column and the page features\' binds travel
     const to = deps({}, card());
     importSettings(to, r.file, ['controls']);
     expect(JSON.parse(to.data.get(PAD_EXTRAS) ?? 'null')).toEqual(v1);
+  });
+
+  /**
+   * C98-7 (GUARDED, stored data): the import secures START in its own key before it replaces the feature record. A
+   * browser that takes that first write and refuses the second (a full or locked store) keeps the binding set it had --
+   * START's key as it was, absent or holding what it held -- so neither Watch nor a live match reads a mixed set.
+   */
+  const MENU_KEY = 's2u.startup.v1.pad.extras.startMenu';
+  const CUSTOM = [{ kind: 'key', code: 'KeyP' }, null];
+  const OTHER = [{ kind: 'key', code: 'KeyO' }, null];
+  /** A browser whose storage refuses the feature record, and every write after the `after`th. */
+  function refusing(seed: Record<string, string>, after = Infinity): TransferDeps & { data: Map<string, string> } {
+    const data = new Map(Object.entries(seed));
+    let writes = 0;
+    const full = (): never => { throw new DOMException('the store is full', 'QuotaExceededError'); };
+    const settings = new Settings(() => ({
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => { if (++writes > after || k === FEATURE_KEY) full(); data.set(k, String(v)); },
+      removeItem: (k: string) => { if (++writes > after) full(); data.delete(k); },
+    }), () => undefined);
+    return { settings, keys: () => [...data.keys()], card: null, data };
+  }
+  const fileOf = (slots: Record<string, unknown>) => exportSettings(deps({ [FEATURE_KEY]: JSON.stringify({ version: 1, slots }) }, card()), ['controls']);
+  const startRow = (to: TransferDeps) => (exportSettings(to, ['controls']).categories.controls?.browser?.[FEATURE_KEY] as { slots: Record<string, unknown> } | undefined)?.slots.startMenu;
+  const OLDER = { [FEATURE_KEY]: JSON.stringify({ version: 1, slots: { startMenu: CUSTOM, ...JSON.parse(FEATURES).slots } }) };
+  const NEWER = { [FEATURE_KEY]: FEATURES, [MENU_KEY]: JSON.stringify({ version: 1, slots: { startMenu: CUSTOM } }) };
+  const CORRUPT = { [FEATURE_KEY]: FEATURES, [MENU_KEY]: '{"version":1,"slots":' };
+  for (const [name, seed] of [['an older build\'s inline START', OLDER], ['a newer build\'s own START key', NEWER], ['a corrupt START value', CORRUPT]] as const) {
+    it(`C98-7: a refused feature record leaves ${name} as it was, from a file with START and from one without`, () => {
+      for (const file of [fileOf({ startMenu: OTHER, streamer: [null, null] }), fileOf({ streamer: [null, null] })]) {
+        const to = refusing(seed);
+        const before = startRow(to);
+        const report = importSettings(to, file, ['controls']);
+        expect(Object.fromEntries(to.data)).toEqual(seed);              // byte for byte: an older build reads what it read
+        expect(startRow(to)).toEqual(before);                           // and this build's START is the one it had
+        expect(report).toMatchObject({ applied: 0, refused: [FEATURE_KEY], written: [] });
+      }
+    });
+  }
+  it('C98-7: a restore the store also refuses is reported as written, START holding the file\'s row', () => {
+    const to = refusing(NEWER, 1);
+    const report = importSettings(to, fileOf({ startMenu: OTHER }), ['controls']);
+    expect(JSON.parse(to.data.get(MENU_KEY) ?? 'null')).toMatchObject({ slots: { startMenu: OTHER } });
+    expect(report).toMatchObject({ applied: 1, refused: [FEATURE_KEY], written: [MENU_KEY] });
   });
 });
 

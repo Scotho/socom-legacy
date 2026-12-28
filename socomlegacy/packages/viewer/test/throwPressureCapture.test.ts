@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GAME_FRAME_DT, POSED_RELEASE_HAND_READING, THROW_ANIMS, THROW_PARAMS, throwVelocity } from '@s2u/scene';
+import { actorToWorldPoint, GAME_FRAME_DT, POSED_RELEASE_HAND_READING, THROW_ANIMS, THROW_PARAMS, throwVelocity } from '@s2u/scene';
 import { GrenadeCore, type GrenadeSource, type ThrowInfo } from '../src/grenadeCore';
 import type { PlaySnapshot } from '../src/walk';
 
@@ -174,8 +174,28 @@ describe('PAD-DS3 part 5 against the original: the launch (PADR1-PC2 L1, L4)', (
     expect(v).toBeLessThanOrEqual(Math.max(table, posed));
   });
 
-  // LATER 1428 review F1: the above holds the CONSTANT. The page's own launch (`grenadeCore.ts` `launchOf`) still takes
-  // `Play.partPoint` on the render frame the release lands on, so a half-pressure toss on the page can still leave about
-  // 1% fast until LATER 1428's page half samples it at k x `GAME_FRAME_DT`.
-  it.todo("LATER 1428's page half: the page's sampled `from` at the game frame k gives L1's |v| inside the span");
+  // LATER 1428's page half (*was* an `it.todo`: the page read the hand on its own picture, about 1% fast): the hand
+  // opens on the game frame with that frame's hand (`GrenadeSource.openedHand`), whatever the picture rate. That the
+  // page's posed body gives this hand is `gameFrameHand.disc.test.ts`.
+  it("LATER 1428's page half: L1 thrown at 60 pictures a second from the hand of the game frame: the capture's |v| within 0.01, 32 game frames after the request", () => {
+    let t = byte(127), clock = 0, asked = -1, opened = -1;
+    const source: GrenadeSource = {
+      grid: () => null, snapshot: snap, view: () => 'third' as const, firePressure: () => t,
+      openedHand: () => actorToWorldPoint(snap().feet, snap().yaw, POSED_RELEASE_HAND_READING.standToss![1]),
+    };
+    const g = new GrenadeCore(source), thrown: ThrowInfo[] = [];
+    g.setKit(['Mark141', 'Mark141', 'Mark141']);
+    g.select('Mark141', 2);
+    for (let i = 0; i < 3; i++) g.update(GAME_FRAME_DT);
+    g.on('throwStart', () => { asked = clock; });
+    g.on('throw', (info) => { thrown.push(info); opened = clock; });
+    g.pull();
+    hold(g, 60);
+    t = 0; g.release();
+    for (let i = 0; i < 180 && !thrown.length; i++) { clock += 1 / 60; g.update(1 / 60); }
+    expect(thrown[0]!.fromHand).toBe(true);
+    expect(Math.abs(thrown[0]!.launch.speed - Math.hypot(...capture.L1.v))).toBeLessThan(0.01);
+    expect(opened - asked).toBeGreaterThanOrEqual(32 * GAME_FRAME_DT - 1e-9);
+    expect(opened - asked).toBeLessThan(32 * GAME_FRAME_DT + 1 / 60);
+  });
 });

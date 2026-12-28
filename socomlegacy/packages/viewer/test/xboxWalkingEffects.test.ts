@@ -72,6 +72,21 @@ describe.skipIf(!MP2)(`the lightweight effects on the game's data${MP2 ? '' : ` 
     light.dispose(); full.setData(null);
   });
 
+  // r0004 parity A20 (research 283 §11): the handle's `cut`, what a smoke's removed round calls, here and on the full page.
+  it.each([[5], [22]])('a smoke cut %i s in is gone at once with the stream it called, as on the full page', async (seconds) => {
+    const d = { ...(await load()), ambient: [] }, view = camera(), at = { position: [0, 5, 0] as [number, number, number], normal: [0, 1, 0] as [number, number, number], velocity: [0, 0, 0] as [number, number, number] };
+    const full = new Effects(seeded(), () => {}); full.setData(d);
+    const light = walkingEffects({ data: d, grid: () => null, hull: () => null, feet: () => null, projectionAspect: null, random: seeded(), sound: () => {} });
+    for (const fx of [full, light]) {
+      const run = fx.run('smoke_grenade', at)!;
+      for (let i = 0; i < seconds * 30; i++) fx.update(1 / 30, view);
+      expect(fx.stats().particles).toBeGreaterThan(0);
+      run.cut!();
+      expect([fx.stats().runs, fx.stats().sources, fx.stats().particles]).toEqual([0, 0, 0]);
+    }
+    light.dispose(); full.setData(null);
+  });
+
   it('a round\'s end stops the rounds\' runs and clears every particle; the ambient runs stay', async () => {
     const d = await load(), grid = deck(25), node = new Matrix4().makeTranslation(0, 12, 0);
     const light = walkingEffects({ data: d, grid: () => grid, hull: () => grid, feet: () => null, projectionAspect: null, random: seeded(), sound: () => {} });

@@ -211,6 +211,22 @@ describe('FORGE lobby: the popup mounted', () => {
     expect(h.pads.at(-1)).toBe(false);
   });
 
+  it('hiding the window ends a talk held by the pad or the pointer; shown again, nothing talks until it is held again', () => {
+    const h = harness();
+    h.lobby.pad(h.snap([]));
+    h.lobby.pad(h.snap([1])); h.at(0.1); h.lobby.frame(0.016);
+    expect(h.pads.at(-1)).toBe(true);
+    h.lobby.setShown(false); h.at(0.2); h.lobby.frame(0.016);
+    expect(h.pads.at(-1), 'the pad, hidden').toBe(false);
+    h.lobby.setShown(true); h.lobby.pad(h.snap([])); h.at(0.3); h.lobby.frame(0.016);
+    expect(h.pads.at(-1)).toBe(false);
+    const talk = q(h.host, '[data-act="talk"]');
+    talk.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 })); h.at(0.4); h.lobby.frame(0.016);
+    expect(h.pads.at(-1)).toBe(true);
+    h.lobby.setShown(false); h.at(0.5); h.lobby.frame(0.016);
+    expect(h.pads.at(-1), 'the pointer, hidden').toBe(false);
+  });
+
   it('ARMORY opens the screen in the window; its change goes to the room only; its close returns to the lobby', async () => {
     const h = harness();
     q<HTMLButtonElement>(h.host, '[data-act="armory"]').click();

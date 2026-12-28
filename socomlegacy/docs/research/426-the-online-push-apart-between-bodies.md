@@ -190,7 +190,7 @@ sub-agent's, checked against the seat's own reading where they overlap.
 
 | Name | What | Status | What settles it |
 |---|---|---|---|
-| `PUSH_APART_MUZZLE_REACH_READING` (*note only*) | The muzzle push's reach: `+0x14b0` by pose and weapon. The port has the firepoint only in its weapon line, not by locomotion pose. | note only until the build (the mechanism a reading, section 3; the reach by pose unread) | a rig trace of `+0x14b0` and `+0xf44` per frame, standing and crouched, walking and running, on the mover's console |
+| `PUSH_APART_MUZZLE_REACH_READING` (*note only*) | The muzzle push's reach: `+0x14b0` by pose and weapon. The port has the firepoint only in its weapon line, not by locomotion pose. | note only: the mechanism is built (section 11, 2026-12-14; `contactSlide` takes the offset from its caller), the offset by pose unread -- the caller's nearest is `SEGMENT_FIREPOINT_READING` (each stance's idle first key) | a rig trace of `+0x14b0` and `+0xf44` per frame, standing and crouched, walking and running, on the mover's console |
 | `PUSH_APART_ENEMY_PLACEHOLDER` (*note only*) | An enemy stops a runner about 10 u further than a teammate (the rig's L10a/L10b/S10a/S10b): no team rule exists in the code; the envelope x1.75 fits L10a only; S10a and L10b need another mechanism | note only: a placeholder, nothing built | a rig trace of both bodies' `+0x1160..+0x116c` and `+0xf74` on the mover's console in an enemy and a teammate run (Q22-E); which pad button starts the envelope (D:L453520 the rise, D:L453488 the fall); and a read for what holds L10b's pair 46.5-48 apart |
 | `PUSH_APART_WALL_SIDE_PLACEHOLDER` (*note only*) | A body against a wall walked into, or walking along it into another: the code has no wall term, so it is the contact slide followed by the world collision, the still body never moved (section 10.3) | note only: a reading of the composition (2026-11-18), pinned by `viewer/test/pushApart.wallSide.test.ts`. MEASURED by the rig's W3 (section 10.4): the original never sinks gradually; the port's creep is a named divergence | step (2), the muzzle push, once its reach is read (Q22-T); W1 / W2 still owed |
 | `PUSH_APART_PRONE_PLACEHOLDER` | An UPRIGHT body meeting a prone or state-8 one: skipped, the mover's `+0x21c` set to value 2 (section 2, the prone skip); what reads that value (LATER 711's "floor on prone bodies") is unread, so the port only skips (section 10.2) | placeholder (narrowed 2026-11-18: the prone MOVER's half is built, below) | the reader of `+0x21c`'s value 2; the rig's Q22-WP legs P1/P2 (a walk and a run into a prone teammate) |
@@ -352,3 +352,280 @@ so a tangent creep cannot accumulate; the walker's hold near 14 u (here and in S
 pose is unread (`PUSH_APART_MUZZLE_REACH_READING`; the rig's Q22-T), so it is not built before the release. The next
 patch takes it, with LATER 1194's frame-granular walls checked first (the main controller's ruling), since a per-frame
 resolve may change the sandwich itself.
+
+## 11. r0004's gates, the prone actions and the muzzle push, transcribed (R0004-GATES row 3, 2026-12-14)
+
+The r0004 parity ledger's section 6 item 10 (CollidePlayers `r0004:0x00554730`, PARTIAL: the climb gate, the prone action
+flags, the non-prone cap of 6 and the muzzle push). Read whole on the r0004 export (`FUN_00554730` D4:L455979-456357)
+against r0001's `FUN_0054f7e0` (D:L417351-417668) by the lane's builder, beside sections 3-5 and research 391 s2.10,
+which read the same instructions. **Reading, pending review**; evidence kind (D) of the r0004 export, cited `D4:L`.
+
+### 11.1 The function, in r0004's order
+
+1. **The entry.** `+0x21c`'s value 2 cleared (D4:L456047); it returns 0 unless the frame's displacement `+0xf44` has a
+   squared length over 0.0002 or the turning word `+0x23c` is over 0.001 (D4:L456049-456052; the port's turning word is
+   `PRONE_TURN_WORD_PLACEHOLDER`, 0), and unless `+0xe1` bit 4 and `+0xe0` bit 6 are set (D4:L456053-456054).
+2. **The climb gate, new in r0004** (D4:L456055-456058). The climbing predicate `FUN_005ad5b0` (D4:L503515-503533;
+   r0001's `FUN_005a78d0` D:L462449-462466, the same six) answers for six action types on top: 0x2a `Climb crate`,
+   `Climb medium` (r4 0x409e60), 0x21 `Stand -> Hang`, `Climb over` (r4 0x409e70), `Step up` (r4 0x409e50), 0x2c
+   `Stand -> Ladder` -- the six of viewer `net/placeGate.ts` `CANFIRE_CLIMB_CLIPS`. While one is on top the function
+   returns 0 unless `Step up` is; and it returns 0 with type 0x23 (`Hang -> Climb`, viewer `traversal.ts` `hangUp`) on
+   top. r0001 has neither test: its climbing bodies were pushed.
+3. **The flag, new in r0004** (D4:L456059-456064): the stance word `+0x174` 2, or type 0x13 (`Crouch -> Prone`) or 0x19
+   (`Stand -> Prone`) on top (the port's walker actions `crouchToProne`, `standToProne`; viewer `mover.ts`
+   `TRANSITION_REFUSES`).
+4. **r0001's ladder gate, kept** (D4:L456065-456078; r0001 D:L417424-417436): state 5, the top motion's kind 5, or type
+   0x2e on top returns 0, unless 0x2e is on top and its flag 0x20 test lets it through; then an inward hit hands the body to
+   `FUN_00584ad0` (the climb-off's reversal) and returns (D4:L456282-456285).
+5. **The own radius** 8 / 7 / 6 by the stance word, x1.75 under the envelope (D4:L456083-456095); and for the local
+   human (the controller's `+0x2c`) the muzzle offset's horizontal length squared `m` from `+0x14b0` / `+0x14b8`
+   (D4:L456097-456106).
+6. **The upright test** (D4:L456107-456113): the top motion's kind not 8 and the stance word not 2, 8 or 10. It reads the
+   stance word only, never the flag's two actions.
+7. **Each neighbour** (D4:L456114-456337): a SEAL object with `+0x5c` bit 0, not the `+0xeac` pair (D4:L456117-456123).
+   The other prone (stance word 2 or 8) and the mover upright: `+0x21c`'s value 2, nothing else (D4:L456124-456131).
+   Otherwise taken only when the mover is unflagged or the other is prone (D4:L456132). **So a flagged mover that is
+   upright by its stance word -- one getting up from prone, `crouchToProne` or `standToProne` played back with the stance
+   word already crouch or stand -- skips every body**: an upright other by the flag, a prone other by the upright test.
+   The other's radius 8 / 7 / 6, x1.75 under its envelope (D4:L456133-456145); taken when its distance squared (the
+   list's) is under ((rA + rB)^2 + m) x 2.5 (D4:L456146-456147).
+8. **The muzzle push** (the local human only, D4:L456156-456187; an AI mover takes the 0.65 pair scale instead,
+   D4:L456162-456185). The predicted point -- the body's position plus the muzzle offset `+0x14b0` plus the displacement
+   -- at the other's height (D4:L456187-456193); its distance to the other's centre (D4:L456194-456196). Under rB the
+   depth is rB less it (D4:L456197-456198) and the direction the horizontal unit vector from the other's centre to the
+   body's position, zero when they share x and z (D4:L456199-456210). **Flagged** (D4:L456212-456224): when that
+   direction dotted with the displacement (x, z) is under 0 the displacement is zeroed (all three words) and the depth
+   capped at 1; else the depth is 0. **Unflagged** the depth is capped at **6** (D4:L456226-456228; r0001 has no cap,
+   D:L417558-417572). With a depth over 0: the carried velocity `+0x1354` loses its part along the direction when that
+   part runs inward (D4:L456229-456237; r0001 has no removal at this site), the depth times the direction is added to
+   the displacement (D4:L456238-456241), and contact is reported (D4:L456242; r0001 reports it inside rB whatever the
+   depth, D:L417573).
+9. **The contact slide** (D4:L456252-456308): inside (rA + rB)^2 (the list's distance), the per-axis prefilter
+   (D4:L456253-456266), the swept cylinders (`FUN_00555490`, D4:L456276-456277); an inward hit takes the ladder case's
+   reversal (step 4), else -- flagged -- the displacement zeroed and the dot floored at -1 (D4:L456286-456293), then the
+   normal's part removed (D4:L456294-456297); the carried velocity's inward part removed (D4:L456299-456306); contact
+   reported (D4:L456307). The bump stimulus to an AI follows a reported contact (D4:L456313-456331).
+
+### 11.2 Against the port
+
+- **The climb gate.** The port's slide runs inside `Walker.move`, `glide` and `fall` (`Walker.pushApart`); a climb's
+  run sets the body's position from its path directly (viewer `traversal.ts`, the climb advance's state write, ~:2482), so
+  NO climb slides today -- r0004's answer for five of the six and for `Hang -> Climb`, and r0001's ladder gate. The one
+  difference is **`Step up`**, which r0004 slides and the port does not: building it means the step-up's per-tick
+  displacement passed through the slide in the climb advance (`traversal.ts`, seat-mover's file in this batch). The gate
+  itself is transcribed in `contactSlide` (`PUSH_APART_CLIMB_GATE_READING`), so a caller that passes the action on top
+  gets r0004's skips.
+- **The flag.** The port flags the prone stance only; `contactSlide` now takes the action on top
+  (`PUSH_APART_PRONE_ACTIONS_READING`) and keeps the upright test on the stance alone (step 6), so a body getting up skips
+  every body as above. Live since step A (11.2a): `Walker.pushApart` passes the walker's action, or a door's push while
+  it moves the body (11.2c).
+- **The muzzle push and its caps.** `contactSlide` takes the local human's muzzle offset in world x, z and runs step 8
+  before the slide, body by body, with the cap of 6 (`PUSH_APART_MUZZLE_CAP_READING`), the flagged branch (the cap of 1,
+  `PUSH_APART_PRONE_STEP_READING`), the carried velocity's removal and the candidates' widened gate. What the offset is
+  stays the caller's: the port's nearest is `SEGMENT_FIREPOINT_READING` (`mover.ts`: the M4 at each stance's idle first
+  key), not the pose of a walk or a run (`PUSH_APART_MUZZLE_REACH_READING`, note only, below). Live once
+  `Walker.pushApart` passes the offset for a person's seat (`Walker.bodyPush`) -- the same one-argument line. The entry's
+  floor (step 1, `PUSH_APART_MOVE_FLOOR_READING`) holds in `contactSlide` when the caller passes `OwnBody` (corrected
+  2026-12-14 on the row's fresh review, F1: the first build ran the floor before `own` was read and its doc said callers
+  were unchanged, which was false). **Since step A (11.2a) every walker passes `OwnBody`, so the floor is LIVE for every
+  walked body** -- the room's seats, the page's own body, the bots, the hostages' walkers -- judged on each move at the
+  move's own span (11.2b: the original's 0.0002 is against a frame's displacement, D4:L456049-456052, r0001's too,
+  D:L417418-417421, so the port scales it by (span / GAME_FRAME_DT)^2, `PUSH_APART_FLOOR_TICK_BRIDGE_READING`): a body
+  inside the gate moving under 0.424 u/s keeps its whole move, its carried velocity unclipped and the hostage shove not
+  handed off on those moves, as the original's does; at or over it the slide acts. *Was* (to 11.2b): judged on the
+  port's tick displacement unscaled, a creep of up to about 0.85 u/s. The turning word's alternative (`+0x23c` over
+  0.001) is never met (`PRONE_TURN_WORD_PLACEHOLDER`), so a still body overlapping another is never pushed apart, as the
+  original's still body is not. A caller that passes no `OwnBody` (none today) gets no floor (the second guarded
+  reader's text fix, 2026-12-14).
+- **The floor for every caller -- settled by step A (11.2a).** The floor is r0001's too (D:L417418-417421); step A made it
+  live for every walker, the controller's word. What stays named is its bridge to the port's moves (11.2b): a steady
+  move gets the frame's own verdict at any span; only a move whose speed changes inside a frame (a start or a stop) can
+  differ, the original judging the frame's sum.
+- **The wiring step's condition** (the review's F2): when seat-mover passes `OwnBody` (the action and the muzzle offset),
+  section 10.4's condition comes with it -- LATER 1194's frame-granular walls checked first, since a per-frame resolve
+  may change the wall-side sandwich the muzzle push is expected to cure.
+- **The turning word** (the review's F3): the entry's other term, `+0x23c` over 0.001, is taken as never true through
+  `./mover`'s `PRONE_TURN_WORD_PLACEHOLDER` (0), whose doc names only its prone uses; this is a further use of that
+  placeholder, recorded here (`mover.ts` is not this row's file).
+- **Per tick, not per frame** (section 10.1): the port's per-tick displacement is a half or a third of a frame's, so the
+  caps (6 and 1) bind per tick where the original's bind per 30 Hz frame. Named, not changed (section 10.1's reason
+  stands). The floor is no longer among these: since 11.2b it is scaled to each move's own span, so the slide stops below
+  0.424 u/s as the original's does (*was*: about 0.85 u/s on the port's tick).
+- **Not built here:** the ladder case's reversal (`FUN_00584ad0`; no climb runs the slide), the contact report's change
+  (r0004 reports a muzzle contact only for a positive capped depth; the port's only consumer of a contact is the
+  hostage shove stand-in, on the slide's inward removal), the x1.75 (`PUSH_APART_RAISED_PLACEHOLDER`).
+- **Settles to proven** (the two-player capture on the online rig): r0004, two consoles, a standing teammate; (a) the
+  mover walks and runs straight into him (the stop distance and whether he holds near 14 u walking, the muzzle push);
+  (b) the mover walks BACKWARDS into him (a stop near 12 says the muzzle push, as section 6 asked); (c) the mover does a
+  `Step up` onto a crate beside him, his body across the step (pushed off or not); (d) the mover goes prone beside him and
+  gets up while pressing into him (no contact while the get-up plays, the flag's skip). Log both bodies' positions,
+  `+0xf44`, `+0x14b0` and the action on top per frame on the mover's console.
+
+### 11.2a Step A built: the action on top through the walker (2026-12-14, the main controller's word)
+
+`Walker.pushApart` now passes `OwnBody { onTop: the walker's action name }` (viewer `mover.ts`, that one call): the
+entry floor, the climb gate and the prone transitions act on every walker -- the room's seats, the page's own body, the
+hostages' walkers -- and the muzzle push (step B) is not passed. This settles 11.2's "floor for every caller" question
+in the floor's favour for every walker (the controller's step A); its bridge to the port's moves is 11.2b's.
+- **The legs.** Named before the build: none of S2, L2, S3 or W3 turns green with step A (S2 and L2 are walking holds at
+  rB plus the muzzle reach; S3 is two runners at full stick, where the floor never applies; W3 is the wall-side sink at a
+  run) -- all four wait for step B. Measured after: they stay `it.fails`, and S1, S11, S12, S5a, L1 and L7 pass unchanged
+  (`pushApart.capture.test.ts`, `pushApart.wallSide.test.ts`).
+- **Item (5), the Step up through the slide:** not needed for step A and not built. The port slides no climb, which is
+  r0004's answer for the five other climbs and `Hang -> Climb`; `Step up`, which r0004 slides, stays the one named
+  difference (`traversal.ts`, the climb advance).
+- **Item (3):** the dead, dying and carried terms have no port state (`PUSH_APART_DEAD_CARRIED_READING`).
+- **Item (4):** the climb gate list is held equal to `./net/fireCapability`'s `R4_TRAVERSAL_NOFIRE_READING` (less `Step
+  up`, with `Hang -> Climb`) by `test/pushApart.stepA.test.ts`, which brought the pistol ladder mount in; not imported, to
+  avoid a load cycle through `./mover`.
+- **Step B (the muzzle push) is not built here:** it needs the firepoint's reach per pose as a table the room can read,
+  being built for the weapon line's wall push (`viewer/src/weaponPoints.ts`, `agent/r4-posetable`); the running reach the
+  rig implies is about 4.8 u against the idle table's 8.6 (section 6: S1 against S2).
+
+### 11.2b The review of record of f5954203dc (2026-12-14): the floor at the frame's cadence, the get-up, the climb gate
+
+- **F1, the floor's cadence (fixed).** Step A ran the original's frame floor (0.0002 against a FRAME's displacement,
+  D4:L456049-456052; r0001 D:L417418-417421, re-read) on the port's TICK move, so the port stopped sliding below 0.849 u/s
+  where the original stops below 0.424 u/s: a prone crawl at stick 0.035 to 0.077 crept up to 2.4 u into a prone teammate
+  in 3 s (the reviewer's measurement; the base before step A held it). Now each tick is tested against the floor scaled to
+  the tick, x (TICK / GAME_FRAME_DT)^2 (`PUSH_APART_FLOOR_TICK_BRIDGE_READING`): a steady move gets the frame's own verdict
+  whether the port groups its ticks two or three to a frame; only a move whose speed changes inside a frame (a start or a
+  stop) can differ. Held by `test/pushApart.stepA.test.ts`: a crawl at stick 0.05 is held at contact, one under 0.424 u/s
+  creeps, as the original's under-floor move does.
+- **G1 of the delta review (2026-12-14, promoted by the main controller to a root fix): the move's own span.** The
+  bridge first scaled the floor to a 60 Hz tick, but a hostage's walker moves a whole game frame at a time (match
+  `extraction.ts`'s `h.ai.step(GAME_FRAME_DT, ...)`, `hostageFollow.ts`'s `glideAi` and thrown `tick`), so its line fell
+  to 0.212 u/s and a 0.3-0.4 u/s step into a body was stopped where the original lets it creep. Now each move carries
+  its own duration (`OwnBody.span`, required, no default) and the floor is scaled by (span / GAME_FRAME_DT)^2. The callers
+  and their spans: a walker's tick (`Walker.move`, `Walker.fall`, and `Walker.glide`'s dive carry from `traversal.ts`'s
+  driver) passes the tick's `dt` (`clocked`, 1/60 s; `TICK` before the first tick); a hostage's walker passes the game
+  frame (`Walker.moveSpan`, set by the follower's `step` and `physics` from their `dt`). Held by `pushApart.stepA.test.ts`
+  (a frame's 0.3 u/s creeps, 0.5 u/s slides; a tick's 0.6 u/s slides, 0.3 u/s creeps) and `hostageMoveSpan.test.ts`.
+- **F2, rising from prone (r0004's reading, now pinned through the walker).** A player getting up from prone plays the
+  reversed transition with his stance word already the target, so he is flagged and upright at once and skips EVERY body
+  while it plays (D4:L456059-456064, D4:L456107-456132): **a player rising from prone can end inside a teammate** -- the
+  reviewer measured 1.2 u of carry to crouch (a standing mate 12.9 u along it ends 11.7 u off, inside 7 + 6) and 3.7 u to
+  stand (a mate at 11.9 u ends at 8.2 u). Pinned by `test/pushApart.stepA.test.ts`. Settles to proven: the capture's leg
+  (d) above -- on r0004, a SEAL prone with a teammate standing just behind his get-up's carry, rising to crouch and to
+  stand; log both positions and the action on top per frame.
+- **F3, the climb gate as wired.** `Walker.pushApart` passes the walker's action name, never a traversal clip, so
+  `PUSH_APART_CLIMB_GATE_READING` never matches live; no climb slides (a climb's run sets the position directly). That is
+  r0004 for the five climbs and `Hang -> Climb`, and a departure for `Step up`, now named
+  (`PUSH_APART_STEP_UP_SLIDE_PLACEHOLDER`).
+
+### 11.2c The third reader of 63b5b767d7 (2026-12-16): the door's push on top, the dead mover
+
+Built on `agent/cx-pushapart` (batch B12 of the forward fixes); reading, pending review.
+- **C89-1, the action on top under a door's push (fixed).** r0004's flag tests the top's type (`FUN_00554730`
+  D4:L456059-456064 through `FUN_0057d220` D4:L478058-478065, the type word `+0x534`), and a door's `Open door` or
+  kick is pushed on top of whatever plays (`FUN_00588bc0`, D:L487256-487260; research 92 s2, "The body under the door
+  clip"). Step A passed the walker's action alone, so a SEAL rising from prone (the reversed `Stand -> Prone` or
+  `Crouch -> Prone` still running under the push, his stance word already the target) who opened or kicked a door was
+  flagged and skipped every upright body while the door's clip moved him: through a standing teammate, in the room, on
+  the page and for the bots. Now `Walker.step60`'s door-hold branch lends its clip to `Walker.pushApart` for the move it
+  supplies (`Walker.pushedMove_`), so the kick takes the teammate; the bare get-up keeps 11.2b's F2. Held by
+  `viewer/test/pushApart.c89.test.ts` through the real walker tick (the kick over both reversed transitions, and its
+  controls). Settles to proven: the capture's leg (d) with a door in the carry.
+- **C89-2, the dead mover (fixed).** `PUSH_APART_DEAD_CARRIED_READING` said no dead mover slides; the room offers a dead
+  seat and a dead hostage no body (match `room.ts` `seatBodies`, `extraction.ts` `pushBodiesOf`: the offline caller's
+  skip of stance word 8, D:L417295), but both pages lend their own corpse the living bodies (`main.ts`, `matchMount.ts`
+  `bodiesSource`) and its walker runs on (`walk.ts` `corpseFrame`), so a knocked corpse flying into a teammate stopped
+  against him on the page alone. Now `Walker.pushApart` slides a dead walker (`Walker.dead`) against no body, the page's
+  corpse landing where the room's does (`pushApart.c89.test.ts`). The online caller has no stance-8 skip of its own
+  (D:L416574-416576); the function's entry asks `+0xe0` bit 6 (D4:L456053-456054), the bit the offline caller tests
+  beside the stance, whose value on a dead body is unread: the port takes the offline caller's skip for both, the room's
+  reading. Settled by `+0xe0` on a dead body online, or a capture of a corpse knocked into a living teammate.
+
+### 11.3 Readings
+
+| Name | What | Status | What settles it |
+|---|---|---|---|
+| `PUSH_APART_CLIMB_GATE_READING` | The action clips on top under which the function returns 0: the five climbs other than `Step up` and `Hang -> Climb`: the six rifle clips and the four pistol ones the port maps (viewer `traversal.ts` `PISTOL_CLIMB_CLIPS`) (D4:L456055-456058, D4:L503515-503533) | reading, pending review; built in viewer `pushApart.ts` `contactSlide` 2026-12-14, on the `OwnBody` path every walker takes since step A (11.2a), but never matched as wired: no caller passes a climb's clip (11.2b, F3) (11.1 step 2); the pistol clips taken as the same action types (the original tests the type, the port names the clip by hand) | the capture's leg (c) |
+| `PUSH_APART_PRONE_ACTIONS_READING` | The two transitions that set the flag: `crouchToProne` (0x13), `standToProne` (0x19) (D4:L456059-456064) | reading, pending review; built in viewer `pushApart.ts` `contactSlide` 2026-12-14, live since step A (11.2a): the walker's action, or a door's push while it moves the body (11.2c, C89-1) (11.1 steps 3, 6, 7) | the capture's leg (d) |
+| `PUSH_APART_MUZZLE_CAP_READING` | The unflagged muzzle push's depth cap, 6 (D4:L456226-456228) | reading, pending review; built in viewer `pushApart.ts` `contactSlide` 2026-12-14; dormant: the `OwnBody` every walker passes since step A carries no muzzle, which waits for step B (11.2a) (11.1 step 8) | the capture's legs (a), (b) |
+| `PUSH_APART_FLOOR_TICK_BRIDGE_READING` | The move floor tested on each move at the move's own duration: the frame's 0.0002 scaled by (span / GAME_FRAME_DT)^2 -- a walker's tick (1/60 s: about 0.0000499) or a hostage's game frame (0.0002 itself): the frame's verdict for a steady move, a body sliding above 0.424 u/s as in the original (D4:L456049-456052) | reading, pending review (11.2b: F1 of the review of record, G1 of its delta review) | the capture's leg (d) and a slow prone crawl into a prone teammate on r0004 |
+| `PUSH_APART_STEP_UP_SLIDE_PLACEHOLDER` | `'not slid'`: r0004 slides a body during `Step up` (D4:L456055-456058); the port's climb run never reaches the slide | placeholder (11.2b, F3) | the climb advance routing the step through the slide (`traversal.ts`), with the capture's leg (c) |
+| `PUSH_APART_DEAD_CARRIED_READING` | The original's upright and other-prone tests also read a play pushed at posture 8 and stance words 8 (dead or dying) and 10 (carried) (D4:L456107-456113, D4:L456124-456128; research 368 s0, research 217 line 2636): the port's dead mover (`Walker.dead`) slides against no body (`Walker.pushApart`, 11.2c, C89-2), no carried mover exists, and no dead body is offered | reading, pending review; step A (11.2a), C89-2 (11.2c) | a dump of `+0x174` and the top play's `+0x2b` on a dying and a carried body; for the online path, `+0xe0` bit 6 on a dead body (11.2c) |
+| `PUSH_APART_MOVE_FLOOR_READING` | The entry's floor on the displacement's squared length, 0.0002 (D4:L456049-456052; r0001's too, D:L417418-417421) | reading, pending review; built in viewer `pushApart.ts` `contactSlide` 2026-12-14 on the `OwnBody` path (the review's F1); LIVE for every walked body since step A (11.2a: `Walker.pushApart` always passes `OwnBody`), scaled to each move's own span (`PUSH_APART_FLOOR_TICK_BRIDGE_READING`, 11.2b: the slide stops below 0.424 u/s, as the original's); the turning word's alternative never met (`PRONE_TURN_WORD_PLACEHOLDER`) (11.1 step 1) | the bytes |
+
+## 12. A jump beside a running teammate: who slides whom (LATER 2488; seat-bodies, 2026-12-18)
+
+Written on the main controller's R3229 (2026-12-18T19:26:47Z) from two readings of the seat's: **reading A** (a reader
+sub-agent, source only) and **reading B** (a fresh reader who did not write A, every claim re-read at the source: "read
+with corrections"); their records are in the mail folder's `pilot/reads/L2488-SLIDE-READING-A-2026-12-18.md` and
+`...-B-REVIEW-2026-12-18.md` (outside the repository). Evidence kinds as above: **(D)** r0001's decompilation, **(D4)**
+r0004's (cited `D4:L`), **(S)** the port's source at `agent/next` 1cf9528fc7. No decompiled text is pasted. Status:
+**reading** where A and B agree. B's own additions -- 12.1's offline floor and bit-6 writer, 12.2's r0004 prone flag
+(0x13 / 0x19), 12.3's bump call, the snap of a copy more than 5 off its height, and the copy-side slide's sites -- were
+re-read at the source by the fresh reviewer of this section (2026-12-18, PASS WITH FINDINGS), so they too are
+**reading**; that the copy's `+0x24` slot is its next-position step is **inferred** from the call's shape (12.3), and
+whether the copy-side slide moves a drawn copy is unsettled. Nothing here is measured: the question is
+LATER 2488's (the page's jump parted from the room's after a contact slide with a teammate the page draws late).
+
+### 12.1 It runs in the air (D, D4)
+
+The actor update `FUN_0054d9a0` calls `FUN_0054f7e0` behind the online byte alone (D:L416574-416576), after the frame's
+step is built. In a jump (types 8 and 9, D:L416501-416505), a knock-down fall (`FUN_00588030`), a dive or types 10 and 11
+(`FUN_00587f10`), that step is the carried velocity `+0x1350`/`+0x1358` times the frame (D:L416524-416530). No gate in the
+caller or the function tests a jump or a fall: the in-function gates are the move floor, `+0xe1` bit 4 with `+0xe0` bit 6,
+and the ladder gate (D:L417418-417437; r0004 adds the climb predicate and type 0x23, D4:L456049-456066). The local
+human's bit 6 is set every frame by `CSealCtrl::PreTick` (`FUN_00594cf0`, D:L453081) unless the body is on a ladder or a
+climb (`FUN_0054f6e0`) or `+0xeb8` is set -- never a jump test (B's; pending review). The only airborne term is the two
+bodies' height ranges overlapping over the frame (D:L417692-417719). The offline caller `FUN_0054f570` skips stance word
+8, a clear bit 6, and a move under the floor, clearing bit 6 there (D:L417295-417306).
+
+### 12.2 It clips the step and the carried velocity alike (D, D4)
+
+On an inward contact the step `+0xf44` loses its component along the contact normal (D:L417608-417618), and the carried
+velocity `+0x1350` loses its own (D:L417619-417626): the inward part is removed -- r0004 shows the factor is the dot
+product (D4:L456279, D4:L456294) -- not zeroed, reflected or scaled. The normal's vertical part is zeroed (D:L417745), so
+the vertical speed is untouched. The carry's per-frame decay is skipped in a jump or a fall (D:L416531), so a mid-air
+clip lasts the rest of the flight. r0004 is the same (D4:L456278-456306), but for its prone flag (stance 2, or the
+action types 0x13 and 0x19, D4:L456058-456062), whose step is replaced by an outward step of at most 1 (section 11).
+
+### 12.3 Each console slides its own body against the copies it draws; nothing is sent (D, D4)
+
+Neither function tests for a host. The slide writes the updated body only (D:L417572, D:L417617, D:L417625), and reads
+the other body's place from its scene node (`FUN_0029ed20`, D:L417505-417509). A remote copy's node is written by
+`FUN_005e6400` (r0004 `FUN_005edbd0`, D4:L539650-539706): eased toward the last network place with no velocity term,
+teleported past sqrt(1000) (D:L497418-497460), snapped to the network place 0.25 up when more than 5 off its height
+(D:L497423-497448), and in a copy's jump (types 8 and 9) its height taken straight from the network while its horizontal
+place stays eased (`FUN_00587f50`, D:L497454-497457). The slide's other call, `FUN_00558440` with the other body
+(D:L417636-417647), records a bump in a controller's slot and moves nothing (D:L421725). So the jumper's console slides
+the jumper against the copies it draws, lagging as they are, and that slide is the jumper's path: nothing of it is sent,
+and the other consoles place the jumper from what its console sends.
+
+**The copies slide too (B's; a reading, its slot inferred).** This corrects section 0's answer 3, whose last sentence
+says the mover's console places a remote body from the network and not by this function: the copy's place is the
+network's eased (`FUN_005e6400`), and the slide below runs on it as well. The post-tick pass `FUN_0029f1a0` calls each entity's
+next-position slot (vtable `+0x24`, then `+0x10`) on every entity of the global list (D:L145064-145071; `+0x24` named by
+the call's shape and by r0004's CEntity version `FUN_002a3a60`, D4:L154877; the port names this pass at `mover.ts`
+~:8714). `FUN_0054d9a0` has no exit for a remote copy, and both in-function gates pass for a live one (`+0xe1` bit 4 set at
+build, D:L145030, cleared at death, D:L144775; `+0xe0` bit 6 set every frame by `CRemoteCtrl::PreTick`, D:L497403). So each
+console also slides its copies against the bodies it draws, its own included. Whether that visibly moves a drawn copy
+(the copy's step, and whether it survives the next frame's ease) is unsettled; the rig's S1 leg (section 6), where a
+copy never moved, fits it being invisible.
+
+### 12.4 The port's two divergences (S)
+
+1. **The room slides the jumper a second time, and its slide decides.** The page slides its predicted body against its
+   interpolated copies (`pushApartPage.ts` ~:13-36, `bodiesOfStates`); the room slides each seat against the other seats'
+   simulated places (match `room.ts` ~:5576-5589, `seatBodies`) and is authoritative. The original has the first kind
+   only, and it is final (12.3). LATER 2488's split -- the page altered by a copy 20 to 27 u off at the take-off, the room
+   cutting the jump against the true place -- has no counterpart in the original: there, the jumper's own slide is the answer.
+2. **The port never slides the copies it draws.** `contactSlide` is called only from the `Walker` (`mover.ts` ~:7983);
+   the original's copy-side slide (12.3, pending review) has no port counterpart. Named, not built: whether it is visible
+   is unsettled.
+
+Points 1 and 2 of 12.1-12.2 match the port: `Walker.airTick` slides the air move before the walls (`mover.ts` ~:8695,
+segment path only); `contactSlide` removes the inward part of the step and of the carried velocity (`pushApart.ts`
+~:352-363; `mover.ts` ~:7978-7984), and the air velocity is reset from the clipped carry (`mover.ts` ~:8725). The port's
+per-tick slide against the original's per-frame one is section 10.1's.
+
+### 12.5 What settles the rest
+
+A two-console r0004 capture of a jump beside a running teammate, recording each frame on the jumper's console its
+`+0x1c`, `+0xf44` and `+0x1350`, and on the teammate's console its copy of the jumper's node and that copy's `+0xf44` and
+`+0x1c` while it is pressed against the observer: it settles the mid-air clip of the carry as measured, that the observer
+shows the jumper's own path, and whether the copy-side slide moves a drawn copy. A memory trace of `+0xe0` on the local
+human through a jump settles the bit-6 writer as run. No constant is named here: nothing in this section is built.

@@ -4,6 +4,7 @@ import { extractionPoints, hostageMarks } from '../hostageMarks';
 import type { NetClient } from '../net/client';
 import { orderCellOf, pickSurfaces, type PickBody } from '../net/hostageOrder';
 import type { HostageStateWire, HostageWire, ServerEvent } from '../net/protocol';
+import { escorteeWord, seatWord } from '../reticle';
 import type { WalkMode } from '../walk';
 import type { WalkingMap } from './runtimeAssets';
 
@@ -63,10 +64,18 @@ export function walkingHostages(d: WalkingHostagesDeps) {
     },
     /** A new frame: the offer is asked afresh (`HostagePage.frame`). */
     frame() { page.frame(); },
-    /** EXTRACTION's compass marks: each living hostage not rescued, then each zone's centre; none before a welcome's hostages. */
+    /**
+     * EXTRACTION's compass marks: each living hostage not rescued, then each zone's centre; none before a welcome's hostages.
+     * LATER 2681 (LITE-ESCORT-VIP-MARKS): the hostages only for a seat whose team word shares a bit with the escortee's, as
+     * `../netPage` `hostageMarks` tests it (ESCORT-VIP-MARKS, `../hostageMarks` `HOSTAGE_MARK_READING`:
+     * `CZSealBody::CreateCompassAnchor` 0x5434B0) -- ESCORT's VIPs the SEALs' alone, EXTRACTION's hostages both sides'; a
+     * page with no seat has no word to test and keeps them. The zones take no team test there, nor here.
+     */
     marks(): CompassMark[] {
       if (!states.size) return [];
-      return hostageMarks([...states.values()].flatMap(hostage => {
+      const client = d.client(), team = client?.role === 'player' ? client.team : null;
+      const marked = !client || team === null || (seatWord(team) & escorteeWord(client.gameType())) !== 0;
+      return hostageMarks(!marked ? [] : [...states.values()].flatMap(hostage => {
         const at = d.targets.feet(hostage.id) ?? ('at' in hostage ? hostage.at : null);
         return at ? [{ at, alive: hostage.alive, rescued: hostage.ai === 0x11 || rescued.has(hostage.id) }] : [];
       }), zones);

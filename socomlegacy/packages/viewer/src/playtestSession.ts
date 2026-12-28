@@ -337,6 +337,7 @@ export function mountPlaytestSession(host: {
         players: (t, list) => w.target.players(t, list),
         command: (t, id, cmd) => w.target.command(t, id, cmd), close: (reason) => w.target.close(reason),
         hostages: (t, list) => w.target.hostages(t, list),   // RE-2 (W38.R2): the roster, at each file's open and on a change
+        health: (t, parts) => w.target.health(t, parts),     // REPLAY-HEALTH: every id's part health, as a server's recording
       };
       room = w;
     };

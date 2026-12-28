@@ -18,3 +18,8 @@ it('shows round counters before totals and preserves own stats from the total ro
   expect(roundScreenAt(screens, 11, rows, 7, 30)?.rows[0]).toMatchObject({ score: 20, kills: 8, deaths: 4, self: true });
   expect(roundScreenAt(null, 1, rows, 7, 30)).toBeNull();
 });
+it('ROUND-SCREEN-SCORE: the rounds won are asked beside the captions only when the page says so', () => {
+  expect(roundScreenAt(screens, 1, rows, 7, 30)).not.toHaveProperty('roundScore');
+  expect(roundScreenAt(screens, 1, rows, 7, 30, false)).not.toHaveProperty('roundScore');
+  expect(roundScreenAt(screens, 1, rows, 7, 30, true)).toMatchObject({ roundScore: true, wins: { seal: 2, terrorist: 1 } });
+});

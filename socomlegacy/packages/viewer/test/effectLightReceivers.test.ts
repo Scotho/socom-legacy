@@ -82,3 +82,45 @@ describe('effect-light receiver work, with the same illumination', () => {
     } finally { clone.mockRestore(); }
   });
 });
+
+describe('the effect lights and the level-of-detail pool (XBOX-PERF piece 2, T2)', () => {
+  // Product track (the pool, `./lodPool`, stays switched off): the pool's draw is a stand-in, never a surface. The
+  // receivers are found by `visible`, not by layers, so a pooled member AND the pool's draw would each take the light:
+  // blended twice on each pooled prop it reaches. The flag is set by the pool (T4); here by hand.
+  function pooled(flagged: boolean): { world: Group; member: Mesh; poolDraw: Mesh; lights: EffectLights } {
+    const world = new Group(), member = mesh(), poolDraw = mesh();
+    poolDraw.visible = false;                              // as built: hidden until a sync pools a member
+    if (flagged) poolDraw.userData.lodPoolDraw = true;
+    world.add(member, poolDraw);
+    const lights = new EffectLights(); lights.setReceivers(() => [world]);
+    return { world, member, poolDraw, lights };
+  }
+  const discover = (lights: EffectLights, hidden: boolean) =>
+    (lights as unknown as { receiverMeshes(hidden: boolean): Mesh[] }).receiverMeshes(hidden);
+
+  it('the pool\'s draw is never a light\'s receiver, at the pre-warm or at a light\'s begin', () => {
+    const { member, poolDraw, lights } = pooled(true);
+    lights.warmMeshes();
+    expect(lights.stats().pooled).toBe(2);                 // the member's pair alone
+    lights.warmDone();
+    member.layers.mask = 0; poolDraw.visible = true;       // pooled: the member off the layers, the pool's draw shown
+    lights.begin(flash, [0, 0, 0], () => true);
+    expect(lights.stats().overlays).toBe(1);               // the member's additive overlay, not a second over the copy
+    expect(discover(lights, false)).toEqual([member]);
+    expect(discover(lights, true)).toEqual([member]);
+    lights.clear();
+  });
+
+  it('an unflagged mesh is a receiver as before', () => {
+    const { world, member, poolDraw, lights } = pooled(false);
+    lights.warmMeshes();
+    expect(lights.stats().pooled).toBe(4);
+    lights.warmDone();
+    poolDraw.visible = true;
+    lights.begin(flash, [0, 0, 0], () => true);
+    expect(lights.stats().overlays).toBe(2);
+    for (const hidden of [false, true]) expect(discover(lights, hidden)).toEqual(originalReceivers([world], hidden));
+    expect(discover(lights, true)).toEqual([member, poolDraw]);
+    lights.clear();
+  });
+});

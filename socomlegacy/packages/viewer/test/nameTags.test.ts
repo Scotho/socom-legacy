@@ -10,7 +10,7 @@ import { restoreValveModule } from '../src/originalOptions';
 import { PAGE_SETTING_KEYS } from '../src/pageStore';
 
 /**
- * SS-2 (H422 answered (a) by the owner, Craig, 2026-11-07; product track, **a browser adaptation**): the card's
+ * SS-2 (H422 answered (a) by the owner, Scotho, 2026-11-07; product track, **a browser adaptation**): the card's
  * TEAMMATE NAMES (`DISPLAY_MP_TEAM_NAMES`) holds the original's 0 / 1 only; the look of the tags -- the original's or the
  * port's adapted ones (LATER 671, OT.R101) -- is this browser's `s2u.viewer.nameTags`. A card written by v0.4.11-v0.4.12
  * at 2 (LATER 671's launcher-only "Original") is read as 1 and the browser key set to `original` once, so that player

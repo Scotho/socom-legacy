@@ -1,8 +1,8 @@
-import { DISCORD_INVITE, DISCORD_LABEL, discordMark, GITHUB_LABEL, GITHUB_REPO, githubMark, isCommunityAct } from '../discord';
+import { DISCORD_INVITE, DISCORD_LABEL, discordMark, GITHUB_LABEL, GITHUB_REPO, githubMark, isCommunityAct } from '../communityLinks';
 import { esc, ico } from '../icons';
 import {
   CATS, COMING_WORD, themePicks, DISC_SOURCES, discSource, homeItems, overlayDiscUse, selectedRoom, type Adapters, type ConsoleState, type HomeItem,
-  DEPLOY_NEED_LINES, deployChecks, inputReady, launchCheckTitle, LAUNCH_DEPLOY_ROW, LAUNCH_DISC_ROW, LAUNCH_PAD_ROW, LAUNCH_PADSET_ROW, LAUNCH_SEND_ROW, LAUNCH_SHARE_ROW, LAUNCH_SKIP_ROW, playNeed,
+  DEPLOY_NEED_LINES, deployChecks, discUnknown, inputReady, launchCheckTitle, LAUNCH_DEPLOY_ROW, LAUNCH_DISC_ROW, LAUNCH_PAD_ROW, LAUNCH_PADSET_ROW, LAUNCH_SEND_ROW, LAUNCH_SHARE_ROW, LAUNCH_SKIP_ROW, playNeed,
   sendState, sendInMenu, SEND_MENU_ROW,
 } from '../state';
 import { SKIP_MENU_HINT, SKIP_MENU_LABEL, SKIP_MENU_ROW, skipMenuOn } from '../skipMenu';
@@ -178,7 +178,7 @@ function discordRowHtml(s: ConsoleState, x: HomeItem, i: number, focused: number
 /**
  * The owner, 2026-11-12: "Add a github link beside the discord one with the same icon set on the launcher main menu".
  * Home's GitHub row, right after the Discord row and drawn as it is (`discordRowHtml`): the phone's item, hidden above
- * the phone rule where the header's GitHub icon is the stop -- shown, and the stop, up to `../discord` GITHUB_ROW_PX
+ * the phone rule where the header's GitHub icon is the stop -- shown, and the stop, up to `../communityLinks` GITHUB_ROW_PX
  * (`githubRow`; the review's header measurement, 2026-11-12). A browser adaptation (OT.R28).
  */
 function githubRowHtml(s: ConsoleState, x: HomeItem, i: number, focused: number, githubRow: boolean, view: number): string {
@@ -208,7 +208,7 @@ function itemHtml(s: ConsoleState, a: Adapters, x: HomeItem, i: number, focused:
   // dropdown hangs from the legend chip's cog, whichever item is focused; LR-39: the overlay's Home is the page's).
   // LR-36: while Play's launch check is open its row has the focus, not the item.
   const lit = i === focused && !s.src.open && !s.chk.open;
-  const status = x.title === 'Disc' ? { kind: 'disc', tone: a.disc.state() === 'ready' ? 'ready' : a.disc.state() === 'reading' ? 'warning' : 'danger' }
+  const status = x.title === 'Disc' ? { kind: 'disc', tone: a.disc.state() === 'ready' ? 'ready' : a.disc.state() === 'reading' || discUnknown(a) ? 'warning' : 'danger' }
     : x.title === 'Controller' ? { kind: 'pad', tone: a.pad.connected() ? 'ready' : 'danger' }
     : x.act === 'mic' ? { kind: 'mic', tone: a.mic.on() && !a.mic.refused?.() ? 'ready' : 'warning' } : null;
   // LR-23 (LR.R22: "The Play caution icon? not great"): LR-13's state dot on Play is gone; Play's readiness is the

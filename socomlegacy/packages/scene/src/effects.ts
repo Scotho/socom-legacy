@@ -5,6 +5,7 @@ import type { ZAnimAnimation, ZAnimCommand } from './zanim';
 import { decodeObjectMotion, type ObjectMotion } from './effectMotion';
 import { decodeParticleSource, type ParticleSource } from './effectParticles';
 import { decodeSiScriptCommand, type SiSub } from './siScript';
+import { decodeWindCommand, type WindCommand } from './wind';
 
 /**
  * The zAnim effect commands, decoded (socomlegacy/docs/research/89). A zAnim animation of `CZANIM.ZAR` (the `common` set) is
@@ -41,7 +42,7 @@ export const ZCMD = {
   OBJECT_MOTION_FROM_TO: 22, SCROLL_MOTION: 24, OBJECT_OPACITY_FROM_TO: 25, OBJECT_MOTION_SI_SCRIPT: 26, PARTICLE_SOURCE: 27, SOUND: 30, LIGHT: 32, EXPRESSION: 43, CALL_ANIMATION: 45,
   STOP_SEQUENCE: 51, VALVE: 61, WHILE: 39, END_WHILE: 40, CALL_SEQUENCE: 50, STOP_ANIMATION: 46, PAUSE_ANIMATION: 47,
   INVALIDATE_ANIMATION: 49,
-  MESSAGE: 55, DESTRUCTION_SOURCE: 29, FIRE_WEAPON: 57, OBJECT_MAKE_WORLDCHILD: 6, FOR_CHILDREN: 41, END_FOR_CHILDREN: 42,
+  MESSAGE: 55, DESTRUCTION_SOURCE: 29, FIRE_WEAPON: 57, OBJECT_MAKE_WORLDCHILD: 6, FOR_CHILDREN: 41, END_FOR_CHILDREN: 42, OBJECT_ADD_CHILD: 53, OBJECT_DELETE_CHILD: 54,
   /**
    * `EXECUTE_ACTION` (MAP-06; research 174 s3, 209 s13): registered by the action module after `VALVE`, numbered on in
    * the base set -- read off the disc, set 0 command 87, 8 bytes (Desert Glory's `access1`: `57 00 20 00 03 00 00 00`);
@@ -57,6 +58,13 @@ export const ZCMD = {
    * SEALcheck runs it at its gate (`@s2u/match` `ESCORT_TIMER_BAR_READING`).
    */
   HUD_START_DEFUSE_TIMER: 81,
+  /**
+   * `WIND` (PARTICLE-WIND; research 89 s25.3): `CWind::RegisterAnimCommands`, called by `CMission::Init` after the player's
+   * three (72-74) and before the HUD's eleven (76-86) and `EXECUTE_ACTION` (87) -- both ends read off the disc -- so set 0
+   * command 75 (the matched source's `gamez/zfts/fts_mission.cpp:2297-2313`, `gamez/znode/node_world.cpp:1368-1371`). Its
+   * 68 bytes are the matched `_zanim_cmd_wind`'s 0x44; on the disc, M51's and MP64's `bugs_flying` run one each.
+   */
+  WIND: 75,
 } as const;
 
 /**
@@ -301,9 +309,17 @@ export type EffectOp =
    * `CALL_ANIMATION` (45; begin `FUN_0025d5c0`): the animation named at +7, run at this one's place. Flag 4 (the u16 at
    * +4): `caller`, the node at +9, handed to the callee as a type-3 context entry -- its `NODE_CALLER` (D:L107605-107613;
    * `FUN_0026f4e0` D:L118164-118168); flag 8: `place`, the node at +10, whose world position the call takes
-   * (`FUN_00310980`, D:L107620-107629). Research 386 §3.3: the death debris' `*_flypart*` calls, one per part.
+   * (`FUN_00310980`, D:L107620-107629). Research 386 §3.3: the death debris' `*_flypart*` calls, one per part. With flag
+   * 8, flag 0x10: `from`, the vector at the command offset the u16 at +0xc names -- the point the place's chain carries
+   * instead of its origin (D:L107622-107628); flag 0x20: `plus`, that same vector added after (D:L107631-107636,
+   * `FUN_00309240`); an offset of 0 names no vector (research 174 s10.13: every base's `fire_explode_med`, 0x18).
+   * Flag 0x200: `holds`, the caller's sequence waits here until the animation it started ends (the tick `FUN_0025d550`
+   * D:L107466-107480; the menus' `@s2u/ui` runtime does the same). On the multiplayer maps: MP73's two radios' call of
+   * `airstrike`, and every map's scope-iris programs (`./worldState`'s host alone reads it: no other runs either).
+   * Flag 1: `inherits`, the running context's entries copied to the callee ahead of the call's own (D:L107577-107593) --
+   * the press's type 9 with them, so a round the callee fires is the presser's (LATER 3178, research 174 s10.15).
    */
-  | { op: 'call'; anim: string; caller?: number; place?: number }
+  | { op: 'call'; anim: string; inherits?: true; holds?: true; caller?: number; place?: number; from?: Vec3; plus?: Vec3 }
   /** `STOP_SEQUENCE` (51): this animation's sequence named at +4 (a name index). */
   | { op: 'stopSequence'; sequence: string }
   /** `FAIL` (11): the animation stops. */
@@ -365,15 +381,14 @@ export type EffectOp =
    * 0x4b5210), +5 its ammunition's (0x4b5310), the i8 at +8 the node it starts at (an index into `nodeRefs`, or
    * `NODE_CALLER`: `base_explosion1`'s, the planted bomb's node `FUN_002c1c30` hands in); `f1` / `f2` the f32s at
    * +0xc / +0x10, written over the round's +0x8c / +0x90 unless -1. `offset` is flag +4 bit 0's vector +0x14; `atContext` is bit 1's context position (type 5).
-   * Not decoded: the direction node +9 and vector +0x20, the flag +10. Crossroads' bridges
-   * and bases (research 213 s2.2). The two floats are kept as read, uninterpreted, and nothing here is damage: the
-   * world runner and room ignore it (PF.R32); the effects runner presents stationary model-less rounds
-   * (research 332 section 7); its fuse is +0x8c, the removal timer +0x90.
+    * `directionNode` is signed +9 (zero: the raw vector), `direction` the unnormalized vector +0x20;
+    * FUN_00269170 transforms it by the live node 3x3 (D:L114347-114359). Flag +10 bit 0 forces
+    * IgnoreExplosionDI (D:L107318-107320). Research 174 section 11. The two floats are fuse and removal timers.
    * `forge` (never decoded off the disc): a Forge script's blast (`@s2u/creator-contracts` `SwitchStep` `blast`, MPBOMB's
    * as the bridges fire it) -- the one round the world runner hands on, to the page's drawing and the room's damage (the
    * planted bomb's, the record's own numbers). A marker of where the command came from, nothing of the round's.
    */
-  | { op: 'fireWeapon'; weapon: string; ammo: string; node: number; f1: number; f2: number; offset?: [number, number, number]; atContext?: boolean; forge?: true }
+  | { op: 'fireWeapon'; weapon: string; ammo: string; node: number; f1: number; f2: number; offset?: [number, number, number]; atContext?: boolean; directionNode?: number; direction?: [number, number, number]; ignoreExplosionDI?: true; forge?: true }
   /**
    * `FOR_CHILDREN` (41; 12 bytes; `FUN_0025e360` D:L108011, its step `FUN_0025e3f0` D:L108029-108072): a loop over the
    * children of the node at the i8 +4 (`parent`), each bound to the reference at the i8 +5 (`variable`) in turn, to its
@@ -388,6 +403,15 @@ export type EffectOp =
    * world root, its world transform kept. Decoded so the runners can name it; nothing runs it (research 213 s2.3).
    */
   | { op: 'makeWorldChild'; node: number }
+  /**
+   * `OBJECT_ADD_CHILD` (53; `FUN_0025fab0` D4:L114934-114951) / `OBJECT_DELETE_CHILD` (54; `FUN_0025fa30`
+   * D4:L114913-114917; LATER 1952 batch 5c, reading, pending review): the parent node at the i8 +6 and the child at the
+   * i8 +7, both through `FUN_002703f0`; the add's u16 +4 flag 1 keeps the child's world place (`FUN_0032df20` before,
+   * `FUN_00332d70` after). A part-fly takes its node off its parent and adds it to the map-named root
+   * (pilot/reads/debris-reparent-read-fable.md).
+   */
+  | { op: 'addChild'; parent: number; child: number; flags: number }
+  | { op: 'deleteChild'; parent: number; child: number }
   /**
    * `ai::ANIMATE` (set 2 command 20; 52 bytes; parser `FUN_005d3c80` D:L487461-487553, begin `FUN_005d3740`
    * D:L487286-487458, tick `FUN_005d2f30` D:L487009-487284; research 214 section 8, research 92 section 2): an anim type
@@ -425,7 +449,25 @@ export type EffectOp =
    * command done when every script has run out. Was decoded as `other`.
    */
   | { op: 'siScript'; subs: SiSub[] }
-  | { op: 'other'; cmd: number; name: string };
+  /** PARTICLE-WIND (research 89 s25.3): `WIND` (75), the world's wind's goals, ranges and rates (`applyWindCommand`). */
+  | { op: 'wind'; wind: WindCommand }
+  | { op: 'other'; cmd: number; name: string; cameraFog?: CameraFogCommand };
+
+/**
+ * What a set-0 CAMERA (28) or CAMERA_PARAMS (69) does to the camera's fog colour +0xd0..+0xd8 (research 456 s5; reading,
+ * pending review). `restore`: a 69 whose flag word +4 has bit 1, RestoreParams at its end (r0004 `FUN_00292d10`
+ * D4:L145687-145689). `rgb`: a 28 whose +4 has bit 0x8000, its end colour, the floats at +0x60, +0x6c and +0x78, written once
+ * its time (`seconds`, +0x80) is up (r0004 `FUN_00266a90` D4:L119001-119007). A 28 with bit 0x4000 also writes a start
+ * colour (its begin); no lens animation has one, and it is left undecoded.
+ */
+export type CameraFogCommand = { restore: true } | { rgb: Vec3; seconds: number };
+
+/** `CameraFogCommand` of a set-0 command's bytes, or null: a 69 without bit 1, a 28 without its end colour or with a start. */
+function cameraFogOf(cmd: number, c: CmdBytes): CameraFogCommand | null {
+  if (cmd === 69) return c.u32(4) & 2 ? { restore: true } : null;
+  if (cmd !== 28 || (c.u32(4) & 0xc000) !== 0x8000) return null;
+  return { rgb: [c.f32(0x60), c.f32(0x6c), c.f32(0x78)], seconds: c.f32(0x80) };
+}
 
 export interface EffectSequence {
   name: string;
@@ -668,8 +710,12 @@ export function decodeEffectOp(cmd: Pick<ZAnimCommand, 'set' | 'cmd' | 'bytes'>,
     }
     case ZCMD.LIGHT: return { op: 'light', light: decodeLight(c) };
     case ZCMD.CALL_ANIMATION: {
-      const flags = c.u16(4);
-      return { op: 'call', anim: NAME(names, c.u8(7)), ...(flags & 4 ? { caller: c.i8(9) } : {}), ...(flags & 8 ? { place: c.i8(10) } : {}) };
+      const flags = c.u16(4), at = c.u16(0xc);
+      const vector = at !== 0 ? c.vec3(at) : null;
+      return {
+        op: 'call', anim: NAME(names, c.u8(7)), ...(flags & 1 ? { inherits: true as const } : {}), ...(flags & 0x200 ? { holds: true as const } : {}), ...(flags & 4 ? { caller: c.i8(9) } : {}), ...(flags & 8 ? { place: c.i8(10) } : {}),
+        ...(vector && flags & 8 && flags & 0x10 ? { from: vector } : {}), ...(vector && flags & 0x20 ? { plus: vector } : {}),
+      };
     }
     case ZCMD.STOP_SEQUENCE: return { op: 'stopSequence', sequence: NAME(names, c.u16(4)) };
     case ZCMD.WHILE: {
@@ -695,14 +741,20 @@ export function decodeEffectOp(cmd: Pick<ZAnimCommand, 'set' | 'cmd' | 'bytes'>,
     }
     case ZCMD.FIRE_WEAPON:
       return { op: 'fireWeapon', weapon: NAME(names, c.u8(6)), ammo: NAME(names, c.u8(5)), node: c.i8(8), f1: f32Short(c.f32(0xc)), f2: f32Short(c.f32(0x10)),
+        directionNode: c.i8(9), direction: [c.f32(0x20), c.f32(0x24), c.f32(0x28)],
+        ...(c.u8(10) & 1 ? { ignoreExplosionDI: true as const } : {}),
         ...(c.u8(4) & 1 ? { offset: [c.f32(0x14), c.f32(0x18), c.f32(0x1c)] as [number, number, number] } : {}),
         ...(c.u8(4) & 2 ? { atContext: true } : {}) };
     case ZCMD.FOR_CHILDREN: return { op: 'forChildren', parent: c.i8(4), variable: c.i8(5) };
     case ZCMD.END_FOR_CHILDREN: return { op: 'endForChildren' };
     case ZCMD.OBJECT_MAKE_WORLDCHILD: return { op: 'makeWorldChild', node: c.i8(4) };
+    case ZCMD.WIND: return { op: 'wind', wind: decodeWindCommand(c) };
+    case ZCMD.OBJECT_ADD_CHILD: return { op: 'addChild', parent: c.i8(6), child: c.i8(7), flags: c.u16(4) };
+    case ZCMD.OBJECT_DELETE_CHILD: return { op: 'deleteChild', parent: c.i8(6), child: c.i8(7) };
     default: {
       const name = cmd.set === 0 ? ZANIM_COMMAND_NAMES[cmd.cmd] ?? `cmd ${cmd.cmd}` : cmd.set === 2 ? AI_COMMAND_NAMES[cmd.cmd] ?? `ai cmd ${cmd.cmd}` : `set ${cmd.set} cmd ${cmd.cmd}`;
-      return { op: 'other', cmd: cmd.cmd, name };
+      const fog = cmd.set === 0 ? cameraFogOf(cmd.cmd, c) : null;
+      return { op: 'other', cmd: cmd.cmd, name, ...(fog ? { cameraFog: fog } : {}) };
     }
   }
 }

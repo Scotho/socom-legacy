@@ -17,9 +17,9 @@ import {
   type CameraParams, type CollisionLines, type GlobalLighting, type Grid, type GridParams, type ModelLibrary,
   type PlacedModel, type SceneNode, type TurretPlacement,
 } from '@s2u/scene';
-import { BULLET_MARK, parseAiMaps, VALVE_OF_ITEM, placeSpawnSlots, spawnsFor, type AiMaps, type EscorteeStart, type GameType, type SpawnSlot, type Spawns } from '@s2u/scene';
+import { BULLET_MARK, readAiMaps, VALVE_OF_ITEM, placeSpawnSlots, spawnsFor, type AiMaps, type EscorteeStart, type GameType, type SpawnSlot, type Spawns } from '@s2u/scene';
 import type { TextureFlags } from './materialSpec';
-import { applyR0004MapPatch, clutterPrototype, hullModels, mapCollision, r0004DropsClutter, type ClutterPrototype, type CollisionOwner, type WorldPoly } from '@s2u/scene';
+import { applyR0004MapPatch, clutterPrototype, clutterUndersidePatch, hullModels, mapCollision, r0004DropsClutter, type ClutterPrototype, type CollisionOwner, type WorldPoly } from '@s2u/scene';
 import { groundGrid, packGround, type GroundData } from './mover';
 import { placementKey } from './forge/layout';
 import { openingStand, type Stand } from './stand';
@@ -27,7 +27,7 @@ import { bodyTextureNames, bodyTransferables, characterTableFor, loadBody, mapPl
 import { loadCharacterAssets, type LoadedCharacters } from './characters/assets';
 import { ARMORY_TYPES_PER_SIDE, ITEM, WEAPON_MEMBERS, weaponLibrary, type WeaponPoint } from '@s2u/scene';
 import { equipmentKind } from './equipment';
-import { BAKED_LOADOUT, kitGameType, kitTurretDefs, loadKitSource, simKitsFromBytes, slotModel, type SimKits } from './loadout';
+import { BAKED_LOADOUT, kitTurretDefs, loadKitSource, mapGameType, simKitsFromBytes, slotModel, type SimKits } from './loadout';
 import { chunkKey, flattenScene, matchTurretDef, placeTurrets, turretScopeHidden, type TurretDef } from '@s2u/scene';
 import { readEffectBitmap, readReticle, type ReticleBitmaps } from './hudBitmaps';
 import { readHud, type HudBitmaps } from './hudAssets';
@@ -179,6 +179,8 @@ export interface LoadedMap {
   path: string;
   name: string;
   world: LoadedMesh[];
+  /** OT.R251: visible floor triangles for footstep audio only. Never part of the simulation hull. */
+  snowFootsteps?: Float32Array;
   /**
    * GS LINE_STRIP geometry in world space (SEMANTICS section 12), one group per (texture, fog), or null
    * when the map drew none.
@@ -390,7 +392,8 @@ export interface LoadedMap {
   /**
    * PF-40 (research 210 s4, 192 s1): the map's game type off `READERC.ZAR/missionlist.rdr` (`./loadout` `kitGameType`,
    * the arsenal's READERC read), for the offline room's rules (`./net/loopback` `LoadedForMatch.gameType`) as the server
-   * sets `SimMap.gameType`. Absent without READERC or for a map off the list: SUPPRESSION's rules.
+   * sets `SimMap.gameType`. A map off the list takes its own package's type (`mapGameType`,
+   * the downloadable maps). Absent for any other: SUPPRESSION's rules.
    */
   gameType?: GameType;
   /**
@@ -405,7 +408,7 @@ export interface LoadedMap {
    */
   bombStart?: [number, number, number];
   /**
-   * W0 (HX-0b's review; research 237 §0): the parsed `AIMAPS.MPS` (`SimMap.ai`, `@s2u/scene` `parseAiMaps`) and the map's
+   * W0 (HX-0b's review; research 237 §0): the parsed `AIMAPS.MPS` (`SimMap.ai`, `@s2u/scene` `readAiMaps`) and the map's
    * escortees at their named points (`SimMap.escortees`, `./simMap` `mapEscortees`), for the offline room
    * (`./net/loopback` `LoadedForMatch.ai`/`.escortees`) as the server reads them: Desert Glory's three hostages. Absent
    * when the AI maps will not read (the slots' line says why) or the map has no escortee.
@@ -523,10 +526,24 @@ export interface LoadMapOptions {
    * `LoadedMap.clutterPrototypes`. Only the Forge's own loads ask (`./forge/forgeWorker`); without it nothing is computed.
    */
   clutterPrototypes?: boolean;
+  /**
+   * XMAS-FAST-ROOM (a server adaptation, no original): a load for a room's simulation, made by the match server's
+   * Frostroads compose (`./variants/crossroadsXmasMap`) for its donor archives (the page's own: with `textures`). Everything
+   * `place` reads (the hull, the clutter walks, the doors, gates, cranes, turrets, metadata) and the slots, respawns, AI
+   * maps, kits, actions and the rest read off the bytes are read as ever; the drawing is not decoded: no world draw (a
+   * part riding a crane still is: it becomes a prop), no texture, HUD, reticle, bullet mark, held weapon, grenade model
+   * or appearance library. `props`: decode only the prop groups whose model it passes (absent: every group) -- a group
+   * it passes comes out exactly as a full load makes it, since a group is one model's (`place`'s key) and decodes alone.
+   * `bodies`: false leaves the ARMORY bodies out (`body`, `terrorist`, `types`).
+   * `textures` (FRAMES, the page's own Frostroads load, which draws what it borrows): the textures those props and bodies
+   * name are decoded, each as a full load decodes it (one record and its palettes, whatever else is read).
+   */
+  lean?: { props?: (modelName: string) => boolean; bodies?: boolean; textures?: boolean };
 }
 
 export async function loadMap(source: AssetSource, path: string, onStage?: OnStage, options?: LoadMapOptions): Promise<LoadedMap> {
   const started = Date.now();
+  const lean = options?.lean;
   const notes = new Notes();
   const step = (stage: LoadStage, done: number, total: number): void => onStage?.(stage, done, total);
   const T0 = performance.now();
@@ -592,6 +609,8 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
       }
       continue;
     }
+    // XMAS-FAST-ROOM (`LoadMapOptions.lean`): the world draw is not made; a crane rider is, as it becomes a prop.
+    if (lean && !ridesCrane(p)) continue;
     const decoded = chunksOf(p);
     const rides = ridesCrane(p);
     // A world-model node under the hook (or a crane's go_on_switch / go_off_now) that asked for chunks and got none is not drawn. The instance
@@ -659,7 +678,8 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
   // entry at the same model and place (`placementKey`), so the forge's hide drops them with it (FG-32); a turned one too
   // (LATER 120: its own group, the span's walk as any other's).
   const stripsOnly: { key: string; walk: number }[] = [];
-  for (const { group, decoded } of instanceShades(placement.props, chunksOf, orderOf)) {
+  const propGroups = lean?.props ? placement.props.filter((g) => g.length > 0 && lean.props!(g[0]!.modelName)) : placement.props;
+  for (const { group, decoded } of instanceShades(propGroups, chunksOf, orderOf)) {
     // Chain Reaction: instance children under the hook, or a crane's go_on_switch / go_off_now, would share one
     // InstancedMesh. That draw files the paths on nodePaths, and one bounds can hide every copy. Each such
     // placement is its own mesh, so the hook's translation and the lever's mesh swap reach it (`craneRides`; the
@@ -712,15 +732,18 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
   }
 
   // W2.1: the player's body, decoded here so its textures join the ones decoded below (`./body`).
-  const characterSource = await characterTableFor(source, path);
-  const body = loadBody(bytes, toc, characterSource, (line) => notes.add(line));
+  // XMAS-FAST-ROOM (`LoadMapOptions.lean`): `bodies: false` leaves the ARMORY bodies out, and the table they read.
+  const withBodies = lean?.bodies !== false;
+  const characterSource = withBodies ? await characterTableFor(source, path) : null;
+  const body = characterSource ? loadBody(bytes, toc, characterSource, (line) => notes.add(line)) : null;
   // Web sprint 3 M5: the map's first Terrorist, only once the SEAL loaded; a failure is a note.
-  const terrorist = body ? loadBody(bytes, toc, characterSource, (line) => notes.add(line), 'terrorists') : null;
+  const terrorist = body && characterSource ? loadBody(bytes, toc, characterSource, (line) => notes.add(line), 'terrorists') : null;
   // Web sprint 5 S2: the other ARMORY types' bodies, each side's first being the two above (the SEAL's placed below).
-  const types = body ? typeBodies(bytes, toc, characterSource, (line) => notes.add(line), body, terrorist) : undefined;
+  const types = body && characterSource ? typeBodies(bytes, toc, characterSource, (line) => notes.add(line), body, terrorist) : undefined;
   let characters: Awaited<ReturnType<typeof loadCharacterAssets>> = null;
   const characterNotes = new Set<string>();
-  try {
+  // XMAS-FAST-ROOM: a lean load reads no appearance library (it is drawn only).
+  if (!lean && characterSource) try {
     characters = await loadCharacterAssets(source, path, bytes, toc, characterSource, (line) => characterNotes.add(line));
   } catch (e) {
     // An unavailable optional appearance library leaves the native bodies and map playable.
@@ -730,13 +753,13 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
   if (!kitSource) notes.add('arsenal: no RUN/ZWEAPON.ZAR or READERC.ZAR -- the baked M4A1 SD and Mark 23');
   const arsenal = kitSource ? simKitsFromBytes(kitSource, bytes) : undefined;
   if (arsenal && !arsenal.map) notes.add('arsenal: READERM.ZAR has no kits -- the baked M4A1 SD and Mark 23');
-  const gameType = kitGameType(kitSource, stem);     // PF-40: the offline room's mode, as the server reads it
+  const gameType = mapGameType(kitSource, stem, bytes);     // PF-40: the offline room's mode, as the server reads it; a downloadable map's from its package
   // MAP-10a: the turrets off the same kit source's READERC and arsenal, the graph `place` parsed reused.
   const turrets = mapTurrets(bytes, stem, kitSource, (line) => notes.add(line), placement.models);
   // W2.4, M3: the held weapons, decoded here with the map so their textures come out of the same asset-library chain.
-  const weapons = heldWeapons(bytes, toc, notes, arsenal, lodTable);
+  const weapons = lean ? undefined : heldWeapons(bytes, toc, notes, arsenal, lodTable);   // XMAS-FAST-ROOM: drawn only
   // The frag grenade (`./grenadeAssets`): its model's textures are decoded with the held weapon's below.
-  const grenade = loadGrenadeAssets(bytes, toc, stem, textureKey, (line) => notes.add(line), arsenal ? equipmentModels(arsenal) : []);
+  const grenade = lean ? undefined : loadGrenadeAssets(bytes, toc, stem, textureKey, (line) => notes.add(line), arsenal ? equipmentModels(arsenal) : []);
 
   // The textures those meshes name, and only those: a map's TXR holds every texture the mission uses.
   // A TXR or PAL member that will not parse at all costs one diagnostic and the untextured map, not the
@@ -746,17 +769,18 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
   const textureFlags: Record<string, TextureFlags> = {};
   // The textures the world, the props, the held weapon (W2.4) and the player's body (W2.1) draw.
   const heldParts = Object.values(weapons ?? {}).flatMap((w) => w.parts);
-  const drawn = [...parts, ...props.flatMap((p) => p.parts), ...heldParts, ...grenade.models.flatMap((m) => m.parts)]
+  const drawn = [...parts, ...props.flatMap((p) => p.parts), ...heldParts, ...(grenade?.models ?? []).flatMap((m) => m.parts)]
     .map((mesh) => (mesh.textureName === null ? null : textureKey(mesh.textureName)))
     .concat(body ? bodyTextureNames(body) : [])
     .concat(terrorist ? bodyTextureNames(terrorist) : [])
     .concat(types ? [...types.seal, ...types.terrorist, ...(types.escortees ?? [])].flatMap((b) => (b ? bodyTextureNames(b) : [])) : []);
   // W1.6: the detail pass each drawn texture binds, and its texture decoded with the rest.
-  const detail = detailBindings(texManifest(bytes, toc, notes), drawn.filter((n): n is string => n !== null));
+  // XMAS-FAST-ROOM: a lean load binds no detail pass and no env material, and decodes no texture unless asked (`lean.textures`).
+  const detail = lean ? {} : detailBindings(texManifest(bytes, toc, notes), drawn.filter((n): n is string => n !== null));
   // The reflection materials some draw names (the env pass), their textures decoded with the rest.
   const envNamed = new Set([...parts, ...props.flatMap((p) => p.parts)].map((m) => m.reflect ?? 0).filter((e) => e > 0));
-  const usedEnv = envPalette(bytes, toc, stem, notes).filter((e) => envNamed.has(e.index + 1));
-  const texlib = textureLibrary(bytes, toc, stem, notes);
+  const usedEnv = lean ? [] : envPalette(bytes, toc, stem, notes).filter((e) => envNamed.has(e.index + 1));
+  const texlib = lean && !lean.textures ? null : textureLibrary(bytes, toc, stem, notes);
   if (texlib) {
     const { palettes, keys, libs } = texlib;
     // The env pass's default (`DAT_004b4d90`) whenever any draw has the pass: an entry's texture may not resolve.
@@ -811,28 +835,29 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
   // and the spawn slots -- so the page's thread does not pay for it; the walk builds its own when first asked.
   const probe = placement.ground ? groundGrid(placement.ground) : undefined;
   const measured = spawnsFor(name);
-  const slots = spawnSlotsOf(bytes, toc, measured, (line) => notes.add(line), probe);
+  const slots = spawnSlotsOf(bytes, toc, stem, measured, (line) => notes.add(line), probe);
   // W2.1: the body stands at slot A; its type entry is the placed body itself (`OwnBody` compares bodies by identity).
   const placedBody = body && placeBody(body, slots);
   if (types) types.seal = types.seal.map((b) => (b === body ? placedBody : b));
-  const respawns = spawnSlotsOf(bytes, toc, measured, () => {}, probe, true);   // the slots' own line says it once
-  const ai = aiMapsFromBytes(bytes, toc);
+  const respawns = spawnSlotsOf(bytes, toc, stem, measured, () => {}, probe, true);   // the slots' own line says it once
+  const ai = aiMapsFromBytes(bytes, toc, stem);
   const bombStart = ai ? bombStartOf(ai) : undefined;   // XR-05: DEMOLITION's StartBomb, as the server reads it
   // W0: the hostage mode's ground for the offline room, as `simMapFromBytes` reads it (HX-0b).
   const escortees = ai ? mapEscortees(bytes, toc, ai, (line) => notes.add(line)) : undefined;
-  const reticle = readReticle(bytes, toc);
-  for (const line of reticle.diagnostics) notes.add(line);
-  const bulletMark = readEffectBitmap(bytes, toc, BULLET_MARK.texture);
-  for (const line of bulletMark.diagnostics) notes.add(line);
+  // XMAS-FAST-ROOM: a lean load reads no HUD bitmap (the reticle, the bullet mark, the HUD's icons: drawn only).
+  const reticle = lean ? null : readReticle(bytes, toc);
+  for (const line of reticle?.diagnostics ?? []) notes.add(line);
+  const bulletMark = lean ? null : readEffectBitmap(bytes, toc, BULLET_MARK.texture);
+  for (const line of bulletMark?.diagnostics ?? []) notes.add(line);
   // The HUD weapon box's icons (research 94 §C9): every firearm's `IconTextureName`, beside the HUD's own.
-  const hud = readHud(bytes, toc, arsenal ? arsenalIcons(arsenal) : []);
-  for (const line of hud.diagnostics) notes.add(line);
+  const hud = lean ? null : readHud(bytes, toc, arsenal ? arsenalIcons(arsenal) : []);
+  for (const line of hud?.diagnostics ?? []) notes.add(line);
   // MAP-01: the actions off the metadata `place` read with the scene graph; without a graph, read on their own.
   const actions = placement.meta ? { actions: placement.meta.actions, diagnostics: placement.meta.diagnostics } : readMapActions(bytes, toc, stem);
   for (const line of actions.diagnostics) notes.add(line);
   const instanceRoots = placement.models ? instanceRootMatrices(placement.models) : [];
   const ambientPlaces = placement.models && placement.meta?.scene ? ambientNodePlaces(placement.models, placement.meta.scene.programs.map((p) => p.program)) : [];
-  const tac = readTacData(bytes, toc);
+  const tac = readTacData(bytes, toc, stem);
   for (const line of tac.diagnostics) notes.add(line);
   return {
     victory: victoryFromBytes(bytes, kitSource?.readerc ?? null),
@@ -878,10 +903,10 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
     ...(escortees ? { escortees } : {}),
     ...(scenicViews.length ? { scenicViews } : {}),
     ...(reverb ? { reverb } : {}),
-    grenade,
-    reticle: reticle.bitmaps,
-    bulletMark: bulletMark.rgba,
-    hud: hud.bitmaps,
+    ...(grenade ? { grenade } : {}),
+    ...(reticle ? { reticle: reticle.bitmaps } : {}),
+    ...(bulletMark ? { bulletMark: bulletMark.rgba } : {}),
+    ...(hud ? { hud: hud.bitmaps } : {}),
     actions: actions.actions,
     ...(placement.meta ? { meta: placement.meta } : {}),
     ...(placement.libraryOff ? { libraryOff: placement.libraryOff } : {}),
@@ -960,6 +985,7 @@ export function transferables(map: LoadedMap): Transferable[] {
   add(map.collision.positions.buffer);
   add(map.collision.colors.buffer);
   if (map.ground) { add(map.ground.points.buffer); add(map.ground.fields.buffer); }
+  if (map.snowFootsteps) add(map.snowFootsteps.buffer);
   for (const g of map.lines ?? []) { add(g.positions.buffer); add(g.uvs.buffer); add(g.colors.buffer); add(g.normals.buffer); }
   for (const rgba of Object.values(map.textures)) add(rgba.data.buffer);
   for (const levels of Object.values(map.textureMips ?? {})) for (const rgba of levels) add(rgba.data.buffer);
@@ -1082,11 +1108,12 @@ function heldWeapons(bytes: Uint8Array, toc: ZdbEntry[], notes: Notes, arsenal: 
  * (`placeSpawnSlots`): the y the ground probe's floor under each slot's centre when the probe's grid is given
  * (W1.4b), else its cell's height (`aiCellY`, research 179 section 9.14). A file that is missing or will not read -- the
  * reader refuses any file its layout does not account for to the last byte -- costs one diagnostic and an empty
- * list, never the load: the slots are an overlay, and the map draws without them.
+ * list, never the load: the slots are an overlay, and the map draws without them. `stem` names the map: its AI maps are
+ * read as r0004 holds them after load (`readAiMaps`, research 75 section 12).
  */
-export function spawnSlotsOf(bytes: Uint8Array, toc: ZdbEntry[], measured: Spawns | undefined, note: (line: string) => void, ground?: Grid, twins = false): SpawnSlot[] {
+export function spawnSlotsOf(bytes: Uint8Array, toc: ZdbEntry[], stem: string, measured: Spawns | undefined, note: (line: string) => void, ground?: Grid, twins = false): SpawnSlot[] {
   try {
-    return placeSpawnSlots(parseAiMaps(zdbMember(bytes, toc, 'AIMAPS.MPS')), measured, ground, twins);
+    return placeSpawnSlots(readAiMaps(zdbMember(bytes, toc, 'AIMAPS.MPS'), stem), measured, ground, twins);
   } catch (e) {
     note(`spawn slots: ${say(e)}`);
     return [];
@@ -1095,11 +1122,12 @@ export function spawnSlotsOf(bytes: Uint8Array, toc: ZdbEntry[], measured: Spawn
 
 /**
  * The map's parsed `AIMAPS.MPS` (`SimMap.ai`), or undefined -- a missing or unreadable file is the slots' line. XR-05's
- * StartBomb (`./simMap` `bombStartOf`) and W0's escortees are read off it.
+ * StartBomb (`./simMap` `bombStartOf`) and W0's escortees are read off it. `stem` names the map: the set is r0004's after
+ * load (`readAiMaps`, research 75 section 12), as the room's `simMapFromBytes` reads it.
  */
-export function aiMapsFromBytes(bytes: Uint8Array, toc: ZdbEntry[]): AiMaps | undefined {
+export function aiMapsFromBytes(bytes: Uint8Array, toc: ZdbEntry[], stem: string): AiMaps | undefined {
   try {
-    return parseAiMaps(zdbMember(bytes, toc, 'AIMAPS.MPS'));
+    return readAiMaps(zdbMember(bytes, toc, 'AIMAPS.MPS'), stem);
   } catch {
     return undefined;
   }
@@ -1514,6 +1542,14 @@ const noCollision = (): CollisionLines => ({ positions: new Float32Array(0), col
  * `light_off`, and their kin: `hiddenByRule` in `place`); what zAnim names opens as its node references say.
  */
 const ALTERNATE_STATE = /^(vis_)?whats_left$|^parts$|^(beer|radio)_parts$|^nolight$|_off$|_pulse$/i;
+/**
+ * A `radio_parts` that is itself the placement drawn, not a group above it, is no debris: it is the airstrike radio's
+ * housing (MP61, MP62, MP73, MP82; research 318 section 3.2, 2026-12-24). The campaign's `radio_parts` hold `partN` pieces.
+ * Its own segment alone is spared: what stands above it is still asked.
+ */
+const RADIO_HOUSING = /(^|[/=])radio_parts$/i;
+const alternateSegments = (path: string): RegExpMatchArray[] =>
+  [...path.replace(RADIO_HOUSING, '').matchAll(/[^/=]+/g)].filter((m) => ALTERNATE_STATE.test(m[0]));
 
 function place(library: ModelLibrary, bytes: Uint8Array, toc: ZdbEntry[], stem: string, notes: Notes, grid: Grid,
   turretDefs: readonly TurretDef[] | null = null, lodTable: readonly LodBand[] = [], forgeClutter = false): Placement {
@@ -1544,7 +1580,7 @@ function place(library: ModelLibrary, bytes: Uint8Array, toc: ZdbEntry[], stem: 
     // The clutter joins the props: `CLUTTER.ZAR` places models the graph holds as prototypes but never
     // instances from the root, so without this pass Desert Glory's ground is bare (36 section 2).
     const clutterPlaced = new Set(clutter(models, bytes, toc, notes, stem));
-    const hiddenByName = (path: string): boolean => path.split(/[/=]/).some((segment) => ALTERNATE_STATE.test(segment));
+    const hiddenByName = (path: string): boolean => alternateSegments(path).length > 0;
     // MAP-01: the metadata, and where the name rule above parts from zAnim's initial state (a diagnostic).
     // LIBRARY-MODEL-JOIN (the review fold's J1; research 436 s4) and LATER 1805: the meta is read over the own graph with
     // the JOINED graph's library parts appended (`readMapMeta`'s `joined`; their instance ids past `meta.libraryFrom`,
@@ -1567,10 +1603,7 @@ function place(library: ModelLibrary, bytes: Uint8Array, toc: ZdbEntry[], stem: 
     const libraryFrom = meta.libraryFrom ?? meta.instances.length;
     const libraryOff = off.filter((path) => (meta.instanceByPath.get(path) ?? -1) >= libraryFrom);
     const hiddenByRule = (path: string): boolean => {
-      for (const m of path.matchAll(/[^/=]+/g)) {
-        if (ALTERNATE_STATE.test(m[0]) && !named.has(path.slice(0, m.index + m[0].length))) return true;
-      }
-      return false;
+      return alternateSegments(path).some((m) => !named.has(path.slice(0, m.index! + m[0].length)));
     };
     const alternate = (p: PlacedModel): boolean => off.some((root) => under(p.path, root)) || hiddenByRule(p.path);
     /** The deepest reference-named path over a placement (`LoadedMesh.switchPath`). */
@@ -1615,7 +1648,7 @@ function place(library: ModelLibrary, bytes: Uint8Array, toc: ZdbEntry[], stem: 
     };
     const { collision, ground, doors, gates, cranes } = hull(models, joined, bytes, toc, stem, notes);
     // The Forge's clutter walks (`LoadMapOptions.clutterPrototypes`): after the hull, outside its `try`, guarded alone.
-    const clutterPrototypes = forgeClutter ? clutterWalks(joined, [...placed, ...clutterPlaced].map((p) => p.modelName), notes) : undefined;
+    const clutterPrototypes = forgeClutter ? clutterWalks(joined, [...placed, ...clutterPlaced].map((p) => p.modelName), stem, notes) : undefined;
     return {
       world, props: [...groups.values()], origin: [0, 0, 0], collision, ground, doors, gates, cranes, meta, models,
       ...(clutterPrototypes ? { clutterPrototypes } : {}),
@@ -1776,15 +1809,16 @@ function textureScroll(bytes: Uint8Array, toc: ZdbEntry[], stem: string, notes: 
  */
 /**
  * PR #6 (the Forge's owner, OT.R112; a browser adaptation, FG.R2): each placed model's clutter walk over the hull's own
- * models (`@s2u/scene` `clutterPrototype`), those that own polygons kept, the world's root no prop. Its own guard: a
+ * models (`@s2u/scene` `clutterPrototype`), those that own polygons kept, the world's root no prop; Crossroads' arch with
+ * the owner's downward twins, as its copy placed as a prop (`clutterUndersidePatch`, LATER 2433). Its own guard: a
  * failure is a note and no walks, never the hull's.
  */
-function clutterWalks(joined: SceneNode[], names: readonly string[], notes: Notes): Record<string, ClutterPrototype> | undefined {
+function clutterWalks(joined: SceneNode[], names: readonly string[], stem: string, notes: Notes): Record<string, ClutterPrototype> | undefined {
   const out: Record<string, ClutterPrototype> = {};
   try {
     for (const name of new Set(names)) {
       if (name === WORLD_MODEL) continue;
-      const proto = clutterPrototype(joined, name);
+      const proto = clutterUndersidePatch(clutterPrototype(joined, name), stem);
       if (proto && proto.owners.some((o) => o.polys.length > 0)) out[name] = proto;
     }
   } catch (e) {
@@ -1825,7 +1859,7 @@ function groundOf(polys: WorldPoly[], owners: CollisionOwner[], models: SceneNod
   }
   // DOORS (`./doors`): the doors mark their polygons' owners (`sweep`) before the pack, so every grid built off this
   // hull files a leaf under its whole swing and the mover reads it fresh as it turns.
-  const doors = readDoors(bytes, toc, models, owners, polys);
+  const doors = readDoors(bytes, toc, stem, models, owners, polys);
   const gates = readGates(bytes, toc, stem, models, owners, polys);   // MAP-07: before the pack, with the doors
   for (const line of doors.diagnostics) notes.add(line);
   for (const line of gates.diagnostics) notes.add(line);

@@ -1,11 +1,14 @@
+import { isMapVariant, type MapVariant } from '@s2u/archive/mapNames';
 import { replayDiscRequest } from '../../discPrompt';
 import type { HandedDiscRequest } from '../../discSource';
 import { VIEW_SINCE_PROTOCOL, type ServerEvent } from '../../net/protocol';
-import type { LoadedSegment, ReplayClient, ReplaySeek } from '../../replay/replayClient';
+import type { LoadedSegment, ReplayClient, ReplayLoop, ReplaySeek } from '../../replay/replayClient';
 import { loadKindOf, replayMapRefusal, type ReplayLoadKind } from '../../replay/refusalKind';
 import { keepCameraChoice, readCameraChoice, type CameraChoiceStore, type ReplayCamera } from './cameraChoice';
+import type { ReplayCaptureFactory } from './clipExport';
 import { REPLAY_EXTRA } from './extra';
 import { askReplayGrant, publicReplayAddress, replayAddress, type ReplayEntry } from './data';
+import { linkedPlayer, openingPlayer, seekReplayLink, watchedRosterTick } from './opening';
 import type { ReplayStage, ReplayStageContext, SpectatorControls, SpectatorMode, SpectatorPress } from './stage';
 import type { TransportClient } from './transport';
 import { installReplayWorld, REPLAY_WORLD_PARAM, replaySteerLane, uninstallReplayWorld, type ReplayWorldHost, type ReplayWorldPage, type ReplayWorldSpectator } from './worldHost';
@@ -63,8 +66,8 @@ import { installReplayWorld, REPLAY_WORLD_PARAM, replaySteerLane, uninstallRepla
  *
  * **The camera at open** (RV2-06, RV2.R1: the owner's word "make the default camera type be player"; a browser
  * adaptation -- the live spectator's start, `SPECTATOR_START_READING` free / free, `FUN_00295260`, is the original's and
- * stands). The viewer chooses: the kept choice (`./cameraChoice`, `s2u.replay.camera.v1`), else follow -- PLAYER -- and
- * the stage presses it on the page's spectator view (`cameraPresses` from where the view stands) at `attached`; a camera
+ * stands). The viewer opens with the saved camera or, by default, the player's view where available.
+ * The stage presses it on the page's spectator view (`cameraPresses` from where the view stands) at `attached`; a camera
  * button's press is the new choice, kept. A press lands only where the original's control can act: Right binds a player
  * only with someone alive in the client's bodies (`SpectatorView`'s `next`), which a client not yet open, or a classic
  * recording's launch span, may not have. So the choice waits until it lands -- pressed again at each read of `current`,
@@ -103,8 +106,8 @@ import { installReplayWorld, REPLAY_WORLD_PARAM, replaySteerLane, uninstallRepla
  * room takes is made held (`ReplayClientOptions.autoplay` false: paused at its start, seeks still landing) and the stage
  * releases it when the test room says its loading screen has gone (`ReplayWorldHost.ready`: `main.ts` at `loadingJoin`'s
  * release or failure); it then plays, once. The rebuild rule: a client the test room takes once the stage is released --
- * a room made again after the hide -- is released at its take (`WorldClient.take` then puts it at the old place, paused
- * if the watcher had paused); a room made again during the hold stays held until the ready.
+ * a room made again after the hide -- is released as soon as `WorldClient.take` restores the old place, paused
+ * if the watcher had paused. A room made again during the hold stays held until the ready.
  *
  * **A world that does not open** says so: the test room's own failure in its words (`failed`: the disc refused, a decode
  * failed, no renderer), and a world not ready within `MU_REPLAY_WORLD_TIMEOUT_MS_ADAPTATION` with a sentence -- the
@@ -173,6 +176,31 @@ export const SPECTATOR_PRESS_CODES: Readonly<Record<SpectatorPress, string>> = O
 });
 
 /**
+ * REPLAY-CLIPS size (`./clipExport` `ReplayCaptureAsk.grow`; a browser adaptation, product track): the framed page laid
+ * out `factor` times its box and scaled back into it, until the release returned is called. To the page it is a larger
+ * window -- its canvas is drawn that much larger, by its own resize -- while the viewer sees the picture where and as
+ * large as it was. The sizes are the box's own percentages, so a window resized meanwhile is followed. A factor of 1 or
+ * less changes nothing.
+ */
+export function growFrame(frame: HTMLElement, factor: number): () => void {
+  if (!(factor > 1) || !Number.isFinite(factor)) return () => {};
+  const s = frame.style, was = { width: s.width, height: s.height, transform: s.transform, origin: s.transformOrigin };
+  s.width = `${factor * 100}%`;
+  s.height = `${factor * 100}%`;
+  s.transformOrigin = '0 0';
+  s.transform = `scale(${1 / factor})`;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    s.width = was.width;
+    s.height = was.height;
+    s.transform = was.transform;
+    s.transformOrigin = was.origin;
+  };
+}
+
+/**
  * MU_REPLAY_WORLD_TIMEOUT_MS_ADAPTATION: how long the viewer waits, from the frame's making, for the test room to build
  * its room (index the disc image, load the map, take the client) and -- RV2-03 -- hide its loading screen
  * (`ReplayWorldHost.ready`) before it says the world did not open; the wait starts again at the room's first take (the
@@ -183,17 +211,23 @@ export const SPECTATOR_PRESS_CODES: Readonly<Record<SpectatorPress, string>> = O
  */
 export const MU_REPLAY_WORLD_TIMEOUT_MS_ADAPTATION = 120_000;
 
-/** The test room's address for `map` under the page's base (Vite's `base`). */
-export function worldAddress(map: string, base: string = import.meta.env.BASE_URL ?? '/'): string {
+/**
+ * The test room's address for `map` under the page's base (Vite's `base`). REPLAY-TIME-OF-DAY (a browser adaptation, the
+ * page only): with the recording's map variant (its header's `variant`, DAY-VARIANT-REPLAYS; `@s2u/archive`
+ * `MAP_VARIANTS`) the address asks for it (`&variant=`), and the test room framed as the replay's world draws that pair
+ * through its variant switch (`../../variants/testroomSwitch`; `./worldHost` `variantSwitchOnline`); a plain recording's
+ * address is the stem alone, as before, so its world is the map as decoded.
+ */
+export function worldAddress(map: string, variant?: MapVariant, base: string = import.meta.env.BASE_URL ?? '/'): string {
   const b = base.endsWith('/') ? base : `${base}/`;
-  return `${b}testroom?${REPLAY_WORLD_PARAM}&map=${encodeURIComponent(map)}`;
+  return `${b}testroom?${REPLAY_WORLD_PARAM}&map=${encodeURIComponent(map)}${isMapVariant(variant) ? `&variant=${variant}` : ''}`;
 }
 
 export interface WorldStageOptions {
   /** Where the frame is made; absent, the page's. */
   document?: Document;
-  /** The test room's address for a map; absent, `worldAddress`. */
-  address?: (map: string) => string;
+  /** The test room's address for a map and (REPLAY-TIME-OF-DAY) the recording's variant, if any; absent, `worldAddress`. */
+  address?: (map: string, variant?: MapVariant) => string;
   /** The disc, image, folder or (LATER 322) the kept copy, as its request; absent, the page's (`replayDiscRequest`). */
   disc?: () => HandedDiscRequest | null;
   /** The replay clock's wall clock (tests); absent, the client's own. */
@@ -270,9 +304,9 @@ export class WorldClient implements TransportClient {
   }
 
   /** Where an open client stands -- kept as it closes, for the client made after it. */
-  private place: { tick: number; rate: number; playing: boolean } | null = null;
+  private place: ReturnType<ReplayClient['savePlayback']> | null = null;
   private hold(c: ReplayClient): void {
-    if (c.state === 'open') this.place = { tick: c.serverTick(), rate: c.rate(), playing: c.playing() };
+    if (c.state === 'open') this.place = c.savePlayback();
   }
 
   /**
@@ -282,7 +316,7 @@ export class WorldClient implements TransportClient {
    * (`ReplayClient.held`: its clock stays paused until `release`), so a place kept under the hold is a paused one and
    * the fresh client is put there paused -- a rebuild never resumes under the hold; a fresh client made held stays held.
    */
-  take(c: ReplayClient): void {
+  take(c: ReplayClient, prepared?: (autoplay: boolean) => void): void {
     const was = this.now;
     if (was) { this.hold(was); was.close(); }
     this.off?.();
@@ -297,12 +331,13 @@ export class WorldClient implements TransportClient {
     if (this.closed) { c.close(); return; }
     this.offSeek = c.onSeek((s) => { if (!this.restoring) for (const l of [...this.seekers]) l(s); });
     void c.ready.then(() => {
+      if (this.now !== c || this.closed) return;
       if (place && c.state === 'open') {
-        c.speed(place.rate);
         this.restoring = true;
-        try { c.seek(place.tick); } finally { this.restoring = false; }
-        if (!place.playing) c.pause();
+        try { place.restore(c); } finally { this.restoring = false; }
       }
+      // A rebuild under the hold still owes its first autoplay. A watcher's pause after release survives.
+      if (this.state === 'open') prepared?.(!place || place.held || place.playing);
       this.settle();
     });
   }
@@ -327,6 +362,13 @@ export class WorldClient implements TransportClient {
   step(dir: 1 | -1): number { return this.now?.step(dir) ?? 0; }
   slower(): number { return this.now?.slower() ?? 1; }
   faster(): number { return this.now?.faster() ?? 1; }
+  speed(rate: number): number { return this.now?.speed(rate) ?? rate; }
+  get replayLoop(): ReplayClient['replayLoop'] { return this.now?.replayLoop ?? null; }
+  get playbackRange(): ReplayClient['playbackRange'] { return this.now?.playbackRange ?? null; }
+  setReplayLoop(loop: ReplayClient['replayLoop']): void { this.now?.setReplayLoop(loop); }
+  beginPlayback(range: ReplayLoop): void { this.now?.beginPlayback(range); }
+  get startPending(): boolean { return this.now?.startPending ?? false; }
+  restorePlayback(tick: number, range: ReplayLoop | null, startPending = false): void { this.now?.restorePlayback(tick, range, startPending); }
   seek(tick: number): number { return this.now?.seek(tick) ?? 0; }
   seekStart(): number { return this.now?.seekStart() ?? 0; }
   seekEnd(): number { return this.now?.seekEnd() ?? 0; }
@@ -388,7 +430,7 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
   return {
     async open(entry, ctx) {
       const doc = o.document ?? document;
-      const address = o.address ?? ((map: string) => worldAddress(map));
+      const address = o.address ?? ((map: string, variant?: MapVariant) => worldAddress(map, variant));
       const disc = o.disc ?? replayDiscRequest;
       const timer = o.timer ?? ((run: () => void, ms: number): (() => void) => { const t = setTimeout(run, ms); return () => { clearTimeout(t); }; });
       let cancelWait: (() => void) | null = null;
@@ -403,12 +445,14 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
       let page: ReplayWorldPage | null = null;
       let disposed = false;
       /**
-       * RV2-06: the camera chosen (kept, else follow), and whether it still waits to land on the page's spectator view --
+       * RV2-06: the camera chosen (kept, else POV), and whether it still waits to land on the page's spectator view --
        * at the open, after a button's press, after a round's turnover (the module's doc).
        */
       const cameras = o.cameras;
       let chosen: ReplayCamera = readCameraChoice(cameras);
       let extraState = REPLAY_EXTRA?.read(cameras) ?? '';      // the private build's extra's state (`./extra`), kept beside the camera choice
+      /** REPLAY-STATS (`./statsSwitch`): whether the page draws its spectator panel, as the viewer last said (shown until it says). */
+      let statsShown = true, overlayShown = true;
       let waiting = true;
       /**
        * PV-8 (the review's F2): the fetched header carries the player's view -- its protocol at or over `VIEW_SINCE_PROTOCOL`,
@@ -458,6 +502,23 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
        * read once the page is attached and the recording is open, whichever comes last -- then dropped, followed or not.
        */
       let pendingFollow: number | null = null;
+      // BXR-3: read participant hints until a first eligible body is found. Once a body or camera is
+      // chosen, later identity responses have no effect. Keep explicit free/scenic preferences intact.
+      const auto = chosen === 'follow' || chosen === 'pov' ? ctx.participants : undefined;
+      type LinkTarget = { id: number; at: number; out: number | undefined };
+      let opening: { linked: LinkTarget | null } | undefined =
+        auto || ctx.start?.follow !== undefined ? { linked: null } : undefined;
+      let linkedView: { target: LinkTarget; range: ReplayLoop; suspended: boolean; off(): void } | undefined;
+      const releaseLink = (): void => { linkedView?.off(); linkedView = undefined; };
+      const manualCamera = (): void => { opening = undefined; releaseLink(); };
+      const checkLink = (): void => {
+        if (!linkedView || linkedView.suspended) return;
+        const s = page?.spectator;
+        if (client.playbackRange !== linkedView.range || s?.target !== linkedView.target.id ||
+          (!waiting && standing(s) !== aimed())) releaseLink();
+      };
+      let start = ctx.start;
+      let prepared = false;
       /**
        * PV-RVK (the controller's ruling 1): the strip is on the player's view now -- the camera it shows (`current`'s answer,
        * without its press) is `'pov'`, or the choice is a kept `'pov'` the recording or the page refuses (PLAYER shown for this
@@ -483,8 +544,37 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
       };
       const press = (): void => {
         settle();
+        checkLink();
         const s = page?.spectator;
         if (!s) return;
+        if (opening && s.followBody) {
+          if (!prepared || !current || current.state !== 'open') return;
+          const bodies = bodiesNow();
+          const accept = (who: number): boolean =>
+            bodies.some((b) => b.id === who && (b.flags & BodyFlag.Alive) !== 0) && s.followBody?.(who) === true;
+          // The page may become ready several frames after In. A slot may have changed hands by then.
+          const target = opening.linked;
+          const range = current.playbackRange;
+          const inRange = target?.out === undefined || (range?.once && range.start === target.at && range.end === target.out);
+          // A rebuild can restore a linked stop with the roster at Out still pending.
+          const linked = target && inRange && current.segment
+            ? linkedPlayer(current.segment.records, watchedRosterTick(current, current.serverTick()), target.at, target.id) : null;
+          if (linked !== null && accept(linked)) {
+            // The link overrides an automatic choice for this watch only. Never write a camera preference.
+            if (chosen !== 'pov') chosen = 'follow';
+            waiting = true;
+            if (target?.out !== undefined && range?.once) {
+              // NetPage already subscribed. Rebind after its reset and before the first picture of the next round.
+              const off = current.on(ev => {
+                if (ev.type !== 'roundStart' || !linkedView || linkedView.target !== target || linkedView.suspended) return;
+                if (!s.followBody?.(linked)) { releaseLink(); return; }
+                press();
+              });
+              linkedView = { target, range, suspended: false, off };
+            }
+          } else if (auto && openingPlayer(current.roster(), auto(), accept) === null) return;
+          opening = undefined;
+        }
         if (waiting) {
           const want = aimed();
           // PV-8: the player's view is the follow's presses, then `setPov(true)` once the view follows -- asked each read until
@@ -511,29 +601,39 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
         if (s && carries() === false && s.pov === true) s.setPov?.(false);
       };
       // the page resets a spectator to free at `roundStart` (it hears the event after this listener): the choice waits again
-      client.on((ev) => { if (ev.type === 'roundStart') { waiting = true; pendingFollow = null; } });   // RVK-B (F3): a turnover drops a kept name
+      client.on((ev) => {
+        if (ev.type !== 'roundStart') return;
+        // A control in the world itself may have changed player or camera since the viewer's last frame.
+        checkLink();
+        waiting = true; pendingFollow = null;                    // RVK-B (F3): a turnover drops a kept name
+      });
       /** RV2-03: the test room's loading screen has gone (`ready`), and the client it took last, to release. */
       let released = false;
       let current: InstanceType<typeof ReplayClient> | null = null;
       /** RVK-B (F4): the client's bodies, read once a tick for the roster's whole sync (`canFollow`). */
       // the review's finding 5: keyed on the client's state too -- a client not open yet answers no bodies at tick 0, which must
       // not stand once it opens at that same tick (a recording starting at 0, held paused)
-      let bodiesOf: { client: InstanceType<typeof ReplayClient>; state: string; tick: number; list: ReturnType<InstanceType<typeof ReplayClient>['bodies']> } | null = null;
+      let bodiesOf: { client: InstanceType<typeof ReplayClient>; state: string; tick: number; out: number | undefined; list: ReturnType<InstanceType<typeof ReplayClient>['bodies']> } | null = null;
       const bodiesNow = (): ReturnType<InstanceType<typeof ReplayClient>['bodies']> => {
         const c = current;
         if (!c) return [];
-        const tick = Math.floor(c.serverTick());
-        if (!bodiesOf || bodiesOf.client !== c || bodiesOf.state !== c.state || bodiesOf.tick !== tick) bodiesOf = { client: c, state: c.state, tick, list: c.bodies() };
+        // Arming or clearing a cut in place can change which snapshot supplies the bodies.
+        const tick = Math.floor(c.viewTick()), out = c.playbackRange?.end;
+        if (!bodiesOf || bodiesOf.client !== c || bodiesOf.state !== c.state || bodiesOf.tick !== tick || bodiesOf.out !== out) {
+          bodiesOf = { client: c, state: c.state, tick, out, list: c.bodies() };
+        }
         return bodiesOf.list;
       };
       /**
        * RV2-03: the world is open -- a client taken and the loading screen gone, in either order: the wait is over, and the
        * client plays (`release`: once; one already released is left as it is).
        */
-      const opened = (): void => {
+      const opened = (autoplay = true): void => {
         cancelWait?.();
         cancelWait = null;
-        current?.release();
+        if (!prepared) return;
+        press();
+        current?.release(autoplay);
       };
       /**
        * The refusal's window (MU_REPLAY_WORLD_TIMEOUT_MS_ADAPTATION), armed at the frame's making and -- the RV2 batch
@@ -553,7 +653,13 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
       segment.then((seg) => {
         if (disposed) return;
         headerCarries = seg.header.protocol >= VIEW_SINCE_PROTOCOL;     // PV-8 (the review's F2): known from the fetch on
+        const christmas = seg.header.variant === 'xmas';
+        if ((entry.variant === 'xmas' && !christmas) || (christmas && !seg.header.mapRevision)) {
+          client.fail('This recording is missing Frostroads revision.');
+          return;
+        }
         const host: ReplayWorldHost = {
+          ...(christmas ? { crossroadsXmasRevision: seg.header.mapRevision } : {}),
           disc: () => (disposed ? null : disc()),
           client: (opts, _walk, hooks) => {
             const shown = opts.map.toUpperCase();
@@ -566,13 +672,33 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
               ...(hooks?.hull ? { hull: () => hooks.hull!() } : {}),
               // `../../replay/mount`'s map rule, without its reload: the frame was opened on the header's map, so a page
               // showing another could not open it (`replayMapAddress`'s sentence).
-              check: (s) => (s.header.map.toUpperCase() === shown ? null : replayMapRefusal(s.header.map)),   // MN-1 (OT.R113): the map named
+              check: (s) => {
+                if (christmas && hooks?.crossroadsXmasRevision !== s.header.mapRevision) return 'The replay page could not load the recorded Frostroads. Update the client.';
+                return s.header.map.toUpperCase() === shown ? null : replayMapRefusal(s.header.map);
+              },   // MN-1 (OT.R113): the map named
             });
-            client.take(c);
+            // A room rebuilt before the hide must keep the chosen subject, including a manual one.
+            if (linkedView) {
+              if (!linkedView.suspended) opening = { linked: linkedView.target };
+              releaseLink();
+            } else if (current && !released && page?.spectator.mode === 'follow') pendingFollow = page.spectator.target ?? null;
+            if (current) { page = null; waiting = true; }
             current = c;
+            prepared = false;
+            client.take(c, (autoplay) => {
+              if (disposed) return;
+              // BXR-3: seek once while held, before reading the roster or exposing the first frame.
+              if (start) {
+                const linked = seekReplayLink(c, start);
+                start = undefined;
+                if (opening && linked !== null) opening.linked = { id: linked, at: c.serverTick(), out: c.playbackRange?.end };
+              }
+              prepared = true;
+              if (released) opened(autoplay);
+              else press();
+            });
             if (!taken && cancelWait) arm();                    // F6: the world's own load gets the whole window
             taken = true;
-            if (released) opened();                             // RV2-03's rebuild rule: made again after the hide, it plays
             return asNetClient(c);
           },
           attached: (p) => { if (!disposed) { page = p; press(); } },   // RV2-06: the chosen camera, pressed at once
@@ -590,9 +716,17 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
           steer: lane,                                          // RVK-B (the module's doc)
           // E17 (B-83): the entry's named match, for the room's GAME DETAILS (`ReplayWorldHost.details`)
           details: () => ({ region: entry.region ?? null, lobbyName: entry.lobbyName ?? null }),
-          ...(REPLAY_EXTRA ? { extra: () => extraState } : {}), // `./extra`: read by the test room once a frame
+          ...(REPLAY_EXTRA ? { extra: () => {
+            if (!overlayShown) return REPLAY_EXTRA?.states[0]?.id ?? '';
+            const s = page?.spectator;
+            const watched = s?.mode === 'follow' ? s.target : null;
+            const side = watched == null ? null : client.roster().find(p => p.id === watched && p.role === 'player')?.team;
+            return REPLAY_EXTRA?.resolve?.(extraState, side ?? null) ?? extraState;
+          } } : {}),
+          stats: () => statsShown,                              // REPLAY-STATS (`./statsSwitch`): read by the test room once a frame
           // LUI-15 (RB-21): this page holds the pad (the console walks the viewer with it), so the frame reads it at rest
           padHeld: () => !disposed && ctx.padHeld?.() === true,
+          scoreboard: () => !disposed && ctx.scoreboard?.() === true,
           // LUI-17 (RB.R9): what of the held pad the world still reads (the pad map's world buttons), none once disposed
           padShared: () => (disposed ? null : ctx.padShared?.() ?? null),
           // LUI-17 mend: the buttons the world never reads (Circle, the page's way out), none once disposed
@@ -602,7 +736,7 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
         frame.className = 'mur__frame';
         frame.title = 'The match\'s world';
         installReplayWorld(frame, host);
-        frame.src = address(seg.header.map);
+        frame.src = address(seg.header.map, seg.header.variant);   // REPLAY-TIME-OF-DAY: the recording's own variant, if any
         view.append(frame);
         arm();
       }, (e: unknown) => {
@@ -621,6 +755,7 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
         set: (id) => {
           const m = CAMERA_MODES.find((x) => x.id === id);
           if (!m || refused(m.id) !== null) return;      // PV-8: a refused camera presses nothing and keeps nothing
+          manualCamera();
           chosen = m.id;
           waiting = true;
           pendingFollow = null;                                 // RVK-B (F3): a camera pressed drops a kept name
@@ -636,19 +771,26 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
         },
         // RVK-A (the module's doc, "A name"): the roster's name -- PLAYER as its button's press, and the page on that body;
         // PV-RVK (ruling 1): from the player's view, the player's view on that body
-        follow: (id) => {
+        follow: (id, source) => {
           const s = page?.spectator;
+          if (source && !s) return false;                        // no delayed jump on a different page
           const pov = inPov();
           if (!s) {                                             // RVK-B (F3): no page yet -- kept, the camera chosen, replayed at attach
             if (disposed) return false;
+            manualCamera();
             pendingFollow = id;
             aimAt(pov);
             waiting = true;
             return true;
           }
           if (!s.followBody || !s.followBody(id)) return false;
+          manualCamera();
           pendingFollow = null;
-          aimAt(pov);
+          if (source) {
+            // A temporary event view never writes the user's saved camera, even on a later settle.
+            pending = false;
+            chosen = (source === 'event' || pov) && !refused('pov') ? 'pov' : 'follow';
+          } else aimAt(pov);
           waiting = standing(s) !== aimed();                    // PLAYER over a view still on: `press` turns it off
           return true;
         },
@@ -666,6 +808,7 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
           const s = page?.spectator;
           const code = SPECTATOR_PRESS_CODES[action];
           if (!s || !code || !s.key({ type: 'keyup', code, repeat: false, preventDefault: () => {} })) return;
+          manualCamera();
           pendingFollow = null;
           // the merge (PV-RVK): where the view stands, as a camera of the strip (`standing`: the player's view kept through
           // the cycle and X's round trip, PV-6a), against the camera aimed at (`aimed`: a kept view refused here is PLAYER
@@ -697,10 +840,70 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
         } : {}),
       };
 
+      const capture: ReplayCaptureFactory = async (ask) => {
+        const owner = page;
+        if (!owner?.capture || disposed || client.held()) throw new Error('Wait for the replay picture and game audio to load.');
+        // REPLAY-CLIPS size: a clip asked taller than the page draws has the page drawn larger while it records
+        const source = await owner.capture(ask ? { ...ask, grow: (factor) => (frame && !disposed ? growFrame(frame, factor) : () => {}) } : undefined);
+        if (disposed || page !== owner) { source.dispose(); throw new Error('The replay world changed while preparing export.'); }
+        return { ...source, valid: () => !disposed && page === owner && (source.valid?.() ?? true) };
+      };
+      // Export replaces the linked range with its own cuts. Only pinSubject owns round changes
+      // during that interval. Resume the link only on the same camera, player and restored bounds.
+      capture.suspendLink = () => {
+        checkLink();
+        const link = linkedView;
+        if (!link || link.suspended) return;
+        link.suspended = true;
+        return () => {
+          if (linkedView !== link || !link.suspended) return; // a manual camera selection released it
+          const range = client.playbackRange, s = page?.spectator;
+          if (!range?.once || range.start !== link.range.start || range.end !== link.range.end ||
+              s?.target !== link.target.id || standing(s) !== aimed()) {
+            releaseLink();
+            return;
+          }
+          link.range = range;
+          link.suspended = false;
+        };
+      };
+      capture.pinSubject = (tick, range) => {
+        const owner = page, recording = current, s = owner?.spectator;
+        if (!s || s.mode !== 'follow') return undefined;
+        const id = s.target, pov = s.pov === true, link = linkedView;
+        const reason = 'The selected player is unavailable for this clip. Choose another player or shorten the range.';
+        // Verify one occupant from the watched tick through all cuts, excluding the last Out.
+        if (!recording?.segment || id == null ||
+          linkedPlayer(recording.segment.records, Math.min(tick, range.start), Math.max(tick, range.end - 1), id) === null) throw new Error(reason);
+        const attached = (): boolean => !disposed && page === owner && current === recording && recording.state === 'open';
+        const same = (): boolean => s.mode === 'follow' && s.target === id && (s.pov === true) === pov;
+        const bind = (): boolean => {
+          // A manual change releases the link. Neither turnover nor cleanup may take that choice back.
+          if (!attached() || linkedView !== link) return false;
+          if ((s.mode !== 'follow' || s.target !== id) && !s.followBody?.(id)) return false;
+          if ((s.pov === true) !== pov) s.setPov?.(pov);
+          if (!same()) return false;
+          waiting = false;
+          return true;
+        };
+        // Listen on the recording after NetPage's reset. The stage's ordinary listener precedes it.
+        let lost = false;
+        const off = recording.on(ev => { if (ev.type === 'roundStart' && !bind()) lost = true; });
+        return {
+          check() { if (lost || !attached() || !same()) throw new Error(reason); },
+          restore() { off(); if (!same()) bind(); },
+        };
+      };
+
       return {
-        client, world: 'drawn', view, spectator,
+        client, world: 'drawn', view, spectator, handlesStart: true, capture,
+        startMenu: () => page?.startMenu ?? null,
+        // REPLAY-STATS (`./statsSwitch`): the viewer's switch, kept here for the page to read (`ReplayWorldHost.stats`)
+        setOverlay: (shown: boolean) => { if (!disposed) overlayShown = shown; },
+        setStats: (shown: boolean) => { if (!disposed) statsShown = shown; },
         dispose: () => {
           disposed = true;
+          releaseLink();
           page = null;
           lane.zero();                                          // RVK-B: nothing held past the viewer
           cancelWait?.();

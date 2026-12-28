@@ -9,7 +9,8 @@ import { buildWorld } from '../src/world';
 import { WorldState } from '../src/worldState';
 
 /**
- * V13-3c's review F1 (`SCENE_NODE_MOTION_PLACEHOLDER`, research 386 §3.5): the fade stands in for a FLIGHT only -- a motion
+ * V13-3c's review F1 (`SCENE_NODE_MOTION_PLACEHOLDER`, research 386 §3.5; since LATER 1952 batch 5 a flight, no longer a
+ * fade): the page's flight is of a FLIGHT only -- a motion
  * with a launch (`@s2u/scene` `MOTION`: FIXED_LAUNCH 0x8, RANDOM_LAUNCH 0x10, CALLER_VELOCITY 0x800, the flags
  * `effectMotion.ts`'s tick moves the node by) -- never a spin or a rotation in place. On MP6 (Desert Glory, the dev disc
  * through `loadMap`) the gas tank's death (`truck_stop_gas_hit`) calls `truck_stop_hitme`, whose `truck_rotate_parts`

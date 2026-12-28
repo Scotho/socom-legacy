@@ -30,7 +30,7 @@ export interface BoardRow {
   /** LCM-LB: a first page of 3 or fewer only -- the most played map's stem and its display name. */
   topMap?: string | null; topMapName?: string | null;
   /** DAY-STILLS (a browser adaptation): the top map's variant where it is one (central's `topMapVariant`); its still asked. */
-  topMapVariant?: 'day' | 'night';
+  topMapVariant?: import('@s2u/archive/mapNames').MapVariant;
   /** LCM-LB: a weapon board's rows only -- the kills and head shots with that weapon. */
   weaponKills?: number; weaponHeadShots?: number;
   /**
@@ -54,9 +54,19 @@ export interface BoardAnswer {
 }
 
 /** LATER 1798 stage 6: one row of `/api/ladder/clans` -- the clans' board as the ladder ranks it (central's `LEADERBOARD_CLANS_ADAPTATION`). */
-export interface ClanRow { pos: number; tag: string | null; name: string; members: number; score: number }
+export interface ClanRow {
+  pos: number; tag: string | null; name: string; members: number; score: number;
+  /** LATER 1894: the clan's wins, losses, W/L and clan matches over the period (central's `BOARD_CLAN_WIN_LOSS_ADAPTATION`); absent from an older central. */
+  wins?: number; losses?: number; wl?: number; games?: number;
+}
+/** LATER 1894: the Clans tab's sorts (central's `CLAN_BYS`): `score` the board's own order. */
+export type ClanBy = 'score' | 'wins' | 'wl';
 /** LATER 1798 stage 6: `/api/ladder/clans`' answer, paged as `/page` (LATER 1894: all time the ladder's, a week or a day central's fold). */
-export interface ClansAnswer { total: number; from: number; count: number; rows: ClanRow[] }
+export interface ClansAnswer {
+  total: number; from: number; count: number; rows: ClanRow[];
+  /** LATER 1894: the sort it answers, W/L's clan-match minimum (null otherwise) and the first counted complete match's start; absent from an older central. */
+  by?: ClanBy; qualifier?: number | null; winsSince?: number | null;
+}
 
 /** `/api/ladder/leaders`' answer: each tab's No. 1 for the period, and the ladder's top 3 with their maps. */
 export interface LeadersAnswer {
@@ -93,10 +103,10 @@ export function weaponsUrl(period: BoardPeriod, api: string = LADDER_API_BASE_AD
 }
 /**
  * LATER 1798 stage 6: `/api/ladder/clans`' URL for a page of the clans' board. LATER 1894: a week or a day adds its
- * `period=`; all time names none (central's default), so its URL is as before.
+ * `period=`; all time names none (central's default), so its URL is as before. LATER 1894: a sort but Score adds `by=`.
  */
-export function clansUrl(from: number, count: number = DEFAULT_COUNT, api: string = LADDER_API_BASE_ADAPTATION, period: BoardPeriod = 'all'): string {
-  return `${api}ladder/clans?from=${from}&count=${count}${period === 'all' ? '' : `&period=${period}`}`;
+export function clansUrl(from: number, count: number = DEFAULT_COUNT, api: string = LADDER_API_BASE_ADAPTATION, period: BoardPeriod = 'all', by: ClanBy = 'score'): string {
+  return `${api}ladder/clans?from=${from}&count=${count}${period === 'all' ? '' : `&period=${period}`}${by === 'score' ? '' : `&by=${by}`}`;
 }
 /** `/api/ladder/find`'s URL for a name. */
 export function findUrl(name: string, api: string = LADDER_API_BASE_ADAPTATION): string {
@@ -124,7 +134,7 @@ function ok<T>(r: { status: number; body: unknown }): T {
 
 export interface BoardAsk { by: BoardBy; period: BoardPeriod; from: number; count?: number; weapon?: string | null }
 /** LATER 1798 stage 6: a page of the clans' board. */
-export interface ClansAsk { from: number; count?: number; /** LATER 1894: default all time. */ period?: BoardPeriod }
+export interface ClansAsk { from: number; count?: number; /** LATER 1894: default all time. */ period?: BoardPeriod; /** LATER 1894: default Score. */ by?: ClanBy }
 
 export interface LadderClient {
   board(ask: BoardAsk): Promise<BoardAnswer>;
@@ -149,6 +159,6 @@ export function ladderClient(fetchJson: LadderFetch = defaultLadderFetch, api: s
       if (!Number.isInteger(found.pos) || found.pos < 1) throw new LadderAnswerError(r.status, 'bad find answer');
       return found;
     },
-    clans: async (a) => ok<ClansAnswer>(await fetchJson(clansUrl(a.from, a.count ?? DEFAULT_COUNT, api, a.period ?? 'all'))),
+    clans: async (a) => ok<ClansAnswer>(await fetchJson(clansUrl(a.from, a.count ?? DEFAULT_COUNT, api, a.period ?? 'all', a.by ?? 'score'))),
   };
 }

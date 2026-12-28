@@ -50,6 +50,8 @@ const HAVE_DISC = DISC !== '' && MAPS.every((m) => existsSync(join(DISC, 'RUN', 
 
 /** `loadMap.ts:1127`'s `ALTERNATE_STATE`, copied (not exported); held to `loadMap`'s output by the alternate check. */
 const ALTERNATE_STATE = /^(vis_)?whats_left$|^parts$|^(beer|radio)_parts$|^nolight$|_off$|_pulse$/i;
+/** `loadMap.ts`'s `RADIO_HOUSING`, copied likewise: a `radio_parts` drawn itself is the radio's body, no debris (its own segment). */
+const RADIO_HOUSING = /(^|[/=])radio_parts$/i;
 const WORLD_MODEL = 'worldmodel';
 /**
  * A twin: a name-hidden placement whose world bbox centre lies within this many map units, in (x, z), of the bbox
@@ -256,7 +258,7 @@ function surveyMap(stem: string, bytes: Uint8Array, defs: readonly TurretDef[] |
   const off = opening.filter((e) => e.deactivate).map((e) => e.path);
   const named = new Set(opening.map((e) => e.path));
   const ruleOf = (path: string): { segment: string; index: number } | null => {
-    for (const m of path.matchAll(/[^/=]+/g)) {
+    for (const m of path.replace(RADIO_HOUSING, '').matchAll(/[^/=]+/g)) {
       if (ALTERNATE_STATE.test(m[0]) && !named.has(path.slice(0, m.index + m[0].length))) return { segment: m[0], index: m.index };
     }
     return null;

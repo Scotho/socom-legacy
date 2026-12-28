@@ -73,7 +73,7 @@ export interface WeaponExchangeDeps {
 export type ExchangeQuickSlots = { binds: InventoryMenu['binds']; assign: InventoryMenu['assign'] };   // not `Pick<>`: this file's `Pick` is @s2u/scene's
 
 /**
- * QSP-3 -- a browser adaptation on the owner's word (QSP.R1, Craig, 2026-12-05, seat redotcom-b1; plan
+ * QSP-3 -- a browser adaptation on the owner's word (QSP.R1, Scotho, 2026-12-05, seat redotcom-b1; plan
  * `docs/plans/2026-12-05-quick-slots-preset.md`), behind `QUICK_SLOTS_PRESET_ADAPTATION`. The original's WEAPON
  * EXCHANGE never reads L1 or L2 (`./weaponSelect` `WEAPON_SELECT_PAD`) and draws no quick tags; its quick slots are set
  * only in the alive R2 menu (`FUN_0021bda0` D:L72629-72660). Here, while it is open, L1 / L2 -- and on the keys Page Up /
@@ -124,7 +124,7 @@ export function padButtonsDown(pad: GamepadLike | null | undefined): Set<PadButt
 }
 
 /**
- * EXCHANGE-STICK -- a browser adaptation on the owner's ruling (Craig, 2026-11-12, seat redotcom-b0, verbatim: "Quick
+ * EXCHANGE-STICK -- a browser adaptation on the owner's ruling (Scotho, 2026-11-12, seat redotcom-b0, verbatim: "Quick
  * QOL - make it so using the left analog stick navigates through menus in the weapon quick select screen (my ruling)",
  * clarified the same minute: "sorry i meant the death weapon screen only, not weapon quick select"). The original's
  * WEAPON EXCHANGE reads the d-pad only (§B3, `menuInputOfPad`); here, while it is open, the pad's left stick is also

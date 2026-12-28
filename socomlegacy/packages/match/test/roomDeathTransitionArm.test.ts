@@ -166,23 +166,22 @@ describe("LATER 1747: a death in a stance change's first half reads the posture 
   // The Codex second read cx-1747 (FAIL high): the original tests the CURRENT play (`FUN_0057d220`, D4:L478054-478067)
   // before the arm, and an accepted flinch REPLACES the play (`FUN_005a2690` D:L460018-460025; the stack cleared,
   // `FUN_0058a4d0`), so a death after a flinch taken during the change's first half no longer sees the transition: the
-  // raw word's row. The port keeps `Walker.action` through its flinch. RED before the fix: the arm still answered stand.
+  // raw word's row. HS-064 part 4: the flinch ends the change on the mover too (`Walker.layHitStance`; *was* kept through it).
   it("a non-lethal hit (a flinch) in the change's first half, then a lethal one: the RAW word's row, crouch -- the flinch replaced the transition (RED: stand)", () => {
     for (const r of DRAWS) {
       const v = victimAt('crouch', 0, 1);
-      v.wound(PART.LARM, 1);
+      v.wound(PART.LARM, 0);
       expect(v.flinched(), 'the flinch taken (the room told it)').toBe(true);
-      const a = v.walker.action;
-      expect(a?.name === 'standToCrouch' && a.seconds !== null && a.t / a.seconds < 0.5, 'still in the change\'s first half on the mover').toBe(true);
+      expect([v.walker.action, v.walker.stance, v.walker.pendingStance], 'the change ended, the way back asked for').toEqual([null, 'crouch', 'stand']);
       const clip = v.kill(PART.BODY, r);
       expect(BODY_LIST.crouch, `draw ${r}`).toContain(clip);
     }
   });
 
-  // The Fable delta re-read (D1) and the Codex re-read cx-1747-fix (F1), both FAIL: the arm's "a flinch since the action
-  // began" must follow the action's IDENTITY, not a start rebuilt from command numbers and elapsed time -- the room's seq
-  // jumps over commands lost past GAP_WAIT while the mover advances once a run command. REDs before the fix.
-  it("a flinch in the change's first half, then LOST commands (a gap past GAP_WAIT), then a lethal hit: still the raw word's row, crouch (RED: stand)", () => {
+  // Built for LATER 1747's "a flinch since the action began", which had to follow the action's identity over commands lost
+  // past GAP_WAIT. Since HS-064 part 4 the flinch ends the change, so that arm decides nothing here: over the same gap the
+  // way back has begun, and the row is the posture IT leaves (the transition arm, not the raw word, which is stand by now).
+  it("a flinch in the change's first half, LOST commands (a gap past GAP_WAIT), then a lethal hit as the way back begins: the posture it leaves, crouch", () => {
     for (const r of DRAWS) {
       const v = victimAt('crouch', 0, 1);
       v.wound(PART.LARM, 0);
@@ -190,8 +189,11 @@ describe("LATER 1747: a death in a stance change's first half reads the posture 
       const before = v.seq();
       v.sendAfterGap(3, 10);
       expect(v.seq(), 'the gap ran: three commands lost').toBe(before + 4);
-      const a = v.walker.action;
-      expect(a?.name === 'standToCrouch' && a.seconds !== null && a.t / a.seconds < 0.5, "still in the change's first half").toBe(true);
+      // This room holds no clips, so its flinch holds no window: the way back has just begun.
+      const back = v.walker.action!;
+      expect([back.name, back.reversed, v.walker.stance]).toEqual(['standToCrouch', true, 'stand']);
+      expect(back.t / back.seconds!, 'in its first half').toBeLessThan(0.5);
+      expect([deathStanceOf(v.walker), deathStanceOf(v.walker, true)], 'the posture left; the raw word would be stand').toEqual(['crouch', 'stand']);
       expect(BODY_LIST.crouch, `draw ${r}`).toContain(v.kill(PART.BODY, r));
     }
   });
@@ -209,11 +211,13 @@ describe("LATER 1747: a death in a stance change's first half reads the posture 
   });
 
   // The Fable re-check's N1: the case that needs the IDENTITY (a recorded flinch on an older action must not disarm a newer
-  // change) -- the flinch-before case passes on the record's -1 alone. A flinch in X's first half, X played out, a new
+  // change) -- the flinch-before case passes on the record's -1 alone. A flinch in X's second half (HS-064 part 4: in the
+  // first the body would go back to where X began), X ended by it, a new
   // change Y pressed, a lethal hit in Y's first half: the posture Y leaves (the arm re-armed by Y's new serial).
-  it("a flinch in change X's first half, X played out, then change Y: a death in Y's first half reads the posture Y leaves (crouch)", () => {
+  it("a flinch in change X's second half, X ended by it, then change Y: a death in Y's first half reads the posture Y leaves (crouch)", () => {
     for (const r of DRAWS) {
-      const v = victimAt('crouch', 0, 1);                           // X: stand -> crouch, a tick in
+      const v = victimAt('crouch', 0, 24);                          // X: stand -> crouch, 0.4 s of 0.6 in
+      expect(v.walker.action?.name).toBe('standToCrouch');
       v.wound(PART.LARM, 0);
       expect(v.flinched()).toBe(true);
       v.drive(Math.round(2.5 * TICK_HZ), 0, null);                  // X played out

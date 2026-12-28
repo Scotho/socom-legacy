@@ -532,17 +532,12 @@ nothing) and its camera read no `camera_effects`, so the view and the pick never
 
 Not built, and said: the first-person and scope view (`WalkMode.follow`'s head branch, and `noteTick`'s) places its eye
 and look from the walker, not from `view()`, so it does not jiggle; in the original the multiply follows every mode
-(D:L142020, after the mode switch). That path is walk.ts's, outside this task: LATER 1246's remainder. The room's shot
-cone (match `room.ts`, viewer `net/shotCone.ts`) reproduces the look with no jiggle: a claim on the jiggled look at full
-amplitude (yaw 0.026, pitch 0.052 degrees off) was taken in the room's claim harness at 60 u (a scratch copy of
-`roomAtClaim.test.ts`'s harness, not committed; refusal begins between 0.5 and 2 degrees of yaw and between 0.2 and 1
-degree of pitch there), so the room needs no change for it.
+(D:L142020, after the mode switch). That path is walk.ts's, outside this task: LATER 1246's remainder.
 
 **LATER 1251 (2026-11-19).** The head's view and the scope now carry the same turn: `walk.ts` `follow()`'s head branch
 turns its look (the placed and drawn aim, the shot's and the use pick's) and `noteTick`'s head branch its far, by
 `cameraEffectsTurn` through `turnLook`, the eye unmoved -- `FUN_002998f0` multiplies the node into the view after the mode
-switch, every mode alike (D:L142020-142024). `viewer/test/headViewSway.test.ts` (unit test). The shot cone's slack takes the
-head view's turn as it takes the third person's (the 1246 review: at most 8.7e-4 against the 2 px slack).
+switch, every mode alike (D:L142020-142024). `viewer/test/headViewSway.test.ts` (unit test).
 
 ## Review
 

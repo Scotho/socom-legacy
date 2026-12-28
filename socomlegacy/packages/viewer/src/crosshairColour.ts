@@ -7,9 +7,10 @@ import { pageSettings } from './pageStore';
  *
  * The original draws the reticle's four arms -- white bitmaps -- in a colour of its own (`./reticle` `GAME_COLOUR`,
  * `FUN_00215c10`): (200, 200, 24) at rest, green on a teammate, red on an identified enemy, grey over a blocked muzzle, a
- * climb or a rocket not yet armed, black with nothing left to fire. This setting replaces the resting colour alone, by the
- * same tint (`Reticle.setRestTint`): every other colour is the game's signal and is drawn as the game draws it, whichever
- * colour is chosen. `original`, the default, hands the reticle no tint of its own -- the game's picture, unchanged.
+ * climb or a rocket not yet armed, dark grey (24, 24, 24; LATER 2040) with nothing left to fire. This setting replaces
+ * the resting colour alone, by the same tint (`Reticle.setRestTint`): every other colour is the game's signal and is
+ * drawn as the game draws it, whichever colour is chosen. `original`, the default, hands the reticle no tint of its own
+ * -- the game's picture, unchanged.
  *
  * What it does not touch: the ring and the dot (untinted in the original), the scope's and the binoculars' bitmaps, the
  * throw meter (its own colours, `./reticle` `meterTint`), the target's name and bar, and anything a room or another player

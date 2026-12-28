@@ -17,14 +17,16 @@ import { Accuracy, airBloomFeed, CARRIED_FALL_Y_READING, movementSize, TICK, typ
 
 const still: AccuracyInput = { stance: 'stand', velocity: [0, 0, 0], airborne: false, yawRate: 0, pitchRate: 0, zoomState: 0 };
 
-function flatWalker(): Walker {
+/** A flat floor to the grid's edge; `half`: a ledge of that half width, with ground 300 below it. */
+function flatWalker(half?: number): Walker {
   const params: GridParams = { atomCount: 8192, posts: 16, cellDim: 200, cellsX: 10, cellsZ: 10, originX: -1000, originZ: -1000 };
-  const floor: WorldPoly = {
+  const slab = (y: number, h: number): WorldPoly => ({
     modelName: 'worldmodel', path: 'worldmodel/floor', region: 0, ditype: 3, material: 25, ptcount: 4, cameratype: 0,
-    points: Float32Array.from([-1000, 0, 1000, 1000, 0, 1000, 1000, 0, -1000, -1000, 0, -1000]),
-  };
-  const owners: CollisionOwner[] = [{ modelName: 'worldmodel', path: 'worldmodel/floor0', first: 0, count: 1 }];
-  const w = new Walker(groundGrid(packGround(params, [floor], owners)));
+    points: Float32Array.from([-h, y, h, h, y, h, h, y, -h, -h, y, -h]),
+  });
+  const floors = half === undefined ? [slab(0, 1000)] : [slab(0, half), slab(-300, 1000)];
+  const owners: CollisionOwner[] = floors.map((_, i) => ({ modelName: 'worldmodel', path: `worldmodel/floor${i}`, first: i, count: 1 }));
+  const w = new Walker(groundGrid(packGround(params, floors, owners)));
   w.place(0, 20, 0);
   w.settle();
   return w;
@@ -52,13 +54,41 @@ describe('AS-34 L78: the airborne bloom reads the carried vector (r0004 body +0x
     expect(a.state().target).toBeCloseTo(Math.min(26, (c.x * c.x + c.z * c.z) / 65), 9);
   });
 
-  it('a traversal\'s fall and a standing jump are no running jump: the body keeps its velocity, the y is the reading', () => {
+  it('a run off a ledge: the fall\'s body counts nothing, the carried speed alone sizes the crosshair', () => {
+    // The fall (action 9) writes minus the fall speed to the body's y (r0004 FUN_00552790 D4:L455092-455109), and the tick
+    // puts the clip root's own back before the bloom reads it (saved D4:L455067-455073, restored FUN_0054cf30
+    // D4:L454201-454206), because the clip, `seal_runningjump_in_air`, is `looped` 0 with no `UseVelY` (motion.rdr); its
+    // root is one fixed key, so 0.
+    const w = flatWalker(100);
+    let guard = 0;
+    while (!w.airborne && guard++ < 600) w.tick({ forward: 1, right: 0, boost: false });
+    expect(w.airborne, 'off the floor\'s edge').toBe(true);
+    for (let i = 0; i < 4; i++) w.tick({ forward: 1, right: 0, boost: false });
+    expect(w.action?.name).toBe('fall');
+    const c = w.carriedAir, speed = Math.hypot(c.x, c.z);
+    expect(c.runningJump).toBe(false);
+    expect(speed).toBeGreaterThan(RUNNING_JUMP_SPEED);
+    expect(w.state.vy, 'the control: it is falling').toBeLessThan(-1);
+    const feed = airBloomFeed(w.state, c);
+    expect(feed).toEqual({ velocity: [0, 0, 0], carried: [c.x, CARRIED_FALL_Y_READING, c.z] });
+    expect(movementSize(HELD_RIFLE.stances.stand, { ...still, airborne: true, ...feed })).toBeCloseTo(speed * speed / 65, 9);
+  });
+
+  it('a knocked-down fall keeps the body\'s velocity: its clip carries `UseVelY`, so the original counts the fall', () => {
+    const w = flatWalker();
+    expect(w.knock([20, 40, 0], 'fallForward')).toBe(true);
+    for (let i = 0; i < 4; i++) w.tick({ forward: 0, right: 0, boost: false });
+    expect(w.airborne).toBe(true);
+    expect(airBloomFeed(w.state, w.carriedAir).velocity).toEqual([w.state.vx, w.state.vy, w.state.vz]);
+  });
+
+  it('a traversal\'s fall and a standing jump are no running jump: the fall\'s body counts nothing, the y is the reading', () => {
     const w = flatWalker();
     w.setAirborne(true, -5);
     expect(w.airborne).toBe(true);
     expect(w.carriedAir.runningJump).toBe(false);
     const feed = airBloomFeed(w.state, w.carriedAir);
-    expect(feed.velocity).toEqual([w.state.vx, w.state.vy, w.state.vz]);
+    expect(feed.velocity).toEqual([0, 0, 0]);                        // let go of a climb: `Jump fall`, as off a ledge
     expect(feed.carried).toEqual([w.carriedAir.x, CARRIED_FALL_Y_READING, w.carriedAir.z]);
     const s = flatWalker();
     expect(s.jump()).toBe(true);                                     // standing: the Jump action on the floor

@@ -1,4 +1,5 @@
 import type { DestructionDebris, Vec3 } from './effects';
+import { STILL_AIR } from './wind';
 
 /**
  * LATER 850 (research 210 s6.2): the fragments a `DESTRUCTION_SOURCE` throws -- a broken pane's own triangles, split and
@@ -50,15 +51,16 @@ export const GLASS_FRAGMENT_ALPHA = 100;
  */
 export const GLASS_FRAGMENT_SEED_PLACEHOLDER = 1;
 
-/**
- * GLASS_FRAGMENT_WIND_PLACEHOLDER: the vector a fragment's drag pulls its velocity toward -- the world's
- * (`DAT_0045c380`) +0xc0..+0xc8 times the descriptor's +0x40 (1.0, `FUN_00328e90` D:L226262), `FUN_003271d0`
- * D:L225244-225247. The world's constructor (`FUN_00320310` D:L221283, `FUN_0031b130`) leaves those three words unset
- * and no writer is read [placeholder: none, (0, 0, 0)]. Only a debris with a drag reads it, and no command 29 on the
- * disc has one: +0x3c is 0 on all eleven (MP1's three `snow_window01..03`; the `breakapane` of MP2, MP71, MP73, M53,
- * M61, M63, M81 and M82; research 210 s6.1).
+/*
+ * The wind a fragment's drag pulls its velocity toward (`FUN_003271d0` D:L225244-225247): the world's (`DAT_0045c380`)
+ * +0xc0..+0xc8 times the descriptor's +0x40 (1.0, `FUN_00328e90` D:L226262) -- the world's wind, made by its constructor's
+ * reset (`FUN_00320310` D:L221283 calls `FUN_0031b130`) and written by its tick every world update (`FUN_0031b350`
+ * D:L218362-218466, from D:L220544): `./wind` (PARTICLE-WIND, research 89 s25). Was a named placeholder,
+ * (0, 0, 0), when no writer was read; replaced: the caller hands the world's wind in, still air (`STILL_AIR`) when it
+ * has none. Only a debris with a drag reads it, and no command 29 on the disc has one: +0x3c is 0 on all eleven (MP1's
+ * three `snow_window01..03`; the `breakapane` of MP2, MP71, MP73, M53, M61, M63, M81 and M82; research 210 s6.1) -- so
+ * the wind moves no fragment the disc throws.
  */
-export const GLASS_FRAGMENT_WIND_PLACEHOLDER: Readonly<Vec3> = [0, 0, 0];
 
 /**
  * GLASS_FRAGMENT_START_ROTATION_READING: a fragment's rotation when thrown. `FUN_003271d0` adds `spin x step` to the
@@ -256,7 +258,7 @@ export function glassDragFactor(x: number): number {
  * toward the wind by `glassDragFactor` (D:L225243-225279).
  */
 export function stepGlassFragment(f: GlassFragment, step: number, debris: DestructionDebris,
-  wind: Readonly<Vec3> = GLASS_FRAGMENT_WIND_PLACEHOLDER): void {
+  wind: Readonly<Vec3> = STILL_AIR): void {
   if (!f.alive) return;
   const dt = F(step);
   f.age = F(f.age + dt);
@@ -282,9 +284,9 @@ export class GlassFragments {
     for (const fragment of made) this.flying.push({ fragment, debris });
     return made;
   }
-  /** One tick for every fragment; the hidden ones freed. */
-  step(dt: number): void {
-    for (const f of this.flying) stepGlassFragment(f.fragment, dt, f.debris);
+  /** One tick for every fragment, each drag pulled toward the world's `wind` (`./wind`; still air if none); the hidden ones freed. */
+  step(dt: number, wind: Readonly<Vec3> = STILL_AIR): void {
+    for (const f of this.flying) stepGlassFragment(f.fragment, dt, f.debris, wind);
     for (let i = this.flying.length - 1; i >= 0; i--) if (!this.flying[i]!.fragment.alive) this.flying.splice(i, 1);
   }
 }

@@ -111,14 +111,14 @@
       <div id="panel-body" class="s2u-overlay__body">
       <!--
         PLAYERS ONLINE (owner, 2026-09-29: "At the top just remove 'redotcom · SOCOM II multiplayer' and replace it with a
-        PLAYERS ONLINE count"; `./src/playersOnline.ts`): the players -- not the watchers -- in the shared server's
+        PLAYERS ONLINE count"; `./src/playersOnline.ts`): the players -- not the watchers -- in this site's
         matches (the local server's when Online is Local), read from its public `/rooms` about every 20 s while the page
         is visible. A dash while the count is not known (the server not answering), never 0. The system's kicker (upper
         case by its type); the figure is the system gold, tabular. Not live: a figure that ticks every 20 s would talk
         over the page for a screen reader, and it is read with the panel. A build with multiplayer off
         (`VITE_S2U_MULTIPLAYER=off`, the site's; `./src/multiplayer.ts`) makes it the plain product title (`SINGLE_PLAYER_KICKER`), no count.
       -->
-      <p id="panel-kicker" class="s2u-kicker" title="Players in a match on the match server right now: the shared one, or this machine&rsquo;s when Online is Local. Watchers are not counted. Updates every 20 seconds.">Players online <span id="players-online">&ndash;</span></p>
+      <p id="panel-kicker" class="s2u-kicker" title="Players in a match on the match server right now: this site&rsquo;s, or this machine&rsquo;s when Online is Local. Watchers are not counted. Updates every 20 seconds.">Players online <span id="players-online">&ndash;</span></p>
       <!--
         The page's mode (owner, 2026-09-29; `./src/features.ts`): Explore, the map viewer and its free camera, or Play --
         on the map as a SEAL: the walk, the rifle, the HUD, the Mouse look and Sound sections and the touch buttons (every
@@ -215,7 +215,7 @@
         </div>
       </section>
       <!--
-        Online (owner, 2026-09-29; `./src/online.ts`): Off, the single page; Shared, the public match server; Local, the
+        Online (owner, 2026-09-29; `./src/online.ts`): Off, the single page; Local, the
         server `npm start -w @s2u/central` runs on this machine -- offered on a local page only (`Ui.offerLocal` removes it
         elsewhere, owner 2026-09-29). In Play the page joins as a player, in Explore as a spectator (Space the next
         player, V the free camera). The URL's `mp` / `server=` override it on load, until the visitor picks a choice here,
@@ -232,7 +232,6 @@
         <p class="s2u-field__note panel-info__tip" id="online-note" role="note" hidden>Join the map&rsquo;s match on a server. Off plays on your own.</p>
         <div id="online" class="s2u-tabs" role="group" aria-labelledby="online-label" aria-describedby="online-note">
           <button type="button" class="s2u-tab" data-online="off" aria-pressed="true" title="No server: this page on its own. The default.">Off<span class="s2u-tab__what">on your own</span></button>
-          <button type="button" class="s2u-tab" data-online="shared" aria-pressed="false" title="The public match server, mp.socomunzipped.com.">Shared<span class="s2u-tab__what">public server</span></button>
           <button type="button" class="s2u-tab" data-online="local" aria-pressed="false" title="A match server on this machine (npm start -w @s2u/central, port 8787).">Local<span class="s2u-tab__what">this machine</span></button>
         </div>
         <p id="online-state" class="s2u-status" role="status" aria-live="polite"><span id="online-lamp" class="s2u-lamp s2u-lamp--small" aria-hidden="true"></span> <span id="online-text">single player: no server</span><span id="online-retry" aria-live="off"></span></p>

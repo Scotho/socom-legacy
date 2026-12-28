@@ -15,7 +15,8 @@ import { poly, scene } from './parity/world';
 function ramp(height: number, degrees: number, ditype = 3) {
   const run = height / Math.tan((degrees * Math.PI) / 180);
   // A floor 30 under the ramp's low edge (x 0): the walk-off has a floor to fall to (the probe's), not a floorless crack.
-  const q = scene([poly('slope', [0, 0, -20, run, height, -20, run, height, 20, 0, 0, 20], ditype), poly('below', [-80, -30, -40, 0, -30, -40, 0, -30, 40, -80, -30, 40], 3)]);
+  // Both wound with their own normal up, as the disc's ground is: the down probe is one-sided on a node (research 281 s8).
+  const q = scene([poly('slope', [0, 0, -20, 0, 0, 20, run, height, 20, run, height, -20], ditype), poly('below', [-80, -30, -40, -80, -30, 40, 0, -30, 40, 0, -30, -40], 3)]);
   expect(q.walker.place(run * 0.5, height * 0.5 + 1, 0)).toBe(true);
   return q;
 }

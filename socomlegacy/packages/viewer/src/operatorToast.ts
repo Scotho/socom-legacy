@@ -27,6 +27,8 @@ export const SAY_TOAST_LINES_ADAPTATION = 6;
 
 /** The z-index of the page's toasts: above the loading screen (19000), below the server-update alert (20001). */
 const SAY_TOAST_Z = 20000;
+/** Private notices must be visible before acknowledgement, even while the invite or Skip Menus cover fades. */
+const PRIVATE_TOAST_Z = 2147483001; // One above #lobby-link-cover in lobbyLinkCover.css.
 /** The `sessionStorage` key of the says closed (or withdrawn) in this tab: their ids, a JSON array. */
 const CLOSED_IDS_SLOT = 's2u.operatorSay.closed';
 /** The ids kept in that key at most (the newest): a long session never grows it without bound. */
@@ -36,6 +38,9 @@ const LINE_HEIGHT = 1.35;
 export interface OperatorToast {
   /** A say the page takes (`saysFor`): shown now, queued behind the open one, or nothing when seen, queued or closed already. */
   show(say: Say): void;
+  /** Confirm a login batch only after each panel has had a visible frame to paint. */
+  showLogin(batch: readonly Say[]): Promise<boolean>;
+  clearAccount(): void;
   /** A say withdrawn: closed if open (the next queued shown), dropped if queued, remembered; an unknown id remembered only. */
   withdraw(id: number): void;
   /** The panel and every listener removed. */
@@ -116,6 +121,9 @@ function readClosed(remember: SayMemory | null): number[] {
 export function operatorToast(doc: Document, pad: CrossPad, remember: SayMemory | null): OperatorToast {
   const closed = new Set<number>(readClosed(remember));
   const queue: Say[] = [];
+  let login: { remaining: number; finish(shown: boolean): void } | null = null;
+  let stopPaint: (() => void) | null = null;
+  let disposed = false;
   let current: Say | null = null;
   let panel: HTMLElement | null = null;
   let offCross: (() => void) | null = null;
@@ -130,14 +138,50 @@ export function operatorToast(doc: Document, pad: CrossPad, remember: SayMemory 
     if (e.key !== 'Escape' && e.code !== 'Escape') return;
     e.preventDefault();
     e.stopImmediatePropagation();                     // the toast first; the menu under it at the next press
-    close();
+    if (!e.repeat) close();
   };
   const take = (): void => {
+    stopPaint?.();
+    stopPaint = null;
     panel?.remove();
     panel = null;
     offCross?.();
     offCross = null;
     win?.removeEventListener('keydown', onKey, true);
+  };
+  // The first animation callback runs before paint. Keep the panel in a visible document
+  // until the next frame. Hiding the tab starts the check over, even between callbacks.
+  const waitForPaint = (target: HTMLElement): void => {
+    if (!win) return;
+    let frame: number | undefined;
+    let first: boolean;
+    const step = (): void => {
+      frame = undefined;
+      if (panel !== target || doc.visibilityState !== 'visible') return;
+      if (!target.isConnected) { clearAccount(); return; }
+      if (first) {
+        first = false;
+        frame = win.requestAnimationFrame(step);
+        return;
+      }
+      stopPaint?.();
+      stopPaint = null;
+      if (login && --login.remaining === 0) {
+        login.finish(true);
+        login = null;
+      }
+    };
+    const restart = (): void => {
+      if (frame !== undefined) win.cancelAnimationFrame(frame);
+      first = true;
+      frame = doc.visibilityState === 'visible' ? win.requestAnimationFrame(step) : undefined;
+    };
+    stopPaint = () => {
+      if (frame !== undefined) win.cancelAnimationFrame(frame);
+      doc.removeEventListener('visibilitychange', restart);
+    };
+    doc.addEventListener('visibilitychange', restart);
+    restart();
   };
   const draw = (s: Say): void => {
     const p = doc.createElement('div');
@@ -149,7 +193,7 @@ export function operatorToast(doc: Document, pad: CrossPad, remember: SayMemory 
     p.style.cssText = 'position:fixed;left:50%;bottom:18%;transform:translateX(-50%);box-sizing:border-box;width:max-content;'
       + 'max-width:60vw;padding:12px 16px;background:#000e11;color:#e7eef2;border:1px solid #c4a04a;'
       + `font:16px/${LINE_HEIGHT} system-ui,sans-serif;text-align:left;cursor:pointer;pointer-events:auto`;
-    p.style.zIndex = String(SAY_TOAST_Z);
+    p.style.zIndex = String(s.id < 0 ? PRIVATE_TOAST_Z : SAY_TOAST_Z);
     p.style.borderLeftWidth = s.severity >= 1 ? '6px' : '1px';   // `--warn` (SAY_WARN_SEVERITY_ADAPTATION): the accent
     const text = doc.createElement('div');
     text.setAttribute('data-operator-say-text', '');
@@ -164,6 +208,8 @@ export function operatorToast(doc: Document, pad: CrossPad, remember: SayMemory 
     p.addEventListener('click', (e) => { e.stopPropagation(); close(); });   // OK, or a click or tap anywhere on it
     doc.body.appendChild(p);
     panel = p;
+    // showLogin clears previous private notices and queues the whole batch before any later live messages.
+    if (login && s.id < 0) waitForPaint(p);
   };
   const next = (): void => {
     current = queue.shift() ?? null;
@@ -173,14 +219,32 @@ export function operatorToast(doc: Document, pad: CrossPad, remember: SayMemory 
     win?.addEventListener('keydown', onKey, true);
   };
   function close(): void {
-    if (!current) return;
+    if (!current || stopPaint) return;
     keep(current.id);
     log('closed', current.id);
     take();
     current = null;
     next();
   }
+  const clearAccount = (): void => {
+    login?.finish(false);
+    login = null;
+    // modMessageSay reserves negative ids for private login and live messages.
+    for (let i = queue.length - 1; i >= 0; --i) if (queue[i]!.id < 0) queue.splice(i, 1);
+    if (current && current.id < 0) { take(); current = null; next(); }
+  };
   return {
+    clearAccount,
+    showLogin(batch) {
+      if (disposed || !batch.length || !win?.requestAnimationFrame) return Promise.resolve(false);
+      clearAccount();
+      // A failed ack may reissue previously closed messages. The server owns this batch.
+      return new Promise<boolean>(finish => {
+        login = { remaining: batch.length, finish };
+        queue.push(...batch);
+        if (!current) next();
+      });
+    },
     show(s) {
       if (closed.has(s.id) || current?.id === s.id || queue.some((q) => q.id === s.id)) return;
       log(`show${s.game !== undefined ? ` (game ${s.game})` : ' (all)'}`, s.id);
@@ -194,7 +258,11 @@ export function operatorToast(doc: Document, pad: CrossPad, remember: SayMemory 
       if (current?.id === id) close();
       else keep(id);
     },
-    dispose() { take(); current = null; queue.length = 0; },
+    dispose() {
+      disposed = true;
+      take(); current = null; queue.length = 0;
+      clearAccount();
+    },
     open: () => current,
   };
 }

@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { buildGrid, DEFAULT_RIFLE, GAME_FRAME_DT, type CollisionOwner, type Grid, type GridParams, type WeaponRecord, type WorldPoly } from '@s2u/scene';
 import { fireInterval, roundsPerPull } from '../src/accuracy';
@@ -34,16 +37,18 @@ function rig(record: WeaponRecord, rings: readonly number[], o: { mode?: number;
   const air = { on: false };
   /** The firearm the item in the hand (`FireSource.inHand`): false while a grenade or the launcher is up. */
   const hand = { on: true };
+  /** A02 (r0004 `FUN_005c7ce0`): the page's own body alive (`FireSource.alive`): false from its death to its respawn. */
+  const body = { alive: true };
   const events: FireEvent[] = [];
   const grid = world([wallAt(-600)]);
-  const fire = new Fire({ grid: () => grid, aim: () => ({ eye: [0, 20, 0] as V3, far: [0, 20, -1000] as V3 }), airborne: () => air.on, inHand: () => hand.on }, record, undefined, () => 0.5);
+  const fire = new Fire({ grid: () => grid, aim: () => ({ eye: [0, 20, 0] as V3, far: [0, 20, -1000] as V3 }), airborne: () => air.on, inHand: () => hand.on, alive: () => body.alive }, record, undefined, () => 0.5);
   if (o.mode !== undefined) fire.setGun(gunOf(o.mode));
   if (o.online) fire.setNetRefill({ respawn: false });
   fire.takeWeapon(record, rings);
   fire.subscribe((e) => events.push(e));
   const types = (): string[] => events.map((e) => e.type).filter((t) => t !== 'round');
   const frames = (n: number): void => { for (let i = 0; i < n; i++) fire.update(DT); };
-  return { fire, events, air, hand, types, frames };
+  return { fire, events, air, hand, body, types, frames };
 }
 
 describe('LATER 179: the last round of a firearm of one projectile arms no reload (FUN_005c5340 D:L479296-479300)', () => {
@@ -226,5 +231,90 @@ describe('LATER 179\'s review F1: the dry branch is the hand\'s item\'s -- a sto
     r.hand.on = true;
     r.fire.update(GAME_FRAME_DT);
     expect(r.types()).toEqual(['dry', 'dry', 'dry', 'reloadStart']);
+  });
+});
+
+/**
+ * A02 (r0004, OT.R97; `KIT_DRY_BRANCH_LIVING_PLAYER_READING`, research 312 §11; reading, pending review): r0004's kit
+ * tick `FUN_005c7ce0` asks two more things before the dry branch's click, its reload and its count (D4:L518375-518382):
+ * the body's alive bit (`+0xe1` bit 0x10, body at kit `+0x830`) and the controller's IsPlayer (vtable `+0x2c` of the
+ * controller at body `+0xc0`). Refused, the branch does nothing -- no click, no `FUN_005c9f60`, the count `kit+0x818` not
+ * raised (D4:L518382-518398) -- and asks again next frame. r0001, superseded by r0004 (OT.R97): `FUN_005c0fd0`
+ * D:L476616-476633 ran it for any body. The page's fire core is its own SEAL's alone (IsPlayer held by structure:
+ * the "A02 pins" below); the alive bit is `FireSource.alive`.
+ */
+describe('A02: r0004\'s dry branch needs a living body (FUN_005c7ce0 D4:L518375-518382)', () => {
+  it('online, the Mark 23 fired dry and the body dead: no click and no refill while dead; alive again, the click and the refill (the unpressed path)', () => {
+    const r = rig(MARK_23, [1, 12], { mode: 1, online: true });
+    r.fire.pull(); r.fire.update(GAME_FRAME_DT); r.fire.update(GAME_FRAME_DT);   // the round at the second read
+    r.fire.release();
+    r.body.alive = false;
+    r.frames(5);
+    expect(r.types()).toEqual([]);
+    expect(r.fire.state().magazine).toMatchObject({ rounds: 0, reloading: false });
+    r.body.alive = true;
+    r.fire.update(GAME_FRAME_DT);
+    expect(r.types()).toEqual(['dry', 'reloadStart']);
+    expect(r.fire.state().magazine).toMatchObject({ rounds: 12, reloading: true });
+  });
+
+  it('offline, a dry trigger held on a dead body: no click and no reload, the count not raised -- alive while still held, the click and the reload', () => {
+    const r = rig(DEFAULT_RIFLE, [0, 30], { mode: 1 });
+    r.body.alive = false;
+    r.fire.pull();
+    r.frames(6);
+    expect(r.types()).toEqual([]);
+    expect(r.fire.state().magazine).toMatchObject({ rounds: 0, reloading: false });
+    r.body.alive = true;                                                           // the count still 0: the pressed path open
+    r.fire.update(GAME_FRAME_DT);
+    expect(r.types()).toEqual(['dry', 'reloadStart']);
+  });
+
+  it('offline, nothing to take: a dead body\'s held trigger clicks nothing and leaves the count at 0, so the living one\'s next frame still clicks once', () => {
+    const r = rig(DEFAULT_RIFLE, [0], { mode: 1 });
+    r.body.alive = false;
+    r.fire.pull();
+    r.frames(6);
+    expect(r.types()).toEqual([]);
+    r.body.alive = true;
+    r.frames(6);
+    expect(r.types()).toEqual(['dry']);                                            // one click a press (D4:L518396-518397)
+  });
+
+  it('absent `alive` (an instrument with no body): the branch as before', () => {
+    const grid = world([wallAt(-600)]);
+    const fire = new Fire({ grid: () => grid, aim: () => ({ eye: [0, 20, 0] as V3, far: [0, 20, -1000] as V3 }) }, DEFAULT_RIFLE, undefined, () => 0.5);
+    fire.setGun(gunOf(1));
+    fire.takeWeapon(DEFAULT_RIFLE, [0, 30]);
+    const seen: string[] = [];
+    fire.subscribe((e) => { if (e.type !== 'round') seen.push(e.type); });
+    fire.pull();
+    for (let i = 0; i < 3; i++) fire.update(GAME_FRAME_DT);
+    expect(seen).toEqual(['dry', 'reloadStart']);
+  });
+});
+
+/**
+ * A02's pins (source text only, no behaviour: the first green from the start, the port meeting r0004's outcome by its
+ * structure; the second green since the page lends the alive bit; research 312 §11):
+ * - IsPlayer (D4:L518377-518382) and the IsRemote skip of the two automatic fire-mode cycles (vtable `+0x34`,
+ *   D4:L518425-518431 and D4:L518438-518457; then bit 0x04 of the kit's first byte cleared, D4:L518484-518490): the page
+ *   steps a fire core for its own SEAL alone -- `./matchFirearm` builds the one `Fire` (and the Xbox prototype its own
+ *   `FireCore`, `./xboxPrototype/combatRuntime`; each is lent the body's alive bit, `FireSource.alive` -- the prototype's
+ *   since A02's fold F1, its behaviour test `xboxDeadDryBranch.test.ts`), the others' bodies (`./remotePlayers`, `./remotePresentation`, `./remotePoseRules`) hold no fire core and
+ *   no mode cycle, so no remote body is clicked, reloaded or cycled on a page.
+ */
+describe('A02 pins: no page steps another body\'s kit (r0004 FUN_005c7ce0 D4:L518377-518382, D4:L518425-518490)', () => {
+  const src = (f: string): string => readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src', f), 'utf8');
+  it('the others\' bodies hold no fire core and step no fire mode', () => {
+    for (const f of ['remotePlayers.ts', 'remotePresentation.ts', 'remotePoseRules.ts']) {
+      const text = src(f);
+      expect(text, f).not.toMatch(/new (Fire|FireCore)\(|from '\.\/fire(Core)?'|nextFireMode|pickupFireMode|originalSpawnFireMode/);
+    }
+  });
+  it('the page\'s one Fire is its own SEAL\'s, given the body\'s alive bit', () => {
+    const text = src('matchFirearm.ts');
+    expect(text.match(/new Fire\(/g)?.length).toBe(1);
+    expect(text).toMatch(/alive: \(\): boolean => !walk\.isDead\(\)/);
   });
 });

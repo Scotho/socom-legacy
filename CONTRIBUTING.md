@@ -1,12 +1,15 @@
 # Contributing to SOCOM Legacy
 
+**Only want to report a bug?** Use the [bug form](https://github.com/Scotho/socom-legacy/issues/new/choose). You don't need
+the rest of this page.
+
 SOCOM Legacy ports SOCOM U.S. Navy SEALs II to the browser one to one. Parity with the original is the bar, and
 validation is how sure we are of it. This page is what a contributor needs; the first rule decides most reviews.
 
 ## Where to send a change
 
-A pull request to this repository, from a branch here or from your fork; one feature or fix per pull request. **Base
-it on the latest release tag**: the newest `v*` tag (`git tag --sort=-v:refname | head -1`), not `main`, which can sit
+A pull request to this repository, from your fork; one feature or fix per pull request. **Base
+it on the latest release tag**: the newest `v*` tag (the first line of `git tag --sort=-v:refname`), not `main`, which can sit
 ahead of the tag after a merged pull request. If a release lands while yours is open, rebase onto the new tag
 before the review, so the review reads your change against the code it will land on. Questions before you start, or
 an area you want to work on: ask on [Discord](https://discord.gg/RrtTEdvECV).
@@ -32,28 +35,45 @@ The whole rule is [`socomlegacy/docs/MISSION.md#the-parity-rule`](socomlegacy/do
 
 ## The Forge
 
-The Forge's interface belongs to its contributor-owner (the maintainers' ruling of 2026-11-07): editor keys, docks,
-tabs, gizmos and looks are theirs to shape, and a change there is reviewed as an adaptation. What a placed object
+The Forge's interface belongs to one contributor: editor keys, docks, tabs, gizmos and looks are theirs to shape (ask on
+[Discord](https://discord.gg/RrtTEdvECV)), and a change there is reviewed as an adaptation. What a placed object
 does in Play -- a door, a spawn, an objective, a rule -- is game behaviour under the parity rule, with its source.
+
+## Local setup
+
+The [setup guide](socomlegacy/docs/SETUP.md) covers the client, Central, Host and Match. For a multiplayer change,
+include the mode you ran, what each player saw and any checks you skipped.
 
 ## Quick checks while you work
 
 From `socomlegacy/`, cheapest first; none of them needs a disc (a test that needs one skips and says so):
 
-```sh
-npx vitest run packages/scene/test/weapons.test.ts       # one test file
-npx vitest run --project @s2u/gs                         # one package's tests (its package.json name)
-npx tsc --noEmit -p tools                                # one part's typecheck
-```
+| Command | What it runs |
+|---|---|
+| `npx vitest run packages/scene/test/weapons.test.ts` | one test file |
+| `npx vitest run --project @s2u/gs` | one package's tests (its package.json name) |
+| `npx tsc --noEmit -p tools` | one part's typecheck |
 
 The whole of it is `npm run typecheck`, `npm test` and `npm run build` from the root. With no disc the
 disc-backed tests skip and say so; a skip is never a pass.
+
+On a smaller or busy PC, `npm test` can end with `Timeout calling "onTaskUpdate"`. That's an error of the test runner, not a failing
+test: the summary lists it as an error and doesn't count it under the failed tests. The run isn't complete, though: the last three
+test files and the `shared` tests may not have started. Run them from the root:
+
+```bash
+npm test -w @s2u/socomlegacy -- packages/match/test/blastBroadPhaseBench.devdisc.test.ts packages/match/test/replaySweepBound.test.ts packages/viewer/test/console/unifiedController.test.ts
+npm test -w shared
+```
+
+Central's own tests aren't in this repository yet. We run Central's tests after a contribution is merged here and before it goes into a release: see
+[the note](NOTE.md).
 
 ## What review checks
 
 - `npm run typecheck` clean, and `npm test` and `npm run build` green **on the final commit** of the pull request,
   not an earlier one -- paste the runs; a skipped test is said, never a pass. The browser specs cannot be run from
-  this repository (it carries the specs but not their Playwright configuration): the maintainers run them when your
+  this repository (it carries only some of the specs, and not their main Playwright configuration): the maintainers run them when your
   pull request is imported.
 - A failing test first: the red run and the green run in the description.
 - No `any`. Forge tests that mount the real page take a 90 s timeout (their cold import is slow).
@@ -65,11 +85,10 @@ disc-backed tests skip and say so; a skip is never a pass.
 ## How a pull request lands
 
 This repository is published from the project's private working repository, one release at a time. Your pull request
-is reviewed here and merged once accepted. It is then imported onto a private branch with your commits and authorship
-intact (each commit gains an `Imported-From: <repo> <sha>` trailer), run against the parts the export does not carry
-(the central and match servers), and landed after our full verification run: typecheck, tests, build and the browser
-specs. Fixes the maintainers make land on top, under their own names, and the next release's export brings the final
-form back here.
+is reviewed here and merged once accepted. It is then imported onto a private branch with your authorship
+intact (a pull request that holds merge commits comes in as one commit; each commit gains an `Imported-From: <repo> <sha>` trailer), checked with the project's hosted services
+and landed after the full typecheck, tests, build and browser specs. Maintainers add any fixes under their own
+names. The next release brings the final version back here.
 
 ## Never in a pull request
 
@@ -80,8 +99,8 @@ credit and notice kept.
 
 ## Your first contribution
 
-Follow the README's Quickstart, load your disc and play a round offline; open `/testroom` to see any map under its
-diagnostic views. Then pick an issue labelled `good first issue`, or a `_PLACEHOLDER` in an area you like: its
+Follow the README's Quickstart, load your disc, then open `http://localhost:5173/testroom?mode=play` to walk any
+map alone and see it under its diagnostic views. Then pick an open issue, or a `_PLACEHOLDER` in an area you like: its
 research note says what is known and what would settle it. Read the value from the original, write the test that
 fails with today's value, make the change with its citation, and open the pull request; the template asks for the
 source, the level and the runs. Stuck? Ask on [Discord](https://discord.gg/RrtTEdvECV).

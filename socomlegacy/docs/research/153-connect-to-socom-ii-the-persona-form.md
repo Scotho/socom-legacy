@@ -274,9 +274,9 @@ a length under NO is the writer's own rule). A YES record is read back as that m
 (`SAVED_PASSWORD_STAND_IN_ADAPTATION`, viewer `personaHost.ts`: a character no key types -- `UiParams.rdr`'s twelve grids
 and every USB key, proved in `packages/viewer/test/savedPassword.test.ts`), so the form draws and lights as the
 original's. The login (viewer `connectHost.ts`, `pageLoginService`, `SAVED_PASSWORD_BY_COOKIE_ADAPTATION`) sends a
-stand-in as the server's quick sign-in (`{ name, savePassword: true }`, credentials included, research 132 §8.5 step 2)
+stand-in as the server's quick sign-in (`{ name, savePassword: true }`, credentials included)
 whatever the strip says now -- the seat's word: the strip decides the card, never the wire, as on the console -- a
-password typed under YES as the remembered login (step 1, included), and one typed under NO as
+password typed under YES as the remembered login (included), and one typed under NO as
 `{ name, password, savePassword: false }` with credentials omitted (**the merge controller's ruling, item 3 (a), product
 track**: the cookie is never shown, so the console's remembered sign-in on the same account stays; the game sees no
 difference, its card record deciding whether it ever presents the cookie). After the answer the stand-in stays in
@@ -286,13 +286,7 @@ the HOST, PORT and NAME logged into** (`savedAtSuccess`, called by `connectLobby
 lobby's `connectedTo()`; the record found as the list finds it, `FUN_002fbce0` D:L199058-199066, the name with case;
 SAVED-AT-SUCCESS-HOST, product track): a row of the same name on another universe keeps no stand-in, its typed password
 let go at the answer, so a later CONNECT there sends a typed password (retyped, as every typed one is after an answer),
-as the original sends the typed one -- never a quick sign-in by the other universe's cookie. *Was, until 2026-10-18
-(LATER 101): every record of that NAME, whatever its HOST and PORT -- an in-session form of the divergence below, a
-typed password left in universe A's row becoming the cookie's stand-in at a login on universe B.* Refused, a typed
-password is let go like any other (`PASSWORD_DROPPED_AT_ANSWER_ADAPTATION`, narrowed to typed passwords), so a wrong
-one is never sent on as the cookie
-(the review's F1: a wrong typed password does not clear a live cookie, `accounts.ts` :554, and the next CONNECT would
-have logged in by it). *Was, until the review (2026-10-17): a typed YES password became the stand-in at every answer.*
+as the original sends the typed one -- never a quick sign-in by the other universe's cookie.  Refused, a typed password is let go like any other (`PASSWORD_DROPPED_AT_ANSWER_ADAPTATION`, narrowed to typed passwords).
 
 **A departure, for the owner (LOGIN-CRASH, Trello k3r8P8nY, 2026-11-02; product track).** #545's handling kept the saved
 password after -978, "as the original keeps it" (`connectHost.test.ts`'s pin until then; the controller's choice above).
@@ -300,35 +294,12 @@ Now, when the saved **stand-in** -- our cookie adaptation, not the original's pa
 cleared from PLAYERPASSWORD and the record (`standInRefused`, as LATER 332's refused registration) and the password is
 asked for, with the page's own labelled line (`SAVED_PASSWORD_LOGIN_LINE_ADAPTATION`, viewer `connectHost.ts`); SAVE
 PASSWORD stays, and a typed login under YES saves anew. Why: -978 to the stand-in means this browser holds no remember
-cookie that signs in (cleared, another browser or device), so kept, it was sent and refused at every CONNECT and counted
-against the attempt limit. The game's #545 popup is unchanged, and a typed password's -978 (and any other refusal of the
+cookie that signs in (cleared, another browser or device), so kept, it was sent and refused at every CONNECT. The game's #545 popup is unchanged, and a typed password's -978 (and any other refusal of the
 stand-in, -997 among them) behaves as before. This departs from the original's "refused again until retyped" above for
-the stand-in only; the attempt limit itself is unchanged (the ruling below).
+the stand-in only.
 
-**A known divergence, inherent to OT.R61's "length only".** The card is written at CONNECT (`memcard_operations`,
-before `dlgNetConnect`), before the answer, and keeps the length alone; the cookie is issued only by a right password.
-So after a reload a YES record stands for the last **right** password (the cookie), where the original's card keeps the
-last **typed** one: a player who saved under YES and then typed a wrong password comes back logged in by the cookie of
-the earlier right one, where the console would show #545. The page cannot do otherwise without storing the password,
-which OT.R61 forbids; named here, not a placeholder (behaviour the ruling fixes). A stand-in handed to the registration
-(the -998 question's YES) is answered -994 with no request (`SAVED_PASSWORD_REGISTER_REFUSED_ADAPTATION`). The stand-in
-is pinned never sent, never stored and never logged (`savedPassword.test.ts`).
-
-**A second live login (-997, H179).** The console's START awaits its plain logout before the hand-over
-(`console/adapters/launch.ts` :175, bounded by `LOGOUT_TIMEOUT_MS`); a late one meets a session the game's login has
-taken over, since a quick sign-in by the cookie is a right secret for `SESSION_TAKEOVER_ADAPTATION` (server
-`accounts.ts` :555-576; `sessionTakeover.test.ts` :120-131), and its dead ticket answers -995 and touches neither the
-game's session nor the cookie (`accounts.ts` :704-712). Only a session a socket holds is still -997 (#543).
-
-**The attempt limit on the cookie path (the review's F4; answered).** Every login takes a slot by address and by name
-before any check (`accounts.ts` :522), a refused quick sign-in keeps its slot (:563), and only a right secret gives the
-slots back (:568); at `LOGIN_ATTEMPTS_PLACEHOLDER` (10) failures within `LOGIN_WINDOW_MS_PLACEHOLDER` (15 min) the next
-login, the right password included, is -995 with HTTP 429 (`accountHttp.ts` :164) -- the client's "Login Failure"
-(`FUN_002eefa0` D:L191179-191182). Pinned in `packages/central/test/accounts.test.ts` ("the attempt limit on the cookie
-path"). **The merge controller's ruling: the 10-in-15 lockout stays** (it guards brute force), so a player whose saved
-password is stale locks themselves out after ten CONNECTs -- #545 ten times, then "Login Failure", and even the right
-typed password is refused until the window ends. No placeholder: the behaviour is unchanged; named for the owner in the
-sprint 41 plan's Log.
+This part isn't published.
+D:L191179-191182).
 
 **What stays open.** Whether `SaveAvailable` is 1 at the form's entry, so that #831 shows before a saved persona's
 CONNECT (a capture, ONL-32); the console's half writing the card's YES record with the password's length
@@ -383,6 +354,12 @@ prompts #606, #831, #830 and #857 already run on the page; their scores (`A_41`,
   universe of its argument's name, so the screen stays. `frontEndWiring.test.ts`'s count of start dialogs that reach a
   widget-bearing screen in 30 frames moves 89 -> 88 (its comment says so). The LAN lane's to take up with its lobby
   (`PersonaLobby.lanUp` / `lanConnect`).
+
+**The LAN login has no list (2026-12-11; a rendered run of the original at r0004, pad only, not a scored capture;
+record LOGIN-PERSONAS-r0004).** LOGIN TO LAN GAME shows two rows, PLAYER NAME and CONNECT, with none, one or three names
+saved one after another. CROSS on PLAYER NAME opens the keyboard, never a list. The card keeps one SOCOM II file, each save
+written over the last, so only the last name is offered, filled in with the cursor on CONNECT. `PersonaList` is the online
+form's (§1); that form was not entered, so its list is still a reading from the disc.
 
 ## 8. Placeholders and readings
 

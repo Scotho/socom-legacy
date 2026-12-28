@@ -133,6 +133,64 @@ export const CROUCH_IDLES: readonly { clip: string; chance: number }[] = [
 ];
 
 /**
+ * CROUCH-IDLE-DRAW (2026-12-19; the main controller's ruling; a network adaptation, no counterpart in the original):
+ * where the draw for a mode of several clips comes from. The original draws its console's own generator each time such
+ * a mode starts (`FUN_005e5970` D:L497005-497050: `FUN_00197740`, newlib's `rand`, scaled to [0, 1], against the clips'
+ * running chances; research 180 s1.8 for the generator) -- one console, one body, one camera, so its camera stands on
+ * the idle its body plays. Here three poses of one body must name one idle: the page's drawn body, the page's camera
+ * root and the room's aim frame root (`./net/cameraRoot`); the crouch's three stand their roots at 5.504, 5.031 and
+ * 4.707 over the feet, 0.8 u apart.
+ *
+ * 'command': the draw is a fixed hash of the command number at which the idle starts (`idleDraw`), which both ends
+ * hold (`./mover` `Walker.commandSeq`, as the heavy landing's coin: `LANDING_HIT_DRAW_READING`). The clips, their
+ * chances and the rule that picks by them stay the game's (`idleOf`); only the draw's source is the port's. 'own': each
+ * pose draws its own (`Math.random` on a page, a fixed 0 in the room), as to v0.4.44. A snapshot that carries no
+ * command number (another player's copy on a page, the room's hit pose) draws its own under either.
+ */
+export const CROUCH_IDLE_DRAW_ADAPTATION: 'command' | 'own' = 'command';
+
+/**
+ * CROUCH-IDLE-DRAW, what is not settled (LATER 3081; the main controller's naming, 2026-12-19): WHEN the idle is drawn
+ * again. 'each-idle-start': the port draws at every start of the idle's play -- a crouch taken, and every return to the
+ * idle from a walk, a turn step, a jump or a landing (`./animator` `wanted`: a new `idle:crouch` play). The original
+ * (a reading, pending review) draws when an action starts (`FUN_00588bc0`, D:L446090-446091) and, at every pop, for the
+ * play the pop uncovers, in two draws: one, and only if it is not the clip already playing a second that replaces it
+ * (`FUN_00589aa0`, D:L446531-446537) -- so an idle under a jump is kept with chance p + (1 - p) x p (0.51 for
+ * `seal_crouch` and `seal_crouch_alert01`, 0.64 for `seal_crouch_alert02`), where the port keeps it with p (0.3, 0.3,
+ * 0.4). Not read: `FUN_0057d5e0`'s callers (D:L440361-440391, a pick for every play on the stack), and whether a stop
+ * from the crouch walk is an action's start or a pop for the idle. Settles with those two reads and the capture of
+ * agent-mail `evidence/refused-shots-2026-12-19/seats/look/CAPTURE-SPEC-crouch-idle.md` (legs B and F). Whatever the
+ * rule, the three poses of one body draw alike (`CROUCH_IDLE_DRAW_ADAPTATION`).
+ */
+export const CROUCH_IDLE_REDRAW_PLACEHOLDER: 'each-idle-start' = 'each-idle-start';
+
+/**
+ * The draw for an idle that starts at command `seq`, in [0, 1): a fixed 32-bit mix of the number (the finalizer of
+ * MurmurHash3), the same on every machine (`CROUCH_IDLE_DRAW_ADAPTATION`).
+ */
+export function idleDraw(seq: number): number {
+  let h = seq | 0;
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 2 ** 32;
+}
+
+/**
+ * The clip a mode of several plays for `draw` in [0, 1): the first whose running chance passes the draw scaled to the
+ * chances' sum, the last when none does (`FUN_005e5970` D:L497005-497050; the read chances sum to 1, so the scale
+ * matters only when a clip is not on hand). One rule for every stance whose idle has more than one clip -- in the anim
+ * sets read so far, the crouch alone (`AnimSet.crouch`).
+ */
+export function idleOf<T extends { chance: number }>(idles: readonly T[], draw: number): T | undefined {
+  let r = draw * idles.reduce((t, c) => t + c.chance, 0);
+  for (const c of idles) {
+    r -= c.chance;
+    if (r < 0) return c;
+  }
+  return idles[idles.length - 1];
+}
+
+/**
  * The anim set's locomotion sets, each in `motion.rdr`'s order (the builder `FUN_005e30f0`, decomp 495581, walks the
  * file's transition records in order into `FUN_005e0030`, 494313-494495, which files each by its action): `+0x60`
  * Walk, Jog, Run; `+0x90` Walk backwards, Jog backwards; `+0xf0` Strafe right, Strafe right fast, Run right; `+0xc0`

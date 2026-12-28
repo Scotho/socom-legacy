@@ -1,5 +1,5 @@
 import { aimPickBlocks, segmentHits, surfaceMaterial, type AiLoc, type AiMaps, type Grid, type SurfaceMaterial } from '@s2u/scene';
-import { locateAiCell } from '../../../match/src/hostagePath';
+import { locateAiCell } from '@s2u/scene';
 import { aimHitKept, aimQueryAdmits } from './aimQuery';
 
 /**
@@ -159,7 +159,7 @@ export const PLAYER_TEAM_MASKS: Readonly<Record<'seal' | 'terrorist', number>> =
 
 /**
  * Why an order is refused (the room's tally, the page's no-prompt). `'eye'` is the room's alone (HX-OBEY, research 239
- * s9.3): the order's eye is no camera of the issuer's body (`ORDER_EYE_TRUST_READING`) -- never a page's own offer.
+ * s9.3): the order's eye is no camera of the issuer's body (`ORDER_EYE_BOUND_READING`) -- never a page's own offer.
  */
 export type OrderRefusal =
   | 'spectator' | 'not alive' | 'hostage dead' | 'gone' | 'team' | 'eye' | 'not aimed' | 'blocked' | 'range' | 'led' | 'not yours' | 'rescued';
@@ -171,7 +171,7 @@ export interface OrderTarget { id: number; alive: boolean; team: number; cell: A
 /**
  * What the crosshair pick found: the picked body's id (or none), and the bodies the ray met behind a blocking surface;
  * `eye` `'refused'` when the room would not cast at all (the order's eye outside the issuer's camera envelope, or past a
- * wall from its head: `ORDER_EYE_TRUST_READING`) -- the refusal `'eye'`.
+ * wall from its head: `ORDER_EYE_BOUND_READING`) -- the refusal `'eye'`.
  */
 export interface OrderPick { picked: number | null; blocked: readonly number[]; eye?: 'refused' }
 

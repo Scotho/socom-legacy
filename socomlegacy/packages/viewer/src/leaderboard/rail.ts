@@ -1,6 +1,6 @@
 /**
- * LATER 1798 stage 2b (product track, OT.R53; a browser adaptation): the board rail -- the launcher's menu of slanted
- * rows, the chosen board filled gold with its chevron (LCM.R13: the five tab boards with each one's No. 1 from
+ * LATER 1798 stage 2b (product track, OT.R53; a browser adaptation): the board rail uses the shared
+ * straight selection row with a leading edge and check (LCM.R13: the five tab boards with each one's No. 1 from
  * `/leaders`, then the others under "More"; LATER 1798 stage 6: Wins and W/L among them, and the Clans tab under
  * "Clans"). Made once and updated in place, so a pressed row keeps the keyboard.
  */
@@ -16,6 +16,7 @@ export function rail(onPick: (by: RailBy) => void): Rail {
   root.setAttribute('aria-label', 'Boards');
   const row = (b: RailBoard, i: number): HTMLButtonElement => {
     const r = button(b.tab ? 'lb-rb' : 'lb-rb lb-rb--more', () => onPick(b.by));
+    r.classList.add('s2u-choice');
     r.dataset['by'] = b.by;
     r.dataset['rail'] = String(i);
     r.append(el('span', 'lb-rb-n sp-num', String(i + 1).padStart(2, '0')), el('span', 'lb-rb-t', b.label));

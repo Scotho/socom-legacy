@@ -70,7 +70,14 @@ describe('IP3 bbXnSJNH (a measurement instrument, no original): the lobby match 
     expect(mm).toMatch(/markLoad\('warm-settled'\)/);
     expect(mm).toMatch(/if \(firstWorldFrame\) \{ firstDrawn = true; markLoad\('first-frame'\);/);
     const cl = src('net/client.ts');
-    expect((cl.match(/markLoad\('loaded-sent'\)/g) ?? []).length).toBe(3);
+    // one method sends every `loaded` and marks it, at the sending. Its four callers:
+    // 1. `reportLoaded`, the page's report with its socket open;
+    // 2. the welcome, for a report made before it (`loadedOwed`);
+    // 3. the welcome of a new socket outside a game, for the load carried from the one before (`opts.loaded`);
+    // 4. in a game, the lobby's first view on that new socket (`carriedOwed`): it may send the page out of the match it loaded
+    expect(cl).toMatch(/private sendLoaded\(\): void \{\r?\n\s*this\.send\(\{ type: 'loaded' \}\);\r?\n\s*markLoad\('loaded-sent'\);/);
+    expect((cl.match(/type: 'loaded'/g) ?? []).length).toBe(1);
+    expect((cl.match(/this\.sendLoaded\(\)/g) ?? []).length).toBe(4);
   });
 
   it('XBOX-790-LOADDIAG: a listener hears each phase as it is marked, with a clock or none; a throwing one never stops the load; the start is kept', () => {

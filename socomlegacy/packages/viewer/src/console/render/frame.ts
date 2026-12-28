@@ -1,5 +1,5 @@
 import { NARROW_PX } from '../fit';
-import { githubOnRow } from '../discord';
+import { githubOnRow } from '../communityLinks';
 import { padRows, pageList } from '../grammar';
 import { morph } from '../morph';
 import type { MotionDir } from '../motion';
@@ -334,6 +334,8 @@ export function renderFrame(doc: Document, s: ConsoleState, a: Adapters): void {
   const closed = !s.overlay && shown ? { opener: openers.get(doc) ?? null } : null;
   if (!s.overlay) openers.delete(doc);
   doc.documentElement.dataset.input = s.input;
+  doc.documentElement.toggleAttribute('data-device-keys', s.deviceKeys === true);   // LATER 3236: read by `../console.css`
+  doc.documentElement.toggleAttribute('data-own-keys', s.ownKeys === true);
   // LR-37 (10, the owner, 2026-10-29: the home animation "only resume[s] while people are viewing the home screen via PS
   // button"): over a game the overlay's decorative animations run on its Home only (`../console.css`, the LR-37 block);
   // the launcher page's run on every screen. A browser adaptation.
@@ -344,7 +346,7 @@ export function renderFrame(doc: Document, s: ConsoleState, a: Adapters): void {
   applyBrightness(doc, s, a);                                        // LR-37 (8): the game's Brightness, on the launcher too                                            // LR-1: the theme part M reads
   // LATER 291: the phone rule (`../fit` NARROW_PX) chooses which Discord control is the pad stop.
   const narrow = (doc.defaultView?.innerWidth ?? Number.POSITIVE_INFINITY) <= NARROW_PX;
-  // The GitHub link (the owner, 2026-11-12): Home's row, not the header's icon, up to `../discord` GITHUB_ROW_PX.
+  // The GitHub link (the owner, 2026-11-12): Home's row, not the header's icon, up to `../communityLinks` GITHUB_ROW_PX.
   const githubRow = githubOnRow(doc.defaultView, narrow);
   const bd = $('backdrop');
   if (bd) bd.className = 'cx-backdrop' + (s.screen !== 'home' || s.overlay ? ' is-deep' : '') + (a.options.value('scan') ? ' is-scan' : '') + (a.options.value('drift') ? ' is-drift' : '');
@@ -382,7 +384,8 @@ export function renderFrame(doc: Document, s: ConsoleState, a: Adapters): void {
   fitHomeList(doc);                                                  // LUI-2: a page Home list taller than its room scrolls above the legend
   const overlay = $('overlay');
   // LR-12: the Signed out resting screen (`./signedOut`) in the overlay's place; it takes the focus (its tabindex -1).
-  if (overlay) morph(overlay, s.overlay === 'signedout' ? signedOutHtml({ name: s.signedOutAs ?? null }) : overlayHtml(s, a));
+  if (overlay) morph(overlay, s.overlay === 'signedout' ? signedOutHtml({ name: s.signedOutAs ?? null, chooser: !!a.linked?.enabled }) : overlayHtml(s, a));
+  if (s.overlay === 'linked') a.linked?.focusSheet(doc, narrow);
   if (s.overlay === 'signedout') { try { doc.querySelector<HTMLElement>('#overlay .cx-signedout')?.focus({ preventScroll: true }); } catch { /* a detached node */ } }
   const pw = doc.getElementById(PASSWORD_ID) as HTMLInputElement | null;
   if (pw && pw.value !== s.si.text) pw.value = s.si.text;

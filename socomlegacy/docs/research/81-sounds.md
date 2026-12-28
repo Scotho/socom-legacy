@@ -656,7 +656,10 @@ The values no source gives, and the readings, named in the code (each is describ
 | `VOICE_LOOPS_STREAMS_PLACEHOLDER` (`voiceBudget.ts`) | `'not counted'` | the looped emitters, the beds and the streams hold no voice of the budget; owed: when the original keys an emitter's loop on and off, so the page's loops hold voices as its do; §15 |
 | `CALLBACK_WAIT_RANGE_READING` (`sound/src/catalog.ts`) | `'base'` | a timed `WAIT` with a random range (flag 0x20) counts its base alone in a callback sound's delay; the census (§16) finds no ranged `WAIT` ahead of a callback's own sound -- the ranged ones are `random_bombs`' starts (act 2) and the wind gusts' loops; LATER 1209 |
 | `CALLBACK_WAIT_BRANCH_READING` (`sound/src/catalog.ts`) | `'longest'` | a `WAIT` inside an IF / ELSEIF / ELSE branch counts in that branch alone, each branch from the IF's time; after ENDIF the longest branch's end goes on (which branch the original takes is decided at run time); LATER 1209, its review's F1 |
-| `CALLBACK_ONE_PER_NAME_READING` (`sound/src/catalog.ts`) | `'first of a name'` | a callback plays each sound name once, the first command's (older than LATER 1209, named at its review's F5): the satchel's three `.MK138_SAT_CHRG` 0.05 s apart sound once; the original plays each |
+| `CALLBACK_ARM_PLAY_READING` (`sound/src/catalog.ts`) | `'first'` | a name in several arms of one IF is one play, the first arm's, with its delay and volume (the arm is chosen at run time, not evaluated here); a name in two IFs is two plays; HS-207, §16; owed: the arm the original takes at a callback |
+| `CALLBACK_HELD_REPEAT_READING` (`sound/src/catalog.ts`) | `'overlap'` | a sound that is not `ONESHOT` started again by the same animation at a later moment plays over the first, where the original stops the first; no MP map has the case; HS-207, §16; owed: the stop, should one be reached |
+| `CALLBACK_WALK_ONCE_READING` (`sound/src/catalog.ts`) | `'once'` | an animation a callback's chain starts twice is walked once, where the original makes an instance at each start; HS-207, §16; owed: the disc's callbacks that start one twice |
+| `CALLBACK_ONE_PER_NAME_READING` (`sound/src/catalog.ts`) (retired) | was `'first of a name'` | a callback played each sound name once; retired 2026-12-22 (HS-207): each command plays, §16 -- retired |
 | `CALLBACK_DELAY_PLACE_READING` (`viewer/src/audio.ts`) | `'asked'` | a delayed callback sound plays where the callback was asked from, not where its node stands when the delay ends (`.THROW_OBJECT`, flags 0x82, up to 0.2 s of the thrower's movement); LATER 1209, its review's F4 |
 | `VOICE_LOOPS_STREAMS_PLACEHOLDER` (`voiceBudget.ts`) (retired) | was `'not counted'` | the loops and streams held no voice of the budget; retired 2026-11-19 by LATER 1220 (b), §17 -- retired |
 | `STREAM_VOICE_PRIORITY_READING` (`voiceBudget.ts`) | `0x7f` | a stream's voices, one a channel, asked at 0x7f (`FUN_0000f5e4` -> `FUN_000178b8`, IRX D:L9730-9745), unstealable; §17; LATER 1220 |
@@ -703,7 +706,7 @@ victim's page and a third player's one each; a second round inside `VOICE_GATE_S
 | death voice (0x3c, 0x3d) | **no** (closed by LATER 657's read). At a death the actor's `+0x58` `FUN_00547af0` (D:L413015-413158; the call at D:L413024) reaches `FUN_0029e8b0`, which clears the alive bit and calls the body controller's `+0x18` (D:L144772-144778). Only `CSealCtrl`'s `+0x18` is `FUN_005979a0`, the voice by the cause at `+0xfb0` (D:L454473-454480); another console's copy is `CRemoteCtrl`, whose `+0x18` is `FUN_005e6290`, which only clears the player's `%s_valve_alive` valve (0x662750) and plays nothing (D:L497312-497328; research 317 R317.1). `CSealCtrlAi`'s `+0x18`, `FUN_005714b0` (D:L433901-433907), plays on the console that runs the AI only: the port's offline match, whose page runs the room (`solo`), voices its bots as that console; online bots (an adaptation) run on the server and are voiced on no page. The kill message and its feed post a line and play nothing (D:L412845-412914; `KILL_AUTOCOMM_READING`, research 101). Every 0x3c / 0x3d play passes a literal: by the paths read, no voice for another's body. Still unread: the head-shot death clips' `headshot_kill` callback (`.HEADSHOT_KILL` at phase 0.05, on every console that runs the clip), a cry or an impact (LATER 658) | `FUN_00547af0` D:L413015-413158; `FUN_0029e8b0` D:L144772-144778; `FUN_005e6290` D:L497312-497328; `FUN_005979a0` D:L454473-454480; `FUN_005714b0` D:L433901-433907; D:L412845-412914; research 317 R317.1 | `match/src/room.ts`: the `kill` event's `cause` and `voiced`; `viewer/src/netPage.ts`: the `kill` case's `deathVoice`, the page's own body and, on the offline match's page (`solo`), its bots (2026-11-03; `test/deathVoice.test.ts`); `viewer/src/audio.ts`: `GameAudio.onDeath` | faithful (reading, pending review); was a divergence, fixed 2026-11-03 (LATER 657); `.HEADSHOT_KILL` owed (LATER 658) |
 | footsteps | its own body and at most three others within 500 units sound (`+0xe0` bit 2: tested `FUN_005a3570` D:L460295, set by `FUN_00552850` D:L418841 and D:L418860, the range 250000 squared D:L418769; research 179 §11.20); which sound, `FUN_005a39b0` (§4) | `FUN_005a3570` D:L460266-460380; `FUN_005a39b0` D:L460383-460434; `FUN_00552850` D:L418746-418862 | `viewer/src/remotePlayers.ts`: `footfallsHeard` (`FOOTFALL_CAP_READING`, `FOOTFALL_NEAREST_READING`), `REMOTE_STEP_STICK_READING` | faithful at those readings |
 | reload | `FUN_005c2a90` plays the weapon's `ReloadSound` at the actor in the kit's frame, no locality test; how a remote kit reaches it is not traced (research 91 §22.2) | `REMOTE_RELOAD_SOUND_READING`'s own cites | `viewer/src/netPage.ts`: `REMOTE_RELOAD_SOUND_READING` (the room's `reloadSound` at the take) | at the named reading |
-| 870 pump, bolt after-shot cock (`.SHOTGUN_COCK`, `FUN_005c3000`) | not read for another body | -- | not sent (`REMOTE_RELOAD_SOUND_READING`'s comment; `tools/test/presentationAudit.test.ts`, the "after-shot cock" row, known as P10) | recorded only: the online-parity sweep's P10, not this note's |
+| 870 pump, bolt after-shot cock (`.SHOTGUN_COCK`; r0004 `FUN_005ca4d0`) | the copy's own `+0x820` timer, armed by the replicated shot (D4:L521408-521414; research 91 §22.6) | `REMOTE_AFTER_SHOT_READING`'s own cites | `viewer/src/remoteAfterShot.ts`: the 870's sound and the clips at the drawn body (P10, closed by HS-012) | at the named reading |
 | melee (knife, restraint, CQB, body carry) | none online: `FUN_005937c0` gates them inside `DAT_0045a0c1 == 0` (research 194 A05) | `FUN_005937c0` D:L452342-452375 | none online | faithful (nothing to hear) |
 | throw | the release (`.THROW_OBJECT`) and the standing throw's `throw_whoosh` grunt, on the copy's own clip (research 325 R325.6) | research 325 §1.4 | `viewer/src/remotePlayers.ts`: `REMOTE_THROW_GRUNT_READING`, `RemotePlayers.takeThrowCallbacks` -> `viewer/src/matchSound.ts` | faithful at the reading |
 | jump whoosh, landings | **UNREAD**: whether another console sounds a copy's `jump_whoosh` and its landings (LATER 650) | -- | none (`tools/test/presentationAudit.test.ts`, the P31 rows) | UNREAD (LATER 650) |
@@ -747,7 +750,11 @@ not sound (`stats().dropped.voices`); a voice stolen frees that voice, and the p
 `VOICE_STOP_RAMP_ADAPTATION` -- once it holds none. The granularity is `VOICE_PLAY_ADAPTATION`'s. No occlusion and no
 HRTF (the controller's word: they would change what is heard). *Was (57d2ed9db5-ccdc32b43f):* every voice of a play at its
 highest tone's priority, held to the buffer's end, a steal stopping the whole play -- the controller's busy-moment test
-caught it: an M4A1's two priority-0 tones held at 99 for 1.1 s starved the steps.
+caught it: an M4A1's two priority-0 tones held at 99 for 1.1 s starved the steps. *That form came back unseen with the
+one-shots' worker* (`viewer/src/offThreadRender.ts`: the lightweight page 2026-11-20, the others 2026-11-28): its reply
+left `tones` out, so the budget fell back to it. Cured 2026-12-23 (HS-084): the reply carries every field of the render but
+`samples`, held by its type and by `packages/viewer/test/offThreadRender.test.ts`; `nearGunDisc.test.ts` measures a fight
+both ways. A play asked through the worker is weighed when its mix comes back, a few milliseconds after its call.
 
 **Heavy gunfire drops footsteps, as on the PS2 (a reading: the allocator and the disc's data; not yet captured).** The
 disc's priorities on MP2 (one render's lengths; others vary by about 0.1 s): a step (`.STEP_STONE`) is one voice at 44 for
@@ -809,11 +816,10 @@ remote's release and the bounce and blast fallbacks when the effects' runner did
   sequence a start reaches;
 - the blasts: `law_impact`, `RPG_impact` `.GREN_FAR` 0.15 after `.EXP_1` (reached through `callbackPlays` only by the
   fallback, `matchThrow`); `claymore` `.M18_CLAYMORE` at 0.15 (22 maps); `destroy_terrorist_base` / `destroy_seal_base`
-  `.EXP_1` at 0.3 and 0.45, `.EXP_DISTANT` at 0.95 and on (10 maps; their repeats one per name,
-  `CALLBACK_ONE_PER_NAME_READING`);
+  `.EXP_1` at 0.3 and 0.45, `.EXP_DISTANT` at 0.95 and on (10 maps; every repeat plays, below);
 - the effects' runner's, not the page's callbacks: `bullet_hit_gravel` / `_dirt` / `_mud` their sound at 0.1;
   `shotgun_hit_dirt` `.LEAVES_JUMP`, `.BUL_SAND` at 0.25;
-- the maps' scripts: `gate_openclose1` / `2` `.SWITCH_SMALL` at 0.24 (the second, in an ELSE, also at 0.24, one per name);
+- the maps' scripts: `gate_openclose1` / `2` `.SWITCH_SMALL` at 0.24 (the second, in an ELSE, also at 0.24: one arm runs, one play);
   `lightning_flashes` `.LIGHTNING` at 0.1 and `.DIST_THUNDER` in its branches; `on_lablights` 0.17; `*_demo_site1` 0.65;
   the air strikes (`airstrike`, `f18`, `destroy_strike`, `destroy_ladderhit`, 14-20 s; `airstrike_1` / `2` loops at 3);
   the round's `objectives` cues (the round's own runner, research 124).
@@ -822,7 +828,25 @@ remote's release and the bounce and blast fallbacks when the effects' runner did
   sound (`CALLBACK_WAIT_RANGE_READING`). Frames `WAIT`s (flag 0x10 without 8) are count 0, ahead of particle starts only;
   the absolute clocks (flags 2 and 4) and START's flag 0x200 do not stand ahead of a sound on the disc (not modelled).
 
-**Tests.** `packages/sound/test/sound.test.ts` "LATER 1209" (the RED: frag_start at 0.2, HE_start at once, a start's
+**A name played again** (HS-207, 2026-12-22; reading, pending review; `CALLBACK_ONE_PER_NAME_READING` retired).
+`callbackPlays` kept a zAnim's first play of each name and dropped the rest. The `SOUND` tick `FUN_002659c0`
+(D:L112317-112510) plays at each command: nothing in it looks at an earlier play's name but its own name slot, whose held
+voice it stops first (D:L112451-112455) -- and a one-shot bank sound leaves none there (`FUN_00342b20` answers 0 for it),
+so a one-shot's repeats sound over each other. Now every repeat is a play with its own delay and volume (the satchel's
+three `.MK138_SAT_CHRG` at 0, 0.05 and 0.1 s), but for a command without flag 0x80, which starts nothing (§6; a name's first command too), and one in
+another arm of an IF that has a play of the name already, since one arm runs (`CALLBACK_ARM_PLAY_READING`). An animation a
+chain starts twice is still walked once (`CALLBACK_WALK_ONCE_READING`). The page's effects runner (`viewer/src/effects.ts`) played every command already, and a blast takes either
+the runner or the callback (`matchThrow.ts`, `info.byEffects`), so nothing sounds twice;
+and a player hears the change only where the callback is what plays: a satchel's blast before the map's effects are in.
+
+*A sound that is not one-shot* leaves its handle in the slot, so its second start stops the first: at the same moment the
+second takes its place (`gate_openclose1`'s `~FENCE_GATE`), at a later one the page overlaps them
+(`CALLBACK_HELD_REPEAT_READING`). Animations a chain starts have slots of their own: MP62's `on_lablights` starts five that
+each sound `.SWITCH_BIG`, and all five do. Several starts of a one-shot at one moment do all sound: nothing in the tick refuses the
+second (a reading; the driver's own `InstanceLimit`, §17, still applies). The disc's census, 34 maps: of the names a clip,
+a weapon or a grenade asks for, only `satchel` (three) and `frag_grenade_sand` (`.GREN_MED` twice at once) changed.
+
+**Tests.** `packages/sound/test/sound.test.ts` "a zAnim's repeated sound name" (HS-207); "LATER 1209" (the RED: frag_start at 0.2, HE_start at once, a start's
 time down the chain); `packages/viewer/test/audio.test.ts` "LATER 1209" (the disc: the data carries frag_start's 0.2; the
 page sounds it on the first frame past 0.2 s, HE_start's at once, a teardown drops the owed; never seen red -- red by
 reasoning at its review: the base has no `callbackDelays` and plays every callback sound at once); "LATER 1209 (the
@@ -895,3 +919,60 @@ lower in a match than the sweep (which plays no ambience) shows.
 dozen streams cannot be stolen by a one-shot, the placeholder); `packages/viewer/test/audio.test.ts` "LATER 1220 (b)" (MP2:
 the fan and the bed side up hold voices at any distance, the side down freed, a teardown keeps them, ambience off frees all;
 RED seen against 42b728abaf's sources, 2026-11-19T00:20:35Z: none held).
+
+## 18. The scope's heartbeat (HS-074, 2026-12-22; reading, pending review)
+
+**The reading** (the code, r0001 as `D:L`, r0004 as `D4:L`; the two builds alike).
+- *Which*: `FUN_005437d0` (D:L410215-410255; r0004 `FUN_00548280` D4:L450596) reads the body's exertion (`FUN_005781b0`,
+  `*body+0xeb0`; 1.0 with none): under 0.33 `~HEART_SLOW`, under 0.66 `~HEART_MED`, else `~HEART_MED_FAST` (a value of
+  exactly 0.33 or 0.66 takes the higher band). The names: `FUN_00543b40` D:L410350-410359 (r0004 `FUN_005485f0`
+  D4:L450731-450738).
+- *One instance* (`DAT_0044ce10`, its band `DAT_0044ce18`): the same band is left running; a changed one is stopped and
+  released and the other started in the same call. The play is the bank's vtable +0xc: unplaced (research 122 R122.4).
+- *When*: `FUN_00550ef0`, for a local controller (D:L418342-418348), after the exertion's own tick, with the kit's +0x5e1
+  bit 7 set and the view state strictly over 4 (`FUN_005b9990`; D:L418390-418405, D4:L457094-457111). State 4, the
+  binoculars, runs `FUN_005b9280` (the sway and the motor's pulse, research 302) and has no heartbeat.
+- *Stops*: the view at 4 or less (D:L418396-418402); the bit clear (D:L418426-418431); a local controller with no weapon
+  record, `FUN_005c3780` 0 (D:L418441-418451); the death (`FUN_00547af0` D:L413074-413079; again at D:L419119-419124); and
+  StopRumbler, `FUN_00592ac0` -> `FUN_00543a80` (D:L451837, D:L410319-410330), which the screens below and the mission's
+  end call (D:L151230: the round screens). Each is StopSound: heard through the tone's release, as the ladder slide's
+  (research 305).
+- *The screens that clear the bit*, each calling StopRumbler too, so the motors, the scope's pulse and the heartbeat all
+  stop (`RUMBLE_MENU_STOP_READING`, research 302): the START menu's open (`FUN_00204a40` D:L61940, D:L62000; r0004
+  D4:L67298, D4:L67358); the tactical map's open (`FUN_0020a780` D:L64810, D:L64829; D4:L70326, D4:L70345), which the
+  original has offline only (its caller tests the network flag, D4:L69948-69953); and the mission camera (`FUN_00228ee0`
+  D:L78529-78531; D4:L84788), which scenes reach it unread. The map's open and its close (`FUN_0020a470`, the bit set
+  again at D:L64745) leave the view state alone, so a body still scoped has the beat again after the close, from its
+  first beat.
+- *One more stop, its timing not settled*: the controller's OnMissionEnd (r0004 `FUN_0059d9b0` D4:L495568-495595; in
+  r0001 at 0x597f30, in code its export leaves out) makes the same stop. Whether it comes before our round screens' stop,
+  and whether a later tick would start the beat again, is not read.
+- *The disc*: 23 multiplayer maps' `_AM` banks hold the three (MP99's lacks them; MP54 and MP74 have no `_AM` bank),
+  `VolGroup` 14, no reverb send, five grains -- LOOP_START, TONE, TONE, RAND_DELAY 0, LOOP_END -- so each turn is fixed:
+  245, 170 and 147 ticks of 240 Hz (59, 85 and 98 a minute).
+
+**As built, both the full pages and the lightweight one.** `GameAudio.setHeartbeat` (`viewer/src/audio.ts`), asked each
+frame by `matchFirearm.ts` `gunFrame` and by `xboxPrototype/combatRuntime.ts` `heartbeat`, both through the round screens'
+gate. Centred at its group's master. The START menu and the tactical map stop it with the motors and the pulse
+(`menuOpen`: `main.ts`, `matchMount.ts`; the lightweight page has no tactical map); the mission camera is not in the port.
+The port's scope always has a weapon record behind it, so that stop has no case. A map
+whose banks lack a band's sound (MP54, MP74, MP99) plays none: looked for once, then left.
+- The loop is rendered in the worker as exactly one turn of its grains (`@s2u/sound` `renderLoopCycle`), not
+  `LOOP_SECONDS_PLACEHOLDER`'s 12 s with a crossfade: 12 s is no whole number of turns, and the beat would break at every
+  seam. The three are 899,200 bytes in all (the 12 s form: 13,824,000).
+- *A stop begins no new beat.* The driver's StopSound (`FUN_0000bab8` -> `FUN_0000dc14(h, 1, 0)`, IRX D:L7303-7315,
+  D:L8655-8666) keys the sounding voices off to their release (`FUN_000184e0` D:L14439-14472) and takes the handler off
+  the active list (`FUN_0000d4a4`), so no later grain runs; the heartbeats have no ON_STOP_MARKER (`FUN_000045e4`), so
+  nothing plays on the stop. So a stopped loop's release is cut to silence by its next beat (`@s2u/sound` `loopNextTone`,
+  `cutRelease`; the time into the loop by the output's own clock, `LoopHandle.elapsed`), at a stop and at a band's change.
+  The ladder slide's release is as it was.
+- Differences from the grains, both small. The first beat after a start already carries the ring of a beat before it:
+  measured on MP2's render, its peak is 32 dB under the beat's own for `~HEART_SLOW` (gone by 0.05 s), 27 dB for
+  `~HEART_MED` (0.18 s) and 25 dB for `~HEART_MED_FAST` (0.23 s). And the cut at the next beat takes the same ring with
+  it, already under the release.
+- A browser adaptation, no original: a page hidden (another tab, minimised) runs no frame, so nothing would stop the loop.
+  The three pages stop it at `visibilitychange` to hidden, and the next frame starts it again if the scope still stands. The
+  lightweight loader stops it where a match fails (`matchLoader.ts` `fail`), which runs no further frame either.
+- Not built: the death camera's own `~HEART_FAST` (`FUN_00295660`).
+
+**Tests.** `packages/viewer/test/heartbeat.test.ts`.

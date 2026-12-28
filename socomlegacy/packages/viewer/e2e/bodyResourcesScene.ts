@@ -4,6 +4,29 @@ import { buildBody, type BodyView } from '../src/bodyView';
 import { DEFAULT_LIGHTING } from '../src/lighting';
 import { createRenderer } from '../src/renderer';
 
+/**
+ * Every texture a material samples: its `map`, and every texture node in its colour graph. A merged piece (P-1b,
+ * `../src/bodyView` `mergedDraw`) sets no `map`: it samples its run's textures through nodes under a slot select, so
+ * counting `map` alone reads one `null` for every body however the textures are owned. The walk follows any node held in
+ * a node's own fields, arrays or plain objects (a shading function's inputs among them), each node once.
+ */
+function sampledTextures(material: { map?: unknown; colorNode?: unknown }): Set<unknown> {
+  const found = new Set<unknown>();
+  if (material.map) found.add(material.map);
+  const seen = new Set<object>();
+  const visit = (value: unknown): void => {
+    if (value === null || typeof value !== 'object' || seen.has(value)) return;
+    const node = value as { isNode?: boolean; isTextureNode?: boolean; value?: unknown };
+    const plain = Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype;
+    if (!node.isNode && !plain) return;
+    seen.add(value);
+    if (node.isTextureNode && node.value) found.add(node.value);
+    for (const child of Object.values(value)) visit(child);
+  };
+  visit(material.colorNode);
+  return found;
+}
+
 /** Synthetic render comparison: separate map owners reproduce unshared resource allocation. No Xbox emulation. */
 export async function compareBodyResources() {
   const canvas = document.createElement('canvas');
@@ -47,16 +70,18 @@ export async function compareBodyResources() {
       }
       const first = frame();
       const geometry = new Set(), textures = new Set();
+      let unsampled = 0;   // a drawn piece that samples no texture: the count would then be of nothing
       scene.traverse((object) => {
         if (object instanceof SkinnedMesh) {
           geometry.add(object.geometry);
-          const material = object.material as { map?: unknown };
-          textures.add(material.map);
+          const sampled = sampledTextures(object.material as { map?: unknown; colorNode?: unknown });
+          if (sampled.size === 0) unsampled++;
+          for (const texture of sampled) textures.add(texture);
         }
       });
       for (let i = 0; i < 8; i++) { scene.remove(views[i]!.group); views[i]!.dispose(); }
       const afterRemoval = frame();
-      return { first, afterRemoval, geometry: geometry.size, textures: textures.size };
+      return { first, afterRemoval, geometry: geometry.size, textures: textures.size, unsampled };
     } finally {
       views.forEach(view => view.dispose());
       scene.clear();
@@ -68,8 +93,8 @@ export async function compareBodyResources() {
     const lit = (pixels: Uint8Array) => pixels.reduce((n, value, i) => n + (i % 4 !== 3 && value > 10 ? 1 : 0), 0);
     return {
       backend: app.backend,
-      separate: { geometry: separate.geometry, textures: separate.textures },
-      shared: { geometry: shared.geometry, textures: shared.textures },
+      separate: { geometry: separate.geometry, textures: separate.textures, unsampled: separate.unsampled },
+      shared: { geometry: shared.geometry, textures: shared.textures, unsampled: shared.unsampled },
       firstDifferences: differences(separate.first, shared.first),
       removalDifferences: differences(separate.afterRemoval, shared.afterRemoval),
       firstLit: lit(shared.first), remainingLit: lit(shared.afterRemoval),

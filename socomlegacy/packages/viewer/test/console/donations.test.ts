@@ -165,3 +165,34 @@ describe("the donation box behind central's show/hide flag", () => {
     expect(box().textContent).not.toContain('$0');
   });
 });
+/** An engine from before Intl.NumberFormat v3: a currency keeps its own two decimals as the minimum unless told otherwise,
+ *  and a maximum below the minimum throws. Every set of options it is handed is kept. */
+describe('the totals in an older engine (16 page loads of 2026-12-22 threw here)', () => {
+  const Real = Intl.NumberFormat;
+  const handed: Intl.NumberFormatOptions[] = [];
+  beforeEach(() => {
+    handed.length = 0;
+    Intl.NumberFormat = class extends Real {
+      constructor(locale?: string, o: Intl.NumberFormatOptions = {}) {
+        handed.push(o);
+        const min = o.minimumFractionDigits ?? (o.style === 'currency' ? 2 : 0);
+        if (o.maximumFractionDigits !== undefined && o.maximumFractionDigits < min) throw new RangeError('maximumFractionDigits value is out of range.');
+        super(locale, o);
+      }
+    } as unknown as typeof Intl.NumberFormat;
+  });
+  afterEach(() => { Intl.NumberFormat = Real; });
+  it.each([
+    ['whole dollars, the box shown', 1000, true, '$10 of $125'],
+    ['dollars and cents, the box shown', 1050, true, '$10.50 of $125'],
+    ['whole dollars, the box hidden: its total is written all the same', 1000, false, '$10 of $125'],
+  ])('%s', async (_name, cents, shown, text) => {
+    document.body.innerHTML = `<header id="header">${donationsHeaderHtml()}</header>`;
+    const feature = mountDonations(document, window, { request: vi.fn(async () => new Response(JSON.stringify(reply(cents, shown)))) as typeof fetch }); cleanups.push(feature.dispose);
+    await feature.refresh();
+    feature.render();                                                  // the console's own redraw calls it too
+    expect(document.querySelector('[data-donation-total]')?.textContent).toContain(text);
+    expect(handed.length).toBeGreaterThan(0);
+    for (const o of handed) expect(o.minimumFractionDigits).toBe(o.maximumFractionDigits);
+  });
+});

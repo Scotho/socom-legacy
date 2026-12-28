@@ -14,6 +14,7 @@
  * What the pad's two bytes drive is libpad's actuators (owed, research 302 §10); in the browser they are the Gamepad's
  * `vibrationActuator`, or Firefox's `hapticActuators` (`rumbleOutput`, `padActuator`: a labelled browser adaptation).
  */
+import { touchDevice } from './touch';
 
 /** The pad's two actuator bytes as `FUN_005929a0` leaves them: the small motor on or off, the large one's strength. */
 export interface RumbleBytes { small: 0 | 1; large: number }
@@ -83,11 +84,12 @@ export const SCOPE_PULSE_TIMER_READING = 'kept across scopes, deaths and respawn
 /**
  * RUMBLE_MENU_STOP_READING (research 302 §9, §10; the CTL-2 review's F2): the START menu's open (`FUN_00204a40`) resets the
  * motors (`FUN_00592ac0`, D:L61940) and clears the actor's `+0x5e1` bit 7 (D:L62000), which gates the pulse's tick
- * (`FUN_005b9280`, D:L418390-418393); the tactical map (D:L64810, D:L64829; not in the port) and `FUN_00228ee0`
- * (D:L78529-78531; which screen it opens is not read) do the same. The port stops them under the START menu alone.
- * Settles: `FUN_00228ee0`'s caller read for its screen. [reading]
+ * (`FUN_005b9280`, D:L418390-418393); the tactical map's open (`FUN_0020a780`, D:L64810, D:L64829; its close sets the bit
+ * again, D:L64745) and the mission camera (`FUN_00228ee0`, D:L78529-78531; which scenes reach it is not read) do the
+ * same. The port stops them under the START menu and, on the pages that have one, the tactical map.
+ * Settles: `FUN_00228ee0`'s callers read for their scenes. [reading]
  */
-export const RUMBLE_MENU_STOP_READING = 'the START menu alone' as const;
+export const RUMBLE_MENU_STOP_READING = 'the START menu and the tactical map' as const;
 
 /**
  * The scope's pulse (`FUN_005b9280` D:L472076-472093, the scoped sway's tick: it runs only in a scope, `./accuracy`): while
@@ -122,6 +124,10 @@ export class ScopePulse {
 export interface RumbleActuator {
   playEffect(type: 'dual-rumble', params: { duration: number; startDelay?: number; strongMagnitude: number; weakMagnitude: number }): Promise<unknown>;
   reset?(): Promise<unknown>;
+  /** What it can play (the W3C text; Chrome from 126): an actuator object alone is no promise of a motor (B068). */
+  effects?: ArrayLike<string>;
+  /** Safari's question for the same thing. */
+  canPlayEffectType?(type: 'dual-rumble'): boolean;
 }
 
 /**
@@ -135,6 +141,13 @@ export interface RumbleActuator {
  * the owner's report of 2026-10-23; `padActuator`).
  * The pulse path's stop (`pulse(0, 0)`) is not shown on hardware to cancel a pulse already running (B137's review F2):
  * if it does not, a stop runs on for up to the hold (250 ms); moot while Firefox on Windows exposes no actuators.
+ *
+ * B068: **the pad that rumbles is the pad that is read** (`notePadInPlay`). That part is the original's: its pad tick sends
+ * the two bytes to the port it has just read, once that port has answered its vibration profile (r0004 `FUN_002f7920`
+ * D4:L200028-200040; r0001 `CPad::Tick`; a reading, pending review). The rest has no original: a pad read that has no motor
+ * hands the rumble to the first other pad with one, v0.4.45's rule (`rumblePads`); which browser effect counts as a motor
+ * (`padRumbleForm`); a refusal remembered (`rumbleOutput`); and a phone's own motor where no pad has one (`phoneVibrate`,
+ * LATER 968).
  */
 export const RUMBLE_OUTPUT_ADAPTATION = 'dual-rumble: strong = large / 255, weak = small' as const;
 
@@ -167,19 +180,35 @@ export function shotRumble(r: Rumble, rumble: { small: number | null; large: { t
   if (rumble.large) r.large(rumble.large.time, rumble.large.power);
 }
 
-/** The first connected pad's actuator, if the browser gives one (`RUMBLE_OUTPUT_ADAPTATION`); else null. */
 /** A pad as the Gamepad API hands it, the parts the output reads: Chromium's `vibrationActuator`, Firefox's `hapticActuators`. */
 interface PadLike {
   id?: string;
+  index?: number;
   connected?: boolean;
   vibrationActuator?: RumbleActuator | null;
   hapticActuators?: ArrayLike<{ pulse?: (value: number, duration: number) => Promise<unknown> } | null> | null;
 }
 
+/**
+ * The actuators that answered they cannot play 'dual-rumble' (`rumbleOutput`). By object: a browser keeps one for as long
+ * as the pad stays connected (Chromium's `navigator_gamepad.cc` drops it at the disconnect, read 2026-12-22), so a pad
+ * plugged in again is asked again.
+ */
+const refused = new WeakSet<RumbleActuator>();
+
+/**
+ * B068: an actuator plays 'dual-rumble' only when it has a `playEffect`, has not refused, and says so where it can be
+ * asked -- `effects` listing it, else `canPlayEffectType`; one with neither (Chrome before 126) is taken at its word.
+ */
+function playsDualRumble(a: RumbleActuator | null | undefined): a is RumbleActuator {
+  if (!a || typeof a.playEffect !== 'function' || refused.has(a)) return false;
+  return a.effects ? Array.from(a.effects).includes('dual-rumble') : a.canPlayEffectType?.('dual-rumble') !== false;
+}
+
 /** Which rumble a pad offers the page: Chromium's 'dual-rumble', Firefox's 'pulse', or none (the pad or its adapter has no motor the browser can reach). */
 export function padRumbleForm(pad: PadLike | null | undefined): 'dual-rumble' | 'pulse' | null {
   if (!pad) return null;
-  if (pad.vibrationActuator) return 'dual-rumble';
+  if (playsDualRumble(pad.vibrationActuator)) return 'dual-rumble';
   return typeof pad.hapticActuators?.[0]?.pulse === 'function' ? 'pulse' : null;
 }
 
@@ -191,21 +220,49 @@ function pulseActuator(h: { pulse: (value: number, duration: number) => Promise<
   };
 }
 
+let inPlay: { index: number; id: string } | null = null;
+
+/** B068: the pad the game last read (`./setupPad` `GamePad.poll`, the menus' and the match's one reader); null, none. */
+export function notePadInPlay(pad: { index: number; id: string } | null): void {
+  inPlay = pad && { index: pad.index, id: pad.id };
+}
+
+/** The pad in play among `pads`, while it is listed and connected. */
+function padInPlay(pads: ArrayLike<PadLike | null | undefined>): PadLike | undefined {
+  return Array.from(pads).find((p) => !!p?.connected && inPlay !== null && p.index === inPlay.index && p.id === inPlay.id) ?? undefined;
+}
+
 /**
- * B-73 (a browser adaptation): a pad is connected and none of the connected pads offers an actuator in either form --
- * `padActuator`'s own quiet case, as a pure answer (the launcher's Vibration row says so in its note).
+ * The connected pads that may rumble, the first with a motor taken: the pad in play alone while it is listed and has a motor.
+ * Without one, it and then every other, v0.4.45's rule (a browser adaptation): Chrome on Windows is taken to give a DualSense
+ * no motor (read in Chromium's source, not measured with a pad), and Steam or DS4Windows to show a second, virtual pad for it
+ * that has one; the page cannot tell that from another person's idle pad, which may then buzz. All of them too while none is
+ * read or the one read is not listed (the WebHID pressure pad).
+ */
+function rumblePads(pads: ArrayLike<PadLike | null | undefined>): PadLike[] {
+  const played = padInPlay(pads);
+  if (played && padRumbleForm(played) !== null) return [played];
+  const all = Array.from(pads).filter((p): p is PadLike => !!p?.connected);
+  return played ? [played, ...all.filter((p) => p !== played)] : all;
+}
+
+/**
+ * B-73 (a browser adaptation): a pad is connected and none that may rumble (`rumblePads`: not the pad in play, nor any other
+ * in its place) offers an actuator in either form -- `padActuator`'s own quiet case (the launcher's Vibration row says so in its note).
  */
 export function padsOfferNoActuator(pads: ArrayLike<PadLike | null | undefined>): boolean {
-  const connected = Array.from(pads).filter((p): p is PadLike => !!p?.connected);
-  return connected.length > 0 && connected.every((p) => padRumbleForm(p) === null);
+  const able = rumblePads(pads);
+  return able.length > 0 && able.every((p) => padRumbleForm(p) === null);
 }
 
 const unrumbled = new Set<string>();
 
 /**
- * The first connected pad's actuator, either form; null with none. A connected pad that offers neither is said once on the
- * console (`note`), so a person with that pad can tell the page's silence from a pad the browser cannot rumble. The note
- * names the common case (read 2026-10-23 at Firefox's source, `dom/gamepad/windows/WindowsGamepad.cpp`: both `AddGamepad`
+ * The actuator of the pad in play, either form; where it has none, or no pad is known, the first other connected pad's; null
+ * with none. A pad in play that offers neither, or whose actuator cannot play or has refused 'dual-rumble' (B068), with no
+ * other pad to rumble for it, is said once on the console (`note`), so a person with that pad can tell the page's silence
+ * from a pad the browser cannot rumble. The note names the common
+ * case (read 2026-10-23 at Firefox's source, `dom/gamepad/windows/WindowsGamepad.cpp`: both `AddGamepad`
  * calls pass 0 haptics, "TODO: Bug 680289"; its pref `dom.gamepad.haptic_feedback.enabled` is already true).
  */
 export function padActuator(
@@ -214,8 +271,7 @@ export function padActuator(
 ): RumbleActuator | null {
   try {
     let quiet: PadLike | null = null;
-    for (const p of Array.from(nav?.getGamepads?.() ?? []) as (PadLike | null)[]) {
-      if (!p?.connected) continue;
+    for (const p of rumblePads((nav?.getGamepads?.() ?? []) as ArrayLike<PadLike | null>)) {
       const form = padRumbleForm(p);
       if (form === 'dual-rumble') return p.vibrationActuator!;
       if (form === 'pulse') return pulseActuator(p.hapticActuators![0]! as { pulse: (value: number, duration: number) => Promise<unknown> });
@@ -224,14 +280,34 @@ export function padActuator(
     const id = quiet?.id ?? '';
     if (quiet && !unrumbled.has(id)) {
       unrumbled.add(id);
-      note(`VIBRATION: the pad "${id}" offers this browser no rumble (neither vibrationActuator nor hapticActuators); the page cannot make it vibrate. `
-        + 'Firefox on Windows makes no rumble for any gamepad yet (Mozilla bug 680289); Chrome and Edge do for most pads.');
+      note(`VIBRATION: the pad "${id}" offers this browser no rumble it can play; the page cannot make it vibrate. `
+        + 'The pad may have no motors, or this browser may not reach them: Firefox on Windows makes no rumble for any gamepad yet '
+        + '(Mozilla bug 680289); Chrome and Edge do for most pads.');
     }
   } catch { /* no Gamepad API */ }
   return null;
 }
 
-/** The output, called once a frame with that frame's bytes: what it played last, and the frames since. */
+/**
+ * B068, LATER 968 (a browser adaptation, no original): the phone's own `navigator.vibrate`, for a touch device whose pad in
+ * play has no motor (a clip-on pad), asked only when no other pad has one either; else null. On or off only -- it takes no strength. The match's output alone uses it
+ * (`rumbleOutput`); `padActuator`, which the Forge's pulses ask, never hands it out.
+ */
+function phoneVibrate(): ((ms: number) => void) | null {
+  try {
+    const nav = globalThis.navigator, listed: ArrayLike<unknown> = nav?.getGamepads?.() ?? [];
+    const played = padInPlay(listed as ArrayLike<PadLike | null>);
+    if (!played || padRumbleForm(played) !== null || typeof nav.vibrate !== 'function' || !touchDevice()) return null;
+    return (ms) => { nav.vibrate(ms); };
+  } catch { return null; }
+}
+
+/**
+ * The output, called once a frame with that frame's bytes: what it played last, and the frames since. B068: an actuator
+ * that answers it cannot play the effect -- a NotSupportedError (the W3C text), or 'not-supported' resolved (Chromium) --
+ * is remembered (`refused`), so the next frame's `padActuator` says so and asks it no more. Every other answer
+ * ('preempted', the page hidden's InvalidStateError) is a normal one.
+ */
 export function rumbleOutput(holdMs = 250, renewFrames = 4) {
   let last: RumbleBytes = { small: 0, large: 0 }, since = 0;
   return (bytes: RumbleBytes, actuator: RumbleActuator | null | undefined): void => {
@@ -239,8 +315,12 @@ export function rumbleOutput(holdMs = 250, renewFrames = 4) {
     const on = bytes.small !== 0 || bytes.large !== 0;
     if (same && (!on || ++since < renewFrames)) return;
     last = bytes; since = 0;
-    if (!actuator) return;
+    if (!actuator) { phoneVibrate()?.(on ? holdMs : 0); return; }
     if (!on) { void actuator.reset?.()?.catch(() => {}); return; }
-    void actuator.playEffect('dual-rumble', { duration: holdMs, strongMagnitude: bytes.large / 255, weakMagnitude: bytes.small }).catch(() => {});
+    const failed = (e: unknown): void => { if ((e as { name?: string } | null)?.name === 'NotSupportedError') refused.add(actuator); };
+    try {
+      actuator.playEffect('dual-rumble', { duration: holdMs, strongMagnitude: bytes.large / 255, weakMagnitude: bytes.small })
+        .then((r) => { if (r === 'not-supported') refused.add(actuator); }, failed);
+    } catch (e) { failed(e); }
   };
 }

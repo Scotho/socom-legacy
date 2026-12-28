@@ -1,0 +1,5 @@
+# EPH script (tools/eph/script.ts grammar). R4P-201's CONTROL for the blocked crouch: a LIGHT Triangle (0.2: stand -> crouch) on the open dry start, no walk.
+# Starts from the EPH bench state 5 on r0004 (M51 insertion, standing, rifle down, Help OFF; PC 4 rig A). PCSX2 alone (probe.ts), three trials.
+# Look: stanceRequest (+0x374) and posture (+0x174) after the press: a crouch granted on the same frame or soon after (the case that makes hill-crouch's "nothing" a refusal).
+500 triangle 0.2
+600 triangle 0

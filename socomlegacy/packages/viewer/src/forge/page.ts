@@ -16,8 +16,8 @@ import {
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { tightenGizmo } from './gizmoPick';
 import { GeometryEditor, type GeometrySelectionState, type GeometrySnapshot } from './geometry/editor';
-import { decodeGeometry, encodeGeometry, gunzip, gzip } from './geometry/geometryFile';
-import { getGeometry, putGeometry, sweepGeometry } from './geometryStore';
+import { decodeGeometry, encodeGeometry, geometryRefusal, GeometryTextPast, gunzip, gzip, unpackedSize } from './geometry/geometryFile';
+import { getGeometry, keepGeometry, pinGeometry, putGeometry, sweepGeometry, geometryRefOf } from './geometryStore';
 import { floorLookOf } from './geometry/blank';
 import { CLUTTER_PATH_ROOT, findLadders, materialTable, HOSTAGE_START_LIFT_READING, probeGround, spawnsFor, zonesOfKind, type GlobalLighting, type Grid, type Ladder, type SpawnSlot, type WorldPoly, type EffectProgram, type ClutterPrototype } from '@s2u/scene';
 import { ACTION_TYPE_CODES } from '../mapActions';
@@ -70,7 +70,7 @@ import {
   canPickDiscFolder, canPickDiscImage, discRequestFromHandle, pickDiscFolder, pickDiscImage, readStartState, rememberedDisc, requestDisc,
 } from '../discMemory';
 import { assetsShown, readFavourites, readObjectFavourites, toggleFavourite, writeFavourites, writeObjectFavourites, type AssetFilter } from './favourites';
-import { clutterPieceOwner, floorGround, layoutGround, prototypePolygons, standingSpot, type ClutterPieceHull, type ContentMiss, type ContentPiece, type PieceHull } from './ground';
+import { clutterPieceOwner, floorGround, layoutGround, propHull, prototypeCut, standingSpot, type ClutterPieceHull, type ContentMiss, type ContentPiece, type PieceHull } from './ground';
 import type { AssetDefinition } from '../packs/content/assets';
 import { CONTENT_METRES_PER_UNIT_ADAPTATION, contentPieceHull, type ContentResolver } from '../packs/content/collision';
 import type { ContentLoadStage } from '../packs/content/map';
@@ -131,7 +131,7 @@ import { censusOfCopies, censusOptions, copiesOf, DEFAULT_LADDER, ladderPropsOf,
 import { turnFacade } from '../facade';
 import { flareModelMap, flareTemplates, type FlareTemplate } from './placedFlares';
 import { SITE_OUTLINE_DONOR } from './siteOutlines';
-import { skyDomeFor, skyPartsOf } from './skyDome';
+import { hideOwnSky, ownSkyOf, skyArchiveFor, skyDomeFor, skyDomeOver, skyPartsOf, type OwnSky } from './skyDome';
 import { environmentOf } from './environmentCopy';
 import { hiddenDataKeyOf, withoutHiddenData } from './mapDataHide';
 import { movedDataKeyOf, withMovedData, type MovedMapData } from './mapDataMove';
@@ -140,6 +140,7 @@ import { BLANK_PRESETS, blankPresetOf, presetLayout, type PresetHostage } from '
 import { hostageCharactersOf, hostagesLeftNotes, hostagesPlayIn, hostageDefault, nextHostageName, withLentHostageBodies } from './hostages';
 import { EXTRACTION_ZONE_SIZE, nextSafetyName } from './extractionZones';
 import { floorAiMaps, withGroundHeights } from './floorAi';
+import { walkAi } from './walkAi';
 import {
   AI_LINK_COLOUR, aiGoalAt, aiMapZoneGoals, buildAiLinks, buildAiMapOverlay, buildAiRoutes,
   describeAiCellAt, drawAiMapLegend, drawAiRouteLegend, type AiRouteGoal, type AiRouteStart,
@@ -148,7 +149,7 @@ import type { TextureCatalogEntry, TextureInfo, TextureKind } from '../mapTextur
 import { aiBrushCells, aiCellKey, aiSoilAt, withAiSoil } from './aiSoil';
 import { AiPaintTool } from './aiPaint';
 import { sampleCursor } from './paintCursor';
-import { locateAiCell } from '../../../match/src/hostagePath';
+import { locateAiCell } from '@s2u/scene';
 import { aiCellCentre, aiCellIndex, aiCellY, type AiLoc, type AiMaps, type EffectCondition, type EffectOp } from '@s2u/scene';
 import { nextNavName, nextViewName } from './placedPoints';
 import { turretModelMap, turretMove, turretTemplates, type TurretTemplate } from './turrets';
@@ -193,12 +194,14 @@ import { FORGE_TRANSFORM_STUBS_HIDDEN_ADAPTATION } from './transformStubs';
 // FC2-7 (ours): `FOLLOWER_SIZE_REFUSAL`, `scaleWithinRecord` -- a carried piece kept within the record's size bounds.
 import { FOLLOWER_SIZE_REFUSAL, PACK_PIECE_POSE_REFUSAL, PIECE_PITCH_LIMIT, recordTurn, scaleOnLattice, scaleWithinRecord, signedDegrees, snappedScale, snappedTurn, turnOf, turnQuaternion, wholeOrKeptTurn, type PieceTurn } from './transformStubs';
 import { scrubAllNumbers, scrubbing, scrubLive, wheelAllNumbers, type ScrubDetail } from './scrub';
+import { blockEndAt, branchEndAt, fitScriptSteps, programFits, SCRIPT_VALVE_NAME, VALVE_NAME_WORDS, writtenLength } from './scriptFit';
+import { heldSwitchNumber } from './switchFields';
 import { buildOutliner, OUTLINER_KINDS, outlinerPanel, spawnSlotRows } from './panels/outlinerPanel';
 import { mapDataGroups, type MapDataSource } from './mapData';
 import { aimPointOf, linkSegments, linkTargets, programEffects } from './actionSummary';
 import { FORGE_SWITCH_REACH, leverLook, SCRIPT_BLAST_DAMAGE, SCRIPT_BLAST_RADIUS, lookModelMap, mapActionTargets, radioLook, type SwitchLook, type SwitchLookId } from './placedAccess';
 import type { ScriptFlagTest, ScriptGameValue, ScriptLogic, ScriptSequence, ScriptStep, ScriptSteps, ScriptTarget, ScriptTerm } from '@s2u/creator-contracts';
-import { ROSTER_COLUMNS_MAX, AUDIO_LOOP_MAX, AUDIO_VOLUME_MAX, SCRIPT_BRACKETS_MAX, SCRIPT_FLAG_TESTS, SCRIPT_GAME_VALUES, SCRIPT_SEQUENCE_NAME, SCRIPT_SEQUENCES_MAX, SCRIPT_TERMS_MAX, SWITCH_WAIT_MAX } from '@s2u/creator-contracts';
+import { ROSTER_COLUMNS_MAX, SWITCH_SCRIPT_STEPS_MAX, AUDIO_LOOP_MAX, AUDIO_VOLUME_MAX, SCRIPT_BRACKETS_MAX, SCRIPT_FLAG_TESTS, SCRIPT_GAME_VALUES, SCRIPT_SEQUENCE_NAME, SCRIPT_SEQUENCES_MAX, SCRIPT_TERMS_MAX, SWITCH_WAIT_MAX } from '@s2u/creator-contracts';
 import { ACTION_ICONS } from '../hud';
 import { bitmapWords } from './actionSummary';
 import { environmentSections } from './environment';
@@ -218,7 +221,7 @@ import { buildSettings, drawCustomModes, formatSetting, MODE_OPTION_PREFIX, mode
 import { freshEntityId, rulesPanel, RULES_ENTITY_WORD, RULES_PLACE_DEFAULTS_ADAPTATION, type RulesEntityKind } from './panels/rulesPanel';
 import { canvasLabel, createRulesGizmos } from './rulesGizmos';
 import { bombOfMarkerStates, bombRestOf, layoutObjectivesOf, markersOfBomb, type BombMarkerState } from './bombMarkers';
-import { autosaveUnreadable, layoutOfRecord, RECORD_LIMITS, recordOfLayout, savedLayoutHasWork, type PieceRow } from './record';
+import { autosaveUnreadable, layoutOfRecord, markedHalfOpen, markHalfOpen, RECORD_LIMITS, recordOfLayout, savedLayoutHasWork, type PieceRow } from './record';
 import {
   checkForgeRules, FORGE_AUTHORING_SCHEMA, FORGE_AUTHORING_VERSION, forgeAuthoringText, forgeModeList, layoutOfAuthoring, parseForgeLayout, readForgeAuthoring,
   refusalWords, shareRefusal, type ForgeLayout, type ForgeRulesDraft,
@@ -226,13 +229,18 @@ import {
 import { forgePlayRules, forgeRuleHost, playRulesSeed, ruleNamesOf } from './matchRules';
 import { createRulesPresenter } from './rulesPresent';
 import type { RulesCueAudio } from './rulesCues';
-import { AUTOSAVE_NAME, deleteNamed, dropKeptAside, joinerSavePreset, keptAside, readSaveList, renameNamed, saveNamed, saveNamedRules, setAsideAutosave, setAsideSaves, writeSaves, type KeptAside, type NamedSave } from './saves';
+import { AUTOSAVE_ASIDE_LIMIT_ADAPTATION, AUTOSAVE_NAME, deleteNamed, dropKeptAside, joinerSavePreset, keptAside, readAutosaveAside, readSaveList, renameNamed, saveNamed, saveNamedRules, setAsideAutosave, setAsideSaves, writeSaves, type KeptAside, type NamedSave } from './saves';
 import { ForgeSaves, SavesStore } from './savesStore';
 import { bootChoice, ownLayoutOnReturn } from './boot';
 import { cameraFlush, cameraFrame, settleState } from './cameraSettle';
 import { savesCard } from './savesPanel';
 import { CUSTOM_MAPS_GROUP, CUSTOM_VALUE_PREFIX, SAVE_VALUE_PREFIX, customMapRows, customRowLabel, customRowSentence, type CustomMapRow } from './customMaps';
 import { customMapRequires, type CustomMapRecord } from '../packs/customMaps';
+import { CROSSROADS_XMAS, CROSSROADS_XMAS_REVISION, eventAvailable } from '@s2u/archive/mapNames';
+import { FAN_MAPS_GROUP, FROSTROADS_BASE_VALUE, fanMapRows, openFanMap } from './fanMapBase';
+import { geometryTooLarge, layoutFileText, layoutFileTooLarge, readLayoutFile, type FileGeometry } from './layoutFile';
+import type { ChristmasReader } from '../variants/crossroadsXmasData';
+import { readCrossroadsXmasFile } from '../variants/profiles';
 import { codeFromLocation, decodeShare, shareOffer } from './share';
 import {
   boundSetting, brightenFor, fogOfSlider, fogWithFar, matchBrightenOf, respawnSetting, roomOptionsOf, settingsDelta, sliderOfFog, stepSetting, type SteppedSetting,
@@ -271,6 +279,8 @@ import {
 const MAPS = `${import.meta.env.BASE_URL}maps`;
 /** R3-B (FCW-07a part 2): what the page says when a list it writes was written elsewhere first (another tab, the agent's bridge). */
 export const SAVED_ELSEWHERE = 'Saved elsewhere, reloaded';
+/** LATER 3392: the autosave's own refusal. The lists are read again, the layout on the screen is not: it stays as it was. */
+export const LOST_TO_ANOTHER_TAB = 'Another tab saved this layout. Your last change here isn\'t saved.';
 const VIEW_KEY = FORGE_VIEW_KEY;
 /** The blank floor's extent and step, in game units (the forge's own). */
 const FLOOR_SIZE = 8000;
@@ -790,6 +800,24 @@ export interface MountForgeOptions {
    * the stand-in, listed by the Check, as before.
    */
   content?: ForgeContentSource;
+  /**
+   * LATER 3152: the fan map behind the base list's Fan Maps row (`ForgeFanMapSource`); absent, the build's own bundled
+   * pair while its event is offered (`eventAvailable()`, `../variants/profiles` `readCrossroadsXmasFile`).
+   */
+  fanMap?: ForgeFanMapSource;
+}
+
+/**
+ * LATER 3152, FROSTROADS-IN-FORGE (product track, a browser adaptation with no original; OT.R251): what the base list's
+ * Fan Maps row reads Frostroads through (`./fanMapBase`). A test gives its own pair; the page's is the build's.
+ */
+export interface ForgeFanMapSource {
+  /** Whether the row is offered now: the event open, bundled, its two files in this build. */
+  available(): boolean;
+  /** One of the pair's two files by its name (`CROSSROADS_XMAS.layout`, `.geometry`), or undefined when it is not here. */
+  read: ChristmasReader;
+  /** The revision the layout's bytes must hash to. Absent: this build's pinned one. */
+  revision?: string;
 }
 
 /**
@@ -895,10 +923,10 @@ export function starterPlacementChecks(source: LoadedMap | null, maps: readonly 
     for (const [index, row] of prior.entries()) {
       const asset = assets.find((a) => a.asset === ids[row[0]]), parsed = asset ? parseAssetId(asset.asset) : null;
       const map = parsed ? maps.find((m) => m.archive === parsed.archive) : null;
-      const polys = map && parsed ? prototypePolygons(map, parsed.model) : null;
+      const cut = map && parsed ? prototypeCut(map, parsed.model) : null, polys = cut?.polys;
       if (!asset || !polys?.length) throw new ForgeAgentError('REQUIREMENTS_UNMET', 'A prior proposed piece lost its actual collision hull.');
       const matrix = new Matrix4().makeRotationY(row[4] * Math.PI / 180).setPosition(row[1], row[2], row[3]);
-      hulls.push({ owner: `starter:${index}`, polys, m: matrix.elements });
+      hulls.push(propHull({ kind: 'map', archive: source?.archive }, asset.asset, cut!, { owner: `starter:${index}`, m: matrix.elements }));
       if (asset.bounds) {
         const box = new Box3(new Vector3(...asset.bounds.min), new Vector3(...asset.bounds.max)).applyMatrix4(matrix);
         obstacles.push({ ref: `piece:${index}`, bounds: { min: box.min.toArray() as Vec3, max: box.max.toArray() as Vec3 } });
@@ -1834,15 +1862,17 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     own: (part) => ATMOSPHERE_KEYS[part].some((k) => settings[k] !== null && settings[k] !== undefined) || (part === 'lighting' && !lightingIsOriginal()),
     from: () => (base?.kind === 'blank' ? base.library : base?.kind === 'map' ? base.archive : ''),
     // Its sky: a disc map's own dome copied over the floor (`./skyDome`), or none.
-    // An official map keeps its own sky (its world's): the copied dome is a new empty map's alone.
+    // An official map keeps its own sky (its world's) unless another map's is chosen, which then stands in for it
+    // [browser adaptation, FG.R2; the owner, 2026-12-19: "use blizzards sky and fog"].
     skyScrolls: () => (skyView ?? baseView)?.skyScrolls() ?? false,
     // Every map listed; one read with no sky dome greyed (the Forge's owner (crispy, OT.R112), 2026-11-25: "show it in the list, but make it disabled
     // so users know which ones have one"), by the census (`askCensus`, the `sky` count).
     // LATER 1978 (R449): the census is asked when the Sky list is opened (`skyOpened`), not here: the editor draws at the
     // page's boot, and asking here decoded every map in the background at a blank-floor start (PR #6; R437).
-    skyOpened: () => { if (base?.kind === 'blank') askCensus(); },
+    // A disc map's Sky list too (the owner, 2026-12-19: "use blizzards sky and fog"; a browser adaptation, FG.R2).
+    skyOpened: () => { if (base?.kind === 'blank' || base?.kind === 'map') askCensus(); },
     skyChoices: () => {
-      if (base?.kind !== 'blank') return [];
+      if (base?.kind !== 'blank' && base?.kind !== 'map') return [];
       // The multiplayer maps, then the campaign's missions, each under its header.
       return entries.filter((e) => !absent.has(e.stem)).map((e) => {
         const none = (censusKnown.get(e.stem)?.sky?.length ?? -1) === 0;
@@ -2918,7 +2948,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       { label: 'Save', keys: keyLabel('app.saves'), act: () => { void saveLayout(); }, enabled: () => !playing },
       { label: 'Save as…', keys: keyLabel('app.saveAs'), act: () => { void saveLayoutAs(); }, enabled: () => !playing },
       // The layout as a file on this computer (the Forge's owner (crispy, OT.R112), 2026-11-25): Saves stay this browser's; Open › Open from file reads it back.
-      { label: 'Download', act: () => { if (!refuseUnderCard()) downloadLayout(); }, enabled: () => !playing },
+      { label: 'Download', act: () => { if (!refuseUnderCard()) void downloadLayout(); }, enabled: () => !playing },
       'rule',
       { label: 'Close', keys: keyLabel('app.close'), act: () => { void closeLayout(); }, enabled: () => !playing },
     ]);
@@ -3892,7 +3922,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     defaultFloor: () => (base?.kind === 'blank' && charMap ? { size: FLOOR_SIZE, divisions: BLANK_FLOOR_QUADS, look: floorLookOf(charMap) } : null),
     workplane: () => workplane,                                  // the block tool drags its shapes out on it
     workplaneShown: () => view.grid,                             // shown: the block tool's plane; hidden, the surface pressed
-    prepareView: (v) => { applyWorld(v); v.setLighting(lighting); },
+    // A disc map with another map's sky (`drawSky`): the new view hides the base's own sky parts as the base view does
+    // [browser adaptation, FG.R2; the owner, 2026-12-19: "use blizzards sky and fog"].
+    prepareView: (v) => { applyWorld(v); v.setLighting(lighting); hideOwnSky([v], ownSkyHidden); },
     // The base view's world as a state of the view (`WorldView.setWorldShown`): a bare `visible` on its objects was put
     // back by its next visibility refresh -- a quick hide's prop or node switch -- and the native map's world drew again
     // under the editor's own view (the Forge's owner (crispy, OT.R112), 2026-11-24).
@@ -4031,6 +4063,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const scatterDown = new Raycaster();
   /** The props a stroke placed as props though Clutter was asked (not a disc prop), said at its end. */
   let scatterAsProps = 0;
+  /** A scatter stroke has erased and its edit is still to come: the pieces' ids (their counts) are not the last step's any more. */
+  let scatterErased = false;
   /** The brush's pictures made one after another (`thumbnail`), as the asset browser's own queue does. */
   let scatterThumbs: Promise<void> = Promise.resolve();
   const scatter = new ScatterBrush({
@@ -4078,10 +4112,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       parentOf.set(r, scatterFolder());                        // every scattered prop in the Outliner's Scatter folder
       return r;
     },
-    erase: (rs) => { for (const r of rs) removeRoot(r); refreshBox(); },
+    erase: (rs) => { scatterErased = true; for (const r of rs) removeRoot(r); refreshBox(); },
     commit: (placed, erased) => {
       const asProps = scatterAsProps;
       scatterAsProps = 0;
+      if (scatterErased) { scatterErased = false; dropSelectionNote(); }   // #1083: the stroke's step records the selection, as `dropEnd`'s
       personEdit('scatter.paint', { placed, erased }, (step) => {
         edit(selectionIds(), step);
         scheduleHull();                                        // clutter collides as its model does: the hull made again
@@ -4299,6 +4334,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * prop's drag takes it over (`duplicateMapPropForDrag`): each the layout's own piece at its place, the original hidden.
    */
   let pendingBaseTake: BaseProp[] | null = null;
+  /** The drag under way took map props over: their copies' select is its own, no step beside it (its release). */
+  let dragTookProps = false;
   /** The dragged piece's yaw at the drag's start, and whether the drag tilted it (the release puts it on the lattice). */
   let dragYaw = 0;
   let dragTilted = false;
@@ -4718,6 +4755,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       dragTilted = false;
       dragYaw = gizmo.object ? turnOf(gizmo.object.quaternion).yaw : 0;       // Snap to Surface Normal keeps it (`surfaceTilt`)
       if (gizmo.object === pivot) {
+        // A group's map props remembered by an earlier press that never moved are let go (row 14 of the Forge review
+        // of 2026-12-22): only a move cleared them, so the next drag of ANOTHER group took those props over too.
+        pendingBaseTake = null;
         const centre: Vec3 = [pivot.position.x, pivot.position.y, pivot.position.z];
         const poses = picks.items.map(poseOf);
         dragFrom = { centre, poses };
@@ -4771,6 +4811,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     dragFollow = null;
     pendingMapPropDrag = null;
     pendingUserPropDrag = null;
+    pendingBaseTake = null;                                     // a press released without a move takes nothing over (row 14)
     // The geometry objects the drag carried (`geoDrag`): moved by the pivot's whole change, once -- `fold`, into the step
     // the placements' move just recorded (one undo for the gesture), else a step of their own ("Move geometry").
     const geoDone = geoDrag;
@@ -4846,6 +4887,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // A drag is one step (FUI-6: the move's, the turn's or the scale's entry; the drag already moved, so it is only
     // recorded). FX-9: a scale is `placement.set`'s `scale`, the Inspector's Scale fields' entry ("Set scale").
     const layoutWas = decodeHistoryStep(history.current()).text;
+    if (dragTookProps) { dragTookProps = false; dropSelectionNote(); }   // #1083 (the review of f7dcc2faf7, F1): the edit's step records it, as `dropEnd`'s
     if (gizmo.mode === 'scale') personEdit('placement.set', { refs: selectionIds(), field: 'scale' }, () => edit(), true);
     else personEdit(gizmo.mode === 'rotate' ? 'piece.rotate' : 'piece.move', { refs: selectionIds() }, () => edit(), true);
     // The geometry the drag carried: folded into the placements' step when the drag recorded one (their layout changed).
@@ -5512,14 +5554,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * A blank base's geometry's map (bug 17): its library's textures and grid, an empty world, and a hull layer with no
    * polygon (the floor plane's own hull comes from Build) -- one object a library, so the editor keeps its edits.
    */
-  let blankGeo: { lib: LoadedMap; map: LoadedMap } | null = null;
+  const blankGeos = new WeakMap<LoadedMap, LoadedMap>();       // one a library for good: an undo back to it finds the map its steps were made on
   const blankGeometryMap = (): LoadedMap | null => {
     if (!charMap) return null;
-    if (blankGeo?.lib !== charMap) {
+    let map = blankGeos.get(charMap);
+    if (!map) {
       const grid = floorGround(FLOOR_SIZE).grid;
-      blankGeo = { lib: charMap, map: { ...charMap, world: [], props: [], lines: null, ground: packGround(grid, [], []) } };
+      blankGeos.set(charMap, map = { ...charMap, world: [], props: [], lines: null, ground: packGround(grid, [], []) });
     }
-    return blankGeo.map;
+    return map;
   };
   /** The grid snap (moves and placements on the grid step), and the turn snap apart (the owner, 2026-11-11). */
   let snap = false;
@@ -6306,22 +6349,41 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /**
    * A new empty map's sky in the editor (`settings.skyFrom`, `./skyDome`): the chosen disc map's dome, built as a world
    * of its own over the floor, lit by its own rig, its clouds scrolling with each frame (`skyView.frame`). Drawn again only
-   * when the choice changes; none on a disc map (its own sky is its world's).
+   * when the choice changes. On a disc map, only where another map's is chosen (`skyArchiveFor`): the dome over the base's
+   * own sky's middle (`skyDomeOver`) and the base's own sky parts hidden (`hideOwnSky`) in each view of the base's world --
+   * the base view and the geometry editor's (`prepareView` passes it to each new one) -- shown again in both when the
+   * choice is cleared or set back to its own [browser adaptation, FG.R2; the owner, 2026-12-19: "use blizzards sky and
+   * fog"].
    */
   let skyView: WorldView | null = null;
+  /**
+   * A disc map's own sky while it is hidden (another map's sky drawn in its place), its sky world parts and sky props
+   * (`ownSkyOf`), else null: what a new geometry view takes.
+   */
+  let ownSkyHidden: OwnSky | null = null;
+  const setOwnSkyHidden = (on: boolean): void => { ownSkyHidden = on && baseMap ? ownSkyOf(baseMap) : null; hideOwnSky([baseView, geometry?.view()], ownSkyHidden); };
   let skyKey = '';
   let skyToken = 0;
   async function drawSky(): Promise<void> {
-    const want = base?.kind === 'blank' && settings.skyFrom ? settings.skyFrom : '';
-    if (want === skyKey) return;
-    skyKey = want;
+    const want = skyArchiveFor(base, settings.skyFrom) ?? '';
+    // The base's own view: its sky parts hidden while another map's dome stands in (a disc map only); its view, not
+    // disposed. Keyed by the base too, so the dome follows a change of disc map (placed over its own sky's middle).
+    const overMap = base?.kind === 'map' && want !== '';
+    const key = overMap && base?.kind === 'map' ? `${base.archive}|${want}` : want;
+    if (key === skyKey) { setOwnSkyHidden(overMap && skyView !== null); return; }
+    setOwnSkyHidden(false);
+    skyKey = key;
     const token = ++skyToken;
     if (skyView) { scene.remove(skyView.group); skyView.dispose(); skyView = null; }
     if (!want) return;
     const lib = await hostageLibOf(want);
-    if (token !== skyToken || !lib) return;
-    const dome = skyDomeFor(lib, null);
-    if (!dome.world.length) { say(`${want} has no sky to copy (none of its world is textured as a sky)`, true); return; }
+    if (token !== skyToken) return;
+    // The sky's map is not on this disc (LATER 3152, the main controller's question of 2026-12-22): it was passed over
+    // unsaid, the base's own sky left in its place. Said now, as a piece or a borrowed texture not found is.
+    if (!lib) { say(`The sky is copied from ${want}, which is not on this disc: the map's own sky is shown`, true); return; }
+    const centred = skyDomeFor(lib, null);
+    if (!centred.world.length) { say(`${want} has no sky to copy (no world part or prop of it is a sky by the Forge's test)`, true); return; }
+    const dome = overMap && baseMap ? skyDomeOver(centred, baseMap) : centred;
     const view = buildWorld({ ...lib, world: dome.world, props: [], lines: null }, { editorLight: true });
     view.setLighting({ ...DEFAULT_LIGHTING, rig: lib.lightRig, brighten: lighting.brighten });
     for (const task of view.revealWorld) task();
@@ -6329,6 +6391,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     skyView = view;
     view.setSkyScrollScale(settings.cloudSpeed ?? 1);
     scene.add(view.group);
+    if (overMap) setOwnSkyHidden(true);                        // the base's own sky out once the chosen one stands
     rigEditor.draw();                                          // its Cloud speed follows the copied sky's drift
   }
   /**
@@ -6757,7 +6820,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * saves writer (`./savesStore` `ForgeSaves` over IndexedDB, named in `../pageStore`). Opened once (the localStorage
    * lists moved on the first open); every write is awaited, a compare-and-swap on the generation last read.
    */
-  const forgeSaves = new ForgeSaves(new SavesStore(pageIndexedDb()), pageSettings);
+  // #1083: a close's local row is taken in only when it reads as a layout whose geometry is here.
+  const forgeSaves = new ForgeSaves(new SavesStore(pageIndexedDb()), pageSettings, async (text) => {
+    if (autosaveUnreadable(text)) return false;
+    for (const [id] of text.matchAll(/geometry:[0-9a-f]{64}/g)) if (!(await getGeometry(id))) return false;
+    return true;
+  });
   let savesOpening: Promise<void> | null = null;
   /** Named layouts in this browser (`./saves`), as the store last read them. The autosave is the other slot. */
   let named: NamedSave[] = [];
@@ -6792,6 +6860,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (state === 'unavailable') say('This browser keeps no Forge saves here (no IndexedDB), so nothing is saved this visit', true);
     else if (state === 'unmigrated') say('The layouts kept in this browser could not be moved to its database, so saving is off this visit', true);
     // R6 (R3): a closing page's last edit, written at its close, lost to another tab's save in the meantime: that save is kept.
+    else if (hidden.autosave === 'aside') notifier.notify('An edit made as the Forge last closed could not be put in this layout. It is kept aside in Saves, as an earlier autosave', { kind: 'refusal' });   // not `say`: the open's own line replaces that at once
+    else if (hidden.autosave === 'held') notifier.notify('An edit made as the Forge last closed could not be put in this layout, and there is no room to show it in Saves. Remove an earlier autosave there and reload', { kind: 'refusal' });
     else if (hidden.autosave === 'dropped') say('An edit made as the Forge last closed was not kept: another tab had saved the layout in the meantime', true);
   }));
   /**
@@ -6842,9 +6912,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * R3-B: a list written elsewhere first -- never written over: the lists are read again (the store did), the Saves card
    * redrawn, and the person told, as a refusal.
    */
-  const savedElsewhere = (): void => {
+  const savedElsewhere = (words = SAVED_ELSEWHERE): void => {
     refreshNamed();
-    notifier.notify(SAVED_ELSEWHERE, { kind: 'refusal' });
+    notifier.notify(words, { kind: 'refusal' });
     if (savesHandle?.open) openSaves();
     agentMark();
     agentChanged();
@@ -7024,15 +7094,49 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   let geoSnaps = new Map<number, GeometrySnapshot | null>([[0, null]]);
   /** Bug 1: the geometry history's generation -- a new one each open (`resetGeoHistory`), so a revision names one geometry. */
   let geoGen = 0;
+  /**
+   * The layout each revision belongs to: a new line each open, and each layout the agent puts in this one's place inside
+   * the same history (`stageGeometry`). `geoSaved` is the line's now, the others' kept in `geoSavedOf` for an undo.
+   */
+  let geoLine = 0;
+  let geoLineNext = 1;
+  let geoLines = new Map<number, number>([[0, 0]]);
+  let geoSavedOf = new Map<number, { key: string; ref: string | null } | null>();
+  /** A layout staged with its geometry has been put in: the step about to be recorded names its revision (`edit`). */
+  let geoStaged = false;
+  const toGeoLine = (line: number): void => {
+    if (line === geoLine) return;
+    geoSavedOf.set(geoLine, geoSaved);
+    geoLine = line;
+    geoSaved = geoSavedOf.get(line) ?? null;
+  };
+  /** A geometry of `line` kept as an asset: that layout's, whichever stands when the write ends. */
+  const noteGeoSaved = (line: number, saved: { key: string; ref: string | null }): void => {
+    geoRefs.set(saved.key, saved.ref);
+    if (line !== geoLine) geoSavedOf.set(line, saved);
+    else if (saved.key === geometryKey() || geoSaved?.key !== geometryKey()) geoSaved = saved;   // never over the name of the revision that stands
+  };
+  /**
+   * Each revision's asset (`geometryKey`), once written or opened with: an undo or a redo back to one names it again. The
+   * geometry of a layout this browser does not have, or cannot read, is known by that name alone.
+   */
+  const geoRefs = new Map<string, string | null>();
   const resetGeoHistory = (): void => {
     geoRev = 0;
     geoNext = 1;
     geoGen++;
+    geoLine = geoLineNext++;
+    geoLines = new Map([[0, geoLine]]);
+    geoSavedOf = new Map();
+    geoRefs.clear();
+    unreadGeometry.clear();
     geoSnaps = new Map([[0, geometry?.snapshot() ?? null]]);
   };
   const recordGeometryStep = (label: string): void => {
+    if (unreadGeometry.has(geoLine)) setAsideUnreadGeometry();             // P2: the way back, before the autosave stops naming it
     const rev = geoNext++;
     geoSnaps.set(rev, geometry?.snapshot() ?? null);
+    geoLines.set(rev, geoLine);
     geoRev = rev;
     // Object mode's gizmo moving placements and geometry together: one step for the gesture (`foldGeometryEdit`).
     if (foldGeometryNext) { foldGeometryNext = false; foldGeometryEdit(history, rev); }
@@ -7040,13 +7144,83 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     stampSel();
     // A revision no step names now (fallen off the history's end, or a redo branch gone) is let go.
     const named = new Set(history.allStates().map((raw) => decodeHistoryStep(raw).geo ?? 0));
-    for (const k of [...geoSnaps.keys()]) if (!named.has(k)) geoSnaps.delete(k);
+    for (const k of [...geoSnaps.keys()]) if (!named.has(k)) { geoSnaps.delete(k); geoRefs.delete(`${geoGen}:${k}`); }
     refreshUndo();
+    ownEdit();                                                // the player's own edit, as `edit`'s
     saveSoon();                                               // bug 1: the geometry is the layout's too: autosaved
+  };
+  /**
+   * An open that failed after its base went in: what stands is neither the last layout nor its geometry, so it is a line, a
+   * revision and a step of its own, which every later step follows. The last layout's geometry is never named for it, and an
+   * undo to that layout puts it back whole (`restoreGeometry`). `ref`: the one the layout names, kept named though not shown.
+   */
+  const splitHalfOpenGeometry = (ref: string | null): void => {
+    toGeoLine(geoLineNext++);
+    geoRev = geoNext++;
+    const text = layoutText();
+    halfOpen.set(geoLine, { opened: { geo: geoRev, text }, saves: new Map() });   // first: what follows can run out of memory
+    geoLines.set(geoRev, geoLine);
+    geoSnaps.set(geoRev, geometry?.snapshot() ?? null);
+    noteGeoSaved(geoLine, { key: geometryKey(), ref });
+    const step = encodeHistoryStep(text, [], { label: 'Open layout' }, geoRev);
+    if (text && history.current() === '') history.reset(step);       // the page's first open: nothing to go back to
+    else if (text) history.record(step);
+    refreshUndo();
+  };
+  /**
+   * The layouts that opened half in, by their lines (its own, and an agent's change of its base, one entry for both): part of
+   * one may be missing, so no save of it replaces a saved layout (`askSaveName`, `saveLayout`, the agent's `saves.save`),
+   * but the ones it has made itself (`saves`, their IDs and when it wrote them: one renamed since is still told apart, one
+   * another layout was saved over is no longer its own). Lines are added, never dropped, while the history can go back to
+   * them; a layout that opens whole starts a history of its own (`openLayoutNow`). `opened`: the step it opened as.
+   */
+  interface HalfOpen { opened: { geo: number; text: string } | null; saves: Map<string, number> }
+  const halfOpen = new Map<number, HalfOpen>();
+  /** The layouts read from an autosave that carries the mark (`markHalfOpen`): half-open ones still, though that text opens. */
+  const halfKept = new WeakSet<Layout>();
+  const isOwnSave = (h: HalfOpen, s: { id: string; savedAt: number }): boolean => h.saves.get(s.id) === s.savedAt;
+  /**
+   * Whether the autosave is marked: what stands opened half in, and is not the layout of a save it has made itself (that one
+   * it may write again, and after a load its name asks nothing).
+   */
+  const autosaveMarked = (): boolean => {
+    const h = halfOpen.get(geoLine), name = layoutName.trim();
+    return !!h && !named.some((s) => s.name === name && isOwnSave(h, s));
+  };
+  /**
+   * A step undone or redone, the history on it and its layout in: a failed open's hold on the autosave ends with the
+   * player's own work back, never on the step of a half-open layout as it opened -- gone back to from another, it holds
+   * again, so no half-open layout is written over the last whole one with no edit made.
+   */
+  const holdForStep = (to: number): void => {
+    const h = halfOpen.get(geoLines.get(to) ?? geoLine);
+    if (h?.opened?.geo === to && h.opened.text === decodeHistoryStep(history.current()).text) {
+      if (!halfOpen.has(geoLine) && !keepEarlier) keepEarlier = 'failed open';
+    } else endHold();
+  };
+  /** Asked before the open layout is written; called with the name once it is: that save is this layout's own from now on. */
+  const ownSave = (): ((name: string) => void) => {
+    const mine = halfOpen.get(geoLine);                        // the page may stand elsewhere once it is written
+    return (name) => {
+      const s = mine && named.find((x) => x.name === name);
+      if (!s) return;
+      mine.saves.set(s.id, s.savedAt);
+      saveSoon();                                               // the autosave's mark with it
+    };
+  };
+  const HALF_OPEN = 'This layout did not finish opening, so part of it may be missing';
+  /** Why a save called `name` would be refused of a layout that opened half in; null when it is not one, or the name is free. */
+  const halfOpenRefusal = (name: string): string | null => {
+    const h = halfOpen.get(geoLine);
+    return h && named.some((s) => s.name === name && !isOwnSave(h, s))
+      ? `${HALF_OPEN}: it does not replace the saved layout "${name}". Give it another name` : null;
   };
   const restoreGeometry = (to: number): void => {
     if (to === geoRev) return;
     geoRev = to;
+    toGeoLine(geoLines.get(to) ?? geoLine);
+    const known = geoRefs.get(geometryKey());
+    if (known !== undefined) geoSaved = { key: geometryKey(), ref: known };
     geometry?.restoreSnapshot(geoSnaps.get(to) ?? null);
     saveSoon();
   };
@@ -7057,39 +7231,80 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * A level editor keeps a map's mesh edits in its `.vmap`. `geoSaved`: the asset of the geometry at a revision (`geometryKey`),
    * so an autosave encodes a geometry once, not at every save of the layout; null, the base's own geometry.
    */
+  /** A geometry past a bound at the save (`writeGeometryRef`): said in its own words, not as a store's refusal. */
+  class GeometryTooLarge extends Error {}
   let geoSaved: { key: string; ref: string | null } | null = null;
-  let geoSaving: { key: string; ref: Promise<string | null> } | null = null;
+  /** What a save may name, and whether it is the geometry as it stood, surely in this browser: else `ref` is the last one kept (`tooLarge`: past which bound; `unkept`: made whole, but refused by the store). */
+  type GeometryKept = { ref: string | null; kept: boolean; tooLarge?: string; unkept?: Uint8Array };
+  let geoSaving: { key: string; ref: Promise<GeometryKept> } | null = null;
+  /**
+   * The last geometry refused as too large (`GeometryTooLarge`) by its size as packed, by its key, and why: refused again and
+   * said again at each save, a camera stop's too, but not counted or packed again until the geometry changes. The reason
+   * alone, never the answer: what a save names meanwhile is the last asset kept by then. A refusal by the counts
+   * or by the text (`textOf` says a moment's shortage of memory so too) is made anew each time; a store's is tried again.
+   */
+  let geoRefused: { key: string; reason: string } | null = null;
   const geometryKey = (): string => `${geoGen}:${geoRev}`;
-  /** The geometry's asset now: written once a revision (`putGeometry`), null when no edit of the person's made it. */
-  const geometryRefNow = (): Promise<string | null> => {
+  /**
+   * The geometry's asset now: written once a revision (`putGeometry`), null when no edit of the person's made it. One
+   * already written is held for the save about to name it (`keepGeometry`), and written again when it has gone since. A
+   * layout whose geometry this browser does not have (`restoreLayoutGeometry`) goes on naming it: nothing of its is lost here.
+   */
+  const geometryKeptNow = (): Promise<GeometryKept> => {
     const key = geometryKey();
-    if (geoSaved?.key === key) return Promise.resolve(geoSaved.ref);
+    if (geoSaved?.key !== key) return writeGeometryRef(key);
+    const { ref } = geoSaved, none = !geometry?.savedGeometry();
+    if (!ref) return none ? Promise.resolve({ ref, kept: true }) : writeGeometryRef(key);   // never "no geometry" over edits that stand
+    return keepGeometry(ref).then((here) => (here || none || geometryKey() !== key || !geometry?.savedGeometry() ? { ref, kept: here || none } : writeGeometryRef(key)),
+      // The store refused to mark it (full, say): it is kept when it is still there to be read.
+      () => getGeometry(ref).then((bytes) => ({ ref, kept: none || !!bytes }), () => ({ ref, kept: none })));
+  };
+  const writeGeometryRef = (key: string): Promise<GeometryKept> => {
     if (geoSaving?.key === key) return geoSaving.ref;
     const s = geometry?.savedGeometry() ?? null;
-    if (!s) { geoSaved = { key, ref: null }; return Promise.resolve(null); }
+    if (!s) { noteGeoSaved(geoLine, { key, ref: null }); return Promise.resolve({ ref: null, kept: true }); }
     const map = geometry?.textureMap() ?? null;
     const lent = map ? lentTextures.get(map.textures) : undefined;
     // Encoded now (the geometry as it stands at this revision), kept once compressed and hashed.
-    const bytes = encodeGeometry({ geo: s.geo, hull: s.hull, lent: s.textures.flatMap((n) => { const id = lent?.get(n.toLowerCase()); return id ? [id] : []; }) });
-    const was = geoSaved?.ref ?? null;
-    const ref = gzip(bytes).then(putGeometry).then((id) => {
+    const saving = { geo: s.geo, hull: s.hull, lent: s.textures.flatMap((n) => { const id = lent?.get(n.toLowerCase()); return id ? [id] : []; }) };
+    const was = geoSaved?.ref ?? null, line = geoLine;
+    let made: Uint8Array | null = null;
+    // LATER 3152 (reader 3, F5): the bounds a file is held to when it is opened are held here too, before anything is
+    // written, so the Forge never keeps or downloads a geometry it would refuse to open -- and says so in plain words.
+    const tooLarge = (why: string, packed = true): never => { if (packed) geoRefused = { key, reason: why }; throw new GeometryTooLarge(why); };
+    const ref = (async (): Promise<Uint8Array> => {            // run to its first await now: encoded as it stands
+      if (geoRefused?.key === key) tooLarge(geoRefused.reason);
+      const counted = geometryRefusal(saving);
+      if (counted) tooLarge(counted, false);
+      let bytes: Uint8Array;
+      try { bytes = encodeGeometry(saving); } catch (e) { if (e instanceof GeometryTextPast) tooLarge(e.message, false); throw e; }   // what the open would refuse
+      const unpacked = geometryTooLarge(bytes.length, null);
+      if (unpacked) tooLarge(unpacked);
+      return gzip(bytes);                                      // as large as it packs to: only a file has a bound on that (`fileGeometry`)
+    })().then((stored) => {
+      made = stored;
+      return putGeometry(stored);
+    }).then((id) => {
       if (geoSaving?.key === key) geoSaving = null;
-      geoSaved = { key, ref: id };
-      return id;
+      noteGeoSaved(line, { key, ref: id });
+      return { ref: id, kept: true };
     }, (e: unknown) => {
       if (geoSaving?.key === key) geoSaving = null;
-      // Refused (the store full, closed): the last asset kept stays named, so a save never drops the edits it had.
-      say(`The geometry edits could not be saved in this browser (${e instanceof Error ? e.message : String(e)}): the last saved ones stay`, true);
-      return was;
+      // Refused (the store full, closed; or past a bound): the last asset kept stays named, so a save never drops the edits it had.
+      if (e instanceof GeometryTooLarge) say(`This map's geometry edits are too large to save: ${e.message}. The last saved ones stay; undo the last edits or remove some geometry`, true);
+      else say(`The geometry edits could not be saved in this browser (${e instanceof Error ? e.message : String(e)}): the last saved ones stay`, true);
+      return { ref: was, kept: false, ...(e instanceof GeometryTooLarge ? { tooLarge: e.message } : made ? { unkept: made } : {}) };
     });
     geoSaving = { key, ref };
     return ref;
   };
-  /** `l` as a save writes it: its geometry's asset named (`geometryRefNow`), none when the base's own. */
-  const withGeometry = async (l: Layout): Promise<Layout> => {
-    const ref = await geometryRefNow();
-    const { geometry: _was, ...rest } = l as Layout & { geometry?: string };
-    return ref ? { ...rest, geometry: ref } as Layout : rest as Layout;
+  /** `l` as a save writes it: its geometry's asset named (`geometryKeptNow`), none when the base's own. */
+  const withGeometry = async <L extends Layout>(l: L): Promise<L> => {
+    return withGeometryRef(l, (await geometryKeptNow()).ref);
+  };
+  const withGeometryRef = <L extends Layout>(l: L, ref: string | null): L => {
+    const { geometry: _was, ...rest } = l as L & { geometry?: string };
+    return (ref ? { ...rest, geometry: ref } : rest) as L;
   };
   /**
    * `l` as a save at once writes it (the page's close; a check that refuses an online lobby): the asset already written
@@ -7102,8 +7317,70 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const ref = geoSaved?.key === key ? geoSaved.ref : geometry?.savedGeometry() ? geoSaved?.ref ?? (check ? UNSAVED_GEOMETRY_REF : null) : null;
     return ref ? { ...rest, geometry: ref } as Layout : rest as Layout;
   };
+  /**
+   * `withGeometry` for a named save, a person's or the agent's: refused (thrown) when the geometry as it stands is not surely
+   * in this browser, so no save is written over with an older geometry, or with none. The autosave goes on, and says so.
+   */
+  const withGeometryKept = async <L extends Layout>(l: L): Promise<L> => {
+    const key = geometryKey(), { ref, kept, tooLarge } = await geometryKeptNow();
+    if (geometryKey() !== key) throw new ForgeAgentError('STALE_REVISION', 'The layout was changed while its geometry was being saved: nothing was saved. Save again');
+    if (tooLarge) throw new ForgeAgentError('SAVE_REFUSED', `The map's geometry edits are too large to save: ${tooLarge}. Nothing was saved. Undo the last edits or remove some geometry, then save again`);
+    if (!kept) throw new ForgeAgentError('SAVE_REFUSED', 'The edited geometry could not be written in this browser: nothing was saved. Free some of its storage, or delete saves, then save again');
+    return withGeometryRef(l, ref);
+  };
+  /** `withGeometryKept` for a person's save: its refusal said, and null. */
+  const withGeometryToSave = async <L extends Layout>(l: L): Promise<L | null> => {
+    try { return await withGeometryKept(l); } catch (e) { say(`Not saved. ${e instanceof Error ? e.message : String(e)}`, true); return null; }
+  };
   /** The geometry has a person's edits now (the drop warnings: `askSaveFirst`). */
   const geometryEdited = (): boolean => geometry?.savedGeometry() != null;
+  /**
+   * The layout names edited geometry that is not shown: past a limit, not readable, or not in this browser. It is the
+   * layout's work as shown edits are -- the autosave may be the only layout that names it -- so a drop asks the same.
+   */
+  const geometryUnread = (): boolean => !geometryEdited() && geoSaved?.key === geometryKey() && geoSaved.ref !== null;
+  /**
+   * A stored geometry read for the map it goes over: the textures it borrowed lent again, and what the player is told once
+   * it stands. Null: not in this browser. Thrown: it could not be read.
+   */
+  const readLayoutGeometry = async (ref: string, map: LoadedMap | null): Promise<{ file: ReturnType<typeof decodeGeometry>; notes: string[] } | null> => {
+    const bytes = await getGeometry(ref);
+    if (!bytes) return null;
+    const file = decodeGeometry(await gunzip(bytes));
+    const notes: string[] = [];
+    // A borrowed texture whose archive this disc lacks was dropped unsaid (LATER 3152, the main controller's question of
+    // 2026-12-22): the faces that wear it draw plain, so the page says how many, as it does for pieces not found.
+    let unlent = 0;
+    if (map) for (const id of file.lent) { const t = parseTextureAsset(id); if (t && !map.textures[t.name.toLowerCase()] && (await lendInto(map, id)) === 'failed') unlent++; }
+    // LATER 3152 R3: a displacement kept on a face that is no longer four-sided (a save made before the tools took it
+    // off) is left out by the reader; said, so nobody wonders where the bumps went.
+    const flat = file.droppedDisplacements ?? 0;
+    if (flat) notes.push(`${flat} displaced face${flat === 1 ? ' is' : 's are'} no longer four-sided, so ${flat === 1 ? 'its displacement was' : 'their displacements were'} left out: ${flat === 1 ? 'it is' : 'they are'} drawn flat`);
+    if (unlent) notes.push(`${unlent} texture${unlent === 1 ? '' : 's'} this map borrows ${unlent === 1 ? 'was' : 'were'} not found on this disc: the surfaces that wear ${unlent === 1 ? 'it' : 'them'} are drawn plain`);
+    return { file, notes };
+  };
+  /** Why a stored geometry could not be read, by its name: what a file that carries it is told by (`savedAsFile`). */
+  const unreadWhy = new Map<string, string>();
+  const GEOMETRY_NOT_HERE = 'This layout\'s geometry edits are not in this browser (saved in another one, or removed): the map\'s own geometry is shown';
+  /**
+   * N3 (the main controller, 2026-12-22), the safety net under the reader: what could not be read is never overwritten,
+   * deleted or swept. The asset is pinned in the store (`pinGeometry`) and stays under its own name; an edit made from here
+   * is saved as a new asset beside it (an asset's name is its bytes' hash). What it answers is said, so the player knows it
+   * is not lost.
+   */
+  const keepUnreadGeometry = async (unread: UnreadGeometry, e: unknown): Promise<string> => {
+    const why = e instanceof Error ? e.message : String(e);
+    unreadWhy.set(unread.ref, why);
+    // P1 (reader 3's third reread): the pin's own answer is read. One the store refused is said plainly, never as kept.
+    let refused: string | null = null;
+    const pinned = await pinGeometry(unread.ref).catch((err: unknown) => { refused = err instanceof Error ? err.message : String(err); return false; });
+    // P2 (the main controller's decision): the way back. Before the first geometry edit made from here, this layout is
+    // saved as it is, still naming the geometry that could not be read (`setAsideUnreadGeometry`); the name is said now.
+    const way = `before the first geometry edit here this layout is saved as it is, as "${unreadGeometryName(unread)}"`;
+    return pinned
+      ? `This layout's geometry edits could not be read (${why}): the map's own geometry is shown. They are kept in this browser as they are; ${way}`
+      : `This layout's geometry edits could not be read (${why}): the map's own geometry is shown. This browser refused to mark them to be kept (${refused ?? 'they are no longer in it'}), so they stay only while a saved layout names them; ${way}`;
+  };
   /**
    * The layout's saved geometry put back as its base opens (`openLayoutNow`): the textures it borrowed lent again, then the
    * edited meshes over the base's own (`GeometryEditor.restoreSaved`). One this browser has not (another browser's, or
@@ -7114,21 +7391,100 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (!ref || !geometry) return;
     let shown = false;
     try {
-      const bytes = await getGeometry(ref);
-      if (!bytes) { say('This layout\'s geometry edits are not in this browser (saved in another one, or removed): the map\'s own geometry is shown', true); return; }
-      const file = decodeGeometry(await gunzip(bytes));
-      const map = base?.kind === 'map' ? baseMap : base?.kind === 'blank' ? blankGeometryMap() : null;
-      if (map) for (const id of file.lent) { const t = parseTextureAsset(id); if (t && !map.textures[t.name.toLowerCase()]) await lendInto(map, id); }
-      shown = geometry.restoreSaved(file);
+      const read = await readLayoutGeometry(ref, base?.kind === 'map' ? baseMap : base?.kind === 'blank' ? blankGeometryMap() : null);
+      if (!read) { say(GEOMETRY_NOT_HERE, true); return; }
+      shown = geometry.restoreSaved(read.file);
+      for (const note of read.notes) say(note, true);
     } catch (e) {
-      say(`This layout's geometry edits could not be read (${e instanceof Error ? e.message : String(e)}): the map's own geometry is shown`, true);
+      // Reader 3's reread, R4: a restore that throws part-way must not leave the editor holding half of what it was
+      // given -- the base map's own geometry, as read, is put back (`GeometryEditor.restoreSnapshot(null)`), which is
+      // what the line below says is shown.
+      try { geometry.restoreSnapshot(null); } catch { /* the base's own could not be put back either: nothing more to try */ }
+      pendingUnreadGeometry = { ref, base: l.name ?? '' };
+      say(await keepUnreadGeometry(pendingUnreadGeometry, e), true);
     } finally {
       pendingGeometryRef = ref;
       if (!shown) drawOutlinerSoon();
     }
   };
+  /**
+   * A layout the agent stages in this one's place (`prepareLayout`'s `own`), or on another base: its saved geometry read
+   * before anything changes, then put in with its pieces, a revision of its own that the agent's one step names (`edit`).
+   * With none, the base's own stands, never the last layout's. One not in this browser, or not readable, is said and its
+   * name kept, as `restoreLayoutGeometry` does.
+   */
+  const stageGeometry = async (l: Layout, map: LoadedMap | null, baseChanged: boolean, sameLayout: boolean): Promise<() => void> => {
+    const ref = l.geometry ?? null;
+    let read: Awaited<ReturnType<typeof readLayoutGeometry>> = null, unread: UnreadGeometry | null = null, why = '';
+    if (ref) try {
+      read = await readLayoutGeometry(ref, map);
+      if (!read) why = GEOMETRY_NOT_HERE;
+    } catch (e) {
+      unread = { ref, base: l.name ?? '' };
+      why = await keepUnreadGeometry(unread, e);
+    }
+    return () => {
+      const half = sameLayout ? halfOpen.get(geoLine) : undefined;
+      toGeoLine(geoLineNext++);
+      if (half) halfOpen.set(geoLine, half);                    // the same half-open layout, on another base
+      let shown = false;
+      try { shown = !!read && !!geometry?.restoreSaved(read.file); } catch (e) {
+        // Half in: the map's own put back whole, and the load goes on as one whose geometry could not be read.
+        try { geometry?.restoreSnapshot(null); } catch { /* as in `restoreLayoutGeometry` */ }
+        unread = { ref: ref!, base: l.name ?? '' };
+        void keepUnreadGeometry(unread, e).then((words) => say(words, true));
+      }
+      if (!shown && geometry?.savedGeometry()) geometry.restoreSnapshot(null);
+      if (unread) unreadGeometry.set(geoLine, unread);
+      geoRev = geoNext++;
+      geoSnaps.set(geoRev, geometry?.snapshot() ?? null);
+      geoLines.set(geoRev, geoLine);
+      noteGeoSaved(geoLine, { key: geometryKey(), ref });
+      geoStaged = true;
+      if (why) say(why, true);
+      else if (shown) for (const note of read?.notes ?? []) say(note, true);
+      drawOutlinerSoon();
+    };
+  };
   /** The open's geometry name, taken by the history's reset (`openLayoutNow`): the asset at revision 0 of the new generation. */
   let pendingGeometryRef: string | null = null;
+  /**
+   * P2 (LATER 3152; the main controller's decision, 2026-12-22; a browser adaptation): the layout open now names a
+   * geometry this page could not read (`restoreLayoutGeometry`). The first geometry edit made from here stops the
+   * autosave naming it, so before that edit the layout is saved as it is, still naming it, under a name the player sees
+   * among their saves -- "<name>, geometry kept <date>" -- and the page says that name. Kept by the
+   * layout's line (`geoLine`): an undo to a layout the agent replaced has its own. Gone once it is set aside, and at each open.
+   */
+  const unreadGeometry = new Map<number, UnreadGeometry>();
+  type UnreadGeometry = { ref: string; base: string };
+  /** The open's own, until its history starts (as `pendingGeometryRef`). */
+  let pendingUnreadGeometry: UnreadGeometry | null = null;
+  /** The name `kept` is saved under: free among the saves, or the save that already holds this very geometry. */
+  const unreadGeometryName = (kept: { ref: string; base: string }): string => {
+    const tail = `, geometry kept ${new Date().toISOString().slice(0, 10)}`;
+    for (let n = 1; ; n++) {
+      const end = n === 1 ? tail : `${tail} ${n}`;
+      const name = `${(kept.base.trim() || 'Layout').slice(0, RECORD_LIMITS.name - end.length)}${end}`;
+      const taken = named.find((s) => s.name === name);
+      if (!taken || (taken.record as { geometry?: string }).geometry === kept.ref) return name;
+    }
+  };
+  const setAsideUnreadGeometry = (): void => {
+    const kept = unreadGeometry.get(geoLine), now = layoutNow();
+    if (!kept || !now) return;
+    unreadGeometry.delete(geoLine);
+    void (async (): Promise<void> => {
+      await savesOpen();
+      const name = unreadGeometryName(kept);
+      if (named.some((s) => s.name === name && (s.record as { geometry?: string }).geometry === kept.ref)) return;   // set aside at an earlier open
+      const { geometry: _was, ...rest } = now as Layout & { geometry?: string };
+      const l = { ...rest, geometry: kept.ref } as Layout;
+      const next = saveNamedRules(named, name, recordOfLayout(l, name), (l as ForgeLayout).rules);
+      const failed = next.error ?? ((await persistNamed(next.saves)) === 'written' ? null : 'this browser did not write the save');
+      if (failed) say(`This layout could not be saved as "${name}" before the geometry edit (${failed}): the geometry edits that could not be read are no longer named by a saved layout`, true);
+      else say(`This layout as it was, with the geometry edits that could not be read, is saved as "${name}": open it from your saves to go back to them`, true);
+    })().catch((e: unknown) => say(`This layout could not be saved before the geometry edit (${e instanceof Error ? e.message : String(e)})`, true));
+  };
   /**
    * Selection in the history (the Forge's owner (crispy, OT.R112), 2026-11-15: "make selection part of the undo history, from face, point, edge,
    * object, outliner, etc. in general any selection pattern should be part of the undo"; as Unreal's selection is a
@@ -7209,14 +7565,40 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     } finally { selApplying = false; }
   };
   let selSoon = 0;
+  /** The selection as it stands now, its own step when it changed (`recordSelection`). */
+  const noteSelectionNow = (): void => {
+    if (busy || selApplying || heldPointers.size || scatterErased) return;   // a restore or an open under way, or a gesture (its end notes it)
+    if (!decodeHistoryStep(history.current()).text) return;   // no layout open yet
+    if (recordSelection(history, selectionIds(), selRecord())) refreshUndo();
+  };
   const noteSelectionSoon = (): void => {
     if (selSoon || selApplying) return;
-    selSoon = requestAnimationFrame(() => {
+    const asked: number = requestAnimationFrame(() => {
+      if (selSoon !== asked) return;                           // taken already (`flushSelectionNote`)
       selSoon = 0;
-      if (busy || selApplying || heldPointers.size) return;   // a restore or an open under way, or a gesture (its end notes it)
-      if (!decodeHistoryStep(history.current()).text) return; // no layout open yet
-      if (recordSelection(history, selectionIds(), selRecord())) refreshUndo();
+      noteSelectionNow();
     });
+    selSoon = asked;
+  };
+  /**
+   * Issue #1083 (LATER 2459; a browser adaptation, no original): a selection still waiting for its frame is noted NOW,
+   * before an edit begins. Else an edit made inside that frame (a field typed, a key pressed straight after a Shift-click,
+   * on a slow frame) kept the step before it with the selection from before the click -- `recordEdit` retargets the
+   * step's `picked`, not its `sel` record, which `applySel` prefers -- and its Undo put back the older selection. Taken
+   * at the edit's start, before it changes the scene or the selection, so the history is the one a frame in between makes.
+   * A placement starts earlier than its `personEdit` -- it selects its new object first -- so it notes the person's own
+   * selection before that (`dropStart`) and drops its own select's note (`dropEnd`): the review of a5b477ea7d, F1.
+   */
+  const flushSelectionNote = (): void => {
+    const pending = selSoon !== 0;
+    dropSelectionNote();
+    if (pending) noteSelectionNow();
+  };
+  /** A selection note still waiting for its frame let go, unnoted: a change an edit's own step records (`dropEnd`). */
+  const dropSelectionNote = (): void => {
+    if (!selSoon) return;
+    globalThis.cancelAnimationFrame?.(selSoon);
+    selSoon = 0;
   };
   globalThis.addEventListener('pointerdown', (e) => { heldPointers.add(e.pointerId); }, true);
   for (const type of ['pointerup', 'pointercancel'] as const) {
@@ -7252,9 +7634,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /**
    * FUI-6: a person's edit through its entry: refused as `refuseEdit` refuses (said, false), else `perform` runs at once
    * as the operation's step. `admitted`: the handler admitted it itself before the scene changed (a drag let go).
+   * Issue #1083: the selection it is made on noted first (`flushSelectionNote`).
    */
-  const personEdit = (id: string, args: Record<string, unknown>, perform: (step: OperationStep) => void, admitted = false): boolean =>
-    operations.perform(id, args, { admitted, perform: (ctx) => { perform(ctx.step); } });
+  const personEdit = (id: string, args: Record<string, unknown>, perform: (step: OperationStep) => void, admitted = false): boolean => {
+    flushSelectionNote();
+    return operations.perform(id, args, { admitted, perform: (ctx) => { perform(ctx.step); } });
+  };
   /** FUI-6: a map setting's change; its input was taken with no refusal before (the fields close under a hold). */
   const settingsEdit = (perform: () => void): void => { personEdit('settings.set', {}, perform, true); };
   /** The layout's text without the camera: an undo must not jump the view. */
@@ -7289,9 +7674,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     }
     return map;
   };
-  /** The placements' identities (`placementIds`) and the folders' (`folder:<i>`): the tree's and the order's references. */
+  /**
+   * The tree's and the order's references as the FILE names them (`Layout.tree`, `Layout.order`; `TREE_REF`): the
+   * placements by identity (`placementIds`) and the folders (`folder:<i>`). LATER 3400: a placed extraction zone is
+   * `xzone:<i>` on the page and `zone:<i>` in the file; written as the page's own name, the file's rule refused the whole
+   * layout, the autosave too. Used at the file's two edges only (`layoutNow` writes, `prepareLayout`'s commit reads); a
+   * rules zone (`zone:<authored id>`) is no placement and never in either.
+   */
   const outlineIds = (): Map<string, Object3D> => {
-    const map = placementIds();
+    const map = new Map([...placementIds()].map(([id, r]) => [id.replace(/^xzone:/, 'zone:'), r] as const));
     folders.forEach((f, i) => map.set(`folder:${i}`, f));
     return map;
   };
@@ -7313,12 +7704,19 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * omitted, it is the selection now. The step undone to restores `before`; the step redone to restores the selection after.
    */
   const edit = (before?: readonly string[], step: OperationStep | null = operations.active()): void => {
-    keepEarlier = false;                                          // the player's own edit: theirs to keep now
+    ownEdit();                                                    // the player's own edit: theirs to keep now
     const prior = before ?? selectionIds();
     changed();
     // FUI-6: an operation's edit is its one step (actor, domain, words); an edit outside one is a step as before.
+    // A layout staged with its geometry: the edit's own step names it, or one is made when nothing else changed.
+    const steps = history.states().length, top = geoStaged ? history.peekUndo() : null;
     if (step) recordOperationStep(history, step, layoutText(), prior, selectionIds());
     else recordEdit(history, layoutText(), prior, selectionIds());
+    if (geoStaged) {
+      geoStaged = false;
+      if (step?.recorded || history.states().length !== steps || history.peekUndo() !== top) foldGeometryEdit(history, geoRev);
+      else recordGeometryEdit(history, geoRev, step?.label ?? 'Open layout', step ? { actor: step.actor, domain: step.domain } : undefined);
+    }
     stampSel();
     refreshUndo();
     refreshPlacementGround();
@@ -7330,27 +7728,74 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * #348's re-review: the load opened a fallback over an earlier autosave this disc cannot open (`./boot`). That autosave
    * is kept until the player edits, so a fallback's own write (a timer, a camera move, a close) does not replace it.
    */
-  let keepEarlier = false;
+  let keepEarlier: boolean | 'failed open' = false;           // 'failed open' (`openLayoutNow`): an undo, or a later layout that opens, ends it too
+  /**
+   * LATER 3392: another tab saved first and this page's save was refused; what lost still stands in the scene. Nothing is
+   * written until the other tab's layout is put aside in Saves (`keepOtherTabs`), which the player's next edit asks for. The
+   * page does not take that tab's number (`ForgeSaves.take`) before then, so a save already on its way is refused as well,
+   * whatever its order; `losses` stops one that still waits for its geometry.
+   */
+  let lost = false, losses = 0, keepingOthers = false;
+  /** The copy was asked for (an edit, an undo, another layout) and could not be made: a copy deleted in this page's Saves asks again. */
+  let keepOwed = false;
+  /** The holds ended by the player's own edit. */
+  const ownEdit = (): void => { keepEarlier = false; if (lost) void tracked(keepOtherTabs()); };
+  /** And by an undo, or a later layout that opens: not a hold for work this page could not open (`true`). */
+  const endHold = (): void => { if (keepEarlier === 'failed open') keepEarlier = false; if (lost) void tracked(keepOtherTabs()); };
+  /** The other tab's layout as the store has it now, put aside; only then is its number this page's, and the edit saved. */
+  const keepOtherTabs = async (): Promise<void> => {
+    if (keepingOthers) return;
+    keepingOthers = true;
+    try {
+      for (let tries = 0; tries < 2; tries++) {                 // once more when another tab changes the lists between
+        await forgeSaves.reread();
+        const text = forgeSaves.text('autosave');
+        const r = text ? await forgeSaves.update((copy) => setAsideAutosave(copy, text)) : null;
+        if (!lost) return;                                      // the player's own layout taken in meanwhile (back from a lobby)
+        if (r && !(r.value && (r.outcome === 'written' || r.outcome === 'unchanged'))) continue;
+        if (forgeSaves.text('autosave') !== text) continue;
+        forgeSaves.take('autosave');
+        lost = keepOwed = false;
+        if (r) pop('The other tab\'s layout is kept aside in Saves');
+        saveSoon();
+        return;
+      }
+      keepOwed = true;
+      say(readAutosaveAside(forgeSaves.view()).length >= AUTOSAVE_ASIDE_LIMIT_ADAPTATION
+        ? 'Saves is full, so the other tab\'s layout can\'t be kept. Delete a copy in this tab\'s Saves and your changes save again.'
+        : 'The other tab\'s layout could not be kept in Saves, so your changes here aren\'t saved. The next edit tries again.', true);
+    } finally { keepingOthers = false; }
+  };
+  /**
+   * A layout's open under way, from its base's commit to its history (`openLayoutNow`): what stands in the scene is not the layout
+   * yet -- no pieces, then no geometry -- so nothing writes the autosave until it is. Not `busy`, which an undo and a Play
+   * start hold too, with an edit still to save.
+   */
+  let layoutOpening = false;
   const writeAutosave = (l: Layout): Promise<void> => tracked(writeAutosaveNow(l));
   /**
    * The autosave's text for `l` (the v2/v3 record), or why it is not written (`checkRecord`). FCW-32: a layout with rules
    * writes its authoring envelope (`./rulesAuthoring` `forgeAuthoringText`); without, the record exactly as before.
    */
-  const autosaveText = (l: ForgeLayout): { text: string } | { why: string } => forgeAuthoringText(l, l.name?.trim() || AUTOSAVE_NAME);
+  const autosaveText = (l: ForgeLayout, half: boolean): { text: string } | { why: string } => {
+    const made = forgeAuthoringText(l, l.name?.trim() || AUTOSAVE_NAME);
+    return half && 'text' in made ? { text: markHalfOpen(made.text) } : made;
+  };
   /**
    * R7-5 kept over bug 1's geometry wait: the text a pagehide's hand-off would name (`autosaveOnHide`: `withGeometryNow`)
    * is this page's write in flight from the call, before any await, until the whole write settles (thrown or not); the
    * write itself (`writeAutosaveAfter`) waits for the geometry and counts its own text as before.
    */
   const writeAutosaveNow = (laid: Layout): Promise<void> => {
-    if (keepEarlier) return Promise.resolve();
-    const now = autosaveText(withGeometryNow(laid));
-    const run = writeAutosaveAfter(laid);
+    if (keepEarlier || lost || layoutOpening) return Promise.resolve();
+    const half = autosaveMarked();                            // as `laid` stands: another layout may once its geometry is kept
+    const now = autosaveText(withGeometryNow(laid), half);
+    const run = writeAutosaveAfter(laid, half, losses);
     return 'why' in now ? run : forgeSaves.pending('autosave', now.text, run);
   };
-  const writeAutosaveAfter = async (laid: Layout): Promise<void> => {
+  const writeAutosaveAfter = async (laid: Layout, half: boolean, asked: number): Promise<void> => {
     const l = await withGeometry(laid);                       // bug 1: the edited geometry's asset named
-    const made = autosaveText(l);
+    const made = autosaveText(l, half);
     if ('why' in made) {
       if (made.why !== autosaveRefusal) { autosaveRefusal = made.why; say(`This layout is not saved: ${made.why}`, true); }
       return;
@@ -7363,8 +7808,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     await forgeSaves.pending('autosave', made.text, savesOpen());
     const text = made.text;
     if (text === forgeSaves.text('autosave')) { autosaveRefusal = ''; return; }
+    if (asked !== losses) return;                             // asked before a loss (LATER 3392): never written after it
     const out = await forgeSaves.write('autosave', text, 'held');
-    if (out === 'conflict') { autosaveRefusal = ''; forgeSaves.take('autosave'); savedElsewhere(); }
+    if (out === 'conflict') {
+      autosaveRefusal = '';
+      losses++;
+      if (!lost) { lost = true; savedElsewhere(LOST_TO_ANOTHER_TAB); }
+      if (savePending) void tracked(keepOtherTabs());         // an edit already waits for its save
+    }
     else if (out === 'refused') {
       const refused = 'this browser refused the save';
       if (autosaveRefusal !== refused) { autosaveRefusal = refused; say(`This layout is not saved: ${refused}`, true); }
@@ -7374,7 +7825,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** The autosave 300 ms after the last edit (a layout's, or bug 1's: the geometry's, `recordGeometryStep`). */
   const saveSoon = (): void => {
     if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => { savePending = false; const l = settledLayout(); if (l && !autosaveOff) void writeAutosave(l); statusChips.update(); }, 300);
+    saveTimer = setTimeout(() => { saveTimer = null; savePending = false; const l = settledLayout(); if (l && !autosaveOff) void writeAutosave(l); statusChips.update(); }, 300);
     savePending = true;
     statusChips.update();
   };
@@ -7846,7 +8297,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     pieces: roots.filter((r) => r.userData['forgePiece']), barriers: roots.filter((r) => r.userData['forgeBarrier']), gates: roots.filter((r) => r.userData['forgeGate']),
     objects: roots.filter((r) => r.userData['forgeObject']),
   });
-  const SCRIPT_FLAG = /^[A-Za-z][A-Za-z0-9_]{0,31}$/;
+  const SCRIPT_FLAG = SCRIPT_VALVE_NAME;
   const SCRIPT_NAME = /^[A-Za-z0-9_. -]{1,48}$/;
   /** A sound's name: an effect's rule, and the game's loops' `~` and its other marks. */
   const SCRIPT_SOUND_NAME = /^[A-Za-z0-9_.~!^ -]{1,48}$/;
@@ -7892,7 +8343,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       return { ...(st.not ? { not: true as const } : {}), ...(keep && brackets(st.open) ? { open: brackets(st.open) } : {}),
         ...(keep && brackets(st.close) ? { close: brackets(st.close) } : {}), ...(more.length ? { more } : {}) };
     };
-    for (const st of list) {
+    for (let i = 0; i < list.length; i++) {
+      const st = list[i]!;
       switch (st.do) {
         case 'run': {
           const b = st.run ? own.barriers.indexOf(st.run) : -1;
@@ -7935,13 +8387,24 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
           if (t) out.push({ do: 'fade', target: t, to: unit(st.fadeTo, 0), ...(from !== undefined && from !== 1 ? { from } : {}), seconds: Math.min(SWITCH_WAIT_MAX, Math.max(0, Number(st.seconds) || 0)) });
           break;
         }
-        case 'if': { const t = test(st); if (t) { out.push({ do: 'if', ...t, ...logic(st) } as ScriptStep); open.push('if'); } break; }
-        case 'elseif': { const t = test(st); if (t && open[open.length - 1] === 'if') out.push({ do: 'elseif', ...t, ...logic(st) } as ScriptStep); break; }
+        // A test that cannot be written (row 11 of the Forge review of 2026-12-22: a valve name the file does not take)
+        // leaves its WHOLE block out, through its own End (`blockEndAt`), and an Else if its whole branch
+        // (`branchEndAt`): left out alone, its body -- and its Otherwise body -- ran every time.
+        case 'if': { const t = test(st); if (t) { out.push({ do: 'if', ...t, ...logic(st) } as ScriptStep); open.push('if'); } else i = blockEndAt(list, i); break; }
+        case 'elseif': {
+          const t = test(st);
+          if (!t) i = branchEndAt(list, i);
+          else if (open[open.length - 1] === 'if') out.push({ do: 'elseif', ...t, ...logic(st) } as ScriptStep);
+          break;
+        }
         case 'else': if (open[open.length - 1] === 'if') { open[open.length - 1] = 'else'; out.push({ do: 'else' }); } break;
         case 'end': if (open[open.length - 1] === 'if' || open[open.length - 1] === 'else') { open.pop(); out.push({ do: 'end' }); } break;
         case 'while': {
           // For ever, or while its flag's test holds.
-          const t = st.flag !== undefined || st.game !== undefined ? test(st) : null;
+          const tested = st.flag !== undefined || st.game !== undefined;
+          const t = tested ? test(st) : null;
+          // Never widened to for ever (row 11): a While whose test cannot be written is left out whole.
+          if (tested && !(t && ('flag' in t || 'game' in t))) { i = blockEndAt(list, i); break; }
           out.push(t && 'flag' in t ? { do: 'while', ...t, ...logic(st) } : t && 'game' in t ? { do: 'while', ...t, ...logic(st) } : { do: 'while' });
           open.push('while');
           break;
@@ -7955,11 +8418,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         }
         default: break;
       }
-      if (out.length >= 64) break;
     }
-    // A block left open closed (a file always reads back): its End if or End while.
-    while (open.length && out.length < 64) out.push({ do: open.pop() === 'while' ? 'endWhile' : 'end' });
-    return out;
+    // A block left open closed (a file always reads back): its End if or End while. Then cut to what a file holds with
+    // room kept for every End (row 12, `fitScriptSteps`): the writer stopped at the 64th command and closed blocks only
+    // while there was room, so a block open at the 64th was never closed and the layout stopped saving.
+    while (open.length) out.push({ do: open.pop() === 'while' ? 'endWhile' : 'end' });
+    return fitScriptSteps(out);
   };
   const scriptToFile = (sc: EditorScript): ScriptSteps => {
     const own = ownLists();
@@ -8907,10 +9371,41 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * (Move up, Move down, Remove: a While or an If with its End), then its own fields; then Add a step. `title` the list's
    * head, `self` what a step with no At acts at (the switch, the prop, the object).
    */
+  /**
+   * A valve's name as typed in a Valve field: itself, or null where the file does not take it -- said, the field shown
+   * again with the name it had (row 11 of the Forge review of 2026-12-22: `bomb planted`, or the field cleared, was
+   * kept, and the If it named was then left out of the file while its body was still written).
+   */
+  const valveNamed = (v: unknown): string | null => {
+    const name = String(v).trim();
+    if (SCRIPT_VALVE_NAME.test(name)) return name;
+    notifier.refused(`${VALVE_NAME_WORDS}: \u201c${name}\u201d is not kept`);
+    refreshInspector();
+    return null;
+  };
   function scriptEditors(s: Object3D, ref: string, sc: EditorScript, off: boolean, out: InspectorEditor[],
     opts: { store?: WeakMap<Object3D, EditorScript>; death?: boolean; title?: string; self?: string; insertAt?: number; withOtherwise?: boolean; seq?: number } = {}): void {
     const store = opts.store ?? switchScript;
     if (!store.has(s)) store.set(s, sc);                        // the steps edited are the store's own
+    /** What the file holds: the words every refusal for room says. */
+    const NO_ROOM = `A program holds ${SWITCH_SCRIPT_STEPS_MAX} commands, the End of every If and While counted: remove a command first`;
+    /**
+     * A command's kind changed to one that needs more room than the file has: refused in words (the readers' points at
+     * bed4b24660 and 1f677044e6). What counts is what the writer writes, each End still owed with it (`writtenLength`):
+     * a command made an If or a While owes one more, and so does an End made something else. The writer no longer opens
+     * a block whose End does not fit (`fitScriptSteps`), so the save left a command out without a word where the old
+     * writer refused the whole save. A change that needs no more room than before is never refused.
+     */
+    const kindNeedsRoom = (k: number, to: unknown): boolean => {
+      if (typeof to !== 'string' || to === 'up' || to === 'down' || to === 'remove') return false;
+      const kinds = listOf(sc).map((x) => x.do as string);
+      const was = writtenLength(kinds);
+      kinds[k] = to;
+      if (writtenLength(kinds) <= was || programFits(kinds)) return false;
+      notifier.refused(NO_ROOM);
+      refreshInspector();
+      return true;
+    };
     // The list edited: the script's own steps, or one of its sequences' (the Script editor's tab, `seq`).
     const listOf = (x: EditorScript): EditorStep[] => (opts.seq === undefined ? x.steps : x.sequences?.[opts.seq]?.steps ?? []);
     const seqNames = (sc.sequences ?? []).map((q) => q.name);
@@ -8995,11 +9490,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         if (st.do === 'while' || st.do === 'if') depth++;
         out.push({ label: `${n}.`, kind: 'select', value: st.do, disabled: off, gap: true, stepMenu: true,
           options: [...STEP_KINDS, ...(k > 0 ? [['up', '\u2191 Move up'] as const] : []), ...(k < steps.length - 1 ? [['down', '\u2193 Move down'] as const] : []), ['remove', '\u2715 Remove'] as const],
-          title: 'What this command does; Move up, Move down or Remove (a While or an If is removed with its End, Else if and Otherwise)', set: (v) => change('step', at((l) => {
+          title: 'What this command does; Move up, Move down or Remove (a While or an If is removed with its End, Else if and Otherwise)', set: (v) => { if (kindNeedsRoom(k, v)) return; change('step', at((l) => {
             if (v === 'remove') { for (const j of scriptBlock(l, k).sort((a, b) => b - a)) l.splice(j, 1); }
             else if (v === 'up' || v === 'down') { const to = v === 'up' ? k - 1 : k + 1; const [x] = l.splice(k, 1); l.splice(to, 0, x!); }
             else if (v !== st.do) l[k] = fresh(v as ScriptStep['do']);
-          })) });
+          })); } });
         const field = (label: string, ed: Omit<InspectorEditor, 'label' | 'disabled'>): void => { out.push({ ...ed, label: `${n}. ${label}`, disabled: off }); };
         /**
          * An if's or a while's test: a flag (every script's), a game value (the game's own valve, `SCRIPT_GAME_VALUES`:
@@ -9065,7 +9560,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
                   set: (v) => change('game', put((x) => { const g = v as ScriptGameValue; return { ...x, game: g, value: GAME_VALUE_WORDS[g].states?.[0]?.[0] ?? 0 }; })) });
               } else {
                 field(`Valve${n}`, { kind: 'text', value: t.flag ?? '', suggest: flagNames, title: 'A name every program of the layout shares (letters, digits, _): its list the valves already named, or type a new one',
-                  set: (v) => change('flag', put((x) => ({ ...x, flag: String(v).trim() }))) });
+                  set: (v) => { const name = valveNamed(v); if (name !== null) change('flag', put((x) => ({ ...x, flag: name }))); } });
               }
               // VALVE's tests: = (2), != (1), > (3), < (4), >= (5), <= (6).
               field(`Is${n}`, { kind: 'select', value: t.test ?? '=',
@@ -9261,7 +9756,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
               set: (v) => change('sequence', at((l) => { l[k] = { ...l[k]!, sequence: String(v) }; })) });
             break;
           case 'set':
-            field('Valve', { kind: 'text', value: st.flag ?? '', suggest: flagNames, title: 'A name every program of the layout shares (letters, digits, _): its list the valves already named, or type a new one', set: (v) => change('flag', at((l) => { l[k] = { ...l[k]!, flag: String(v).trim() }; })) });
+            field('Valve', { kind: 'text', value: st.flag ?? '', suggest: flagNames, title: 'A name every program of the layout shares (letters, digits, _): its list the valves already named, or type a new one', set: (v) => { const name = valveNamed(v); if (name !== null) change('flag', at((l) => { l[k] = { ...l[k]!, flag: name }; })); } });
             // VALVE's set, add, subtract (0x0b, 0x0c, 0x0d).
             field('Do', { kind: 'select', value: st.op ?? 'set', options: [['set', 'Set it to'], ['add', 'Add'], ['sub', 'Subtract (not below 0)']] as const,
               title: "Set the valve, or add to it, or take from it (VALVE's operations); every valve starts each round at 0",
@@ -9283,6 +9778,17 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         title: 'A command at the end of the program (a While comes with its End while, an If with its End if)',
         set: (v) => {
           if (!v) return;
+          // Refused in words where it would pass what a file holds (row 12 of the Forge review of 2026-12-22): the End
+          // it brings, the Otherwise before it AND every End the list still owes counted (`writtenLength`) -- it was
+          // taken, and a command lost at the save without a word.
+          const now = listOf(sc).map((x) => x.do as string);
+          const where = Math.min(now.length, Math.max(0, opts.insertAt ?? now.length));
+          const added = [...(opts.withOtherwise && v !== 'else' && v !== 'elseif' ? ['else'] : []), String(v), ...(v === 'while' ? ['endWhile'] : v === 'if' ? ['end'] : [])];
+          if (!programFits([...now.slice(0, where), ...added, ...now.slice(where)])) {
+            notifier.refused(NO_ROOM);
+            refreshInspector();
+            return;
+          }
           // At the end, or where the Script panel's wire is (`insertAt`): a While with its End while, an If with its End if.
           change('add', at((l) => {
             // An Otherwise first where the Script panel asks (an If's passing lane: `withOtherwise`).
@@ -10071,9 +10577,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         out.push({ label, kind: 'number', value: opts[field] ?? own ?? 0, covers: [`switch.${field}`], disabled: off, ...preview,
           title: `${title} -- its action's own: ${own ?? '?'}${opts[field] !== undefined ? ' (set here)' : ''}`,
           set: (v) => setOpt(field, (o) => {
-            const n = Number(v);
+            // Held to what a layout's file takes before it is stored (row 13 of the Forge review of 2026-12-22,
+            // `heldSwitchNumber`): one out of range stopped every autosave while it stood. Compared with the action's
+            // own value AFTER the hold, so a held value equal to it is "its action's own" again.
+            const n = heldSwitchNumber(field, v);
+            if (n === null) return o;                          // a Reach of 0 or less: the value before it stays
             const { [field]: _f, ...rest } = o;
-            return Number.isFinite(n) && n !== own ? { ...rest, [field]: field === 'points' ? Math.max(0, Math.round(n)) : n } : rest;
+            return n !== undefined && n !== own ? { ...rest, [field]: n } : rest;
           }) });
       };
       num('Reach', 'range', ownRec?.range, 'How near along the ground the player stands to use it, world units');
@@ -10370,11 +10880,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const list = scriptSeq === null ? got.sc.steps : got.sc.sequences![scriptSeq]!.steps;
     if (scriptFocus && (scriptFocus.ref !== ref || (scriptFocus.seq ?? null) !== scriptSeq || scriptFocus.k >= list.length)) scriptFocus = null;
     const locked = editsLocked();
-    scriptGraph.setSequences({ names: (got.sc.sequences ?? []).map((q) => q.name), at: scriptSeq, locked }, sequenceHooks(got, ref));
+    // Each told by its owner's own identity (rows 17 and 18 of the Forge review of 2026-12-22): two objects alike in name
+    // and steps are two programs, and the editor's fields and sequence buttons are drawn anew for the one shown.
+    scriptGraph.setSequences({ names: (got.sc.sequences ?? []).map((q) => q.name), at: scriptSeq, locked, id: got.s.uuid }, sequenceHooks(got, ref));
     const steps: GraphStep[] = list.map((st) => ({ do: st.do, detail: stepDetail(st) }));
     const seqName = scriptSeq === null ? null : got.sc.sequences![scriptSeq]!.name;
     scriptGraph.draw({
-      owner: got.s === mapScriptOwner ? 'Map' : placedLabel(got.s), event: seqName === null ? got.event : `Sequence \u201c${seqName}\u201d \u00b7 runs when a Call sequence command calls it`, steps, selected: scriptFocus?.k ?? null,
+      id: got.s.uuid, owner: got.s === mapScriptOwner ? 'Map' : placedLabel(got.s), event: seqName === null ? got.event : `Sequence \u201c${seqName}\u201d \u00b7 runs when a Call sequence command calls it`, steps, selected: scriptFocus?.k ?? null,
       locked: editsLocked(), addKinds: ADD_KINDS,
     }, scriptGraphHooks(got), '');
   };
@@ -11189,7 +11701,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       say(`Cannot select map prop ${model}: its rendered placement is unavailable`, true);
       return null;
     }
-    if (mode === 'only') { picks.clear(); basePicks.only(prop); }
+    // A plain pick is the whole selection (row 40 of the Forge review of 2026-12-22): the map's own objectives and the
+    // folders picked before it stayed picked, so Delete took spawn slots the player no longer saw as chosen. As the same
+    // click in the viewport (`applyPick`).
+    if (mode === 'only') { picks.clear(); dataPicks.clear(); folderPicks.clear(); basePicks.only(prop); }
     else if (mode === 'toggle') basePicks.toggle(prop);      // Ctrl: this prop in or out, the rest of the selection kept
     else basePicks.add(prop);
     entityPicked = null;
@@ -11762,6 +12277,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
           const end = from < 0 ? to : Math.max(from, to);
           picks.clear();
           basePicks.clear();
+          dataPicks.clear();                                    // a range is the whole selection too (row 40)
+          folderPicks.clear();
           picks.addAll(visible.slice(start, end + 1));
           entityPicked = null;
           showSelection();
@@ -11908,6 +12425,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
             });
             picks.clear();
             basePicks.clear();
+            dataPicks.clear();                                  // a range is the whole selection too (row 40)
+            folderPicks.clear();
             basePicks.addAll(selectedProps);
             entityPicked = null;
             showSelection();
@@ -12971,6 +13490,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     void makeSpawn(what).then((s) => {
       if (!s) { if (spawnDrop === d) spawnDrop = null; return; }
       if (d.done === 'drop' || (spawnDrop !== d && d.done === null)) { if (s.r.userData['dispose']) (s.r.userData['dispose'] as () => void)(); return; }
+      flushSelectionNote();                                    // #1083: the person's own selection noted before the placement's
       addRoot(s.r);
       select(s.r);
       d.s = s;
@@ -12990,6 +13510,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const { r } = d.s, s = d.s;
     endSeat(r);
     if (!keep) { removeRoot(r); select(null); refreshBox(); return; }
+    dropSelectionNote();                                       // #1083 (F1): its own select's note -- the edit's step records it
     const kept = personEdit(s.record, s.payload, (step) => {
       s.commit?.();
       select(r);
@@ -13386,6 +13907,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const h = await playAmbientSounds(archives.sourceRequest(), source, [sound], {
       loop: assetLoopSounds,
       volume: assetPreviewVolume,
+      live: () => turn === ambientTurn,                       // AUDIO-CONSTRUCT-GATE mend (5): given up while it waits, never started
       onEnd: () => { if (ambientAudio === h) { ambientAudio = null; ambientPlaying = null; drawAmbientPlayButtons(); } },
     });
     if (turn !== ambientTurn) { h.stop(); return; }           // stopped, or another started, while it was read
@@ -13523,6 +14045,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const h = await playAmbientSounds(archives.sourceRequest(), source, p.sounds, {
       loop: assetLoopSounds,
       volume: assetPreviewVolume,
+      live: () => turn === ambientTurn,                       // AUDIO-CONSTRUCT-GATE mend (5): given up while it waits, never started
       onEnd: () => { if (ambientAudio === h) { ambientAudio = null; ambientPlaying = null; drawAmbientPlayButtons(); refreshInspector(); } },
     });
     if (turn !== ambientTurn) { h.stop(); return; }           // stopped, or another started, while it was read
@@ -14709,11 +15232,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const polys = r.userData['forgeHull'] as WorldPoly[] | undefined;
       if (!polys || polys.length === 0) continue;
       r.updateMatrix();
-      placed.push({ owner: `forge/piece_${i}`, polys, m: Array.from(r.matrix.elements), ...(r.userData['forgeNoCollision'] === true ? { noCollision: true as const } : {}) });
+      // LATER 3289: with its lent trees flagged, so a piece dropped on an open one rests on the floor under it, as in Play.
+      placed.push(pieceHullOf(String(r.userData['forgePiece'] ?? ''), polys, { owner: `forge/piece_${i}`, m: Array.from(r.matrix.elements), noCollision: r.userData['forgeNoCollision'] === true }));
     }
     placementGrid = placementGridOf(baseGround, placed, resolveContent);
   };
   const hulls = new Map<string, WorldPoly[] | null>();
+  /** LATER 3289: the props cut from their own map's clutter (`./ground` `prototypeCut` `clutter`), for `propHull`. */
+  const clutterCuts = new Set<string>();
+  const pieceHullOf = (asset: string, polys: readonly WorldPoly[], at: Parameters<typeof propHull>[3]): PieceHull => propHull(base ?? { kind: 'none' }, asset, { polys, clutter: clutterCuts.has(asset) }, at);
   const hullOf = async (asset: string): Promise<WorldPoly[] | null> => {
     if (!hulls.has(asset)) {
       const id = asset === FORGE_BLOCK ? null : parseAssetId(asset);   // FN-7 (ours; LATER 1034): the block has no disc hull
@@ -14721,13 +15248,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       else {
         const map = await archives.load(id.archive).catch(() => null);
         if (!map) forgetArchive(id.archive);
-        hulls.set(asset, map ? prototypePolygons(map, id.model) : null);
+        const cut = map ? prototypeCut(map, id.model) : null;
+        if (cut?.clutter) clutterCuts.add(asset);
+        hulls.set(asset, cut?.polys ?? null);
       }
     }
     return hulls.get(asset) ?? null;
   };
   /** `preview`: a drag's collision in place of the edited geometry's built one (`onCollisionPreview`), for the view only. */
-  const composeGround = async (preview: GroundData | null = null): Promise<{ ground: GroundData; solid: number; groundMap: LoadedMap; misses: ContentMiss[] } | null> => {
+  const composeGround = async (preview: GroundData | null = null): Promise<{ ground: GroundData; solid: number; groundMap: LoadedMap; misses: ContentMiss[]; open: string[] } | null> => {
     if (!base) return null;
     // An edited geometry's draws and its last Build's hull in place of the disc's (`./geometry/editor` `editedMap`).
     const groundMap = baseMap ? geometry?.editedMap(baseMap) ?? baseMap : base.kind === 'blank' ? charMap : null;
@@ -14765,10 +15294,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const polys = await hullOf(asset);
       // Its collision off (`Piece.collision`): placed with no polygons, a node with no `di` (`./ground` `PieceHull.noCollision`).
       const noCollision = r.userData['forgeNoCollision'] === true;
-      if (polys) { entries.push({ owner, polys, m, ...(noCollision ? { noCollision: true as const } : {}) }); if (!noCollision) solid++; }
+      if (polys) {
+        entries.push(pieceHullOf(asset, polys, { owner, m, noCollision }));
+        if (!noCollision) solid++;
+      }
     }
     const misses: ContentMiss[] = [];
-    return { ground: layoutGround(baseGround, entries, resolveContent, misses), solid, groundMap, misses };
+    const open: string[] = [];                               // LATER 3289: the lent trees past their limits, drawn and not solid
+    const ground = layoutGround(baseGround, entries, resolveContent, misses, open);
+    return { ground, solid: solid - open.length, groundMap, misses, open };
   };
   let hullTimer: ReturnType<typeof setTimeout> | null = null;
   /** The latest drag preview asked (`onCollisionPreview`): an older one finishing after it is not drawn. */
@@ -14819,7 +15353,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       }).catch(() => say(`Could not load ${b.model}'s collision hull`, true));
     }
     basePicks.clear();
-    if (taken.length) { drawHidden(); warnBakedCollision(taken); }
+    if (taken.length) { dragTookProps = true; drawHidden(); warnBakedCollision(taken); }
   };
   const duplicateMapPropForDrag = (source: BaseProp, before: string[], take = false): void => {
     const map = baseMap;
@@ -14989,10 +15523,17 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     return g;
   };
   /** All I/O and geometry construction precede the scene swap; cancellation disposes only the unmounted view. */
+  /** A library this disc has no archive of, made once a page: the blank floor over it is the same one each time it opens. */
+  const madeLibraries = new Map<string, LoadedMap>();
+  const madeLibrary = (stem: string): LoadedMap => {
+    let map = madeLibraries.get(stem);
+    if (!map) madeLibraries.set(stem, map = blankLibraryMap(stem, FLOOR_SIZE));
+    return map;
+  };
   const prepareBase = async (b: LayoutBase) => {
     const stem = b.kind === 'map' ? b.archive : b.library;
     const known = entries.some((a) => a.stem === stem);
-    const map = b.kind === 'map' || known ? await archives.load(stem) : blankLibraryMap(stem, FLOOR_SIZE);
+    const map = b.kind === 'map' || known ? await archives.load(stem) : madeLibrary(stem);
     // R6 (7): a content base's world is its authored map; its library (`map`) fills the palette and gives its characters.
     const loaded = b.kind === 'content' ? await loadContentWorld(b, known ? map : null) : null;
     const authored = loaded?.world ?? null;
@@ -15028,7 +15569,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       scene.add(world.group);
       fly.setScale(opened.metersPerUnit);
       fly.setClipPlanes(opened.camera?.nearPlane ?? 4, Math.max(2000, world.box.min.distanceTo(world.box.max) * 1.6));
-      // FP.R15 (the owner, 2026-11-09; a Forge start view, product track): a disc map's base opens at Craig's still for
+      // FP.R15 (the owner, 2026-11-09; a Forge start view, product track): a disc map's base opens at Scotho's still for
       // that map (`./mapStills`, by the archive's stem -- `MP1`; `opened.name` is the mission's name). A map with none, an
       // authored map and the blank floor keep the stand below; `openLayout` then puts a layout's own camera over either.
       const still = b.kind === 'map' ? mapStill(archiveStem(b.archive).toUpperCase()) : null;
@@ -15087,10 +15628,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (known || b.kind === 'map') creatorRemember(map);
     } };
   };
-  const setBase = async (b: LayoutBase): Promise<void> => { const prepared = await prepareBase(b); try { prepared.commit(); } finally { prepared.dispose(); } };
+  /** `committing`: told once the base is ready, before it takes the old one's place (until then the old layout stands whole). */
+  const setBase = async (b: LayoutBase, committing?: () => void): Promise<void> => {
+    const prepared = await prepareBase(b);
+    try { committing?.(); prepared.commit(); } finally { prepared.dispose(); }
+  };
   /** Browser adaptation: stage the actual editor objects, then one synchronous scene/history commit. */
-  const prepareLayout = async (l: Layout, strict = false) => {
+  const prepareLayout = async (l: Layout, strict = false, ownGeometry: 'own' | 'base' | null = null) => {
     const stagedBase = JSON.stringify(base) === JSON.stringify(l.base) ? null : await prepareBase(l.base);
+    let putGeometry: (() => void) | null = null;
     const staged: Object3D[] = [];
     let committed = false;
     const dispose = (): void => {
@@ -15233,9 +15779,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       addSiteGuide(r);
       staged.push(r);
     }
+    if (ownGeometry === 'own' || (ownGeometry === 'base' && stagedBase)) {
+      const map = stagedBase ? stagedBase.map : base?.kind === 'map' ? baseMap : charMap;
+      putGeometry = await stageGeometry(l, l.base.kind === 'content' ? null : map, stagedBase !== null, ownGeometry === 'base');
+    }
     return { missing, dispose, commit: (): void => {
       committed = true;
       stagedBase?.commit();
+      putGeometry?.();
     select(null);
     hiddenKeys = new Set(l.hidden ?? []);
     hiddenData = new Set(l.hiddenData ?? []);
@@ -15284,12 +15835,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const prepared = await prepareLayout(l);
     try { prepared.commit(); return prepared.missing; } finally { prepared.dispose(); }
   };
-  /** An undo or a redo: the state's pieces put back (a state's base is the layout's: a new base resets the history). */
-  const restore = (raw: string | null, word: string): void => {
+  /** An undo or a redo (`back`: the history put where it was, when the state's layout does not load): the state's pieces put back (a state's base is the layout's: a new base resets the history). */
+  const restore = (raw: string | null, word: string, back: () => void): void => {
     if (raw === null || busy) return;
     const step = decodeHistoryStep(raw);
     // Bug 20: a step that changed only the geometry leaves the placements as they stand (no rebuild of the layout).
     if (step.text === layoutText()) {
+      if ((step.geo ?? 0) !== geoRev) holdForStep(step.geo ?? 0);   // never for a selection alone
       restoreGeometry(step.geo ?? 0);
       applySel(step.sel, step.picked);
       stampSel();                                              // the selection as it stands now (an object gone since: left out)
@@ -15302,6 +15854,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     busyCause = 'undo';
     const baseWas = JSON.stringify(base);
     void placeAll(parseForgeLayout(step.text)).then(() => {
+      // The step's layout stands: until then what stands is not the player's. A failed open's hold alone: the one that keeps
+      // work this page could not open ends by the player's own edit, never by going back to a layout that is not theirs.
+      holdForStep(step.geo ?? 0);
       if (JSON.stringify(base) !== baseWas) geoRev = -1;       // a new base reset the geometry: put the step's back whatever
       restoreGeometry(step.geo ?? 0);
       applySel(step.sel, step.picked);
@@ -15310,14 +15865,18 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       refreshUndo();
       agentChanged();
       pop(word);
+    }).catch((e: unknown) => {
+      back();                                                   // the scene did not move: the next edit follows the step it shows
+      refreshUndo();
+      say(e instanceof Error ? e.message : String(e), true);
     }).finally(() => { busy = false; });
   };
   // Busy (a restore, an open, a Play start) or playing: no step taken, so the history's pointer stays with the scene.
   // Bug 20: one history in every mode -- the toolbar's Undo and Redo, the keys and the menus take its steps, the
   // geometry's among them (`recordGeometryStep`).
   // The words name the step taken back or made again, read before the history moves.
-  const undo = (): void => { if (refuseEdit()) return; const m = undoMeta(history); restore(history.undo(busy || playing), m ? `Undone: ${historyCaption(m)}` : 'Undone'); };
-  const redo = (): void => { if (refuseEdit()) return; const m = redoMeta(history); restore(history.redo(busy || playing), m ? `Redone: ${historyCaption(m)}` : 'Redone'); };
+  const undo = (): void => { if (refuseEdit()) return; const m = undoMeta(history); restore(history.undo(busy || playing), m ? `Undone: ${historyCaption(m)}` : 'Undone', () => { history.redo(); }); };
+  const redo = (): void => { if (refuseEdit()) return; const m = redoMeta(history); restore(history.redo(busy || playing), m ? `Redone: ${historyCaption(m)}` : 'Redone', () => { history.undo(); }); };
   /**
    * AX-15 (a browser adaptation, FG.R2): the agent's run undone -- the history's pointer moved past each of the agent's
    * top steps (one redo each), then the scene restored once, as a normal undo restores it; the words say how many and
@@ -15326,14 +15885,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const undoAgentRunNow = (sessionId?: string | null): AgentRunUndo => {
     if (refuseEdit()) return { undone: 0, stopped: 'busy', state: null, message: 'Edits are held now: no agent changes undone' };
     const out = undoAgentRun(history, sessionId, busy || playing);
-    if (out.state !== null) restore(out.state, out.message);
+    if (out.state !== null) restore(out.state, out.message, () => { for (let i = 0; i < out.undone; i++) history.redo(); });
     return out;
   };
   /** AX-15: one activity row's own step undone (the top steps while `match` holds), as a normal undo. */
   const undoWhileNow = (match: (meta: HistoryMeta) => boolean): number => {
     if (refuseEdit()) return 0;
     const out = undoWhile(history, match, busy || playing);
-    if (out.state !== null) restore(out.state, 'Undone');
+    if (out.state !== null) restore(out.state, 'Undone', () => { for (let i = 0; i < out.undone; i++) history.redo(); });
     return out.undone;
   };
   undoBtn.addEventListener('click', undo);
@@ -15365,12 +15924,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     busyCause = 'open';
     const stem = l.base.kind === 'map' ? l.base.archive : null;
     showLoading(`Loading ${stem ? entries.find((a) => a.stem === stem)?.label ?? stem : l.base.kind === 'content' ? `the authored map ${l.base.mapId}` : 'the blank floor'}`);
+    flushEdits();                                             // the last layout's edit written while that layout still stands
     try {
       split?.activateMain();                                  // the layout's camera is the first view's
-      await setBase(l.base);
+      await setBase(l.base, () => { layoutOpening = true; });
       markBundle(opening);
       const missing = await placeAll(l);
       pendingGeometryRef = null;
+      pendingUnreadGeometry = null;
       await restoreLayoutGeometry(l);                         // bug 1: its edited geometry over the base, before the history starts
       if (l.camera) fly.setPose(l.camera);
       else if (applySavedViewCamera && viewCamera) fly.setPose(viewCamera);
@@ -15385,16 +15946,31 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       noteMissingPacks();
       history.reset(encodeHistoryStep(layoutText(), []));
       resetGeoHistory();
+      halfOpen.clear();
+      if (halfKept.has(l)) halfOpen.set(geoLine, { opened: null, saves: new Map() });
+      layoutOpening = false;
+      endHold();
       // Bug 1: revision 0 of this open is the asset it opened with (read back, or kept named though not read).
       geoSaving = null;
-      geoSaved = { key: geometryKey(), ref: pendingGeometryRef };
+      noteGeoSaved(geoLine, { key: geometryKey(), ref: pendingGeometryRef });
+      if (pendingUnreadGeometry) unreadGeometry.set(geoLine, pendingUnreadGeometry);
+      pendingUnreadGeometry = null;
       pendingGeometryRef = null;
       changed();
       baseKept = new Map();
       stampSel();
       refreshUndo();
       agentChanged();
-    } finally { busy = false; showLoading(null); }
+    } finally {
+      busy = false;
+      const half = layoutOpening;
+      layoutOpening = false;
+      if (half) {
+        keepEarlier ||= 'failed open';                        // half in: the autosave held until the player's own edit or a layout that opens
+        splitHalfOpenGeometry(l.geometry ?? null);
+      }
+      showLoading(null);
+    }
   };
 
   // FP-6 item 6 (a test instrument, a development build's only; no game behaviour): `e2e/forgeCustomMaps.spec.ts` counts
@@ -15670,6 +16246,50 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     (globalThis as { __forgeScaleOf?: unknown }).__forgeScaleOf = (ref: string): [number, number, number] | null => {
       const r = placementIds().get(ref);
       return r ? [r.scale.x, r.scale.y, r.scale.z] : null;
+    };
+  }
+  // Rows 14 and 40 of the Forge review of 2026-12-22 (a test instrument, a development build's only; no game behaviour):
+  // `e2e/forgeSelection.spec.ts` picks map props as the Outliner's click and Ctrl-clicks do, places a group of the
+  // layout's own spawns where the gizmo stands, frames what is picked, and reads where the gizmo is on the page and
+  // what is picked, placed and hidden.
+  if (import.meta.env.DEV) {
+    (globalThis as { __forgeSelect?: unknown }).__forgeSelect = {
+      /** The first `n` of the open map's own props the Outliner lists (never clutter): their placement keys. */
+      mapPropKeys: (n: number): string[] => mapPropPlacements().filter((x) => !x.clutter).slice(0, n).map((x) => x.placement.key),
+      /** Map props picked by their keys: the first alone, the rest added (the Outliner's click, then Ctrl-clicks). */
+      pickMapProps: (keys: string[]): number => {
+        const all = mapPropPlacements();
+        let n = 0;
+        for (const key of keys) {
+          const item = all.find((x) => x.placement.key === key);
+          if (item && selectMapProp(item.placement, item.model, n === 0 ? 'only' : 'add')) n++;
+        }
+        return n;
+      },
+      /** Two spawns of the layout's own placed either side of where the gizmo stands, and picked as a group. */
+      placeSpawnGroup: (): number => {
+        const c = gizmo.object ? gizmo.object.getWorldPosition(new Vector3()) : new Vector3();
+        const made = [-30, 30].map((dx) => { const r = spawnMarker('A'); r.position.set(c.x + dx, c.y, c.z); addRoot(r); return r; });
+        picks.clear(); basePicks.clear(); dataPicks.clear(); folderPicks.clear();
+        entityPicked = null;
+        picks.addAll(made);
+        showSelection();
+        return made.length;
+      },
+      /** What is picked framed in the view (`frameSelection`, the F key's). */
+      frame: (): void => { frameSelection(); },
+      /** The gizmo's centre on the page, client pixels; null while no gizmo is shown. */
+      gizmoAt: (): [number, number] | null => {
+        if (!gizmo.object) return null;
+        const camera = fly.viewportCamera();
+        camera.updateMatrixWorld();
+        const p = gizmo.object.getWorldPosition(new Vector3()).project(camera);
+        const r = input.getBoundingClientRect();
+        return [r.left + ((p.x + 1) / 2) * r.width, r.top + ((1 - p.y) / 2) * r.height];
+      },
+      counts: () => ({ placed: roots.length, hidden: hiddenKeys.size, picks: picks.size, basePicks: basePicks.size, dataPicks: dataPicks.size, folderPicks: folderPicks.size }),
+      /** Where each picked placement of the layout's own stands now (so a spec can see that a drag really moved them). */
+      pickedAt: (): [number, number, number][] => picks.items.map((r) => [r.position.x, r.position.y, r.position.z]),
     };
   }
 
@@ -16201,10 +16821,20 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   /** When the placements' clipboard was last filled (`performance.now()`): Paste takes the latest copy (`pasteClipboard`). */
   let clipAt = -Infinity;
+  /**
+   * Whether a placement can be copied at all: a piece, a spawn, a respawn point, an NPC, a Forge object, or a marker
+   * `markerClone` copies (`cloneable`). A bomb marker cannot -- one of each (row 43 of the Forge review of 2026-12-22:
+   * Copy counted it, Cut then deleted it, and Paste had nothing to place and said nothing).
+   */
+  const copyable = (r: Object3D): boolean => !bombKindOf(r)
+    && !!(r.userData['forgePiece'] || r.userData['forgeSpawn'] || r.userData['forgeRespawn'] || npcOf(r) || objectOf(r) || cloneable(r));
+  const NOT_COPIED = 'one of each bomb marker: move the one placed';
   const copySelection = (): void => {
-    const from = [...picks.items];
+    // What cannot be copied is left out of the clipboard and of the count, and said.
+    const from = picks.items.filter(copyable);
+    const leftOut = picks.size - from.length;
     const geoIds = [...geoPicks];
-    if (from.length === 0 && geoIds.length === 0) { say('nothing to copy', true); return; }
+    if (from.length === 0 && geoIds.length === 0) { say(leftOut ? NOT_COPIED : 'nothing to copy', true); return; }
     // The geometry objects picked in Object mode to the geometry's clipboard, stamped as this copy (both pasted together).
     const at = performance.now();
     const geoCopied = geoIds.length && geometry ? geometry.copyObjects(geoIds, at) : 0;
@@ -16225,16 +16855,29 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       missing: r.userData['forgeMissing'] === true,
       clone: markerClone(r),
     }));
-    say(`copied ${clipboard.length + geoCopied}`);
+    say(`copied ${clipboard.length + geoCopied}${leftOut ? ` (${NOT_COPIED})` : ''}`);
   };
   /** Cut (the Edit menu, Ctrl+X): the placements and geometry objects copied (`copySelection`), then deleted -- one step to undo. */
   const cutSelection = (): void => {
     if (picks.size === 0 && geoPicks.size === 0) { say('nothing to cut', true); return; }
+    // Cut deletes what was copied and nothing else (row 43): what Copy leaves out stays where it is, still picked.
+    const kept = picks.items.filter((r) => !copyable(r));
     copySelection();
+    if (kept.length === picks.size && geoPicks.size === 0) return;   // nothing was copied (said by the copy): nothing is cut
+    for (const r of kept) picks.remove(r);
+    // A folder is cut whole only where everything it holds was copied. One that holds what Copy left out (a bomb
+    // marker) or what was never picked (something hidden with H) is let go here, so the delete takes the copied
+    // placements alone and the folder stays with the rest: the folder's own delete takes everything under it.
+    for (const f of [...folderPicks]) if (descendantsOf(f).some((o) => roots.includes(o) && !picks.has(o))) folderPicks.delete(f);
     basePicks.clear();                                          // a map prop's hiding is not a cut: yours alone
     dataPicks.clear();
     entityPicked = null;
+    // The delete goes by the selection as it now stands: with one placement left of a group it reads `selected`, which
+    // only `showSelection` sets (the reader's first point at bed4b24660: a bomb marker and ONE other thing cut deleted
+    // nothing, and Paste then made a second one).
+    showSelection();
     remove();
+    if (kept.length) { picks.addAll(kept.filter((r) => roots.includes(r))); showSelection(); }
   };
   /**
    * Paste (Ctrl+V): the latest copy -- the placements' (at the cursor, as before), the geometry's (in place: the Forge's owner (crispy, OT.R112),
@@ -16286,7 +16929,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         addRoot(r);
         added.push(r);
       });
-      if (added.length === 0) return;
+      if (added.length === 0) { say('nothing of the copy could be placed', true); return; }
       picks.clear();
       basePicks.clear();
       picks.addAll(added);
@@ -16314,8 +16957,16 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * `switchScript`, `switchPropMode`; `pieceTrigger`, `triggerScript`) carried to its copy: its script's lists copied, so
    * an edit of one is not the other's. Its prop link (`switchLink`, `triggerLink`) is not: a prop carries one switch or
    * one trigger (`withPlacedAccess` refuses a second), so the copy starts unlinked -- said (`copyNotes`).
+   *
+   * The whole program (the Forge review of 2026-12-22, row 16): its named sequences too -- the copy of a switch whose
+   * steps call `sequence_1` had no such sequence, and the call was dropped at the save -- and each test step's further
+   * tests (`more`) its own list, which the copy shared with the original.
    */
-  const copyScript = (sc: EditorScript): EditorScript => ({ steps: sc.steps.map((x) => ({ ...x })) });
+  const copyStep = (x: EditorStep): EditorStep => ({ ...x, ...(x.more ? { more: x.more.map((m) => ({ ...m })) } : {}) });
+  const copyScript = (sc: EditorScript): EditorScript => ({
+    steps: sc.steps.map(copyStep),
+    ...(sc.sequences ? { sequences: sc.sequences.map((q) => ({ name: q.name, steps: q.steps.map(copyStep) })) } : {}),
+  });
   let copyNotes = 0;
   function copyObjectState(from: Object3D, to: Object3D): void {
     if (switchGate.has(from)) switchGate.set(to, switchGate.get(from) ?? null);
@@ -16340,7 +16991,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const npc = npcOf(s);
     if (npc) return newNpc(npc.side, npc.type);
     const fo = objectOf(s);
-    if (fo) return newForgeObject({ ...fo });   // a Forge object (its script copied)
+    // A Forge object, its program copied (row 16: the copy was returned before the step that copies it, so every copied
+    // sound or effect tile was empty and silent).
+    if (fo) { const c = newForgeObject({ ...fo }); copyObjectState(s, c); return c; }
     if (!cloneable(s)) return null;
     const c = s.clone(true);
     delete c.userData['forgeId'];
@@ -16674,6 +17327,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const walk = new WalkMode(fly);
   walk.modeKey = false;                              // no G: Play and Build are the forge's own switch
   const play = new Play();
+  play.followTicks(walk);                            // BODY-SHADE: before the walk's first step
+  /** BODY-SHADE: the hull the walk stands on, which a blank floor's AI grid is stood on (`./walkAi`). */
+  let walkGround: GroundData | null = null;
   /**
    * The map's doors in Play (`../doorPage`, socomlegacy/docs/research/92-doors.md), on the layout's hull as the walk stands
    * on it: the action -- the pad's Square, X in a development build, as the test room's -- opens the door under the
@@ -16789,6 +17445,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       play.setClips(await archives.clips([...PLAY_CLIPS, ...WEAPON_CLIPS]));
       agentGuard?.();
       walk.setGround(c.ground, feet, grid);
+      walkGround = c.ground;
+      play.unseen();                                           // BODY-SHADE: nothing of the last walk's place
       if (!walk.setMode('walk')) {
         say('nowhere to stand there: place a spawn on a floor', true);
         if (doc.pointerLockElement) doc.exitPointerLock();     // the press's lock, let go with the Walk that did not start
@@ -17025,8 +17683,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const unplayable = why === null ? undefined : `${why}; playing the base's mode`;
     // FG-24: the layout's fog and light on the map's camera and rig, and its own environment over the base's on a new empty
     // map and a disc map (`./ownEnvironment` `withLayoutEnvironment`; FC2.R2 (2)): the match lit as the editor is. Its
-    // sky: the chosen disc map's dome over a new empty map's floor (`./skyDome`), its textures carried as a turret's are.
-    const skyLib = base.kind === 'blank' && own.skyFrom ? await hostageLibOf(own.skyFrom) : null;
+    // sky: the chosen disc map's dome over a new empty map's floor (`./skyDome`), its textures carried as a turret's are;
+    // on a disc map another map's in place of its own (`skyArchiveFor`; the owner, 2026-12-19: "use blizzards sky and
+    // fog"; a browser adaptation, FG.R2).
+    const skyArchive = skyArchiveFor(base, own.skyFrom);
+    const skyLib = skyArchive ? await hostageLibOf(skyArchive) : null;
     // The roster's donors (`./rosterSetting`): the disc maps its types are lent from.
     const donors = new Map<string, RosterMap>();
     for (const stem of rosterStems(own.characters)) { const lib = await hostageLibOf(stem); if (lib) donors.set(stem, lib); }
@@ -17061,7 +17722,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (!ground) { say('this base has no hull to check', true); return null; }
     contentMisses = composed?.misses ?? [];                   // R6 (3): the Check sheet's missing list names them
     const pieces: CheckedPiece[] = [];
-    let polyCount = 0;
+    const openTrees = new Set(composed?.open ?? []);
     let index = 0;
     for (const [rootIndex, r] of roots.entries()) {
       const asset = r.userData['forgePiece'] as string | undefined;
@@ -17075,8 +17736,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const held = got ? !('missing' in got) : !!id && !!map && map.props.some((q) => q.modelName === id.model);
       const hull = got ? (!('missing' in got) && got.hull ? [...got.hull.polys] : []) : held ? (isClutterPiece(r) ? clutterPolysOf(await clutterProtoOf(asset)) : await hullOf(asset)) : null;
       const polys = held ? (hull ?? []) : null;
-      if (polys) polyCount += polys.length;
-      pieces.push({ index, asset, m: Array.from(r.matrix.elements), polys, owner: pieceOwnerOf(r, rootIndex) });
+      const owner = pieceOwnerOf(r, rootIndex), m = Array.from(r.matrix.elements);
+      // Its collision off: the room meets none of a disc piece's polygons, so none is in the sum a lobby refuses by.
+      const noCollision = !got && r.userData['forgeNoCollision'] === true;
+      // LATER 3289: a lent tree refuses nothing either; past its limits it is named open.
+      const lent = !got && !!polys?.length && !isClutterPiece(r) && !noCollision && pieceHullOf(asset, polys, { owner, m }).lentTree === true;
+      pieces.push({ index, asset, m, polys, owner, ...(noCollision ? { noCollision: true as const } : {}), ...(lent ? { tree: openTrees.has(owner) ? 'open' as const : 'solid' as const } : {}) });
       index++;
     }
     const disc = l.base.kind === 'map' && baseMap ? mapDataShown(baseMap).slots.map((s) => ({ side: s.side, at: s.position })) : undefined;
@@ -17092,7 +17757,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         // FN-5 (FG-51 as kept, FN.R4): Demolition on the base's own bomb, by the rule Play applies (`./objectives`).
         baseBomb: usesBaseBomb(l.objectives, kept) }
       : { ai: paintedAiNow() ?? floorAiMaps(FLOOR_SIZE), hostages: 0, zones: 0 };
-    return checkMap(l, ground, pieces, polyCount, disc, own);
+    return checkMap(l, ground, pieces, undefined, disc, own);
   };
   const collectCheck = async (): Promise<MapCheck | null> => {
     const found = await collectCheckOnce();
@@ -17600,11 +18265,16 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     listsReread(await forgeSaves.reread());
     drawCustomMaps();                                         // FP-6: the group the join's load did not read (R7-A)
     forgeSaves.take('autosave');                              // the autosave this return opens (or keeps) is the page's now
-    const back = await ownLayoutOnReturn(forgeSaves.text('autosave'), (l) => holdsBase(l.base), setAsideAutosaveNow);
+    lost = keepOwed = false;
+    const kept = forgeSaves.text('autosave');
+    const back = await ownLayoutOnReturn(kept, (l) => holdsBase(l.base), setAsideAutosaveNow);
+    if (back.open && markedHalfOpen(kept)) halfKept.add(back.open);
     keepEarlier = back.keepEarlier;
+    // the autosave on again only once the player's own layout stands: until then the scene holds the host's
+    if (back.open) { try { await openLayout(back.open); } catch (e) { keepEarlier = true; say(String(e), true); } }
     autosaveOff = false;
-    if (back.open) void openLayout(back.open).catch((e: unknown) => { keepEarlier = true; say(String(e), true); });
-    else if (back.unheld && back.keepEarlier) say('Your own layout needs a map this page cannot open, so it is kept until you edit', true);
+    if (back.open) return;
+    if (back.unheld && back.keepEarlier) say('Your own layout needs a map this page cannot open, so it is kept until you edit', true);
     else sayAside(back);
   };
   /**
@@ -18024,6 +18694,28 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (label) label.textContent = r ? 'Save as' : 'Saves';
     saveBtn.title = r ? 'Copy this installed custom map into your saves, to edit' : 'Named layouts in this browser, a file, or a share link';
   }
+  /**
+   * LATER 3152 (the owner, 2026-12-21: "editable with no restrictions"; OT.R251): the Fan Maps group, after the page's
+   * own groups and before Custom Maps (OT.R112: Crispy's picker, one group added, nothing of his changed) -- Frostroads
+   * while its event is offered and this disc holds Crossroads (`./fanMapBase` `fanMapRows`). No row, no group. Drawn once
+   * the disc's maps are listed; the pair itself is read only when the row is chosen.
+   */
+  const fanMap: ForgeFanMapSource = options?.fanMap ?? { available: () => eventAvailable(), read: readCrossroadsXmasFile, revision: CROSSROADS_XMAS_REVISION };
+  const fanMapOffered = (): boolean => { try { return fanMap.available(); } catch { return false; } };
+  const drawFanMaps = (): void => {
+    baseSel.querySelector('optgroup[data-forge-group="fan-maps"]')?.remove();
+    const rows = fanMapRows({ available: fanMapOffered(), held: (stem) => entries.some((e) => e.stem === stem) && !absent.has(stem) });
+    if (!rows.length) return;
+    const g = el(doc, 'optgroup');
+    g.label = FAN_MAPS_GROUP;
+    g.dataset['forgeGroup'] = 'fan-maps';
+    for (const r of rows) { const o = el(doc, 'option', '', r.name); o.value = r.value; o.title = `${r.name}: the fan map, opened as a layout of your own to edit and save`; g.append(o); }
+    const current = baseSel.value;
+    // Before Custom Maps where that group is drawn already (it is drawn again at each New), else last.
+    const after = baseSel.querySelector('optgroup[data-forge-group="custom-maps"]');
+    if (after) baseSel.insertBefore(g, after); else baseSel.append(g);
+    if (current) baseSel.value = current;
+  };
   /** Item 2: said once per switch, after the open (a refused open says its own words instead). */
   const sayCustomSwitch = (): void => { const w = customSwitchWords; customSwitchWords = null; if (w) pop(w); };
   const drawCustomMaps = (): void => {
@@ -18084,6 +18776,27 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     applyView();
     writeView();
   })(); });
+  /** The layout a question was asked about is no longer the open one (the agent opened another, or stepped back over one): said. */
+  const replacedSince = (line: number): boolean => {
+    if (line === geoLine) return false;
+    say('Another layout was opened while this was asked: nothing was saved', true);
+    return true;
+  };
+  /**
+   * The name a save is given, asked: null when cancelled, or when another layout took this one's place meanwhile
+   * (LATER 3277), so a save never puts one layout under the name another was given. What is saved is taken after it.
+   */
+  const askSaveName = async (title: string, words: string, initial: string): Promise<string | null> => {
+    const line = geoLine, half = halfOpen.has(line);
+    let why = half ? halfOpenRefusal(initial.trim()) ?? `${HALF_OPEN}. Give it a name no other saved layout has` : words;
+    for (;;) {
+      const name = await askText(title, why, half ? '' : initial, RECORD_LIMITS.name, 'Save');
+      if (!name || replacedSince(line)) return null;
+      const refused = halfOpenRefusal(name);
+      if (!refused) return name;
+      why = refused;
+    }
+  };
   /**
    * Before the open layout is dropped -- New, a save opened, another base (the owner, 2026-11-06: New over an edited
    * layout; bug 1, 2026-11-16: "opening a layout loses everything, with no warning") -- when it holds work (pieces, rules,
@@ -18091,21 +18804,24 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * drop it, or stay. True to go on (nothing to lose, saved, or dropped by choice), false to stay where it is.
    */
   const saveFirstOrStay = async (): Promise<boolean> => {
+    const line = geoLine;
     const entities = (layoutEntities.zones?.length ?? 0) + (layoutEntities.markers?.length ?? 0) + (layoutEntities.spawners?.length ?? 0);
-    const asked = newLayoutDropWords(roots.length, layoutRules !== null, entities, geometryEdited());
+    const asked = newLayoutDropWords(roots.length, layoutRules !== null, entities, geometryEdited() || geometryUnread());
     if (!asked || savedAsIs()) return true;
     const answer = await askSaveFirst('Save this layout first?', asked);
-    if (answer === null) return false;
+    if (answer === null || replacedSince(line)) return false;
     if (answer === 'discard') return true;
     // As the Saves card's Save as: a named save in this browser, a save of the name replaced.
-    const laid = layoutForSave();
-    if (!laid) return false;
-    const name = await askText('Save this layout', 'A save with this name is replaced. It stays in this browser.', layoutName, RECORD_LIMITS.name, 'Save');
-    if (!name) return false;
-    const current = await withGeometry(laid);                 // bug 1: its geometry's asset named in the save
+    const name = await askSaveName('Save this layout', 'A save with this name is replaced. It stays in this browser.', layoutName);
+    const laid = name ? layoutForSave() : null;
+    if (!name || !laid) return false;
+    const noteSaved = ownSave();
+    const current = await withGeometryToSave(laid);           // bug 1: its geometry's asset named in the save
+    if (!current) return false;
     const kept = saveNamedRules(named, name, recordOfLayout(current, name), (current as ForgeLayout).rules);
     if (kept.error) { say(kept.error, true); return false; }
     if ((await persistNamed(kept.saves)) !== 'written') return false;   // refused or saved elsewhere: said there, nothing dropped
+    noteSaved(name);
     pop(`Saved ${name}`);
     return true;
   };
@@ -18118,6 +18834,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const s = name ? named.find((x) => x.name === name) : undefined;
     const now = layoutNow(false);
     if (!s || !now) return false;
+    if (geoSaved?.key !== geometryKey() && geometry?.savedGeometry()) return false;   // its last edits written nowhere yet
     try {
       const recordOf = (l: Layout): string => { const { camera: _c, ...rest } = recordOfLayout(l, name) as { camera?: unknown }; return JSON.stringify(rest); };
       return recordOf(withGeometryNow(now)) === recordOf(layoutOfAuthoring(s));
@@ -18142,12 +18859,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    */
   const saveBundleAs = async (): Promise<void> => {
     const from = bundleOpen;
-    const laid = layoutNow();
-    if (!from || !laid) return;
-    const l = await withGeometry(laid);                       // bug 1: its geometry's asset named
+    if (!from || !layoutNow()) return;
+    const line = geoLine;
     await savesOpen();
-    const name = await askText('Save as', 'This custom map is installed and read-only: a copy is saved in this browser, and opened to edit.', layoutName || from.name, RECORD_LIMITS.name, 'Save');
-    if (!name) return;
+    if (replacedSince(line)) return;
+    const name = await askSaveName('Save as', 'This custom map is installed and read-only: a copy is saved in this browser, and opened to edit.', layoutName || from.name);
+    const laid = name ? layoutNow() : null;
+    if (!name || !laid) return;
+    const l = await withGeometryToSave(laid);                 // bug 1: its geometry's asset named, once the question is answered
+    if (!l) return;
     const next = saveNamedRules(named, name, recordOfLayout(l, name), (l as ForgeLayout).rules);
     if (next.error) { say(next.error, true); return; }
     if ((await persistNamed(next.saves)) !== 'written') return;
@@ -18189,22 +18909,60 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (r.outcome === 'conflict') savedElsewhere();
     return r.value && (r.outcome === 'written' || r.outcome === 'unchanged');
   };
-  /** Bug 1: what a file or a link keeps of an edited geometry -- nothing yet: the asset is this browser's alone. */
-  const GEOMETRY_NOT_CARRIED = 'The edits to the map\'s geometry stay in this browser: a file or a share link does not carry them yet';
-  const downloadLayout = (): void => {
-    const l = layoutToSave();
-    if (!l) return;
-    if (geometryEdited()) say(GEOMETRY_NOT_CARRIED, true);
+  /**
+   * Bug 1, then LATER 3152 (the owner, 2026-12-21: "we're not turning this on without frostroad's geometry as well"):
+   * a file carries the edited geometry its layout names (`./layoutFile`). A share link still keeps none of it: a link is
+   * a short URL.
+   */
+  const GEOMETRY_NOT_IN_LINK = 'A share link does not carry the edits to the map\'s geometry';
+  /** The asset `ref` names, for a file to carry; null when the layout names none. `without`: it names one and no file carries it, and why. */
+  const fileGeometry = async (ref: string | undefined): Promise<{ geometry: FileGeometry | null; without?: string }> => {
+    if (!ref) return { geometry: null };
+    const bytes = await getGeometry(ref).catch(() => null);
+    if (!bytes) return { geometry: null, without: 'they are not in this browser' };
+    // Reader 3, F5: the browser keeps a geometry at any size it packs to, but one stored in more than about 384 MiB cannot
+    // become one text, and so no layout file (`./layoutFile` `FORGE_FILE_GEOMETRY_MAX`): the file holds the rest.
+    const over = geometryTooLarge(null, bytes.length);
+    if (over) return { geometry: null, without: `they are too large for a file (${over}), and stay saved in this browser` };
+    return { geometry: { id: ref, bytes } };
+  };
+  /**
+   * A file written, said. One without the geometry edits its layout has says so and why (`fileGeometry`), never a plain
+   * "Saved": it is no copy of the map. One that carries a geometry this version could not read is a true copy of what is stored, and
+   * Open here refuses it: said with the reason. A geometry not opened since the page came up is asked for its size alone
+   * (`unpackedSize` holds none of it), never read whole for a word.
+   */
+  const savedAsFile = async (name: string, { geometry: g, without }: { geometry: FileGeometry | null; without?: string }): Promise<void> => {
+    if (without) { say(`Saved ${name} without the geometry edits: ${without}`, true); return; }
+    const why = g && (unreadWhy.get(g.id) ?? await unpackedSize(g.bytes).then(() => null, (e: unknown) => (e instanceof Error ? e.message : String(e))));
+    if (why) say(`Saved ${name}, with the geometry edits as they are stored. This version cannot open that file: ${why}`, true);
+    else pop(`Saved ${name}`);
+  };
+  /**
+   * The layout written as a file; false when none was (refused, and said why). A geometry the store refuses (storage full)
+   * goes into the file from memory: the file is then the player's way to keep it.
+   */
+  const downloadLayout = async (): Promise<boolean> => {
+    const now = layoutToSave();
+    if (!now) return false;
+    const key = geometryKey(), { unkept } = await geometryKeptNow();
+    // One too large for a file goes the way of any the store refused: nothing is written, and that is said (`withGeometryToSave`).
+    const own: FileGeometry | null = unkept && !geometryTooLarge(null, unkept.length) ? { id: await geometryRefOf(unkept), bytes: unkept } : null;
+    if (geometryKey() !== key) { say('The layout changed while the file was made: nothing was saved. Download it again', true); return false; }
+    const l = own ? withGeometryRef(now, own.id) : await withGeometryToSave(now);   // its geometry's asset named, as a save writes it: never an older one
+    if (!l) return false;
     const record = recordOfLayout(l, l.name?.trim() || 'Layout');
     // FCW-32: a layout with rules downloads its authoring envelope (the record and its rules), which the file open reads.
     const rules = (l as ForgeLayout).rules;
     const kept = rules ? { schema: FORGE_AUTHORING_SCHEMA, version: FORGE_AUTHORING_VERSION, record, rules } : record;
+    const carried = own ? { geometry: own } : await fileGeometry(record.geometry), text = layoutFileText(kept, carried.geometry);
     const a = el(doc, 'a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(kept, null, 1)], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
     a.download = layoutDownloadName(l.name, l.base);
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    pop(`Saved ${a.download}`);
+    await savedAsFile(a.download, carried);
+    return true;
   };
   /**
    * LATER 214: a kept copy saved as a file, as it was (text: it may not be JSON). A blob link clicked in place -- no new
@@ -18212,15 +18970,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * read it late.
    */
   /** A named save as a layout file, as Download writes the open one (its rules beside its record where it has them). */
-  const downloadSave = (s: NamedSave): void => {
-    if ((s.record as { geometry?: unknown }).geometry) say(GEOMETRY_NOT_CARRIED, true);
+  const downloadSave = async (s: NamedSave): Promise<void> => {
     const kept = s.rules ? { schema: FORGE_AUTHORING_SCHEMA, version: FORGE_AUTHORING_VERSION, record: s.record, rules: s.rules } : s.record;
+    const carried = await fileGeometry((s.record as { geometry?: string }).geometry), text = layoutFileText(kept, carried.geometry);   // LATER 3152
     const a = el(doc, 'a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(kept, null, 1)], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
     a.download = layoutDownloadName(s.name, layoutOfAuthoring(s).base);
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    pop(`Saved ${a.download}`);
+    await savedAsFile(a.download, carried);
   };
   const downloadKept = (k: KeptAside): void => {
     const a = el(doc, 'a');
@@ -18256,10 +19014,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // LATER 804: the rename is the page's own edit (`renameLayout`), never a bare assignment. A joiner's save names only
     // its copy, as before; a rename refused (said) keeps the layout's name, and the copy is still saved by it.
     if (!(lobby && lobby.role === 'joiner' && !lobby.ended) && name !== layoutName) renameLayout(name);
-    const saved = await withGeometry(layoutForSave() ?? l);   // bug 1: its geometry's asset named
+    const noteSaved = ownSave();
+    const saved = await withGeometryToSave(layoutForSave() ?? l);   // bug 1: its geometry's asset named
+    if (!saved) return false;
     const next = saveNamedRules(named, name, recordOfLayout(saved, name), (saved as ForgeLayout).rules);   // FCW-32: its rules beside it
     if (next.error) { say(next.error, true); return false; }
     if ((await persistNamed(next.saves)) !== 'written') return false;
+    noteSaved(name);
     pop(`Saved ${name}`);
     return true;
   };
@@ -18268,14 +19029,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (bundleOpen) { void saveBundleAs(); return false; }   // FP-6 3: an open bundle saves as a bundle
     // Saves are this browser's in every browser (the Forge's owner (crispy, OT.R112), 2026-11-25: "always save to browser, then a separate download
     // button in the file menu"): File > Download writes a file.
-    const name = await askText('Save as', 'A save with this name is replaced. It stays in this browser.', layoutName, RECORD_LIMITS.name, 'Save');
+    const name = await askSaveName('Save as', 'A save with this name is replaced. It stays in this browser.', layoutName);
     return name ? saveNamedAs(name) : false;
   };
   const saveLayout = async (): Promise<boolean> => {
     if (refuseUnderCard()) return false;
     if (bundleOpen) { void saveBundleAs(); return false; }
     const name = layoutName.trim();
-    return name && named.some((x) => x.name === name) ? saveNamedAs(name) : saveLayoutAs();
+    return name && named.some((x) => x.name === name) && !halfOpenRefusal(name) ? saveNamedAs(name) : saveLayoutAs();
   };
   /** File > Close: asked to save first, then a new empty layout on the same base (the map stays loaded). */
   const closeLayout = async (): Promise<void> => {
@@ -18303,6 +19064,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         if (dropped === 'dropped') pop(`Deleted ${k.name}`);
         else if (dropped === 'gone') say('That copy was already gone');   // another tab took it: not a refusal (the review's L1)
         else say('This browser refused the change', true);
+        // LATER 3392: room now for the other tab's layout. Only where an edit waits on it: a tab that only lost writes nothing.
+        if (dropped !== 'refused' && lost && keepOwed) await tracked(keepOtherTabs());
         openSaves();
       })(); },
       shareUrl,
@@ -18324,10 +19087,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         const next = renameNamed(named, id, name);
         if (next.error) { say(next.error, true); openSaves(); return; }
         if ((await persistNamed(next.saves)) !== 'written') { openSaves(); return; }
-        if (layoutName === s.name) { layoutName = name; layoutNameIn.value = name; }
+        // LATER 843: the open layout's rename is the page's own edit (`renameLayout`: one undo step, the autosave, refused
+        // where an edit is), as Save as's (LATER 804), never a bare assignment. A joiner's save names only its copy.
+        if (layoutName === s.name && !(lobby && lobby.role === 'joiner' && !lobby.ended)) renameLayout(name);
         openSaves();
       })(); },
-      onDownloadSave: (id) => { const s = named.find((x) => x.id === id); if (s) downloadSave(s); },
+      onDownloadSave: (id) => { const s = named.find((x) => x.id === id); if (s) void downloadSave(s); },
       onDelete: (id) => { void (async () => {
         const s = named.find((x) => x.id === id);
         if (!s) return;
@@ -18339,7 +19104,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         // LATER 1961: an open bundle's Save as is File > Save as's own (`saveBundleAs`: the copy saved and opened)
         if (bundleOpen) { await saveBundleAs(); return; }
         if (!layoutToSave()) return;
-        const name = await askText('Save as', 'A save with this name is replaced. It stays in this browser.', layoutName, RECORD_LIMITS.name, 'Save');
+        const name = await askSaveName('Save as', 'A save with this name is replaced. It stays in this browser.', layoutName);
         if (name) await saveNamedAs(name);
         openSaves();
       })(); },
@@ -18351,7 +19116,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         pop('The saved list was set aside, as it was; saving works again');
         openSaves();
       })(); },
-      onDownload: () => downloadLayout(),
+      onDownload: () => { void downloadLayout(); },
       onShare: () => { void shareCurrent(); },
       onClose: () => closeSaves(),
     });
@@ -18368,7 +19133,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const offer = await shareOffer(globalThis.location.href, recordOfLayout(l, layoutName.trim() || 'Layout'));
     if (offer.kind === 'too-big') {
       shareUrl = '';
-      downloadLayout();
+      if (!(await downloadLayout())) return;                   // no file: its refusal is what stands
       say('This layout is too large for a link, so it was saved as a file');
       openSaves();
       return;
@@ -18382,7 +19147,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     } catch {
       pop('Share link ready to copy');
     }
-    if (geometryEdited()) say(GEOMETRY_NOT_CARRIED, true);
+    if (geometryEdited()) say(`${GEOMETRY_NOT_IN_LINK}: Download writes a file that does`, true);
+    else if (geometryUnread()) say(GEOMETRY_NOT_IN_LINK, true);   // no file offered: Open would not read it either
   };
   const saveLobbyMap = async (): Promise<void> => {
     const l = lobby;
@@ -18434,13 +19200,36 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       s.dispatchEvent(new Event('change', { bubbles: true }));
     }, { passive: false, capture: true });
   }
+  /**
+   * LATER 3152 (reader 3, F4): the file chosen LAST wins. A file is read, checked and its geometry kept before it opens,
+   * and a larger file takes longer: without this a file chosen first could finish after one chosen second and open over
+   * it. A file overtaken opens nothing (a geometry it had already kept is named by no layout, and swept).
+   */
+  let fileAsked = 0;
   file.addEventListener('change', () => {
     const f = file.files?.[0];
     file.value = '';
     if (!f) return;
-    void f.text().then((t) => {
-      return openLayout(layoutOfAuthoring(readForgeAuthoring(t, f.name.replace(/\.json$/i, '') || 'Layout')), 'player');   // FCW-32: a kept text's rules too
-    }).then(() => pop(`Opened ${f.name}`))
+    const asked = ++fileAsked, tooLarge = layoutFileTooLarge(f.size);
+    if (tooLarge) { say(tooLarge, true); return; }
+    void f.text().then(async (t): Promise<boolean> => {
+      const got = await readLayoutFile(t, f.name.replace(/\.json$/i, '') || 'Layout');   // FCW-32: a kept text's rules too
+      if (asked !== fileAsked) return false;
+      // Asked once the file is known to be a layout (one that is not asks nothing), and before its geometry is kept.
+      if (refuseEdit() || !(await saveFirstOrStay()) || asked !== fileAsked) return false;
+      // LATER 3152: the geometry the file carries is kept here before the open reads it back by its name. A store that
+      // refuses it is said; the layout still opens, on the base's own geometry, as a file without its asset does. A
+      // file the reader refuses (`readLayoutFile` throws: a wrong hash, another layout's geometry, one past a bound) keeps
+      // nothing. An asset kept here whose open then fails or is cancelled is named by no layout: the store's own sweep
+      // drops it after its grace (`./geometryStore` `sweepGeometry`; the review of 281be378b9, finding 2).
+      if (got.geometry) {
+        await putGeometry(got.geometry.bytes).catch((e: unknown) =>
+          say(`This file's geometry edits could not be kept in this browser (${e instanceof Error ? e.message : String(e)})`, true));
+      }
+      if (asked !== fileAsked) return false;
+      await openLayout(layoutOfAuthoring(got.read), 'player');
+      return true;
+    }).then((opened) => { if (opened) pop(`Opened ${f.name}`); })
       .catch((e: unknown) => say(e instanceof Error ? e.message : String(e), true));
   });
 
@@ -18706,6 +19495,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const customLayoutFor = async (v: string, library: string): Promise<Layout | null | undefined> => {
     const row = customRows.find((r) => r.value === v);
     customSwitchWords = row ? customRowSentence(row) : null;
+    if (v === FROSTROADS_BASE_VALUE) {
+      // LATER 3152: the build's own pair as an ordinary layout on MP72 -- its geometry kept in this browser's store first
+      // (`putGeometry`), so the open's `restoreLayoutGeometry` and every save find it. Nothing marks it read-only.
+      if (!fanMapOffered()) { say(`${CROSSROADS_XMAS.title} is not offered in this build`, true); return null; }
+      try { return (await openFanMap(fanMap.read, putGeometry, fanMap.revision ?? CROSSROADS_XMAS_REVISION)).layout; }
+      catch (e) { say(`${CROSSROADS_XMAS.title} could not be opened (${e instanceof Error ? e.message : String(e)})`, true); return null; }
+    }
     if (v.startsWith(CUSTOM_VALUE_PREFIX)) {
       const r = customRecords().find((x) => `${CUSTOM_VALUE_PREFIX}${x.digest}` === v);
       if (!r) { say('That custom map is no longer installed', true); return null; }
@@ -19050,31 +19846,32 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     forgeSaves.close();
   }
   /**
-   * R6 (the rendered pass's R3; the UI seat's ruling of 2026-10-25 17:44Z: no localStorage journal): the close's autosave,
+   * R6 (the rendered pass's R3; the UI seat's ruling of 2026-10-25 17:44Z, its "no localStorage journal" overturned by #1083): the close's autosave,
    * issued NOW -- the flushes above reach the store only after `savesOpen()` and its queue, and a document that goes away
    * has no transaction by then. With the database open, the latest layout's text is put synchronously on a fresh
    * readwrite transaction and committed (`ForgeSaves.writeOnHide`), at the generation this page holds; the next open takes
-   * it in by the store's compare-and-swap (a list another tab wrote since wins). With the database not open yet nothing
+   * it in by the store's compare-and-swap (a list another tab wrote since wins). Chromium can drop even a committed put as the
+   * document goes, so `writeOnHide` keeps the row in localStorage as well. With the database not open yet nothing
    * is put: the queued write lands only if this page lives on (a back/forward cache), else that edit is lost.
    */
   const autosaveOnHide = (): void => {
-    if (autosaveOff || keepEarlier || forgeSaves.state !== 'ready') return;
+    if (autosaveOff || keepEarlier || lost || layoutOpening || forgeSaves.state !== 'ready') return;
     const laid = settledLayout();
     if (!laid) return;
-    const made = autosaveText(withGeometryNow(laid));          // bug 1: the geometry's asset as last kept
+    const made = autosaveText(withGeometryNow(laid), autosaveMarked());   // bug 1: the geometry's asset as last kept
     if ('why' in made || made.text === forgeSaves.text('autosave')) return;
     forgeSaves.writeOnHide('autosave', made.text);
   };
   /**
-   * Bug 1 (a browser adaptation): leaving while the last geometry edit is still being kept (`geometryRefNow`: encoded,
+   * Bug 1 (a browser adaptation): leaving while the last geometry edit is still being kept (`geometryKeptNow`: encoded,
    * compressed, written) asks the browser's own "Leave site?" -- the close's autosave (`autosaveOnHide`) can only name the
    * asset already written, so that edit would be lost. Asked only then: a layout edit's close is the store's own.
    */
   function onBeforeUnload(e: BeforeUnloadEvent): void {
-    if (autosaveOff || keepEarlier) return;
+    if (autosaveOff || keepEarlier || lost) return;
     const unkept = geoSaving !== null || (geoSaved?.key !== geometryKey() && geometry?.savedGeometry() != null);
     if (!unkept) return;
-    void geometryRefNow();                                    // started now, so a Stay finds it under way
+    void geometryKeptNow();                                   // started now, so a Stay finds it under way
     e.preventDefault();
     e.returnValue = '';
   }
@@ -19136,7 +19933,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     characters, charLabel, absent: () => absent, paletteArchive: () => paletteStem(), chosen: () => chosen, npcChoice: () => npcChoice,
     favourites: () => favs, filter: () => filter, showChars: () => showChars, query: () => search.value, hiddenKeys: () => hiddenKeys,
     baseMap: () => baseMap, charMap: () => charMap, view: () => view, snap: () => snap, gridStep: () => gridStep, turnStep: () => turnStep,
-    tool: () => 'select', gizmoMode: () => gizmo.mode, camera: cameraNow, named: () => named, namedAt: () => namedAt, history,
+    tool: () => 'select', gizmoMode: () => gizmo.mode, camera: cameraNow, named: () => named, namedAt: () => namedAt, saveRefusal: halfOpenRefusal, ownSave, withGeometry: withGeometryKept, history,
     inMatch: () => !!match, matchOfLobby: () => matchOfLobby, playing: () => playing, statusText: () => status.textContent ?? '',
     clipboard: () => clipboard,
     queryAssets: (query, cursor) => creatorCatalogue.queryCreatorAssets(query, cursor),
@@ -19208,6 +20005,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     },
     starterContext: (guard) => starterContext(guard), missingPacks, missingPacksWords, installedRules,
     prepareLayout, applyPicked, changed, refreshUndo, edit, noteMissingPacks,
+    restoreGeometry: (geo, baseChanged) => { holdForStep(geo); if (baseChanged) geoRev = -1; restoreGeometry(geo); },
     adoptLayoutCamera: (camera) => {
       split?.activateMain();
       if (camera) { fly.setPose(camera); fly.halt(); viewCamera = cameraNow(); noteCamera(); }
@@ -19516,7 +20314,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     statusChips.register({ id, order: FORGE_CHIP_ORDER[id], text: () => view().text, tone: () => view().tone, title: () => view().title ?? '' });
   };
   const saveStateNow = (): ForgeSaveState => (autosaveOff ? 'off' : autosaveRefusal || (savesOpening && forgeSaves.state !== 'ready') ? 'refused'
-    : keepEarlier ? 'kept' : savePending ? 'saving' : 'saved');
+    : lost ? 'lost' : keepEarlier ? 'kept' : savePending ? 'saving' : 'saved');
   pageChip('save', () => saveChip(saveStateNow()));
   pageChip('mode', () => modeChip(surfaceNow().surface, !!match));
   pageChip('lobby', () => lobbyChip({ open: editsLocked(), ...(lobby ? { role: lobby.role } : {}) }));
@@ -19758,6 +20556,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (cameraFrame(camSettle, key, now)) saveCamera();          // LATER 195: still for CAMERA_SETTLE_MS of frames
     }
     if (playing) {
+      play.setShadeMap(walkAi(base?.kind ?? null, base?.kind === 'content' ? baseMap?.ai ?? null : paintedAiNow(), walkGround));   // BODY-SHADE: the active layout's grid, a change followed
       walk.frame(dt);
       doors.frame(dt);
       play.frame(dt, walk, fly.viewportCamera());
@@ -19984,7 +20783,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const readAutosave = (text: string | null): Layout | null => {
     if (!text) return null;
-    try { return layoutOfAuthoring(readForgeAuthoring(text, AUTOSAVE_NAME)); } catch { return null; }   // FCW-32: its rules too
+    try {
+      const l = layoutOfAuthoring(readForgeAuthoring(text, AUTOSAVE_NAME));   // FCW-32: its rules too
+      if (markedHalfOpen(text)) halfKept.add(l);
+      return l;
+    } catch { return null; }
   };
   /**
    * A share code, else the v2 autosave (a v1 file still reads). The code is cleared once it is read. A non-empty
@@ -19995,8 +20798,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const keptText = forgeSaves.text('autosave');
     const earlier = readAutosave(keptText);
     // Bug 1: the geometry assets no layout in this browser names any more (an edit since replaced, a save deleted) let go
-    // -- every text the store holds read for names: the autosave, the saves, the copies kept aside.
-    void sweepGeometry([keptText ?? '', JSON.stringify(forgeSaves.view())]).catch(() => undefined);
+    // -- every text the store holds read for names (the autosave, the saves, the copies kept aside), none let go unless
+    // every one was read.
+    const readAt = Date.now();
+    void forgeSaves.everyText().then((texts) => sweepGeometry(texts, readAt)).catch(() => undefined);
     // LATER 193 (the merge controller's call: set it aside and say so, as the saved list's `setAsideSaves`): an autosave
     // this build cannot read is kept as it was before anything the page writes next could replace it. Where it cannot be
     // set aside (the list full, a refused write: `setAsideAutosave`), it counts as work and is held in place: a share
@@ -20056,7 +20861,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (sharedUnopened) saved = found.earlier;
     // A saved map layout is left alone: opening a blank floor would autosave over it.
     if (saved && saved.base.kind === 'map') { say(['no archives in the served tree (socomlegacy/public/maps)', asideWords(found)].filter(Boolean).join('. '), true); return; }
-    keepEarlier = found.held;                                      // the review's F1: an unreadable autosave held in place
+    keepEarlier = found.held || keepEarlier;                       // the review's F1: an unreadable autosave held in place; an open that failed before this keeps its hold
     baseSel.append(opt('blank', 'New Empty Map'));
     drawCustomMaps();                                              // FP-6: after the page's own row
     try {
@@ -20100,6 +20905,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   async function fallBack(e: unknown, fallback: Layout): Promise<void> {
     const words = e instanceof Error ? e.message : String(e);
     if (!base) { keepEarlier ||= forgeSaves.text('autosave') !== null; try { await openLayout(fallback); } catch (again) { say(again instanceof Error ? again.message : String(again), true); return; } }
+    // Half in at the start: the kept work was never open here, so a later layout that opens is not to replace it.
+    else if (keepEarlier === 'failed open' && forgeSaves.text('autosave') !== null) keepEarlier = true;
     say(words, true);
   }
   if (problems.length) say(`${problems.length} archive${problems.length === 1 ? '' : 's'} would not name ${problems.length === 1 ? 'itself' : 'themselves'}: ${problems[0]}`, true);
@@ -20125,6 +20932,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   }
   if (mp.length) { baseSel.append(optgroup('Multiplayer', mp)); paletteSel.append(optgroup('Multiplayer', mp)); }
   if (camp.length) { baseSel.append(optgroup('Campaign', camp)); paletteSel.append(optgroup('Campaign', camp)); }
+  drawFanMaps();                                                    // LATER 3152: after the page's own groups
   void labelBaseTypes();
   // FG-26: `/forge/lobby/<id>` (or an old `/forge?lobby=<id>`) opens as a joiner (the lobby's layout, read-only); a join
   // that stops opens the forge as ever.
@@ -20147,7 +20955,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const asked = first;
   if (choice.open === 'earlier') first = found.earlier;
   else if (choice.open === 'fallback') first = null;
-  keepEarlier = choice.keepEarlier || found.held;                  // LATER 193's review F1: held in place until an edit
+  keepEarlier = choice.keepEarlier || found.held || keepEarlier;   // LATER 193's review F1: held in place until an edit
   const fallback = entries.find((a) => a.stem === 'MP2') ?? entries[0]!;
   try {
     if (!(await openFirst(first ?? emptyLayout({ kind: 'map', archive: fallback.stem })))) return;

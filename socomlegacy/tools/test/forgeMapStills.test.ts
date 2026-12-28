@@ -6,7 +6,7 @@ import { MAP_STILLS_TABLE, REPO, main, readStills, renderTable } from '../forge-
 
 /**
  * FP-15 (FP.R15; product track, a Forge start view -- the Forge has no original): the generator of
- * `packages/viewer/src/forge/mapStills.ts` from Craig's map stills (2026-11-08, build c7c4cf31e), and the table's drift
+ * `packages/viewer/src/forge/mapStills.ts` from Scotho's map stills (2026-11-08, build c7c4cf31e), and the table's drift
  * check against the stills in the tree (`shared/map-stills`, which lands with agent/live-cards).
  */
 const STILLS_IN_TREE = join(REPO, 'shared', 'map-stills');
@@ -38,7 +38,7 @@ describe('the Forge map stills generator (forge-map-stills, FP-15)', () => {
     const text = renderTable(readStills(folder(TWO)));
     expect(text).toContain("  MP2: { x: 1490, y: 130, z: 1680, yaw: 42.455195620186885, pitch: -11.534191874519522 },   // MP2-frostfire.json\n");
     expect(text).toContain('  MP10: { x: 1643.6092434002815, y: 58.35133900188689, z: 1385.7407919986754, yaw: 74.06058503628446, pitch: -1.516716401301488 },   // MP10-blood-lake.json\n');
-    expect(text).toMatch(/Craig's map stills, 2026-11-08, build c7c4cf31e/);
+    expect(text).toMatch(/Scotho's map stills, 2026-11-08, build c7c4cf31e/);
     expect(text).toMatch(/FP\.R15/);
   });
   it('refuses a still without a finite camera, a duplicate id, or a manifest that names a map with no still', () => {

@@ -5,7 +5,7 @@ import { PRESSURE_PAD_ID } from './pressurePad';
  * PS2P (the owner, 2026-11-01, via seat 5d: "if you think feasible to auto-detect pressure sensitive controllers, and when
  * we do, default to the new separate mode we have with the two states bound"): which pads give their face buttons'
  * pressure. A browser adaptation (OT.R28), nothing of the game: what a pad does with it is the reader's
- * (`./controllerInput` `StancePress`, in SEPARATE only) and the stance is B193's lanes'.
+ * (`./controllerInput` `StancePress`, in both stance modes) and the stance is B193's lanes'.
  *
  * A pad is pressure-capable when either
  * - it is the WebHID 054c:0268 reader's pad (`./pressurePad`, Chromium only: WebHID is not in Firefox or Safari) and its

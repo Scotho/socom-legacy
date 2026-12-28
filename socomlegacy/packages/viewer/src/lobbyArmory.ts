@@ -1,13 +1,14 @@
-import type { Side, Loadout } from '@s2u/scene';
+import { hasBans, NO_BANS, sameBans, type RoomBans } from './roomBans';
+import type { Side, Loadout, Pick as KitPick } from '@s2u/scene';
 import {
   MenuStick, NO_PAD, STICK, VALVE_TYPE, type ArmoryProfileCommands, type PadSlotName, type PadSnapshot, type UiDrawItem, type UiModelGeometry, type ValveStore,
 } from '@s2u/ui';
-import { Armory, type ArmoryCue, type ArmoryQuickButton } from './armory';
+import { Armory, type ArmoryCue, type ArmoryQuickButton, type ArmoryWorld } from './armory';
 import type { ArmoryData } from './armoryData';
 import { ARMORY_WHITE, WHITE_TEXEL } from './armoryLayout';
 import { armorySend, type ArmorySend } from './armorySend';
 import { armoryDrawList, armoryTextures } from './armoryRaster';
-import { charSetOf, uiOf, type ArmoryExit, type ArmoryInput, type ArmorySound } from './armoryState';
+import { charSetOf, kitUnder, uiOf, type ArmoryExit, type ArmoryInput, type ArmorySound } from './armoryState';
 import type { TipStore } from './mobileTip';
 import { pageQuickStore } from './quickSlotsStore';
 import type { UiTextures } from './uiCompositorView';
@@ -60,6 +61,14 @@ import type { UiTextures } from './uiCompositorView';
  * - **the stick** (AM-2, research 340 §2): the screen is a dialog of the menu framework in the original, so the left
  *   stick's flick reaches it as it reaches every dialog -- one d-pad press as an axis passes 0.6, re-armed within 0.2,
  *   no repeat (`ArmoryStick`).
+ *
+ * - **its rules as they stand** (LATER 2834; an adaptation, as the room's bans are): the bans or the `EQlimit` valve changed
+ *   while the screen is open are taken by it in place, the player where he stood (`renew`), and a kept choice they
+ *   refuse is given up for its type's own kit (`allowed`). The bans are the room's own word, its socket's. **The preset is
+ *   not**: it is the front end's valve, written by every join with the game's other settings -- a listed join and CREATE
+ *   GAME (`@s2u/ui` `GameLobbyCommands.enterGameLobby`), a random or an invite join (`randomGameFound`, as r0004's random
+ *   join writes it, research 265 §2.7; LATER 1539's valve half, the root of LATER 2989) -- so the screen opens on the
+ *   joined room's preset. The host's in-session refresh of it is not ported (LATER 3010).
  *
  * Not done here: the screen's labels are the pad's glyphs (the menus' device), never the keyboard's.
  */
@@ -181,6 +190,8 @@ export interface LobbyArmoryPorts {
    * steps that reach its kit): the game socket's `loadout` request. Absent, the choice stays on the page.
    */
   loadout?(side: Side, choice: { char: number; picks: readonly { slot: number; id: number }[] }): void;
+  /** ROOM-BANS: the bans of the room the game's socket is in (`GameSocketHost.bans`: none before a game's first welcome); read each frame. Absent: none. */
+  bans?(): RoomBans;
   /** WM.R25: the screen stays live under popup 47 (`ARMORY_PULLOUT_LIVE_OWNER`, the default); false is the original's modal popup. */
   pulloutLive?: boolean;
   /**
@@ -218,6 +229,15 @@ export const PULLOUT_BACK_CUTOFF_S = 4.5;
 
 type Phase = 'idle' | 'open' | 'left' | 'yielded';
 
+/** The room's two rules on a kit, as the page has them: its bans and its equipment preset (`EQlimit`). */
+interface RoomRules { bans: RoomBans; eqLimit: number }
+
+/** The rules as the screen's world names them (`ArmoryWorld`): no bans, none named. */
+const worldRules = (r: RoomRules): Pick<ArmoryWorld, 'eqLimit' | 'bans'> => ({ eqLimit: r.eqLimit, ...(hasBans(r.bans) ? { bans: r.bans } : {}) });
+
+/** A choice kept for the session: the type, its kit, the picks that reach it, and the rules it was made under. */
+interface HeldChoice { type: number; kit: Loadout; picks: readonly KitPick[]; rules: RoomRules }
+
 export class LobbyArmory {
   readonly armory: Armory;
   /** The textures the draw list names (`./armoryRaster`). */
@@ -231,7 +251,9 @@ export class LobbyArmory {
   /** The left stick's flick (`ArmoryStick`), armed across the lobby's reads and the screen's. */
   private readonly stick = new ArmoryStick();
   /** The type and kit chosen in this session, by `MISSION:side` (what `Armory.open` takes as the page's). */
-  private readonly held = new Map<string, { type: number; kit: Loadout }>();
+  private readonly held = new Map<string, HeldChoice>();
+  /** The rules the screen stands on: those it was opened with, or took since (`renew`). */
+  private rules: RoomRules = { bans: NO_BANS, eqLimit: 0 };
   private pulled = false;
   /** When popup 47 was seen (the screen's clock), for `PULLOUT_BACK_CUTOFF_S`. */
   private pulledTime = 0;
@@ -314,8 +336,11 @@ export class LobbyArmory {
   /**
    * One front-end frame, after the machine's: `dialog` the shell's current dialog, `popupShown` whether its popup shows.
    * Reads the mission's data in the lobby; opens over the ARMORY's dialog; closes when the dialog is left; the pull-out.
+   * `switching`: the shell has a switch in flight. `dialog` is named from the asking on, while the lobby still fades to
+   * black; the menus take no input until the dialog is built (`r0004:0x003836a0`, D4:L284427-284434) and drop a request
+   * made before (`r0004:0x00383c30`), so the screen opens at the build: opened sooner, a Triangle closed it for good (B327).
    */
-  frame(dt: number, dialog: string | null, popupShown: boolean): void {
+  frame(dt: number, dialog: string | null, popupShown: boolean, switching = false): void {
     this.time += dt;
     // ARMORY-SAVE: the session's choices are the console's IDFromBriefing -- gone with the game lobby (a dialog that is
     // neither it nor its ARMORY: the match's load screen, the BRIEFING ROOM) and with a change of side.
@@ -332,8 +357,9 @@ export class LobbyArmory {
       this.shown = [];
       return;
     }
-    if (this.phase === 'idle' && this.owns(dialog)) this.open();
+    if (this.phase === 'idle' && !switching && this.owns(dialog)) this.open();
     if (this.phase !== 'open') return;
+    this.renew();
     if (popupShown && !this.pulled) {
       // `UiBackToLobby` shows popup 47 once the clock it copied into ArmoryClock has ticked; any other popup is an error's.
       const clock = this.valve('ArmoryClock');
@@ -341,6 +367,53 @@ export class LobbyArmory {
       else { this.leaving = true; this.armory.close(); this.leaving = false; this.phase = 'yielded'; return; }
     }
     this.armory.frame(dt);
+  }
+
+  /**
+   * LATER 2834: whether the rules are no longer those the open screen stands on. Bans gone to none are no change: a room's
+   * are fixed when it is made (`match/src/room.ts` `setRoomBans`) and its reconnects keep them (`GameSocketHost.bans`), so
+   * under an open screen none means no room to name any -- the seat ended, the client let go -- and the screen is left as
+   * it is for the frames until its dialog is.
+   */
+  private rulesChanged(): boolean {
+    if ((this.valve('EQlimit') ?? 0) !== this.rules.eqLimit) return true;
+    const bans = this.o.bans?.();
+    return bans !== undefined && hasBans(bans) && !sameBans(bans, this.rules.bans);
+  }
+
+  /** The rules as the page has them now. */
+  private rulesNow(): RoomRules { return { bans: this.o.bans?.() ?? NO_BANS, eqLimit: this.valve('EQlimit') ?? 0 }; }
+
+  /**
+   * LATER 2834, 2992: the open screen on the room's rules as they stand -- when they changed (`rulesChanged`), taken by it in
+   * place (`Armory.setRules`). Not `Armory.setWorld`, the match's way: that closes the screen, and here a close is the
+   * player's leaving (`closed`: `back`, SWITCHMENU to the lobby), while opening it again stood him on the first type, so that
+   * his next CROSS chose and sent one he did not mean, and played the opening's sounds over. The player stays where he stood,
+   * on the same row and under the same popup; nothing closes or sounds, and the opening is not run again (a row whose item
+   * the rules replaced shows the new one: `Armory.reshow`). The kept choice goes in as the new rules allow it (`allowed`),
+   * which alone may send: a refused one's replacement, in the place of the refused one where that still waits in the
+   * debounce. Looked at before a press and a tap too, so neither steps onto what the new rules took away.
+   */
+  private renew(): void {
+    if (!this.rulesChanged()) return;
+    this.rules = this.rulesNow();
+    const side = this.side(), kept = side === null ? undefined : this.held.get(`${this.o.mission().toUpperCase()}:${side}`);
+    this.armory.setRules(worldRules(this.rules), () => (kept && side ? this.allowed(kept, side) : null));
+  }
+
+  /**
+   * LATER 2834: the kept choice as the room takes it under the rules the screen stands on. Made under the same rules, it
+   * stands; made under others (the bans not named yet, another room's), it is what they leave of it (`kitUnder`): the same
+   * kit where the room's own replay still reaches it, else the type's own. Anything but the same kit by the same picks is
+   * handed on as a choice is, so the room, the lobby's valves and the next opening have it too.
+   */
+  private allowed(held: HeldChoice, side: Side): HeldChoice {
+    const ctx = this.armory.context();
+    if (!ctx?.kits[held.type] || (held.rules.eqLimit === this.rules.eqLimit && sameBans(held.rules.bans, this.rules.bans))) return held;
+    const { kit, picks } = kitUnder(ctx, held.type, held.kit, held.picks);
+    const same = kit.every((id, i) => id === held.kit[i])
+      && picks.length === held.picks.length && picks.every((p, i) => p.slot === held.picks[i]!.slot && p.id === held.picks[i]!.id);
+    return same ? held : this.choose({ type: held.type, kit, picks }, side);
   }
 
   private open(): void {
@@ -351,11 +424,13 @@ export class LobbyArmory {
     this.sizes = { [ARMORY_WHITE]: { width: WHITE_TEXEL.width, height: WHITE_TEXEL.height } };
     for (const [n, rgba] of this.bitmaps) this.sizes[n] = { width: rgba.width, height: rgba.height };
     this.armory.setData(data);
+    this.rules = this.rulesNow();                                     // ROOM-BANS: the room's, as its socket heard them
     // The map named as the match names it (`lobbyQuickMap`: `mp2` -> MP2, the quick slots' key the first spawn reads).
-    this.armory.setWorld({ arsenal: data.world.arsenal, valves: data.world.valves, side, map: lobbyQuickMap(this.o.mission()), archive: data.archive, eqLimit: this.valve('EQlimit') ?? 0 });
+    this.armory.setWorld({ arsenal: data.world.arsenal, valves: data.world.valves, side, map: lobbyQuickMap(this.o.mission()), archive: data.archive, ...worldRules(this.rules) });
     this.pulled = false;
     this.opening = true;
-    const held = this.held.get(`${mission}:${side}`) ?? null;
+    const kept = this.held.get(`${mission}:${side}`);
+    const held = kept ? this.allowed(kept, side) : null;
     const opened = this.armory.open(held, { chosen: held !== null });   // ARMORY-SAVE: a choice since the lobby's entry stands
     this.opening = false;
     this.phase = opened ? 'open' : 'yielded';
@@ -366,11 +441,13 @@ export class LobbyArmory {
    * holds, as the original's characters keep a choice in memory for the session), and the lobby's valves as the disc's
    * rows leave them.
    */
-  private choose(exit: ArmoryExit, side: Side): void {
-    this.held.set(`${this.o.mission().toUpperCase()}:${side}`, { type: exit.type, kit: exit.kit });
+  private choose(exit: ArmoryExit, side: Side): HeldChoice {
+    const held: HeldChoice = { ...exit, rules: this.rules };
+    this.held.set(`${this.o.mission().toUpperCase()}:${side}`, held);
     this.send.push({ exit, side });                                          // ARMORY-SAVE: to the room, as the seat's own
     const values = [charSetOf(side, exit.type), ...exit.kit.map((id) => uiOf(id))];
     CHOICE_VALVES.forEach((n, i) => { this.setValve(n, values[i]!); });
+    return held;
   }
 
   /** The screen's store: a record (Square: modes 1 and 3) or its valid byte cleared (Circle: 7 and 3). */
@@ -405,6 +482,7 @@ export class LobbyArmory {
    * on in a frame with no press (`ARMORY_STICK_SAME_FRAME_READING`).
    */
   pad(snap: PadSnapshot = NO_PAD): void {
+    if (this.phase === 'open') this.renew();                          // LATER 2992: a press steps under the rules as they stand
     const was = this.prev;
     this.prev = new Set(snap.down);
     const flick = this.stick.read(snap.stickX, snap.stickY, this.phase !== 'open' || this.armory.taking());
@@ -422,6 +500,7 @@ export class LobbyArmory {
   /** A tap at a frame point (640 x 448): the presses under it (`armoryTap`); while popup 47 shows, only under WM.R25. */
   tap(x: number, y: number): boolean {
     if (this.phase !== 'open' || this.frozen()) return false;
+    this.renew();                                                     // LATER 2992: as a press
     return this.armory.tap(x, y);
   }
 

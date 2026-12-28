@@ -1,6 +1,6 @@
 import { Zar, zdbMember, type ZdbEntry } from '@s2u/archive';
 import { PaletteTable, type Rgba } from '@s2u/gs';
-import { AN_M8, CLAYMORE, CLAYMORE_RULES, HE, M67, MARK141, NODE_FLAGS_LIT, parseWorldRoot, WEAPON_MEMBERS, weaponLibrary } from '@s2u/scene';
+import { AN_M8, chargeHullsOf, CLAYMORE, CLAYMORE_RULES, HE, M67, MARK141, NODE_FLAGS_LIT, parseWorldRoot, WEAPON_MEMBERS, weaponLibrary, type ChargeHulls } from '@s2u/scene';
 import { fittingMeshes, fittingsLibrary } from './body';
 import { BOMB_MODEL_READING } from './bombPage';
 import { decodeNamedTextures } from './hudBitmaps';
@@ -34,6 +34,12 @@ export interface GrenadeAssets {
   bitmaps: Record<string, Rgba>;
   /** The map's `DefaultMaterial`, '' when the world root has none. */
   defaultMaterial: string;
+  /**
+   * S2U-285 (`@s2u/scene` `CHARGE_HULL_READING`): the weapon models' collision polygons by name, what the offline room
+   * casts a round against for a resting claymore or PMN (`./net/loopback` `simMapOfLoaded`, as `../simMap`'s
+   * `chargeHulls` for a server's room); absent when the library will not read.
+   */
+  chargeHulls?: ChargeHulls;
 }
 
 /** Named textures of one `*_TXR.ZED` against its own `*_PAL.ZED`, as `hudBitmaps.ts` reads the reticle's. */
@@ -61,8 +67,10 @@ export function loadGrenadeAssets(
   extra: readonly string[] = [],
 ): GrenadeAssets {
   const models: GrenadeAssets['models'] = [];
+  let chargeHulls: ChargeHulls | undefined;
   try {
     const lib = weaponLibrary(Zar.parse(zdbMember(bytes, toc, WEAPON_MEMBERS.geo)), Zar.parse(zdbMember(bytes, toc, WEAPON_MEMBERS.mdl)));
+    chargeHulls = chargeHullsOf(lib.models);
     // M7: `extra` -- the equipment's models off the arsenal (the PMN, C4, the rounds in flight); a name the library lacks
     // (`NULL`, the Backblast's) costs nothing but its line.
     const names = [...new Set([M67.model, HE.model, AN_M8.model, MARK141.model, CLAYMORE.model, CLAYMORE_RULES.detonator.model, ...extra])];
@@ -117,7 +125,7 @@ export function loadGrenadeAssets(
   } catch (e) {
     note(`grenade: DefaultMaterial: ${e instanceof Error ? e.message : String(e)}`);
   }
-  return { models, bitmaps, defaultMaterial };
+  return { models, bitmaps, defaultMaterial, ...(chargeHulls ? { chargeHulls } : {}) };
 }
 
 /** The typed arrays of `GrenadeAssets`, for the worker's transfer list. */

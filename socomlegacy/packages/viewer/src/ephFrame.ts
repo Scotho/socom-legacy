@@ -102,7 +102,8 @@ export function animOf(anim: EphAnimSource | null | undefined): AnimFields {
   const st = anim?.animStats() ?? null;
   const clip = st && typeof st.clip === 'string' && st.clip !== '' ? st.clip : null;
   return {
-    animPlay: st && typeof st.play === 'string' && st.play !== '' ? st.play : null,
+    // HS-111: a one-shot's push number (`trav:<clip>#<n>`) differs between two equal runs; the column names the play alone
+    animPlay: st && typeof st.play === 'string' && st.play !== '' ? st.play.replace(/^(trav:.*)#\d+$/, '$1') : null,
     animClip: clip,
     animPhase: clip && st && st.frames > 0 ? finite(st.frame / st.frames) : null,
     rootHeight: finite(anim?.rootY() ?? null),

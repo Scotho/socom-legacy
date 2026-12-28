@@ -43,6 +43,8 @@ function rowsOf(map: string, p: EffectProgram): Row[] {
       const fades = all.some((x) => x.op === 'opacity' && x.node === m.node);
       push(21, motionKind(m.flags), m.node, m.flags, {
         lifetime: m.lifetime, angular: m.angular, tumble: m.tumble, launch: m.launch, gravityScale: m.gravityScale, frame: m.frame,
+        // LATER 1952 M3 / M11: what a frame-0 fixed launch flies (+0x24 / +0x30) and the +0x7a block.
+        fixedVelocity: m.fixedVelocity, fixedAccel: m.fixedAccel, direction: m.direction, extra: m.extra,
         turnsOff, fades,
       });
     } else if (o.op === 'fromTo') push(22, 'fromTo', o.node, o.flags, { seconds: o.seconds });

@@ -1,4 +1,5 @@
 import { ownerRespawnMap } from './net/rules';   // DGR A2 (OT.R137)
+import { armoryItemNames, NO_BANS } from './roomBans';
 import { gateMatchEntry } from './matchEntryGate';   // LATER 1265 part 2: a page with no WebGL2 asked at its match start
 import { frontEndSocialSet, registerSocialSet } from './socialSet';
 import { pageLightweightMatch } from './lightweightMatchOptIn';
@@ -13,7 +14,7 @@ import { Zar, parseRdr, readZarMembers, type AssetSource } from '@s2u/archive';
 import { assetSourceFor } from './discSource';
 import { BlackPictureSource, type BlackPicture, type MovieFrame, type MoviePictureSource } from '@s2u/fmv';
 import type { Rgba } from '@s2u/gs';
-import { FONTS_RDR, parseAnimSets } from '@s2u/scene';
+import { FONTS_RDR, parseAnimSets, readArsenal } from '@s2u/scene';
 import {
   DialogPartsHost, DnasCommands, FRONT_END_PARAM, FrontEndMachine, LoaderScreens, MenuInput, MovieCommands, MovieLayer, ONMPEGEND, Opener, PopupSlot,
   SoftKeyboardFrontEnd, UiClock, UiCommandHost, UiVarManager, clanBandAlignLookup, dialogLookup, isVideoPictureDesign, selectVideoPicture, videoPictureLookup, type VideoPicture, loaderTextures, readLoaderImages, readTextFaces, widgetPad,
@@ -24,12 +25,15 @@ import {
   type RoundQueueLine, lobbyBotsGate, syncLobbyBots, withLobbyBots, withSwapMark, type MenuInputSource, recoverLobbyControls, setComposeScreenProbe,
   GAME_LOBBY, SEAT_QUEUE_LOAD_ANIMATION, SEAT_QUEUE_SYNC_NONE, seatQueueClaim, seatQueueGate, seatQueueView, syncSeatQueue, uiCommandFold, withSeatQueueButton, type SeatQueueSync,
   localZoneOffset, type ModerationMessage,   // MODERATION-CORE (LATER 1682): a moderation message's zone and shape
+  gameDetailsPopupHeld, gameDetailsPopupHint, syncGameDetailsPopup, withGameDetailsPopup,   // GAME-DETAILS-POPUP (a browser adaptation): SELECT held, all of a game's details
+  CREATE_GAME_CUSTOM_GATE, CreateGameCustom,   // CREATE-GAME-CUSTOM (a browser adaptation): EQUIPMENT's CUSTOM
 } from '@s2u/ui';
+import { bannedLines, CustomEquipmentPanel } from './createGameCustomPanel';
 import { devToolsEnabled } from './devTools';
 import { UI_PERF_WINDOW_HOOK, uiPerfRequest } from './uiPerfRequest';
 import type { UiPerfProbe, UiPerfRenderProbe } from './uiGpuPerf';
 import { DIALOG_VOLUME_DEFAULT, MUSIC_VOLUME_DEFAULT } from '@s2u/sound';
-import { GameAudio, WebAudioOut, type TunerVars } from './audio';
+import { GameAudio, SHOT_POOL_BYTES, tunersOfVars, WebAudioOut, type TunerVars } from './audio';
 import { screenOriginKeeper } from './screenOrigin';
 import { pagePicture } from './picture';
 import { pageShape } from './shape';
@@ -46,10 +50,13 @@ import { accountServiceBase, pageLoginService, pinnedMatchSocket, sessionLobby, 
 import { connectMenuCommands } from './menuCommandsHost';
 import { MenuMusic, frontEndMusicOut } from './menuMusic';
 import { connectNetLogin, type NetLoginConnection } from './netLoginHost';
-import { connectPersona, readsUniverseFirst, restoreCardUiVars, type PersonaConnection } from './personaHost';
+import { launchProfile } from './launchProfile';
+import { PERSONA_DIALOG, connectPersona, readsUniverseFirst, restoreCardUiVars, type PersonaConnection } from './personaHost';
 import { withMenuArt, type MenuArt } from './menuArt';
 import { fetchUniverseService, universeServiceBase } from './universeHost';
 import { fetchUsagePolicyService } from './usagePolicyHost';
+import { LoginPrivacy, type LoginPrivacyOptions } from './loginPrivacy';
+import { domToast } from './streamerMode';
 import { connectClanInvitations, fetchClanInvitationsService, fetchClanMembershipService, withClanInvitationNotice, type ClanMembershipTransport } from './clanInvitationsHost';
 import { connectClanMessages, fetchClanMessagesService, type ClanMessagesTransport } from './clanMessagesHost';
 import { connectManageRoster, fetchManageRosterService, type ManageRosterTransport } from './manageRosterHost';
@@ -61,6 +68,7 @@ import { connectLadderLobby, fetchLadderService, type LadderTransport } from './
 import { connectFriendList, fetchFriendListService, type FriendListTransport } from './friendListHost';
 import { connectCreateClan, fetchCreateClanService, type CreateClanTransport } from './createClanHost';
 import { connectGameLobby, fetchGameLobbyService, GAME_LOBBY_MATCH_START, type GameLobbyHandOff, type GameLobbyTransport } from './gameLobbyHost';
+import type { OnlineHandoff } from './modern/session';
 import { connectInvite, endHandOff, guardInviteLogin, offerInvite, pageInvite, withInviteButton, type InviteHanded, type InviteMount } from './inviteHost';
 import { deferredMatch, LobbyMatch, missionMapPath, pageLobbyMatchScreen, writeNetErrno, type LobbyMatchPorts, type LobbyMatchReturn } from './lobbyMatch';
 import { pageServerUpdate } from './serverUpdate';
@@ -90,9 +98,12 @@ import { showLobbyLinkCover } from './lobbyLinkCover';
 import { MoviePlayerHost } from './moviePlayerHost';
 import type { MovieSoundOut } from './movieSound';
 import { connectSoftKeyboard, readUiParams } from './softKeyboardKeys';
+import { DeviceTextEntry } from './deviceTextEntry';
 import type { RasterOptions, UiCanvasTarget, UiTextures } from './uiCompositorView';
 import { releasePageQuadCache } from './uiCompositorView';   // QUAD-CACHE-RELEASE (LATER 859): the menus' cache let go under a match
 import { CpuUiPresenter, isUiPresenter, type UiPresenter } from './uiPresenter';
+import { FrontEndText, type FrontEndTextLayer } from './frontEndText';   // MENU-FONT-SMOOTHING (a browser adaptation)
+import { observeHudSmoothing } from './hudPreferences';
 import { FrontEndGpu, uiGpuFrontFrameOptions } from './uiGpuFront';
 import { UiGpuSurfaceRetry } from './uiGpuRetry';   // MENUS-SURFACE-RETRY (a browser adaptation): the front surface's one retry
 import { frontGpuAllowed, uiGpuSurfaceLoader, uiGpuSurfaceWiring } from './uiGpuSurfaceMount';
@@ -364,6 +375,8 @@ export interface FrontEndSessionOptions<P = BlackPicture> {
   manageRoster?: ManageRosterTransport;
   /** ONL-07: the account service the login asks (`./connectHost`, SVC-03's `/account/*`); absent, no lobby: ONL-06's placeholders stand. */
   account?: LobbyService;
+  /** The browser's notice before a credential request. */
+  loginPrivacy?: LoginPrivacyOptions;
   /** ONL-13: SVC-06's `/lobby/create-game` (`./createGameHost`) and `missionlist.rdr`'s records; absent, never answered / none. */
   createGame?: CreateGameTransport;
   /** OT.R71: CREATE GAME's RESPAWN row offered (absent or true, the default); false (a test's) disables it. */
@@ -373,6 +386,8 @@ export interface FrontEndSessionOptions<P = BlackPicture> {
   createGameOffer?: () => readonly number[] | null;
   /** P537-L2 (an adaptation: a developer's test server): the server runs `CREATE_GAME_ALL_MAPS=1` (`CreateGameOfferRead.allMaps`); absent, false. */
   allBotGames?: () => boolean;
+  /** CREATE-GAME-CUSTOM: the items' names for the CUSTOM panel (`zweapon.rdr`'s), read at its first opening; absent, ids. */
+  itemNames?: () => Promise<ReadonlyMap<number, string>>;
   /** ONL-16a: the join, the leave and the host's report (`./gameLobbyHost`), and the page's pinned match socket; absent, never answered / no socket. */
   gameLobby?: GameLobbyTransport;
   matchSocket?: PinnedSocketUrl;
@@ -458,6 +473,11 @@ export class FrontEndSession<P = BlackPicture> {
   readonly briefing: ReturnType<typeof connectBriefingRoom>;
   /** OA-3 (a browser adaptation): the page's one toast for an operator's say (`./operatorToast`); null with no document. */
   readonly sayToast: OperatorToast | null = typeof document !== 'undefined' && document.defaultView ? operatorToast(document, gamepadCross(document.defaultView), sayMemory) : null;
+  /**
+   * LATER 2749 (bans and moderation, privacy; a browser adaptation, no original): the lobby ticket the toast's private
+   * says (moderation messages, negative ids) were told under, or null -- the account they belong to (`sayAccountCheck`).
+   */
+  private sayAccount: string | null = null;
   /** OA-3: the game handed off to the match (`GameLobbyMatchStart.mediusWorldId`, the mounted match's `handOff`), or null. */
   private matchGame: number | null = null;
   /** SEAT_QUEUE_BUTTON_ADAPTATION (`@s2u/ui` `syncSeatQueue`): the queue's focus line last written on the strip, and its light on the button. */
@@ -486,6 +506,21 @@ export class FrontEndSession<P = BlackPicture> {
     const lobby = dialog !== null && uiCommandFold(dialog) === uiCommandFold(GAME_LOBBY) && !(sh?.popups?.shown(sh.screen ?? null) ?? false);
     if (lobby && socket?.takeSeatLoad()) this.parts.current?.widgetHost.animation(SEAT_QUEUE_LOAD_ANIMATION, null);
   }
+  /**
+   * GAME-DETAILS-POPUP (`@s2u/ui` `gameDetailsPopup`, a browser adaptation), once a frame: SELECT held while the briefing
+   * room's game list has the cursor on a game shows its details panel, and the strip's hint shows while SELECT would.
+   */
+  private gameDetailsPopupFrame(): void {
+    const sh = this.machine?.shell() ?? null;
+    const here = {
+      dialog: sh?.currentName ?? null, focused: this.input.ring()?.focused?.name ?? null,
+      popupShown: sh?.popups?.shown(sh.screen ?? null) ?? false, keyboard: this.keyboard.keyboard.busy,
+    };
+    const hint = gameDetailsPopupHint(here);
+    const shown = gameDetailsPopupHeld({ ...here, select: this.input.pad.state('SELECT') });
+    const view = hint ? this.briefing.details() : null;   // the game under the cursor; none, neither shows
+    syncGameDetailsPopup({ view: shown ? view : null, hint: view !== null, uiVars: this.uiVars, screen: this.parts.current?.dialog.screen ?? null });
+  }
   /** ONL-24: FRIENDS' rows, the client's friends list and requests, the pushes' poll (`./friendListHost`, research 269 §3). */
   readonly friends: ReturnType<typeof connectFriendList>;
   /** ONL-16a: a listed game's join and the GAME LOBBY over the game socket (`./gameLobbyHost`, research 165 §4). */
@@ -494,10 +529,24 @@ export class FrontEndSession<P = BlackPicture> {
   readonly match: LobbyMatch;
   /** The game lobby's ARMORY as the shared screen (`./lobbyArmory`); null without the session's `armory` option. */
   readonly lobbyArmory: LobbyArmory | null;
+  /** CREATE-GAME-CUSTOM (a browser adaptation): EQUIPMENT's CUSTOM row and the page's panel for it; no panel with no document. */
+  readonly createCustom: CreateGameCustom;
+  readonly customPanel: CustomEquipmentPanel | null;
+  private itemNames: ReadonlyMap<number, string> | null = null;
+  private itemNamesAsked = false;
+
+  /** CREATE-GAME-CUSTOM and ROOM-BANS: the items' names (`zweapon.rdr`'s), asked once at a time; a failed read leaves the ids. */
+  private loadItemNames(read: () => Promise<ReadonlyMap<number, string>>): void {
+    if (this.itemNamesAsked) return;
+    this.itemNamesAsked = true;
+    // read, the open panel relabelled; a failed read leaves the ids and is asked again at the next need
+    void read().then((names) => { this.itemNames = names; this.customPanel?.refreshNames(); }, () => { this.itemNamesAsked = false; });
+  }
   /** LOBBY-INVITE: the GAME LOBBY's button, the join, INVITE_FLOW's advance and the channel's answers (`./inviteHost`). */
   readonly invite: ReturnType<typeof connectInvite>;
   /** ONL-07: the lobby client, its two rows and its frame call (`./connectHost`, research 157 §5); null with no account service. */
   readonly connect: LobbyConnection | null;
+  readonly loginPrivacy?: LoginPrivacy;
   /** ONL-07: the session's lobby -- its state, and the login's ticket (`lobby.ticket()`: the seam for the screens after the login). */
   get lobby(): LobbyClient | null { return this.connect?.lobby ?? null; }
   /** The last tick's draw list. */
@@ -578,7 +627,7 @@ export class FrontEndSession<P = BlackPicture> {
     // PLAT-08's table is a registry each module fills (W9.R4): PLAT-23's three rows (126 StopAllSounds, 127
     // FadeAllSounds, 134 VagStreaming) beside PLAT-21's three above; the screens' twelve are the machine's at each boot.
     if (sounds) for (const [name, entry] of Object.entries(sounds.entries())) this.host.setHandler(name, (cmd) => entry(cmd));
-    const { libmc, commands: menu, desktop } = connectMenuCommands(this.host, { machine: () => this.machine, uiVars: this.uiVars });   // MENU-01a's thirteen rows over the page's card (`./menuCommandsHost`)
+    const { libmc, commands: menu, desktop } = connectMenuCommands(this.host, { machine: () => this.machine, uiVars: this.uiVars, friendInvitationsPending: () => (this.friends?.commands.invitationRecords().length ?? 0) !== 0 });   // MENU-01a's thirteen rows over the page's card (`./menuCommandsHost`)
     // OPT-09's day (OT.R5; research 302 §4): the main menu's OPTIONS runs its own chain (`CallOptions`, to
     // `dlgOptions_Menu.rdr`) in place of MENU-03's desktop-recompilation notice; the rows not built are parked there
     // (`@s2u/ui` `OPTIONS_PARKED_ROWS`). NEW GAME, LOAD GAME, EXTRAS and LAN keep their notice.
@@ -586,7 +635,8 @@ export class FrontEndSession<P = BlackPicture> {
     initSystemTuners(this.uiVars);   // `InitSystemTuners` (FUN_0038a7a0) at the game's start: the volumes, the brightness, the sticks (longevity 2)
     const universe = o.universe;                                                       // ONL-04 (research 147): GetServerList's worker over the session's list
     const hidden = o.invite?.direct ? LOBBY_LINK_DIRECT_HOLD_SECONDS_ADAPTATION : undefined;   // OT.R121: OT.R20's holds behind the cover
-    new DnasCommands({ valves: () => this.machine.valves, getServerList: universe ? () => this.universes.job(universe) : undefined, ...(hidden !== undefined ? { holdSeconds: hidden } : {}) }).register(this.host);   // ONL-03's five rows (research 146): the DNAS bypass, the stand-in workers
+    let listBoot: unknown = null;                                                      // the boot the lists were last asked in: a new one starts them empty
+    new DnasCommands({ valves: () => this.machine.valves, boot: () => this.machine.states, getServerList: universe ? () => { if (listBoot !== this.machine.states) { listBoot = this.machine.states; this.universes.reboot(); } return this.universes.job(universe); } : undefined, ...(hidden !== undefined ? { holdSeconds: hidden } : {}) }).register(this.host);   // ONL-03's five rows (research 146): the DNAS bypass, the stand-in workers
     this.netLogin = connectNetLogin(this.host, { machine: () => this.machine, uiVars: this.uiVars, libmc, ...(hidden !== undefined ? { connectHoldSeconds: hidden } : {}) });   // ONL-01's NetCnf rows over the same libmc (`./netLoginHost`)
     new UniverseCommands({ valves: () => this.machine.valves, uiVars: this.uiVars, list: this.universes, lobbyDisconnect: () => this.lobby?.disconnect() }).register(this.host);
     if (o.universeReply) { for (const e of o.universeReply.universes) this.universes.entry(e); for (const n of o.universeReply.news) this.universes.newsChunk(n); }
@@ -595,7 +645,7 @@ export class FrontEndSession<P = BlackPicture> {
       // `CValve_Open` at the game's start (FUN_00351d40, the call D:L152619): `global_valves.rdr` whole, before any screen
       // makes a valve -- the registry's order, and so the card's `CValveSaveManager` module's, is the table's (OPT-02b).
       valves: bootValves(o.disc.globalValves ?? []),
-      dialog: withSwapMark(withBriefingRoomPing(withLobbyBots(withSeatQueueButton(withInviteButton(o.disc.dialog, () => this.opener?.valves)), () => this.gameLobby?.commands.botsOffered() ?? false))), sets: o.disc.sets, host: this.host,   // INVITE_BUTTON_ADAPTATION; MLS-PING browser table; FBA-2's native team bot controls, H314/H315's games only; WM.R21's swap mark (SWAP_MARK_ADAPTATION)
+      dialog: withGameDetailsPopup(withSwapMark(withBriefingRoomPing(withLobbyBots(withSeatQueueButton(withInviteButton(o.disc.dialog, () => this.opener?.valves)), () => this.gameLobby?.commands.botsOffered() ?? false)))), sets: o.disc.sets, host: this.host,   // INVITE_BUTTON_ADAPTATION; MLS-PING browser table; FBA-2's native team bot controls, H314/H315's games only; WM.R21's swap mark (SWAP_MARK_ADAPTATION); GAME-DETAILS-POPUP's panel
       build: { face, captions: o.disc.captions, movie: this.layer, model: o.disc.art?.model },
       movie: {
         service: this.movie, frame: (dt) => this.movie.frame(dt, null),
@@ -606,17 +656,37 @@ export class FrontEndSession<P = BlackPicture> {
       popups: this.popups,
       built: (b) => {
         this.parts.built(b);
+        // Browser adaptation at the disc's PLAYER NAME binding (onlineDialogs.pinned.json).
+        // Keyboard, pad and pointer have all passed the game's own focus and popup checks here.
+        if (b.name?.toLowerCase() === PERSONA_DIALOG.toLowerCase() && this.parts.current) {
+          const { widgetHost } = this.parts.current;
+          const native = widgetHost.animation;
+          widgetHost.animation = (name, arg) => {
+            if (name === 'set_player_name') {
+              const pick = this.persona.onlinePicker();
+              // Until the overlay is available, the native list may only see real card records.
+              try { if (pick?.open?.()) return true; }
+              catch { /* An overlay mount failure must still leave the game's name list usable. */ }
+              if (launchProfile() && pick?.showCard?.()) return true;
+            }
+            return native(name, arg);
+          };
+        }
         syncLobbyBots(this.gameLobby.commands, this.parts.current);
         this.seatQueueFrame();                                          // SEAT_QUEUE_BUTTON_ADAPTATION: the built lobby's button
         this.gameLobby.commands.dialogBuilt(this.machine.shell()?.currentName ?? null);   // VERSION_ABORT_HELD_ADAPTATION
         // OT.R79: VIDEO's strip at the page's picture before its first tick checks the box (`selectVideoPicture`).
         if (o.picture && this.parts.current && isVideoPictureDesign(b.design)) selectVideoPicture(this.parts.current.widgets, o.picture.get());
         o.dialogBuilt?.(b.design);
-      }, draw: this.keyboard.drawOver(briefingRoomPingDraw(this.parts)), widgetsTick: this.parts.widgetsTick, setEnabled: this.parts.setEnabled, focusTick: this.keyboard.tick,
+      }, draw: this.keyboard.drawOver(briefingRoomPingDraw(this.parts)), widgetsTick: (step) => {
+        this.parts.widgetsTick(step);
+        this.persona.syncLinkedControls();
+      }, setEnabled: this.parts.setEnabled, focusTick: this.keyboard.tick,
       pad: this.input.read, input: this.input.dispatch, activate: this.input.activate,
       // `FUN_0027eff0` D:L126897-126900 and `FUN_0027e720` D:L126591-126598 (research 122 §6).
       playMetal: sounds ? () => { if (voiced()) sounds.popup(); } : undefined, playBack: sounds ? () => { if (voiced()) sounds.back(); } : undefined,
-      onLaunch: (l) => { this.world.launch(); this.briefing.launch(); seedNumMultiMissions(this.opener.valves, o.missions?.() ?? []); o.onLaunch?.(l); },   // ONL-09: a launch reads global_valves.rdr anew (SERVER NEWS once a launch); ONL-15: NumMultiMissions (FUN_002c8c10)
+      // A relaunch is a new process: `mp_net_errno` is global_valves.rdr's 0 again (r0004 `FUN_0022ed10` D4:L87409-87427; research 379 s3).
+      onLaunch: (l) => { writeNetErrno(this.opener.valves, 0); this.world.launch(); this.briefing.launch(); seedNumMultiMissions(this.opener.valves, o.missions?.() ?? []); o.onLaunch?.(l); },   // ONL-09: a launch reads global_valves.rdr anew (SERVER NEWS once a launch); ONL-15: NumMultiMissions (FUN_002c8c10)
       onEvent: o.onEvent,
       loaderScreens: o.loader === false ? null : new LoaderScreens(),
       tap: () => this.nextPad(),                                   // a test's button (`press`); the page's input is PLAT-11's above
@@ -624,7 +694,14 @@ export class FrontEndSession<P = BlackPicture> {
     });
     this.machine = this.opener.machine;
     this.connect = sessionLobby(this.host, { machine: () => this.machine, uiVars: this.uiVars, parts: this.parts, captions: o.disc.captions, keyboard: this.keyboard, db: () => this.persona?.db }, o.account);   // ONL-07 (research 157 §5)
-    this.persona = connectPersona(this.host, { machine: () => this.machine, uiVars: this.uiVars, libmc, menu, universes: this.universes, parts: this.parts, standing: this.opener.stubs.entries(), lobby: this.connect?.lobby });   // ONL-06 (research 153 §5): after the boot's stubs
+    this.lobby?.onReset(() => this.sayToast?.clearAccount());
+    if (o.loginPrivacy && o.account && this.lobby) {
+      this.loginPrivacy = new LoginPrivacy(this.lobby, o.account, o.loginPrivacy,
+        () => this.machine.shell()?.currentName?.toLowerCase(), name => this.machine.queue.switchMenu(name),
+        () => this.invite.revealLogin());
+    }
+    this.persona = connectPersona(this.host, { machine: () => this.machine, uiVars: this.uiVars, libmc, menu, universes: this.universes, parts: this.parts, standing: this.opener.stubs.entries(), lobby: this.connect?.lobby,
+      directName: () => this.invite?.covering() && o.invite?.direct?.online ? o.invite.direct.account : null });   // ONL-06 (research 153 §5): after the boot's stubs
     this.world = connectWorldOfSocom(this.host, { uiVars: this.uiVars, valves: () => this.opener.valves, event: (kind) => { this.machine.shell()?.event(kind); }, announcement: o.announcement, invitations: o.clanInvitations, lobby: this.connect?.lobby,   // ONL-09 (research 158 §4); ONL-10's lobby (research 160 §4)
       roomList: o.roomList, roomListPing: {}, ownerFields: o.ownerFields, playerInfo: o.playerInfo, ticket: () => this.lobby?.ticket() ?? null, sessionLost: (t) => { this.lobby?.sessionLost(t); } });   // ONL-11 (research 161 §3); OPT-15 (research 265 §1); SVC-15a (research 268 §1.7)
     let clanInvitesLive: (() => void) | null = null;   // CLAN-INVITES (CLAN_INVITE_LIVE_ADAPTATION): connectClanInvitations' live, bound below
@@ -636,6 +713,8 @@ export class FrontEndSession<P = BlackPicture> {
       ticket: () => this.lobby?.ticket() ?? null, sessionLost: (t) => { this.lobby?.sessionLost(t); }, clanId: () => this.world.commands.clan.clanId,   // CLAN-ID-WIRE: AUTOPLAY's FUN_002e9940 (DAT_0044f59c)
       missions: o.missions, found: (g) => { this.gameLobby.commands.randomGameFound(g); }, now: () => this.frameNow,   // ONL-15 (research 265 §2): the type filter, AUTOPLAY's pick; ONL-23: the chat's poll on the page's clock
       currentGame: () => this.gameLobby.commands.currentGame(),   // GetGameInfo('CurrentGame'): the lobby's play list (+0x84) and 0x414e00 (research 154 §7.1)
+      // ROOM-BANS: the details popup's BANNED lines by the disc's names, read once (the ids until they are)
+      banLines: (items) => { if (!this.itemNames && o.itemNames) this.loadItemNames(o.itemNames); return bannedLines(items, this.itemNames); },
       gamePing: { roomDoor: (room) => this.world.roomDoor(room) },   // GAME-PING: the game list's PING from the page's round trip to the room's door (a browser adaptation)
       ...(o.roundChat ? { round: o.roundChat } : {}),   // SVC-19: a round's drain of the lobby server's lines (research 266 §3.3)
       // SA-43c (SYSTEM_MESSAGE_STATE_READING): a match handed off and its round not yet up is the load state -- a server
@@ -647,8 +726,8 @@ export class FrontEndSession<P = BlackPicture> {
     this.friends = connectFriendList(this.host, { uiVars: this.uiVars, service: o.friendList, ticket: () => this.lobby?.ticket() ?? null, sessionLost: (t) => { this.lobby?.sessionLost(t); },   // ONL-24 (research 269 §3): one friends list for SOCOM II ONLINE, FRIENDS and PLAYER INFO's FRIEND origin
       inputString: (cmd) => this.machine.shell()?.inputString(cmd.anim) ?? null, event: lobbyEventInto(() => this.machine, this.parts), lobby: this.connect?.lobby ?? null,
       line: (text, name, flag, kind) => { this.briefing.chat.screenLine(text, name, flag, kind); }, now: () => this.frameNow });   // the forward's line on ONL-23's screen line; the pushes polled on the page's clock
-    connectCreateClan(this.host, { uiVars: this.uiVars, clan: this.world.commands.clan, service: o.createClan, ticket: () => this.lobby?.ticket() ?? null, sessionLost: (t) => { this.lobby?.sessionLost(t); }, event: lobbyEventInto(() => this.machine, this.parts), lobby: this.connect?.lobby ?? null });   // ONL-26 (research 271)
-    const clanInvites = connectClanInvitations(this.host, { uiVars: this.uiVars, clan: this.world.commands.clan, invitations: this.world.invitations, service: o.clanMembership, ticket: () => this.lobby?.ticket() ?? null, sessionLost: (t) => { this.lobby?.sessionLost(t); }, event: lobbyEventInto(() => this.machine, this.parts), inputString: (cmd) => this.machine.shell()?.inputString(cmd.anim) ?? null, lobby: this.connect?.lobby ?? null, dialog: () => this.machine.shell()?.currentName ?? null });   // ONL-28 (research 273); CLAN-INVITES F2: the live mark's dialogs
+    connectCreateClan(this.host, { uiVars: this.uiVars, clan: this.world.commands.clan, service: o.createClan, ticket: () => this.lobby?.ticket() ?? null, sessionLost: (t) => { this.lobby?.sessionLost(t); }, event: lobbyEventInto(() => this.machine, this.parts), lobby: this.connect?.lobby ?? null, suspendMenuInput: (s) => { this.machine.menu.shell?.suspendInput(s); } });   // ONL-26 (research 271)
+    const clanInvites = connectClanInvitations(this.host, { uiVars: this.uiVars, clan: this.world.commands.clan, invitations: this.world.invitations, service: o.clanMembership, ticket: () => this.lobby?.ticket() ?? null, sessionLost: (t) => { this.lobby?.sessionLost(t); }, event: lobbyEventInto(() => this.machine, this.parts), inputString: (cmd) => this.machine.shell()?.inputString(cmd.anim) ?? null, lobby: this.connect?.lobby ?? null, dialog: () => this.machine.shell()?.currentName ?? null, say: (text) => { if (typeof document !== 'undefined') showPageLine(document, text); } });   // ONL-28 (research 273); CLAN-INVITES F2: the live mark's dialogs
     clanInvitesLive = clanInvites.live;   // CLAN-INVITES (CLAN_INVITE_LIVE_ADAPTATION): the chat poll's mark, above
     const clanMessages = connectClanMessages(this.host, { uiVars: this.uiVars, clan: this.world.commands.clan, service: o.clanMessages, ticket: () => this.lobby?.ticket() ?? null, sessionLost: (t) => { this.lobby?.sessionLost(t); }, event: lobbyEventInto(() => this.machine, this.parts), inputString: (cmd) => this.machine.shell()?.inputString(cmd.anim) ?? null, lobby: this.connect?.lobby ?? null });   // ONL-29 (research 274)
     const ladder = connectLadderLobby(this.host, { uiVars: this.uiVars, valves: () => this.opener.valves, service: o.ladder, ticket: () => this.lobby?.ticket() ?? null,   // ONL-30a (research 269 §2): one client ladder for SOCOM II ONLINE's top ten and PLAYER RANKING
@@ -664,7 +743,7 @@ export class FrontEndSession<P = BlackPicture> {
       event: lobbyEventInto(() => this.machine, this.parts), switchMenu: (d) => { this.machine.queue.switchMenu(d); }, service: o.gameLobby, pinned: o.matchSocket, socket: o.gameSocket,
       dialog: () => this.machine.shell()?.currentName ?? null,                                                     // R4B-08: r0004's Team Switch Error (research 379 §3)
       suspendMenuInput: (s) => { this.machine.menu.shell?.suspendInput(s); },                                     // AS-17 / L98: r0004's create pause, G+0x900
-      matchStart: (h) => { this.matchGame = h.mediusWorldId; o.matchStart?.(h); this.lobbyPrepare.handedOff(); this.match.start(h); this.gateMatchEntry(); }, randomGame: () => { if (!this.invite.searchArmed()) this.briefing.autoplay.start(); },   // INVITE_JOIN_ADAPTATION
+      matchStart: (h) => { this.matchGame = h.mediusWorldId; this.returning = null; o.matchStart?.(h); this.lobbyPrepare.handedOff(); this.match.start(h); this.gateMatchEntry(); }, randomGame: () => { if (!this.invite.searchArmed()) this.briefing.autoplay.start(); },   // INVITE_JOIN_ADAPTATION
       joinRefused: (s, w) => this.invite.refused(s, w),                                                                 // INVITE_REFUSAL_ADAPTATION
       chat: this.briefing.chat, clanId: () => this.world.commands.clan.clanId,   // ONL-18: the hand-off, never an open client unheard; ONL-15: AUTOPLAY; ONL-23: SendChatText's whisper (research 266 §1); CLAN-ID-WIRE: ClanGameClosed's FUN_002e9940 (research 272 §3)
       system: (text, severity) => { this.briefing.chat.systemMessage(text, severity); },   // SA-43c Part 2: the game socket's system message, routed as the lobby's (FUN_0030dce0)
@@ -701,6 +780,7 @@ export class FrontEndSession<P = BlackPicture> {
       valves: () => this.opener.valves, uiVar: (n) => { const v = this.uiVars.find(n)?.value; return v?.type === 'string' ? v.value : null; },
       profile: this.gameLobby.profile, mission: () => this.gameLobby.commands.missionName(),
       loadout: (side, choice) => { this.gameLobby.socket?.loadout(side, choice); },   // ARMORY-SAVE: the lobby ARMORY's choice to the room
+      bans: () => this.gameLobby.socket?.bans() ?? NO_BANS,                           // ROOM-BANS: the room's, as its socket heard them
       sound: (n, own) => { if (!sounds) return; if (n === '.METAL') sounds.popup(); else if (n === '.TYPE') sounds.teletype(); else sounds.play(n, own ?? cue, 'zanim'); },
       back: () => { this.machine.queue.switchMenu(LOBBY_DIALOG); },
     }) : null;
@@ -734,14 +814,28 @@ export class FrontEndSession<P = BlackPicture> {
           this.machine.states.switchTo(this.machine.menu);
         } else if (this.machine.states.top() !== this.machine.menu) this.machine.states.switchTo(this.machine.menu);
         if (r.why === 'match-over') this.gameLobby.commands.matchReturned();
-        if (r.client) this.gameLobby.socket?.adopt(r.client);
+        if (r.client) this.gameLobby.socket?.adopt(r.client, r.heard, r.joined);   // the third read of b179262263 (3): and the turrets the match heard; HS-033: and its welcome into the match under way
         lm?.returned?.(r);
         this.returning = { r, frames: 0, settle: () => { lm?.settled?.(r); } };
       },
     });
-    mountCreateGame(this.host, { uiVars: this.uiVars, valves: () => this.opener.valves, event: (k) => { this.machine.shell()?.event(k); }, missions: o.missions, offered: o.createGameOffer, ...(o.allBotGames ? { allMaps: o.allBotGames } : {}),   // ONL-13 (research 163): its success, the lobby's entry; NB-7: the server's offer
+    // CREATE-GAME-CUSTOM (`@s2u/ui` `createGameCustom`, `./createGameCustomPanel`): EQUIPMENT's sixth stop, CUSTOM, and its panel
+    this.customPanel = typeof document !== 'undefined' && document.body ? new CustomEquipmentPanel({ doc: document, names: () => this.itemNames }) : null;
+    if (o.itemNames) this.loadItemNames(o.itemNames);   // read ahead: the panel and the details popup name the items from its first open
+    this.createCustom = new CreateGameCustom({
+      valve: (name) => this.opener.valves.find(name)?.value, dialog: () => this.machine.shell()?.currentName ?? null,
+      node: (cmd) => this.parts.current?.nodeCommand(cmd),
+      open: (c) => {
+        if (!this.customPanel) return;
+        if (!this.itemNames && o.itemNames) this.loadItemNames(o.itemNames);
+        this.customPanel.open(c, (answer) => { this.createCustom.set(answer); });
+      },
+    });
+    this.host.setBindingGate(CREATE_GAME_CUSTOM_GATE, this.createCustom.gate);
+    this.host.setNodeRewrite(CREATE_GAME_CUSTOM_GATE, this.createCustom.rewrite);
+    mountCreateGame(this.host, { uiVars: this.uiVars, bans: () => this.createCustom.bans(), valves: () => this.opener.valves, event: (k) => { this.machine.shell()?.event(k); }, missions: o.missions, offered: o.createGameOffer, ...(o.allBotGames ? { allMaps: o.allBotGames } : {}),   // ONL-13 (research 163): its success, the lobby's entry; NB-7: the server's offer
       ...(o.respawnRules !== undefined ? { respawnRules: o.respawnRules } : {}),
-      respawnAlso: (n: number, type: number) => ownerRespawnMap(`MP${n}`, type),   // DGR A2 (OT.R137): DESERT_GLORY_RESPAWN_ADAPTATION's rows
+      respawnAlso: (n: number, type: number, variant?: string) => ownerRespawnMap(`MP${n}`, type, variant),   // DGR A2 (OT.R137): DESERT_GLORY_RESPAWN_ADAPTATION's rows
       ownerDefaults: () => this.machine.createGameDefaults === 'applied',   // OT.R230: friendly fire's default only with the round time's
       roomWorldId: () => this.briefing.commands.roomWorldId(), lobbyUp: () => this.lobby?.up ?? false, lobbyState: () => this.lobby?.state() ?? 0,
       service: o.createGame ? sessionCreateGame(o.createGame, () => this.lobby?.ticket() ?? null, (t) => { this.lobby?.sessionLost(t); }) : undefined,
@@ -818,7 +912,29 @@ export class FrontEndSession<P = BlackPicture> {
    * The session over (the page's stop, the lobby's disconnect or its lost session): the game socket -- or, after the
    * hand-off, the match's client -- closed and its hold let go (the game lobby review's finding 2; research 157 §6).
    */
-  private sessionGone(): void { this.match.stop(); this.gameLobby.socket?.close(); }
+  private sessionGone(): void { this.sayToast?.clearAccount(); this.match.stop(); this.gameLobby.socket?.close(); }
+
+  /**
+   * LATER 2749 (R3262; bans and moderation, privacy): the toast's private says dropped -- the open one and the queued,
+   * operator says kept (`OperatorToast.clearAccount`) -- whenever the lobby's ticket is no longer the one they were told
+   * under: a sign-out, a lost session, AND a sign-in over a held ticket (the lobby client's login takes one, so the ticket
+   * can go from A's to B's with no tick seeing null, and a B with no sign-in messages never runs `showLogin`'s own clear).
+   * Run each tick after the lobby's step, and before a sign-in's messages are shown (`signInMessages`): the page releases
+   * those just after their ticket is set and before the next tick (`./connectHost` `connectLobby`'s `settled`), so they
+   * are taken as the new account's, never dropped as the old one's.
+   */
+  private sayAccountCheck(): void {
+    const ticket = this.connect?.lobby.ticket() ?? null;
+    if (ticket === this.sayAccount) return;
+    if (this.sayAccount !== null) this.sayToast?.clearAccount();
+    this.sayAccount = ticket;
+  }
+
+  /** MODERATION-CORE: a sign-in's moderation messages to the toast, once (`mountFrontEnd`'s `modTold`); LATER 2749: after `sayAccountCheck`. */
+  signInMessages(list: readonly ModerationMessage[]): Promise<boolean> | undefined {
+    this.sayAccountCheck();
+    return this.sayToast?.showLogin(list.map((m) => modMessageSay(m, localZoneOffset, 'login')));
+  }
 
   /** MATCH-SOUND: a return settled once the menu state is up on its dialog and has run `RETURN_SETTLE_FRAMES_ADAPTATION` frames. */
   private settleReturn(): void {
@@ -833,7 +949,7 @@ export class FrontEndSession<P = BlackPicture> {
   /** The ticks due at `now` (ms; the page's animation-frame time), each one frame of the front end. Answers how many ran. */
   advance(now: number): number {
     this.frameNow = now;
-    return this.clock.advance(now, (_tick, dt) => { this.connect?.frame(); this.world.frame(); if (this.connect && this.connect.lobby.ticket() === null) this.sessionGone(); this.gameLobby.frame(); syncLobbyBots(this.gameLobby.commands, this.parts.current); this.seatQueueFrame(); this.invite.frame(); this.briefing.frame(); this.friends.frame(); this.match.frame(); this.lobbyPrepareFrame(); this.menuFrame(dt); this.settleReturn(); });   // ONL-16a: the game socket's closes   // ONL-07: the lobby's step, once a frame (FUN_002dfe50)
+    return this.clock.advance(now, (_tick, dt) => { this.connect?.frame(); this.sayAccountCheck(); this.world.frame(); if (this.connect && this.connect.lobby.ticket() === null) this.sessionGone(); this.gameLobby.frame(); syncLobbyBots(this.gameLobby.commands, this.parts.current); this.seatQueueFrame(); this.gameDetailsPopupFrame(); this.invite.frame(); this.briefing.frame(); this.friends.frame(); this.match.frame(); this.lobbyPrepareFrame(); this.menuFrame(dt); this.settleReturn(); });   // ONL-16a: the game socket's closes   // ONL-07: the lobby's step, once a frame (FUN_002dfe50)
   }
 
   /**
@@ -853,17 +969,20 @@ export class FrontEndSession<P = BlackPicture> {
    */
   private menuFrame(dt: number): void {
     const host = this.lobbyArmory;
+    // Reading the browser notice takes none of CONNECT's network timeout. Still process Back.
+    if (this.loginPrivacy?.pending()) dt = 0;
     // OT.R121 (`./lobbyLinkDirect`): behind a lobby link's cover the menus read no pad, as while a match holds them.
     const muted = (): boolean => this.menusHeld || this.invite.covering();
-    if (!host && !muted()) { this.last = this.opener.frame(dt); return; }
+    const panel = this.customPanel;                       // CREATE-GAME-CUSTOM: up, it takes the pad as the ARMORY does
+    if (!host && !muted() && !panel?.hosting()) { this.last = this.opener.frame(dt); return; }
     // OBF-2 (OBF.R2): one listener per read. The frame's source stands in for the page's for this frame only; one kept
     // past it and handed back (once: the match's hold, taken inside this frame by a late joiner's ReadyToLoad) is the
     // page's source again, never a second wrapper around it -- which handed the screen every read twice, the pad's then
     // NO_PAD, so a held press stepped it once per read.
     const real = FRAME_SOURCES.get(this.input.source) ?? this.input.source;
-    const off = (): boolean => muted() || (host?.hosting() ?? false);
+    const off = (): boolean => muted() || (host?.hosting() ?? false) || (panel?.hosting() ?? false);
     const frame: MenuInputSource = {
-      read: () => { const snap = muted() ? NO_PAD : real.read(); host?.pad(snap); return off() ? NO_PAD : snap; },
+      read: () => { const snap = muted() ? NO_PAD : real.read(); host?.pad(snap); if (panel?.hosting()) panel.pad(snap); return off() ? NO_PAD : snap; },
       ...(real.usbKey ? { usbKey: () => (off() ? null : real.usbKey!()) } : {}),
     };
     FRAME_SOURCES.set(frame, real);
@@ -871,7 +990,7 @@ export class FrontEndSession<P = BlackPicture> {
     try { this.last = this.opener.frame(dt); } finally { if (this.input.source === frame) this.input.source = real; }
     if (!host) return;
     const sh = this.machine.shell();
-    host.frame(dt, sh?.currentName ?? null, sh ? sh.popups.shown(sh.screen) : false);
+    host.frame(dt, sh?.currentName ?? null, sh ? sh.popups.shown(sh.screen) : false, sh ? sh.switchState >= 0 : false);
     if (host.hosting()) this.last = host.drawList();
   }
 
@@ -888,8 +1007,15 @@ export class FrontEndSession<P = BlackPicture> {
     const presenter = isUiPresenter(target) ? target
       : this.presenter instanceof CpuUiPresenter && this.presenter.target === target ? this.presenter : new CpuUiPresenter(target, { reuseFrame: true });
     this.presenter = presenter;
-    return { undrawn: presenter.present(this.last, textures, { movie: this.moviePicture, uiSampling, ...hd }, this.perf).undrawn };
+    const items = this.text?.lift(this.last, textures, hd) ?? this.last;
+    return { undrawn: presenter.present(items, textures, { movie: this.moviePicture, uiSampling, ...hd }, this.perf).undrawn };
   }
+
+  /**
+   * MENU-FONT-SMOOTHING (a browser adaptation, `./frontEndText`): the layer that draws the frame's text over it while Font
+   * smoothing is on; while off it hands the list back as it is. Null (every session but the page's): the whole list is the frame's.
+   */
+  text: FrontEndTextLayer | null = null;
 
   /** FRONT-FRAME-REUSE: the software presenter's kept frame store let go (a match is up; the menus do not draw). */
   letFrameGo(): void { if (this.presenter instanceof CpuUiPresenter) this.presenter.letGo(); }
@@ -925,7 +1051,7 @@ export function drawsMenuFrame(session: { menusHidden: boolean }, scale: number,
  * where the source is the frame's own stand-in (`FrontEndSession.menuFrame`): the swap kept that stand-in, the frame's
  * end set the page's back under the match (the menus read the pad through it), and the return set the stand-in back for
  * good -- each frame after wrapped it again, so the shared ARMORY was handed every read twice, a press stepping it once
- * per read (Craig: "down moves 4 times", Triangle back through several menus), one more wrapper with each late join.
+ * per read (Scotho: "down moves 4 times", Triangle back through several menus), one more wrapper with each late join.
  */
 export function matchMenuHold(session: () => { holdMenus(held: boolean): void } | null): { leave(): void; returned(): void } {
   return {
@@ -962,6 +1088,8 @@ export interface FrontEndMount {
 
 /** What the page's hook can be handed instead of its own (the tests'). */
 export interface FrontEndMountOptions {
+  /** Browser adaptation. Only a signed-in Skip menu deployment has a one-use launcher session. */
+  online?: OnlineHandoff;
   /** The files' source; absent, the request's own: the served tree's `HttpAssetSource`, or `IsoAssetSource` over the visitor's image. */
   assets?: AssetSource;
   /** The front end's own audio; absent, a `GameAudio` over Web Audio, made when a source is there. */
@@ -1007,7 +1135,11 @@ export function frontEndMatchSound(o: {
 } {
   const audio = (): MatchAudio | undefined => {
     if (!o.out) return undefined;
-    const out = new WebAudioOut(o.out, { releaseLoopSamples: xboxMemoryMeasures() });   // VS-10 F1: the Xbox class's loop release too
+    // VS-10 F1: the Xbox class's loop release too, and with the standard engine as with the lightweight one its one-shots'
+    // storage is used again (`./shotBufferPool`): else every shot's stood until the browser collected (Chrome on a PC under
+    // the Xbox pick, MP72 and MP2, 2026-12-23: the page peaked at 1,144 to 1,453 MB with sound, 612 to 670 without).
+    const xbox = xboxMemoryMeasures();
+    const out = new WebAudioOut(o.out, { releaseLoopSamples: xbox, ...(xbox ? { shotPoolBytes: SHOT_POOL_BYTES } : {}) });
     out.prepare();                                 // on the menus' context, made already: nothing for a gesture to wait on
     const game = new GameAudio(out, undefined, { inline: false });
     game.setTunerVars(o.vars);                     // PF-32: the options' four masters, as the menus' are read
@@ -1072,6 +1204,7 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
   let frameId = 0;
   let audio: FrontEndAudio | null = null;
   let keys: { detach(): void } | null = null;
+  let deviceText: DeviceTextEntry | null = null;                  // LATER 3236: a touch device's own keyboard, by a button
   let session_: FrontEndSession<MovieFrame> | null = null;
   let hdMenus: HdMenus | null = null;                              // HD-3: the menus' HD pack, once HD (GoE SouL) is chosen
   // The flip's review F2: the front's GPU surface down for the session (L4: no WebGL2, a software adapter, ...; L3: the loss
@@ -1094,6 +1227,9 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
   let frontRetry: UiGpuSurfaceRetry | null = null;
   let frontRetryOff: (() => void) | null = null;                  // its page listeners' removal, at the stop
   let texturePrefetchStop: (() => void) | null = null;            // GM-29: the banks' prefetch (`startPageUiTexturePrefetch`)
+  // MENU-FONT-SMOOTHING (`./frontEndText`, a browser adaptation): the menus' text over either canvas, by the match's own
+  // preference, live (`pictureOff` ends it). Not under the dev sampling experiment, which samples the text itself.
+  let menuText: FrontEndText | null = null;
   // GM-12a review F5: the session's close lets the GPU surface go as the page's stop does (both come through here).
   const closeSession = (): void => { session_?.close(); uiGpuFront?.dispose(); uiGpuFront = null; };
   // GM-02 (`./uiGpuPerf`, an instrument, a browser adaptation): a development build under `?devmode` only -- `?uiPerf` the
@@ -1126,12 +1262,14 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
     canvas, status: '', session: Promise.resolve(null),
     stop: () => {
       running = false;
+      opts.online?.cancel();
       texturePrefetchStop?.(); texturePrefetchStop = null;           // GM-29: the banks' prefetch ended, its worker closed
       if (frameId) win?.cancelAnimationFrame(frameId);
       doc.removeEventListener('visibilitychange', onVisibility);
       win?.removeEventListener('pagehide', onPageHide);
       menuInput?.detach();
       keys?.detach();
+      deviceText?.dispose();
       audio?.setData(null);                                          // its music slot stopped, its bank let go
       mount.movies?.stop();                                          // the movie's stream closed, its sound stopped, the worker ended
       mount.music?.stop();                                           // the music's streams stopped (MENU-MUSIC)
@@ -1154,6 +1292,7 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
     },
   };
   if (!source) {
+    opts.online?.cancel();
     say('the front end reads your SOCOM II disc image (.iso): open it on the page (or the served tree with ?devmode)');
     return mount;
   }
@@ -1180,6 +1319,11 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
     .catch((e: unknown) => { console.warn('front end: lightweight match', why(e)); return inner; }) : inner)))).get();
   const assets = opts.assets ?? assetSourceFor(source);   // FE-ISO: the image, a picked folder (DA-3) or the served tree
   const invite = win ? pageInvite(search, win, { dev: devBuild() }) : null;                                // INVITE_LINK_ADAPTATION
+  const online = invite && !invite.link ? opts.online : undefined;
+  if (online && invite) {
+    invite.direct = { account: online.name, online: true };
+    lobbyCover = showLobbyLinkCover(doc, true);
+  } else opts.online?.cancel();
   const handedOff = (h: InviteHanded): null => { running = false; if (frameId) win?.cancelAnimationFrame(frameId); closeSession(); mount.movies?.stop(); mount.music?.stop(); say(endHandOff(invite, h)); return null; };   // the address kept unless taken (review 7)
   // The mission's ARMORY data (`./armoryData`, with its world), read in the lobby (`./lobbyArmory`) and kept for its
   // mission: the match's round screens take their two bitmaps from the same decode (PAR-3, research 255 s3).
@@ -1253,6 +1397,10 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
       frontRetryOff = () => { doc.removeEventListener('visibilitychange', onRetryShown); win.removeEventListener('focus', onRetryFocus); };
     }
   }
+  if (ctx && !menuSampling) {
+    const layer = menuText = new FrontEndText({ doc, twin: canvas, over: () => gpuFront?.canvas ?? canvas, place: placeFrontEndCanvas, laid: () => screenOrigin.lay() });
+    pictureOff.push(observeHudSmoothing((on) => { layer.set(on); }), () => layer.stop());
+  }
   // HD-3 (OT.R92; `./hdMenuTextures`, a browser adaptation): with the HD pack chosen the menus sample its images and are
   // drawn at its scale; its module (and three, which the pack's module imports) is loaded only then. Without it nothing
   // is loaded or fetched and the original frame is drawn.
@@ -1291,6 +1439,7 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
   const webOut = out;
   const music = webOut ? new MenuMusic({
     source: assets, out: frontEndMusicOut(webOut), whenRunning: (run) => webOut.onRunning(run), musicVolume,
+    tuners: () => tunersOfVars(session_?.uiVars),                          // LATER 1452: the voice lines' DIALOG_VOLUME
     onError: (member, e) => console.warn('front end: music', member, why(e)),
   }) : null;
   mount.music = music;
@@ -1298,8 +1447,12 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
   const sounds = pageUiSounds(assets, audio, doc, music ? { music } : {}).catch((e) => ({ cues: null, output: null, missing: [why(e)] }));
   // ONL-04: the universe query to our match server (`./universeHost`); a deep link to SELECT UNIVERSE reads it first.
   const universe = fetchUniverseService(universeServiceBase(search, win?.location ?? { protocol: 'http:', host: 'localhost' }));
-  const atSelectUniverse = readsUniverseFirst(entry.startDialog);            // ONL-06: the persona form's deep link reads it too
-  const universeReply = atSelectUniverse ? universe.query({ ...UNIVERSE_QUERY }).catch(() => null) : Promise.resolve(null);
+  // Skip menu reads the same universe list alongside the disc. No second connection animation
+  // or extra network configuration prompts when the launcher already has a live session.
+  const firstRead = online
+    ? fetchUniverseService(universeServiceBase(search, win!.location), (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(10_000) }))
+    : readsUniverseFirst(entry.startDialog) ? universe : null;
+  const universeReply = firstRead ? firstRead.query({ ...UNIVERSE_QUERY }).catch(() => null) : Promise.resolve(null);
   let missions: readonly MissionRecord[] = [];                               // ONL-13: missionlist.rdr (RUN/READERC.ZAR)
   assets.read('RUN/READERC.ZAR').then((b) => {
     missions = missionsFromReaderc(b);
@@ -1321,6 +1474,10 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
     if (r.handed) return handedOff(r.handed);
     const { disc, ui, reply, perfLib } = r;
     if (!ctx || !win) { say('no 2D canvas'); return null; }
+    if (online && !reply?.universes.some(u => u.status === 0 && u.universeStatus !== 0)) {
+      online.cancel();
+      if (invite) invite.direct = null;
+    }
     const createGameServiceTarget = accountServiceBase(search, win.location, devBuild());
     const events: OpenerEvent[] = [];
     // The loading panel is made at a match's first loading screen, not at the mount: the page at the base path holds the
@@ -1354,7 +1511,7 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
       release: () => { disc.art?.releaseDecoded?.(); banks.releaseDecoded?.(); },
       start: () => { if (win) texturePrefetchStop = startPageUiTexturePrefetch(win, chainUiTexturePrefetch(disc.art, banks), gpuFront ? seedUiGpuTextureKey : undefined); },
     });
-    let modTold: ((list: ModerationMessage[]) => void) | null = null;   // MODERATION-CORE: bound to the session's toast below
+    let modTold: ((list: ModerationMessage[]) => Promise<boolean> | undefined) | null = null;   // MODERATION-CORE: bound to the session's toast below
     const s = new FrontEndSession<MovieFrame>({
       disc, startDialog: entry.startDialog, sounds: ui.cues ?? undefined, textures: banks.textures, dayPictures,
       controllerConfigs,                                                                                              // OPT-14: the page's own front end binds the pad's configs
@@ -1365,7 +1522,8 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
       ...(movies ? { source: movies.source } : {}), moviePicture: movieFramePicture,                                   // MOVIE-WIRE: the disc's movies
       universe, universeReply: reply,                                                                                  // ONL-04: the universe list's service and a deep link's reply
       usagePolicy: fetchUsagePolicyService(universeServiceBase(search, win.location)),                                // ONL-08: the agreement's text from the same server
-      account: guardInviteLogin(pageLoginService(search, win.location, devBuild(), undefined, undefined, undefined, (list) => { modTold?.(list); }), invite, (handed) => { handedOff(handed); }),   // ONL-07: the login at the page's own /account/* (N1, OT.R22); never a login while another tab holds the session; SAVE-PASSWORD (OT.R61): a saved password by the remember cookie
+      loginPrivacy: { handoff: () => !!online?.pending(), unavailable: () => domToast(doc)('Privacy notice unavailable. Reload the page and try again.', 6000) },
+      account: guardInviteLogin(pageLoginService(search, win.location, devBuild(), undefined, undefined, undefined, (list) => modTold?.(list), online), invite, (handed) => { handedOff(handed); }, q => session_?.loginPrivacy?.admitted(q) === true),   // ONL-07: the login at the page's own /account/* (N1, OT.R22); never a login while another tab holds the session; SAVE-PASSWORD (OT.R61): a saved password by the remember cookie
       announcement: fetchAnnouncementService(universeServiceBase(search, win.location)), clanInvitations: fetchClanInvitationsService(universeServiceBase(search, win.location)),   // ONL-09: SERVER NEWS, the INVITATIONS row
       roomList: offerWithRooms(fetchRoomListService(accountServiceBase(search, win.location, devBuild())), createGameOffer),   // ONL-11: the rooms, the ticket's bearer at the page's own origin; NB-7: the offer's read with them
       ownerFields: fetchOwnerFieldsService(accountServiceBase(search, win.location, devBuild())),                     // OPT-15: ONLINE OPTIONS' description, the same base and bearer
@@ -1381,6 +1539,7 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
       createGame: fetchCreateGameService(createGameServiceTarget), missions: () => missions,   // ONL-13: CREATE GAME
       createGameOffer: () => createGameOffer?.current() ?? null,                                                       // NB-7: the server's offer (OT.R50)
       allBotGames: () => createGameOffer?.allMaps() ?? false,                                                          // P537-L2: the server's CREATE_GAME_ALL_MAPS word
+      itemNames: () => assets.read('RUN/ZWEAPON.ZAR').then((bytes) => armoryItemNames(readArsenal(bytes))),   // CREATE-GAME-CUSTOM: the panel's names, as the ARMORY lists them
       gameLobby: fetchGameLobbyService(accountServiceBase(search, win.location, devBuild())), matchSocket: pinnedMatchSocket(search, win.location, devBuild()),   // ONL-16a
       armory: { load: armoryRead },                                                                                    // the shared ARMORY's data (kept: PAR-3)
       ...(invite ? { invite } : {}),                                                                                   // LOBBY-INVITE
@@ -1457,7 +1616,7 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
         // `./frontEndSleep` (a browser adaptation): the menus' raster skipped while the match is up under every preset
         // (H397 / C14; PR #631 began it under the Xbox preset) and, under the Xbox preset or the Xbox class (VS-10 F1), the
         // movie worker ended when no movie is open.
-        leave: () => { hdMenus?.releaseQuadCache(); releasePageQuadCache(); session_?.letFrameGo(); menuTextures.leave(); matchSound.leave(); canvas.hidden = true; screenOrigin.layLater(); menuHold.leave(); uiGpuFront?.release(); gpuFront?.commit(); matchUp = true; frontRetry?.pause(); matchGraphics = readGraphicsBackend(); if (movieWorkerSleeps(matchGraphics)) movies?.sleep(); else movies?.sound.keep.clear(); },   // GM-32 review F1: the kept movie sound let go for the match
+        leave: () => { hdMenus?.releaseQuadCache(); releasePageQuadCache(); session_?.letFrameGo(); menuTextures.leave(); matchSound.leave(); menuText?.rest(); canvas.hidden = true; screenOrigin.layLater(); menuHold.leave(); uiGpuFront?.release(); gpuFront?.commit(); matchUp = true; frontRetry?.pause(); matchGraphics = readGraphicsBackend(); if (movieWorkerSleeps(matchGraphics)) movies?.sleep(); else movies?.sound.keep.clear(); },   // GM-32 review F1: the kept movie sound let go for the match
         settled: (r) => { matchSound.settled(r); },
         // PR #631 (`./matchLoaderSlot`): under the Xbox preset the match's worker and decoded mission let go at the return.
         returned: () => { roundLine = null; if (releasesMatchOnReturn(readGraphicsBackend()) || pageDeviceClass() === 'xbox') matchLoading?.release(); matchSound.returned(); canvas.hidden = false; screenOrigin.layLater(); menuHold.returned(); uiGpuFront?.returned(); matchUp = false; loadingHide.release(); menuTextures.returned(); frontRetry?.matchReturned(); },
@@ -1465,15 +1624,17 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
       onLaunch: (l) => console.info('front end: LoadExecPS2', l.elf, l.argv),
       onEvent: (e) => { events.push(e); console.info('front end:', e); },
     });
-    modTold = (list) => { for (const m of list) s.sayToast?.show(modMessageSay(m, localZoneOffset, 'login')); };   // MODERATION-CORE: a sign-in's messages, once
+    modTold = (list) => s.signInMessages(list);   // MODERATION-CORE: a sign-in's messages, once (LATER 2749: after the ticket's check)
     session_ = s;
+    s.text = menuText;
     // SOUND MODE (`./audio` `SOUND_MODE_ADAPTATION`): `STEREO_CONTROLLER` as the boot's store left it, then as each later
     // `StoreOptions` does -- the original's `UIStoreOptions` hands it to the sound driver at each store.
     const soundMode = (): void => { out?.setSoundMode(s.options.value('STEREO_CONTROLLER') ?? 1); };
     soundMode();
     s.options.observe(soundMode);
     if (missions.length) seedNumMultiMissions(s.opener.valves, missions);   // ONL-15: a read before the session (a deep link need not launch)
-    const router = connectMenuRoutes(s.machine, { win, alive: () => canvas.isConnected, ...historyTrapOf(doc, s) });     // OT.R10: the path mirrors the menu flow; ROUTE-GUARD: Back cannot leave a game (HISTORY_TRAP_IN_GAME_ADAPTATION)
+    const router = connectMenuRoutes(s.machine, { win, alive: () => canvas.isConnected, directOnline: () => !!online && s.invite.covering(), navigating: () => s.loginPrivacy?.navigating(), ...historyTrapOf(doc, s) });     // OT.R10: the path mirrors the menu flow; ROUTE-GUARD: Back cannot leave a game (HISTORY_TRAP_IN_GAME_ADAPTATION)
+    if (online && router.plan.stack.at(-1) === PERSONA_DIALOG) s.persona.entered(PERSONA_DIALOG);
     if (router.plan.stack.length) s.opener.skipLoader();                                     // a deep link lands past the boot
     if (disc.missing.length) console.warn('front end: not read', disc.missing);
     if (ui.missing.length) console.warn('front end: no sound', ui.missing.join('; '));
@@ -1497,10 +1658,11 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
     }
     mount.status = `front end on ${router.plan.stack.length ? s.machine.menu.startDialog : 'the opener (the loader screens, then dlgIntroScreen.rdr)'}`;
     menuInput?.connect(s.input);                                   // PLAT-11: the keys, pad and taps are the menus'
-    if (s.invite.covering()) lobbyCover = showLobbyLinkCover(doc);   // OT.R121: the login path behind the cover, to the GAME LOBBY or a reveal
+    if (s.invite.covering() && !lobbyCover) lobbyCover = showLobbyLinkCover(doc);   // OT.R121: the login path behind the cover, to the GAME LOBBY or a reveal
     // PLAT-17: UiParams.rdr, the physical typing -- in a release build too: while the soft keyboard's text entry is open
     // (research 301 §6) and, with none up, Enter alone on a screen binding USBKBD_ENTER: no gameplay key (OT.R29, `keyboardGate.test.ts`).
-    keys = connectSoftKeyboard(s.keyboard, win, () => readUiParams(assets), true, menuInput?.page);   // WM-ENTER-CHAT: step 6's Enter (ENTER_OPENS_CHAT_ADAPTATION)
+    const softKeys = keys = connectSoftKeyboard(s.keyboard, win, () => readUiParams(assets), true, menuInput?.page);   // WM-ENTER-CHAT: step 6's Enter (ENTER_OPENS_CHAT_ADAPTATION)
+    deviceText = new DeviceTextEntry(doc, win, s.keyboard, { press: softKeys.press, padInUse: () => menuInput?.padInUse() ?? false, picture: () => canvas.getBoundingClientRect() });
     // FRAME-LOOP-GUARD (LATER 859, `./frameGuard`; a browser adaptation): the menus' body is `step`, run through the
     // guard, so a throw inside a tick costs that tick, not the menus.
     const step = (now: number): boolean => {
@@ -1512,8 +1674,13 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
       // The session advances every tick (the lobby and the match tick through it); the raster rests under a match (H397 / C14).
       perf?.begin(now);                                              // GM-02: the instrument's frame (null on every player's page)
       const ticks = s.advance(now);
+      deviceText?.frame(!canvas.hidden);
       lobbyCover?.stage(s.machine.shell()?.currentName ?? null, webOut);   // WM-37: the load-in's stage, the output held silent (`./loadIn`)
-      if (lobbyCover && !s.invite.covering()) { lobbyCover.hide(); lobbyCover = null; }   // OT.R121: the reveal
+      if (lobbyCover && !s.invite.covering()) {
+        online?.cancel();
+        if (online) s.persona.finishDirect();
+        lobbyCover.hide(); lobbyCover = null;
+      }   // OT.R121: the reveal
       perf?.advanced(ticks);
       const gpu = gpuFront?.drawsOn(chosen.scale) ?? false;          // GM-12b: the front end's GPU surface draws this scale (never at L4 or L3: review F3)
       // GM-28 (GM.R19): the HD options to the surface only (1x there too unless it presents); the page's own software
@@ -1543,6 +1710,10 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
     menuTextures.start();
     return s;
   }, (e) => { say(`the front end would not read: ${why(e)}`); return null; });
+  if (online) {
+    const abandon = () => { online.cancel(); lobbyCover?.hide(); lobbyCover = null; };
+    void session.then(s => { if (!s?.invite.covering()) abandon(); }, abandon);
+  }
   mount.session = session;
   doc.addEventListener('visibilitychange', onVisibility);
   win?.addEventListener('pagehide', onPageHide);

@@ -1,4 +1,5 @@
 import { Room, roomLookGateMode, type Conn, type RoomOptions } from '../../../match/src/room';
+import { withRespawnPlaces } from '../../../match/src/respawnPlaces';
 import type { LookGateMode } from './lookGate';
 import type { AiMaps, EscorteeStart, GameType, SpawnSlot, TurretPlacement } from '@s2u/scene';
 import { actionRoots, groundGrid, type GroundData } from '../mover';
@@ -103,7 +104,7 @@ export interface LoadedForMatch {
    * PAR-53: the world root's `DefaultMaterial` (`LoadedMap.grenade`, `../grenadeAssets`): the room's cast reads byte 0
    * as the server's (`SimMap.defaultMaterial`, the same `parseWorldRoot` read of `MP*.ZED`; `FUN_002dc1d0`).
    */
-  grenade?: { defaultMaterial: string };
+  grenade?: { defaultMaterial: string; chargeHulls?: SimMap['chargeHulls'] };
 }
 
 /**
@@ -125,6 +126,8 @@ export function simMapOfLoaded(map: LoadedForMatch): SimMap {
     ...(map.ai ? { ai: map.ai } : {}),
     ...(map.escortees ? { escortees: map.escortees } : {}),
     ...(map.grenade ? { defaultMaterial: map.grenade.defaultMaterial } : {}),
+    // S2U-285 (CHARGE_HULL_READING): the claymore's and the PMN's polygons, the page's read of `WEAP_GEO.ZED`.
+    ...(map.grenade?.chargeHulls ? { chargeHulls: map.grenade.chargeHulls } : {}),
   };
 }
 
@@ -154,6 +157,8 @@ export interface LoopbackOptions extends Partial<RoomOptions> {
    * 2026-09-29): off, the match is classic whatever `rules` asks. The respawn room's tests turn it on.
    */
   respawnRules?: boolean;
+  /** LATER 3581: the map is an authored one (the Forge's Play): its respawn places are the layout's own, never shared out between the sides. */
+  authored?: boolean;
   /**
    * The kit tables (web sprint 4): the page's own `ZWEAPON.ZAR` read and the map's kits (`LoadedMap.arsenal`), so the
    * room's players carry their types' kits as the server's do; absent, the baked pair.
@@ -212,7 +217,7 @@ export function setLoopbackDefaults(opts: Defaults): void { defaults = typeof op
  * its room's movers run (`roomLookGateMode`: 'free' only for its solo room that asked) at its construction and withdraws
  * it at its `stop`. The page's prediction (`../walk` `WalkMode`, its gate step on each tick's command) takes the same
  * mode, so the page and the room hold the same look; with no live offline room, the law, as every server room's. Only a
- * `LoopbackMatch` writes it (module state, a source pin in `lookGate.test.ts`): never the network client, the mover sim,
+ * `LoopbackMatch` writes it (module state, a source pin in another test): never the network client, the mover sim,
  * the match server or central. A mode, never a rate: the pad's look law (`../look` `LookLaw.frame`, 128.1 deg/s at the
  * full push) is the camera's, untouched.
  */
@@ -221,6 +226,15 @@ let offlineRoom: { owner: LoopbackMatch; mode: LookGateMode } | null = null;
 /** RB-9: the look gate mode of the page's live offline room (the newest `LoopbackMatch` not stopped); none, the law. */
 export function offlineRoomLookRate(): LookGateMode {
   return offlineRoom?.mode ?? 'law';
+}
+
+/**
+ * R4-LADDER head 2: whether the page plays in its own offline room (`RoomOptions.solo`: the player is the host's SEAL),
+ * so its ladder requests are the host's own body's -- granted within the ask, on the page and in the room alike
+ * (`../walk` `WalkMode`'s ladder console, match `room.ts` `ladderNetOf`; `../ladderRequest` `LADDER_HOST_SELF_GRANT_READING`).
+ */
+export function offlineRoomSolo(): boolean {
+  return offlineRoom !== null;
 }
 
 export class LoopbackMatch {
@@ -256,10 +270,12 @@ export class LoopbackMatch {
   private syncPageWorld: (() => void) | null = null;
 
   constructor(map: SimMap, clips: SimClips | null, opts: LoopbackOptions = {}) {
-    const { auto = true, respawnRules = RESPAWN_RULES_ENABLED, kits = null, bodies = null, world = null, delayMs = 0, ...room } = { ...(typeof defaults === 'function' ? defaults() : defaults), ...opts };
+    const { auto = true, respawnRules = RESPAWN_RULES_ENABLED, authored = false, kits = null, bodies = null, world = null, delayMs = 0, ...room } = { ...(typeof defaults === 'function' ? defaults() : defaults), ...opts };
     this.clips = clips !== null;
     this.delayMs = Number.isFinite(delayMs) && delayMs > 0 ? delayMs : 0;
-    this.room = new Room(map, clips, { now: () => performance.now(), ...room, rules: offeredRules(room.rules, respawnRules), solo: true }, bodies, kits);
+    const rules = offeredRules(room.rules, respawnRules);
+    // OT.R282: a side with no respawn record (The Mixer's SEALs) has its places here as on the server
+    this.room = new Room(rules === 'respawn' && !authored ? withRespawnPlaces(map) : map, clips, { now: () => performance.now(), ...room, rules, solo: true }, bodies, kits);
     // RB-9: the page's prediction follows the gate this room's movers run (`offlineRoomLookRate`); the newest room's.
     offlineRoom = { owner: this, mode: roomLookGateMode({ solo: true, lookRate: room.lookRate }) };
     if (world) {

@@ -1,4 +1,4 @@
-import { gearMatrix, IDENTITY, multiply, Skeleton, transformPoint, type Pnt3D, type WeaponPoint } from '@s2u/scene';
+import { gearMatrix, IDENTITY, multiply, partMatrix, sampleClip, Skeleton, transformPoint, type MotionClip, type Pnt3D, type WeaponPoint } from '@s2u/scene';
 
 /**
  * The rifle in the SEAL's hands (the WEAPON workstream; the owner's playtest: "no weapon model visible").
@@ -51,16 +51,55 @@ export const MUZZLE_NODE = 'firepoint';
 export const PISTOL_ITEM = { name: 'pistol', parent: 'rhand' } as const;
 
 /**
- * The play skeleton: the body's own 26 parts (`LoadedBody.parts`, `CLIB_GEO`) and the two held items' nodes after
- * them, `rifle` then `pistol`, under `rhand` at the identity (the clips' `rifle` / `pistol` tracks pose them there);
- * the body's own skeleton unchanged when it has no `rhand`.
+ * LATER 2397 (lane SIM-LAUNCHERS; a reading, pending review): the rocket launcher's own node, `launcher` -- the body's
+ * `+0x3a8`, made by the set-up under `spinehi` (`FUN_00553ea0` D:L419668-419676) -- as it hangs while a LAW or RPG-7 is
+ * up: the raise re-parents it to `rhand` (`+0x300`; `FUN_005a6d30` D:L462120-462126), where the clip's own `launcher`
+ * track poses it (`FUN_0058acc0` D:L447185-447223 binds the track to the node), or the `launcher` gear's place where the
+ * clip has none (D:L447158-447183); the still lower re-parents nothing (`FUN_005a6b70` D:L462045-462092) and its END puts
+ * it back under `spinehi` at the gear's offset (`FUN_005a60d0` D:L461769-461820; `REMOTE_LAUNCHER_MOUNT_READING`). The
+ * track is in seven clips only (research 270: `seal_launcher`, `_step`, `_reload`, `seal_(mv_)rifle2launcher`,
+ * `seal_(mv_)pistol2launcher`). Measured on the original (LAUNCHERS-3P-r0004, a capture): raised, both launchers, the
+ * node under `rhand` at t (1.184, 0.969, -0.121), q (0.452, 0.174, -0.359, 0.798), 1.534 u from the hand, through the
+ * idle and the turn step. The play skeleton holds it as a third held node under `rhand` (`heldSkeleton`), which the
+ * animator poses (`./animator`) and `Play` hangs a raised launcher on (`Play.heldNode`); carried, the model hangs on the
+ * `spinehi` node `Play.launcherNode` at the gear's offset (`./launcherHang`). Was: no such node -- a raised launcher on
+ * the `rifle` node, following the launcher clips' `rifle` track, 6.30 u from the hand (LAUNCHERS-RED, a rendered run).
+ */
+export const LAUNCHER_ITEM = { name: 'launcher', parent: 'rhand' } as const;
+
+/**
+ * The play skeleton: the body's own 26 parts (`LoadedBody.parts`, `CLIB_GEO`) and the three held nodes after them,
+ * `rifle`, `pistol` and (LATER 2397) `launcher`, under `rhand` at the identity (the clips' `rifle` / `pistol` /
+ * `launcher` tracks pose them there; `Play.setBody` adds their props in the same order, `setPose`'s); the body's own
+ * skeleton unchanged when it has no `rhand`.
  */
 export function heldSkeleton(base: Skeleton): Skeleton {
   const parent = base.indexOf(HELD_ITEM.parent);
   if (parent < 0) return base;
   const node = (index: number, name: string) =>
     ({ index, name, parent, bindLocal: Float32Array.from(IDENTITY), bbox: new Float32Array(6), type: 0, flags: 0 });
-  return new Skeleton(base.model, base.modelMatrix, [...base.parts, node(base.size, HELD_ITEM.name), node(base.size + 1, PISTOL_ITEM.name)]);
+  return new Skeleton(base.model, base.modelMatrix, [
+    ...base.parts, node(base.size, HELD_ITEM.name), node(base.size + 1, PISTOL_ITEM.name), node(base.size + 2, LAUNCHER_ITEM.name),
+  ]);
+}
+
+/**
+ * WEAPON: the held items' rest -- the grip in the hand as the stand clips hold it (`seal_stand`'s `rifle` track,
+ * `seal_p_stand`'s `pistol` track, key 0: `(1.266, 0.258, -0.148)` from `rhand`) -- so a clip that carries no track for
+ * the item in the hand (the jumps, the hits) keeps the hold rather than the node's bare identity [reading: the game's
+ * node keeps the last pose written to it]. Writes the two nodes' rest in place (`./play`'s drawn skeleton; the copy
+ * `./net/cameraRoot` poses on both ends).
+ */
+export function restHolds(skeleton: Skeleton, clips: readonly MotionClip[]): void {
+  for (const [part, clipName] of [['rifle', 'seal_stand'], ['pistol', 'seal_p_stand']] as const) {
+    const i = skeleton.indexOf(part);
+    const clip = clips.find((c) => c.name === clipName);
+    const track = clip ? sampleClip(clip, 0).parts.find((p) => p.name === part) : undefined;
+    if (i < 0 || !track) continue;
+    (skeleton.parts[i]!.bindLocal as Float32Array).set(partMatrix(track.rotation, track.translation));
+    skeleton.setLocal(i, skeleton.parts[i]!.bindLocal);
+  }
+  skeleton.update();
 }
 
 /**
@@ -74,10 +113,43 @@ export function heldSkeleton(base: Skeleton): Skeleton {
  * - `holster`: the pistol in its holster, the "pistol" offset on `rthigh` (`FUN_005a75d0`);
  * - `spawn`: the pistol as the constructor hangs it, on `+0x304` (`hips`) at the identity.
  *
- * A rocket launcher is none of these: it rides its own `launcher` node (`Play.launcherNode`), carried at
- * `REMOTE_LAUNCHER_MOUNT_READING`'s offset on `spinehi` (NU-6 P2; was: "no launcher mount", research 324 §5.2 P2).
+ * A rocket launcher is none of these: it rides its own `launcher` node -- under `rhand` while it is up (`LAUNCHER_ITEM`,
+ * `Play.heldNode`, LATER 2397), on `spinehi` at `REMOTE_LAUNCHER_MOUNT_READING`'s offset while carried
+ * (`Play.launcherNode`; NU-6 P2; was: "no launcher mount", research 324 §5.2 P2). While it is up the firearm leaves the
+ * hand on the raise's phase callback (`launcherStow`).
  */
 export type Mount = 'hand' | 'swap' | 'carry' | 'holster' | 'spawn';
+
+/**
+ * LATER 2116 (lane SIM-LAUNCHERS; a reading, pending review): the launcher raise clips' phase callbacks, `FUN_00588bc0`'s
+ * `+0x60` on the pushed play: `Rifle -> Launcher` (`DAT_003df0e0`, `seal_rifle2launcher`) 0.27 (0x3e8a3d71, float32),
+ * `FUN_005a73c0` forward and `FUN_005a7520` reversed (D:L446356-446364); `Pistol -> Launcher` (`DAT_003df0e8`,
+ * `seal_pistol2launcher`) 0.13 (0x3e051eb8), `FUN_005a75d0` forward and `FUN_005a7730` reversed (D:L446345-446354). The
+ * rifle's agrees with the original running (LAUNCHERS-3P-r0004: the rifle on `spinelo` 11-12 ticks into a 43-tick raise,
+ * back in the hand +31 ticks into the lower); the pistol's is not captured.
+ */
+export const LAUNCHER_STOW_PHASE = Object.freeze({ rifle: Math.fround(0.27), pistol: Math.fround(0.13) });
+
+/**
+ * LATER 2116: where the firearm the launcher was raised from is drawn while the launcher is up, over the kit's mounts
+ * (`./play` `drawnMounts`), as `./net/emplacement` `turretStow` does the turret's: `hand` 0 the rifle, 1 the pistol;
+ * `raising`, the drawn play is that hand's own raise clip (`seal_rifle2launcher` / `seal_pistol2launcher`) at `phase`,
+ * `reversed` the still lower. Forward, at or past the phase the callback has fired (`FUN_0028c7c0`: from <= t <= to);
+ * reversed, above it -- at or below it the reversed callback has handed it back. Any other play while the launcher is up
+ * (its idle, its step, its reload, a raise cut short) leaves it stowed: the raise that ends uncrossed fires it at its end
+ * (D:L443133-443141). The rifle's: `FUN_005a73c0` (D:L462290-462301) re-parents its node to `spinelo`, unties it from the
+ * clip (`FUN_0028e780`) and lays the "rifle" gear's place (`FUN_0058b040` D:L447235-447264) -- the `carry` mount, so the
+ * launcher clips' own `rifle` track (6.30 u from the hand) poses nothing; `FUN_005a7520` (D:L462336-462344) hands it back
+ * to `rhand`. The pistol's: `FUN_005a75d0` (D:L462352-462372) to its holster on `rthigh` with the "pistol" gear, the
+ * `holster` mount; `FUN_005a7730` (D:L462399-462416) back. With the pistol in the hand the rifle is on its carry already.
+ * Was: the firearm in the hand hidden for as long as the launcher was up (`Play.placeHeld`).
+ */
+export function launcherStow(hand: 0 | 1, raising: boolean, phase: number, reversed: boolean): { rifle?: Mount; pistol?: Mount } {
+  const at = hand === 1 ? LAUNCHER_STOW_PHASE.pistol : LAUNCHER_STOW_PHASE.rifle;
+  const stowed = !raising || (reversed ? phase > at : phase >= at);
+  if (!stowed) return {};
+  return hand === 1 ? { pistol: 'holster' } : { rifle: 'carry' };
+}
 
 /**
  * REMOTE_LAUNCHER_MOUNT_READING (NU-6 P2; research 324 §1.6, §6 P2): where a carried rocket launcher hangs -- the body's
@@ -164,6 +236,22 @@ export class HeldMounts {
   placed(item: string): boolean { return this.last.has(item); }
 
   reset(): void { this.last.clear(); }
+}
+
+/**
+ * LATER 2120 (lane SIM-LAUNCHERS step B; a reading, pending review, its result measured on the original): where a rocket
+ * leaves a raised launcher, in the launcher model's own frame -- its `firepoint` node by that exact name, which the raise
+ * looks up on the drawn model (`FUN_005a6d30` D:L462128-462131, the name at 0x65f668, into `+0x14bc`), else the model's
+ * origin. The RPG-7's model spells its node `firepont`, so the look-up finds none (`./weaponLine`
+ * `WEAPON_LINE_NO_FIREPOINT`: its `+0x14bc` null) and its round leaves the model's origin: LAUNCHERS-3P-r0004 (a capture)
+ * measured six RPG rounds of six born at the model's origin within 0.0001 u, and three AT4 rounds of three at its
+ * `firepoint` within 0.0006 u. Not `muzzlePoint`, which takes the RPG-7's spelling for a firearm's muzzle (its callers,
+ * `./play` `setWeapon` / `setSidearm`, keep it). Was (`./rocket` `firepoint`): `muzzlePoint`, the RPG-7's round from its
+ * `firepont` node (LATER 2120).
+ */
+export function launcherFirePoint(points: readonly WeaponPoint[]): Pnt3D {
+  const p = points.find((q) => q.name === MUZZLE_NODE);
+  return p ? [p.at[0], p.at[1], p.at[2]] : [0, 0, 0];
 }
 
 /** The weapon model's muzzle, in its own frame (the grip at the origin), or null when it names none. */

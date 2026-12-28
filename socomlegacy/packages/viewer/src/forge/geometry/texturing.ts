@@ -112,8 +112,9 @@ export function slopeAligned(normal: readonly number[], scaleTexel: number): Tex
   return { ...world, u, v };
 }
 
-/** Face-aligned: the axes in the face's own plane. */
+/** Face-aligned: the axes in the face's own plane; a face of no area (its normal 0, 0, 0) has none, so world-aligned. */
 export function faceAligned(normal: readonly number[], scaleTexel: number): TextureMapping {
+  if (length(normal) < SNAP) return worldAligned(normal, scaleTexel);
   return { ...axesFor(normalize(normal)), scaleU: scaleTexel, scaleV: scaleTexel, shiftU: 0, shiftV: 0 };
 }
 
@@ -186,15 +187,37 @@ export function ownCorners(m: EditMesh, faces: readonly number[]): void {
   }
 }
 
-/** Rewrites the uvs of `faces` that carry a mapping, from it. */
+/** Two coordinates this near are one (in a texture's 0..1): a corner two faces need apart by more is copied. */
+const SAME_UV = 1e-6;
+
+/**
+ * Rewrites the uvs of `faces` that carry a mapping, from it. A corner two of THESE faces share and need different
+ * coordinates at (the Forge review of 2026-12-22, row 5: neighbouring triangles of a disc map share corners, and faces
+ * not in one plane are mapped differently -- a pillar, a rock) is copied for the later face, one copy a corner and
+ * coordinate; before, each wrote its own there, the last one won, and the other face was drawn stretched. A corner they
+ * need the same coordinate at stays shared, so a flat wall selected whole copies nothing.
+ */
 export function refreshUvs(m: EditMesh, faces: readonly number[], size: TextureSize): void {
   const mapped = faces.filter((f) => m.faces[f]?.mapping);
   ownCorners(m, mapped);
+  const written = new Map<number, [number, number]>();
+  const copies = new Map<number, { u: number; v: number; corner: number }[]>();
   for (const f of mapped) {
     const face = m.faces[f]!;
     const sz = size(m.styles[face.style]!.style.textureName) ?? [1, 1];
-    for (const c of face.corners) {
+    for (let i = 0; i < face.corners.length; i++) {
+      let c = face.corners[i]!;
       const [u, v] = mappedUv(face.mapping!, vertPos(m, m.cVert[c]!), sz);
+      const first = written.get(c);
+      if (!first) written.set(c, [u, v]);
+      else if (Math.abs(first[0] - u) > SAME_UV || Math.abs(first[1] - v) > SAME_UV) {
+        let list = copies.get(c);
+        if (!list) { list = []; copies.set(c, list); }
+        let copy = list.find((k) => Math.abs(k.u - u) <= SAME_UV && Math.abs(k.v - v) <= SAME_UV);
+        if (!copy) { copy = { u, v, corner: cloneCorner(m, c) }; list.push(copy); }
+        c = copy.corner;
+        face.corners[i] = c;
+      }
       m.cUv[c * 2] = u;
       m.cUv[c * 2 + 1] = v;
     }
@@ -441,9 +464,16 @@ export function alignToView(m: EditMesh, faces: readonly number[], right: readon
     if (length(u) < SNAP) continue;
     u = normalize(u);
     const s = face.mapping ? face.mapping.scaleU : scaleTexel, t = face.mapping ? face.mapping.scaleV : scaleTexel;
-    face.mapping = { u, v: normalize(cross(u, n)), scaleU: s, scaleV: t, shiftU: 0, shiftV: 0 };
+    // A face of no area has no plane to lay them in (`faceAligned`).
+    const { u: a, v: b } = length(n) < SNAP ? worldAligned(n, s) : { u, v: normalize(cross(u, n)) };
+    face.mapping = { u: a, v: b, scaleU: s, scaleV: t, shiftU: 0, shiftV: 0 };
   }
   refreshUvs(m, faces, size);
+}
+
+/** A face's mapping as a record of its own (the Forge review of 2026-12-22, row 6): what a tool changes and assigns back. */
+function ownMapping<M extends { u: readonly number[]; v: readonly number[] }>(map: M | undefined): M | undefined {
+  return map ? { ...map, u: [...map.u], v: [...map.v] } as M : undefined;
 }
 
 export function adjustMapping(m: EditMesh, faces: readonly number[], change: MappingChange, size: TextureSize, scaleTexel = 1): void {
@@ -451,7 +481,8 @@ export function adjustMapping(m: EditMesh, faces: readonly number[], change: Map
     const face = m.faces[f];
     if (!face) continue;
     const sz = size(m.styles[face.style]!.style.textureName);
-    const map = face.mapping ?? (sz && fitMapping(m, f, sz)) ?? worldAligned(faceNormal(m, f), scaleTexel);
+    // A copy, assigned back below: a mapping record two faces share (an older save's) is changed for this face alone.
+    const map = ownMapping(face.mapping) ?? (sz && fitMapping(m, f, sz)) ?? worldAligned(faceNormal(m, f), scaleTexel);
     const r = change.relative ?? false;
     if (change.shiftU !== undefined) map.shiftU = r ? map.shiftU + change.shiftU : change.shiftU;
     if (change.shiftV !== undefined) map.shiftV = r ? map.shiftV + change.shiftV : change.shiftV;
@@ -545,7 +576,8 @@ export function moveUvs(m: EditMesh, faces: readonly number[], size: TextureSize
   for (const f of live) {
     const face = m.faces[f]!;
     const sz = size(m.styles[face.style]!.style.textureName);
-    const map = face.mapping ?? (sz && fitMapping(m, f, sz)) ?? worldAligned(faceNormal(m, f), scaleTexel);
+    // A copy, assigned back below: a mapping record two faces share (an older save's) is changed for this face alone.
+    const map = ownMapping(face.mapping) ?? (sz && fitMapping(m, f, sz)) ?? worldAligned(faceNormal(m, f), scaleTexel);
     const [w, h] = sz ?? [1, 1];
     map.shiftU += du * w;
     map.shiftV += dv * h;
@@ -570,7 +602,8 @@ export function transformUvs(
   for (const f of live) {
     const face = m.faces[f]!;
     const sz = size(m.styles[face.style]!.style.textureName);
-    const map = face.mapping ?? (sz && fitMapping(m, f, sz)) ?? worldAligned(faceNormal(m, f), scaleTexel);
+    // A copy, assigned back below: a mapping record two faces share (an older save's) is changed for this face alone.
+    const map = ownMapping(face.mapping) ?? (sz && fitMapping(m, f, sz)) ?? worldAligned(faceNormal(m, f), scaleTexel);
     const [w, h] = sz ?? [1, 1];
     // In texels: tu = gU . p + hU, tv = gV . p + hV, and uv = (tu / w, tv / h).
     const gU = scale(map.u, 1 / map.scaleU), gV = scale(map.v, 1 / map.scaleV);
@@ -588,7 +621,8 @@ export function transformUvs(
 /**
  * Texture lock: a mapping carried through a move of its face by the column-major 4x4 `mat` (`p' = mat p`), so every
  * point of the moved face takes the texel it had. The axes go through the inverse transpose of the linear part (a
- * texel coordinate is a plane through space), the shift through the translation.
+ * texel coordinate is a plane through space), the shift through the translation. One with an axis of length 0 (an older
+ * save's, off a face of no area) has nothing to carry and stays as it is.
  */
 export function lockMapping(map: TextureMapping, mat: ArrayLike<number>): TextureMapping {
   // The linear part L, column-major: L[r][c] = mat[c * 4 + r]. A texel coordinate t(p) = dot(p, a) / s + h; t(p') = t(p)
@@ -596,7 +630,7 @@ export function lockMapping(map: TextureMapping, mat: ArrayLike<number>): Textur
   const L = [[mat[0]!, mat[4]!, mat[8]!], [mat[1]!, mat[5]!, mat[9]!], [mat[2]!, mat[6]!, mat[10]!]];
   const T: Vec3 = [mat[12]!, mat[13]!, mat[14]!];
   const det = L[0]![0]! * (L[1]![1]! * L[2]![2]! - L[1]![2]! * L[2]![1]!) - L[0]![1]! * (L[1]![0]! * L[2]![2]! - L[1]![2]! * L[2]![0]!) + L[0]![2]! * (L[1]![0]! * L[2]![1]! - L[1]![1]! * L[2]![0]!);
-  if (Math.abs(det) < SNAP) return map;
+  if (Math.abs(det) < SNAP || !(length(map.u) > 0) || !(length(map.v) > 0)) return map;
   // Inverse of L by cofactors; L^-T is the cofactor matrix over det.
   const cof = (r: number, c: number): number => {
     const rs = [0, 1, 2].filter((x) => x !== r), cs = [0, 1, 2].filter((x) => x !== c);

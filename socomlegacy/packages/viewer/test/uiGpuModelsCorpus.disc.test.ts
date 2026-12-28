@@ -6,7 +6,7 @@ import * as compositor from '../src/uiCompositorView';
 import { planFrame, type UiFramePlan, type UiPlanBlendMode } from '../src/uiFramePlan';
 import { executeFramePlanOnTwin } from '../src/uiGpuTwin';
 import { createUiGpuBackend } from '../src/uiGpuWebgl2';
-import { CORPUS_SKIP, HAVE_CORPUS_DISC, walkMenuCorpus, type CorpusEntry, type RecordedFrame } from './uiGpuCorpus';
+import { CORPUS_SKIP, HAVE_CORPUS_DISC, corpusBreather, walkMenuCorpus, type CorpusEntry, type RecordedFrame } from './uiGpuCorpus';
 import { fakeGl } from './uiGpuFakeGl';
 import { seamDoubleAdds } from './uiGpuSeamCount';
 
@@ -116,13 +116,18 @@ interface Tally {
   gl: { frames: number; differing: string[]; modelDraws: number; l1: number };
   /** Review fold F5: one MENULOOP result per dlgMenu entry (the deep link `dlgMenu.rdr` and the 300-frame walk), each asserted. */
   menuloops: Map<string, MenuLoop>;
+  /**
+   * LATER 2394, 1127 (a test adaptation): the worker returns to the event loop at each counted entry's end and every
+   * `CORPUS_YIELD_MS` inside its frames (the whole test is 350-400 s over a handful of model entries).
+   */
+  breath: ReturnType<typeof corpusBreather>;
 }
 type MenuLoop = { frames: number; withPicture: number; distinct: number; repeats: number; maxStep: number; badStep: string[]; twoMovies: number; planned: number; badPlan: string[] };
 
-function countEntry(e: CorpusEntry, t: Tally): void {
+async function countEntry(e: CorpusEntry, t: Tally): Promise<void> {
   if (ONLY && !ONLY.test(e.name)) return;
   t.entries++;
-  if (e.name.startsWith('dlgMenu')) menuloop(e, t);
+  if (e.name.startsWith('dlgMenu')) await menuloop(e, t);
   const seen = new Set<string>(), distinct: { items: readonly UiDrawItem[]; frame: number }[] = [];
   let modelFrames = 0;
   e.frames.forEach((items, frame) => {
@@ -136,7 +141,8 @@ function countEntry(e: CorpusEntry, t: Tally): void {
   t.perEntry.set(e.name, c);
   const t0 = performance.now();
   for (const scale of SCALES) {
-    distinct.forEach(({ items, frame }, k) => {
+    for (let k = 0; k < distinct.length; k++) {
+      const { items, frame } = distinct[k]!;
       let ff: UiFramePlan | null = null;
       for (const blend of BLENDS) {
         const plan = planFrame(items, e.textures, { scale, transparent: e.transparent, movie: moviePixels, blend });
@@ -149,6 +155,7 @@ function countEntry(e: CorpusEntry, t: Tally): void {
           if (plan.why.some((w) => w.includes(RANGE_WHY))) t.range++;
         }
         if (blend === 'ff') ff = plan;
+        await t.breath.breathe(false);   // issue #1108: a turn once CORPUS_YIELD_MS have passed, between plans
       }
       const plan = ff!;
       const passSteps = plan.steps.filter((s) => s.kind === 'pass').length;
@@ -160,30 +167,37 @@ function countEntry(e: CorpusEntry, t: Tally): void {
       t.counted++;
       c.seam += s.seam; c.coplanar += s.coplanar; c.other += s.other; c.writes += s.writes; c.edgeTies += s.edgeTies; c.depthTies += s.depthTies;
       if (s.seam || s.coplanar || s.other) t.hits.push(`${e.name} frame ${frame} ${scale}x: seam ${s.seam}, coplanar ${s.coplanar}, other ${s.other} (of ${s.writes} writes; edge ties ${s.edgeTies}, depth ties ${s.depthTies})`);
-      if (k === 0 || k === distinct.length - 1 || k % GL_STRIDE === 0) onFakeGl(e, plan, frame, scale, t);
-    });
+      if (k === 0 || k === distinct.length - 1 || k % GL_STRIDE === 0) { await t.breath.breathe(false); await onFakeGl(e, plan, frame, scale, t); }
+      await t.breath.breathe(false);
+    }
   }
   process.stderr.write(`GM-15c ${e.name}: ${e.frames.length} frames, ${modelFrames} with models, ${distinct.length} distinct; tie disagreements seam ${c.seam}, coplanar ${c.coplanar}, other ${c.other}; edge ties ${c.edgeTies}, depth ties ${c.depthTies}; ${((performance.now() - t0) / 1000).toFixed(1)} s\n`);
+  await t.breath.breathe(true);
 }
 
-function onFakeGl(e: CorpusEntry, plan: UiFramePlan, frame: number, scale: number, t: Tally): void {
+/** Issue #1108: the breather between the fake GL's draw, its read and the twin's frame (each one call, kept whole). */
+async function onFakeGl(e: CorpusEntry, plan: UiFramePlan, frame: number, scale: number, t: Tally): Promise<void> {
   const f = fakeGl(), b = createUiGpuBackend(f.canvas as unknown as HTMLCanvasElement, { transparent: e.transparent });
   if (!b) throw new Error('no backend on the fake GL');
   if (b.refusal(plan)) { t.gl.l1++; return; }
   b.draw(plan);
   t.gl.frames++;
   t.gl.modelDraws += f.draws.filter((d) => d.program.startsWith('model-')).length;
-  const got = b.readPixels().data, want = executeFramePlanOnTwin(plan, { divide: false }).frame.data;
+  await t.breath.breathe(false);
+  const got = b.readPixels().data;
+  await t.breath.breathe(false);
+  const want = executeFramePlanOnTwin(plan, { divide: false }).frame.data;
   let n = 0;
   for (let i = 0; i < got.length; i++) if (got[i] !== want[i]) n++;
   if (n) t.gl.differing.push(`${e.name} frame ${frame} ${scale}x: ${n} bytes`);
 }
 
-function menuloop(e: CorpusEntry, t: Tally): void {
+/** Issue #1108: each frame as before (`perFrame`, its `return` ending that frame), the breather between frames. */
+async function menuloop(e: CorpusEntry, t: Tally): Promise<void> {
   const m = { frames: e.frames.length, withPicture: 0, distinct: 0, repeats: 0, maxStep: 0, badStep: [] as string[], twoMovies: 0, planned: 0, badPlan: [] as string[] };
   const indices = new Set<number>();
   let last: number | null = null;
-  e.frames.forEach((items, frame) => {
+  const perFrame = (items: CorpusEntry['frames'][number], frame: number): void => {
     const movies = items.filter((it): it is Extract<UiDrawItem, { kind: 'movie' }> => it.kind === 'movie');
     if (movies.length > 1) m.twoMovies++;
     const pic = movies.find((it) => it.picture)?.picture ?? null;
@@ -212,14 +226,15 @@ function menuloop(e: CorpusEntry, t: Tally): void {
         if (plan.movies[steps[0]!.movie]!.picture !== pic) m.badPlan.push(`frame ${frame} ${scale}x: not the frame's picture`);
       }
     }
-  });
+  };
+  for (let frame = 0; frame < e.frames.length; frame++) { perFrame(e.frames[frame]!, frame); await t.breath.breathe(false); }
   m.distinct = indices.size;
   t.menuloops.set(e.name, m);
 }
 
 describe.skipIf(!HAVE_CORPUS_DISC)(`GM-15c: the roller and the ARMORY on the models pass, R1's tie disagreements, MENULOOP (dev disc)${CORPUS_SKIP}`, () => {
   it('every distinct model frame at 1, 2 and 4 through the plan; R1\'s tie disagreements counted; a sample on the fake GL equal to the twin; MENULOOP one picture a tick', async () => {
-    const t: Tally = { entries: 0, perEntry: new Map(), triangles: {}, passes: {}, software: new Map(), floor: 0, range: 0, hits: [], counted: 0, gl: { frames: 0, differing: [], modelDraws: 0, l1: 0 }, menuloops: new Map() };
+    const t: Tally = { entries: 0, perEntry: new Map(), triangles: {}, passes: {}, software: new Map(), floor: 0, range: 0, hits: [], counted: 0, gl: { frames: 0, differing: [], modelDraws: 0, l1: 0 }, menuloops: new Map(), breath: corpusBreather() };
     await walkMenuCorpus(recorder, (e) => countEntry(e, t));
     const software = [...t.software].map(([why, names]) => `${why}: ${[...names].join(', ')}`);
     const total = [...t.perEntry.values()].reduce((s, c) => ({ seam: s.seam + c.seam, coplanar: s.coplanar + c.coplanar, other: s.other + c.other }), { seam: 0, coplanar: 0, other: 0 });
@@ -241,6 +256,7 @@ describe.skipIf(!HAVE_CORPUS_DISC)(`GM-15c: the roller and the ARMORY on the mod
       ]) : ['MENULOOP: not walked']),
     ].join('\n'));
     expect(t.entries).toBeGreaterThan(0);
+    expect(t.breath.yields, 'a macrotask at least after every entry with model frames (LATER 2394)').toBeGreaterThanOrEqual(t.perEntry.size);
     if (!ONLY) {
       expect(t.entries, 'the corpus\'s entries').toBe(116);
       for (const name of ['dlgMenu + MENULOOP (300 frames)', 'ARMORY (MP51, seal)', 'ARMORY (MP51, terrorist)']) {

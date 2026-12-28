@@ -1,3 +1,4 @@
+import { sideRounds } from '../../match/src/stats/sideRounds';
 import { playerIdent, playerLink } from './site/playerLink';
 import { easternTime, element, link, siteTitle } from './projectSite/components';
 import { kdText } from './site/statFormat';
@@ -45,8 +46,8 @@ import { MATCH_EVENT_KIND_WORDS_ADAPTATION, NO_EVENT_FILTER, eventFilterOptions,
  * through the scoreboard's players and step the tabs in the board's grammar (`./leaderboard/statsNav.ts`).
  *
  * Product track (OT.R53): a browser adaptation with no original -- the game has no web pages. It imports the board's DOM
- * helpers, the name helper and the figure formatters only: nothing of the launcher, the renderer, the network code or
- * the game.
+ * helpers, the name helper, the figure formatters and the one result rule central reads by too (`sideRounds`, HS-041, a file
+ * that imports nothing): nothing of the launcher, the renderer, the network code or the game.
  */
 
 /** An adaptation: a live match's page reads the stats route again this often (ms); an ended one never again. */
@@ -109,6 +110,11 @@ export interface MatchPagePlayer {
   kills: number; deaths: number; suicides: number; teamKills: number; headShots: number; hits: number; shots: number; score: number;
   bombsPlanted: number; bombsDefused: number; rescues: number; roundsWon: number; roundsLost: number; assists: number; damage: number;
   medal: number; tag: string;
+  /**
+   * Lane NAMES (central `STATS_DELETED_SEAT_ADAPTATION`): true for a deleted profile's seat -- its name the label central
+   * holds for it ("Deleted player"), drawn as text, never a link to a player page (`unlinkedOf`); absent otherwise.
+   */
+  deleted?: boolean;
 }
 export interface MatchPageAward { name: string; value: number; round?: number }
 /** The stats route's JSON (`/api/stats/match/<id>`), the fields the page reads. */
@@ -183,12 +189,13 @@ const mapNameOf = (d: MatchPageData): string => d.match.mapName ?? d.match.map ?
 
 interface Result { seal: number; terrorist: number; winner: 0 | 1 | null; respawn: boolean; a: number; b: number }
 
-/** The result: each side's rounds (a respawn match's side totals of score, LCM.R15 (c)), the winner (null a draw), winner first. */
+/** The result: each side's rounds (`sideRounds`, HS-041: the seats' tally where a round's report is missing; an open match its ended rounds alone; a respawn match's side totals of score, LCM.R15 (c)), the winner (null a draw), winner first. */
 function resultOf(d: MatchPageData): Result {
   const respawn = d.match.settings?.['respawn'] === true || d.match.reason === 'respawn';
+  const seats = d.match.live || d.match.ended === null ? [] : d.players;
   const total = (side: number): number => (respawn
     ? d.players.filter((p) => p.side === side).reduce((s, p) => s + p.score, 0)
-    : d.rounds.filter((r) => r.winner === side).length);
+    : sideRounds(side, d.rounds.map((r) => r.winner), seats).won);
   const seal = total(0);
   const terrorist = total(1);
   const winner = seal > terrorist ? 0 : terrorist > seal ? 1 : null;
@@ -211,7 +218,9 @@ export function matchTitle(d: MatchPageData): string {
 /** A real kill (the awards' rule): a killer, on another seat, not a team kill. */
 const realKill = (e: MatchPageData['events'][number]): boolean => e.kind === 'kill' && e.actor !== null && e.actor !== e.target && e.how !== 'teamkill';
 const byTime = (x: MatchPageData['events'][number], y: MatchPageData['events'][number]): number => x.round - y.round || x.tick - y.tick || x.seq - y.seq;
-const botsOf = (d: MatchPageData): Set<string> => new Set(d.players.filter((p) => p.bot).map((p) => p.name));
+/** The names drawn as text, never a player link: a bot's (no account) and, lane NAMES, a deleted profile's label (`deleted`). */
+const unlinked = (p: MatchPagePlayer): boolean => p.bot || p.deleted === true;
+const botsOf = (d: MatchPageData): Set<string> => new Set(d.players.filter(unlinked).map((p) => p.name));
 
 // ---- drawing ----------------------------------------------------------------------------------------------------------
 
@@ -343,7 +352,7 @@ function awardsSection(d: MatchPageData, cells: Map<string, MatchPagePlayer>): H
     const cell = cells.get(w!.name);
     const li = element('li', 'sp-award');
     li.append(element('p', 'sp-award-label', label(w!)), element('p', 'sp-award-value', value(w!)),
-      playerIdent(document, { name: w!.name, tag: cell?.tag, medal: cell?.medal, bot: cell?.bot }, 'md', { medalSlot: 'fit' }));
+      playerIdent(document, { name: w!.name, tag: cell?.tag, medal: cell?.medal, bot: cell !== undefined && unlinked(cell) }, 'md', { medalSlot: 'fit' }));
     list.append(li);
   }
   return section('Awards', 'sp-awards-sec', list);
@@ -396,7 +405,7 @@ function boardSection(d: MatchPageData, r: Result): HTMLElement {
       const tr = element('tr', p.name === mvp ? 'is-mvp' : '');
       const who = element('th', 'sp-board-player');
       who.scope = 'row';
-      const id = playerIdent(document, { name: p.name, tag: p.tag, medal: p.medal, bot: p.bot }, 'sm');
+      const id = playerIdent(document, { name: p.name, tag: p.tag, medal: p.medal, bot: unlinked(p) }, 'sm');
       // LATER 1798 2c: a player's link is an item of the keys' and the pad's list (`./leaderboard/statsNav.ts`)
       id.querySelector<HTMLElement>('a.project-ident-name')?.setAttribute('data-sp-item', '');
       who.append(id);

@@ -1,11 +1,14 @@
 import { BACKDROP_URL } from './backdrop';
+import { liftFirstLoadVeil } from '../firstLoadVeil';
 import { installStreamerHotkey, onStreamerChange } from '../streamerMode';
 import { mountDonations, type DonationsFeature } from './donations';
 import './donations.css';
+import './signIn.css';
+import './linkedStyles';
 import { openMobileLayoutEditor, type MobileLayoutEditor } from '../mobileLayoutEditor';
 import { UNSAVED_EDIT_MARK } from '../pwa/matchSignals';
 import { fit, NARROW_PX } from './fit';
-import { githubOnRow } from './discord';
+import { githubOnRow } from './communityLinks';
 import { ConsoleController, type Host } from './grammar';
 import { attachInput, type InputFrame } from './input';
 import { notePressScrolled, pageRows, refitInView, renderFrame } from './render/frame';
@@ -58,7 +61,7 @@ export function bootConsole(doc: Document, win: Window, adapters: Adapters, opts
   // depends on it -- the Discord link: the header's above the rule, Home's row at and below it -- follows the control
   // that is shown (a phone turned on its side), not only the next press. A browser adaptation (OT.R28).
   let narrowSide = win.innerWidth <= NARROW_PX;
-  // The GitHub link beside it (the owner, 2026-11-12) the same across `./discord` GITHUB_ROW_PX: Home's row up to it,
+  // The GitHub link beside it (the owner, 2026-11-12) the same across `./communityLinks` GITHUB_ROW_PX: Home's row up to it,
   // the header's icon above it.
   let githubSide = githubOnRow(win, win.innerWidth <= NARROW_PX);
   // LUI-2 (the real render at f31f580234: 1920 to 1280 with no press left the long Settings column at its old height, its
@@ -224,9 +227,14 @@ export function bootConsole(doc: Document, win: Window, adapters: Adapters, opts
   const streamerOff = onStreamerChange(() => { if (!stopped && !frozen) c.render(); });
   // REPLAY-STILLS (a browser adaptation): a replay drawer's map still that fails to load is drawn as the text from then on.
   const stillsOff = attachMapStillFallback(doc, () => { if (!stopped && !frozen) c.render(); });
+  // Back can also leave the document entirely. Never freeze a pending authorization in the page cache.
+  function onPageHide(): void {
+    if (c.S.overlay === 'linked') c.A.linked?.dismiss();
+  }
   /** LATER 2057 (d): a page restored from the back-forward cache (`persisted`) tries its quick sign-in again. */
   function onPageShow(e: PageTransitionEvent): void {
     if (!e.persisted || stopped) return;
+    if (c.S.overlay === 'linked') c.render();
     // Codex's FAIL: after any attempt still under way has ended (`restored` waits for it), never skipped
     void Promise.resolve(c.A.session.restored?.()).then(() => { if (!stopped) c.quickSignIn(); }, () => undefined);
   }
@@ -240,6 +248,7 @@ export function bootConsole(doc: Document, win: Window, adapters: Adapters, opts
     win.removeEventListener('resize', onResize);
     fonts?.removeEventListener?.('loadingdone', onFonts);           // LATER 2350 (2): the re-fit's triggers end with the page
     stageWatch?.disconnect(); stageWatch = null;
+    win.removeEventListener('pagehide', onPageHide);
     win.removeEventListener('pageshow', onPageShow);
     unsubscribe?.();
     streamerKey?.(); streamerKey = null;
@@ -270,6 +279,7 @@ export function bootConsole(doc: Document, win: Window, adapters: Adapters, opts
       drawn: () => { nav?.sync(c.S, c.A); },
       block: (dest) => loadoutHistoryBlocked(c.S, dest, c.A),
       blocked: () => {
+        if (c.S.overlay === 'linked') c.A.linked?.dismiss();
         c.S.overlay = 'confirm';
         c.S.confirmKind = 'loadout-leave';
         c.S.confirmRow = 0;
@@ -281,9 +291,11 @@ export function bootConsole(doc: Document, win: Window, adapters: Adapters, opts
   }
   refit();
   c.render();
+  if (mode !== 'overlay') liftFirstLoadVeil(doc, refitLists);        // LATER 3151: the page's first load, over with this drawing and its fonts
   c.quickSignIn();                                                   // PERSONA-PERSIST (a) (OT.R61): the launcher's load only
   // LATER 2057 (d) (R603 (4)): the browser's Back restoring this page from its back-forward cache is a load the boot above
   // never sees, and the session was closed at `pagehide`: the remembered persona is tried again, as a load would.
+  win.addEventListener('pagehide', onPageHide);
   win.addEventListener('pageshow', onPageShow);
   return {
     ctl: c,

@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
-import { padActuator, padsOfferNoActuator, padRumbleForm, Rumble, RUMBLE_OUTPUT_ADAPTATION, rumbleOutput, ScopePulse, type RumbleActuator } from '../src/rumble';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { notePadInPlay, padActuator, padsOfferNoActuator, padRumbleForm, Rumble, RUMBLE_OUTPUT_ADAPTATION, rumbleOutput, ScopePulse, type RumbleActuator } from '../src/rumble';
 
 /**
  * CTL-2 (OT.R72; research 302 §10): the two motors as the game keeps them -- `FUN_00592b40` (large), `FUN_00592ba0`
@@ -167,5 +167,133 @@ describe('B-73: padsOfferNoActuator -- a connected pad and none of them has a mo
     expect(padsOfferNoActuator([{ connected: true }, { connected: true, vibrationActuator: act }])).toBe(false);
     expect(padsOfferNoActuator([null, { connected: false }])).toBe(false);
     expect(padsOfferNoActuator([])).toBe(false);
+  });
+});
+
+// B068 (three players: "no vibration for me", and the page said nothing). Browser adaptations, but for the pad: the
+// original's pad tick sends the motors to the port it reads (r0004 `FUN_002f7920` D4:L200028-200035; r0001 `CPad::Tick`).
+describe('B068: a pad that never vibrates', () => {
+  const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+  const ON = { small: 1, large: 175 } as const, OFF = { small: 0, large: 0 } as const;
+  const actuator = (answer: () => Promise<unknown> = () => Promise.resolve('complete')) => ({
+    effects: ['dual-rumble'], playEffect: vi.fn(answer), reset: vi.fn(() => Promise.resolve('complete')),
+  });
+  const refusal = (name: string) => Object.assign(new Error(name), { name });
+
+  describe('an actuator that cannot play dual-rumble is no motor', () => {
+    const cannot: [string, object][] = [
+      ['effects without it (the W3C text gives every pad the object)', { effects: [], playEffect: vi.fn() }],
+      ['canPlayEffectType false (Safari, no effects)', { canPlayEffectType: () => false, playEffect: vi.fn() }],
+      ['no playEffect', { reset: vi.fn() }],
+    ];
+    it.each(cannot)('%s', (why, vibrationActuator) => {
+      const pad = { id: `cannot: ${why}`, index: 0, connected: true, vibrationActuator } as never;
+      const notes: string[] = [], out = rumbleOutput(250, 4);
+      expect(padRumbleForm(pad)).toBeNull();
+      expect(padsOfferNoActuator([pad])).toBe(true);
+      for (let i = 0; i < 9; i++) out(ON, padActuator({ getGamepads: () => [pad] }, (m) => notes.push(m)));
+      expect(notes).toHaveLength(1);
+    });
+    it('canPlayEffectType true, and neither property (Chrome before 126), can', () => {
+      const playEffect = async () => 'complete';
+      expect(padRumbleForm({ vibrationActuator: { playEffect, canPlayEffectType: () => true } as never })).toBe('dual-rumble');
+      expect(padRumbleForm({ vibrationActuator: { playEffect } })).toBe('dual-rumble');
+    });
+  });
+
+  describe('a refused effect', () => {
+    /** Nine frames of a held rumble, each settled: the asks, the notes, and whether the pad still counts as able. */
+    const nine = async (id: string, answer: () => Promise<unknown>) => {
+      const a = actuator(answer), pad = { id, index: 0, connected: true, vibrationActuator: a };
+      const notes: string[] = [], out = rumbleOutput(250, 4);
+      for (let i = 0; i < 9; i++) { out(ON, padActuator({ getGamepads: () => [pad] }, (m) => notes.push(m))); await settle(); }
+      return { asked: a.playEffect.mock.calls.length, notes: notes.length, none: padsOfferNoActuator([pad]) };
+    };
+    it('resolved not-supported (Chromium), or rejected NotSupportedError (the W3C text): asked once, said once', async () => {
+      expect(await nine('resolves not-supported', () => Promise.resolve('not-supported'))).toEqual({ asked: 1, notes: 1, none: true });
+      expect(await nine('rejects', () => Promise.reject(refusal('NotSupportedError')))).toEqual({ asked: 1, notes: 1, none: true });
+      expect(await nine('throws', () => { throw refusal('NotSupportedError'); })).toEqual({ asked: 1, notes: 1, none: true });
+    });
+    it('preempted, or an InvalidStateError (the page hidden), is no refusal: the pad is asked again', async () => {
+      expect(await nine('preempted', () => Promise.resolve('preempted'))).toEqual({ asked: 3, notes: 0, none: false });
+      expect(await nine('hidden', () => Promise.reject(refusal('InvalidStateError')))).toEqual({ asked: 3, notes: 0, none: false });
+    });
+  });
+
+  describe('the pad in play (`notePadInPlay`, `./setupPad` `GamePad.poll`)', () => {
+    afterEach(() => { notePadInPlay(null); });
+    it('the pad being read rumbles, never an idle pad listed before it', () => {
+      const idle = { id: 'idle', index: 0, connected: true, vibrationActuator: actuator() };
+      const played = { id: 'played', index: 1, connected: true, vibrationActuator: actuator() };
+      notePadInPlay(played);
+      rumbleOutput()(ON, padActuator({ getGamepads: () => [idle, played] }));
+      expect(played.vibrationActuator.playEffect).toHaveBeenCalledTimes(1);
+      expect(idle.vibrationActuator.playEffect).not.toHaveBeenCalled();
+    });
+    // As v0.4.45: Chrome on Windows gives a DualSense no motor, and Steam or DS4Windows shows a second, virtual pad that has one.
+    // The page cannot tell that copy from another person's idle pad, which may then buzz, as it did.
+    it('without a motor, the first other pad with one rumbles for it, and nothing says the browser cannot', () => {
+      const still = { id: 'also without', index: 0, connected: true }, played = { id: 'DualSense', index: 1, connected: true };
+      const copy = { id: 'Xbox 360 Controller', index: 2, connected: true, vibrationActuator: actuator() };
+      const later = { id: 'another', index: 3, connected: true, vibrationActuator: actuator() }, gone = { ...later, index: 4, connected: false };
+      const list = [still, played, copy, later, gone], notes: string[] = [];
+      notePadInPlay(played);
+      rumbleOutput()(ON, padActuator({ getGamepads: () => list }, (m) => notes.push(m)));
+      expect(copy.vibrationActuator.playEffect).toHaveBeenCalledTimes(1);
+      expect(later.vibrationActuator.playEffect).not.toHaveBeenCalled();
+      expect(notes).toEqual([]);
+      expect(padsOfferNoActuator(list)).toBe(false);
+    });
+    it('without a motor on any pad it is said once, of the pad in play', () => {
+      const other = { id: 'other, no motor', index: 0, connected: true }, played = { id: 'played, no motor', index: 1, connected: true };
+      const notes: string[] = [];
+      notePadInPlay(played);
+      for (let i = 0; i < 3; i++) expect(padActuator({ getGamepads: () => [other, played] }, (m) => notes.push(m))).toBeNull();
+      expect(notes).toEqual([expect.stringContaining('played, no motor')]);
+      expect(padsOfferNoActuator([other, played])).toBe(true);
+    });
+    it('not listed (gone, or the WebHID pressure pad): the first pad with a motor, as before', () => {
+      const other = { id: 'other', index: 0, connected: true, vibrationActuator: actuator() };
+      notePadInPlay({ id: 'not in the list', index: 65536 });
+      expect(padActuator({ getGamepads: () => [other] })).toBe(other.vibrationActuator);
+      expect(padsOfferNoActuator([other])).toBe(false);
+    });
+  });
+
+  // LATER 968 (a browser adaptation, no original): the phone's own motor for a clip-on pad that has none.
+  describe('the phone\'s own vibration', () => {
+    afterEach(() => { notePadInPlay(null); vi.unstubAllGlobals(); });
+    const phone = (pad: object | null, touch = true) => {
+      const vibrate = vi.fn(() => true);
+      vi.stubGlobal('navigator', { getGamepads: () => [pad], vibrate });
+      vi.stubGlobal('matchMedia', () => ({ matches: touch }));
+      notePadInPlay(pad as never);
+      return vibrate;
+    };
+    const clip = { id: 'clip-on, no motor', index: 0, connected: true };
+
+    it('on a touch device, a pad in play without a motor: on for the hold, off at the stop', () => {
+      const vibrate = phone(clip), out = rumbleOutput(250, 4);
+      out(ON, padActuator(undefined, () => {}));
+      out(OFF, padActuator(undefined, () => {}));
+      expect(vibrate.mock.calls).toEqual([[250], [0]]);
+    });
+    it('never for a pad with a motor, off a touch device, or with no pad', () => {
+      for (const set of [() => phone({ ...clip, id: 'has one', vibrationActuator: actuator() }), () => phone(clip, false), () => phone(null)]) {
+        const vibrate = set(), out = rumbleOutput();
+        out(ON, padActuator(undefined, () => {})); out(OFF, padActuator(undefined, () => {}));
+        expect(vibrate).not.toHaveBeenCalled();
+      }
+    });
+    it('never with VIBRATION OFF: the bytes stay 0', () => {
+      const vibrate = phone(clip), out = rumbleOutput(), r = new Rumble(false);
+      r.large(0.18, 175); r.small(0.04);
+      for (let i = 0; i < 6; i++) out(r.frame(DT), padActuator(undefined, () => {}));
+      expect(vibrate).not.toHaveBeenCalled();
+    });
+    it('padActuator itself never hands out the phone (the Forge\'s pulses use it)', () => {
+      phone(clip);
+      expect(padActuator(undefined, () => {})).toBeNull();
+    });
   });
 });

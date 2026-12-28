@@ -3,7 +3,7 @@ import type { OnlineStatus } from './online';
 
 /** Browser adaptation: do not expose a partially prepared scene or enter before the room's welcome.
  * The completion hold follows FUN_001f5e70 D:L55748-55762 (research 125), not a minimum total load time.
- * Timing is reading, pending independent review. The requested 5–7 seconds awaits Craig's ruling (HUMAN_TASKS H88).
+ * Timing is reading, pending independent review. The requested 5–7 seconds awaits Scotho's ruling (HUMAN_TASKS H88).
  */
 
 /**

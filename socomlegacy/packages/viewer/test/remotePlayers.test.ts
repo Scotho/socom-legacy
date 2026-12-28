@@ -64,13 +64,14 @@ vi.mock('../src/play', async () => { const { Group: G } = await import('three');
   heldNode() { return this.hand; }
   setRifleStowed(on: boolean) { output.stowed.push(on); }
   stopVictory() {}
-  setBody() {} setFlyToggle() {} setAnimSet() {} setClips() {} setWeaponInput() {}
+  setBody() {} setShadeMap() {} setFlyToggle() {} setAnimSet() {} setClips() {} setWeaponInput() {}
   setItem(item: string) { output.items.push(item); }
   setMounts(m: { rifle: string; pistol: string }) { output.mounts.push({ ...m }); }
   setWeapon(o: Object3D | null) { output.weapons.push(o); }
   setSidearm(o: Object3D | null) { output.sidearms.push(o); }
   addPoseLayer() {} motionSource() { return output.sources[0] ?? null; } onEvent() {}
   respawn() { output.respawns.push(output.plays.indexOf(this)); }
+  remoteAfterShot(...args: unknown[]) { output.reloads.push(['afterShot', output.plays.indexOf(this), ...args]); }
   remoteReload(...args: unknown[]) { output.reloads.push([output.plays.indexOf(this), ...args]); }
   stopRemoteReload(why: string) { output.reloadStops.push([output.plays.indexOf(this), why]); }
   frame(_dt: number, walk: { snapshot(): unknown }) { output.snapshots.push(walk.snapshot()); }
@@ -664,6 +665,18 @@ describe("REMOTE-RELOAD: a reload heard for another body starts its play's reloa
     remote.reload(9, { posture: 'stand', seconds: 1.6, family: 'rifle', moving: false });   // not drawn
     remote.reload(3, {});                                                                // an older room's: sound only
     expect(output.reloads.slice(before)).toEqual([[at, 'crouch', 1.9, 'rifle', false], [at, 'stand', 1.2, 'pistol', true]]);
+  });
+
+  it("an after-shot reaches the drawn, living body's play with the seconds since its shot; no body and a dead one answer no", () => {
+    const { remote, frame } = rig();
+    frame(true);
+    const at = output.plays.length - 1, before = output.reloads.length;
+    expect(remote.afterShot(3, 'shotgun', 1.6, 0.5)).toBe(true);
+    expect(remote.afterShot(9, 'shotgun', 1.6, 0.5)).toBe(false);
+    remote.died(3, 'seal_death_back');
+    frame(false);                                                                        // drawn dead
+    expect(remote.afterShot(3, 'shotgun', 1.6, 0.5)).toBe(false);
+    expect(output.reloads.slice(before)).toEqual([['afterShot', at, 'shotgun', 1.6, 0.5]]);
   });
 
   it("absent posture, family or moving: the play's own stance, the item's family, still", () => {

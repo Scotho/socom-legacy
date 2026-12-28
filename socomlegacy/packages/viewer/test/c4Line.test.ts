@@ -7,8 +7,7 @@ import { groundGrid, packGround } from '../src/mover';
 /**
  * LATER 121 (PR #321's review; the room's check of a page's named point, `c4Line`): the named point must be where the
  * line from the head **first** meets the named node. Before, the line passed over the node's own other face, so a point
- * named on the far face of a thick barrier was accepted -- and since #321 the named point is the blast's centre, so a
- * forged page moved the blast through the barrier by its thickness. An honest page names the first hit from the eye it
+ * named on the far face of a thick barrier was accepted. An honest page names the first hit from the eye it
  * aimed from -- its camera, as the original's aim record (`FUN_005aa6e0` with `cam+0xd8`, D:L142028), or the scope's,
  * the head -- so the room judges the first hit along the head's line or the camera's (`eyes`; the room's `orderOrigin`).
  */

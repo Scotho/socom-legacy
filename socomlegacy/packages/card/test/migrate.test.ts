@@ -42,23 +42,23 @@ const name = async (store: MemoryStore): Promise<string | undefined> => {
 
 describe('migrateOnce: an old key, read once into the store, left in place', () => {
   it('present: imported, and the old key left exactly as it was', async () => {
-    const legacy = legacyStorage({ [LEGACY]: 'Craig' });
+    const legacy = legacyStorage({ [LEGACY]: 'Scotho' });
     const store = new MemoryStore();
     expect(await migrateOnce(settingsOver(legacy), store, nameMigration)).toEqual({ outcome: 'imported' });
-    expect(await name(store)).toBe('Craig');
-    expect(legacy.data.get(LEGACY)).toBe('Craig');
+    expect(await name(store)).toBe('Scotho');
+    expect(legacy.data.get(LEGACY)).toBe('Scotho');
     expect([...legacy.data.keys()]).toEqual([LEGACY]);
     expect(await store.keys()).toEqual([migrationMarker(LEGACY), TARGET].sort());
   });
 
   it('run once: a second load does not import the old key again over newer state', async () => {
-    const legacy = legacyStorage({ [LEGACY]: 'Craig' });
+    const legacy = legacyStorage({ [LEGACY]: 'Scotho' });
     const store = new MemoryStore();
     await migrateOnce(settingsOver(legacy), store, nameMigration);
-    await store.put(TARGET, text.encode('Craig II'));                    // the player renamed after the import
+    await store.put(TARGET, text.encode('Scotho II'));                    // the player renamed after the import
     expect(await migrateOnce(settingsOver(legacy), store, nameMigration)).toEqual({ outcome: 'already' });
-    expect(await name(store)).toBe('Craig II');
-    expect(legacy.data.get(LEGACY)).toBe('Craig');                       // still in place
+    expect(await name(store)).toBe('Scotho II');
+    expect(legacy.data.get(LEGACY)).toBe('Scotho');                       // still in place
   });
 
   it('absent: nothing imported, and the run is spent (a key an old tab writes later is not imported)', async () => {
@@ -83,7 +83,7 @@ describe('migrateOnce: an old key, read once into the store, left in place', () 
   });
 
   it('the old storage throwing: nothing imported, the run not spent, so a later load imports', async () => {
-    const legacy = legacyStorage({ [LEGACY]: 'Craig' });
+    const legacy = legacyStorage({ [LEGACY]: 'Scotho' });
     legacy.broken = true;
     const store = new MemoryStore();
     const first = await migrateOnce(settingsOver(legacy), store, nameMigration);
@@ -92,11 +92,11 @@ describe('migrateOnce: an old key, read once into the store, left in place', () 
     expect(await store.keys()).toEqual([]);
     legacy.broken = false;
     expect(await migrateOnce(settingsOver(legacy), store, nameMigration)).toEqual({ outcome: 'imported' });
-    expect(await name(store)).toBe('Craig');
+    expect(await name(store)).toBe('Scotho');
   });
 
   it('the store refusing the write: reported as failed, nothing half-written, and a later load imports', async () => {
-    const legacy = legacyStorage({ [LEGACY]: 'Craig' });
+    const legacy = legacyStorage({ [LEGACY]: 'Scotho' });
     let refuse = true;
     const store = new MemoryStore({ fail: (op) => (refuse && op === 'write' ? new DOMException('full', 'QuotaExceededError') : undefined) });
     const first = await migrateOnce(settingsOver(legacy), store, nameMigration);
@@ -108,14 +108,14 @@ describe('migrateOnce: an old key, read once into the store, left in place', () 
   });
 
   it('the value and the run\'s mark land together: a fault on the mark leaves neither', async () => {
-    const legacy = legacyStorage({ [LEGACY]: 'Craig' });
+    const legacy = legacyStorage({ [LEGACY]: 'Scotho' });
     const store = new MemoryStore({ fail: (op, key) => (op === 'write' && key === migrationMarker(LEGACY) ? new Error('killed') : undefined) });
     expect((await migrateOnce(settingsOver(legacy), store, nameMigration)).outcome).toBe('failed');
     expect(await store.keys()).toEqual([]);
   });
 
   it('the store unreadable (the mark cannot be read): no import, since it might be over newer state', async () => {
-    const legacy = legacyStorage({ [LEGACY]: 'Craig' });
+    const legacy = legacyStorage({ [LEGACY]: 'Scotho' });
     const store = new MemoryStore({ fail: (op) => (op === 'get' ? new Error('unreadable') : undefined) });
     const result = await migrateOnce(settingsOver(legacy), store, nameMigration);
     expect(result.outcome).toBe('failed');
@@ -134,20 +134,20 @@ describe('migrateOnce: an old key, read once into the store, left in place', () 
   });
 
   it('an ops that throws is a bug in the migration itself: reported with its error, and the run is not spent', async () => {
-    const legacy = legacyStorage({ [LEGACY]: 'Craig' });
+    const legacy = legacyStorage({ [LEGACY]: 'Scotho' });
     const store = new MemoryStore();
     const bug = new Error('ops is broken');
     const broken: Migration<string> = { ...nameMigration, ops: () => { throw bug; } };
     const first = await migrateOnce(settingsOver(legacy), store, broken);
     expect(first).toEqual({ outcome: 'broken', error: bug });
     expect(await store.keys()).toEqual([]);
-    expect(legacy.data.get(LEGACY)).toBe('Craig');
+    expect(legacy.data.get(LEGACY)).toBe('Scotho');
     expect(await migrateOnce(settingsOver(legacy), store, nameMigration)).toEqual({ outcome: 'imported' });   // fixed next load
   });
 
   it('two tabs at once: one imports, the other finds the run spent -- never the old value over a newer one', async () => {
     const factory = new FakeFactory() as unknown as IDBFactory;
-    const legacy = legacyStorage({ [LEGACY]: 'Craig' });
+    const legacy = legacyStorage({ [LEGACY]: 'Scotho' });
     const tabA = new IdbStore(factory), realB = new IdbStore(factory);
     // Tab B reads the mark (absent), then stalls before its write until the gate opens.
     let open!: () => void;
@@ -161,11 +161,11 @@ describe('migrateOnce: an old key, read once into the store, left in place', () 
     const b = migrateOnce(settingsOver(legacy), tabB, nameMigration);
     await reached;
     expect(await migrateOnce(settingsOver(legacy), tabA, nameMigration)).toEqual({ outcome: 'imported' });
-    await tabA.put(TARGET, text.encode('Craig II'));                     // tab A's player renames
+    await tabA.put(TARGET, text.encode('Scotho II'));                     // tab A's player renames
     open();
     expect(await b).toEqual({ outcome: 'already' });
-    expect(untext.decode((await tabA.get(TARGET))!)).toBe('Craig II');
-    expect(legacy.data.get(LEGACY)).toBe('Craig');
+    expect(untext.decode((await tabA.get(TARGET))!)).toBe('Scotho II');
+    expect(legacy.data.get(LEGACY)).toBe('Scotho');
   });
 });
 
@@ -210,7 +210,7 @@ describe('the MP name into the card (OPT-04): migrateOnce over the slot\'s ext',
   });
 
   it('a page whose card holds a persona keeps its list: the run is spent, no name imported', async () => {
-    const legacy = legacyStorage({ [MP_NAME_KEY]: 'Craig' });
+    const legacy = legacyStorage({ [MP_NAME_KEY]: 'Scotho' });
     const store = new CardExtStore(slotOf().slot);
     expect(await migrateOnce(settingsOver(legacy), store, mpNameMigration(true))).toEqual({ outcome: 'imported' });
     expect(pending(store)).toBeUndefined();
@@ -237,7 +237,7 @@ describe('the MP name into the card (OPT-04): migrateOnce over the slot\'s ext',
     expect(store.peek(MP_NAME_IMPORTED)).toBeUndefined();
     await store.write([{ delete: mark }]);
     expect(await store.read(mark)).toEqual({ ok: true, value: undefined });
-    const legacy = legacyStorage({ [MP_NAME_KEY]: 'Craig' });
+    const legacy = legacyStorage({ [MP_NAME_KEY]: 'Scotho' });
     const none = new CardExtStore(new CardSlots(() => null, () => undefined).slot(1));
     expect((await migrateOnce(settingsOver(legacy), none, mpNameMigration(false))).outcome).toBe('failed');
     expect(await migrateOnce(settingsOver(legacy), store, mpNameMigration(false))).toEqual({ outcome: 'imported' });
@@ -249,7 +249,7 @@ describe('the MP name into the card (OPT-04): migrateOnce over the slot\'s ext',
     expect(migrateOnceSync(settingsOver(legacy), store, mpNameMigration(false))).toEqual({ outcome: 'imported' });
     expect(pending(store)).toBe('Lieutenant Com');                    // read in the same turn: the persona form's deep link (personaHost.ts)
     expect(migrateOnceSync(settingsOver(legacy), store, mpNameMigration(false))).toEqual({ outcome: 'already' });
-    for (const [raw, persona] of [[null, false], ['', false], ['x'.repeat(31), false], ['Craig', false], ['Craig', true]] as const) {
+    for (const [raw, persona] of [[null, false], ['', false], ['x'.repeat(31), false], ['Scotho', false], ['Scotho', true]] as const) {
       const old = legacyStorage(raw === null ? {} : { [MP_NAME_KEY]: raw });
       const a = new CardExtStore(slotOf().slot), b = new CardExtStore(slotOf().slot);
       expect(migrateOnceSync(settingsOver(old), a, mpNameMigration(persona)), JSON.stringify([raw, persona])).toEqual(await migrateOnce(settingsOver(old), b, mpNameMigration(persona)));
@@ -257,13 +257,13 @@ describe('the MP name into the card (OPT-04): migrateOnce over the slot\'s ext',
     }
     const none = new CardExtStore(new CardSlots(() => null, () => undefined).slot(1));
     expect(migrateOnceSync(settingsOver(legacy), none, mpNameMigration(false)).outcome).toBe('failed');
-    const broken = legacyStorage({ [MP_NAME_KEY]: 'Craig' });
+    const broken = legacyStorage({ [MP_NAME_KEY]: 'Scotho' });
     broken.broken = true;
     expect(migrateOnceSync(settingsOver(broken), new CardExtStore(slotOf().slot), mpNameMigration(false)).outcome).toBe('unreadable');
   });
 
   it('never writes the old storage: no key set or removed by any run', async () => {
-    const legacy = legacyStorage({ [MP_NAME_KEY]: 'Craig', other: 'x' });
+    const legacy = legacyStorage({ [MP_NAME_KEY]: 'Scotho', other: 'x' });
     const before = [...legacy.data.entries()];
     await migrateOnce(settingsOver(legacy), new CardExtStore(slotOf().slot), mpNameMigration(false));
     expect([...legacy.data.entries()]).toEqual(before);

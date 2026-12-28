@@ -119,6 +119,19 @@ export interface ZAnimHost {
    * and lets the others play out (PF-32, research 233 §3; `UiSoundCues.stopInstance`). Optional.
    */
   instanceStop?(anim: string): void;
+  /** r0004: the menu's popup hidden (`FUN_002800a0`, KillPopUp's body), asked by `join_game`'s `abort_join` (`ABORT_JOIN_KILLS_POPUP_READING`). Optional. */
+  killPopUp?(): void;
+}
+
+/**
+ * [reading, pending review] r0004's CALL_SEQUENCE and STOP_SEQUENCE ticks hide the popup when the running animation is
+ * `join_game` (0x418318) and the sequence named is `abort_join` (0x418328), both compared with their case
+ * (`FUN_0025dd50` D4:L113755-113781, `FUN_0025dc80` D4:L113726-113752). r0001's have no such test (D:L107336-107351), so
+ * AUTOPLAY's failed join left its kept popup up and the menu under it took no button.
+ */
+export const ABORT_JOIN_KILLS_POPUP_READING = { animation: 'join_game', sequence: 'abort_join' } as const;
+function abortJoinKillsPopup(rt: ZAnimRuntime, anim: string, sequence: string | null): void {
+  if (anim === ABORT_JOIN_KILLS_POPUP_READING.animation && sequence === ABORT_JOIN_KILLS_POPUP_READING.sequence) rt.hostOf.killPopUp?.();
 }
 
 /** One line of the runtime's own trace (PLAT-32 compares it with the original's). */
@@ -1087,9 +1100,9 @@ const COMMANDS = new Map<number, CommandFns>([
     },
   }],
   // CALL_SEQUENCE (50): `FUN_0025d270` D:L107349-107351.
-  [id(0, ZCMD_RT.CALL_SEQUENCE), { tick(rt, c) { rt.callSequence(c.inst, rt.name(c.inst, c.seq.img.u8(c.at + 4))); return true; } }],
+  [id(0, ZCMD_RT.CALL_SEQUENCE), { tick(rt, c) { const n = rt.name(c.inst, c.seq.img.u8(c.at + 4)); rt.callSequence(c.inst, n); abortJoinKillsPopup(rt, c.inst.name, n); return true; } }],
   // STOP_SEQUENCE (51): `FUN_0025d230` D:L107336-107338.
-  [id(0, ZCMD_RT.STOP_SEQUENCE), { tick(rt, c) { rt.stopSequence(c.inst, rt.name(c.inst, c.seq.img.u8(c.at + 4))); return true; } }],
+  [id(0, ZCMD_RT.STOP_SEQUENCE), { tick(rt, c) { const n = rt.name(c.inst, c.seq.img.u8(c.at + 4)); rt.stopSequence(c.inst, n); abortJoinKillsPopup(rt, c.inst.name, n); return true; } }],
   // DEBUG (52): tick 0x25cc70, `return 1` (its disassembly).
   [id(0, ZCMD_RT.DEBUG), { tick: () => true }],
   // VALVE (61): `FUN_00353fd0` D:L252142-252340 through `ValveStore.apply` (research 104).

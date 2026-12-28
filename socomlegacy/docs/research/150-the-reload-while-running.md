@@ -28,7 +28,7 @@ character.json`, `character.reload.*`. Confidence: **reading, pending review** f
 | R150.4 | **Nothing returns to a still clip.** No path reads the speed again: the overlay node runs to its end whatever the mover does (`FUN_0028d170`), and the still clip, once cut, is gone | `weaponPose.ts` | §3.3 |
 | R150.5 | **The overlay's clock and end**: `FUN_0028d170` (D:L134692-134757) adds dt to `+0x1ec`, sets the node's key to t / playback x n (`FUN_0028d670` D:L134887-134901: index capped at n - 1 on a one-shot) and frees the node when t / (playback x (n-1)/n) reaches 1 -- the last key, 1.164 s into `seal_mv_reload`; **at the overlay's start and its end the body cross-fades from the pose on screen over 0.4 s** (`FUN_0057a010` D:L438627-438633, `FUN_00579ef0` D:L438544-438547: `body+0x10d0` = 0.4; `FUN_00576860` D:L436643/436664 divides it by the literal 0.4; the ease `FUN_002874f0` D:L131142-131148 is `blendWeight`'s). Not the clip's `BlendTime`, which is never read for the channel | `OVERLAY_BLEND`; `frameOf`, `lastKeyAt`, `weightOf` | §3.4, §3.5 *(The still clip: since PARITY-2 PAR-73 the page holds its last key to the pop and fades from there; `lastKeyAt` is `outAt` -- research 251 §12.5.)* |
 | R150.6 | **A still reload is a main-channel play**: `FUN_00588bc0` -> `FUN_0028dc90` (D:L446292), a cross-fade over its `BlendTime` -- 0.4 by `FUN_00287620`'s default, none of the reload records having one -- playing keys 0..n-1 over playback x ((n-1)/n)^2 (research 80's one-shot rule) and holding the last; when it ends the ground state's play comes back over *its* `BlendTime` (`seal_stand` 0.5). Its `NoPitchtwist` (every reload record but the pump's) turns the aim's twist off through `FUN_00587a30` (D:L445469-445473), which reads the main channel's last node only: the overlay leaves the locomotion's own flag | `weaponPose.ts` `run`, `noPitchtwist`; `animator.ts` `layerNoTwist` | §3.5, §3.6 |
-| R150.7 | **The fire's lock is the clip's life** (`FUN_005a7ab0` D:L462526-462558: the stack's top or any entry a reload type, or the overlay's type `Moving rifle/pistol reload`): a standing reload cut at once is locked until the overlay's last key (1.164 s), not `seal_reload`'s 1.6; a cut prone, shotgun or pump reload unlocks at the cut. The page's `Fire` and the room keep the start's length (`reloadSeconds`): a **drift**, owed to the fire lane (§5) | `character.reload.lock-follows-clip` (`it.fails`) | §3.7, §5 |
+| R150.7 | **The fire's lock is the clip's life** (`FUN_005a7ab0` D:L462526-462558: the stack's top or any entry a reload type, or the overlay's type `Moving rifle/pistol reload`): a standing reload cut at once is locked until the overlay's last key (1.164 s), not `seal_reload`'s 1.6; a cut prone, shotgun or pump reload unlocks at the cut. The page's `Fire` and the room keep the start's length (`reloadSeconds`): a **drift**, owed to the fire lane (§5). *Cut: built by PF-18. Uncut: built 2026-11-25 by RELOAD-LOCK-POP (research 251 §12.5, research 218 §2.2): the lock ends 2 commands past the still clip's pop (a reading backed by the capture summary AUTORELOAD-ORIG-PC2)* | `character.reload.lock-follows-clip` (`it.fails`) | §3.7, §5 |
 | R150.8 | **The port's divergences**, all in the body's drawing, none in the mover: the clip re-chosen every frame by the speed, both ways (the owner's symptom); the overlay stretched over the still clip's length; a 0.2 s linear ramp in and out (`RELOAD_BLEND_PLACEHOLDER`, now resolved); the closing key n (= key 0) shown at the end; the twist on during a still reload; the prone, shotgun and pump clips playing on after the cut. Fixed to R150.1-R150.6; the lock stays (R150.7) | §4 | §4 |
 
 ## 1. The owner's report, and what the port did
@@ -226,7 +226,7 @@ is the clip the reload plays (review F-A of 801f3732): the game's hold is the pu
 against its own `NoInterrupt` at `FUN_00587c20` D:L445549-445565), and `reloadHold` is the rifle's or the pistol's
 crouched or prone clip, so `reloadHoldPeriod` passes the seconds for those two families only; the shotgun reload, the
 pump and `Rifle m203 reload` keep the stand-in's `playback`. Passing their seconds (round two) made the page's hold
-release on tick 19 for a crouched 870's pump while the room, which knows no after-shot or round mode, held to tick 33
+release on tick 19 for a crouched 870's pump while the room held to tick 33
 (the M203 round-mode reload: 27 against 39). One derivation now on both sides, `reloadRun.test.ts` sweeping every disc
 record the family, the after-shot, the round mode or `ReloadTime` touches, crouched and prone, on the wire too. The layer follows the hold's cut one tick behind at
 most (the ground state runs, and its stick shows, the tick after the hold goes). The one `reloadMoving` decision stays
@@ -240,7 +240,7 @@ in `play.ts` (`movingForReload`), as the room's is (`weapon.test.ts` holds it). 
   its arms back on the rifle at 1.164 s while the page and the room refuse rounds until 1.6 s (a cut crouched one:
   the clip ends about 1.42 s in, the lock at 1.9; a cut prone, shotgun or pump clip ends at the cut, the lock runs on).
   Making the lock follow needs the room to run the same cut on its mover (it has the stick and the hold), so the page
-  never fires into a `reloading-or-empty` refusal (research 127): `reloadClip.ts` and `room.ts` are the fire/room lane's
+  never fires into a `reloading-or-empty` refusal: `reloadClip.ts` and `room.ts` are the fire/room lane's
   (hot files; COLLABORATION). The `it.fails` in `reloadRun.test.ts` and `character.reload.lock-follows-clip` hold the
   gap. **Built 2026-10-05 (web sprint 28 PF-18, ruling PF.R37; research 218 §2):** the room runs the same cut on its own
   mover and ends the lock at the carried overlay's last key or at the cut, the page one tick later at most; the
@@ -255,8 +255,7 @@ in `play.ts` (`movingForReload`), as the room's is (`weapon.test.ts` holds it). 
   0.9, `seal_crouch_reload_shotgun` 1.6, `seal_reload_m203` 1.3, none set) and so gives way to the first push past 0.1;
   making the hold the family's clip is a wire change (`HOLD_CODES`) and the room's to know the after-shot and the round
   mode. *Retired by B-18 below, with no wire change:* the page lays no hold for those families at all, and the stance
-  waits on the family clip's own life instead. (2) The room's family has no after-shot and no round mode (a `reload` event carries neither): the two sides
-  agree only because no after-shot record and no carrier has a `ReloadTime` on the disc (the sweep pins it). (3) The
+  waits on the family clip's own life instead. (2) (Not published.) (3) The
   respawn replay (`walk.ts` `respawn`) runs the server's unapplied commands through a `MoverSim` without `holdPeriod`,
   while the room applied its own: a still reload with a `ReloadTime` (Spas 12, JACKHAMMER, M60E3, M63A) crouched or prone
   straddling a respawn replays on the clip's `playback`. Not small: the replay runs (`client.ts` `spawned`) before the

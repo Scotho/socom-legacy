@@ -48,8 +48,15 @@ export type RenderHostMessage =
   | { type: 'banks'; epoch: number; files: Uint8Array[] }
   | { type: 'render'; id: number; epoch: number; request: OneShotRequest }
   | { type: 'recycle'; buffers: ArrayBuffer[] };
+/**
+ * HS-084: a mix's reply is the whole render, every field required, so that one added to `RenderedSound` and not sent does
+ * not compile -- but `samples` (the tones' offsets, read by nothing on the page). Without `tones` the voice budget held
+ * every voice of a one-shot at the sound's highest priority to the mix's end (`./audio` `voiceAsks`'s form for a render
+ * without the list): the lightweight page from 2026-11-20 and the others from 2026-11-28 cut shots short and refused footsteps
+ * in a fight that has room for them.
+ */
 export type RenderHostReply =
-  | { id: number; left: Float32Array; right: Float32Array; sendLeft: Float32Array | null; sendRight: Float32Array | null; sampleRate: number; voices: number; peak: number }
+  | { id: number } & Required<Omit<RenderedSound, 'samples'>>
   | { id: number; left: null };
 
 /** The worker's decoded samples, in bytes: the least recently used let go past it (decoded again at their next use). */
@@ -109,7 +116,7 @@ export function renderHost(post: (reply: RenderHostReply, transfer: ArrayBuffer[
       });
       // A silent sound (no frames) asked for no storage: its empty arrays are its own.
       const channels = [sound.left, sound.right, sound.sendLeft, sound.sendRight].filter((c): c is Float32Array => c !== null && c.byteLength > 0);
-      post({ id, left: sound.left, right: sound.right, sendLeft: sound.sendLeft, sendRight: sound.sendRight, sampleRate: sound.sampleRate, voices: sound.voices, peak: sound.peak },
+      post({ id, left: sound.left, right: sound.right, sendLeft: sound.sendLeft, sendRight: sound.sendRight, sampleRate: sound.sampleRate, voices: sound.voices, tones: sound.tones, peak: sound.peak },
         [...new Set(channels.map(c => c.buffer as ArrayBuffer))]);
     } catch {
       post({ id, left: null }, []);
@@ -160,7 +167,7 @@ export function workerRenderer(worker: RenderWorker, now: () => number = () => p
       if (!data.left) { counts.failed++; asked.done(null); return; }
       const waited = now() - asked.at;
       counts.played++; counts.waitMs += waited; counts.waitMaxMs = Math.max(counts.waitMaxMs, waited);
-      asked.done({ left: data.left, right: data.right, sendLeft: data.sendLeft, sendRight: data.sendRight, sampleRate: data.sampleRate, voices: data.voices, samples: [], peak: data.peak });
+      asked.done({ left: data.left, right: data.right, sendLeft: data.sendLeft, sendRight: data.sendRight, sampleRate: data.sampleRate, voices: data.voices, tones: data.tones, samples: [], peak: data.peak } satisfies Required<RenderedSound>);
     } finally {
       if (!gone && buffers.length > 0) { try { worker.postMessage({ type: 'recycle', buffers }, buffers); } catch { /* the storage is let go */ } }
     }

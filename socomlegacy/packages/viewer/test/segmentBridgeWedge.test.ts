@@ -105,7 +105,7 @@ describe('SEGMENT-BODY bridge wedge: the segments meet the walls in the air alon
 const MP72 = fixture('RUN/MP72.ZDB');
 
 /**
- * The playtest's case (2026-11-01, `game_MP72_3201`, player 6, ticks 95100-95116): with `terrorist_demo_1`'s arch
+ * The playtest's case: with `terrorist_demo_1`'s arch
  * destroyed, a running jump off the deck comes down at (1676.4, 84.3, 1419.3), v (8.9, -84.8, 64.4), over the rubble's
  * fin (`arch=arch/destroyed`, the plane z 1422.31, its face toward -z, top 80.5 at x 1676.8) into the slot between it
  * and `destroyed/dia`'s face at z 1425.33 -- 3.02 wide, the floor 57.6 -- and stands wedged at (1675.8, 57.6, 1422.8).

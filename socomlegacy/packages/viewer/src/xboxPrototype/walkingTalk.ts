@@ -22,6 +22,9 @@ import type { PrototypeHud } from './sceneFrame';
  * The parts ask a `NetPage` for a few of its reads (the client, the gate, the score rows); this stands a small object in
  * for it over the runtime's own client -- no `NetPage` is made. The votes to remove a player are not carried (their
  * rows read as never voted and a toggle does nothing), and the keyboard's text line is not mounted.
+ *
+ * The radio's air-strike menu (LITE-BREACH, LATER 3007 (b)): the NODEACTION root and its rows from the action page
+ * (`nodeAction`, `takeNodeActionAsk`), as on the full page.
  */
 export function walkingTalk(d: {
   hud: PrototypeHud; client(): NetClient | null; audio(): GameAudio | null;
@@ -29,6 +32,12 @@ export function walkingTalk(d: {
   side(): Side; character(side: Side): number;
   custom(): readonly (string | null)[]; messages(): readonly (string | null)[];
   talk?: MatchTauntsDeps['talk'];
+  /**
+   * LITE-BREACH (LATER 3007 (b)): the radio menu -- the map's NODEACTION root and rows and the tcm press's ask, the action
+   * page's (`./walkingObjectives`; `../actionPage` `nodeAction`, `takeNodeActionAsk`), handed to the taunts as
+   * `../matchMount` hands them (lane SJ R3; research 174 section 10.1). Absent, no NODEACTION root.
+   */
+  nodeAction?: MatchTauntsDeps['nodeAction']; takeNodeActionAsk?: MatchTauntsDeps['takeNodeActionAsk'];
   otherMenu(): boolean; release(): void; runAndTalk(): boolean; aborting(): boolean;
   feetOf(id: number): readonly number[] | null; ownFeet(): readonly number[] | null;
   /** An instrument's switches: the voice client or the voice HUD left out, for a before-and-after measure. */
@@ -66,6 +75,7 @@ export function walkingTalk(d: {
   const taunts = mountTaunts({
     net, hud, audio, custom: d.custom, otherMenu: d.otherMenu, release: d.release, entries: root => chat.entries(root),
     runAndTalk: d.runAndTalk, aborting: d.aborting, ...(d.talk ? { talk: d.talk } : {}),
+    ...(d.nodeAction ? { nodeAction: d.nodeAction } : {}), ...(d.takeNodeActionAsk ? { takeNodeActionAsk: d.takeNodeActionAsk } : {}),   // LITE-BREACH: the radio menu
   });
   voice = d.without?.voice ? null : mountVoice({
     net: () => { const client = d.client(); return client ? { client } : null; },

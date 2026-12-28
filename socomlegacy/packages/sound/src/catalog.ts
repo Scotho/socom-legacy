@@ -137,6 +137,8 @@ export const ZANIM_SOUND_OFFSET = 4;
  * as its volume, 112460-112461; `FUN_00342670` makes the app volume `volume x RANGE gain x 1024`, 241912-241955).
  */
 export const ZANIM_SOUND_VOLUME = 0x10;
+/** A play-sound command's flag 0x80: it starts a voice; without it the command only sets the one its name slot holds (`FUN_002659c0`). */
+export const ZANIM_SOUND_START = 0x80;
 
 /**
  * The set-0 command numbers the ambience walk reads (`ambienceLayers`). A set's command list opens with `Reserved`
@@ -203,7 +205,17 @@ export interface ZAnimSoundCommand {
    * absent: none -- `frag_start`'s `.THROW_OBJECT` at 0.2.
    */
   at?: number;
+  /**
+   * Without flag 0x80 (`ZANIM_SOUND_START`) the command starts no voice: it sets the volume, pan, pitch and place of the
+   * one its name slot holds (`FUN_002659c0`; research 81 section 6). Absent: it starts one, or its bytes are not to hand.
+   */
+  retunes?: true;
+  /** The IF arms the command stands in, outermost first; absent: none. */
+  arms?: ZAnimArm[];
 }
+
+/** One arm of one IF of an animation's sequences (IF 0, each ELSEIF and ELSE the next): the original runs one of them (`FUN_00269da0`). */
+export interface ZAnimArm { if: string; arm: number }
 
 /** A play-sound command's volume: its own with flag 0x10, else the game's 1.0 (`FUN_002659c0`). */
 export function commandVolume(cmd: { volume?: number }): number {
@@ -220,6 +232,8 @@ export interface ZAnimSoundInfo {
   calls: string[];
   /** LATER 1209: each call's seconds into its sequence (the timed `WAIT`s ahead of it), beside `calls`; absent: all 0. */
   callsAt?: number[];
+  /** The IF arms each call stands in, beside `calls`; absent: none stands in any. */
+  callsArms?: ZAnimArm[][];
   stops: string[];
 }
 
@@ -258,6 +272,7 @@ function soundCommand(set: string, anim: ZAnimLike, offset: number, payload?: ZA
   const flags = b && b.length >= 20 ? b[4]! | (b[5]! << 8) : 0;
   const cmd: ZAnimSoundCommand = { sound: name, flags, node: node === 'NA' ? null : node };
   const v = b ? new DataView(b.buffer, b.byteOffset, b.byteLength) : null;
+  if (b && b.length >= 20 && !(flags & ZANIM_SOUND_START)) cmd.retunes = true;
   if (v && flags & ZANIM_SOUND_VOLUME && b!.length >= 12) cmd.volume = v.getFloat32(8, true);
   if (v && flags & ZANIM_SOUND_OFFSET && b!.length >= ZANIM_SOUND_SIZE) {
     cmd.offset = [v.getFloat32(0x14, true), v.getFloat32(0x18, true), v.getFloat32(0x1c, true)];
@@ -279,17 +294,18 @@ export function zanimSounds(archives: readonly ZAnimSetsLike[], payload?: ZAnimP
   for (const [name, { set, anim }] of resolveZAnims(archives)) {
     const info: ZAnimSoundInfo = { set, anim: name, activation: (anim.params?.flags ?? 0) & 3, sounds: [], calls: [], stops: [] };
     const reached = rawSequencesReached(set, anim, payload);
-    const callsAt: number[] = [];
+    const callsAt: number[] = [], callsArms: ZAnimArm[][] = [];
     for (const [qi, q] of anim.sequences.entries()) {
       if (!reached[qi]) continue;                    // research 448: a sequence the original never starts plays nothing
       let t = 0;                                     // LATER 1209: each sequence runs from the animation's start
-      const branches: { from: number; longest: number }[] = [];   // the review's F1: CALLBACK_WAIT_BRANCH_READING
-      for (const c of q.commands) {
+      const branches: { from: number; longest: number; if: string; arm: number }[] = [];   // the review's F1: CALLBACK_WAIT_BRANCH_READING
+      const arms = (): { arms?: ZAnimArm[] } => (branches.length > 0 ? { arms: branches.map((b) => ({ if: b.if, arm: b.arm })) } : {});
+      for (const [ci, c] of q.commands.entries()) {
         if (c.set !== 0) continue;
-        if (c.cmd === ZANIM_IF) branches.push({ from: t, longest: t });
+        if (c.cmd === ZANIM_IF) branches.push({ from: t, longest: t, if: `${name}:${qi}:${ci}`, arm: 0 });
         else if ((c.cmd === ZANIM_ELSEIF || c.cmd === ZANIM_ELSE) && branches.length > 0) {
           const b = branches[branches.length - 1]!;
-          b.longest = Math.max(b.longest, t); t = b.from;
+          b.longest = Math.max(b.longest, t); t = b.from; b.arm++;
         } else if (c.cmd === ZANIM_ENDIF && branches.length > 0) {
           const b = branches.pop()!;
           t = Math.max(b.longest, t);
@@ -298,7 +314,7 @@ export function zanimSounds(archives: readonly ZAnimSetsLike[], payload?: ZAnimP
           if (w) t += w.base;                        // CALLBACK_WAIT_RANGE_READING: a random range's base alone
         } else if (c.cmd === ZANIM_PLAY_SOUND) {
           const cmd = soundCommand(set, anim, c.offset, payload);
-          if (cmd) { if (t > 0) cmd.at = t; info.sounds.push(cmd); }
+          if (cmd) { if (t > 0) cmd.at = t; info.sounds.push({ ...cmd, ...arms() }); }
         } else if (c.cmd === ZANIM_START_ANIM || c.cmd === ZANIM_STOP_ANIM) {
           const b = payload?.(set, name, c.offset, 8) ?? null;
           if (!b || b.length < 8) continue;
@@ -306,13 +322,14 @@ export function zanimSounds(archives: readonly ZAnimSetsLike[], payload?: ZAnimP
           if (!target || target === 'NA') continue;
           // CALL_ANIMATION (45, `FUN_0025d550`: the name at +7) naming a sound rather than an animation --
           // `grenade_hit_asphalt` calls `.GREN_ASPHALT` -- is taken as that sound.
-          if (c.cmd === ZANIM_START_ANIM && SIGIL.test(target)) info.sounds.push({ sound: target, flags: 0, node: null, ...(t > 0 ? { at: t } : {}) });
-          else if (c.cmd === ZANIM_START_ANIM) { info.calls.push(target); callsAt.push(t); }
+          if (c.cmd === ZANIM_START_ANIM && SIGIL.test(target)) info.sounds.push({ sound: target, flags: 0, node: null, ...(t > 0 ? { at: t } : {}), ...arms() });
+          else if (c.cmd === ZANIM_START_ANIM) { info.calls.push(target); callsAt.push(t); callsArms.push(arms().arms ?? []); }
           else info.stops.push(target);
         }
       }
     }
     if (callsAt.some((t) => t > 0)) info.callsAt = callsAt;
+    if (callsArms.some((a) => a.length > 0)) info.callsArms = callsArms;
     out.set(name, info);
   }
   return out;
@@ -376,38 +393,71 @@ export const CALLBACK_WAIT_RANGE_READING = 'base' as const;
 export const CALLBACK_WAIT_BRANCH_READING = 'longest' as const;
 
 /**
- * CALLBACK_ONE_PER_NAME_READING (older than LATER 1209; named at its review's F5): a callback plays each sound name once,
- * the first command's (`callbackPlays`), so a zAnim that plays one name several times sounds it once -- the satchel's three
- * `.MK138_SAT_CHRG` 0.05 s apart (0, 0.05, 0.1) one at 0; `destroy_*_base`'s five plays two. The original plays each
- * command. Owed: the page's callback list keeping repeats (with their delays), checked against the voice budget.
+ * CALLBACK_ARM_PLAY_READING (HS-207): a name in several arms of one IF is one play, the first arm's, with that arm's
+ * delay and volume: the original runs one arm (`FUN_00269da0`) and which is decided at run time, not evaluated here.
+ * Two IFs of their own are not known to exclude each other: a name in both is two plays.
  */
-export const CALLBACK_ONE_PER_NAME_READING = 'first of a name' as const;
+export const CALLBACK_ARM_PLAY_READING = 'first' as const;
+
+/**
+ * CALLBACK_WALK_ONCE_READING (HS-207): an animation a callback's chain starts twice is walked once, so its sounds play
+ * once; the original makes an instance at each start. Owed: the disc's callbacks that start one twice, if any.
+ */
+export const CALLBACK_WALK_ONCE_READING = 'once' as const;
+
+/**
+ * CALLBACK_HELD_REPEAT_READING (HS-207): a sound that is not `ONESHOT` started again by the same animation at a later
+ * moment plays over the first here, where the original stops the first (its name slot's voice, `FUN_002659c0`
+ * D:L112451-112455). At the same moment the second takes the first's place, as there. No MP map has the later case
+ * (`viewer/test/callbackRepeats.devdisc.test.ts`); the campaign's `mosque_damage` fires do.
+ */
+export const CALLBACK_HELD_REPEAT_READING = 'overlap' as const;
+
+/** Two commands no run of the original both plays: they stand in different arms of one IF. */
+const exclusive = (a: readonly ZAnimArm[], b: readonly ZAnimArm[]): boolean => a.some((x) => b.some((y) => x.if === y.if && x.arm !== y.arm));
 
 /**
  * The zAnim callbacks' sounds with their volumes: `motion.rdr`'s `zanim_callback (name (jump_whoosh) time (0.4))`
  * runs the zAnim of that name (resolved as the game resolves it, `resolveZAnims`: the map's `MZANIM.ZAR` mission set
  * first, then its `CZANIM.ZAR` common set); what it plays is its own play-sound commands' sounds, each at its command's
- * volume (`satchel`'s `.MK138_SAT_CHRG` at 0.5, `flashcrash_grenade`'s `.MARK_141_FLASH` at 2.0), and, through its
- * starts, those of the animations it starts (`frag_grenade_stone` -> `frag_grenade` -> `.GREN_MED`), in command order,
- * each once. An animation that plays nothing is left out.
+ * volume (`satchel`'s three `.MK138_SAT_CHRG` at 1, 0.5 and 1, `flashcrash_grenade`'s `.MARK_141_FLASH` at 2.0), and, through its
+ * starts, those of the animations it starts (`frag_grenade_stone` -> `frag_grenade` -> `.GREN_MED`), in command order.
+ * An animation that plays nothing is left out.
+ *
+ * A name played several times is several plays, each with its own delay and volume (HS-207; reading, pending review): the
+ * SOUND tick (`FUN_002659c0` D:L112317-112510) plays at each command and has no filter by name -- the satchel's three
+ * `.MK138_SAT_CHRG` at 0, 0.05 and 0.1 s. Two are no play: a command that only retunes a voice held
+ * (`ZAnimSoundCommand.retunes`: it starts nothing, a name's first command too), and one in another arm of an IF whose
+ * first arm's play of the name is taken already (`gate_openclose1`'s `.SWITCH_SMALL`; CALLBACK_ARM_PLAY_READING). And a
+ * sound that is not `ONESHOT` (`held`) takes the place of its play at the same moment in the same animation, whose voice the
+ * name slot stops (D:L112451-112455): `gate_openclose1`'s `~FENCE_GATE`; without `held` every sound is taken for one-shot.
  */
-export function callbackPlays(archives: ZAnimSetsLike | readonly ZAnimSetsLike[], payload?: ZAnimPayload): Map<string, ZAnimPlay[]> {
+export function callbackPlays(archives: ZAnimSetsLike | readonly ZAnimSetsLike[], payload?: ZAnimPayload, held?: (sound: string) => boolean): Map<string, ZAnimPlay[]> {
   const infos = zanimSounds(Array.isArray(archives) ? archives : [archives as ZAnimSetsLike], payload);
   const out = new Map<string, ZAnimPlay[]>();
-  const collect = (name: string, into: ZAnimPlay[], seen: Set<string>, depth: number, base: number): void => {
+  const collect = (name: string, into: ZAnimPlay[], seen: Set<string>, depth: number, base: number, arms: readonly ZAnimArm[], taken: { sound: string; arms: readonly ZAnimArm[] }[]): void => {
     const info = infos.get(name);
-    if (!info || seen.has(name) || depth > CALL_DEPTH) return;
+    if (!info || seen.has(name) || depth > CALL_DEPTH) return;   // CALLBACK_WALK_ONCE_READING
     seen.add(name);
+    const own = new Map<string, ZAnimPlay>();   // this instance's name slots: the last play of each held sound
     for (const s of info.sounds) {
-      if (into.some((p) => p.sound === s.sound)) continue;
+      const at = [...arms, ...(s.arms ?? [])];
+      if (s.retunes || taken.some((p) => p.sound === s.sound && exclusive(p.arms, at))) continue;
+      taken.push({ sound: s.sound, arms: at });
       const delay = base + (s.at ?? 0);
-      into.push(delay > 0 ? { sound: s.sound, volume: commandVolume(s), delay } : { sound: s.sound, volume: commandVolume(s) });
+      const play: ZAnimPlay = delay > 0 ? { sound: s.sound, volume: commandVolume(s), delay } : { sound: s.sound, volume: commandVolume(s) };
+      if (held?.(s.sound)) {
+        const had = own.get(s.sound);
+        if (had && (had.delay ?? 0) === (play.delay ?? 0)) into.splice(into.indexOf(had), 1);
+        own.set(s.sound, play);
+      }
+      into.push(play);
     }
-    info.calls.forEach((c, i) => collect(c, into, seen, depth + 1, base + (info.callsAt?.[i] ?? 0)));
+    info.calls.forEach((c, i) => collect(c, into, seen, depth + 1, base + (info.callsAt?.[i] ?? 0), [...arms, ...(info.callsArms?.[i] ?? [])], taken));
   };
   for (const name of infos.keys()) {
     const plays: ZAnimPlay[] = [];
-    collect(name, plays, new Set(), 0, 0);
+    collect(name, plays, new Set(), 0, 0, [], []);
     if (plays.length > 0) out.set(name, plays);
   }
   return out;

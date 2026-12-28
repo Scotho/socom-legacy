@@ -26,9 +26,9 @@ export const SCREEN_ORIGIN_ADAPTATION = 'the drawn frame translated by the origi
 
 /**
  * The canvases the origin moves: the front end's, its GPU twin (`#front-end-gpu`, GM-12b `./uiGpuFront`: the same box,
- * the same origin), the test room's (`#view`) and the front end's match's (`./picture` MATCH_CANVAS_CLASS).
+ * the same origin), the menus' smoothed text over both (`#front-end-text`, `./frontEndText`), the test room's (`#view`) and the front end's match's (`./picture` MATCH_CANVAS_CLASS).
  */
-export const SCREEN_ORIGIN_CANVASES = ['#front-end', '#front-end-gpu', '#view', 'canvas.s2u-match'] as const;
+export const SCREEN_ORIGIN_CANVASES = ['#front-end', '#front-end-gpu', '#front-end-text', '#view', 'canvas.s2u-match'] as const;
 
 /** The frame's drawn scale in a box (`object-fit: contain` of 640 x 448). */
 export function frameScale(box: { width: number; height: number }): number {

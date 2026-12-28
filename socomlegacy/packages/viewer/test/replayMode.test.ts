@@ -14,7 +14,7 @@ import { NetClient, type NetOptions, type WebSocketLike } from '../src/net/clien
 import { NetPage, type NetPageDeps } from '../src/netPage';
 import { replayKeyAction, REPLAY_KEYS } from '../src/replay/controls';
 import { replayAsked, replayClient, replayMapAddress, replayServer } from '../src/replay/mount';
-import { sharedServer } from '../src/online';
+import { ONLINE_CHOICES, sharedServer } from '../src/online';
 import { asNetClient, ReplayClient, REPLAY_WATCHER_ID } from '../src/replay/replayClient';
 import { ReplayLoadError } from '../src/replay/load';
 import type { RemotePlayers } from '../src/remotePlayers';
@@ -35,8 +35,8 @@ function parts(caps: MatchNetParts['caps']): MatchNetParts {
   };
 }
 const frontRest = {
-  remoteGrenade: () => {}, ownProjectiles: () => false, staleThrow: () => {}, tagOwnProjectile: () => {}, detonateProjectile: () => {}, whiteOut: () => {}, sceneRound: () => {},   // P2: the room's white-out
-  reloadSound: () => {}, deathVoice: () => {}, hurtVoice: () => {}, ring: () => {}, roundAudio: {} as never, objective: () => null, escorteeVoice: () => {},
+  remoteGrenade: () => {}, ownProjectiles: () => false, staleThrow: () => {}, tagOwnProjectile: () => {}, detonateProjectile: () => {}, whiteOut: () => {}, sceneRound: () => {}, sceneProjectile: () => {}, sceneProjectiles: () => {},   // P2: the room's white-out
+  reloadSound: () => {}, afterShotSound: () => {}, deathVoice: () => {}, hurtVoice: () => {}, ring: () => {}, roundAudio: {} as never, objective: () => null, escorteeVoice: () => {},
   taunt: () => {}, communication: () => {}, hostageState: () => {},   // the front end's hostages since ACT (PR #71)
   voiceFloor: () => {}, voiceFrame: () => {},   // SVC-20b-page: both pages mount the voice; PART_DEPS checks it before the replay
   drops: null, kitChanged: () => {},   // PAR-4: the world drops on both pages since PARITY-1's wave 4
@@ -45,6 +45,9 @@ const frontRest = {
 /** PAR-1: WEAPON EXCHANGE's hook, owed by both pages since PARITY-1's wave 4 (`PART_HOOKS.exchange`). */
 const hooks = { answered: () => {} };
 const testroomRest = { ...frontRest } satisfies Partial<NetPageDeps>;   // PAR-2: the ARMORY's deps the same on both pages
+
+/** Whether this edition's switch offers Shared: the public one has Off and Local. */
+const SHARED = ONLINE_CHOICES.includes('shared');
 
 describe('the replay capability (W35.R5; spec 4.8)', () => {
   it('on in the test room, off in the front end; its dep is the client factory', () => {
@@ -243,14 +246,16 @@ describe('the test room\'s replay address (W35.R2; research 244 §2)', () => {
     const seen: string[] = [];
     const f = (async (u: RequestInfo | URL) => { seen.push(String(u)); return new Response(fixtureBytes() as BodyInit); }) as typeof fetch;
     const loc = { search, pathname: '/testroom', hash: '', replace: () => {}, protocol: 'https:', host: 'nightly.socom2legacy.com', hostname: 'nightly.socom2legacy.com' };
+    let address = search;
     let stored: string | null = 'off';                                   // the page's stored Online, changed in the page below
     try {
-      const make = replayClient(search, { document, location: loc, fetch: f, server: () => replayServer(search, loc, { multiplayer: true, stored: () => stored }) });
+      const make = replayClient(search, { document, location: loc, fetch: f, server: () => replayServer(address, loc, { multiplayer: true, stored: () => stored }) });
       const first = make({ url: 'replay:', map: 'MP2', name: 'W', watch: true }, {} as never) as unknown as ReplayClient;
       await first.ready;
       expect(first.state).toBe('refused');                               // Online Off: no configured server, a hosted address refused
       first.close();
-      stored = 'shared';                                                 // the player turns Online to the shared server
+      if (SHARED) stored = 'shared';                                     // the player turns Online to the shared server
+      else address = `${search}&mp`;                                     // no such choice: the address names the page's own
       const second = make({ url: 'replay:', map: 'MP2', name: 'W', watch: true }, {} as never) as unknown as ReplayClient;
       await second.ready;
       expect(second.state).toBe('open');
@@ -263,8 +268,8 @@ describe('the test room\'s replay address (W35.R2; research 244 §2)', () => {
   it('PT-27: the configured server is the page\'s own -- onlineTarget(resolveOnline) as main.ts joins it; none with multiplayer off', () => {
     const loc = { protocol: 'http:', host: 'localhost:5173', hostname: 'localhost' };
     expect(replayServer('?devmode&server=wss://mp.example.test/ws&replay=x', loc, { multiplayer: true, stored: () => null })).toBe('wss://mp.example.test/ws');
-    expect(replayServer('?devmode&replay=x', loc, { multiplayer: true, stored: () => 'shared' })).toBe(sharedServer(loc));   // TRS-1: a local page's Shared, the local stack
-    expect(replayServer('?devmode&online=shared&replay=x', loc, { multiplayer: true })).toBe(sharedServer(loc));   // main.ts's SHARE.online first
+    expect(replayServer('?devmode&replay=x', loc, { multiplayer: true, stored: () => 'shared' })).toBe(SHARED ? sharedServer(loc) : null);   // TRS-1: a local page's Shared, the local stack
+    expect(replayServer('?devmode&online=shared&replay=x', loc, { multiplayer: true })).toBe(SHARED ? sharedServer(loc) : null);   // main.ts's SHARE.online first
     expect(replayServer('?devmode&replay=x', loc, { multiplayer: true, stored: () => 'off' })).toBeNull();
     expect(replayServer('?devmode&server=wss://mp.example.test/ws&replay=x', loc, { multiplayer: false, stored: () => 'shared' })).toBeNull();
     // the default deps: the page's server, and no ticket -- the test room holds none (the login's is the lobby client's memory)

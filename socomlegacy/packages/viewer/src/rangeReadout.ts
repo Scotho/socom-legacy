@@ -7,7 +7,7 @@ import { pageSettings } from './pageStore';
  * browser, off by default. The original draws the connected consoles' count there (`./hud` `infoNumberText`, research 87
  * §1.12), so off is the original's look. On, the range takes that spot in the count's place: only one number fits there
  * (the scope's suggested default; a second spot for both would be the owner's call). The scope's and binoculars'
- * `RANGE(m)` line is the original's and is drawn either way. The owner, Craig, 2026-11-09, in the main controller's seat
+ * `RANGE(m)` line is the original's and is drawn either way. The owner, Scotho, 2026-11-09, in the main controller's seat
  * 99, verbatim: "1. is the icon above the health bar at bottom right, make the [meters] a setting soption and turn it OFF by default by the name."
  * Read once at a match's mount, as Name tags is (`./nameTags`).
  */

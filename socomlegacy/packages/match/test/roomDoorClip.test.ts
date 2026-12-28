@@ -416,7 +416,8 @@ describe("a door's Open door push reaches every page as a `motion` event", () =>
     expect(P.sim.walker.action?.name, 'Prone cover').toBe('proneCover');
     expect(reloadDrops(s, p, after), "the knock's own command: still the flinch's").toBe(1);
     expect(p.flinchUntil, 'the window ends at the knock').toBe(after + 1);                       // was: next + 300
-    expect(reloadDrops(s, p, after + 1), "the next: Prone cover's refusal, not the flinch's").toBe(0);   // was: 1
+    // No reload is asked past it here (the next test asks one): the room takes one inside Prone cover and pops it (HS-064 part 2), and this test is of a
+    // request that waits for the cover's own end.
     let taken = -1, coverEnd = -1;
     for (let t = 0; t < 320 && taken < 0; t++) {
       const seq = step(s, { stance: 1 });
@@ -426,6 +427,23 @@ describe("a door's Open door push reaches every page as a `motion` event", () =>
     expect(taken, "taken before the window's end").toBeLessThan(next + 300 - 20);               // was: next + 300
     expect(taken, "at Prone cover's end").toBeGreaterThanOrEqual(coverEnd);
     expect(coverEnd).toBeGreaterThan(after);
+  });
+
+  it("LATER 555, HS-064 part 2: the reload named on the command after that knock is not the flinch's to refuse: the room takes it", () => {
+    const s = setup(CLIPS);
+    s.join(1);
+    for (let t = 0; t < 10; t++) step(s);
+    const p = live(s);
+    const P = p as unknown as Stanced & { sim: { walker: { action: { name: string } | null } } };
+    step(s, { buttons: Button.Stance, stance: 2 });
+    for (let t = 0; t < 151; t++) step(s, { stance: 2 });
+    const next = P.sim.seq + 1;
+    p.flinchFrom = next; p.flinchUntil = next + 300; p.flinchAt = next;
+    for (let t = 0; t < 9; t++) step(s, { stance: 2 });
+    const after = P.sim.seq;
+    (s.room as unknown as { layKnock(q: unknown, k: unknown): unknown }).layKnock(p, { velocity: [0, 0, 0], fall: 'proneCover' });
+    expect(P.sim.walker.action?.name).toBe('proneCover');
+    expect(reloadDrops(s, p, after + 1), 'was asked here before HS-064').toBe(0);
   });
 
   // LATER 560 (research 92 section 4, "LATER 560"; reading, pending review; PTW.R3 with the page's REDs in

@@ -46,6 +46,10 @@ describe('the classic round\'s scripted waits (research 91 sections 18.2.1, 19: 
     for (const stem of ['MP1', 'MP6', 'MP7', 'MP8', 'MP9', 'MP10', 'MP11', 'MP12', 'MP51', 'MP71', 'MP72', 'MP81', 'MP83']) {
       expect(eliminatedHoldS(stem), stem).toBe(2 + 20 + 1);
     }
+    // The downloadable maps' own `start` (research 367 section 8): a WAIT 2 in every branch on MP63, none on MP54 and MP74.
+    // MP63's 23 s is also what an unread map gets, so its line passes without this change; the other two do not.
+    expect(eliminatedHoldS('MP63')).toBe(2 + 20 + 1);
+    for (const stem of ['MP54', 'MP74']) expect(eliminatedHoldS(stem), stem).toBe(20 + 1);
     // A map that is not one of the disc's 22 (one built by hand) takes the named fallback, MP51's value.
     expect(ELIMINATED_HOLD_UNREAD_MAP_S).toBe(ELIMINATED_HOLD_S);
     expect(eliminatedHoldS('MP99')).toBe(ELIMINATED_HOLD_UNREAD_MAP_S);

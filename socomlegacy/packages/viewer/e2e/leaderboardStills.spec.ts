@@ -108,8 +108,17 @@ function weaponsAnswer(at: number, empty: boolean): WeaponsAnswer {
 function clansAnswer(url: URL, empty: boolean): ClansAnswer {
   const from = Number(url.searchParams.get('from') ?? 1);
   const count = Number(url.searchParams.get('count') ?? 25);
-  const all: ClanRow[] = empty ? [] : CLANS.map(([tag, name], i) => ({ pos: i + 1, tag, name, members: 14 - i, score: 96_000 - 9_500 * i }));
-  return { total: all.length, from, count, rows: all.filter((r) => r.pos >= from && r.pos < from + count) };
+  // LATER 1894: each clan's W/L (central's BOARD_CLAN_WIN_LOSS_ADAPTATION) and by=wins|wl re-ranked as central's rankClans
+  const own: ClanRow[] = empty ? [] : CLANS.map(([tag, name], i) => {
+    const wins = [41, 18, 33, 12, 27, 9, 6, 3][i]!;
+    const losses = [12, 15, 9, 14, 6, 9, 3, 2][i]!;
+    return { pos: i + 1, tag, name, members: 14 - i, score: 96_000 - 9_500 * i, wins, losses, wl: losses === 0 ? wins : Math.round((wins * 100) / losses) / 100, games: wins + losses + (i % 3) };
+  });
+  const by = url.searchParams.get('by') ?? 'score';
+  const all = by === 'wins' || by === 'wl'
+    ? own.filter((r) => by !== 'wl' || r.games! >= 10).sort((a, b) => b[by]! - a[by]!).map((r, i) => ({ ...r, pos: i + 1 })) : own;
+  return { by: by as ClansAnswer['by'], total: all.length, from, count, qualifier: by === 'wl' ? 10 : null, winsSince: Date.UTC(2026, 10, 3, 9),
+    rows: all.filter((r) => r.pos >= from && r.pos < from + count) };
 }
 
 function career(empty: boolean): PlayerCareer {
@@ -237,6 +246,19 @@ async function still(page: Page, info: TestInfo, o: { url: string; width: Width;
   expect(errors, 'no page error').toEqual([]);
 }
 
+/** Each pill of the way back (Play, Leaderboard) takes a click over its whole body: nothing of the title lies over it. */
+async function pillsClear(page: Page): Promise<void> {
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const covered = await page.locator('.sp-top .sp-home').evaluateAll((pills) => pills.flatMap((pill) => {
+    const r = pill.getBoundingClientRect();
+    const at = [[0.5, 0.5], [0.15, 0.5], [0.85, 0.5], [0.5, 0.1], [0.5, 0.9]] as const;
+    return at.filter(([x, y]) => !pill.contains(document.elementFromPoint(r.left + x * r.width, r.top + y * r.height)))
+      .map(([x, y]) => `${pill.textContent} at ${x}, ${y}`);
+  }));
+  expect(covered, 'the pill is covered').toEqual([]);
+  expect(await page.locator('.sp-top .sp-home').count()).toBeGreaterThan(0);
+}
+
 // ---- /leaderboard -----------------------------------------------------------------------------------------------------
 
 const LB = '.lb.sp[data-page="leaderboard"]';
@@ -249,6 +271,7 @@ const LB_CASES: readonly { state: State; name: string; url: string; reach: (page
     await expect(lamp(page, 'ready')).toBeVisible();
     await expect(page.locator(`${LB} .lb-podium`)).toBeVisible();
     await expect(page.locator(`${LB} .lb-pager`)).toBeVisible();
+    await pillsClear(page);
   } },
   { state: 'loading', name: 'lb-loading', url: '/leaderboard', reach: async (page) => {
     await expect(lamp(page, 'loading')).toBeVisible();
@@ -273,6 +296,14 @@ const LB_CASES: readonly { state: State; name: string; url: string; reach: (page
     await expect(page.locator(`${LB} .lb-rb[data-by="clans"][aria-current="true"]`)).toHaveCount(1);
     await expect(page.locator('#lb-board-title')).toContainText('Clans');
     await expect(page.locator(`${LB} .lb-body`)).toContainText('Night Owls');
+  } },
+  // LATER 1894: the Clans tab sorted by W/L -- its W/L head marked, the minimum, what counts and "current members" in the head line
+  { state: 'ready', name: 'lb-clans-wl', url: '/leaderboard?by=clans&sort=wl', reach: async (page) => {
+    await expect(lbBody(page, 'ready')).toBeVisible();
+    await expect(page.locator(`${LB} .lb-clans .lb-lh [data-c="wl"][aria-sort="descending"]`)).toHaveCount(1);
+    await expect(page.locator(`${LB} .lb-sh-n`)).toContainText('10+ matches played as a clan');
+    await expect(page.locator(`${LB} .lb-sh-n`)).toContainText('matches with 2+ members on one side');
+    await expect(page.locator(`${LB} .lb-clans .lb-row`).first()).toContainText('Kestrel Co.');
   } },
   { state: 'ready', name: 'lb-kills-weapon', url: '/leaderboard?by=kills&weapon=M4A1', reach: async (page) => {
     await expect(lbBody(page, 'ready')).toBeVisible();

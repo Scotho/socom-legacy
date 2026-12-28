@@ -1,6 +1,6 @@
 import { IDBFactory as FakeFactory } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
-import { FORGE_AUTOSAVE_ASIDE_KEY, FORGE_SAVES_ASIDE_KEY, FORGE_SAVES_KEY, type Store } from '../../src/forge/saves';
+import { FORGE_AUTOSAVE_ASIDE_KEY, FORGE_SAVES_ASIDE_KEY, FORGE_SAVES_KEY, readAutosaveAside, type Store } from '../../src/forge/saves';
 import {
   ForgeSaves, RECOVERED_SUFFIX, SAVES_DB_NAME, SAVES_DB_VERSION, SAVES_STORES, SavesStore,
 } from '../../src/forge/savesStore';
@@ -59,6 +59,18 @@ describe('FCW-07a: SavesStore over IndexedDB', () => {
     expect(await store.write('saves', 'x', -1)).toBe('refused');
     expect(await store.read('saves')).toEqual({ generation: 0, text: null });
     store.close();
+  });
+
+  it('a connection the browser has closed under the page: a write and an update answer refused, the lists as last read', async () => {
+    const store = new SavesStore(new FakeFactory());
+    const saves = new ForgeSaves(store, memory());
+    expect((await saves.open()).state).toBe('ready');
+    expect(await saves.write('autosave', 'one', 'held')).toBe('written');
+    const db = (store as unknown as { db: { transaction: unknown } }).db;
+    db.transaction = () => { throw new DOMException('The database connection is closing', 'InvalidStateError'); };
+    expect(await saves.write('autosave', 'two', 'held')).toBe('refused');
+    expect((await saves.update((copy) => { copy.set(FORGE_SAVES_KEY, 'a list'); })).outcome).toBe('refused');
+    expect([saves.text('autosave'), saves.generation('autosave'), saves.text('saves')]).toEqual(['one', 1, null]);
   });
 
   it('migrates the localStorage lists once, keeping a recovery copy and never deleting it', async () => {
@@ -277,6 +289,227 @@ describe("R3-B: ForgeSaves -- the page's lists over the one writer", () => {
   });
 });
 
+/**
+ * #1083's camera half: Chromium drops what a closing page put in IndexedDB, committed or not (15 reloads on Linux, 2026-12-22: 7 closed
+ * on an open write, 3 of them lost the hand-off row too). The row goes to localStorage as well, which has it before the call returns.
+ */
+describe('#1083: a closing page\'s last save survives an IndexedDB that drops it', () => {
+  const KEY = 's2u-forge-layout-on-hide';
+  const row = (o: object): string => JSON.stringify({ v: 1, expected: 1, text: '"last"', own: [], by: 'a page', ...o });
+  function local(quota = Infinity): Store & { data: Map<string, string>; remove(k: string): void } {
+    const data = new Map<string, string>();
+    return { data, get: (k) => data.get(k) ?? null, remove: (k) => { data.delete(k); },
+      set: (k, v) => { if (v.length > quota) throw new Error('QuotaExceededError'); data.set(k, v); } };
+  }
+  /** A page that closed on '"first"' (generation 1) with '"last"'; `dropped`: IndexedDB kept nothing of the close. */
+  async function closed(legacy: Store, dropped = true): Promise<IDBFactory> {
+    const factory = new FakeFactory();
+    const store = new SavesStore(factory), page = new ForgeSaves(store, legacy);
+    await page.open();
+    expect(await page.write('autosave', '"first"')).toBe('written');
+    if (dropped) store.putOnHide = () => true;                    // asked, and gone with the document
+    expect(page.writeOnHide('autosave', '"last"')).toBe(true);
+    page.close();
+    return factory;
+  }
+  async function otherTabSaves(factory: IDBFactory): Promise<void> {
+    const store = new SavesStore(factory);
+    await store.open();
+    expect(await store.write('autosave', '"the other tab"', 1)).toBe('written');
+    store.close();
+  }
+  interface Opened { hidden: unknown; text: string | null; generation: number; aside: string[] }
+  async function reopened(factory: IDBFactory, legacy: Store, whole = async (_text: string): Promise<boolean> => true): Promise<Opened> {
+    const next = new ForgeSaves(new SavesStore(factory), legacy, whole);
+    const { hidden } = await next.open();
+    const got = { hidden, text: next.text('autosave'), generation: next.generation('autosave'), aside: readAutosaveAside(next.view()) };
+    next.close();
+    return got;
+  }
+
+  it('the next open takes it in once, and nothing of it stays behind', async () => {
+    const legacy = local(), factory = await closed(legacy);
+    expect(await reopened(factory, legacy)).toEqual({ hidden: { autosave: 'applied' }, text: '"last"', generation: 2, aside: [] });
+    expect(legacy.data.has(KEY)).toBe(false);
+    expect(await reopened(factory, legacy)).toEqual({ hidden: {}, text: '"last"', generation: 2, aside: [] });
+  });
+
+  it('where both rows came through, they are one save', async () => {
+    const legacy = local(), factory = await closed(legacy, false);
+    expect(legacy.data.has(KEY)).toBe(true);
+    expect(await reopened(factory, legacy)).toEqual({ hidden: { autosave: 'applied' }, text: '"last"', generation: 2, aside: [] });
+    expect(legacy.data.has(KEY)).toBe(false);
+  });
+
+  it('a save another tab made since stands; the row is kept aside', async () => {
+    const legacy = local(), factory = await closed(legacy);
+    await otherTabSaves(factory);
+    expect(await reopened(factory, legacy)).toEqual({ hidden: { autosave: 'aside' }, text: '"the other tab"', generation: 2, aside: ['"last"'] });
+    expect(legacy.data.has(KEY)).toBe(false);
+  });
+
+  const unwhole = [async (): Promise<boolean> => false, async (): Promise<boolean> => { throw new Error('its geometry could not be read'); }];
+  it('a layout that is not whole here, its row alone left: kept aside, and the stored save opens', async () => {
+    for (const whole of unwhole) {
+      const legacy = local(), factory = await closed(legacy);
+      expect(await reopened(factory, legacy, whole)).toEqual({ hidden: { autosave: 'aside' }, text: '"first"', generation: 1, aside: ['"last"'] });
+      expect(legacy.data.has(KEY)).toBe(false);
+    }
+  });
+
+  it('a layout that is not whole here, the database\'s own hand-off come through: taken in as before the row, nothing aside', async () => {
+    for (const whole of unwhole) {
+      const legacy = local(), factory = await closed(legacy, false);
+      expect(await reopened(factory, legacy, whole)).toEqual({ hidden: { autosave: 'applied' }, text: '"last"', generation: 2, aside: [] });
+      expect(legacy.data.has(KEY)).toBe(false);
+    }
+  });
+
+  it('the very text already saved: the row is let go with nothing said, its layout whole here or not', async () => {
+    for (const whole of [...unwhole, async (): Promise<boolean> => true]) {
+      const legacy = local(), factory = await closed(legacy);
+      const store = new SavesStore(factory);
+      await store.open();
+      expect(await store.write('autosave', '"last"', 1)).toBe('written');   // the page's own save landed after all
+      store.close();
+      expect(await reopened(factory, legacy, whole)).toEqual({ hidden: {}, text: '"last"', generation: 2, aside: [] });
+      expect(legacy.data.has(KEY)).toBe(false);
+    }
+  });
+
+  it('no room aside: the row stays where it is, and this page\'s own close does not write over it', async () => {
+    const legacy = local(), factory = await closed(legacy);
+    await otherTabSaves(factory);
+    const full = new SavesStore(factory);
+    await full.open();
+    expect(await full.write('autosaveAside', JSON.stringify(['1', '2', '3', '4', '5', '6', '7', '8']), 0)).toBe('written');
+    full.close();
+    const kept = legacy.data.get(KEY);
+    const next = new ForgeSaves(new SavesStore(factory), legacy);
+    expect((await next.open()).hidden).toEqual({ autosave: 'held' });
+    expect(next.writeOnHide('autosave', '"later"')).toBe(true);
+    next.close();
+    expect(legacy.data.get(KEY)).toBe(kept);
+  });
+
+  it('it is let go only once the database has it: a transaction that fails leaves it', async () => {
+    const legacy = local(), factory = await closed(legacy);
+    const kept = legacy.data.get(KEY);
+    const store = new SavesStore(factory);
+    store.settleHidden = async () => ({});                         // the transaction aborted: nothing was taken in
+    const next = new ForgeSaves(store, legacy);
+    await next.open();
+    expect(next.text('autosave')).toBe('"first"');
+    expect(legacy.data.get(KEY)).toBe(kept);
+    next.close();
+    expect((await reopened(factory, legacy)).text).toBe('"last"');
+  });
+
+  it('a row another tab puts while this one opens is not removed with the older one', async () => {
+    const legacy = local(), factory = await closed(legacy);
+    const theirs = row({ expected: 2, text: '"closed meanwhile"', by: 'another' });
+    await reopened(factory, legacy, async () => { legacy.data.set(KEY, theirs); return true; });
+    expect(legacy.data.get(KEY)).toBe(theirs);
+    expect((await reopened(factory, legacy)).text).toBe('"closed meanwhile"');
+  });
+
+  it('two closes, neither known to be the later: the database\'s own hand-off is taken in as before, the row is kept aside', async () => {
+    const legacy = local(), factory = await closed(legacy);        // the row has '"last"'; IndexedDB lost it
+    const store = new SavesStore(factory);                         // a page that knows of no row: an older build's
+    await store.open();
+    expect(store.putOnHide('autosave', '"another close"', 1, [], 'another page')).toBe(true);
+    store.close();
+    expect(await reopened(factory, legacy)).toEqual({ hidden: { autosave: 'aside' }, text: '"another close"', generation: 2, aside: ['"last"'] });
+    expect(legacy.data.has(KEY)).toBe(false);
+  });
+
+  it('a row that could not be taken in once never beats a later close', async () => {
+    const legacy = local(), factory = await closed(legacy);
+    const store = new SavesStore(factory);
+    store.settleHidden = async () => ({});                         // the transaction aborted: the row stays, this page writes none
+    const next = new ForgeSaves(store, legacy);
+    await next.open();
+    expect(next.writeOnHide('autosave', '"later"')).toBe(true);
+    next.close();
+    expect(await reopened(factory, legacy)).toEqual({ hidden: { autosave: 'aside' }, text: '"later"', generation: 2, aside: ['"last"'] });
+  });
+
+  it('another tab\'s row is not written over by a later close: that close is handed off as before', async () => {
+    const legacy = local(), factory = new FakeFactory();
+    const store = new SavesStore(factory), one = new ForgeSaves(store, legacy);
+    await one.open();
+    expect(await one.write('autosave', '"first"')).toBe('written');
+    const two = new ForgeSaves(new SavesStore(factory), legacy);
+    await two.open();
+    store.putOnHide = () => true;                                  // the first close's hand-off is lost
+    expect(one.writeOnHide('autosave', '"closed first"')).toBe(true);
+    expect(two.writeOnHide('autosave', '"closed last"')).toBe(true);
+    one.close(); two.close();
+    expect(await reopened(factory, legacy)).toEqual({ hidden: { autosave: 'aside' }, text: '"closed last"', generation: 2, aside: ['"closed first"'] });
+  });
+
+  it('a page\'s own row is replaced by its next one', async () => {
+    const legacy = local(), page = new ForgeSaves(new SavesStore(new FakeFactory()), legacy);
+    await page.open();
+    page.writeOnHide('autosave', '"mine"');
+    page.writeOnHide('autosave', '"mine again"');
+    expect(legacy.data.get(KEY)).toContain('mine again');
+    page.close();
+  });
+
+  it('too large for localStorage: handed off as before, nothing thrown, and another close\'s row goes aside', async () => {
+    const legacy = local(90);
+    const factory = new FakeFactory(), page = new ForgeSaves(new SavesStore(factory), legacy);
+    await page.open();
+    expect(await page.write('autosave', '"first"')).toBe('written');
+    legacy.data.set(KEY, row({ text: '"another close"' }));
+    const long = JSON.stringify('x'.repeat(200));
+    expect(page.writeOnHide('autosave', long)).toBe(true);
+    page.close();
+    expect(await reopened(factory, legacy)).toMatchObject({ text: long, aside: ['"another close"'] });
+    expect(legacy.data.has(KEY)).toBe(false);
+  });
+
+  it('a page shown again takes its row back; another page\'s stays', async () => {
+    const legacy = local(), page = new ForgeSaves(new SavesStore(new FakeFactory()), legacy);
+    await page.open();
+    expect(page.writeOnHide('autosave', '"mine"')).toBe(true);
+    expect(legacy.data.has(KEY)).toBe(true);
+    expect(await page.takeBackHidden()).toEqual(['autosave']);
+    expect(legacy.data.has(KEY)).toBe(false);
+    expect(page.writeOnHide('autosave', '"mine again"')).toBe(true);
+    const theirs = row({ expected: 0, text: '"theirs"' });
+    legacy.data.set(KEY, theirs);
+    await page.takeBackHidden();
+    expect(legacy.data.get(KEY)).toBe(theirs);
+    page.close();
+  });
+
+  it('the geometry clean-up reads it: what only this row names is not deleted', async () => {
+    const legacy = local(), page = new ForgeSaves(new SavesStore(new FakeFactory()), legacy);
+    await page.open();
+    legacy.data.set(KEY, row({ text: '"names geometry-7"' }));
+    expect((await page.everyText())!.join()).toContain('geometry-7');
+    page.close();
+  });
+
+  it('a row with no layout in it is let go; a later build\'s stays, and is not written over', async () => {
+    for (const bad of ['{', 'null', '[]', row({ expected: -1 }), row({ text: 7 }), JSON.stringify({ expected: 1, text: '"unversioned"' })]) {
+      const legacy = local(), factory = await closed(legacy);
+      legacy.data.set(KEY, bad);
+      expect(await reopened(factory, legacy), bad).toMatchObject({ hidden: {}, text: '"first"', generation: 1 });
+      expect(legacy.data.has(KEY), bad).toBe(false);
+    }
+    const legacy = local(), factory = await closed(legacy), later = row({ v: 2 });
+    legacy.data.set(KEY, later);
+    const page = new ForgeSaves(new SavesStore(factory), legacy);
+    expect((await page.open()).hidden).toEqual({});
+    expect(page.writeOnHide('autosave', '"this build"')).toBe(true);
+    page.close();
+    expect(legacy.data.get(KEY)).toBe(later);
+  });
+});
+
 describe('R6 (the rendered pass\'s R3): a closing page\'s synchronous put, taken in at the next open', () => {
   it('the put is issued and committed before the caller returns; the next open writes it as the list\'s next generation', async () => {
     const factory = new FakeFactory();
@@ -299,7 +532,7 @@ describe('R6 (the rendered pass\'s R3): a closing page\'s synchronous put, taken
     third.close();
   });
 
-  it('another writer that moved the list since the closing page read it wins: the hand-off is dropped and said', async () => {
+  it('another writer that moved the list since the closing page read it wins: the hand-off is kept aside and said (#1083; dropped before)', async () => {
     const factory = new FakeFactory();
     const legacy = memory();
     const page = new ForgeSaves(new SavesStore(factory), legacy);
@@ -312,7 +545,8 @@ describe('R6 (the rendered pass\'s R3): a closing page\'s synchronous put, taken
     expect(page.writeOnHide('autosave', 'at the close')).toBe(true);    // at the generation it held (1), the list now at 2
     page.close();
     const next = new ForgeSaves(new SavesStore(factory), legacy);
-    expect((await next.open()).hidden).toEqual({ autosave: 'dropped' });
+    expect((await next.open()).hidden).toEqual({ autosave: 'aside' });
+    expect(readAutosaveAside(next.view())).toEqual(['at the close']);
     expect(next.text('autosave')).toBe('the other tab\'s');
     expect(next.generation('autosave')).toBe(2);
     next.close();
@@ -369,7 +603,8 @@ describe('R6 (the rendered pass\'s R3): a closing page\'s synchronous put, taken
     expect(page.writeOnHide('autosave', 'at the close')).toBe(true);
     page.close();
     const next = new ForgeSaves(new SavesStore(factory), legacy);
-    expect((await next.open()).hidden).toEqual({ autosave: 'dropped' });
+    expect((await next.open()).hidden).toEqual({ autosave: 'aside' });
+    expect(readAutosaveAside(next.view())).toEqual(['at the close']);
     expect(next.text('autosave')).toBe('given up');
     next.close();
   });
@@ -458,7 +693,7 @@ describe('R6 (the rendered pass\'s R3): a closing page\'s synchronous put, taken
     store.close();
   });
 
-  it('LATER 457 (b, ForgeSaves): an `update` asked before the hand-off has no text until its turn, so it is not in `own` -- dropped', async () => {
+  it('LATER 457 (b, ForgeSaves): an `update` asked before the hand-off has no text until its turn, so it is not in `own` -- kept aside (#1083; dropped before)', async () => {
     const factory = new FakeFactory();
     const legacy = memory();
     const page = new ForgeSaves(new SavesStore(factory), legacy);
@@ -469,7 +704,8 @@ describe('R6 (the rendered pass\'s R3): a closing page\'s synchronous put, taken
     expect((await queued).outcome).toBe('written');
     page.close();
     const next = new ForgeSaves(new SavesStore(factory), legacy);
-    expect((await next.open()).hidden).toEqual({ autosave: 'dropped' });
+    expect((await next.open()).hidden).toEqual({ autosave: 'aside' });
+    expect(readAutosaveAside(next.view())).toEqual(['at the close']);
     expect(next.text('autosave')).toBe('older');
     next.close();
   });

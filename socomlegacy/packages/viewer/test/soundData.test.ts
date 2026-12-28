@@ -6,6 +6,7 @@ import { parseZdb, Zar, zdbMember, type AssetSource } from '@s2u/archive';
 import { FsAssetSource } from '@s2u/archive/node';
 import { parseAnimSets } from '@s2u/scene';
 import { buildZar } from '../../scene/test/syntheticZar';
+import { expectEqualInTurns, turn } from './support/equalInTurns';
 import { parseStreamEntries, soundHash, type RenderedSound, type StoredStream } from '@s2u/sound';
 import { GameAudio, type AudioOut } from '../src/audio';
 import { RoundAudioHost } from '../src/roundAudioHost';
@@ -110,14 +111,20 @@ const DISC = process.env.SOCOM_DISC;
 const HAVE_STREAMS = !!DISC && existsSync(resolve(DISC, 'RUN/SOUNDS/VAGSTORE.ZAR')) && existsSync(resolve(DISC, 'RUN/MP2.ZDB'));
 
 describe.skipIf(!HAVE_STREAMS)('round streams on the dev disc (SOCOM_DISC; research 124/304)', () => {
-  /** The disc's tree, read by range (the page's sources do; a directory source alone does not). */
+  /**
+   * The disc's tree, read by range (the page's sources do; a directory source alone does not). Issue #1108: each read
+   * first gives the event loop a turn (`turn`), the same bytes after it. Read synchronously, the map's reads and decodes
+   * resolved without ever leaving the microtask queue, and this describe's tests ran as one stretch with the worker's
+   * loop held -- past vitest's 60 s RPC timeout ("Timeout calling onTaskUpdate", every test passed).
+   */
   const disc = (): AssetSource & { size(p: string): Promise<number>; readRange(p: string, o: number, n: number): Promise<Uint8Array> } => {
     const root = resolve(DISC ?? '');
     return {
       list: async () => [],
-      read: async (p) => new Uint8Array(readFileSync(resolve(root, p))),
-      size: async (p) => statSync(resolve(root, p)).size,
+      read: async (p) => { await turn(); return new Uint8Array(readFileSync(resolve(root, p))); },
+      size: async (p) => { await turn(); return statSync(resolve(root, p)).size; },
       readRange: async (p, o, n) => {
+        await turn();
         const fd = openSync(resolve(root, p), 'r');
         try { const b = new Uint8Array(n); readSync(fd, b, 0, n, o); return b; } finally { closeSync(fd); }
       },
@@ -155,7 +162,12 @@ describe.skipIf(!HAVE_STREAMS)('round streams on the dev disc (SOCOM_DISC; resea
     const named = await soundFromDisc(disc(), 'RUN/MP2.ZDB', 'MP2', undefined, []);
     expect('lentStreams' in plain).toBe(false);
     expect('lentStreams' in named).toBe(false);
-    expect(named).toEqual(plain);
+    // `expect(named).toEqual(plain)`, the same check made in pieces with turns of the loop between them (issue #1108:
+    // as one call it held the worker's loop 40-90 s over the ten banks' bytes and the 134 streams' samples).
+    const compared = await expectEqualInTurns(named, plain);
+    // Split, not whole: a field that is not plain (a class instance, a Map) would send the comparison to one toEqual
+    // and bring the 40-88 s stall back, silently -- the verdict the same, the run's RPC timeout not.
+    expect(compared.whole).toBe(false);
     expect(plain.roundCues?.map).toBe('MP2');                // the cues the map's own script's, as before
   }, 240_000);
 

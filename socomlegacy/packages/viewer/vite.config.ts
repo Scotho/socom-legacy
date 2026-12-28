@@ -3,14 +3,15 @@ import { sonyNoticePlugin } from './sonyNotice';
 import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, resolveConfig } from 'vite';
 import { dsAlias, fontsAlias, shipFontLicences } from '../../../shared/vite';
 import { fmvPlugin } from '../../tools/fmvShip';
 import { describeLobby, injectLobbyHead, isLobbyId, lobbyStateHash, lobbyStateMaterial, publicLobbyFromJson, withId } from '../central/src/lobbyData';
 import { sitePageRoutes } from '../ui/src/routes/sitePaths';
 import { devClientErrorSink } from './devClientErrorSink';
-import { devLocalProxy } from './devProxy';
+import { devLocalProxy, preloadedPageWord } from './devProxy';
 import { pwaPlugin } from './pwaPlugin';
+import { crossroadsXmasPlugin, isCrossroadsXmasFile, pageCrossroadsXmas } from './crossroadsXmasBuild';
 import { releaseVersion } from './releaseVersion';
 import { releaseBuiltAt } from '../match/src/releaseStamp';
 
@@ -113,6 +114,8 @@ export function variantDataInline(file: string): false | undefined {
 export default defineConfig(({ command, isPreview }) => {
   const release = gitRevision();
   const commit = gitCommit();
+  // OT.R251 (a build adaptation): the fan map's pair in this build, checked, or none; a partial or wrong pair fails here.
+  const xmas = pageCrossroadsXmas(command);
   // CX-13: the setup page's backdrop media (the background video, its poster, the cards' captures) is no longer shipped
   // or announced -- no page has read it since CX-9b. The Sony notice it also emitted went with the last Sony art (the
   // owner, 2026-10-18: "yeah sure, remove if we're not using it"; the console launcher plan's Log).
@@ -126,8 +129,8 @@ export default defineConfig(({ command, isPreview }) => {
   // `/playtest` (PTT-9) to the old page, setup/index.html, before that fallback (test/console/route.test.ts).
   base: basePath(process.env.VIEWER_BASE),
   publicDir,
-  // MU-6: the dev server only, under its own opt-in S2U_DEV_PROXY_PORT -- a development adaptation (`./devProxy`); never a build or preview.
-  server: { port: 5173, strictPort: true, ...withProxy(devLocalProxy(process.env, command, isPreview)) },
+  // Development only. The local stack and the standalone Lobby proxy have separate opt-ins.
+  server: { port: 5173, strictPort: true, ...withProxy(devLocalProxy(process.env, command, isPreview, preloadedPageWord)) },
   build: {
     outDir: fileURLToPath(new URL('../../dist/viewer', import.meta.url)), emptyOutDir: true, copyPublicDir: false,
     assetsInlineLimit: variantDataInline,   // LATER 1615: the Day variant data as named files, never inlined base64
@@ -152,13 +155,22 @@ export default defineConfig(({ command, isPreview }) => {
       player: join(here, 'leaderboard/player/index.html'),
     } },
   },
-  worker: { format: 'es' },
-  define: { __VIEWER_REV__: JSON.stringify(release), __VIEWER_COMMIT__: JSON.stringify(commit), __BUILD_STAMP__: JSON.stringify(buildStamp), __BUILT_AT__: JSON.stringify(builtAt), __VIEWER_VERSION__: JSON.stringify(viewerVersion()),
+  worker: { format: 'es', plugins: () => [crossroadsXmasPlugin(xmas)] },   // OT.R251: the workers load the fan map's files too
+  define: { __S2U_XMAS_FILES__: JSON.stringify(xmas.pair !== null), /* OT.R251: the offer follows the files (`@s2u/archive` `eventAvailable`) */ __VIEWER_REV__: JSON.stringify(release), __VIEWER_COMMIT__: JSON.stringify(commit), __BUILD_STAMP__: JSON.stringify(buildStamp), __BUILT_AT__: JSON.stringify(builtAt), __VIEWER_VERSION__: JSON.stringify(viewerVersion()),
     // Lane X2 (a browser adaptation): the Xbox host app's test download and its guide, set by the owner at build time;
     // unset, empty, and System's two rows are absent (`src/console/xboxHostLinks.ts`).
     __XBOX_HOST_DOWNLOAD_URL__: JSON.stringify(process.env.XBOX_HOST_DOWNLOAD_URL ?? ''), __XBOX_HOST_GUIDE_URL__: JSON.stringify(process.env.XBOX_HOST_GUIDE_URL ?? '') },
   resolve: { alias: [dsAlias, fontsAlias] },
-  plugins: [pwaPlugin({ release }), shipFontLicences(), fmvPlugin(fmvWasm), lobbyLinkHeadPlugin(), sonyNoticePlugin(join(here, 'src/assets/sony/NOTICE.txt')), {
+  plugins: [crossroadsXmasPlugin(xmas), pwaPlugin({ release, fetchedOnLoad: (source) => isCrossroadsXmasFile(xmas, source) }), shipFontLicences(), fmvPlugin(fmvWasm), lobbyLinkHeadPlugin(), sonyNoticePlugin(join(here, 'src/assets/sony/NOTICE.txt')), {
+    name: 'protect-local-stack-data',
+    apply: 'serve',
+    async config() {
+      // Setting fs.deny replaces Vite's defaults. Keep the installed version's protections
+      // and protect local stores, Host registration files and private playtest sessions.
+      const defaults = await resolveConfig({ configFile: false, envFile: false, logLevel: 'silent' }, 'serve');
+      return { server: { fs: { deny: [...defaults.server.fs.deny, '**/.local-stack/**', '**/.playtest/**'] } } };
+    },
+  }, {
     name: 'project-page-routes',
     // Vite's HTML fallback does not resolve /news to news/index.html without this rewrite.
     // Keep dev and preview equivalent to the static host's clean-route contract.

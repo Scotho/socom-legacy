@@ -68,8 +68,7 @@ plan's review focus 5, held by PT-02).
 **`cmd`.** The wire's command frame carries no player id, and its `viewTick` is a float32, exact only to 2^24 ticks
 (77.6 hours at `TICK_HZ` 60); so the payload leads with its own u32 tick and u32 player id, and the decoder reads the
 tick from there, not from `viewTick`. The frame holds exactly one command (21 bytes; the record 34); a frame with
-another count is refused. The command comes back quantised as the server reads it (`quantiseCommand`'s steps). The
-`cmd` stream is on for playtests only, for investigators (the exact inputs at a moment), never for playback.
+another count is refused. The command comes back quantised as the server reads it (`quantiseCommand`'s steps). The `cmd` stream holds the exact inputs at a moment and is never for playback.
 
 **Versions** (PT-01b). The header records two versions: `format`, the record layout (`REPLAY_FORMAT_VERSION`, 2; this
 build reads `REPLAY_FORMATS`, 1 and 2), and
@@ -95,7 +94,6 @@ as strings: the first two from `packages/match/src/replay/format.ts` and stated 
 |---|---|---|
 | `REPLAY_ADAPTATION` | the `.s2r` file itself: the records, the tags, the layout, the gzip of a closed segment | SOCOM II records no match; the format is an engineering adaptation for the playtests and replays, carrying only what the Room already sends and changing nothing the game does (PT.R3) |
 | `SEEK_SNAPSHOT_RULE_ADAPTATION` | the design's seek rule (spec §4.1): `seekIndex` returns the index of the `snap` with the greatest tick at or before the target (the later record on a tie), or -1 when there is none; the events between that snapshot and the target are skipped, never replayed | a viewer's seek is not the game's; a shot's tracer or a grenade's arc is transient, and the next event draws itself |
-| `REFUSAL_RECORD_ADAPTATION` | SIMDROP-INSTR (2026-11-02; product track, an instrument): the format-3 `refusal` record, one a `fire: cone: *` refusal -- the claimed eye and aim, the room's eye locus at the command's blend and the claim's distance from it, the body's feet, ground and stance -- and its log line, capped a seat a round (`REFUSAL_LINES_PER_ROUND`; `room.ts` `noteRefusal`, `takeRefusals`); replay-only, nothing judged changes | the original has no replay and no such record; it names what the room already decided, after the fact (J-MOS game 3201 r7: a `fire: cone: eye` could not be told from the room's own eye locus without it) |
 
 ## 4. The recorder
 
@@ -112,7 +110,7 @@ value of the original, nothing the game does changed.
 | `broadcast()` | `recorder.event(tick, ev)`, its first statement | every broadcast `ServerEvent`, the one an `except` leaves out of a page and the one sent when no page is in the room included (the test sees two: the first joiner's own `joined` and the last leaver's `left`) |
 | `broadcastChanges()` | `recorder.players(tick, members)` after its loop over the changes, when there were changes | the lobby's members after the change: `Lobby.players()` then `Lobby.spectators()` (every member; no accessor added to `lobby.ts`), each `{ id, name, team, role, char }`, `char` the seat's character type (`Player.char`), 0 for a spectator, who has no seat |
 | `snapshots()` (RE-2) | `recorder.hostages?.(tick, this.extraction.wire())`, just before the snapshot's call, in a room with hostages only | EXTRACTION's roster as the welcome carries it; the recorder writes it at its file's open and on a roster change (research 249 §3). Without a recorder, or with one that has no `hostages`, `wire()` is not called |
-| `aim()` | `recorder.command?.(tick, p.id, cmd)`, the line before `p.cone.tick(cmd, ...)` (W33.R1, PT-02b) | each command the room runs on a live body, at the tick it runs, in run order; `cmd` is the command `run()` handed `aim` (a mounted body's turret-held one, MAP-10b). The queue logic in `run()` is not touched. Optional: a recorder without `command` records no `cmd` (a server recording); the playtests' has it |
+| `aim()` | `recorder.command?.(tick, p.id, cmd)`, the line before `p.cone.tick(cmd, ...)` (W33.R1, PT-02b) | each command the room runs on a live body, at the tick it runs, in run order; `cmd` is the command `run()` handed `aim` (a mounted body's turret-held one, MAP-10b). The queue logic in `run()` is not touched. Optional |
 
 `p.cone.tick(cmd, ...)` stands in `aim()`, which `run()` calls once a command, not in `run()` itself: the call is at
 that line, so a dead body's command (`run()` reads only its respawn press and never calls `aim`) is not recorded.
@@ -268,7 +266,7 @@ wire's (`PROTOCOL_VERSION`, `TICK_HZ`, `SNAPSHOT_HZ`); `session` null (no playte
 environment's `GIT_COMMIT`, else `unknown` -- the server runs from a copied tree with no git, and **the deploy does not
 set `GIT_COMMIT` today** (`deploy/env.example` names it; setting it in the deploy is owed), so a hosted file says
 `unknown` until it does; `dirty` false, `branch` and `branchCreated` null (a server is not a playtest's working tree).
-The server's rooms record no `cmd` records: `RoomRecording` has no `command` (spec 4.1: a dedicated room pays nothing).
+
 
 **One file per match.** The server's rooms outlive a match: a map's room starts the next one, a game's may reopen its
 lobby. So the room's recorder is a `RoomRecording`, which hands each match to a file of its own (spec 4.9: "closes the

@@ -13,6 +13,7 @@ import { MarkClipper, markClipGeometry, markFrame } from '../src/markClip';
 import { roundAdmits } from '../src/round';
 import { groundGrid } from '../src/mover';
 import { buildWorld } from '../src/world';
+import { pacer } from './support/equalInTurns';
 
 /**
  * WM-20 (research 431; reading, pending review): the census of a map's strikable collision polygons whose mark the
@@ -37,13 +38,19 @@ const DEPTH_PROBED = ['short_pip', 'bigtank', 'deckv_20', 'deckv_33'];
 
 interface Census { strikable: number; area: number; nothingKept: number; nothingArea: number; byMaterial: Record<string, number>; byNode: Record<string, number>; at: string[]; samples: number; emptySamples: number; emptyArea: number; emptyByNode: Record<string, number>; emptyByMaterial: Record<string, number>; pipeEmpty: { at: number[]; n: number[]; node: string }[]; pipeDepth?: Record<string, { samples: number; min: number; median: number; max: number; none: number; box: number[] }> }
 
+/**
+ * Issue #1108: the census turns the event loop each 100 ms (`pacer`) through the world's reveal, its polygons and its
+ * depth probes. As one synchronous pass it held vitest's worker 13.9 s on the hub (60 s is the worker's RPC timeout).
+ * The same tasks, polygons and samples in the same order: the same census, printed and asserted as before.
+ */
 async function census(stem: string): Promise<Census> {
+  const pace = pacer();
   const src = new FsAssetSource(FIXTURES);
   const map = await loadMap(src, `RUN/${stem}.ZDB`);
   const built = buildWorld(map);
   const scene = new Scene();
   scene.add(built.group);
-  for (const task of [...built.revealWorld, ...built.revealProps]) task();
+  for (const task of [...built.revealWorld, ...built.revealProps]) { task(); await pace(); }
   scene.updateMatrixWorld(true);
   const data = await effectsFromDisc(src, `RUN/${stem}.ZDB`, stem);
   const effects = new Effects(() => 0.5, () => {});
@@ -56,6 +63,7 @@ async function census(stem: string): Promise<Census> {
   const owner = new Map<WorldPoly, string>();
   for (const o of groundGrid(map.ground!).objects) if (o.kind === 'collision') for (const p of o.polys) { polys.push(p); owner.set(p, o.owner.path); }
   for (const p of polys) {
+    await pace();
     if (!roundAdmits(p)) continue;
     const name = effects.materialName(p.material);
     const m = (name ? MATERIAL.get(name) : undefined) ?? MATERIALS[0]!;
@@ -116,6 +124,7 @@ async function census(stem: string): Promise<Census> {
   built.group.traverseVisible((o) => { if (drawnOnly(o)) targets.push(o); });
   const depth: Record<string, number[]> = {}, none: Record<string, number> = {};
   for (const e of out.pipeEmpty) {
+    await pace();
     let best = Infinity;
     for (const sg of [1, -1]) {
       ray.set(new Vector3(e.at[0], e.at[1], e.at[2]), new Vector3(e.n[0]! * sg, e.n[1]! * sg, e.n[2]! * sg));

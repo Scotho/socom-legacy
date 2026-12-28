@@ -132,7 +132,7 @@ it('(a) the fork\'s remotes give the standard tag input its head and death clock
 function matchSetup() {
   const bodies = [{ id: 7, feet: [0, 0, 0], yaw: 0, flags: 0 }, { id: 8, feet: [10, 0, 0], yaw: 0, flags: BodyFlag.Alive },
     { id: 9, feet: [20, 0, 0], yaw: 0, flags: BodyFlag.Alive }, { id: 10, feet: [30, 0, 0], yaw: 0, flags: BodyFlag.Alive }];
-  const client = { id: 7, role: 'player', team: 'seal', state: 'open', bodies: () => bodies, roomSecondsDead: () => null, healthOf: () => null };
+  const client = { id: 7, role: 'player', team: 'seal', state: 'open', bodies: () => bodies, roomSecondsDead: () => null, deathAlpha: () => 1, healthOf: () => null };
   const walk = { mode: () => 'walk', isDead: () => true, setMode: vi.fn(), resumeBody: vi.fn(), setDead: vi.fn(),
     gridOfGround: () => null, queueRespawnAction: vi.fn(() => true), setDeathKiller: vi.fn(), setDeathPose: vi.fn(), setFlinchPose: vi.fn(), pushHeard: vi.fn() };
   const fly = { camera: new PerspectiveCamera(), setPose: vi.fn(), setMagnification: vi.fn(), aspect: () => 1 };

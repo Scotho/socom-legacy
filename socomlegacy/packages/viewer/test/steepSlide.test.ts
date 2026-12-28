@@ -13,10 +13,15 @@ function up(degrees: number): [number, number, number] {
   return [-Math.sin(a), Math.cos(a), 0];
 }
 
-/** One plane, y = 0 at x = 0 and y = height at x = run, so the vertical span is `height`. */
+/**
+ * One plane, y = 0 at x = 0 and y = height at x = run, so the vertical span is `height`. Every ground polygon of this file
+ * is wound with its own normal up, as the disc's ground is: `scene` gives its owners a node's flag word and the down probe
+ * is one-sided on a node (research 281 s8, `@s2u/scene` probe.ts `firstHit`). (The slopes and the prone case's flat were
+ * wound face-down, met only while the probe took either side.)
+ */
 function ramp(height: number, degrees: number, ditype = 3) {
   const run = height / Math.tan(degrees * Math.PI / 180);
-  const q = scene([poly('slope', [0, 0, -20, run, height, -20, run, height, 20, 0, 0, 20], ditype)]);
+  const q = scene([poly('slope', [0, 0, -20, 0, 0, 20, run, height, 20, run, height, -20], ditype)]);
   const x = run * 0.5, y = height * 0.5;
   expect(q.walker.place(x, y + 1, 0)).toBe(true);
   return q;
@@ -77,7 +82,7 @@ describe('steep-ground slide (research 201 §3, §27.3)', () => {
     expect(s.walker.state.x).toBeLessThan(start);
     // The quad's unit normal is a hair off cos 60°, so tick 30 lands on g/4 within 1e-4 and the clip is the next compare.
     expect(s.walker.slideSpeed).toBeCloseTo(g / 4, 4);
-    expect(s.walker.slideClip).toBe(s.walker.slideSpeed >= g / 4);
+    expect(s.walker.slideClip).toBe(s.walker.slideSpeed > g / 4);   // strictly over (D4:L455797; Codex C117 (2))
     if (!s.walker.slideClip) s.walker.tick(still);
     expect(s.walker.slideClip).toBe(true);
     expect(s.walker.action).toBeNull();
@@ -100,8 +105,8 @@ describe('steep-ground slide (research 201 §3, §27.3)', () => {
     // flat floor (a map's face has ground at its foot). *Was* (the prone exemption): the body started the slide here.
     const run3 = 3 / Math.tan(a60);
     const prone = scene([
-      poly('flat', [-40, 0, -40, 0, 0, -40, 0, 0, 40, -40, 0, 40], 1),
-      poly('slope', [0, 0, -20, run3, 3, -20, run3, 3, 20, 0, 0, 20], 1),
+      poly('flat', [-40, 0, -40, -40, 0, 40, 0, 0, 40, 0, 0, -40], 1),
+      poly('slope', [0, 0, -20, 0, 0, 20, run3, 3, 20, run3, 3, -20], 1),
     ]);
     expect(prone.walker.place(run3 * 0.5, 1.5 + 1, 0)).toBe(true);
     prone.walker.stance = 'prone';
@@ -118,14 +123,39 @@ describe('steep-ground slide (research 201 §3, §27.3)', () => {
     expect(tall.walker.state.x).toBeLessThan(foot);
   });
 
-  it('leaving onto gentler ground faster than land_fall_rate is a landing, and the swap is refused while sliding', () => {
+  /**
+   * R0004-MOVER HandleSliding (research 391 s16), the re-pin of the two exit-landing cases below.
+   * - *Pinned before*: a 60-degree slope meeting a level floor at its foot (`lip` 0, faces wound down) slid onto the
+   *   floor and its exit landed -- r0001's exit, which lands whenever the speed is over `land_fall_rate`
+   *   (`FUN_0054edf0` D:L417102-417103).
+   * - *Why r0004 no longer lands there*: its floor search zeroes the speed when the floor under the frame's destination
+   *   is walkable and above the probe point (the feet less the frame's distance; `r0004:0x00553be0` D4:L455792-455795),
+   *   so the next frame's exit (D4:L455699-455703) finds the speed 0. Each case now pins that at `lip` 0.
+   * - *The control that still lands*: the same slope over a 2-tall lip. The floor is then under the probe point, so the
+   *   search does not stop the slide, the walk steps down onto the floor (`ground_touch_distance` 8) and the exit lands --
+   *   the exit landing r0004 keeps, whose properties each case goes on pinning.
+   */
+  const lipped = (lip = 2) => {
     const degrees = 60, run = 6, height = run * Math.tan(degrees * Math.PI / 180);
     const s = scene([
-      poly('flat', [-40, 0, 40, 2, 0, 40, 2, 0, -40, -40, 0, -40], 1),
-      poly('slope', [0, 0, -20, run, height, -20, run, height, 20, 0, 0, 20], 1),
+      poly('flat', [-40, 0, 40, 0, 0, 40, 0, 0, -40, -40, 0, -40], 1),
+      poly('slope', [0, lip, 20, run, lip + height, 20, run, lip + height, -20, 0, lip, -20], 1),
     ]);
-    const x = run * 0.85, y = x * Math.tan(degrees * Math.PI / 180);
+    const x = run * 0.85, y = lip + x * Math.tan(degrees * Math.PI / 180);
     expect(s.walker.place(x, y + 1, 0)).toBe(true);
+    return { s, x };
+  };
+
+  it('leaving over a lip onto gentler ground faster than land_fall_rate is a landing, and the swap is refused while sliding', () => {
+    // r0004 (D4:L455792-455795): met at its foot (no lip), the level floor stops the slide and nothing lands.
+    const foot = lipped(0);
+    let peak = 0;
+    for (let i = 0; i < 80; i++) { foot.s.walker.tick(still); peak = Math.max(peak, foot.s.walker.slideSpeed); }
+    expect(peak).toBeGreaterThan(SEAL_TUNING_DEFAULTS.land_fall_rate);
+    expect(foot.s.walker.landing, 'no exit landing at the foot (r0004)').toBeNull();
+    expect(foot.s.walker.slideSpeed).toBe(0);
+    // The control: over the lip the exit lands.
+    const { s, x } = lipped();
     s.walker.tick(still);
     expect(s.walker.swapWeapon('pistol')).toBeNull();
     let landing = s.walker.landing;
@@ -147,7 +177,7 @@ describe('steep-ground slide (research 201 §3, §27.3)', () => {
     const run = height / Math.tan(degrees * Math.PI / 180);
     const wallX = 8;
     const s = scene([
-      poly('slope', [0, 0, -20, run, height, -20, run, height, 20, 0, 0, 20], 1),
+      poly('slope', [0, 0, -20, 0, 0, 20, run, height, 20, run, height, -20], 1),
       // Wound to face +x, toward the body sliding -x: a hull face is met only from its front (research 281 s4.3; SEGMENT-BODY).
       poly('wall', [wallX, -10, -30, wallX, 80, -30, wallX, 80, 30, wallX, -10, 30], 2),
     ]);
@@ -214,14 +244,8 @@ describe('steep-ground slide (research 201 §3, §27.3)', () => {
   });
 
   it('the slide exit lands without the 0.4 s jump lock, and a slow push still soft-lands', () => {
-    const off = (stick: number) => {
-      const degrees = 60, run = 6, height = run * Math.tan(degrees * Math.PI / 180);
-      const s = scene([
-        poly('flat', [-40, 0, 40, 2, 0, 40, 2, 0, -40, -40, 0, -40], 1),
-        poly('slope', [0, 0, -20, run, height, -20, run, height, 20, 0, 0, 20], 1),
-      ]);
-      const x = run * 0.85, y = x * Math.tan(degrees * Math.PI / 180);
-      expect(s.walker.place(x, y + 1, 0)).toBe(true);
+    const off = (stick: number, lip = 2) => {
+      const { s } = lipped(lip);                                 // over the lip: the exit landing r0004 keeps
       const input = { forward: stick, right: 0, boost: false };
       let landing = s.walker.landing;
       for (let i = 0; i < 80 && !landing; i++) {
@@ -230,7 +254,10 @@ describe('steep-ground slide (research 201 §3, §27.3)', () => {
       }
       return { s, landing };
     };
-    // Not idle (past 0.03) but under 20 u/s, so FUN_005af590's slow-velocity branch still plays Jump land.
+    // r0004 (D4:L455792-455795): met at its foot, neither push lands.
+    expect(off(0.25, 0).landing).toBeNull();
+    expect(off(1, 0).landing).toBeNull();
+    // The control, over the lip. Not idle (past 0.03) but under 20 u/s, so FUN_005af590's slow-velocity branch still plays Jump land.
     const slow = off(0.25);
     expect(slow.landing).not.toBeNull();
     expect(slow.landing!.clip).toBe('land');
@@ -240,6 +267,29 @@ describe('steep-ground slide (research 201 §3, §27.3)', () => {
     expect(pushed.landing!.clip).toBeNull();
     pushed.s.walker.tick({ forward: 1, right: 0, boost: false });
     expect(pushed.s.walker.jump()).toBe(true);
+  });
+
+  it('the room sim and a direct tick stop the slide on the same tick (R0004-MOVER HandleSliding, D4:L455792-455795)', () => {
+    // The one `Walker` on both sides: page (a direct tick) and room (`MoverSim.apply`) meet the walkable floor at the
+    // slope's foot, zero the speed on the same tick and land neither. Not covered (LATER): the same across a rewind.
+    const page = lipped(0), room = lipped(0);
+    const cmd = (seq: number): Command => ({ seq, forward: 0, right: 0, yaw: 0, pitch: 0, turn: 0, buttons: 0, stance: 0, weapon: 0 });
+    let pageStop = -1, roomStop = -1, pagePrev = 0, roomPrev = 0;
+    for (let i = 0; i < 80; i++) {
+      page.s.walker.tick(still);
+      room.s.sim.apply(cmd(i + 1));
+      const p = page.s.walker, r = room.s.walker;
+      expect(r.state.x).toBeCloseTo(p.state.x, 6);
+      expect(r.state.y).toBeCloseTo(p.state.y, 6);
+      expect(r.slideSpeed).toBeCloseTo(p.slideSpeed, 6);
+      if (pageStop < 0 && pagePrev > SEAL_TUNING_DEFAULTS.land_fall_rate && p.slideSpeed === 0) pageStop = i;
+      if (roomStop < 0 && roomPrev > SEAL_TUNING_DEFAULTS.land_fall_rate && r.slideSpeed === 0) roomStop = i;
+      pagePrev = p.slideSpeed; roomPrev = r.slideSpeed;
+    }
+    expect(pageStop, 'the page stops').toBeGreaterThan(0);
+    expect(roomStop).toBe(pageStop);
+    expect(page.s.walker.landing).toBeNull();
+    expect(room.s.walker.landing).toBeNull();
   });
 
   it('the room sim and a direct tick take the same slide', () => {

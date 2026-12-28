@@ -8,13 +8,15 @@ import { accountServiceBase } from '../../connectHost';
 import { LADDER_SESSION_LOST, fetchLadderService } from '../../ladderLobbyHost';
 import { buildMultiplayerEnabled } from '../../multiplayer';
 import { pageSettings } from '../../pageStore';
+import { dropForgetMark, forgetMarks, markForget, sameAccountName } from '../../rememberForget';
+import { ownNameShown } from '../../streamerMode';
 import { locKeyId } from '../../tauntSettings';
 import { fetchUniverseService, universeServiceBase } from '../../universeHost';
 import type { DiscAssets } from '../../modern/discAssets';
 import { launcherState, type LauncherState } from '../../modern/launcherState';
 import { SERVER_OFFLINE, SERVER_UNAVAILABLE } from '../../modern/lobbies/data';
 import {
-  PHRASE_SLOTS, cardProfileEdits, keyOf, personaNameProblem, phraseProblem, pruneSpaces, townProblem, type ProfileCardEdits,
+  CARD_PROFILE_FULL_WORDS, PHRASE_SLOTS, cardProfileEdits, keyOf, personaNameProblem, phraseProblem, pruneSpaces, townProblem, type ProfileCardEdits,
 } from '../../modern/profile/cardEdits';
 import type { ServerDetail } from '../../modern/report/serverDetail';
 import { pageSession, type ModernSession } from '../../modern/session';
@@ -63,6 +65,16 @@ import { readUniverseHost, universeFailureDetail, universeFailureWords, type Uni
  *   three a server, `phraseProblem`. The persona's NAME is read only: it is the login's identity (`FUN_002fbce0`
  *   D:L199060-199062) and the card package has no rename. A new persona is filed under the universe the player connects
  *   to (`../universe` `readUniverseHost`). The password is neither shown nor changed.
+ * - **Delete forgets the profile's remembered sign-in here** (LATER 2355, the main controller's R3266-R3268; GUARDED:
+ *   sign-in and auth). Once the card took the delete, a record of THIS page's server (the universe read's HOST and PORT)
+ *   that neither card slot still holds (any case: central folds ASCII case) is marked (`../../rememberForget`) and asked
+ *   of central: `POST /account/forget` `{ name }`, the credentials included, no bearer (central's `accountHttp.ts` step
+ *   10: the chain the presented cookie names dropped, that cookie cleared; no ticket read, no session ended -- the
+ *   signed-in profile's delete keeps its session). Only the 204 drops the mark; a mark left is asked again at the next
+ *   contact -- the adapter's making (the launcher's next load), a session change, a Profile screen's opening -- one ask a
+ *   name at a time, and never while a sign-in is under way nor under the overlay's lock (R3268 (B)). Another server's
+ *   record (its cookie is that host's), a universe not yet read, a record the other card still holds: nothing is asked,
+ *   and the toast says the last two.
  * - **The phrases' game text (MU.R3).** A game-written card holds a slot as a HudCLOC key, and a slot never edited holds
  *   none: its text is the disc's caption (`HudCLOC.rdr`). Without the disc that slot is "Insert disc to see", never the key
  *   as text and never a text made up; with it the caption, read once per image.
@@ -108,25 +120,26 @@ const PHRASE_KINDS = {
   messages: { noun: 'Message', base: 60757, help: 'Sent to your team from the Chat menu in a match.' },
 } as const;
 
-/**
- * The retired section's words, kept (`index.ts`, `personas.ts`, `phrases.ts`): the card's states, the new persona's, the
- * phrases' gates, the delete's question. `signedOutRecord` joins its signed-out card's title and line.
- */
+/** Launcher adaptation. Distinguish local card edits from creating or deleting a profile online. */
 export const PERSONA_WORDS = {
   cardUnreadable: 'The memory card cannot be read here (its save file did not read), so nothing is listed or changed.',
-  empty: 'No persona on the card yet',
-  slot: (n: number): string => `Personas from memory card slot ${n}`,
-  hostLoading: 'Reading the server a new persona is filed under',
-  full: `A server holds ${PERSONA_LIST_ROWS} personas at most: delete one to add another.`,
+  empty: 'No profiles saved on this card',
+  slot: (n: number): string => `Memory card ${n}`,
+  hostLoading: 'Checking the server for this profile',
+  full: `${CARD_PROFILE_FULL_WORDS}. Remove one to save another.`,
   server: (host: string, port: number): string => `Server: ${host === '' ? 'this server' : host}${port ? `:${port}` : ''}`,
   insertDisc: 'Insert disc to see',
   readingDisc: 'Reading the disc',
   discTextUnavailable: 'Disc text unavailable',
-  shared: 'Saved on the memory card, for every persona on this card.',
-  deleteLead: (name: string): string => `Delete the persona ${name}? It is removed from the memory card.`,
+  shared: 'Shared by all profiles on this memory card.',
+  deleteLead: (name: string): string => `Remove ${ownNameShown(name)} from this memory card? This browser forgets its sign-in too. Your online profile stays available.`,
+  /** LATER 2355: the delete's toast; where the sign-in is not forgotten here, the toast says why. */
+  removed: (name: string): string => `${ownNameShown(name)} removed from card`,
+  otherCard: (name: string): string => `${ownNameShown(name)} removed from card. The other memory card still holds it, so this browser still remembers its sign-in`,
+  unchecked: (name: string): string => `${ownNameShown(name)} removed from card. Its sign-in on this browser was not checked: this server's address did not read`,
   matchNameSub: 'Name shown in test-room matches',
   signedOutRecord: 'Sign in to see your service record. Your record and loadouts are kept on the server.',
-  gone: 'That persona is no longer on the memory card',
+  gone: 'That profile is no longer on this memory card',
   cardRefused: 'the memory card refused the write',
 } as const;
 
@@ -332,7 +345,9 @@ export function liveProfile(notify: () => void, deps: ProfileDeps = {}): LivePro
   const win = (): Window => deps.win ?? globalThis.window;
   const base = deps.base ?? accountServiceBase(win().location.search, win().location, (import.meta.env as Record<string, unknown> | undefined)?.['DEV'] === true);
   const fetchFn = deps.fetchFn ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
-  const edits = deps.edits ?? cardProfileEdits();
+  const defaultEdits = deps.edits ?? cardProfileEdits();
+  let edits = defaultEdits;
+  let selectedCard = '';
   const settings = deps.settings ?? pageSettings;
   const readHost = deps.readHost ?? ((): Promise<UniverseHost> => (buildMultiplayerEnabled()
     ? readUniverseHost(fetchUniverseService(universeServiceBase(win().location.search, win().location), fetchFn))
@@ -379,6 +394,48 @@ export function liveProfile(notify: () => void, deps: ProfileDeps = {}): LivePro
   const find = (id: string): PersonaRecord | undefined => edits.personas().find((p) => personaId(p) === id);
   const wrote = (words: string): PersonaOutcome => { deps.onCardWrite?.(); ping(); return { ok: true, words }; };
   const signedName = (): string | null => (session.state() === 'signed-in' ? session.account()?.name ?? null : null);
+
+  // ----- LATER 2355: the delete's forget of the profile's remembered sign-in here (the module's note)
+
+  /** The names whose ask is unanswered: one ask a name at a time. */
+  const asking: string[] = [];
+  /** fetch's credentials mode of the ask: included, so the HttpOnly remember cookie goes with it (as `../../connectHost`'s). */
+  const FORGET_FETCH_MODE = 'include' as const;
+  /** One ask: `POST /account/forget` `{ name }`, the credentials included (the HttpOnly cookie goes with it), no bearer. */
+  async function askForget(name: string): Promise<void> {
+    let done = false;
+    try {
+      const res = await fetchFn(`${base}/account/forget`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }), credentials: FORGET_FETCH_MODE, cache: 'no-store',
+      });
+      done = res.status === 204;
+    } catch { /* not answered: the mark stays for the next contact */ }
+    if (done) dropForgetMark(name, settings);                        // only the 204 drops it
+  }
+  /** One ask of `name` unless one is already out for it (one ask a name at a time). */
+  function askOnce(name: string): void {
+    if (asking.some((n) => sameAccountName(n, name))) return;
+    asking.push(name);
+    void askForget(name).finally(() => { const i = asking.indexOf(name); if (i >= 0) asking.splice(i, 1); });
+  }
+  /** Asks each marked name's forget; nothing while a sign-in is under way or the overlay's lock holds (R3268 (B)). */
+  function retryForgets(): void {
+    if (disposed || session.state() === 'signing-in' || lockOf() !== null) return;
+    for (const name of forgetMarks(settings)) askOnce(name);
+  }
+  /** After the card took the delete: the record's sign-in here forgotten where it is this server's and no card holds it. */
+  function forgetOnDelete(p: PersonaRecord): string {
+    if (host.kind !== 'ready') return PERSONA_WORDS.unchecked(p.NAME);
+    if (p.HOST !== host.host.host || p.PORT !== host.host.port) return PERSONA_WORDS.removed(p.NAME);   // that host's cookie
+    const held = ([1, 2] as const).some((n) => defaultEdits.atSlot(n).personas()
+      .some((r) => r.HOST === p.HOST && r.PORT === p.PORT && sameAccountName(r.NAME, p.NAME)));
+    if (held) return PERSONA_WORDS.otherCard(p.NAME);
+    // Marked before the ask, so a late answer never marks again. L1 of R3275: a write the browser refuses (quota, storage
+    // blocked) leaves no mark to ask by, so the delete asks for this name directly, once; nothing is left to retry it.
+    if (markForget(p.NAME, settings)) retryForgets();
+    else askOnce(p.NAME);
+    return PERSONA_WORDS.removed(p.NAME);
+  }
 
   function createState(held: readonly PersonaRecord[]): PersonaCreate {
     if (host.kind === 'error') return { kind: 'failed', line: host.message };
@@ -565,13 +622,22 @@ export function liveProfile(notify: () => void, deps: ProfileDeps = {}): LivePro
     account = { kind: 'idle' }; loadouts = { kind: 'idle' }; medal = 0; standing = null;
     if (active) void load();
     ping();
+    retryForgets();                                                  // LATER 2355: a session change is a contact
   });
   // A new image: its own captions and medal pictures (each read again on demand).
   const offDisc = launcher.onChange(() => { captions = { kind: 'idle' }; ping(); });
+  // LATER 2355: the launcher's load is a contact: a mark left is asked once the console has installed its lock (`follow`).
+  const kick = setTimeout(retryForgets, 0);
 
   return {
-    open(screen): void {
-      if (screen === 'persona') { if (host.kind === 'idle') loadHost(); return; }
+    open(screen, slot?: 1 | 2): void {
+      retryForgets();                                                // LATER 2355: a Profile screen's opening is a contact
+      if (screen === 'persona') {
+        edits = slot === undefined ? defaultEdits : defaultEdits.atSlot(slot);
+        selectedCard = slot === undefined ? '' : PERSONA_WORDS.slot(slot);
+        if (host.kind === 'idle') loadHost();
+        return;
+      }
       active = true;
       if (account.kind === 'idle' || account.kind === 'error') void load();
     },
@@ -592,7 +658,7 @@ export function liveProfile(notify: () => void, deps: ProfileDeps = {}): LivePro
       const p = find(id);
       if (!p) return { kind: 'gone' };
       return {
-        kind: 'ok', id, name: p.NAME, host: p.HOST, town: p.TOWN, gender: p.GENDER === 1 ? 1 : 0,   // PLAYERGENDER 1 Female (`FUN_00275130`)
+        kind: 'ok', id, slotLine: selectedCard, name: p.NAME, host: p.HOST, town: p.TOWN, gender: p.GENDER === 1 ? 1 : 0,   // PLAYERGENDER 1 Female (`FUN_00275130`)
         phrases: [...phraseRows('taunts'), ...phraseRows('messages')],
         help: { taunts: `${PHRASE_KINDS.taunts.help} ${PERSONA_WORDS.shared}`, messages: `${PHRASE_KINDS.messages.help} ${PERSONA_WORDS.shared}` },
         locked: lockLine(),
@@ -648,16 +714,16 @@ export function liveProfile(notify: () => void, deps: ProfileDeps = {}): LivePro
       const clean = pruneSpaces(p.name);
       const why = personaNameProblem(clean, edits.personas(), h.host, h.port) || townProblem(p.town);
       if (why) return no(why);
-      if (!edits.createPersona({ name: clean, host: h.host, port: h.port, town: p.town, gender: p.gender })) return no(`Persona not created: ${refusedBecause()}`);
-      return { ...wrote(`Persona ${clean} created`), id: personaId({ HOST: h.host, PORT: h.port, NAME: clean }) };
+      if (!edits.createPersona({ name: clean, host: h.host, port: h.port, town: p.town, gender: p.gender })) return no(`Profile not saved (${refusedBecause()})`);
+      return { ...wrote(`${ownNameShown(clean)} saved to card`), id: personaId({ HOST: h.host, PORT: h.port, NAME: clean }) };
     },
     remove(id): PersonaOutcome {
       const g = guard();
       if (g) return g;
       const p = find(id);
       if (!p) return no(PERSONA_WORDS.gone);
-      if (!edits.deletePersona(keyOf(p))) return no(`Not deleted: ${refusedBecause()}`);
-      return wrote(`Persona ${p.NAME} deleted`);
+      if (!edits.deletePersona(keyOf(p))) return no(`Profile not removed (${refusedBecause()})`);
+      return wrote(forgetOnDelete(p));                               // LATER 2355: its sign-in here forgotten too
     },
     retryHost(): void { loadHost(); },
     record(): ServiceRecordView {
@@ -681,7 +747,7 @@ export function liveProfile(notify: () => void, deps: ProfileDeps = {}): LivePro
     retry(): void { void load(); },
     follow(l): void { lockOf = l; },
     locked: lockLine,
-    dispose(): void { disposed = true; generation++; hostGen++; offSession(); offDisc(); },
+    dispose(): void { disposed = true; generation++; hostGen++; clearTimeout(kick); offSession(); offDisc(); },
   };
 }
 

@@ -89,6 +89,13 @@ export interface ParticleSource {
   box: [Range, Range, Range];
   accel: Vec3;
   friction: number;
+  /**
+   * PARTICLE-WIND (research 89 s25.1): the wind weight -- what the friction stage pulls the velocity toward is the world's
+   * wind times this (`pullTowardWind`). The f32 at +0x94 with flag A 0x80000 (`SetWindFactor`, the matched source's
+   * `zanim_cmd_tick.cpp:642-643`); else the source's default, 1.0 (`FUN_00328e90` D:L226262, the source's +0x40). The
+   * decoder always writes it; a source built by hand without it takes the same default, 1.0.
+   */
+  wind?: number;
   size: Range;
   startAge: Range;
   lifetime: Range;
@@ -153,6 +160,7 @@ export function decodeParticleSource(c: CmdBytes, names: readonly string[]): Par
     box: [axis(PARTICLE_A.BOX_X, 0x50), axis(PARTICLE_A.BOX_Y, 0x58), axis(PARTICLE_A.BOX_Z, 0x60)],
     accel: has(a, PARTICLE_A.ACCEL) ? c.vec3(0x84) : [0, 0, 0],
     friction: has(a, PARTICLE_A.FRICTION) ? c.f32(0x90) : 0,
+    wind: has(a, PARTICLE_A.WIND) ? c.f32(0x94) : 1,
     size: opt(PARTICLE_A.SIZE, 0x9c) ?? [1, 1],
     startAge: opt(PARTICLE_A.START_AGE, 0xa4) ?? [0, 0],
     lifetime: opt(PARTICLE_A.LIFETIME, 0xac) ?? [1, 1],
@@ -181,8 +189,22 @@ export function keyAt<K extends number[]>(keys: readonly K[], t: number, lane: n
 
 /** A particle's colour at life fraction `t`: the keys, or white with alpha `1 - t` when there are none. */
 export function particleColour(s: Pick<ParticleSource, 'colours'>, t: number): [number, number, number, number] {
-  if (s.colours.length === 0) return [1, 1, 1, 1 - t];
-  return [keyAt(s.colours, t, 1), keyAt(s.colours, t, 2), keyAt(s.colours, t, 3), keyAt(s.colours, t, 4)];
+  return particleColourInto([0, 0, 0, 0], s, t);
+}
+
+/** Write a sampled colour into a caller-owned drawing buffer. */
+export function particleColourInto(out: [number, number, number, number], s: Pick<ParticleSource, 'colours'>, t: number): typeof out {
+  const keys = s.colours;
+  if (keys.length === 0) {
+    out[0] = out[1] = out[2] = 1;
+    out[3] = 1 - t;
+  } else {
+    out[0] = keyAt(keys, t, 1);
+    out[1] = keyAt(keys, t, 2);
+    out[2] = keyAt(keys, t, 3);
+    out[3] = keyAt(keys, t, 4);
+  }
+  return out;
 }
 
 /**
@@ -195,9 +217,9 @@ export function particleColour(s: Pick<ParticleSource, 'colours'>, t: number): [
 export function particleTextureAt(s: Pick<ParticleSource, 'textures'>, t: number): string | null {
   const list = s.textures;
   if (list.length === 0) return null;
-  let i = list.findIndex((e) => t < e.t);
-  if (i < 0) i = list.length;
-  return list[Math.min(list.length - 1, Math.max(0, i - 1))]!.name;
+  let i = 0;
+  while (i < list.length && !(t < list[i]!.t)) i++;
+  return list[Math.max(0, i - 1)]!.name;
 }
 
 /** The size multiplier at `t`: the keys, or 1. */
@@ -213,13 +235,14 @@ export function particleScale(s: Pick<ParticleSource, 'scales'>, t: number): num
  * pending review). An equal pair's span has no slope (D:L113219-113220): its ramp is 0.
  */
 export function particleFade(s: Pick<ParticleSource, 'nearFade' | 'farFade'>, distance2: number): number {
-  const far = s.farFade ? [s.farFade[0] ** 2, s.farFade[1] ** 2] as const : null;
-  // No near pair is the constructor's default [0, 0] (`FUN_00328e90`, D:L226252-226275): 0 only at d² = 0. No far pair
-  // is its FLT_MAX: never culled, never ramped.
-  const near = s.nearFade ? [s.nearFade[0] ** 2, s.nearFade[1] ** 2] as const : [0, 0] as const;
-  if ((far && far[1] <= distance2) || distance2 <= near[0]) return 0;
-  if (far && far[0] < distance2) return far[1] === far[0] ? 0 : (far[1] - distance2) / (far[1] - far[0]);
-  if (distance2 < near[1]) return near[1] === near[0] ? 0 : (distance2 - near[0]) / (near[1] - near[0]);
+  // No near pair is the constructor's default [0, 0] (`FUN_00328e90`, D:L226252-226275), zero only at distance 0.
+  // No far pair is its FLT_MAX, never culled or ramped. Keep both pairs in scalars for this draw.
+  const far = s.farFade, near = s.nearFade;
+  const farStart = far ? far[0] ** 2 : 0, farEnd = far ? far[1] ** 2 : 0;
+  const nearStart = near ? near[0] ** 2 : 0, nearEnd = near ? near[1] ** 2 : 0;
+  if ((far && farEnd <= distance2) || distance2 <= nearStart) return 0;
+  if (far && farStart < distance2) return farEnd === farStart ? 0 : (farEnd - distance2) / (farEnd - farStart);
+  if (distance2 < nearEnd) return nearEnd === nearStart ? 0 : (distance2 - nearStart) / (nearEnd - nearStart);
   return 1;
 }
 
@@ -234,6 +257,35 @@ export function frictionFactor(k: number, dt: number): number {
   let d = 1 / p;
   for (let i = 0; i < halvings; i++) d *= d;
   return d;
+}
+
+/**
+ * PARTICLE-WIND (research 89 s25.2): the friction stage's pull toward the wind, in place -- `v = w + (v - w) d`, `w` the
+ * world's wind times the source's weight, `d` the friction's factor over the step (r0004 `FUN_003458c0`
+ * D4:L246993-247021: the weight at the source +0x40, the wind at the world +0xc0; the matched source's
+ * `zparticle_instance.cpp:80-115`). With no wind, or weight 0, it is the friction alone, `v d`. Capture-scored
+ * (`particleWindCapture.test.ts`, L1248-PC2).
+ */
+export function pullTowardWind(v: [number, number, number], d: number, wind: Readonly<Vec3>, weight: number): void {
+  const wx = wind[0] * weight, wy = wind[1] * weight, wz = wind[2] * weight;
+  v[0] = wx + (v[0] - wx) * d;
+  v[1] = wy + (v[1] - wy) * d;
+  v[2] = wz + (v[2] - wz) * d;
+}
+
+/**
+ * One step of a particle's motion, in place (r0004 `FUN_003458c0` D4:L246974-247021): the place by the velocity it had,
+ * the velocity by the source's acceleration, then -- only with a friction (D4:L246993) -- its pull toward the wind
+ * (`pullTowardWind`). The port's particles step once a browser frame in double precision; this is the step the page's
+ * `ParticleGeometry.update` takes, and what the capture scores at one game frame.
+ */
+export function stepParticle(
+  position: [number, number, number], velocity: [number, number, number],
+  s: Pick<ParticleSource, 'accel' | 'friction' | 'wind'>, dt: number, wind: Readonly<Vec3>,
+): void {
+  position[0] += velocity[0] * dt; position[1] += velocity[1] * dt; position[2] += velocity[2] * dt;
+  velocity[0] += s.accel[0] * dt; velocity[1] += s.accel[1] * dt; velocity[2] += s.accel[2] * dt;
+  if (s.friction !== 0) pullTowardWind(velocity, frictionFactor(s.friction, dt), wind, s.wind ?? 1);
 }
 
 /** The context an effect runs in (`FUN_00272bb0`'s typed arguments): 5 a position, 6 a velocity, 7 a direction (a hit's normal). */

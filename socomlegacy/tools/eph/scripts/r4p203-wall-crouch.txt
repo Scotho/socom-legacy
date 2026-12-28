@@ -1,0 +1,10 @@
+# EPH script (tools/eph/script.ts grammar: <t_ms> <input> <pressure>). R4P-203 (walls; FEEL-M-WALLS), case r4p203-wall-crouch (the ready queue's movement C15).
+# Starts from r0004 save-state slot 18 (M51 guardwall g19733's south face).
+# Run: probe.ts --build r0004 --state 18 --raise --raise-records 1 --yaw-turns 300:<rel>:1.5 --trials 3 --shots, rel in 0, +30, -30, +60, -60.
+# Tests: walk (lup 0.5) to the face and let go; 1 s after, a light Triangle (0.2: crouch): C15's "press crouch at the wall with the weapon raised" -- the rifle word (raiseWord) is logged, not set.
+# Look: the feet per frame from the press (pushed back toward ~11.8 u, as C15 asks, or held at the stand-off); the rifle word at the press.
+# The probe reads posture +0x174, action, top play, feet, floor normal, velocity per frame; --raise logs the rifle word +0xf74 (raiseWord) and the yaw. The obstacle slot +0x1120 is NOT read by the probe: the push is read off the feet per frame.
+2500 lup 0.5
+4500 lup 0
+5500 triangle 0.2
+5600 triangle 0

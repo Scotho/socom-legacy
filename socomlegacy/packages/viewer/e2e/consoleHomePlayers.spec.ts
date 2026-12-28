@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 /**
- * Craig, 2026-10-20, in the merge controller's seat: "update the home on nightly to show players in all rooms combined"
+ * Scotho, 2026-10-20, in the merge controller's seat: "update the home on nightly to show players in all rooms combined"
  * (the merge controller's call: everyone on the server). Rendered, on the console launcher's Home: the "On the server now"
  * figures read the universe's USERS (`POST /texts/universe`, central's live lobby sessions) plus the hosts' standing
  * rooms' players (`/rooms`), here both answered by the test (`page.route`, before `goto`): 12 + 3. Before the universe

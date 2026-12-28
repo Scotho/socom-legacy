@@ -1,6 +1,6 @@
 import { Zar, zdbMember, type ZdbEntry } from '@s2u/archive';
 import {
-  aiCellIndex, decodeEffectProgram, flattenScene, GAME_FRAME_DT, NODE_CALLER, NODE_ROOT, parseAiMaps, parseAnimSets,
+  aiCellIndex, decodeEffectProgram, flattenScene, GAME_FRAME_DT, NODE_CALLER, NODE_ROOT, readAiMaps, parseAnimSets,
   surfaceMaterial, THROW_POWER_FALL, THROW_POWER_RISE, type SurfaceMaterial,
   type AiGrid, type AiLoc, type AiMaps, type CollisionOwner, type EffectCondition, type EffectOp, type EffectProgram, type Footprint, type Grid, type SceneNode,
 } from '@s2u/scene';
@@ -8,7 +8,7 @@ import { EffectRun, type EffectHost, type OpTick } from './effectRunner';
 import { apply4, invertAffine, matrixOfQuat, mul4, quatMul, quatOfMatrix, quatSlerp, type Quat } from './doorMath';
 import { groundPolygons, type GroundData } from './mover';
 import { aiCellPoint, bindDoorMarkers } from './doorMarkers';
-import { locateAiCell } from '../../match/src/hostagePath';
+import { locateAiCell } from '@s2u/scene';
 import { ACTION_TYPE_CODES, readActionRecords, VALVE_LOCKED, type MapAction } from './mapActions';
 import { actionRayDetail } from './equipment';
 import { under } from './mapMeta';
@@ -132,10 +132,11 @@ export { VALVE_LOCKED };
  * The `DOOR` actions of a map archive, each on its scene node with its polygons and animations; none on a map without
  * `actions.rdr`. `owners` are the hull's (`mapCollision`'s, indexing `polys`: the worldmodel's, then the clutter's, research 422; a door's
  * path never meets a `clutter/...` owner); the doors mark theirs with
- * `sweep` as they are found, so pack the ground after this. Never throws: what does not read is a diagnostic.
+ * `sweep` as they are found, so pack the ground after this. Never throws: what does not read is a diagnostic. `stem` names
+ * the map, whose AI maps the kick markers bind on as r0004 holds them after load (`readAiMaps`, research 75 section 12).
  */
 export function readDoors(
-  bytes: Uint8Array, toc: ZdbEntry[], models: SceneNode[], owners: CollisionOwner[], polys: readonly { points: Float32Array }[],
+  bytes: Uint8Array, toc: ZdbEntry[], stem: string, models: SceneNode[], owners: CollisionOwner[], polys: readonly { points: Float32Array }[],
 ): { doors: DoorSpec[]; diagnostics: string[] } {
   const diagnostics: string[] = [];
   // The records through the one parser (`./mapActions`): the page's actions, the room's and the doors' agree.
@@ -151,7 +152,7 @@ export function readDoors(
     diagnostics.push(`doors: MZANIM.ZAR: ${e instanceof Error ? e.message : String(e)}`);
   }
   const flat = flattenScene(models, 'worldmodel');
-  const markers = kickMarkers(bytes, toc, records, flat, diagnostics);
+  const markers = kickMarkers(bytes, toc, stem, records, flat, diagnostics);
   const doors: DoorSpec[] = [];
   for (const r of doorRecords) {
     const node = r.node;
@@ -205,12 +206,12 @@ export function readDoors(
  * (D:L397139) walks them. A map with no `AIMAPS.MPS`, or one that will not read or bind, binds none: a diagnostic.
  */
 function kickMarkers(
-  bytes: Uint8Array, toc: ZdbEntry[], records: readonly { node: string }[], flat: ReturnType<typeof flattenScene>, diagnostics: string[],
+  bytes: Uint8Array, toc: ZdbEntry[], stem: string, records: readonly { node: string }[], flat: ReturnType<typeof flattenScene>, diagnostics: string[],
 ): Map<number, DoorKickMarker> {
   const out = new Map<number, DoorKickMarker>();
   if (!toc.some((e) => e.name.toLowerCase().endsWith('aimaps.mps'))) return out;   // `zdbMember`'s own match
   try {
-    const ai = parseAiMaps(zdbMember(bytes, toc, 'AIMAPS.MPS'));
+    const ai = readAiMaps(zdbMember(bytes, toc, 'AIMAPS.MPS'), stem);
     const where = new Map<string, [number, number, number]>();
     for (const f of flat) {
       const name = f.node.name.toLowerCase();
@@ -428,7 +429,7 @@ export const KICK_PRESSER_CELL_READING = 'the last traversable located cell, upd
 
 /**
  * The presser's +0xe8 after one `UpdateAiMapLoc` (`KICK_PRESSER_CELL_READING`) from `prev`: the cell under `feet` located
- * as the planner locates it (match `hostagePath.ts` `locateAiCell`, `FUN_0052dc70` D:L397225-397428) and taken when its
+ * as the planner locates it (`@s2u/scene` `aiLocate.ts` `locateAiCell`, `FUN_0052dc70` D:L397225-397428) and taken when its
  * soil is traversable (`FUN_0052a090`: not 0, 8, 9 or 10) and its x or z differs from `prev`'s (D:L471284-471286; the
  * sub-map bits not compared); else `prev` held -- a failed locate (D:L471279-471281) or a blocked cell (D:L471288-471306)
  * writes none. No AI maps, no cell.
@@ -1043,7 +1044,7 @@ export function pickDoor(
 
 /**
  * The server's reach check on a client's `door` event: the player's feet within the door's range (and elevation) of
- * the nearest point of its leaf as it stands, with `slack` for the pick's point and the view the server does not see.
+ * the nearest point of its leaf as it stands, with a `slack` of the port's own.
  */
 export function doorInReach(doors: DoorSet, i: number, feet: readonly number[], slack = 8): boolean {
   const spec = doors.specs[i];

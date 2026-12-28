@@ -2,6 +2,7 @@
  * The zombies model and sounds, taken only from a pack the visitor loaded (`TEST_ROOM_ZOMBIES_ADAPTATION`).
  * Nothing here is fetched. A missing cue is silent.
  */
+import { audioGate } from '../audioGate';
 import {
   AnimationMixer, Box3, ExtrudeGeometry, Float32BufferAttribute, Group, LoadingManager, LoopOnce, LoopRepeat, Mesh,
   MeshBasicMaterial, Shape, SkinnedMesh, Sphere, Vector3, type AnimationAction, type Material, type Skeleton,
@@ -95,12 +96,19 @@ export async function loadZombieAssets(pack: ZombiePack): Promise<ZombieAssets> 
   const variantMaterials = new Map<string, MeshBasicMaterial>();
 
   const canHear = typeof AudioContext !== 'undefined';
-  const context = canHear ? new AudioContext() : null;
+  // AUDIO-CONSTRUCT-GATE (`../audioGate`): the context made late -- at the first sound wanted, once the device has
+  // answered (desktop Chromium; elsewhere at once, as before) -- not as the pack loads; null until then.
+  let context: AudioContext | null = null;
+  const contextNow = (): AudioContext | null => {
+    if (!context && canHear) context = audioGate.newContext();
+    return context;
+  };
   const decoded = new Map<string, AudioBuffer>();
   const pending = new Map<string, Promise<AudioBuffer | null>>();
   const voices = new Set<AudioBufferSourceNode>();
 
   const bufferFor = (path: string): Promise<AudioBuffer | null> => {
+    const context = contextNow();
     if (!context) return Promise.resolve(null);
     const have = decoded.get(path);
     if (have) return Promise.resolve(have);
@@ -114,8 +122,9 @@ export async function loadZombieAssets(pack: ZombiePack): Promise<ZombieAssets> 
     return job;
   };
   const play = (path: string | undefined, distance: number): void => {
-    if (!path || !context || voices.size >= 6) return;
+    if (!path || !contextNow() || voices.size >= 6) return;
     void bufferFor(path).then((audio) => {
+      const context = contextNow();
       if (!audio || !context || voices.size >= 6) return;
       const source = context.createBufferSource();
       const gain = context.createGain();

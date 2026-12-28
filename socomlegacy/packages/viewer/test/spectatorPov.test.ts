@@ -642,7 +642,7 @@ describe('PV-6b F1: the view offered only over a followed or watched body in the
 describe('PV-7b review F4: a followed or watched body in neither the list nor the retired queue -- the view given back (povRelease)', () => {
   const removed = (r: ReturnType<typeof rig>, id: number): void => { r.state.bodies = r.state.bodies.filter((b) => b.id !== id); };
 
-  it('watched, the view drawn: removed -> povRelease that frame, no resetFollow, no spectate; back -> drawn again (the mode on)', () => {
+  it('watched, the view drawn: removed -> povRelease that frame, his last body followed, no resetFollow, no spectate; back -> drawn again (the mode on)', () => {
     const r = watching({ pov: true, release: true });
     r.hold(0.5);
     r.step({}, 0.05);
@@ -651,7 +651,7 @@ describe('PV-7b review F4: a followed or watched body in neither the list nor th
     removed(r, 2);
     r.calls.length = 0;
     r.step({}, 0.05);
-    expect(r.calls).toEqual([['release']]);
+    expect(r.calls).toEqual([['release'], ['follow', 2, 0.05, true]]);   // LEAVER-FREECAM: then the camera kept on his last body
     expect([r.view.watching, r.view.pov]).toEqual([2, true]);   // the bind and the mode kept, as today
     r.state.bodies = [...r.state.bodies, back];
     r.calls.length = 0;

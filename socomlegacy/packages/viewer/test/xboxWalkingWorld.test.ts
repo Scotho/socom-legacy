@@ -24,7 +24,7 @@ describe('prototype world adapter', () => {
     let shared: (() => WorldState | null) | null = null;
     const client = { state: 'open', role: 'player', setWorld: (get: typeof shared) => { shared = get; }, doors: () => undefined };
     const walk = { gridOfGround: () => grid, grid: () => grid, feet: () => [0, 0, 0], fireAim: () => null, mode: () => 'walk', isDead: () => false,
-      isLocked: () => false, actionGateShut: () => false };
+      isLocked: () => false, actionGateShut: () => false, traversal: () => null };
     const world = walkingWorld({ map: { ground, meta }, walk, client: () => client, enabled: () => true, sound: () => null } as unknown as WalkingWorldDeps);
     world.follow(); const state = (shared as unknown as () => WorldState)();
     expect(state.grid).toBe(grid); expect(state.ground).toBe(ground);
@@ -47,7 +47,7 @@ describe.skipIf(!MP2)(`prototype disc door adapter${MP2 ? '' : ` (${FIXTURES_ABS
       doors: () => wire, lastSeq: () => 41, roundEpoch: () => epoch };
     const walk = { gridOfGround: () => grid, grid: () => grid, feet: () => [582.5, 142, 1135],
       fireAim: () => ({ eye: [582.5, 157.4, 1135], far: [582.5, 157.4, 135] }), mode: () => 'walk', isDead: () => false,
-      isLocked: () => false, actionGateShut: () => false };
+      isLocked: () => false, actionGateShut: () => false, traversal: () => null };
     const world = walkingWorld({ map, walk, client: () => client, enabled: () => active,
       sound: () => ({ audio: { play: (name: string) => sounds.push(name) }, sceneSound: () => {} }) } as unknown as WalkingWorldDeps);
     return { world, map, grid, sent, sounds, setActive: (v: boolean) => { active = v; }, setWire: (v: DoorWire[]) => { wire = v; }, nextRound: () => { epoch++; } };

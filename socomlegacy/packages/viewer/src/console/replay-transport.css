@@ -88,6 +88,13 @@
 :root[data-console] .cx-replay-seg__opt[aria-checked="true"][data-tone="accent"] { color: var(--s2u-lx-accent); background: color-mix(in srgb, var(--s2u-lx-accent) 14%, transparent); box-shadow: inset 0 -2px 0 var(--s2u-lx-accent); }
 :root[data-console] .cx-replay-seg__opt[aria-checked="true"][data-tone="section"] { color: var(--s2u-lx-section); background: color-mix(in srgb, var(--s2u-lx-section) 14%, transparent); box-shadow: inset 0 -2px 0 var(--s2u-lx-section); }
 :root[data-console] .cx-replay-seg__opt[aria-checked="true"][data-tone="bad"] { color: var(--s2u-lx-bad); background: color-mix(in srgb, var(--s2u-lx-bad) 14%, transparent); box-shadow: inset 0 -2px 0 var(--s2u-lx-bad); }
+/* REPLAY-FULLSCREEN, REPLAY-STATS (modern/replays/fullScreen.ts, statsSwitch.ts; a browser adaptation, product track): the
+   viewer's two tools at the readout's end (.cx-replay-btn targets): Stats, pressed while the game's stats panel shows,
+   and Full screen, pressed while it is on -- gold while pressed, as the camera strip's. */
+:root[data-console] .cx-replay-tool { flex: none; }
+:root[data-console] .cx-replay-speed + .cx-replay-tool { margin-left: 0.5rem; }
+:root[data-console] .cx-replay-tool:is([aria-pressed="true"], [aria-expanded="true"]) { background: color-mix(in srgb, var(--s2u-lx-accent) 14%, transparent); color: var(--s2u-lx-accent); }
+:root[data-console] .cx-replay-tool[data-recording] { background: color-mix(in srgb, var(--s2u-lx-bad) 16%, transparent); color: var(--s2u-lx-bad); }
 :root[data-console] .cx-replay-seg__cycle { display: none; position: relative; }
 :root[data-console] .cx-replay-seg__cycle[data-tone="ink"] { color: var(--s2u-lx-ink-hi); }
 :root[data-console] .cx-replay-seg__cycle[data-tone="accent"] { color: var(--s2u-lx-accent); }

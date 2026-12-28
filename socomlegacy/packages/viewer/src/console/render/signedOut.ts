@@ -1,5 +1,5 @@
 import { ownNameShown } from '../../streamerMode';
-import { btn, esc } from '../icons';
+import { btn, esc, ico } from '../icons';
 
 /**
  * LR-1 (the launcher redesign plan, LR.R8: the "Signed out" resting screen, a product-track adaptation): the artifact's
@@ -16,6 +16,8 @@ export interface SignedOutView {
   name: string | null;
   /** The act its press asks for (`../grammar`'s `data-act`). */
   act?: string;
+  /** Linked profiles (`../linked`): the sign-in prompts for a method before a profile can be selected. */
+  chooser?: boolean;
 }
 
 /** The ring's letters: a name's first letter and the first of its last part (WRAITH-6: W6), else its first two. */
@@ -27,11 +29,11 @@ export function initials(name: string): string {
 
 export function signedOutHtml(view: SignedOutView): string {
   // STREAMER-P1 (a browser adaptation): the name, and its initials, read YOU while Streamer mode's details are Hidden.
-  const v = view.name ? { ...view, name: ownNameShown(view.name) } : view;
-  const who = v.name ? ` as <b class="cx-signedout__name">${esc(v.name)}</b>` : '';
-  return `<div class="cx-signedout" role="dialog" aria-modal="true" aria-labelledby="cx-signedout-title" tabindex="-1" data-act="${esc(v.act ?? 'signedout')}">
-    <div class="cx-signedout__ring" aria-hidden="true">${v.name ? esc(initials(v.name)) : ''}</div>
+  const name = view.name && !view.chooser ? ownNameShown(view.name) : '';
+  const who = name ? ` as <b class="cx-signedout__name">${esc(name)}</b>` : '';
+  return `<div class="cx-signedout" role="dialog" aria-modal="true" aria-labelledby="cx-signedout-title" tabindex="-1" data-act="${esc(view.act ?? 'signedout')}">
+    <div class="cx-signedout__ring" aria-hidden="true">${view.chooser ? ico('user') : esc(initials(name))}</div>
     <h2 class="cx-signedout__title" id="cx-signedout-title">Signed out</h2>
-    <button type="button" class="cx-signedout__line"><span class="cx-signedout__press">Press</span> ${btn('cross')}<span class="sr-only">Cross</span> <span>to sign in${who}</span></button>
+    <button type="button" class="cx-signedout__line"><span class="cx-signedout__press">Press</span> ${btn('cross')}<span class="sr-only">Cross</span> <span>${view.chooser ? 'to choose how to sign in' : 'to sign in' + who}</span></button>
   </div>`;
 }

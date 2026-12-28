@@ -13,12 +13,12 @@ bounty.
 - A secret, private address or personal data that reached this repository: report it privately rather than in an
   issue, so it can be removed before it is pointed at.
 
-The match server and the central service are not in this repository; a problem you find in them through the client is
-still welcome through the same channel.
+Please use the same private channel for security problems in Central, Host or Match, including problems
+you discover through the client.
 
 ## What is not a vulnerability here
 
-- Cheating in a game from 2003 that has no anti-cheat. Reports of cheats are welcome as ordinary bug reports.
+- Cheating in a game. Reports of cheats are welcome as ordinary bug reports.
 
 ## For contributors
 

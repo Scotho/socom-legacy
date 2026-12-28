@@ -4,7 +4,8 @@
 // (`../src/matchExchange` `mountExchange`) over its own client (`../src/xboxPrototype/walkingExchange`), and its menus
 // hand WEAPON EXCHANGE the pad as the standard match does (`../src/matchMount`: START, the Chat menu, then the exchange).
 import { describe, expect, it, vi } from 'vitest';
-import type { KitTable } from '@s2u/scene';
+import type { RdrNode } from '@s2u/archive';
+import { arsenalOf, selectable, type KitTable, type Loadout } from '@s2u/scene';
 import { BAKED_LOADOUT } from '../src/loadout';
 import type { ClientEvent, ServerEvent } from '../src/net/protocol';
 import type { PadButton } from '../src/gamepad';
@@ -82,6 +83,64 @@ describe('the lightweight match: WEAPON EXCHANGE over the fork\'s client', () =>
     // held spawn's arrival, as `../src/netPage` resets it only once the held spawn stands.
     x.spawned();
     expect(reset).toHaveBeenCalledTimes(1);
+    x.dispose();
+  });
+});
+
+describe('ROOM-BANS on the lightweight match: its WEAPON EXCHANGE refuses a banned weapon, as the full page\'s', () => {
+  // The full page hands the room's bans to the shared loadout at the welcome and each staging push (`../src/netPage`,
+  // netPageJoin.test.ts's ROOM-BANS case), and the shared exchange closes their valves (`../src/matchExchange` `context`).
+  // The fork mounts the same exchange over its own client and loadout, so the bans must reach that loadout too.
+  const rec = (...pairs: [string, RdrNode][]): RdrNode[] => pairs.flatMap(([k, v]) => [k, Array.isArray(v) ? v : [v]]);
+  const item = (name: string, id: number): RdrNode[] => rec(['InternalName', name], ['DisplayName', name.toUpperCase()], ['ID', String(id)], ['AMMO_TYPES', []], ['IconTextureName', `${name}_icon.tif`]);
+  const arsenal = arsenalOf(['ZAMMO', [], 'ZWEAPON', [item('Mark 23', 15), item('M4A1', 54), item('M4A1 SD', 62), item('M67', 121)]] as RdrNode);
+  const valves = new Map([['Enable_Mark23', 1], ['Enable_m4Acarbine', 1], ['Enable_M4A1_SD', 1], ['Enable_frag', 9]]);
+  const KIT = [62, 15, 121, 255, 255] as unknown as Loadout;
+  const M4A1 = 54;
+
+  it('a welcome naming the M4A1 banned: the Lite\'s exchange closes its valve and refuses it; the next staging push with none opens it', () => {
+    const { c } = client();
+    const x = walkingExchange({ map: { arsenal: { table: { arsenal }, map: { valves } } } as never, client: () => c as never, alive: () => false, walking: () => true });
+    x.event({ type: 'welcome', id: 3, role: 'player', team: 'seal', bans: { items: [M4A1], grenades: 9 } } as unknown as ServerEvent);
+    x.exchange.refresh();
+    const ctx = x.exchange.menu.context()!;
+    expect(ctx.valves.get('Enable_m4Acarbine')).toBe(0);
+    expect(selectable(ctx.valves, 'seal', KIT, 0, M4A1)).toBe(false);
+    expect(selectable(ctx.valves, 'seal', KIT, 0, 62)).toBe(true);           // the rest stays open
+    x.event({ type: 'gameLobby', seats: [], countdown: null, launched: false } as ServerEvent);
+    x.exchange.refresh();
+    expect(selectable(x.exchange.menu.context()!.valves, 'seal', KIT, 0, M4A1)).toBe(true);
+    x.dispose();
+  });
+
+  // LATER 2834 (3): the room's equipment preset (EQlimit, the welcome's and the push's `eqLimit`), as `../src/netPage` hands it.
+  it('a welcome naming SHOTGUNS ONLY: the Lite\'s exchange closes the M4A1\'s valve and refuses it; the next staging push with none opens it', () => {
+    const { c } = client();
+    const x = walkingExchange({ map: { arsenal: { table: { arsenal }, map: { valves } } } as never, client: () => c as never, alive: () => false, walking: () => true });
+    x.event({ type: 'welcome', id: 3, role: 'player', team: 'seal', eqLimit: 2 } as unknown as ServerEvent);
+    x.exchange.refresh();
+    expect(x.exchange.menu.context()!.valves.get('Enable_m4Acarbine')).toBe(0);
+    expect(selectable(x.exchange.menu.context()!.valves, 'seal', KIT, 0, M4A1)).toBe(false);
+    expect(x.loadouts.equipmentLimit()).toBe(2);
+    x.event({ type: 'gameLobby', seats: [], countdown: null, launched: false } as ServerEvent);   // absent: no preset
+    x.exchange.refresh();
+    expect(selectable(x.exchange.menu.context()!.valves, 'seal', KIT, 0, M4A1)).toBe(true);
+    x.event({ type: 'gameLobby', seats: [], countdown: null, launched: false, eqLimit: 1 } as unknown as ServerEvent);
+    x.exchange.refresh();
+    expect(selectable(x.exchange.menu.context()!.valves, 'seal', KIT, 0, M4A1)).toBe(false);
+    x.dispose();
+  });
+
+  it('the preset before the bans, and both before the seat, as the full page\'s welcome', () => {
+    const { c } = client();
+    const x = walkingExchange({ map: {}, client: () => c as never, alive: () => false, walking: () => true });
+    const calls: string[] = [];
+    for (const name of ['setEquipmentLimit', 'setRoomBans', 'seated'] as const) vi.spyOn(x.loadouts, name).mockImplementation((...a: unknown[]) => { calls.push(`${name} ${JSON.stringify(a[0] ?? null)}`); });
+    x.event({ type: 'welcome', id: 3, role: 'player', team: 'seal', eqLimit: 4, bans: { items: [M4A1], grenades: 9 } } as unknown as ServerEvent);
+    expect(calls).toEqual(['setEquipmentLimit 4', `setRoomBans {"items":[${M4A1}],"grenades":9}`, 'seated "seal"']);
+    calls.length = 0;
+    x.event({ type: 'gameLobby', seats: [], countdown: null, launched: false, eqLimit: 3 } as unknown as ServerEvent);
+    expect(calls).toEqual(['setEquipmentLimit 3', 'setRoomBans null']);
     x.dispose();
   });
 });

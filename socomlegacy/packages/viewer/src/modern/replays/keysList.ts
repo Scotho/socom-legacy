@@ -1,3 +1,4 @@
+import { triggerName, type KeyTrigger } from '../../padExtras';
 import { VIEWER_KEY_ROWS, VIEWER_KEY_SECTIONS, VIEWER_KEYS_NOTE, VIEWER_PAD_ROWS } from './viewerKeys';
 
 /**
@@ -30,7 +31,9 @@ export interface KeysList {
   showButton(on: boolean): void;
 }
 
-export function mountKeysList(doc: Document, id: string): KeysList {
+export interface WatchKeys { start: readonly KeyTrigger[]; board: readonly KeyTrigger[] }
+
+export function mountKeysList(doc: Document, id: string, watch?: WatchKeys, beforeOpen?: () => void): KeysList {
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] => {
     const e = doc.createElement(tag);
     if (cls) e.className = cls;
@@ -51,6 +54,11 @@ export function mountKeysList(doc: Document, id: string): KeysList {
   panel.id = id;
   panel.setAttribute('role', 'region');
   panel.setAttribute('aria-label', 'Keys');
+  if (watch) {
+    const tip = 'Use Page Up and Page Down to move between controls. On a clip handle, use Shift+Tab to move back.';
+    panel.append(el('p', 'cx-replay__keys-note', tip));
+    opener.title += ' · ' + tip;
+  }
   const table = el('table', 'cx-replay__keys-table');
   const head = el('thead', '');
   const hr = el('tr', '');
@@ -69,6 +77,7 @@ export function mountKeysList(doc: Document, id: string): KeysList {
     body.append(groupRow);
     for (const r of VIEWER_KEY_ROWS) {
       if (r.section !== section) continue;
+      if (r.act.kind === 'back' && watch?.start.some(t => t.code === 'Escape')) continue;
       const tr = el('tr', '');
       tr.dataset['row'] = r.does;
       const keys = el('td', 'cx-replay__keys-caps');
@@ -94,7 +103,9 @@ export function mountKeysList(doc: Document, id: string): KeysList {
   for (const r of VIEWER_PAD_ROWS) {
     const tr = el('tr', '');
     tr.dataset['padRow'] = r.pad;
-    tr.append(el('td', 'cx-replay__keys-does', r.does), el('td', 'cx-replay__keys-caps', '—'), el('td', 'cx-replay__keys-button', r.pad));
+    const keys = r.binding ? watch?.[r.binding] : undefined;
+    const hint = keys?.map(triggerName).join(' / ') || '—';
+    tr.append(el('td', 'cx-replay__keys-does', r.does), el('td', 'cx-replay__keys-caps', hint), el('td', 'cx-replay__keys-button', r.pad));
     padBody.append(tr);
   }
   table.append(padBody);
@@ -108,32 +119,32 @@ export function mountKeysList(doc: Document, id: string): KeysList {
   let open = false;
   /** Open or closed: the region `hidden` while closed (the pad's walk passes its Close), the opener's `aria-expanded`. */
   const set = (on: boolean): void => {
+    if (on && !open) beforeOpen?.();
+    // Arc folds the event list behind Help on narrow stages. Hand off focus before hiding its owner.
+    const leaveEvents = on && box.closest('[data-arc-corner]') && doc.activeElement?.closest('[data-replay-events]');
+    if (leaveEvents || (!on && open && panel.contains(doc.activeElement))) home();
     open = on;
     panel.hidden = !on;
     box.toggleAttribute('data-open', on);
     opener.setAttribute('aria-expanded', String(on));
   };
-  set(false);
   /** The focus kept when what holds it is hidden: the opener if drawn, else the viewer's box (RVK polish). */
   const home = (): void => {
-    const to = opener.hidden ? (box.parentElement?.closest<HTMLElement>('[tabindex]') ?? null) : opener;
-    to?.focus({ preventScroll: true });
+    // Closing Help also folds the Arc header. A CSS-hidden ancestor can refuse focus.
+    if (!opener.hidden && doc.defaultView?.getComputedStyle(opener).display !== 'none') {
+      opener.focus({ preventScroll: true });
+      if (doc.activeElement === opener) return;
+    }
+    box.parentElement?.closest<HTMLElement>('[tabindex]')?.focus({ preventScroll: true });
   };
+  set(false);
   opener.addEventListener('click', () => { set(!open); });
-  close.addEventListener('click', () => {
-    const had = doc.activeElement === close;
-    set(false);
-    if (had) home();                                         // the focus not lost with the hidden region
-  });
+  close.addEventListener('click', () => { set(false); });
   return {
     el: box,
     isOpen: () => open,
     open: () => { set(true); },
-    close: () => {
-      const had = panel.contains(doc.activeElement);
-      set(false);
-      if (had) home();
-    },
+    close: () => { set(false); },
     toggle: () => { set(!open); },
     showButton: (on: boolean) => {
       if (opener.hidden !== on) return;                      // unchanged: nothing touched (it is read each frame)

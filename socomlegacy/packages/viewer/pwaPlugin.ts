@@ -10,7 +10,7 @@ import { withPwaHead } from './src/pwa/head';
 
 const EMBLEM = fileURLToPath(new URL('../../../shared/ds/emblem.svg', import.meta.url));
 
-export function pwaPlugin(opts: { release: string }): Plugin {
+export function pwaPlugin(opts: { release: string; fetchedOnLoad?: (source: string | Uint8Array) => boolean }): Plugin {
   let base = '/';
   let files: ShellFile[] | null = null;
   const load = async (): Promise<ShellFile[]> => {
@@ -36,7 +36,9 @@ export function pwaPlugin(opts: { release: string }): Plugin {
       handler(html) { return withPwaHead(html, base); },
     },
     async generateBundle(_options, bundle) {
-      const manifest = `${JSON.stringify(assetManifestUrls(Object.keys(bundle), base))}\n`;
+      // OT.R251: an asset whose bytes are the fan map's is fetched when the map loads, never precached (`./crossroadsXmasBuild`)
+      const onLoad = (name: string): boolean => { const f = bundle[name]; return f?.type === 'asset' && (opts.fetchedOnLoad?.(f.source) ?? false); };
+      const manifest = `${JSON.stringify(assetManifestUrls(Object.keys(bundle), base, onLoad))}\n`;
       for (const file of await load()) this.emitFile({ type: 'asset', fileName: file.path, source: file.body });
       this.emitFile({ type: 'asset', fileName: 'asset-manifest.json', source: manifest });
     },

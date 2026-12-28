@@ -803,5 +803,5 @@ no world (the review's correction, 2026-10-08).
 No spec uses `toHaveScreenshot` or `toMatchSnapshot`.
 
 **Owed.** The browser look at PARITY-1's gate (PAR-27): Frostfire's lamps and Vigilance's grass on the menu-launched
-match beside /testroom's; Craig's check on `main` after PARITY-1's pull request. No capture of the original's lamp has
+match beside /testroom's; Scotho's check on `main` after PARITY-1's pull request. No capture of the original's lamp has
 been scored here; the rule stays a reading. No placeholder added or retired.

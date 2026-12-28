@@ -84,6 +84,15 @@ import { TEST_ROOM } from './urls';
  * it fails -- a cull that drops a draw moves hundreds of pixels, the race tens -- and the draws and the count of bodies
  * in view must equal the base's (`tickAgainstBase`).
  *
+ * XBOX-PERF (a test-only instrument): `S2U_FRAME_STORAGE=<name>=<value>[,<name>=<value>...]` writes each pair into the
+ * page's localStorage (`addInitScript`, on every page the spec opens, before any of the page's code runs), so a
+ * development switch read once at module load (`s2u.cfb.heldmerge=0`, `s2u.cfb.lodpool=1`) is seen. The page's
+ * `pageSettings.get` (`@s2u/card` `Settings`) reads each name as written, no prefix and no encoding, so the value is
+ * written raw. The pairs are logged once and recorded on each row of `frame-identity.json` (`storage`), so a record
+ * says which switches it was made under; a malformed pair fails at once. It is the before/after gate of a development
+ * switch on ONE build: a base run with the switch off writes the file, a run with it on compares under
+ * `S2U_FRAME_EXPECT`. Unset, nothing is written and the rows are as before.
+ *
  * Kept out of the gate's `--e2e` by the `S2U_FRAME_IDENTITY` guard below: without it the file is one skipped test.
  * Run (from `socomlegacy/`, where `playwright.config.ts` is, in the runner's slot; the served maps extracted):
  * `S2U_FRAME_IDENTITY=1 S2U_REPLAY_URL=<path to a .s2r, or an http://127.0.0.1 address> S2U_FRAME_TICKS=100,500,1000
@@ -108,6 +117,19 @@ const EXPECT = process.env['S2U_FRAME_EXPECT'] ?? '';
  * run without it and a head run with it (`S2U_FRAME_EXPECT`) are the before/after of the switch. A test-only instrument.
  */
 const SHADOW_HULL = process.env['S2U_FRAME_SHADOW_HULL'] === '1';
+/** XBOX-PERF: the page's localStorage pairs, `name=value` comma-separated (header); parsed in the test, so a bad one fails it. */
+const STORAGE_RAW = process.env['S2U_FRAME_STORAGE'] ?? '';
+
+/** `S2U_FRAME_STORAGE`'s pairs, in order; a pair with no `=` or an empty name throws with its text. */
+function storagePairs(raw: string): [string, string][] {
+  if (raw.trim() === '') return [];
+  return raw.split(',').map((part) => {
+    const at = part.indexOf('=');
+    const name = at > 0 ? part.slice(0, at).trim() : '';
+    if (!name) throw new Error(`S2U_FRAME_STORAGE: malformed pair "${part}" (want name=value) in "${raw}"`);
+    return [name, part.slice(at + 1)];
+  });
+}
 /** cps-frame-hash-3: the seat followed, the n-th living body in seat order (a test-only choice). */
 const FOLLOW = Number(process.env['S2U_FRAME_FOLLOW'] ?? 0);
 /** cps-frame-hash-4: the diagnosis on request, at one tick; its reads per variant (a test-only choice). */
@@ -134,6 +156,8 @@ interface Row {
   followed?: number | null; inView?: number[]; bodies?: number;
   /** cps-frame-hash-5: `hash` is the reads' majority's; each read's own hash, the flicker around the majority, its image's file. */
   reads?: string[]; flicker?: { pixels: number; share: number; maxDelta: number }; majority?: string;
+  /** XBOX-PERF: the localStorage pairs the run was made under (`S2U_FRAME_STORAGE`); absent when none was set. */
+  storage?: Record<string, string>;
 }
 
 async function recordingBytes(): Promise<Uint8Array> {
@@ -149,6 +173,8 @@ test.afterEach(() => opened.closeAll());
 test('the frame identity gate: each paused tick read several times, their majority within the GPU race tolerance; written, and against S2U_FRAME_EXPECT when given', async ({ browser, baseURL }) => {
   test.setTimeout(300_000 * Math.max(1, TICKS.length));
   expect(TICKS.length, 'S2U_FRAME_TICKS names at least one tick').toBeGreaterThan(0);
+  const storage = storagePairs(STORAGE_RAW);
+  if (storage.length) console.log(`FRAME IDENTITY storage ${JSON.stringify(Object.fromEntries(storage))}`);
   const raw = await recordingBytes();
   const header = readReplayHeader(raw[0] === 0x1f && raw[1] === 0x8b ? gunzipReplay(raw) : raw);
   if (!header) throw new Error(`${REPLAY}: no replay header`);
@@ -179,6 +205,12 @@ test('the frame identity gate: each paused tick read several times, their majori
           return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
         };
       }, RANDOM_SEED_KIT);
+      if (storage.length) {
+        await context.addInitScript((pairs: [string, string][]) => {
+          // Before the page's own scripts, on every page; a frame with no storage of its own (about:blank) is passed over.
+          try { for (const [name, value] of pairs) localStorage.setItem(name, value); } catch { /* no storage in this frame */ }
+        }, storage);
+      }
       const page = await context.newPage();
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
@@ -237,6 +269,7 @@ test('the frame identity gate: each paused tick read several times, their majori
       const row: Row = {
         tick, pageTick: Number.isFinite(pageTick) ? pageTick : null, ...pick(first), hash: fnv1a64(majority), followed, inView: seen.ids, bodies: seen.drawn,
         reads: reads.map((r) => r.hash), flicker: { pixels: flicker.pixels, share: flicker.share, maxDelta: flicker.maxDelta }, majority: majorityName,
+        ...(storage.length ? { storage: Object.fromEntries(storage) } : {}),
       };
       rows.push(row);
       console.log(`FRAME IDENTITY tick ${tick} (page ${row.pageTick}): majority ${row.hash} of ${READS} [${row.reads!.join(' ')}] ${first.w}x${first.h}`

@@ -1,7 +1,7 @@
 # 381 -- The scoped sway on the view and the cross
 
 **2026-11-02, simulation track** (Trello "Scoped: the crosshair stays still but the shots sway",
-(the private board); branch `agent/scope-sway`). The owner (Craig): "while scoped, the crosshair has zero
+(the private board); branch `agent/scope-sway`). The owner (Scotho): "while scoped, the crosshair has zero
 sway, but internally it is swaying, so you don't shoot where you're physically aiming". The plan's Q26 default: port as
 read, reading pending review. **Confidence: reading, pending review** -- every line below is transcribed from the
 decompilation (`socom2_game.elf.decomp.c`, cited `FUN_<addr>` and `D:L<line>`; read-only on the owner's host), re-read
@@ -216,32 +216,9 @@ level steps too is the owner's, not asked by his words).
   not -- the drop runs in the fire's round, whose order against the walk's send was not re-traced -- so the carry is
   applied in `dropScope` itself, and the watchers may see the turn one command after the Scope bit drops (a one-command
   lag of the turn behind the view's drop, on the second scoped round only).
-- *The room's gate* (`lookGate.ts`), the exit: the exit command has the unscoped allowance (`wide = max(scale,
-  prevScale)`) and holds one scoped stick tick plus the carry (the look's scale is written after the walk's ticks); held
-  by `lookGate.test.ts` "SCOPE-EXIT-AIM: the exit command" over every scoped record on the disc's table at the fastest gain
-  with the bank spent: never held.
-- *The room's gate, the entry* (the review's F2; measured, not "does not arise"): by the same frame order the entry
-  command carries a full *unscoped* stick tick plus the in-carry against the unscoped allowance (the previous command
-  unscoped; the Scope bit makes it a kicking view). With both banks spent by a full first-person push at the fastest gain,
-  the gate **holds** it -- HELD_RIFLE 36 of 36 rows, every scoped record on the disc's table 504 of 504; the most held
-  1.787 deg of yaw and 0.175 deg of pitch -- and what it holds is the in-carry's part only, never the stick's tick: at
-  most one carry per axis (`lookGate.test.ts` "SCOPE-EXIT-AIM: the entry command"). One gate for the page's prediction
-  and the room's mover, so no desync; the scope opens up to one carry off its centre during a full-push turn at the
-  fastest gain. With the bank not spent (a still or slow look), the entry is laid whole.
-- *The carry read as a turn* (the review's F1; outside the claim, the room cannot compute the carry, LATER 640): (a) the
-  gate's `meanTurn` (`net/lookGate.ts:330`, `:339`) averages the last ticks' yaw moves into the derived turn, which is
-  `w.turn` on the room (`net/moverSim.ts:184-187`) and on the page's own mover (`walk.ts:2626`), and `traversal.ts:1930`
-  sets `e.turn = w.turn !== 0`: so a **prone, still** body crossing the scope's edge with a non-zero x sway may play
-  `seal_prone_turn` for a few ticks the original does not (the standing consumers, `animator.ts:989` and `:1644`, not
-  traced); (b) the room's cone (`net/shotCone.ts:763-775`, `lookRates` from the command's look difference) sees the carry
-  as a turn on the exit and entry commands, so the room's cone (bloom and exertion) is wider than the page's there -- the
-  permissive direction, no round refused. The page's own kit does not count it (`lastLook` moves with the carry). The fix
-  (exclude the carry from `meanTurn` / `lookRates` on the edge command) needs the carry on the wire or a flag (LATER 640);
-  LATER 1375.
+- This part isn't published.
 - *The Xbox prototype* (`xboxPrototype/combatRuntime.ts`, frozen) keeps the jump: an Xbox-prototype page and a browser
   page in one match have two exit-aim rules. A gap, named only (seat-merge's call).
-- *Not run*: the room's shot cone on a round fired on the exit command (the touch list's (d2), `shotCone.ts`'s window
-  blending a pre-carry and a post-carry tick).
 
 **Held by** `packages/viewer/test/scopeExitAim.test.ts` (unit tests through the page's own camera and firearm; the
 disc rows from the `test-fixtures` `ZWEAPON.ZAR`, skipped without it): (a) continuity on the way out <= 1e-6 rad over

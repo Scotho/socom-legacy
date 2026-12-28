@@ -162,10 +162,20 @@ export class TalkInput {
   private recording = false;
   private recordAt = 0;
   private waitUntil: number | null = null;
+  /** The frame's `menuAllowed`, for the radio's ask (`commandReady`): set at each frame's start. */
+  private menuAllowedNow = true;
 
   constructor(deps: TauntMenuDeps) {
     const binding = (): PadButton => controllerTalkBinding(this.preset).teamCommand;
-    this.menu = new TauntMenu(Object.create(deps, { teamCommand: { get: binding, enumerable: true } }) as TauntMenuDeps);
+    // LANE SJ-CARRY round 5: the radio's ask is read only in the menu's idle state (not route A's talk, state 5) with the
+    // shared timer +0xdb4 out (`FUN_002359a0` D:L84222-84223, `FUN_002360d0` D:L84415-84418): `TauntMenuDeps.commandReady`.
+    // LANE SJ-CARRY round 7 (`../tauntMenu` `RADIO_ASK_KEPT_READING`): nor on a frame the menu itself is refused while the
+    // talk is allowed (the round's screens, no sound data, the death edge): read there, the menu this module then closes
+    // (below, `menuAllowed`) would spend the ask; not read, it is kept (D:L84265 its only clear).
+    const commandReady = (now: number): boolean => this.menuAllowedNow && now >= this.lockUntil && this.route !== 'teamCommand';
+    this.menu = new TauntMenu(Object.create(deps, {
+      teamCommand: { get: binding, enumerable: true }, commandReady: { value: commandReady, enumerable: true },
+    }) as TauntMenuDeps);
   }
 
   frame(now: number, held: ReadonlySet<PadButton>, o: TalkOptions): TalkFrame {
@@ -173,6 +183,7 @@ export class TalkInput {
     const changed = this.context !== null && this.context !== context;
     this.context = context;
     this.preset = o.preset;
+    this.menuAllowedNow = o.menuAllowed;
     if (!o.padPresent || !o.focused) {
       // Lost: a release, and every button seen held is ignored until it is seen let go with the pad back.
       this.release(now);

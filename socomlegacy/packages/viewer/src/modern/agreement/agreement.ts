@@ -74,5 +74,7 @@ export function agreementTextOf(chunks: readonly UsagePolicyChunk[]): string | n
 /** The page's policy service: the original page's client at the account requests' base (`MU_AGREEMENT_SERVER_ADAPTATION`). */
 export function pagePolicyService(win: Window = window): UsagePolicyService {
   const dev = (import.meta.env as Record<string, unknown> | undefined)?.['DEV'] === true;   // as `../session`'s `pageSession`
-  return fetchUsagePolicyService(accountServiceBase(win.location.search, win.location, dev));
+  // Browser adaptation. Bound the launcher's reads so an unavailable notice can offer Retry.
+  return fetchUsagePolicyService(accountServiceBase(win.location.search, win.location, dev),
+    (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }));
 }

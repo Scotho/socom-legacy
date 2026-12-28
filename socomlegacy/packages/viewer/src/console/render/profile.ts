@@ -1,4 +1,5 @@
 import { MATCH_NAME_MAX, NEW_NAME_MAX, PERSONA_WORDS } from '../adapters/profile';
+import { linkedWire } from '../../linkedWire';
 import { ownNameShown } from '../../streamerMode';
 import { SHARE_CODE_LEAD, SHARE_CODE_TITLE } from '../../discShareWords';
 import { DISCSHARE_CODE_LENGTH } from '../../discShareWire';
@@ -10,7 +11,7 @@ import { PERSONA_TOWN_MAX_CHARS } from '../../modern/profile/cardEdits';
 import { TAUNT_MAX_CHARS } from '../../taunts';
 import {
   PERSONA_DELETE_ROW, PERSONA_EDIT_ROWS, PERSONA_GENDER_ROW, PERSONA_NEW_ROWS, PERSONA_TOWN_ROW, type Adapters, type ConsoleState, type PersonaEditorView,
-  type PhraseRow, type BoardPlace, type RecordRead, type ServiceRecordView,
+  type PhraseRow, type BoardPlace, type RecordRead, type ServiceRecordView, waysOf,
 } from '../state';
 import { mapLabel } from '@s2u/archive/mapNames';
 import { int } from '../../site/statFormat';
@@ -70,10 +71,10 @@ export function personaItems(a: Adapters): PersonaItem[] {
   }
   if (v.empty) out.push({ kind: 'note', icon: 'card', title: v.empty, sub: v.slotLine, verb: null });
   const c = v.create;
-  if (lock) out.push({ kind: 'new', icon: 'lock', title: 'New persona', sub: lock, verb: null, locked: lock });
-  else if (c.kind === 'ready') out.push({ kind: 'new', icon: 'plus', title: 'New persona', sub: c.line, verb: 'New persona' });
-  else if (c.kind === 'failed') out.push({ kind: 'new', icon: 'alert', title: 'New persona', sub: c.line, verb: 'Try again', retry: true });
-  else out.push({ kind: 'new', icon: c.kind === 'full' ? 'lock' : 'plus', title: 'New persona', sub: c.line, verb: null });
+  if (lock) out.push({ kind: 'new', icon: 'lock', title: 'Save to card', sub: lock, verb: null, locked: lock });
+  else if (c.kind === 'ready') out.push({ kind: 'new', icon: 'plus', title: 'Save to card', sub: c.line, verb: 'Save to card' });
+  else if (c.kind === 'failed') out.push({ kind: 'new', icon: 'alert', title: 'Save to card', sub: c.line, verb: 'Try again', retry: true });
+  else out.push({ kind: 'new', icon: c.kind === 'full' ? 'lock' : 'plus', title: 'Save to card', sub: c.line, verb: null });
   out.push(match);
   return out;
 }
@@ -84,7 +85,7 @@ export function editorRows(v: Extract<PersonaEditorView, { kind: 'ok' }>): { lab
     { label: 'Home town', value: v.town },
     { label: 'Gender', value: v.gender === 1 ? 'Female' : 'Male' },
     ...v.phrases.map((p) => ({ label: p.label, value: p.value, phrase: p })),
-    { label: 'Delete persona', value: 'Delete' },
+    { label: 'Remove from card', value: 'Remove' },
   ];
 }
 
@@ -207,7 +208,7 @@ export function fieldMeta(s: ConsoleState, a: Adapters): { title: string; lead: 
   const t = s.fd.target;
   if (t.kind === 'match-name') return { title: 'Match name', lead: `${PERSONA_WORDS.matchNameSub}. Printable characters only.`, cap: MATCH_NAME_MAX, done: 'SAVE' };
   if (t.kind === 'town') return { title: 'Home town', lead: 'Up to 20 characters; it may be empty.', cap: PERSONA_TOWN_MAX_CHARS, done: 'SAVE' };
-  if (t.kind === 'new-name') return { title: 'Persona name', lead: 'Up to 14 characters, no double quote. It is the persona\'s login.', cap: NEW_NAME_MAX, done: 'DONE' };
+  if (t.kind === 'new-name') return { title: 'Profile name', lead: 'Use your sign-in name, up to 14 characters without double quotes.', cap: NEW_NAME_MAX, done: 'DONE' };
   if (t.kind === 'new-town') return { title: 'Home town', lead: 'Up to 20 characters; it may be empty.', cap: PERSONA_TOWN_MAX_CHARS, done: 'DONE' };
   // DSH-4: the sender's code entry (`./discShare`), over the same field.
   if (t.kind === 'share-code') return { title: SHARE_CODE_TITLE, lead: SHARE_CODE_LEAD, cap: DISCSHARE_CODE_LENGTH, done: 'DONE' };
@@ -222,10 +223,10 @@ export function fieldMeta(s: ConsoleState, a: Adapters): { title: string; lead: 
 export function newRows(s: ConsoleState): { label: string; value: string }[] {
   const n = s.pf.nw;
   return [
-    { label: 'Name', value: n.name || 'Enter a name' },
+    { label: 'Name', value: n.name ? ownNameShown(n.name) : 'Enter a name' },
     { label: 'Home town', value: n.town || 'Optional' },
     { label: 'Gender', value: n.gender === 1 ? 'Female' : 'Male' },
-    { label: 'Create persona', value: 'Create' },
+    { label: 'Save to card', value: 'Save' },
   ];
 }
 
@@ -242,7 +243,18 @@ export function normalizeProfile(s: ConsoleState, a: Adapters): void {
   if (s.screen === 'persona') s.pf.row = Math.max(0, Math.min(s.pf.row, personaItems(a).length - 1));
   if (s.screen === 'personaEdit') s.pf.edit = Math.max(0, Math.min(s.pf.edit, PERSONA_EDIT_ROWS - 1));
   if (s.screen === 'personaNew') s.pf.nw.row = Math.max(0, Math.min(s.pf.nw.row, PERSONA_NEW_ROWS - 1));
-  if (s.screen === 'record') s.pf.rec = Math.max(0, Math.min(s.pf.rec, recordRows(a).length - 1));
+  // LATER 2380: not while the record is read again (Refresh): its sections have no rows then, and a clamp there would leave
+  // the focus on the first row once they come back. As the replays list (`../state` `normalize`, a list loading kept).
+  if (s.screen === 'record' && !recordReading(P)) s.pf.rec = Math.max(0, Math.min(s.pf.rec, recordRows(a).length - 1));
+}
+
+/** LATER 2380: the signed-in record, or a part of it, still being read (its rows not there yet). */
+function recordReading(P: NonNullable<Adapters['profile']>): boolean {
+  const v = P.record();
+  if (v.kind !== 'signed-in') return false;
+  if (v.record.kind === 'loading' || v.loadouts.kind === 'loading') return true;
+  const st = P.standing?.() ?? null;
+  return !!st && [st.career, st.positions, st.weapons, st.maps].some((r) => r.kind === 'loading');
 }
 
 const head = (eyebrow: string, title: string, checks = '', back: string | null = 'Profile', desc = ''): string =>
@@ -260,9 +272,12 @@ export const checksOf = (lines: readonly { text: string; ok: boolean; attr?: str
   : `<ul class="cx-checks" aria-label="About">${lines.map((l) => `<li class="cx-check ${l.ok ? '' : 'is-wait'}"${l.attr ?? ''}>${l.mark ?? ico(l.ok ? 'check' : 'alert')}${esc(l.text)}</li>`).join('')}</ul>`);
 
 /** LR-4: the panel heads' lines under the Persona screens' titles. */
-const PERSONA_DESC = 'Your personas, kept on your memory card. Each one is a login on the server it is filed under.';
-const PERSONA_EDIT_DESC = 'Its home town, its gender and the card\'s phrases. Its name is its login and does not change.';
-const PERSONA_NEW_DESC = 'A persona of your own on this memory card, filed under the server you connect to.';
+const PERSONA_DESC = 'Save profile names here for faster sign-in. Removing a name leaves your online profile intact.';
+const PERSONA_EDIT_DESC = 'Edit home town, gender and shared phrases on this card. Your sign-in name stays the same.';
+/** Where an online profile is made: with the provider, or (PSYNC-2) as a central without one says of itself. */
+const personaNewDesc = (a: Adapters): string => 'Save an existing profile name on this card. ' + (waysOf(a)?.registrationClosed ? 'This server is not taking new profiles.'
+  : !linkedWire() || (waysOf(a)?.registrationOpen && !a.linked?.enabled) ? 'To create an online profile, start the game and choose ONLINE.'
+  : linkedWire()!.newProfileWords);
 
 /**
  * A persona list row as the artifact's "Profiles" panel draws a profile (LR-4): a persona (or the session's) its name,
@@ -288,20 +303,20 @@ export function personaHtml(s: ConsoleState, a: Adapters): string {
   const lock = a.profile?.locked() ?? null;
   const checks: { text: string; ok: boolean }[] = [];
   if (v?.kind === 'ok') {
-    if (v.signedIn !== null) checks.push({ text: `Signed in as ${v.signedIn}`, ok: true });
+    if (v.signedIn !== null) checks.push({ text: `Signed in as ${ownNameShown(v.signedIn)}`, ok: true });
     if (v.slotLine) checks.push({ text: v.slotLine, ok: true });
   }
   if (lock) checks.push({ text: lock, ok: false });
   const f = items[s.pf.row];
-  const about = !f ? aside('About your personas', 'Persona', 'Your personas are kept on your memory card.', '')
-    : f.kind === 'persona' ? aside('About this persona', f.title, 'Its home town, its gender and the card\'s phrases. Its name is its login and does not change.', f.locked ?? lock ?? '')
-    : f.kind === 'new' ? aside('About a new persona', 'New persona', 'A persona of your own on this memory card, filed under the server you connect to.', f.sub)
+  const about = !f ? aside('About your profiles', 'Memory card', PERSONA_DESC, '')
+    : f.kind === 'persona' ? aside('About this profile', f.title, PERSONA_EDIT_DESC, f.locked ?? lock ?? '')
+    : f.kind === 'new' ? aside('About saving', 'Save to card', personaNewDesc(a), f.sub)
     : f.kind === 'match-name' ? aside('About the match name', 'Match name', PERSONA_WORDS.matchNameSub, lock ?? '')
-    : aside('About your personas', f.title, f.sub, '');
-  return `<section class="cx-screen" aria-label="Persona" data-key="persona">
+    : aside('About your profiles', f.title, f.sub, '');
+  return `<section class="cx-screen" aria-label="Profile" data-key="persona">
     ${head('Profile', 'Profiles', checksOf(checks), 'Profile', PERSONA_DESC)}
     <div class="cx-screen__body">
-      <div class="cx-rlist" role="group" aria-label="Personas" data-scroll data-key="pf-list">${items.map((x, i) => personaRow(x, i, i === s.pf.row)).join('')}</div>
+      <div class="cx-rlist" role="group" aria-label="Profiles" data-scroll data-key="pf-list">${items.map((x, i) => personaRow(x, i, i === s.pf.row)).join('')}</div>
       ${about}
     </div>
   </section>`;
@@ -311,15 +326,18 @@ export function personaHtml(s: ConsoleState, a: Adapters): string {
 export function personaEditHtml(s: ConsoleState, a: Adapters): string {
   const v = s.pf.id === null ? null : a.profile?.editor(s.pf.id) ?? null;
   if (!v || v.kind !== 'ok') {
-    return `<section class="cx-screen" aria-label="Persona" data-key="persona-edit">${head('Profile · Persona', 'Persona', '', 'Profiles')}<div class="cx-screen__body"><div class="cx-rlist" role="group" data-scroll data-key="pf-edit"></div></div></section>`;
+    return `<section class="cx-screen" aria-label="Profile" data-key="persona-edit">${head('Profiles · Memory card', 'Profile', '', 'Profiles')}<div class="cx-screen__body"><div class="cx-rlist" role="group" data-scroll data-key="pf-edit"></div></div></section>`;
   }
   const rows = editorRows(v);
   const locked = v.locked !== null;
+  const checks = [{ text: `Server: ${v.host === '' ? 'this server' : v.host}`, ok: true }];
+  if (v.slotLine) checks.push({ text: v.slotLine, ok: true });
+  if (v.locked) checks.push({ text: v.locked, ok: false });
   const r = s.pf.edit;
   const f = rows[r];
   const about = r === PERSONA_TOWN_ROW ? aside('About this row', 'Home town', 'Up to 20 characters; it may be empty.', v.locked ?? '')
     : r === PERSONA_GENDER_ROW ? aside('About this row', 'Gender', 'Left and Right change it; it is saved at once.', v.locked ?? '')
-    : r === PERSONA_DELETE_ROW ? aside('About this row', 'Delete persona', 'Removes this persona from the memory card, after a question.', v.locked ?? '')
+    : r === PERSONA_DELETE_ROW ? aside('About this row', 'Remove from card', 'Remove the saved name from this card. You can still sign in online.', v.locked ?? '')
     : aside('About this row', f?.label ?? '', f?.phrase ? v.help[f.phrase.kind] : '', v.locked ?? (f?.phrase?.gated === 'locked' ? 'The game\'s own text comes from the game disc; edit to use your own.' : ''));
   const body = rows.map((x, i) => {
     const o = { focused: i === r, index: i, act: 'pfedit' };
@@ -327,10 +345,10 @@ export function personaEditHtml(s: ConsoleState, a: Adapters): string {
     if (i === PERSONA_DELETE_ROW) return lxRowWith({ kind: 'action', id: 'pf-delete', label: x.label, tone: locked ? 'muted' : 'danger' }, o);
     return lxRowWith({ kind: 'list', id: `pf-edit-${i}`, label: x.label, value: x.value }, o, { muted: locked, ...(x.phrase?.gated ? { attrs: 'data-gated' } : {}) });
   }).join('');
-  return `<section class="cx-screen" aria-label="${esc(`Persona: ${v.name}`)}" data-key="persona-edit">
-    ${head('Profile · Persona', v.name, checksOf([{ text: `Server: ${v.host === '' ? 'this server' : v.host}`, ok: true }, ...(locked ? [{ text: v.locked!, ok: false }] : [])]), 'Profiles', PERSONA_EDIT_DESC)}
+  return `<section class="cx-screen" aria-label="${esc(`Profile · ${ownNameShown(v.name)}`)}" data-key="persona-edit">
+    ${head('Profiles · Memory card', ownNameShown(v.name), checksOf(checks), 'Profiles', PERSONA_EDIT_DESC)}
     <div class="cx-screen__body">
-      <div class="cx-rlist" role="group" aria-label="Persona" data-scroll data-key="pf-edit">${body}</div>
+      <div class="cx-rlist" role="group" aria-label="Profile" data-scroll data-key="pf-edit">${body}</div>
       ${about}
     </div>
   </section>`;
@@ -340,22 +358,24 @@ export function personaEditHtml(s: ConsoleState, a: Adapters): string {
 export function personaNewHtml(s: ConsoleState, a: Adapters): string {
   const v = a.profile?.personas();
   const c = v?.kind === 'ok' ? v.create : null;
+  const checks = c ? [{ text: c.line, ok: c.kind === 'ready' }] : [];
+  if (v?.kind === 'ok' && v.slotLine) checks.push({ text: v.slotLine, ok: true });
   const rows = newRows(s);
   const r = s.pf.nw.row;
-  const about = r === 0 ? aside('About this row', 'Name', 'Up to 14 characters, no double quote. It is the persona\'s login and does not change later.', '')
+  const about = r === 0 ? aside('About this row', 'Name', 'Enter your existing profile name exactly as you use it to sign in.', '')
     : r === 1 ? aside('About this row', 'Home town', 'Up to 20 characters; it may be empty.', '')
     : r === 2 ? aside('About this row', 'Gender', 'Left and Right change it.', '')
-    : aside('About this row', 'Create persona', 'Saves the new persona on the memory card.', c?.line ?? '');
+    : aside('About this row', 'Save to card', 'Save a shortcut for the next time you sign in.', c?.line ?? '');
   const body = rows.map((x, i) => {
     const o = { focused: i === r, index: i, act: 'pfnew' };
     if (i === 2) return stepRowHtml('pfnew', 'pfnewstep', i, i === r, x.label, x.value);
     if (i === PERSONA_NEW_ROWS - 1) return lxRowWith({ kind: 'action', id: 'pf-create', label: x.label, tone: 'primary' }, o);
     return lxRowWith({ kind: 'list', id: `pf-new-${i}`, label: x.label, value: x.value }, o);
   }).join('');
-  return `<section class="cx-screen" aria-label="New persona" data-key="persona-new">
-    ${head('Profile · Persona', 'New persona', checksOf(c ? [{ text: c.line, ok: c.kind === 'ready' }] : []), 'Profiles', PERSONA_NEW_DESC)}
+  return `<section class="cx-screen" aria-label="Save to card" data-key="persona-new">
+    ${head('Profiles · Memory card', 'Save to card', checksOf(checks), 'Profiles', personaNewDesc(a))}
     <div class="cx-screen__body">
-      <div class="cx-rlist" role="group" aria-label="New persona" data-scroll data-key="pf-new">${body}</div>
+      <div class="cx-rlist" role="group" aria-label="Save to card" data-scroll data-key="pf-new">${body}</div>
       ${about}
     </div>
   </section>`;

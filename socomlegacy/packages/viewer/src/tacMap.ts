@@ -1,5 +1,5 @@
 import { zdbMember, type ZdbEntry } from '@s2u/archive';
-import { aiCellCentre, aiZoneRect, parseAiMaps, type AiLoc, type AiMaps } from '@s2u/scene';
+import { aiCellCentre, aiZoneRect, readAiMaps, type AiLoc, type AiMaps } from '@s2u/scene';
 import { FONT_TEXT_01, layoutText } from './hudFont';
 import type { HudQuad, HudTri } from './hud';
 import { keyboardSite } from './keyboardTesting';
@@ -69,10 +69,13 @@ const world = (ai: AiMaps, loc: AiLoc, fallback: number): [number, number] => {
   return aiCellCentre(sub, loc.x, loc.z);
 };
 
-/** The tactical map's data out of a map archive's `AIMAPS.MPS`; empty with a diagnostic when it will not read. */
-export function readTacData(bytes: Uint8Array, toc: ZdbEntry[]): { data: TacData | null; diagnostics: string[] } {
+/**
+ * The tactical map's data out of a map archive's `AIMAPS.MPS`, read as r0004 holds it after load for the map `stem`
+ * (`readAiMaps`, research 75 section 12); empty with a diagnostic when it will not read.
+ */
+export function readTacData(bytes: Uint8Array, toc: ZdbEntry[], stem: string): { data: TacData | null; diagnostics: string[] } {
   let ai: AiMaps;
-  try { ai = parseAiMaps(zdbMember(bytes, toc, 'AIMAPS.MPS')); } catch (e) {
+  try { ai = readAiMaps(zdbMember(bytes, toc, 'AIMAPS.MPS'), stem); } catch (e) {
     return { data: null, diagnostics: [`tacmap: AIMAPS.MPS: ${e instanceof Error ? e.message : String(e)}`] };
   }
   const lines: TacData['lines'] = [], zones: TacData['zones'] = [], points: TacData['points'] = [];

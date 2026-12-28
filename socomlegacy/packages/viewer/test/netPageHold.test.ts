@@ -19,7 +19,7 @@ import type { WalkMode } from '../src/walk';
  *   `bye` (so the room holds the seat, NET-RES.R7) -- and the retry taken, not waited out at the browser's TCP timeout.
  * - The retries run through the room's hold (`SEAT_HOLD_MS_ADAPTATION`) and one step more, then end the seat.
  * - 2f's pin: a re-tokened reconnect whose hello the game half refuses (`no seat in that game`: the seat it freed) --
- *   what the page does with it.
+ *   what the page does with it (HS-143: the seat ends once, on #365).
  */
 
 const LOC = { protocol: 'https:', host: 'site.test', origin: 'https://site.test' };
@@ -236,12 +236,10 @@ describe("NET-RES-2d: the retries run through the room's hold, then end the seat
 });
 
 describe('NET-RES-2f: a re-tokened reconnect refused `no seat in that game` (the seat the game half freed)', () => {
-  // A pin of today's page, not a rule NET-RES-2 sets, and not game 260's path (that one is the -966 re-token below): the
-  // second refusal stops the retries with no dialog of the page's
-  // own (`ended` empty) -- the HUD posts the reason and the match is left with a refused socket until the player leaves
-  // it. With NET-RES-2b's hold a drop of up to 3 minutes frees no seat, so no such refusal follows it; what the page
-  // shows when one does (after the hold, or a server's own close) is NET-RES-3's.
-  it("re-tokened once more, refused again: the retries stop, no dialog of the page's own, the reason posted", async () => {
+  // Not game 260's path (that one is the -966 re-token below): the second refusal stops the retries, the HUD posts the
+  // reason and the seat ends once on #365. Was, until HS-143: no dialog, the match left with a refused socket until the
+  // player left it. With NET-RES-2b's hold a drop of up to 3 minutes frees no seat, so no such refusal follows it.
+  it('re-tokened once more, refused again: the retries stop, the seat ended once on #365, the reason posted', async () => {
     const s = scripted(async () => placed());
     const p = page({ pinned: door(), token: TOKEN, reseat: s.p });
     p.welcomedThenDropped();
@@ -257,7 +255,7 @@ describe('NET-RES-2f: a re-tokened reconnect refused `no seat in that game` (the
     p.last().onclose?.({ code: 4003, reason: 'no seat in that game' } as CloseEvent);
     for (let i = 0; i < 30; i++) { p.run(1_000); await settle(); }
     expect(s.asks()).toBe(2);
-    expect(p.ended).toEqual([]);
+    expect(p.ended).toEqual([GAME_SOCKET_CLOSED_DIALOG_READING]);
     expect(p.posted.filter((m) => m === 'no seat in that game')).toHaveLength(2);
     expect(p.net.status()).toMatchObject({ state: 'refused', reason: 'no seat in that game' });
   });

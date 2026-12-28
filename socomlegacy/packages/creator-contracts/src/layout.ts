@@ -481,7 +481,9 @@ export interface LayoutSettings {
   shadowVector?: [number, number, number] | null;
   /**
    * A new empty map's sky (the owner, 2026-11-06; a browser adaptation): the disc map (`MP72`) whose sky dome is copied
-   * over the floor (`viewer/src/forge/skyDome`); absent or null, none -- the sky the fog colour clears.
+   * over the floor (`viewer/src/forge/skyDome`); absent or null, none -- the sky the fog colour clears. On a disc map
+   * base (the owner, 2026-12-19: "use blizzards sky and fog"; a browser adaptation): another map's dome drawn in place of
+   * the map's own sky; absent, null or the base's own archive, the map's own sky as it is.
    */
   skyFrom?: string | null;
   /**
@@ -2231,6 +2233,13 @@ export interface CreatorLayoutRecord {
    * The import review's P1: without it Save, Download and a share brought a hidden prop back shown and solid.
    */
   inactive?: number[];
+  /**
+   * `Piece.collision: false` and `Piece.clutter`: the indices of the pieces placed with no collision, and of those placed
+   * as clutter; each as `inactive` (in piece order, each once, only when one is, refused by name by an earlier build's
+   * check), and played online as on the page. Without them a save brought such a prop back solid, and as a node.
+   */
+  noCollision?: number[];
+  clutter?: number[];
   spawns: SpawnRow[];
   /** The rows' stable authored ids. */
   ids: RecordIds;
@@ -2423,7 +2432,7 @@ function movedDataOf(raw: Record<string, MovedMapData>): Record<string, MovedMap
 const V2_FIELDS = ["v", "name", "base", "assets", "pieces", "spawns", "hidden", "npcs", "settings", "camera", "missing", "objectives"];
 const V3_FIELDS = ["schema", "version", "name", "base", "contentBase", "assets", "pieces", "spawns", "ids", "hidden", "npcs", "settings", "camera", "missing",
   "objectives", "requires", "mode", "legacyCarry", "hiddenData", "movedData", "aiSoil", "geometry", "tree", "folders", "order", "zones", "markers", "spawners", "hostages", "extractionZones", "tacPoints", "respawns", "flares", "scenicViews", "turrets", "doors", "gates", "barriers", "switches", "triggers", "objects",
-  "poses", "mapScript", "inactive"];
+  "poses", "mapScript", "inactive", "noCollision", "clutter"];
 const CAMERA_FIELDS = ["x", "y", "z", "yaw", "pitch"];
 const ID_FIELDS = ["pieces", "spawns", "npcs", "bomb", "sites"];
 const SITE_FIELDS = ["team", "at", "yaw", "range", "elevation", "locked"];
@@ -2479,11 +2488,13 @@ const fineDeg = (rad: number): number => {
  * less (plus) the roll, the same turn. A matrix that is not `T * R * S` (a mirror, a shear) is written as the nearest
  * pose this reads, as a yaw-only row was before. The Forge page's own reading of a turn on this lattice is `viewer`
  * `forge/transformStubs.ts` `recordTurn`, held to this one by `transformStubsSwitch.test.ts`.
+ * `even` (a clutter piece, its axes alike to `evenlyScaled`): the first axis's scale for all three, so that no two of them
+ * round apart.
  */
-function poseOf(m: readonly number[]): { yaw: number; pose: [number, number, number, number, number] | null } {
+function poseOf(m: readonly number[], even = false): { yaw: number; pose: [number, number, number, number, number] | null } {
   const at = (i: number): number => m[i] ?? 0;
   const lengths = [0, 4, 8].map((c) => Math.hypot(at(c), at(c + 1), at(c + 2)));
-  const [sx, sy, sz] = lengths.map(scaleOnLattice) as [number, number, number];
+  const [sx, sy, sz] = lengths.map((n) => scaleOnLattice(even ? lengths[0]! : n)) as [number, number, number];
   let yaw = yawOf(m), pitch = 0, roll = 0;
   if (lengths.every((n) => n > 0 && Number.isFinite(n))) {
     const unit = (i: number, column: number): number => at(i) / lengths[column]!;
@@ -2578,7 +2589,7 @@ export function recordOfLayout(l: Layout, name: string): CreatorLayoutRecord {
   const index = new Map<string, number>();
   const packs: PackRef[] = [];
   const poses: PoseRow[] = [];
-  const inactive: number[] = [];
+  const inactive: number[] = [], noCollision: number[] = [], clutter: number[] = [];
   const pieces: PieceRow[] = l.pieces.map((p, at) => {
     const key = p.content ? `pack ${canonicalJson(p.content)}` : p.asset;
     let i = index.get(key);
@@ -2589,11 +2600,13 @@ export function recordOfLayout(l: Layout, name: string): CreatorLayoutRecord {
       index.set(key, i);
     }
     // FX-1: a tilted or scaled piece's pose beside its row; a yaw-only piece at scale 1 writes its row alone, as before
-    const { yaw, pose } = poseOf(p.m);
+    const { yaw, pose } = poseOf(p.m, p.clutter === true);
     if (pose) poses.push([at, ...pose]);
     const row: PieceRow = [i, tenth(p.m[12]!), tenth(p.m[13]!), tenth(p.m[14]!), yaw];
     if (p.locked === true) row[5] = true;
     if (p.active === false) inactive.push(at);
+    if (p.collision === false) noCollision.push(at);
+    if (p.clutter === true) clutter.push(at);
     return row;
   });
   const spawns: SpawnRow[] = l.spawns.map((s) => {
@@ -2607,7 +2620,8 @@ export function recordOfLayout(l: Layout, name: string): CreatorLayoutRecord {
     schema: RECORD_SCHEMA, version, name: l.name?.trim() || name, base: baseText(l.base),
     // FCW-10: an authored map's reference beside its `content:<stem>` base; a retail base writes nothing more
     ...(isContentLayoutBase(l.base) ? { contentBase: { ref: { id: l.base.ref.id, version: l.base.ref.version, hash: l.base.ref.hash }, mapId: l.base.mapId } } : {}),
-    assets, pieces, ...(poses.length ? { poses } : {}), ...(inactive.length ? { inactive } : {}), spawns, ids,
+    assets, pieces, ...(poses.length ? { poses } : {}), ...(inactive.length ? { inactive } : {}),
+    ...(noCollision.length ? { noCollision } : {}), ...(clutter.length ? { clutter } : {}), spawns, ids,
   };
   if (l.hidden?.length) record.hidden = [...l.hidden];
   if (l.hiddenData?.length) record.hiddenData = [...l.hiddenData];
@@ -2725,6 +2739,7 @@ export function layoutOfRecord(r: AnyLayoutRecord): Layout {
   const poseRows: PoseRow[] = isV2(r) ? [] : r.poses ?? [];
   const poses = new Map<number, PoseRow>(poseRows.map((row): [number, PoseRow] => [row[0], row]));
   const inactive = new Set<number>(isV2(r) ? [] : r.inactive ?? []);
+  const noCollision = new Set<number>(isV2(r) ? [] : r.noCollision ?? []), clutter = new Set<number>(isV2(r) ? [] : r.clutter ?? []);
   const layout: Layout & Carry = {
     forge: LAYOUT_VERSION,
     base: baseOf(r.base, isV2(r) ? undefined : r.contentBase),
@@ -2737,6 +2752,8 @@ export function layoutOfRecord(r: AnyLayoutRecord): Layout {
         m: pose ? poseMatrix(x, y, z, yaw, pose) : [n0(c), 0, n0(-s), 0, 0, 1, 0, 0, n0(s), 0, n0(c), 0, x, y, z, 1],
         ...(locked === true ? { locked: true as const } : {}),
         ...(inactive.has(i) ? { active: false as const } : {}),
+        ...(noCollision.has(i) ? { collision: false as const } : {}),
+        ...(clutter.has(i) ? { clutter: true as const } : {}),
         ...ownId(ids?.pieces[i], ID_PREFIX.piece, i),
         ...(typeof asset === "string" ? {} : { content: cloneContent(asset) }),
       };
@@ -3305,15 +3322,40 @@ const isScale = (n: unknown): boolean => typeof n === "number" && Number.isFinit
  * `GIMBAL`: on the hundredth every |pitch| from 89.98 up; at 90 and -90 the canonical words above) has roll 0.
  * Version 3 is unchanged: its only whole degrees in that window are 90 and -90.
  */
-/** PR #6: null when a v3 record's `inactive` is absent or a list of 1..pieces piece indices, in order, each once. */
-function inactiveError(r: Record<string, unknown>): string | null {
-  if (r["inactive"] === undefined) return null;
-  const list = r["inactive"], pieces = r["pieces"] as unknown[];
-  if (!Array.isArray(list) || list.length === 0 || list.length > pieces.length) return "inactive is not a list of the pieces off at the load";
+/** The v3 record's lists of pieces with a flag of their own (`Piece.active`, `Piece.collision`, `Piece.clutter`), and what each lists. */
+const PIECE_LISTS = [["inactive", "off at the load"], ["noCollision", "with no collision"], ["clutter", "placed as clutter"]] as const;
+/** PR #6: null when each of `PIECE_LISTS` is absent or a list of 1..pieces piece indices, in order, each once; and the clutter's rules. */
+function pieceListsError(r: Record<string, unknown>): string | null {
+  for (const [field, what] of PIECE_LISTS) {
+    const why = pieceListError(r, field, what);
+    if (why) return why;
+  }
+  return clutterError(r);
+}
+
+/** A record's clutter pieces under a layout file's rules (`parsePiece`): no flag or content of their own, one scale on every axis. */
+function clutterError(r: Record<string, unknown>): string | null {
+  const clutter = new Set(r["clutter"] as number[] | undefined ?? []);
+  if (clutter.size === 0) return null;
+  const flagged = new Set([...(r["inactive"] as number[] | undefined ?? []), ...(r["noCollision"] as number[] | undefined ?? [])]);
+  const pieces = r["pieces"] as PieceRow[], assets = r["assets"] as RecordAsset[];
+  for (const i of clutter) {
+    if (flagged.has(i) || typeof assets[pieces[i]![0]] !== "string") return `piece ${i} is clutter: it has no active, collision or content of its own`;
+  }
+  for (const [i, , , sx, sy, sz] of r["poses"] as PoseRow[] | undefined ?? []) {
+    if (clutter.has(i) && (sx !== sy || sx !== sz)) return `piece ${i} is clutter: its scale is not one factor on every axis`;
+  }
+  return null;
+}
+
+function pieceListError(r: Record<string, unknown>, field: string, what: string): string | null {
+  if (r[field] === undefined) return null;
+  const list = r[field], pieces = r["pieces"] as unknown[];
+  if (!Array.isArray(list) || list.length === 0 || list.length > pieces.length) return `${field} is not a list of the pieces ${what}`;
   let last = -1;
   for (const [i, v] of list.entries()) {
-    if (!Number.isInteger(v) || (v as number) < 0 || (v as number) >= pieces.length) return `inactive ${i} names no piece`;
-    if ((v as number) <= last) return "inactive is not in piece order, each piece once";
+    if (!Number.isInteger(v) || (v as number) < 0 || (v as number) >= pieces.length) return `${field} ${i} names no piece`;
+    if ((v as number) <= last) return `${field} is not in piece order, each piece once`;
     last = v as number;
   }
   return null;
@@ -3372,7 +3414,7 @@ function checkV3(r: Record<string, unknown>, options: CheckRecordOptions): strin
     const whyStrict = strictObjectivesError(r["objectives"]) ?? objectivesError(r["objectives"]);
     if (whyStrict) return whyStrict;
   }
-  const whyIds = posesError(r, fine) ?? inactiveError(r) ?? idsError(r) ?? requiresError(r) ?? entityListsError(r, true) ?? entityIdsError(r);
+  const whyIds = posesError(r, fine) ?? pieceListsError(r) ?? idsError(r) ?? requiresError(r) ?? entityListsError(r, true) ?? entityIdsError(r);
   if (whyIds) return whyIds;
   if (r["mode"] !== undefined) {
     const whyMode = modeShapeError(r["mode"]);
@@ -3383,7 +3425,8 @@ function checkV3(r: Record<string, unknown>, options: CheckRecordOptions): strin
     const whyParams = entry.check?.(mode.params) ?? null;
     if (whyParams) return `mode ${mode.id}@${mode.version}: ${whyParams}`;
   }
-  return legacyCarryError(r);
+  // the record is sound by here, so it may be read: a script, a switch or a trigger on a clutter piece is found in the layout
+  return legacyCarryError(r) ?? (r["clutter"] === undefined ? null : clutterTargetRefusal(layoutOfRecord(r as unknown as CreatorLayoutRecord)));
 }
 
 /**
@@ -3622,15 +3665,8 @@ export function onlineCreatorLayoutRefusal(l: Layout | ContentLayout): Diagnosti
     ...placedRefusal(RECORD_CODES.onlineHiddenData, "movedData", Object.keys(l.movedData ?? {}).length, "map objects (this layout moves some of the map's)"),
     ...placedRefusal(RECORD_CODES.onlineHiddenData, "aiSoil", Object.keys(l.aiSoil ?? {}).length, "AI cells (this layout paints some of the map's)"),
     ...placedRefusal(RECORD_CODES.onlineHiddenData, "geometry", l.geometry ? 1 : 0, "edited world geometry (kept in this browser)"),
-    // A piece's node off at the load (`Piece.active`, 2026-11-24): the record's piece row has no place for it, so the room
-    // would open it on.
+    // A piece's node off at the load (`Piece.active`, 2026-11-24): the room does not compose it, so it would open it on.
     ...placedRefusal(RECORD_CODES.onlineHiddenData, "pieces", l.pieces.filter((p) => p.active === false).length, "props all shown (this layout hides some of its own)"),
-    // A piece's collision off (`Piece.collision`, 2026-12-01): the record's piece row has no place for it either, so the
-    // room would collide with it.
-    ...placedRefusal(RECORD_CODES.onlineHiddenData, "pieces", l.pieces.filter((p) => p.collision === false).length, "props all solid (this layout turns some collision off)"),
-    // A piece placed as clutter (`Piece.clutter`, 2026-12-01): the record's piece row has no place for it either, so the
-    // room would place it as a node.
-    ...placedRefusal(RECORD_CODES.onlineHiddenData, "pieces", l.pieces.filter((p) => p.clutter).length, "props all nodes (this layout places some as clutter)"),
     ...placedRefusal(RECORD_CODES.onlineSwitches, "switches", l.switches?.length ?? 0, "switches"),
     ...placedRefusal(RECORD_CODES.onlineTriggers, "triggers", l.triggers?.length ?? 0, "damage triggers on props"),
     // An ambient effect plays online (the owner, 2026-11-10: "make it ... such that they will load in online games"): the

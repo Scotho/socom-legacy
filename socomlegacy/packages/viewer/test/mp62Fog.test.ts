@@ -199,7 +199,7 @@ describe('the camera fog store: each writer alone (the design read (C), single w
 
   it('the named unknowns the store stands on', () => {
     expect(MP62_PARAMS_TRACK_READING).toBe('not built');
-    expect(CAMERA_PARAMS_SAVE_READING).toBe('called from no site');
+    expect(CAMERA_PARAMS_SAVE_READING).toBe('the base at the load, for init_lens_fx');
     expect(NO_CAMERA_KEY_READING).toBe('the store and the base unchanged');
     expect(MP62_SCRIPT_UNDER_LENS_READING).toBe('the lens animations stop and restart it');   // D3, re-levelled by the carry (research 456 s5)
   });
@@ -291,11 +291,11 @@ describe('the camera fog store: orders (the design read (C), O1-O11)', () => {
     p.restore(outdoors); expect(p.colour()).toEqual(TB62);
   });
 
-  it('O10 load; RestoreParams !G -> S as before the load (the load does not fill S, D4:L238262-238281)', () => {
+  it('O10 load; RestoreParams !G -> the new map\'s base: the load fills S in the place of init_lens_fx\'s save (CAMERA_PARAMS_SAVE_READING)', () => {
     const p = page(); p.load(map('MP62')); p.lensOn(outdoors); p.f.saveParams();
     p.load(map('MP5', B5)); expect(p.colour()).toEqual(B5);
-    expect(round(p.f.saved())).toEqual(TB62);
-    p.restore(outdoors); expect(p.colour()).toEqual(TB62);
+    expect(round(p.f.saved())).toEqual(B5);
+    p.lensOn(outdoors); p.restore(outdoors); expect(p.colour()).toEqual(B5);
   });
 
   it('O11 a load with no camera section: the store and the base unchanged (D4:L238263; NO_CAMERA_KEY_READING)', () => {
@@ -310,8 +310,8 @@ describe('the camera fog store: orders (the design read (C), O1-O11)', () => {
     const p = page(); p.load(map('MP64'));
     expect(p.lensOn(inLab)).toBe(true);
     expect(p.colour()).toEqual(TB62);
-    expect(p.restore(inLab)).toBe(true);   // S never saved: the page's starting colour (CAMERA_PARAMS_SAVE_READING)
-    expect(p.colour()).toEqual([1, 2, 3]);
+    expect(p.restore(inLab)).toBe(true);   // S is the base from the load (CAMERA_PARAMS_SAVE_READING)
+    expect(p.colour()).toEqual(B62);
   });
 });
 

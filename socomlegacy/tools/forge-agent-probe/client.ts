@@ -9,7 +9,9 @@ import { unexpectedToolEvent, observeClientEvidence, type ClientEvents } from '.
 /** Explicit in-memory debugging seam. The harness never includes this text in a report or saves it. */
 export interface ClientMessage { kind: 'warning' | 'agent-explanation'; text: string }
 
-export interface CliResult { exitCode: number | null; timedOut: boolean; outputError: boolean; clientError?: true; nonMcpTool?: true; clientEvents?: ClientEvents }
+/** LATER 3005: which path first set `outputError`, by a fixed name (never the child's text), so a red names its cause. */
+export type OutputErrorReason = 'DIALOGUE_FAILED' | 'CLIENT_ERROR_EVENT' | 'NON_MCP_TOOL' | 'EVENT_CALLBACK_FAILED' | 'STDOUT_LIMIT' | 'STDERR_LIMIT' | 'STDIN_ERROR';
+export interface CliResult { exitCode: number | null; timedOut: boolean; outputError: boolean; outputErrorReason?: OutputErrorReason; clientError?: true; nonMcpTool?: true; clientEvents?: ClientEvents }
 const execute = promisify(execFile);
 /** Fail closed on tool-bearing items; messages/reasoning are metadata, not permission to execute builtins. */
 export function isUnexpectedToolEvent(event: any): boolean {
@@ -67,7 +69,10 @@ export async function launchChild(options: { executable: string; args: string[];
     return new Promise<CliResult>((resolve, reject) => {
       const child = spawn(options.executable, options.args, { cwd: options.directory, env: options.env,
         windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
-      let timedOut = false, outputError = false, clientError = false, nonMcpTool = false, bytes = 0, partial = '', stderrPartial = '', settled = false;
+      let timedOut = false, clientError = false, nonMcpTool = false, bytes = 0, partial = '', stderrPartial = '', settled = false;
+      // The first path to fail the run names it (LATER 3005); `outputError` is whether any did.
+      let outputErrorReason: OutputErrorReason | undefined;
+      const fail = (reason: OutputErrorReason): void => { outputErrorReason ??= reason; };
       const clientEvents: ClientEvents = { jsonLines: 0, nonJsonLines: 0, unexpectedEvents: 0, warningEvents: 0 };
       let killing: Promise<void> | undefined;
       const stop = (): void => {
@@ -84,7 +89,7 @@ export async function launchChild(options: { executable: string; args: string[];
       const dialogue = (line: string): void => {
         if (!options.dialogue) return;
         void options.dialogue(line).then(reply => { if (reply !== undefined && !child.stdin.destroyed) child.stdin.write(reply + '\n'); },
-          () => { outputError = true; stop(); });
+          () => { fail('DIALOGUE_FAILED'); stop(); });
       };
       const consume = (line: string, active: boolean): void => {
         if (!line.trim()) return;
@@ -93,7 +98,7 @@ export async function launchChild(options: { executable: string; args: string[];
           const event = JSON.parse(line);
           clientEvents.jsonLines++;
           observeClientEvidence(clientEvents, event);
-          if (event.type === 'error' || event.type === 'turn.failed' || event.is_error === true) { outputError = true; clientError = true; }
+          if (event.type === 'error' || event.type === 'turn.failed' || event.is_error === true) { fail('CLIENT_ERROR_EVENT'); clientError = true; }
           const unexpected = unexpectedToolEvent(event);
           // Codex maps nonfatal config warnings/deprecations to ErrorItem, with status Running; fatal errors
           // are top-level error/turn.failed. Pinned source: openai/codex@970111f6cb62cc02fe36a82ea7d71b37a2889c97
@@ -101,7 +106,7 @@ export async function launchChild(options: { executable: string; args: string[];
           // https://github.com/openai/codex/blob/970111f6cb62cc02fe36a82ea7d71b37a2889c97/codex-rs/exec/src/event_processor_with_jsonl_output.rs#L389
           if (unexpected?.kind === 'ERROR_ITEM') { clientEvents.warningEvents++; clientEvents.firstWarning ??= unexpected; }
           else if (unexpected) { clientEvents.unexpectedEvents++; clientEvents.firstUnexpected ??= unexpected;
-            outputError = true; nonMcpTool = true; if (active) stop(); }
+            fail('NON_MCP_TOOL'); nonMcpTool = true; if (active) stop(); }
           if (!unexpected || unexpected.kind === 'ERROR_ITEM') {
             try {
               options.onEvent?.(event);
@@ -109,13 +114,13 @@ export async function launchChild(options: { executable: string; args: string[];
                 const text = event.item.message ?? event.item.text;
                 if (typeof text === 'string') options.onMessage?.({ kind: event.item.type === 'error' ? 'warning' : 'agent-explanation', text: text.slice(0, 12_000) });
               }
-            } catch { outputError = true; if (active) stop(); }
+            } catch { fail('EVENT_CALLBACK_FAILED'); if (active) stop(); }
           }
         } catch { clientEvents.nonJsonLines++; /* Human output is not acceptance evidence. */ }
       };
       child.stdout.on('data', (chunk: Buffer) => {
         bytes += chunk.length;
-        if (bytes > 8 * 1024 * 1024) { outputError = true; stop(); return; }
+        if (bytes > 8 * 1024 * 1024) { fail('STDOUT_LIMIT'); stop(); return; }
         partial += chunk.toString('utf8');
         const lines = partial.split('\n'); partial = lines.pop() ?? '';
         for (const line of lines) consume(line, true);
@@ -123,7 +128,7 @@ export async function launchChild(options: { executable: string; args: string[];
       // Never log stderr: OAuth URL parsing is private, bounded and never becomes durable output.
       child.stderr.on('data', (chunk: Buffer) => {
         bytes += chunk.length;
-        if (bytes > 8 * 1024 * 1024) { outputError = true; stop(); return; }
+        if (bytes > 8 * 1024 * 1024) { fail('STDERR_LIMIT'); stop(); return; }
         if (!options.dialogue) return;
         stderrPartial += chunk.toString('utf8');
         const lines = stderrPartial.split('\n'); stderrPartial = lines.pop() ?? '';
@@ -132,11 +137,15 @@ export async function launchChild(options: { executable: string; args: string[];
       child.on('error', error => { cleanup(); if (!settled) { settled = true; reject(setupError('CLIENT_LAUNCH', 'CLIENT_LAUNCH_FAILED', error)); } });
       child.on('close', async code => {
         cleanup(); if (partial.trim()) consume(partial, false); await killing;
-        if (!settled) { settled = true; resolve({ exitCode: code, timedOut, outputError, clientEvents,
+        if (!settled) { settled = true; resolve({ exitCode: code, timedOut, outputError: outputErrorReason !== undefined,
+          ...(outputErrorReason ? { outputErrorReason } : {}), clientEvents,
           ...(clientError ? { clientError: true as const } : {}), ...(nonMcpTool ? { nonMcpTool: true as const } : {}) }); }
       });
-      child.stdin.on('error', () => { outputError = true; });
-      if (!options.dialogue) child.stdin.end(options.prompt);
+      child.stdin.on('error', () => { fail('STDIN_ERROR'); });
+      // LATER 3005: an empty prompt is no write. A zero-length write is still a write: if this thread is held past the
+      // child's exit it meets a closed pipe (EPIPE) and failed a run that had nothing to deliver. Closing stdin alone
+      // cannot fail here. A prompt that cannot be delivered stays an output error (STDIN_ERROR).
+      if (!options.dialogue) { if (options.prompt) child.stdin.end(options.prompt); else child.stdin.end(); }
       if (options.signal?.aborted) abort();
     });
 }

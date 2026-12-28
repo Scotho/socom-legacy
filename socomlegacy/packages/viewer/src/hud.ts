@@ -1,4 +1,9 @@
+import { xboxGameHost } from './xboxGameHost';
+import { HudDrawLists, readsHudSizes } from './hudDrawLists';
 import { HudFrameStorage } from './hudFrameStorage';
+import { crispAtlas } from './hudText';
+import { crispSample } from './hudTextNode';
+import { observeHudSmoothing } from './hudPreferences';
 import {
   HudState,
 } from './hudState';
@@ -48,7 +53,7 @@ import {
   hdTextures,
 } from './hdTexturePack';
 import {
-  PS2_H, WHITE, hudPass, GS_SAMPLE_OFFSET,
+  PS2_H, WHITE, GS_SAMPLE_OFFSET,
 } from './hudLayout';
 import type {
   HudQuad, HudTri,
@@ -92,10 +97,21 @@ export class Hud extends HudState {
   /** WM-DATA-FEED's capture (a test instrument, `./killFeed` `seatKillFeedPreview`): a development build's `?devmode` only. */
   constructor() { super(); if (import.meta.env.DEV) seatKillFeedPreview(this, MESSAGE_SCALE); }
   /** Test-room-only browser experiment (research 260); state and layout boxes remain the original's. */
-  setExperimentalSampling(settings: UiSamplingSettings): void { this.sampling.set(settings); }
+  setExperimentalSampling(settings: UiSamplingSettings): void {
+    this.sampling.set(settings);
+    this.updateFontSampling();
+  }
+  private unwatchFont?: () => void;
+  private smooth = true;
+  private readonly glyphBatches: ((smooth: boolean) => void)[] = [];
+  private updateFontSampling(): void {
+    for (const update of this.glyphBatches) update(this.smooth && !this.sampling.settings.enabled);
+  }
   private readonly scene = new Scene();
   private readonly camera = new OrthographicCamera(0, 1, 0, 1, -1, 1);
   private batches = new Map<string, Batch>();
+  private readonly drawLists = xboxGameHost() ? new HudDrawLists() : null;
+  private bitmapSizes: ReturnType<Hud['sizes']> | null = null;
   private readonly frameStorage = new HudFrameStorage();
   private shapes: Shapes[] = [];
   private maps = new Map<string, { texture: DataTexture; size: { width: number; height: number } }>();
@@ -108,6 +124,10 @@ export class Hud extends HudState {
   protected build(): void {
     this.clear();
     if (!this.base) return;
+    this.unwatchFont = observeHudSmoothing(enabled => {
+      this.smooth = enabled;
+      this.updateFontSampling();
+    });
     const bitmaps: HudBitmaps = { ...this.extra, ...this.base };
     // The draw order: the round screens' background and panels, the panels, what sits on them, the compass, the
     // prompt, the text last.
@@ -149,16 +169,21 @@ export class Hud extends HudState {
     this.last = now;
     renderer.getDrawingBufferSize(this.size);
     this.frame = { width: this.size.x, height: this.size.y };
-    if ((!this.on && !this.model.spectator) || this.batches.size === 0) return;   // PAR-48: a view draws alone
+    if ((!this.on && !this.model.spectator) || this.batches.size === 0) {
+      this.drawnGroups = 0;
+      return;   // PAR-48: a view draws alone
+    }
     this.sampling.apply(this.textures);
     const { width, height } = this.frame;
     this.camera.left = 0; this.camera.right = width; this.camera.top = 0; this.camera.bottom = height;
     this.camera.updateProjectionMatrix();
-    const { quads: all, tris } = hudPass(this.frame, this.model, this.sizes(), this.timing(), this.tacOpen, this.overlay, this.presentation, this.frameStorage);
+    // Rebuild the dictionary only on a bitmap change. Custom drawers still receive fresh dictionaries.
+    const shared = this.drawLists ? (this.bitmapSizes ??= this.sizes()) : null;
+    const { quads: all, tris } = this.drawPass(this.frameStorage, shared && readsHudSizes(this.overlay) ? shared : this.sizes());
     const chipDrawer = hudChipDrawer();
-    if (chipDrawer) all.push(...chipDrawer(this.frame, this.sizes()));   // WM-PACKS-CHIP: the pack's chip over all, layer 1 (an adaptation)
-    const byKey = new Map<string, HudQuad[]>();
-    for (const q of all) {
+    if (chipDrawer) all.push(...chipDrawer(this.frame, shared && readsHudSizes(chipDrawer) ? shared : this.sizes()));   // WM-PACKS-CHIP: the pack's chip over all, layer 1 (an adaptation)
+    const byKey = this.drawLists?.collect(all) ?? new Map<string, HudQuad[]>();
+    if (!this.drawLists) for (const q of all) {
       const key = `${q.layer ?? 0}:${q.texture}`;
       const list = byKey.get(key);
       if (list) list.push(q); else byKey.set(key, [q]);
@@ -299,7 +324,22 @@ export class Hud extends HudState {
     material.vertexColors = false;
     // The GS's MODULATE: the texel times the vertex colour, alpha included, blended over the frame. The colour may go
     // over 1 (the action pulse's green peak, 160/128: 24 + 80), and the GS clamps.
-    material.colorNode = vec4(textureNode(map, uv()).mul(vertexColor())).clamp(0, 1);
+    const plain = vec4(textureNode(map, uv()).mul(vertexColor())).clamp(0, 1);
+    material.colorNode = plain;
+    const glyph = crispAtlas(name);
+    if (glyph) {
+      // Keep the atlas available to sampler inspection even before the shader function is built.
+      material.map = map;
+      const crisp = vec4(crispSample(map, glyph === 2).mul(vertexColor())).clamp(0, 1);
+      const update = (smooth: boolean) => {
+        const node = smooth ? crisp : plain;
+        if (material.colorNode === node) return;
+        material.colorNode = node;
+        material.needsUpdate = true;
+      };
+      this.glyphBatches.push(update);
+      update(this.smooth && !this.sampling.settings.enabled);
+    }
     material.transparent = true;
     material.depthTest = false;
     material.depthWrite = false;
@@ -318,6 +358,11 @@ export class Hud extends HudState {
   }
 
   protected clear(): void {
+    this.drawLists?.clear();
+    this.bitmapSizes = null;
+    this.unwatchFont?.();
+    this.unwatchFont = undefined;
+    this.glyphBatches.length = 0;
     this.frameStorage.clear();
     this.sampling.clear();
     for (const b of [...this.batches.values(), ...this.shapes]) { this.scene.remove(b.mesh); b.geometry.dispose(); }

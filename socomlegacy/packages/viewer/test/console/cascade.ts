@@ -114,6 +114,8 @@ export function words(v: string): string[] {
 }
 
 export const PAGE_RULES = rulesOf(PAGE);
+/** The sign-in sheet's own rules (LATER 2966): the page loads them after console.css's, unlayered, and they outrank its phone rules. */
+export const SIGNIN_RULES = rulesOf(read('../../src/console/signIn.css'));
 /** The cascade's tiers, strongest first: the page's unlayered rules, the cx layer, the page's `s2u.base` rules. */
 export const TIERS: Rule[][] = [PAGE_RULES.filter((r) => !r.layered), rulesOf(DS, [], true), PAGE_RULES.filter((r) => r.layered)];
 export const declIn = (body: string, prop: string): string | null => {

@@ -1,0 +1,11 @@
+# EPH script (tools/eph/script.ts grammar). H337 stage A ON r0004, STAGE A RUN (walk tests 1-3: the step east 360 ms; walk test 3 stood at (956.74, -140.26, 694.11)): to the stand, face +x, then look-down HELD to the aim limit for the whole tail (90 s) -- the eye polled every vsync by the LOCAL camera columns.
+# Starts from the EPH bench state 5 on r0004 (M51 insertion, standing, facing +z). PCSX2 alone (probe.ts), the LOCAL camera columns.
+500 rleft 1
+2080 rleft 0
+2500 lup 1
+5150 lup 0
+5600 rright 1
+6450 rright 0
+6800 lup 1
+7160 lup 0
+7600 rdown 1

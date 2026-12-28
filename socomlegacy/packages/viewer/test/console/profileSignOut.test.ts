@@ -9,8 +9,8 @@ import { createState, OVERLAY_LOCK_WORDS, profileItems, type ConsolePageReads } 
  * LR-4 (the launcher redesign plan, the row "Profile": "Sign out (the confirm with 'forget this device'); the signed-out
  * and in-game lock lines kept"): held, not redrawn -- Profile's list is LR-1's item drawing (`render/home.ts`), the
  * confirm is `render/overlay.ts`'s. Signed in, Sign out last, its confirm No first, then Yes, then "forget this device"
- * when the session offers it (OT.R61), Yes-and-forget asking the session to forget; signed out, Sign in in its seat and
- * the Service record's own Sign in; over a game, the game's or the round's lock line on Sign out and on Profiles, the row
+ * when the session offers it (OT.R61), Yes-and-forget asking the session to forget; signed out, the Service record's own
+ * Sign in (LATER 292: no Sign in row in Sign out's seat; the account button's menu keeps one); over a game, the game's or the round's lock line on Sign out and on Profiles, the row
  * disabled and its act the lock's. A browser adaptation.
  */
 function setup(o: { signed?: boolean; forgets?: boolean; page?: ConsolePageReads } = {}) {
@@ -37,10 +37,10 @@ describe('Profile: Sign out and the lock lines, held (LR-4)', () => {
     expect([it[4]!.sub, it[4]!.act, it[4]!.disabled ?? false]).toEqual(['Your memory card is not changed', 'signout', false]);
   });
 
-  it('signed out: Sign in in Sign out\'s seat; the Service record asks to sign in', () => {
+  it('signed out: no Sign out and no Sign in row (LATER 292); the Service record asks to sign in', () => {
     const { S, A } = setup({ signed: false });
     const it = profileItems(S, A);
-    expect([it[4]!.title, it[4]!.act]).toEqual(['Sign in', 'signin']);
+    expect(it.map((x) => x.title)).toEqual(['Service record', 'Replays', 'Loadouts', 'Profiles']);
     expect([it[0]!.sub, it[0]!.act]).toEqual(['Sign in to see your record', 'signin']);
   });
 

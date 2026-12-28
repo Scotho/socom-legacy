@@ -1,3 +1,4 @@
+import { MENU_STEP_CLAMP_READING } from '../clock/uiClock';
 import type { DialogDesign } from '../dialog';
 import { composeScreen, type UiDrawItem } from '../compositor/drawList';
 import { FULL_FADE } from '../compositor/frame';
@@ -27,8 +28,11 @@ export const MENU_KEYWORDS = {
 
 /** The fader quad's opaque alpha (128.0, `0x43000000`: D:L262279, D:L264670-264673): the tick's branch test. */
 export const FADER_OPAQUE_ALPHA = 128;
-/** The step the shell hands scripts, the fader and the widgets: `min(dt, 0.05)` (D:L262270-262273). */
-export const MENU_STEP_CLAMP = f32(0.05);
+/**
+ * The step the shell hands scripts, the fader and the widgets: `min(dt, 0.1)`, r0004's clamp (`MENU_STEP_CLAMP_READING`,
+ * `r0004:0x003836a0` D4:L284435-284437). r0001's `min(dt, 0.05)` (D:L262270-262273): r0001, superseded by r0004 (OT.R97).
+ */
+export const MENU_STEP_CLAMP = f32(MENU_STEP_CLAMP_READING);
 /** The countdown's first value: three frames hide the backplane, a fourth dispatches (D:L262395, D:L262450-262456). */
 export const MENU_SWITCH_COUNTDOWN = 3;
 

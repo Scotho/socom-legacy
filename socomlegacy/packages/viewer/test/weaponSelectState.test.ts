@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { RdrNode } from '@s2u/archive';
-import { arsenalOf, ITEM, type Loadout } from '@s2u/scene';
+import { arsenalOf, EMPTY_ITEM, ITEM, type Loadout } from '@s2u/scene';
 import {
-  CATEGORY_RING, canOpen, cards, categoryName, closedMenu, reset, SPECTATE_KIT_CHANGE_OWNER, step, type MenuContext, type MenuInput,
+  CATEGORY_RING, EMPTY_SLOT_PICKER_ITEM_READING, canOpen, cards, categoryName, closedMenu, reset, SPECTATE_KIT_CHANGE_OWNER, step, type MenuContext, type MenuInput,
   type MenuState,
 } from '../src/weaponSelectState';
 
@@ -83,6 +83,13 @@ describe('WEAPON EXCHANGE, state by state (research 94 §B4)', () => {
     expect(drive(seal, down, 'down').item).toBe(54);                         // wraps inside the category
     const side = drive(seal, closedMenu(kit(54, 15, 121, 126, 194)), 'inventory', 'down', 'action');
     expect([side.category, side.item, drive(seal, side, 'down').item]).toEqual(['pistol', 15, 15]);  // M9, 226 refused
+  });
+
+  it('S3 on an empty slot: the picker opens on ALL at item 0x7b, the Mark141 (r0004 0x0023d540 D4:L94359; r0001 0x79, the M67, D:L88003, superseded by r0004, OT.R97)', () => {
+    expect(EMPTY_SLOT_PICKER_ITEM_READING).toBe(0x7b);
+    const s = drive(seal, closedMenu(kit(54, 15, 121, EMPTY_ITEM, 194)), 'inventory', 'down', 'down', 'down', 'action');
+    expect([s.screen, s.slot, s.category, s.item]).toEqual(['picker', 3, 'all', 0x7b]);
+    expect(s.item).not.toBe(0x79);                                           // r0001's start, superseded
   });
 
   it('S3: Left/Right walk the ring, skipping empty categories and LAUNCHED without a launcher', () => {

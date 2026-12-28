@@ -84,7 +84,7 @@ describe("FX fold: a layout member needs a contract range with the 0.2.0 floor",
   });
 
   it("reads what buildMapPack builds: it states MAP_PACK_CONTRACT, ^0.2.0, and passes the floor", async () => {
-    const b = await buildMapPack({ id: "craig.crate-yard", version: "1.0.0", name: "Crate Yard", layout: discLayout() });
+    const b = await buildMapPack({ id: "scotho.crate-yard", version: "1.0.0", name: "Crate Yard", layout: discLayout() });
     expect(codes(b)).toEqual([]);
     if (!b.ok) throw new Error("the map pack did not build");
     expect(b.manifest.contract).toBe(MAP_PACK_CONTRACT);

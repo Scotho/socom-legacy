@@ -1,0 +1,671 @@
+{
+ "what": "SHADE-RAMP-FIXTURE: MP81 (Chain Reaction) frames measured from the ORIGINAL running (r0004, PCSX2, PINE read-only, per logic tick). Numbers only; no game file content.",
+ "source": "SHADE-TRACE-MP81-RAMP-r0004 (csv/wrun1.csv, e1.csv, w3.csv)",
+ "columns": {
+  "fc": "frame counter",
+  "feet_hex": "body+0x1c feet x,y,z as raw IEEE-754 f32 bits (hex), read the SAME tick",
+  "cell_word": "body+0xe4 whole (the located cell, written from the feet of the tick BEFORE: one-tick lag)",
+  "submap": "cell word bits 0-5",
+  "cx": "cell x on that sub-map",
+  "cz": "cell z on that sub-map",
+  "byte": "u8 [u32[body+0x28]+0xa0], the shade byte the same tick"
+ },
+ "note": "The located cell and the byte at row n come from the feet at row n-1 (SHADE-TRACE-A-r0004 addendum: one-tick lag). Rows are consecutive ticks within each set.",
+ "sets": [
+  {
+   "label": "ramp-run-down: the PORT alternates map 0/4 here; the ORIGINAL holds map 4, byte 42",
+   "file": "wrun1.csv",
+   "rows": [
+    {
+     "fc": 15048,
+     "feet_hex": [
+      "0x448de789",
+      "0x43792500",
+      "0x447d54d1"
+     ],
+     "cell_word": "0x00400404",
+     "submap": 4,
+     "cx": 16,
+     "cz": 8,
+     "byte": 42
+    },
+    {
+     "fc": 15049,
+     "feet_hex": [
+      "0x448da28e",
+      "0x43792500",
+      "0x447d6598"
+     ],
+     "cell_word": "0x00400404",
+     "submap": 4,
+     "cx": 16,
+     "cz": 8,
+     "byte": 42
+    },
+    {
+     "fc": 15050,
+     "feet_hex": [
+      "0x448d5db7",
+      "0x43792500",
+      "0x447d7657"
+     ],
+     "cell_word": "0x00400404",
+     "submap": 4,
+     "cx": 16,
+     "cz": 8,
+     "byte": 42
+    },
+    {
+     "fc": 15051,
+     "feet_hex": [
+      "0x448d18c9",
+      "0x43792500",
+      "0x447d87f0"
+     ],
+     "cell_word": "0x00400404",
+     "submap": 4,
+     "cx": 16,
+     "cz": 8,
+     "byte": 42
+    },
+    {
+     "fc": 15052,
+     "feet_hex": [
+      "0x448cd3ff",
+      "0x43792500",
+      "0x447d9980"
+     ],
+     "cell_word": "0x004003c4",
+     "submap": 4,
+     "cx": 15,
+     "cz": 8,
+     "byte": 42
+    },
+    {
+     "fc": 15053,
+     "feet_hex": [
+      "0x448c8f28",
+      "0x43792500",
+      "0x447daa3f"
+     ],
+     "cell_word": "0x004003c4",
+     "submap": 4,
+     "cx": 15,
+     "cz": 8,
+     "byte": 42
+    },
+    {
+     "fc": 15054,
+     "feet_hex": [
+      "0x448c4a38",
+      "0x43792500",
+      "0x447db95a"
+     ],
+     "cell_word": "0x004003c4",
+     "submap": 4,
+     "cx": 15,
+     "cz": 8,
+     "byte": 42
+    },
+    {
+     "fc": 15055,
+     "feet_hex": [
+      "0x448c0529",
+      "0x43792500",
+      "0x447dc5fe"
+     ],
+     "cell_word": "0x004003c4",
+     "submap": 4,
+     "cx": 15,
+     "cz": 8,
+     "byte": 42
+    },
+    {
+     "fc": 15056,
+     "feet_hex": [
+      "0x448bbfd4",
+      "0x43780400",
+      "0x447dcf5d"
+     ],
+     "cell_word": "0x004003c4",
+     "submap": 4,
+     "cx": 15,
+     "cz": 8,
+     "byte": 42
+    },
+    {
+     "fc": 15057,
+     "feet_hex": [
+      "0x448b7a87",
+      "0x4375ce00",
+      "0x447dd499"
+     ],
+     "cell_word": "0x00480384",
+     "submap": 4,
+     "cx": 14,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 15058,
+     "feet_hex": [
+      "0x448b353a",
+      "0x43739800",
+      "0x447dd9d5"
+     ],
+     "cell_word": "0x00480384",
+     "submap": 4,
+     "cx": 14,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 15059,
+     "feet_hex": [
+      "0x448aefed",
+      "0x43716400",
+      "0x447ddf11"
+     ],
+     "cell_word": "0x00480384",
+     "submap": 4,
+     "cx": 14,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 15060,
+     "feet_hex": [
+      "0x448aaa7c",
+      "0x436f2c00",
+      "0x447de44f"
+     ],
+     "cell_word": "0x00480384",
+     "submap": 4,
+     "cx": 14,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 15061,
+     "feet_hex": [
+      "0x448a650b",
+      "0x436cf500",
+      "0x447de98d"
+     ],
+     "cell_word": "0x00480344",
+     "submap": 4,
+     "cx": 13,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 15062,
+     "feet_hex": [
+      "0x448a1fbe",
+      "0x436abf00",
+      "0x447deec9"
+     ],
+     "cell_word": "0x00480344",
+     "submap": 4,
+     "cx": 13,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 15063,
+     "feet_hex": [
+      "0x4489da71",
+      "0x43688a00",
+      "0x447df405"
+     ],
+     "cell_word": "0x00480344",
+     "submap": 4,
+     "cx": 13,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 15064,
+     "feet_hex": [
+      "0x44899500",
+      "0x43665400",
+      "0x447df943"
+     ],
+     "cell_word": "0x00480344",
+     "submap": 4,
+     "cx": 13,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 15065,
+     "feet_hex": [
+      "0x44894fb0",
+      "0x43641d00",
+      "0x447dfdac"
+     ],
+     "cell_word": "0x00480344",
+     "submap": 4,
+     "cx": 13,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 15066,
+     "feet_hex": [
+      "0x44890a3c",
+      "0x4361e600",
+      "0x447e0217"
+     ],
+     "cell_word": "0x00480304",
+     "submap": 4,
+     "cx": 12,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 15067,
+     "feet_hex": [
+      "0x4488c4ec",
+      "0x435fb000",
+      "0x447e0680"
+     ],
+     "cell_word": "0x00480304",
+     "submap": 4,
+     "cx": 12,
+     "cz": 9,
+     "byte": 42
+    }
+   ]
+  },
+  {
+   "label": "roof-standing near the map-0/map-4 tie: the ORIGINAL holds map 4, byte 42",
+   "file": "e1.csv",
+   "rows": [
+    {
+     "fc": 16151,
+     "feet_hex": [
+      "0x44b01322",
+      "0x43792500",
+      "0x447e40bb"
+     ],
+     "cell_word": "0x00480ac4",
+     "submap": 4,
+     "cx": 43,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 16152,
+     "feet_hex": [
+      "0x44b01322",
+      "0x43792500",
+      "0x447e40bb"
+     ],
+     "cell_word": "0x00480ac4",
+     "submap": 4,
+     "cx": 43,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 16153,
+     "feet_hex": [
+      "0x44b01e93",
+      "0x43792500",
+      "0x447e3f13"
+     ],
+     "cell_word": "0x00480ac4",
+     "submap": 4,
+     "cx": 43,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 16154,
+     "feet_hex": [
+      "0x44b03576",
+      "0x43792500",
+      "0x447e3bc4"
+     ],
+     "cell_word": "0x00480ac4",
+     "submap": 4,
+     "cx": 43,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 16155,
+     "feet_hex": [
+      "0x44b05118",
+      "0x43792500",
+      "0x447e37c5"
+     ],
+     "cell_word": "0x00480b04",
+     "submap": 4,
+     "cx": 44,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 16156,
+     "feet_hex": [
+      "0x44b06cba",
+      "0x43792500",
+      "0x447e33c6"
+     ],
+     "cell_word": "0x00480b04",
+     "submap": 4,
+     "cx": 44,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 16157,
+     "feet_hex": [
+      "0x44b08873",
+      "0x43792500",
+      "0x447e2fc4"
+     ],
+     "cell_word": "0x00480b04",
+     "submap": 4,
+     "cx": 44,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 16158,
+     "feet_hex": [
+      "0x44b0a42c",
+      "0x43792500",
+      "0x447e2bc2"
+     ],
+     "cell_word": "0x00480b04",
+     "submap": 4,
+     "cx": 44,
+     "cz": 9,
+     "byte": 42
+    },
+    {
+     "fc": 16159,
+     "feet_hex": [
+      "0x44b0b20d",
+      "0x43792500",
+      "0x447e29c0"
+     ],
+     "cell_word": "0x00480b04",
+     "submap": 4,
+     "cx": 44,
+     "cz": 9,
+     "byte": 42
+    }
+   ]
+  },
+  {
+   "label": "lower west flights on sub-maps 2/3: the ORIGINAL byte 84",
+   "file": "w3.csv",
+   "rows": [
+    {
+     "fc": 15012,
+     "feet_hex": [
+      "0x448320d0",
+      "0x42f00200",
+      "0x4484b9cb"
+     ],
+     "cell_word": "0x00680143",
+     "submap": 3,
+     "cx": 5,
+     "cz": 13,
+     "byte": 84
+    },
+    {
+     "fc": 15013,
+     "feet_hex": [
+      "0x448320d0",
+      "0x42f00200",
+      "0x4484b9cb"
+     ],
+     "cell_word": "0x00680143",
+     "submap": 3,
+     "cx": 5,
+     "cz": 13,
+     "byte": 84
+    },
+    {
+     "fc": 15014,
+     "feet_hex": [
+      "0x448321af",
+      "0x42f00200",
+      "0x4484ae5a"
+     ],
+     "cell_word": "0x00680143",
+     "submap": 3,
+     "cx": 5,
+     "cz": 13,
+     "byte": 84
+    },
+    {
+     "fc": 15015,
+     "feet_hex": [
+      "0x44832327",
+      "0x42f00200",
+      "0x44849774"
+     ],
+     "cell_word": "0x00680143",
+     "submap": 3,
+     "cx": 5,
+     "cz": 13,
+     "byte": 84
+    },
+    {
+     "fc": 15016,
+     "feet_hex": [
+      "0x448324ef",
+      "0x42f00200",
+      "0x44847bb6"
+     ],
+     "cell_word": "0x00680143",
+     "submap": 3,
+     "cx": 5,
+     "cz": 13,
+     "byte": 84
+    },
+    {
+     "fc": 15017,
+     "feet_hex": [
+      "0x448326b5",
+      "0x42f00200",
+      "0x4484600f"
+     ],
+     "cell_word": "0x00680143",
+     "submap": 3,
+     "cx": 5,
+     "cz": 13,
+     "byte": 84
+    },
+    {
+     "fc": 15018,
+     "feet_hex": [
+      "0x4483287b",
+      "0x42f00200",
+      "0x44844468"
+     ],
+     "cell_word": "0x00680143",
+     "submap": 3,
+     "cx": 5,
+     "cz": 13,
+     "byte": 84
+    },
+    {
+     "fc": 15019,
+     "feet_hex": [
+      "0x44832a43",
+      "0x42f00200",
+      "0x448428aa"
+     ],
+     "cell_word": "0x00680143",
+     "submap": 3,
+     "cx": 5,
+     "cz": 13,
+     "byte": 84
+    },
+    {
+     "fc": 15020,
+     "feet_hex": [
+      "0x44832c0a",
+      "0x42f00200",
+      "0x44840cf2"
+     ],
+     "cell_word": "0x00680143",
+     "submap": 3,
+     "cx": 5,
+     "cz": 13,
+     "byte": 84
+    },
+    {
+     "fc": 15021,
+     "feet_hex": [
+      "0x44832dd0",
+      "0x42f00200",
+      "0x4483f14b"
+     ],
+     "cell_word": "0x00680143",
+     "submap": 3,
+     "cx": 5,
+     "cz": 13,
+     "byte": 84
+    },
+    {
+     "fc": 15022,
+     "feet_hex": [
+      "0x44832f96",
+      "0x42f00200",
+      "0x4483d59f"
+     ],
+     "cell_word": "0x00680143",
+     "submap": 3,
+     "cx": 5,
+     "cz": 13,
+     "byte": 84
+    },
+    {
+     "fc": 15023,
+     "feet_hex": [
+      "0x4483315c",
+      "0x42f00200",
+      "0x4483b9f3"
+     ],
+     "cell_word": "0x00600182",
+     "submap": 2,
+     "cx": 6,
+     "cz": 12,
+     "byte": 84
+    },
+    {
+     "fc": 15024,
+     "feet_hex": [
+      "0x44833324",
+      "0x42ef0200",
+      "0x44839e35"
+     ],
+     "cell_word": "0x00600182",
+     "submap": 2,
+     "cx": 6,
+     "cz": 12,
+     "byte": 84
+    },
+    {
+     "fc": 15025,
+     "feet_hex": [
+      "0x448334c1",
+      "0x42ed3600",
+      "0x44838275"
+     ],
+     "cell_word": "0x00600182",
+     "submap": 2,
+     "cx": 6,
+     "cz": 12,
+     "byte": 84
+    },
+    {
+     "fc": 15026,
+     "feet_hex": [
+      "0x4483365e",
+      "0x42eb6e00",
+      "0x448366ba"
+     ],
+     "cell_word": "0x00600182",
+     "submap": 2,
+     "cx": 6,
+     "cz": 12,
+     "byte": 84
+    },
+    {
+     "fc": 15027,
+     "feet_hex": [
+      "0x448337fa",
+      "0x42e9a400",
+      "0x44834b0b"
+     ],
+     "cell_word": "0x006001c2",
+     "submap": 2,
+     "cx": 7,
+     "cz": 12,
+     "byte": 84
+    },
+    {
+     "fc": 15028,
+     "feet_hex": [
+      "0x44833996",
+      "0x42e7dc00",
+      "0x44832f62"
+     ],
+     "cell_word": "0x006001c2",
+     "submap": 2,
+     "cx": 7,
+     "cz": 12,
+     "byte": 84
+    },
+    {
+     "fc": 15029,
+     "feet_hex": [
+      "0x44833b09",
+      "0x42e61400",
+      "0x448313a5"
+     ],
+     "cell_word": "0x006001c2",
+     "submap": 2,
+     "cx": 7,
+     "cz": 12,
+     "byte": 84
+    },
+    {
+     "fc": 15030,
+     "feet_hex": [
+      "0x44833c7c",
+      "0x42e44800",
+      "0x4482f7e8"
+     ],
+     "cell_word": "0x006001c2",
+     "submap": 2,
+     "cx": 7,
+     "cz": 12,
+     "byte": 84
+    },
+    {
+     "fc": 15031,
+     "feet_hex": [
+      "0x44833def",
+      "0x42e27e00",
+      "0x4482dc25"
+     ],
+     "cell_word": "0x006001c2",
+     "submap": 2,
+     "cx": 7,
+     "cz": 12,
+     "byte": 84
+    }
+   ]
+  }
+ ]
+}

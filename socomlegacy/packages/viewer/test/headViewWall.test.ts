@@ -11,7 +11,7 @@ import { simMapFromBytes } from '../src/simMap';
 import { packGround, TICK, WalkMode, type GroundData, type Stance } from '../src/walk';
 
 /**
- * OBF-1 (OBF.R1, Craig 2026-10-30; Trello TUz6s1uo, Frostfire by the yellow catwalk and the tank): no seeing or shooting
+ * OBF-1 (OBF.R1, Scotho 2026-10-30; Trello TUz6s1uo, Frostfire by the yellow catwalk and the tank): no seeing or shooting
  * through a wall from first person or the zoom. The view from the head (`FUN_0029ae50`, `scopeEye`: 2.5 ahead of the
  * skeleton root standing and crouched) stands 1.0 off a wall the body is pressed to (`BODY_RADIUS` 3.5), and `headEye`
  * may keep it as close as 0.1 -- inside the map's near plane, `m_near_plane` 4 (research 90 §5): the frame cut the wall

@@ -5,7 +5,7 @@ import type { RangedAssetSource } from '@s2u/archive';
 import { frontEndSoundTable, roundStreamGains, soundHash, type RenderedSound } from '@s2u/sound';
 import type { UiSoundPlay } from '@s2u/ui';
 import { buildZar, type KeySpec } from '../../scene/test/syntheticZar';
-import { GameAudio, WebAudioOut } from '../src/audio';
+import { GameAudio, leanXboxAudio, WebAudioOut } from '../src/audio';
 import { frontEndMatchSound } from '../src/frontEnd';
 import { MATCH_RETURN_MUSIC_PLACEHOLDER, MenuMusic, VAGSTORE_PATH, type MusicOut, type MusicVoice } from '../src/menuMusic';
 import type { SoundData } from '../src/soundData';
@@ -299,6 +299,36 @@ describe('VS-10 F1 (the spec §4.4 item 2): the Xbox class releases the match\'s
     expect(released()).toBe(false);
   });
 
+  /** Two shots one after the other on the match's own output: how many buffers the browser was asked for. */
+  const buffersOfTwoShots = (): number => {
+    g.AudioContext = Ctx;
+    const shared = new WebAudioOut(null, { releaseLoopSamples: false });
+    shared.prepare();
+    const a = frontEndMatchSound({ out: shared, vars: () => null, music: null }).audio()!;
+    const own = (a.game as unknown as { out: WebAudioOut }).out, ctx = Ctx.made.at(-1)!;
+    const made = vi.spyOn(ctx, 'createBuffer'), sources = vi.spyOn(ctx, 'createBufferSource');
+    for (let i = 0; i < 2; i++) {
+      own.play(tone());
+      (sources.mock.results.at(-1)!.value as { onended: (() => void) | null }).onended!();
+    }
+    a.release();
+    return made.mock.calls.length;
+  };
+
+  it('a match on a page classed xbox uses an ended shot\'s storage again, with the standard engine; the standard class makes its own each time', () => {
+    const undo = asXboxPage();
+    try {
+      expect(leanXboxAudio()).toBe(false);                                       // the standard engine, the console's default
+      expect(buffersOfTwoShots()).toBe(1);
+    } finally { undo(); }
+    expect(buffersOfTwoShots()).toBe(2);
+  });
+
+  it('the Xbox pick alone (here by the address) does the same, on a page of the standard class\'s signals', () => {
+    vi.stubGlobal('location', { search: '?renderer=xbox' });
+    try { expect(buffersOfTwoShots()).toBe(1); } finally { vi.unstubAllGlobals(); }
+  });
+
   it('the menus\' output reads the class lazily: not at its construction (the front end\'s start probes no WebGL), once at its first loop let go', () => {
     g.AudioContext = Ctx;
     const decide = vi.fn(() => true);
@@ -317,6 +347,6 @@ describe('VS-10 F1 (the spec §4.4 item 2): the Xbox class releases the match\'s
   it('the menus\' own output is built with the same decision', () => {
     const src = readFileSync(fileURLToPath(new URL('../src/frontEnd.ts', import.meta.url)), 'utf8');
     expect(src).toContain('const out = opts.audio ? null : new WebAudioOut(null, { releaseLoopSamples: xboxMemoryMeasures });');
-    expect(src).toContain('const out = new WebAudioOut(o.out, { releaseLoopSamples: xboxMemoryMeasures() });');
+    expect(src).toContain('const out = new WebAudioOut(o.out, { releaseLoopSamples: xbox, ');
   });
 });

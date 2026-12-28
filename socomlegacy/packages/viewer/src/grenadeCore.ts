@@ -3,8 +3,8 @@ import type { PlaceGateRefusal } from './net/placeGate';
 import {
   actorToWorldDir, actorToWorldPoint, AN_M8, CLAYMORE, CLAYMORE_RULES, claymoreCone, countsTowardClaymoreLimit,
   explosionDamage, GAME_FRAME_DT, GameFrameAccumulator, ITEM, GRENADE_BLAST, gridCast, handAnim,
-  heldPower, stepHeldThrowPower, THROW_POWER_DEAD_FRAMES_READING, HE, surfaceMaterial, launchGrenade, M67, MARK141, THROW_ARC, throwArc, materialAnim, maxThrowDistance,
-  PLACE_CLAYMORE_ANIM, proximityTripped, PUT_ON_WALL_ANIM, releaseSeconds, SOILS, stepGrenade, throwAnim,
+  heldPower, holdsFuse, stepHeldThrowPower, THROW_POWER_DEAD_FRAMES_READING, HE, surfaceMaterial, launchGrenade, M67, MARK141, THROW_ARC, throwArc, materialAnim, maxThrowDistance,
+  PLACE_CLAYMORE_ANIM, proximityTripped, PUT_ON_WALL_ANIM, releaseFrameSeconds, releaseSeconds, SOILS, airborne, BURST_STILL_FRAMES_READING, fliesOnAfterBurst, stepGrenade, throwAnim,
   throwClipSeconds, THROW_ANIMS, throwVelocity, weaponCategory, type Grenade, type GrenadeEvent, type Grid,
   type HullCast, type HullHit, type ThrowAnim, type ThrowLaunch, type ThrowStance, type ThrowableRecord, type V3,
 } from '@s2u/scene';
@@ -13,6 +13,8 @@ import { detonationOf, SMOKE_PLACEHOLDER, type Detonation } from './smoke';
 import { ZOOM_GATE_THROW_TYPES, zoomUpPlacingType } from './zoom';
 import type { PlaySnapshot, WalkView } from './walk';
 import type { ProjectilePhase } from './joinState';
+import type { SceneProjectileWire } from './net/protocol';
+import { advanceSceneProjectile, newerScenePhase, SCENE_WIRE_BOUNDS_ADAPTATION, sceneGrenadeOf, soundScenePhase } from './sceneProjectile';
 import type { EffectHandle } from './effects';
 import {
   C4_PLANT_SECONDS, c4AimPick, c4PlantAllowed, C4Settle, c4TargetOf, EquipmentSlots, slotSelectable, wadingDepth,
@@ -33,8 +35,9 @@ import {
 } from './throwCommit';
 import { netCapLive, netCapRefuses } from './net/netCap';
 import { TICK_HZ } from './net/protocol';
-import type { Group, Object3D } from 'three';
+import type { Camera, Group, Object3D } from 'three';
 import { PERM_DECAL_TRIANGLES } from './markLimits';
+import { enterKeptReplay, leaveKeptReplay, replayingKept } from './net/keptEvents';
 export { detonationOf, SMOKE_PLACEHOLDER, type Detonation } from './smoke';
 /**
  * SOCOM II's frag grenade in walk mode (the grenades workstream; socomlegacy/docs/research/85). The physics is
@@ -223,6 +226,16 @@ export const JOIN_SMOKE_STREAM = 'smoke_stream';
 export const JOIN_SMOKE_LOOK_READING = 'stream from its start' as const;
 
 /**
+ * [reading (r0004), pending review] r0004 parity A20 (research 283 §11): a smoke lasts no longer than its round. The burst
+ * starts the smoke on the round's own node (`FUN_003ea4b0` D4:L345012-345018) and the round's removal (`FUN_003ea8d0`)
+ * hands that node to `FUN_0026b970` (D4:L345112; `lw a1,0x20(s0)` at r4 0x3ea988), whose walk stops each animation using
+ * it with the immediate flag and deletes its sources (`FUN_00271480` D4:L125424-125439): the puffs in the air go too. An
+ * animation ended with no source going is left alone. r0001's removal has no such call (`FUN_003c8750` D:L319281-319335).
+ * In ordinary play the smoke is over before its canister goes; a thrower who leaves is the case that shows.
+ */
+export const SMOKE_GONE_WITH_ROUND_READING = 'the whole cloud' as const;
+
+/**
  * PAR-45 (research 283): what `clearSmokes` (the replay's seek, `REPLAY_ADAPTATION`) leaves of a smoke it stops -- the
  * puffs already in the air run out their lifetimes, as `./particles` lets a dead source's (research 89 s3); only the
  * emission stops. The original frees a source's live particles with the source (`FUN_0032a6b0` D:L227162 ->
@@ -267,6 +280,13 @@ export interface GrenadeSource {
   /** A point in a posed part's frame in the world (`Play.partPoint`): the hand the grenade leaves; null before a pose. */
   handPoint?(part: 'rhand' | 'lhand', p: V3): V3 | null;
   /**
+   * LATER 1428's page half (reading, pending review; research 85 §4.5): the hand's release point in the world as the game
+   * frame it opens on posed it (`./throwPose` `openedHand`), null when the body never posed it (`handPoint` then). Given,
+   * the hand opens on that game frame (`releaseFrameSeconds`), the first picture at or past it, whatever the picture
+   * rate. Absent -- the frozen Lightweight page -- the bare release time on the page's own pictures, as before.
+   */
+  openedHand?(part: 'rhand' | 'lhand'): V3 | null;
+  /**
    * M7: every actor's origin (the page's SEAL and the others it draws) -- what an armed PMN tests (`proximityTripped`,
    * `FUN_00543930`). Absent: the page's own SEAL's feet.
    */
@@ -291,6 +311,13 @@ export interface GrenadeSource {
    * 4 the 9x view, 5 and up a scope): the arc is drawn below 4, pale in 3. Without it, 0.
    */
   viewState?(): number;
+  /**
+   * The camera this frame is drawn with, for the arc's thickness (`./throwArcRow`: one of the original's 448 rows,
+   * research 85 §11), or null in the PS2 picture, whose 448 rows the plain line already fits. Absent: the line.
+   */
+  arcCamera?(): Camera | null;
+  /** The rows of pixels of the picture drawn, or null: the arc is never thinner than one of them (`ARC_MIN_PIXEL_ADAPTATION`). */
+  pictureRows?(): number | null;
   /**
    * EFFECTS: hangs a scorch on the moving placement at `path` (`WorldView.attachToNode`, as `FireSource`'s): the game
    * links the blast set's entries into the hit visual's own list too (`FUN_003b3800` 306396-306416), so a scorch on a
@@ -461,7 +488,7 @@ export interface GrenadeEvents {
    * `handAnim`, LATER 1442); the hand lets go in `releaseIn` s. `hold`: the clip the mover holds on (`HOLD_CLIPS`: the played clip
    * when it is one, else its rifle type's -- the same clock on the disc).
    */
-  throwStart: (info: { anim: ThrowAnim; power: number; releaseIn: number; hold: string; slot?: number }) => void;
+  throwStart: (info: { anim: ThrowAnim; power: number; releaseIn: number; hold: string; slot?: number; opensAt?: number }) => void;
   /**
    * A charge set down (the claymore, the PMN, C4): where, facing which way (`yaw`, and `facing` as a unit vector: the
    * match's `throw` of it carries it as its velocity), and its zAnim (`c4_start`: `.PLACE_CHARGE`). C4's names its
@@ -584,8 +611,18 @@ interface C4Aimed {
   eye: V3;
   watch: { poly: { readonly points: ArrayLike<number> }; at: readonly number[] };
 }
+/** A smoke this page already runs for a copy it replaces: whether the effects player's, and its run. */
+interface Smoked { effect: boolean; run?: EffectHandle }
+
 export interface Live {
   g: Grenade; trail: V3[]; rest: string | null;
+  /**
+   * Protocol 24 (lane MAPS; `SCENE_FLIGHT_WIRE_ADAPTATION`): a copy of a scene round the room flies (`sceneProjectile`):
+   * the page flies it on its own clock (`sceneClock`, started at the room's carry) and never sets it off -- its blast is
+   * the room's `sceneRound`; its 'detonated' phase takes the copy away.
+   */
+  scene?: true;
+  sceneClock?: GameFrameAccumulator;
   /** A placed charge's facing (the SEAL's yaw when it was set down, degrees); undefined for a thrown grenade. */
   facing?: number;
   /** Another player's (`launchRemote`): not the page's to count or set off. */
@@ -606,6 +643,8 @@ export interface Live {
    * it again.
    */
   effectSmoke?: boolean;
+  /** r0004 parity A20 (`SMOKE_GONE_WITH_ROUND_READING`): that smoke's run, ended with the round (`endSmoke`). */
+  smokeRun?: EffectHandle;
   /**
    * MISSION R8 (the drawing only, see `drawLive`): the position and the tumble before the last game frame's step;
    * undefined until the first step (drawn where it is).
@@ -636,6 +675,13 @@ export interface Live {
    * `REMOTE_AGE_MAX_FRAMES_ADAPTATION` + 1, kept while it may follow the room: what a correction re-flies from.
    */
   hist?: GrenadeFrame[];
+  /**
+   * F4 (the review of 150cf52954; JOINER_KEPT_PRESENTATION_READING): a copy KEPT from the load, not stepped at its event --
+   * the game frame of its true age at the adoption (`startAged`), to which `settleKept` brings it at the first step after
+   * the replay, once the room's own kept reports of it (`keptReports`, recorded by `correct`) are known.
+   */
+  keptFrames?: number;
+  keptReports?: { frame: number; pos?: readonly number[]; velocity?: readonly number[]; state?: 'flight' | 'rest' | 'detonated' }[];
 }
 
 /** LATER 1965: a copy's whole flight state after `frame` game frames (`Live.hist`). */
@@ -664,7 +710,11 @@ export const GRENADE_CORRECT_REFLY_ADAPTATION = 'room state at its frame, flown 
  * `popped`: the body's throw clip came off before the hand opened (a knock, a flinch's fall: `followBody`), the kit's
  * timer running on (`KNOCKED_THROW_POWER_READING`).
  */
-interface Pending { anim: ThrowAnim; played: ThrowAnim; power: number; left: number; total: number; popped?: boolean }
+/**
+ * `release`: the seconds from the request to the hand's opening, `left` those still to run. `asked`: the request came in
+ * this update, whose seconds ran before it (LATER 1428's page half: the clip starts with the timer, not a picture after).
+ */
+interface Pending { anim: ThrowAnim; played: ThrowAnim; power: number; left: number; release: number; total: number; asked?: boolean; popped?: boolean }
 
 /** THROW_DIAG_ADAPTATION (LATER 247): why the last release request was refused (`startThrow`), for `diag` alone. */
 export type ThrowRefusal = 'noSnap' | 'dead' | 'netCap' | 'airborne' | 'climb' | 'nofire' | 'stance' | 'power' | 'clear';
@@ -737,6 +787,16 @@ export const HIT_CANCEL_CLIP_PLACEHOLDER = 'plays out' as 'plays out' | 'cut';
  * of `./matchFirearm`), built with capture Q-248's C4 leg.
  */
 export const HIT_CANCEL_FIREARM_PLACEHOLDER = 'the firearm the page holds' as const;
+
+/**
+ * PLACEHOLDER (HS-127; research 361 §2): an item the page's hand does not take, installed into the slot in the hand -- a
+ * launcher round, a launcher, C4. The original's install leaves the selected index on it (`FUN_005c2fc0`); a round is an item
+ * the hand cannot use (`FUN_005c47e0`), a launcher is one once its round is there, and C4's fire starts only with a target
+ * (`FUN_005c5550` D4:L517082-517178); what the hand then shows is not read. The page raises the firearm, as before, at the
+ * end of a throw's clip when one plays; its C4 is planted by the Action button. Owed: a capture of a LAW round, and of C4,
+ * picked up with a spent grenade slot in the hand.
+ */
+export const KIT_CHANGE_ROUND_IN_HAND_PLACEHOLDER = 'firearm' as const;
 
 /**
  * PLACEHOLDER (named; research 256 s7; LANE-KILL B-06): the throw aim's origin when the page saw no select to latch
@@ -815,6 +875,13 @@ export const C4_SERVER_DETONATE_GRACE_S_ADAPTATION = 1;
  * `roomGrenadeFuse.test.ts`, so a page never flies a copy further at once than the room flew its own.
  */
 export const REMOTE_AGE_MAX_FRAMES_ADAPTATION = 300;
+
+/**
+ * JOINER_KEPT_PRESENTATION_READING (`./net/keptEvents`; Codex C85b (c)): the core's events a listener keeps STATE by,
+ * delivered inside a kept replay too -- the page's own throw's (its pose, the room's wire), which a kept replay never
+ * raises. Every other event is a presentation alone and is not delivered then (`GrenadeCore.emit`).
+ */
+export const KEPT_STATE_EVENTS: ReadonlySet<keyof GrenadeEvents> = new Set<keyof GrenadeEvents>(['equip', 'throwStart', 'place', 'throw', 'cut', 'mountTaken', 'mountHandedBack', 'refuse', 'detonate']);
 /** Shared numeric throwable rules. Graphics adapters override only the presentation hooks below. */
 export class GrenadeCore {
 
@@ -928,9 +995,20 @@ export class GrenadeCore {
     };
   }
 
+  /**
+   * The core's ONE dispatch. JOINER_KEPT_PRESENTATION_READING (Codex C85b (c), the coordinator's gate at the source): while
+   * a kept replay runs (a throw the room made before this page joined, stepped to its true age), only the events a
+   * listener keeps STATE by are delivered (`KEPT_STATE_EVENTS`: the page's own throw's, which a kept replay never raises);
+   * every remote event -- the release, a launch, a rocket passing, a bounce, the explosion -- is a presentation alone on
+   * every listener in the tree (`./matchThrow`, `./xboxPrototype/walkingGrenades`) and is not delivered.
+   */
   private emit<K extends keyof GrenadeEvents>(kind: K, ...args: Parameters<GrenadeEvents[K]>): void {
+    if (!this.presenting() && !KEPT_STATE_EVENTS.has(kind)) return;
     for (const fn of this.listeners[kind] as ((...a: typeof args) => void)[]) fn(...args);
   }
+
+  /** Whether the core presents now: not inside a kept replay (`replayingKept`). Every direct presentation site asks it. */
+  private presenting(): boolean { return !replayingKept(); }
 
   /** The current throwable's record. */
   protected get record(): ThrowableRecord { return this.records[this.item_] ?? M67; }
@@ -1097,7 +1175,18 @@ export class GrenadeCore {
   /** LATER 1129: the room's word that the kit holds the Detonator (a `kit`'s or a `resume`'s `detonator`): only ever added. */
   keepDetonator(on: boolean): void { if (on) this.detonatorKept = true; }
 
-  /** A live kit change/reconnect preserves matching slot rings; a newly named slot starts empty, never refilled. */
+  /**
+   * A live kit change/reconnect preserves matching slot rings; a newly named slot starts empty, never refilled.
+   *
+   * HS-127 (reading, pending review; research 361 §2): a new item in the slot in the hand is in the hand at once -- r0004's
+   * install `FUN_005c2fc0` (D4:L515502-515562) writes the slot's item and leaves the selected index `+0x824`; when that is
+   * the slot written it clears the wind-up bit (0x40) and the power (`FUN_00598570`), under a clip too, and it touches no
+   * clip, so a throw's plays on and a trigger held under it re-arms on the new item at the pop -- a hand grenade only: with a
+   * claymore or a PMN the original asks its fire then (D4:L494576-494577), the page at the next press
+   * (`CLAYMORE_HELD_TRIGGER_READING`; open). Was: the rifle up, or nothing at all during a throw's clip, which left the hand
+   * on an item the kit no longer held. A slot that now holds nothing the hand takes (a launcher or its round, C4) still gives
+   * the rifle, `KIT_CHANGE_ROUND_IN_HAND_PLACEHOLDER`.
+   */
   takeKit(slots: readonly (string | null)[]): void {
     const before = this.slotAmmo?.state() ?? [], held = this.held(), selected = this.selectedSlot, kept = this.detonatorKept;
     this.setKit(slots);
@@ -1105,7 +1194,19 @@ export class GrenadeCore {
     this.slotAmmo!.restoreLegacy({});
     this.slotAmmo!.restore(this.slotAmmo!.state().map(s => before.find(w => w.slot === s.slot && w.kind === s.kind) ?? s));
     if (selected !== null && this.slotAmmo!.kind(selected) === held) this.selectedSlot = selected;
-    else if (held !== null && held !== 'Detonator') this.equip(false);
+    else if (held !== null && held !== 'Detonator' && !this.plantingC4) this.handSlotChanged(selected);
+  }
+
+  /** HS-127 (`takeKit`): the slot in the hand holds another item now, or none the hand takes. */
+  private handSlotChanged(slot: number | null): void {
+    if (this.phase_ === 'holding') this.phase_ = 'ready';
+    this.power = 0; this.pressure = 0;                          // under a clip too; a throw on its way carries its own power
+    const at = slot === null ? null : this.slotAmmo!.kind(slot), kind = at === 'C4' ? null : at;
+    this.selectedSlot = kind === null ? null : slot;
+    if (kind === null) { this.equip(false); return; }           // refused under a throw's clip: `finishThrow` puts it away
+    this.item_ = kind as GrenadeItem;
+    this.refreshHandModel();
+    this.emit('equip', true, this.item_);
   }
 
   /**
@@ -1271,6 +1372,7 @@ export class GrenadeCore {
    * playing and the scorches are not the air's (`refill`, `clearRoundEffects`, `clearScorches`).
    */
   clearAir(): void {
+    this.sceneFrames.clear();                                     // protocol 24: the flying scene rounds' pids are the round's
     for (const l of this.live) this.dropLive(l);
     this.live.length = 0;
     for (const sm of this.smokes) delete sm.pid;                 // PF-28: pouring on, their pids no longer this round's
@@ -1291,6 +1393,7 @@ export class GrenadeCore {
 
   /** Clears the air, the effects and the marks, and refills the pouch (a new map, or the hook). */
   reset(): void {
+    this.sceneFrames.clear();
     for (const l of this.live) this.dropLive(l);
     this.live.length = 0;
     for (const p of this.particles) this.dropSprite(p.sprite);
@@ -1332,7 +1435,7 @@ export class GrenadeCore {
    * (R4P-111's narrow fix), removed with LATER 1442.*
    */
   throwClipActive(): boolean {
-    return this.phase_ === 'throwing' && !this.placing && !this.plantingC4 && !this.detonatorUp && !isPlaced(this.record)
+    return this.phase_ === 'throwing' && !this.placing && !this.plantingC4 && !this.detonatorUp
       && this.throwType_ !== null && ZOOM_GATE_THROW_TYPES.has(this.throwType_);
   }
   /**
@@ -1512,6 +1615,8 @@ export class GrenadeCore {
       if (back && back.item !== 'rifle') this.selectPosture_ = latch;
       return;
     }
+    // HS-127 (KIT_CHANGE_ROUND_IN_HAND_PLACEHOLDER): the slot in the hand was given an item the hand does not take under the clip.
+    if (this.slotAmmo && this.equipped_ && !this.detonatorUp && this.selectedSlot === null) { this.phase_ = 'ready'; this.equip(false); return; }
     // Manual selection has no +0x828 return marker; an empty grenade remains selected (research 361 §2).
     if (this.slotAmmo || this.detonatorUp || this.leftOf(this.item_) > 0) {
       this.phase_ = 'ready';
@@ -1646,7 +1751,8 @@ export class GrenadeCore {
     this.dropHeldThrough();                              // GRENADE-RETHROW: from the take the trigger is the turret's (`./matchThrow` `trigger`)
     if (this.phase_ !== 'holding' && !(this.phase_ === 'throwing' && this.pending)) return null;
     // LATER 526: what the cancel ends, kept for the room's refusal of the take (`mountUntake`).
-    this.takeKept = { phase: this.phase_, pending: this.pending, bodyHold: this.bodyHold, holdEnd: this.holdEnd, power: this.power, heldFor: this.heldFor, pressure: this.pressure, wait: 0 };
+    this.takeKept = { phase: this.phase_, pending: this.pending, bodyHold: this.bodyHold, holdEnd: this.holdEnd, power: this.power, heldFor: this.heldFor, pressure: this.pressure, wait: 0,
+      clipLeft: this.pending ? this.pending.left + Math.max(0, this.pending.total - this.pending.release) : 0 };
     const asked = this.pending !== null;
     const level = this.phase_ === 'holding' ? this.pressure > 0 : null;
     this.pending = null; this.bodyHold = null; this.holdEnd = null;
@@ -1692,6 +1798,13 @@ export class GrenadeCore {
     // held trigger, as `pull`), not the take-time one (a let-go before the take with a re-press riding M came back 0).
     this.pressure = k.phase === 'holding' && held ? (wait ? 1 : k.pressure) : 0;
     this.pressureFed = false;                            // PAD-DS3 part 5: the turret's record is digital; the wind-up handed back feeds 1
+    // LATER 790: a throw asked for was let go, so a trigger held now was pressed again under its clip -- before the take or in
+    // the wait -- and re-arms at the pop (`pull`, `finishThrow`), as the original's, whose take never ran, does.
+    this.heldThrough = k.phase === 'throwing' && held;
+    if (k.cancelled) {                                   // HS-127: nothing to throw; the clip runs on from where the wait left it
+      this.recover = Math.max(0, k.clipLeft - k.wait);
+      this.emit('mountHandedBack', { overrun: 0 });        // no let-go comes, so the clip's whole wait is run on now
+    }
     if (k.pending) {
       // LATER 529 (F1): one clock with the clip (`ThrowPose.resume` runs it by the same wait): the original's hand opened
       // during the wait, at the clip's release frame; one the wait passed opens at this refusal (the accepted late hand).
@@ -1716,6 +1829,10 @@ export class GrenadeCore {
   private takeKept: {
     phase: GrenadePhase; pending: Pending | null; bodyHold: { clip: string; serial: number | null } | null;
     holdEnd: ActionEndReason | null; power: number; heldFor: number; pressure: number;
+    /** HS-127: a hit during the wait cancelled the throw kept (`hitCancel`): the clip alone is handed back. */
+    cancelled?: boolean;
+    /** HS-127: the seconds of the clip still to run at the take. */
+    clipLeft: number;
     /** LATER 529 (F1): the seconds of `update` run since the take -- the wait the hand's clock is stepped by at the refusal. */
     wait: number;
   } | null = null;
@@ -1771,7 +1888,7 @@ export class GrenadeCore {
     if (this.selectedLeft() <= 0) return null;
     this.power = heldPower(holdSeconds);
     this.startThrow();
-    if (!immediate || !this.pending) return null;
+    if (!immediate || !this.pending) { if (this.pending) delete this.pending.asked; return null; }   // asked between two updates
     this.pending.left = 0;
     return this.letGo();
   }
@@ -1788,6 +1905,9 @@ export class GrenadeCore {
    * too. `real` defaults to `dt`.
    */
   update(dt: number, real = dt): void {
+    // F4: the copies kept from the load brought to their true age first -- M7: never inside a replay (a door's own step or
+    // read there would place a copy before the replay reaches the room's kept reports of it).
+    if (this.presenting()) this.settleKept();
     this.frames_++;                                       // THROW_DIAG_ADAPTATION: the diag's clock alone
     // GRENADE-RETHROW (THROW_REARM_UPDATES_READING): the held trigger's wind-up, its chase this update -- the second game
     // frame after the pop's update (the fresh press's frame, then the chase's, D:L453633-453637, D:L453505-453517),
@@ -1795,7 +1915,6 @@ export class GrenadeCore {
     if (this.rearmIn > 0 && (this.rearmIn -= (real > 0 ? real : 0)) <= 1e-9) { this.rearmIn = 0; this.rearmWindUp(); }
     const snap = this.source.snapshot();
     this.followBody(snap);
-    if (this.takeKept) this.takeKept.wait += dt;          // LATER 529 (F1): the turret's take, waiting for the room's word
     if (this.source.dead?.()) this.die();                 // THROW-INTERRUPT: before the chase and the clocks
     // R4P-248 (D4:L453015): a non-lethal health change told since the last update -- before the clocks, so a hand due to
     // open this update opens on nothing. A dead SEAL's is the death's path (`die`), not this.
@@ -1803,6 +1922,7 @@ export class GrenadeCore {
     // A count below the one seen is a new page's (`NetPage.ownHurts` from 0) under a core that lives on: resync, no hit.
     if (hurts > this.hurtsSeen && !this.source.dead?.()) this.hitCancel();
     this.hurtsSeen = hurts;
+    if (this.takeKept) this.takeKept.wait += dt;          // LATER 529 (F1): the turret's take, waiting for the room's word; after the hit, as every clock
     this.c4Tick(real);
     if (!snap) {
       // Out of the walk: a hold is dropped, what is in the air carries on. No snapshot is a browser-only exit
@@ -1862,8 +1982,8 @@ export class GrenadeCore {
         if (!this.placeCharge()) this.recover = 0;
       }
     } else if (this.pending) {
-      this.pending.left -= dt;
-      if (this.pending.left <= 0) this.letGo();
+      if (this.pending.asked) delete this.pending.asked;
+      else if ((this.pending.left -= dt) <= (this.source.openedHand ? 1e-9 : 0)) this.letGo();
     } else if (this.phase_ === 'throwing') {
       this.recover -= dt;
       if (this.recover <= 0) this.finishThrow();
@@ -1941,6 +2061,7 @@ export class GrenadeCore {
   }
 
   stats(): GrenadeStats {
+    if (this.presenting()) this.settleKept();             // F4: read as they stand at the adoption; M7: not inside a replay
     const r = this.record;
     return {
       equipped: this.equipped_, item: this.item_, leftByItem: { ...this.left, ...this.slotAmmo?.totals() },
@@ -2239,14 +2360,14 @@ export class GrenadeCore {
     // the two peek tosses only (LATER 1442, `handAnim`), and the release is timed on it (`FUN_005802b0`); `GetThrowAnim`'s
     // fraction and hand point stand.
     const played = handAnim(anim, this.source.pistol?.() ?? false);
-    const releaseIn = releaseSeconds(played);
-    this.pending = { anim, played, power: this.power, left: releaseIn, total: throwClipSeconds(played) };
+    const onFrame = this.source.openedHand !== undefined, releaseIn = onFrame ? releaseFrameSeconds(played) : releaseSeconds(played);
+    this.pending = { anim, played, power: this.power, left: releaseIn, release: releaseIn, total: throwClipSeconds(played), ...(onFrame ? { asked: true } : {}) };
     this.throwType_ = played.type;                                         // R4P-111: the type pushed, the hand's
     this.phase_ = 'throwing';
     const hold = holdClipOf(played, anim);
     this.holdEnd = null;
     this.bodyHold = { clip: hold, serial: null };
-    this.emit('throwStart', { anim: played, power: this.power, releaseIn, hold, ...(this.selectedSlot !== null ? { slot: this.selectedSlot } : {}) });
+    this.emit('throwStart', { anim: played, power: this.power, releaseIn, hold, ...(this.selectedSlot !== null ? { slot: this.selectedSlot } : {}), ...(onFrame ? { opensAt: releaseIn } : {}) });
   }
 
   /**
@@ -2307,10 +2428,15 @@ export class GrenadeCore {
       this.recover = Math.max(0, pl.total - pl.elapsed);    // HIT_CANCEL_CLIP_PLACEHOLDER: the placing's clip plays out
       return true;
     }
+    // HS-127: the turret's take waiting for the room. The original's refused take ran no step, so its throw is still on its
+    // way at the hit and is cancelled as any other, its clip playing on; a wind-up sets no kit bit and is untouched. A hand
+    // the wait has already opened is out: the hit comes too late for it, and the refusal opens it as before.
+    const k = this.takeKept;
+    if (k?.pending && k.pending.left > k.wait) { k.pending = null; k.cancelled = true; return true; }
     const p = this.pending;
     if (!p) return false;
     this.pending = null;
-    this.recover = Math.max(0, p.total - releaseSeconds(p.played) + p.left);   // HIT_CANCEL_CLIP_PLACEHOLDER: the clip plays out
+    this.recover = Math.max(0, p.total - p.release + p.left);   // HIT_CANCEL_CLIP_PLACEHOLDER: the clip plays out
     return true;
   }
 
@@ -2366,6 +2492,25 @@ export class GrenadeCore {
     };
   }
 
+  /** The clip's seconds after the hand opened: with the hand on its game frame, less what this picture ran past that frame. */
+  private clipTail(p: Pending): number {
+    return Math.max(0, p.total - p.release + (this.source.openedHand ? Math.min(0, p.left) : 0));
+  }
+
+  /**
+   * HS-127 (reading, pending review; research 85 §4.4): a hand-open that throws nothing. r0004's `FUN_005c8860` clears the
+   * pending bit and its timer first (D4:L518738-518742) and then skips the whole launch block when the cast hits
+   * (D4:L519021-519022): no count, no timer, no clip is touched, so the throw's clip plays to its end as a thrown one's does
+   * and a trigger held again under it re-arms at the pop (`finishThrow`), the power kept until the clip is done
+   * (`FUN_0059a6e0` D4:L494427-494434). The jail-doorway line (`walled`) and a spend that finds no round (`spend`)
+   * are the port's own and end the same way by analogy. Was: free at once, the held trigger forgotten.
+   */
+  private openedOnNothing(p: Pending): null {
+    this.recover = this.clipTail(p);
+    this.phase_ = 'throwing';
+    return null;
+  }
+
   /**
    * The hand opens: the velocity off the clip's hand (`throwVelocity`), a grenade in the air, its fuse lit. PAR-20 D11
    * (research 256 s2): `FUN_005c1970` reads the body as it is now -- the hand (D:L477060-477067), the stance's range
@@ -2386,18 +2531,18 @@ export class GrenadeCore {
     const aim = bodyThrowAim(this.source.grid(), this.source.aim?.(), { feet: snap.feet, yaw: snap.yaw, stance: snap.stance, latch: this.selectPosture_ ?? snap.stance, pitch: snap.pitch }, this.record.maximumRange, this.defaultMaterial);
     const aimSin = aim[1], stance = releaseStance(snap);
     // HAND_OPEN_CAST_READING (r0004 0x5c92b4-0x5c93ac): 25 u from the stance's table point along the whole aim; any hit,
-    // unfiltered, skips the launch and the count's decrement -- the item stays up, nothing spent (what else the original's
-    // skipped hand-open leaves is not read).
+    // unfiltered, skips the launch and the count's decrement -- the item stays up, nothing spent, and nothing else is
+    // written (HS-127: `openedOnNothing`).
     // THROW_DIAG_ADAPTATION (issue #858): `handOpenCast`'s `clear` is `handOpenClear`'s answer; its segment and hit only recorded.
     const cast = handOpenCast(this.source.grid(), snap, p.power, aim);
     if (!cast.clear) {
       this.lastAbort_ = { ...this.abortBody(snap, p.power, aim, stance), path: 'handOpen', cast };   // THROW_DIAG_ADAPTATION: recorded only
-      this.phase_ = 'ready'; this.power = 0; return null;
+      return this.openedOnNothing(p);
     }
     // The hand as posed now, the game's release point (the left hand for the left lean's toss); the table's point for
     // the hand when there is no posed body (`GetThrowAnim`'s, as the game's own arc preview uses).
     const part = p.anim === THROW_ANIMS.peekLeftToss ? 'lhand' : 'rhand';
-    const hand = this.source.handPoint?.(part, RELEASE_POINT) ?? null;
+    const hand = this.source.openedHand?.(part) ?? this.source.handPoint?.(part, RELEASE_POINT) ?? null;
     // THROW-INTERRUPT: a throw knocked off its clip leaves at the kit's timer with the power `KNOCKED_THROW_POWER_READING` reads.
     if (p.popped && KNOCKED_THROW_POWER_READING === 'zeroed') p.power = 0;
     const { launch, from, velocity } = launchOf(snap, p.power, aimSin, stance, p.anim, hand);
@@ -2408,19 +2553,19 @@ export class GrenadeCore {
     const hull = this.source.grid(), own = this.source.startBody?.() ?? null;
     if (hull && own && throwStartWalled(hull, own, from)) {
       this.lastAbort_ = { ...this.abortBody(snap, p.power, aim, stance), path: 'walled' };   // THROW_DIAG_ADAPTATION: recorded only
-      this.phase_ = 'ready'; this.power = 0; return null;
+      return this.openedOnNothing(p);
     }
     const record = this.record;
     if (!this.spendSelected()) {
       this.lastAbort_ = { ...this.abortBody(snap, p.power, aim, stance), path: 'spend' };   // THROW_DIAG_ADAPTATION: recorded only
-      this.phase_ = 'ready'; this.power = 0; return null;
+      return this.openedOnNothing(p);
     }
     const g = launchGrenade(from, velocity, record);
     const l: Live = { g, trail: [[...from]], rest: null, kit: this.kitEpoch };   // LATER 1407: its kit
     this.createLive(l, 'selected');
     this.live.push(l);
     this.thrown++;
-    this.recover = Math.max(0, p.total - releaseSeconds(p.played));
+    this.recover = this.clipTail(p);
     this.phase_ = 'throwing';
     // NU-2 D7 (research 320 sections 4 and 7): the power is kept through the clip -- the controller zeroes `ctrl+0x11c`
     // only once the release bit is set and `FUN_005a7d10` finds no throw (D:L453483-453489), `finishThrow` here; the
@@ -2434,7 +2579,7 @@ export class GrenadeCore {
       power: p.power, aimSin, stance, from, velocity, sound: info.sound, fireAnim: info.fireAnim,
       item: info.item, fromHand: info.fromHand, clip: p.played.clip, toss: p.anim.toss,
       pitchDeg: (launch.pitch * 180) / Math.PI, speed: launch.speed, maxSpeed: launch.maxSpeed, range: launch.range,
-      releaseIn: releaseSeconds(p.played),
+      releaseIn: p.release,
     };
     this.emit('throw', info);
     return info;
@@ -2499,16 +2644,16 @@ export class GrenadeCore {
       }
       return;
     }
-    let smoked: { effect: boolean } | null = null;
+    let smoked: Smoked | null = null;
     if (hydrate?.state !== undefined) {
       // A joiner's hydrate of a projectile this page already holds (a rejoin's welcome after the event): the old copy
       // goes, and its smoke's puffs with it (PF-28); a stream the effects player already runs is not started twice (its
-      // handle is `clearSmokes`' alone, PAR-45). An ordinary event's pid replaces nothing: pids are new
+      // handle passes to the new copy). An ordinary event's pid replaces nothing: pids are new
       // within a round, and the smokes' are cleared with the air (`clearAir`).
       const at = this.live.findIndex((l) => l.pid === hydrate.pid);
       if (at >= 0) {
         const old = this.live[at]!;
-        if (old.g.state === 'detonated' && old.effectSmoke !== undefined) smoked = { effect: old.effectSmoke };
+        if (old.g.state === 'detonated' && old.effectSmoke !== undefined) smoked = { effect: old.effectSmoke, ...(old.smokeRun ? { run: old.smokeRun } : {}) };
         this.dropLive(old);
         this.live.splice(at, 1);
       }
@@ -2516,7 +2661,7 @@ export class GrenadeCore {
     }
     const round = this.rounds.get(item);
     if (round) {
-      if (hydrate?.state !== undefined) { this.hydrateLive(round, from, velocity, owner, hydrate as { pid: number; own?: boolean } & ProjectilePhase, smoked); return; }
+      if (hydrate?.state !== undefined) { this.hydrateLive(round, from, velocity, owner, hydrate as { pid: number; own?: boolean } & ProjectilePhase, smoked, ageTicks); return; }
       this.launchRound(round, from, velocity);
       const l = this.live[this.live.length - 1]!;
       l.remote = true;                                           // another's round, not the page's own (`ownLive`)
@@ -2528,7 +2673,7 @@ export class GrenadeCore {
     }
     const record = Object.hasOwn(this.records, item) ? this.records[item as GrenadeItem] : undefined;   // own keys: the wire's kind
     if (!record) return;
-    if (hydrate?.state !== undefined) { this.hydrateLive(record, from, velocity, owner, hydrate as { pid: number; own?: boolean } & ProjectilePhase, smoked); return; }
+    if (hydrate?.state !== undefined) { this.hydrateLive(record, from, velocity, owner, hydrate as { pid: number; own?: boolean } & ProjectilePhase, smoked, ageTicks); return; }
     this.emit('remoteRelease', { item, id: record.id, fireAnim: record.fireAnim, from, owner });
     if (isPlaced(record)) {
       // M7: another player's charge set down -- still where its throw says, facing its velocity (the room's `placeCharge`);
@@ -2536,14 +2681,33 @@ export class GrenadeCore {
       const g = launchGrenade(from, [0, 0, 0], record);
       g.state = 'rest';
       const yaw = (Math.atan2(-velocity[0], -velocity[2]) * 180) / Math.PI;
+      // The second reader's (4) on C85c (JOINER_KEPT_PRESENTATION_READING): a KEPT charge (set down before this page came)
+      // starts from its true age, as a welcome's copy starts from the room's fuse (`hydrateLive`): its `Timer1` -- C4's the
+      // page's fallback behind the room's `detonate`, the PMN's its arming, the claymore's held -- run on by the whole game
+      // frames of its age, as `startAged` counts them. At rest it is not stepped: the room tells no report of a charge.
+      // COST, named (line 10535's (1); the coordinator's (C), 2026-12-16: nothing on the wire): the age is the page's, the
+      // ROOM'S STEP COUNT between the stamps (`NetPage.keptAged`: the snapshots' `tick`, `Room.tick`), while the room runs
+      // this `Timer1` on its CREDITED clock (match `room.ts` `stepRoom`'s `serverClock`, a tick a step or the wall time when
+      // the loop fell behind; `flyGrenades`' `flight.advance(creditStep / TICK_HZ)`). They part across a stall of the
+      // room's loop: this copy's fuse is then long by the stall's wall time, so with the room's `detonate` lost its fallback
+      // goes off that much late (the room's own word sets it off on time). Owed: (A) the snapshot carries the credited
+      // clock beside its tick; (B) the 'joinState' request at the adoption (LATER 2664). Match `test/keptChargeStallCost.test.ts`.
       const l: Live = { g, trail: [], rest: null, facing: yaw, remote: true, ...(owner !== undefined ? { owner } : {}), ...(hydrate ? { pid: hydrate.pid } : {}) };
+      // Line 10535's (2) and the re-read of f06fa23d72: brought to its age as a page that was there stepped it (`ageKept`):
+      // one that went off on the way by itself, its room word not kept, is laid as nothing, as a direct welcome lays none
+      // (the room removed it, `joinWire`); one inside the page's wait for the room's word keeps the wait it has spent.
+      // Was: laid at rest, its wait begun again at the first live step, and its blast PRESENTED after the adoption.
+      if (!this.presenting() && ageTicks !== undefined && ageTicks > 0 && this.ageKept(l, Math.round(ageTicks / TICK_HZ / GAME_FRAME_DT))) return;
       this.createLive(l, 'item', item as GrenadeItem);
       this.live.push(l);
       return;
     }
     const g = launchGrenade(from, velocity, record);
     const l: Live = { g, trail: [[...from]], rest: null, remote: true, ...(owner !== undefined ? { thrower: owner } : {}), ...(hydrate ? { pid: hydrate.pid } : {}) };
-    this.createLive(l, 'selected');
+    // S2U-305: the copy's model is its own record's (`ModelName`, research 85 sections 1 and 8), as the placed copy's
+    // above and the hydrate's are. Was: `'selected'` -- the page's own hand's model (the last item it took up, or the
+    // Detonator while up), so a page that had taken up the claymore or the PMN drew every other's grenade as one.
+    this.createLive(l, 'item', item as GrenadeItem);
     this.live.push(l);
     this.startAged(l, ageTicks);
   }
@@ -2558,8 +2722,15 @@ export class GrenadeCore {
    */
   private startAged(l: Live, ageTicks: number | undefined): void {
     if (ageTicks === undefined || !(ageTicks > 0)) return;
-    const frames = Math.min(REMOTE_AGE_MAX_FRAMES_ADAPTATION, Math.round(ageTicks / TICK_HZ / GAME_FRAME_DT));
+    // JOINER_KEPT_PRESENTATION_READING (Codex C85b (c)): a kept copy (a throw the room made before this page joined) is stepped
+    // to its TRUE age -- bounded by its record's removal, so an absurd age stops there -- a live one by the catch-up's cap.
+    const kept = !this.presenting();
+    const cap = kept ? Math.ceil(l.g.record.removal / GAME_FRAME_DT) + 1 + BURST_STILL_FRAMES_READING : REMOTE_AGE_MAX_FRAMES_ADAPTATION;
+    const frames = Math.min(cap, Math.round(ageTicks / TICK_HZ / GAME_FRAME_DT));
     if (!(frames >= 1)) return;
+    // F4 (the review of 150cf52954): a kept copy is NOT stepped here, at its event, before the replay reaches the room's own
+    // kept reports of it: it waits (`keptFrames`), and `settleKept` places it by those reports at the first step after.
+    if (kept) { l.keptFrames = (l.frames ?? 0) + frames; this.keptPending.push(l); return; }
     const cast = this.hull() ?? ((): [] => []);
     for (let k = 0; k < frames && l.g.state !== 'removed'; k++) {
       if (l.g.record.proximity !== undefined && !this.roomTrips()) proximityTripped(l.g, this.actorsNow());   // LATER 930
@@ -2567,7 +2738,7 @@ export class GrenadeCore {
     }
     if (l.g.state === 'removed') {
       const at = this.live.indexOf(l);
-      if (at >= 0) { this.dropLive(l); this.live.splice(at, 1); }
+      if (at >= 0) { this.endSmoke(l); this.dropLive(l); this.live.splice(at, 1); }
     } else if (l.facing === undefined) this.placeLive(l);
   }
 
@@ -2589,6 +2760,7 @@ export class GrenadeCore {
    * not at rest, is ignored.
    */
   detonateRemote(pid: number): void {
+    if (this.presenting()) this.settleKept();                     // F4: a live word lands on a copy as it stands
     const l = this.live.find((x) => x.pid === pid);
     if (l && l.g.state === 'rest') l.g.trigger = true;
   }
@@ -2596,12 +2768,13 @@ export class GrenadeCore {
   /**
    * R4P-224 (research 235 s10.3; `DEAD_OWNER_MINES_CLEAR_READING`, match `room.ts`): the room's `chargeGone` -- the copy
    * with `pid` (another's, or the page's own tagged by `tagOwn`) taken away with no blast, no sound and no mark, so it is
-   * neither drawn nor tripped again: the original's clear drops the entry at state 3 and frees it with no blast, and sends
+   * neither drawn nor tripped again, and a smoke's cloud with it (`SMOKE_GONE_WITH_ROUND_READING`): the original's clear drops the entry at state 3 and frees it with no blast, and sends
    * it on the wire (`FUN_003cceb0` D:L321661-321679, `FUN_003c7170` D:L321674). An unknown pid is ignored.
    */
   removeRemote(pid: number): void {
     const at = this.live.findIndex((x) => x.pid === pid);
     if (at < 0) return;
+    this.endSmoke(this.live[at]!);
     this.dropLive(this.live[at]!);
     this.live.splice(at, 1);
   }
@@ -2621,6 +2794,68 @@ export class GrenadeCore {
     this.live.push({ g, trail: [], rest: null, remote: true });
   }
 
+  /** Protocol 24: each flying scene round's last phase seen, by pid -- an older or a duplicate phase changes nothing. */
+  private readonly sceneFrames = new Map<number, Pick<SceneProjectileWire, 'frame' | 'state'>>();
+
+  /** A scene round's record by its weapon's name, as `fireScene` finds one; null when the page holds none of it. */
+  private sceneRecordOf(kind: string): ThrowableRecord | null {
+    return (Object.hasOwn(this.records, kind) ? this.records[kind as GrenadeItem] : this.rounds.get(kind) ?? this.sceneRecords.get(kind)) ?? null;
+  }
+
+  /**
+   * Protocol 24 (lane MAPS; `SCENE_FLIGHT_WIRE_ADAPTATION`; research 174 section 11.6): a flying scene round's phase from
+   * the room -- the copy laid where the room has it, or replaced (a newer frame; `newerScenePhase`), flown on its own
+   * clock from the room's carry, its model drawn as a launched round's; at 'detonated' (or 'removed') the copy is taken
+   * away with NO blast: the blast is the room's `sceneRound`, which the page draws (`fireScene`). A round whose record the
+   * page does not hold under that name, or whose ammunition differs from the record's, is not drawn.
+   */
+  sceneProjectile(p: SceneProjectileWire): void {
+    if (!soundScenePhase(p)) return;                                     // SCENE_WIRE_BOUNDS_ADAPTATION
+    const old = this.sceneFrames.get(p.pid);
+    if (old && !newerScenePhase(p, old)) return;
+    this.sceneFrames.set(p.pid, { frame: p.frame, state: p.state });
+    this.dropScene(p.pid);
+    if (p.state === 'detonated' || p.state === 'removed') return;
+    const record = this.sceneRecordOf(p.kind);
+    if (!record || record.ammo !== p.ammo) return;
+    this.layScene(p.pid, sceneGrenadeOf(p, record), p.frame, p.carry);
+  }
+
+  /**
+   * Protocol 24: a join's or a seek's flying scene rounds, the whole set (the page's copies replaced), each brought from
+   * its phase's tick to the welcome's room `tick` on the shared kernel (`advanceSceneProjectile`: no collision, every
+   * contact being a phase of its own) and laid silently -- a round whose timers ran out on the way is not laid, and no
+   * blast is ever drawn here.
+   */
+  hydrateSceneProjectiles(all: readonly SceneProjectileWire[], tick: number): void {
+    for (let i = this.live.length - 1; i >= 0; i--) if (this.live[i]!.scene) { this.dropLive(this.live[i]!); this.live.splice(i, 1); }
+    this.sceneFrames.clear();
+    for (const p of all.slice(0, SCENE_WIRE_BOUNDS_ADAPTATION.rounds)) {
+      if (!soundScenePhase(p) || this.sceneFrames.has(p.pid)) continue;
+      this.sceneFrames.set(p.pid, { frame: p.frame, state: p.state });
+      if (p.state === 'detonated' || p.state === 'removed') continue;
+      const record = this.sceneRecordOf(p.kind);
+      if (!record || record.ammo !== p.ammo) continue;
+      const now = advanceSceneProjectile(p, record, tick);
+      if (now.g.state === 'detonated' || now.g.state === 'removed') continue;
+      this.layScene(p.pid, now.g, now.frame, now.carry);
+    }
+  }
+
+  private dropScene(pid: number): void {
+    const at = this.live.findIndex((l) => l.scene && l.pid === pid);
+    if (at >= 0) { this.dropLive(this.live[at]!); this.live.splice(at, 1); }
+  }
+
+  private layScene(pid: number, g: Grenade, frame: number, carry: number): void {
+    if (this.live.reduce((n, l) => n + (l.scene ? 1 : 0), 0) >= SCENE_WIRE_BOUNDS_ADAPTATION.rounds) return;
+    const sceneClock = new GameFrameAccumulator();
+    sceneClock.advance(carry);
+    const l: Live = { g, pid, frames: frame, trail: [[g.pos[0], g.pos[1], g.pos[2]]], rest: null, remote: true, scene: true, sceneClock };
+    this.createLive(l, this.rounds.has(g.record.name) ? 'round' : 'item', g.record.name as GrenadeItem);
+    this.live.push(l);
+  }
+
   /**
    * PF-28: a joiner's projectile at its phase (`launchRemote`'s `hydrate`): its `Grenade` where the room has it -- the
    * position, the velocity as it is (not scaled by `Muzzle_Velocity` again), the state, the age and the two timers --
@@ -2633,12 +2868,12 @@ export class GrenadeCore {
    * (JOIN_SMOKE_LOOK_READING), else the placeholder puffs from the detonation's age; `smoked`, a smoke this page already
    * runs for the same pid (a rejoin), is not started again when it is the stream.
    */
-  private hydrateLive(record: ThrowableRecord, from: V3, velocity: V3, owner: number | undefined, h: { pid: number; own?: boolean } & ProjectilePhase, smoked: { effect: boolean } | null): void {
+  private hydrateLive(record: ThrowableRecord, from: V3, velocity: V3, owner: number | undefined, h: { pid: number; own?: boolean } & ProjectilePhase, smoked: Smoked | null, ageTicks?: number): void {
     const smoke = detonationOf(record) === 'smoke';
     if (h.state === 'detonated' && !smoke) return;
     const placed = isPlaced(record);
     const g = launchGrenade(from, [0, 0, 0], record);
-    g.vel = placed || h.state !== 'flight' ? [0, 0, 0] : [velocity[0], velocity[1], velocity[2]];
+    g.vel = placed || h.state === 'rest' ? [0, 0, 0] : [velocity[0], velocity[1], velocity[2]];
     g.state = h.state;
     g.age = h.age;
     g.fuse = h.fuse;
@@ -2656,18 +2891,122 @@ export class GrenadeCore {
       ...(yaw !== undefined ? { facing: yaw } : {}), ...(owner !== undefined ? { owner } : {}),
       ...(owner !== undefined && !placed ? { thrower: owner } : {}),   // FIX A: a joiner's copy passes over its thrower too
     };
+    // The re-read of f06fa23d72 (F1): a kept welcome's PLACED charge at rest is aged as a kept charge's event is (`ageKept`:
+    // its timers the whole `ageTicks` past the welcome, no `Timer2` cap -- C4's is 0.1 s on the disc, which capped it at
+    // four frames) and laid as nothing when spent; the room tells no report of a charge, so `settleKept` has nothing to place.
+    const keptRest = placed && h.state === 'rest' && ageTicks !== undefined && ageTicks > 0 && !this.presenting();
+    if (keptRest && this.ageKept(l, Math.round(ageTicks / TICK_HZ / GAME_FRAME_DT))) return;
+    if (h.state === 'detonated') l.roomBurst = true;             // the room's own word of it
     this.createLive(l, this.rounds.has(record.name) ? 'round' : 'item', record.name as GrenadeItem);
     this.live.push(l);
-    if (h.state === 'detonated') {
-      // The effects player's stream when it has it (no burst, no sound), else the puffs (`explode`'s fallback).
-      const ran = smoked ? smoked.effect : !!this.playEffect && this.playEffect(JOIN_SMOKE_STREAM, { position: [...from], normal: null });
-      const byEffects = !!ran;
-      l.effectSmoke = byEffects;
-      if (byEffects) this.keepSmokeRun(ran);
-      if (!byEffects || SMOKE_ALWAYS_PLACEHOLDER) {
-        const since = Math.max(0, -h.fuse);
-        this.smokes.push({ pos: [...from], until: since + Math.max(0, h.removal), next: 0, age: since, pid: h.pid });
+    if (keptRest) return;
+    // F3 (a) (the review of 150cf52954): a kept welcome's projectile, `ageTicks` older at the adoption than at that welcome,
+    // is a kept throw from its phase there: its own frame at that welcome is the room's (its age), and `settleKept` steps it
+    // on to the adoption silently (its cloud laid there, aged; past its removal, gone), as a kept throw is.
+    if (ageTicks !== undefined && ageTicks > 0 && !this.presenting()) {
+      l.frames = Math.round(h.age / GAME_FRAME_DT);
+      l.keptFrames = l.frames + Math.min(Math.ceil(record.removal / GAME_FRAME_DT) + 1 + BURST_STILL_FRAMES_READING, Math.round(ageTicks / TICK_HZ / GAME_FRAME_DT));
+      this.keptPending.push(l);
+      return;
+    }
+    if (h.state === 'detonated') this.laySmoke(l, from, h.fuse, h.removal, h.pid, smoked);
+  }
+
+  /** F4: the copies kept from the load that `settleKept` has still to bring to the adoption. */
+  private readonly keptPending: Live[] = [];
+
+  /**
+   * F4 (the review of 150cf52954; JOINER_KEPT_PRESENTATION_READING): each copy kept from the load, brought to its true age at
+   * the first step after the replay (`update`, `stats`, a live `correct`), inside the kept signal -- silently, as the
+   * replay's own stepping was. One whose BURST the room reported (its kept `projectile` state 'detonated', with its point)
+   * is not stepped at all: its canister and cloud are laid at the room's burst point at their true age (`laySmoke`, the
+   * welcome's own call), or nothing past its removal or for a blast. One with no burst report is stepped to each kept
+   * report's frame and takes the room's state there (as `correct` would: the position, the velocity, a come-to-rest),
+   * then on to its true age; a smoke that burst on the way is laid as before. So the room's own reports place the throw,
+   * never the page's uncorrected stepping over the world and the bodies as adopted.
+   */
+  private settleKept(): void {
+    if (this.keptPending.length === 0) return;
+    const pending = this.keptPending.splice(0);
+    enterKeptReplay();
+    try { for (const l of pending) if (this.live.includes(l)) this.settleOne(l); } finally { leaveKeptReplay(); }
+  }
+
+  private settleOne(l: Live): void {
+    const to = l.keptFrames!, reports = [...(l.keptReports ?? [])].sort((a, b) => a.frame - b.frame), g = l.g;
+    delete l.keptFrames; delete l.keptReports;
+    const drop = (): void => { const at = this.live.indexOf(l); if (at >= 0) { this.dropLive(l); this.live.splice(at, 1); } };
+    const burst = reports.find((r) => r.state === 'detonated');
+    if (burst) {
+      const from = l.frames ?? 0, at = Math.min(to, burst.frame);
+      if (detonationOf(g.record) !== 'smoke') { drop(); return; }
+      if (burst.pos) g.pos = [burst.pos[0]!, burst.pos[1]!, burst.pos[2]!];
+      // HS-049: from its burst it is stepped on to its true age as any page there stepped it, taking what the room told after.
+      g.vel = burst.velocity ? [burst.velocity[0]!, burst.velocity[1]!, burst.velocity[2]!] : [0, 0, 0];
+      g.state = 'detonated';
+      g.age += (at - from) * GAME_FRAME_DT;
+      g.fuse = 0;
+      g.removal -= (at - from) * GAME_FRAME_DT;
+      l.frames = at; l.roomBurst = true; l.roomTold = true; l.hist = [];
+      const hull = this.hull() ?? ((): [] => []);
+      for (const r of [...reports.filter((x) => x.frame > at), null]) {   // one ahead of the page's own count too: the last word stands
+        while (l.frames < Math.min(r?.frame ?? to, to) && g.state === 'detonated') this.stepLive(l, hull);
+        if (r?.pos) g.pos = [r.pos[0]!, r.pos[1]!, r.pos[2]!];
+        if (r?.velocity) g.vel = [r.velocity[0]!, r.velocity[1]!, r.velocity[2]!];
       }
+      if (g.state !== 'detonated') { drop(); return; }
+      l.from = { pos: [...g.pos], tumble: [...g.tumble] };
+      this.laySmoke(l, g.pos, g.fuse, g.removal, l.pid, null);
+      if (l.facing === undefined) this.placeLive(l);
+      return;
+    }
+    const cast = this.hull() ?? ((): [] => []);
+    const stepTo = (frame: number): void => {
+      while ((l.frames ?? 0) < frame && g.state !== 'removed') {
+        if (g.record.proximity !== undefined && !this.roomTrips()) proximityTripped(g, this.actorsNow());   // LATER 930
+        this.stepLive(l, cast);
+      }
+    };
+    for (const r of reports) {
+      stepTo(Math.min(r.frame, to));
+      // HS-049: a welcome's smoke already gone off and falling takes them too (its burst was told before the welcome).
+      if (g.state !== 'flight' && g.state !== 'rest' && !(g.state === 'detonated' && fliesOnAfterBurst(g.record))) break;
+      const vel: V3 | undefined = r.velocity ? [r.velocity[0]!, r.velocity[1]!, r.velocity[2]!] : r.state === 'rest' ? [0, 0, 0] : undefined;
+      if (r.pos) g.pos = [r.pos[0]!, r.pos[1]!, r.pos[2]!];
+      if (vel) {
+        g.vel = vel;
+        if (vel[0] === 0 && vel[1] === 0 && vel[2] === 0) { if (g.state === 'flight') g.state = 'rest'; }
+        else if (g.state === 'rest') g.state = 'flight';
+      }
+      l.roomTold = true;
+      l.hist = [];
+      this.keepFrame(l);
+    }
+    stepTo(to);
+    if (g.state === 'detonated' && detonationOf(g.record) === 'smoke') this.laySmoke(l, g.pos, g.fuse, g.removal, l.pid, null);
+    if (g.state === 'removed') drop();
+    else {
+      l.from = { pos: [...g.pos], tumble: [...g.tumble] };
+      if (l.facing === undefined) this.placeLive(l);
+    }
+  }
+
+  /**
+   * A detonated AN-M8's cloud as a joiner sees it (PF-28; Codex C85b (c)): the effects player's stream when it has it
+   * (`JOIN_SMOKE_STREAM`: no burst, no sound), else the puffs (`explode`'s fallback) aged from the burst (`fuse` < 0 past
+   * it, `removal` left) -- ONE call for the welcome's hydrate and a kept copy stepped to its true age (`startAged`), so the
+   * two clouds cannot drift apart. The stream itself starts from its beginning on both (the player starts no animation
+   * mid-way); the puffs and the end are aged.
+   */
+  private laySmoke(l: Live, pos: V3, fuse: number, removal: number, pid: number | undefined, smoked: Smoked | null): void {
+    const ran = smoked ? smoked.effect : !!this.playEffect && this.playEffect(JOIN_SMOKE_STREAM, { position: [...pos], normal: null });
+    const byEffects = !!ran;
+    l.effectSmoke = byEffects;
+    if (smoked?.run) l.smokeRun = smoked.run;
+    if (byEffects) this.keepSmokeRun(l, ran);
+    if (!byEffects || SMOKE_ALWAYS_PLACEHOLDER) {
+      const since = Math.max(0, -fuse);
+      this.smokes.push({ of: l, pos: [...pos], until: since + Math.max(0, removal), next: 0, age: since, ...(pid !== undefined ? { pid } : {}) });
     }
   }
 
@@ -2716,16 +3055,18 @@ export class GrenadeCore {
     if (!this.live.length) { this.flight.reset(); return; }
     const cast = this.hull() ?? ((): [] => []);
     const frames = this.flight.advance(dt);
+    // Protocol 24: a scene round's copy flies on its own clock (started at the room's carry), never this one's.
+    for (const l of this.live) if (l.sceneClock) { const n = l.sceneClock.advance(dt); for (let k = 0; k < n; k++) this.stepLive(l, cast); }
     // Research 209 §18: the page frame that applies `detonate` is often shorter than a game frame (a 60 Hz rAF, the
     // flight at 29.97 Hz). A resting charge whose trigger is already set still explodes in this frame, with the gate.
     // A Detonator's claymore takes this step too, so the page's copy can be one game frame ahead of the room. That
     // lead is the drawing only.
     if (frames === 0) {
       for (const l of [...this.live]) {
-        if (!l.g.trigger || l.g.state !== 'rest') continue;
+        if (l.scene || !l.g.trigger || l.g.state !== 'rest') continue;
         for (const e of stepGrenade(l.g, GAME_FRAME_DT, cast)) this.handle(l, e);
       }
-      for (let i = this.live.length - 1; i >= 0; i--) if (this.live[i]!.g.state === 'removed') { this.dropLive(this.live[i]!); this.live.splice(i, 1); }
+      for (let i = this.live.length - 1; i >= 0; i--) if (this.live[i]!.g.state === 'removed') { this.endSmoke(this.live[i]!); this.dropLive(this.live[i]!); this.live.splice(i, 1); }
     }
     for (let left = frames; left > 0; left--) {
       // M7: an armed PMN tripped by any actor inside its ProximityDistance (`FUN_00543930`; PMN_FRIENDLY_READING).
@@ -2735,10 +3076,27 @@ export class GrenadeCore {
         const actors = this.actorsNow();
         for (const l of this.live) if (l.g.record.proximity !== undefined) proximityTripped(l.g, actors);
       }
-      for (const l of this.live) this.stepLive(l, cast);
-      for (let i = this.live.length - 1; i >= 0; i--) if (this.live[i]!.g.state === 'removed') { this.dropLive(this.live[i]!); this.live.splice(i, 1); }
+      for (const l of this.live) if (!l.scene) this.stepLive(l, cast);
+      for (let i = this.live.length - 1; i >= 0; i--) if (this.live[i]!.g.state === 'removed') { this.endSmoke(this.live[i]!); this.dropLive(this.live[i]!); this.live.splice(i, 1); }
     }
-    for (const l of this.live) this.drawLive(l, dt);
+    // A scene copy its own steps ran out (its timers, on the page's prediction) is taken away as any other.
+    for (let i = this.live.length - 1; i >= 0; i--) if (this.live[i]!.scene && this.live[i]!.g.state === 'removed') { this.dropLive(this.live[i]!); this.live.splice(i, 1); }
+    for (const l of this.live) { this.drawLive(l, dt); this.carrySmoke(l); }
+  }
+
+  /**
+   * HS-049: the smoke pours from where its canister is now: `smoke_stream`'s sources follow the round's node, which the
+   * original puts at the round's place each frame (r0004 `FUN_003ec150` D4:L345970-345979); a puff already out stays where
+   * it is. The effects' run by its node, the placeholder's source by its point.
+   */
+  private carrySmoke(l: Live): void {
+    if (l.g.state !== 'detonated') return;
+    const place = l.smokeRun?.place;
+    if (place) {
+      if (place.node && 'setPosition' in place.node) place.node.setPosition(l.g.pos[0], l.g.pos[1], l.g.pos[2]);
+      if (place.position) { place.position[0] = l.g.pos[0]; place.position[1] = l.g.pos[1]; place.position[2] = l.g.pos[2]; }
+    }
+    for (const sm of this.smokes) if (sm.of === l) sm.pos = [...l.g.pos];
   }
 
   /**
@@ -2761,8 +3119,8 @@ export class GrenadeCore {
     if (keep && !l.hist?.length) this.keepFrame(l);             // LATER 1965: the copy's frame before its first step
     l.frames = (l.frames ?? 0) + 1;
     l.from = { pos: [...l.g.pos], tumble: [...l.g.tumble] };    // MISSION R8: what the drawing runs from
-    const flying = l.g.state === 'flight';
-    for (const e of stepGrenade(l.g, GAME_FRAME_DT, flying ? this.bodyCast(l, cast) : cast)) this.handle(l, e);
+    const flying = l.g.state === 'flight', burst = l.g.state === 'detonated';   // HS-049: a burst smoke may still fall
+    for (const e of stepGrenade(l.g, GAME_FRAME_DT, airborne(l.g) ? this.bodyCast(l, cast) : cast)) this.handle(l, e, burst);
     if (keep) this.keepFrame(l);
     if (flying) this.rocketPast(l, l.from.pos);
     if (this.trail && l.g.state === 'flight') l.trail.push([...l.g.pos]);
@@ -2865,16 +3223,29 @@ export class GrenadeCore {
    * `placed` names it -- changes nothing.
    */
   correct(u: { pid: number; frame: number; pos?: readonly number[]; velocity?: readonly number[]; state?: 'flight' | 'rest' | 'detonated' }): void {
+    if (this.presenting()) this.settleKept();                     // F4: a live word lands on a copy as it stands
     const l = this.live.find((x) => x.pid === u.pid);
-    if (!l || l.g.state === 'removed' || l.g.state === 'detonated') return;
+    // F4: the room's kept report of a copy kept from the load, still waiting: recorded for `settleKept`, which places it by it.
+    if (l && l.keptFrames !== undefined) { (l.keptReports ??= []).push({ frame: u.frame, ...(u.pos ? { pos: u.pos } : {}), ...(u.velocity ? { velocity: u.velocity } : {}), ...(u.state ? { state: u.state } : {}) }); return; }
+    if (!l || l.g.state === 'removed' || (l.g.state === 'detonated' && !fliesOnAfterBurst(l.g.record))) return;
     const g = l.g;
     l.roomTold = true;
-    if (u.state === 'detonated') {
+    // HS-049: a copy that went off by its own fuse (no word of it had come: a stall) waits for the room's burst. A word of its
+    // flight does not put it back in the air, to go off a second time; the burst below places it, its effect already running.
+    const ownBurst = g.state === 'detonated' && !l.roomBurst;
+    if (ownBurst && u.state !== 'detonated') return;
+    if (u.state === 'detonated' && (ownBurst || g.state !== 'detonated')) {
       if (u.pos) g.pos = [u.pos[0]!, u.pos[1]!, u.pos[2]!];
       l.roomBurst = true;
-      g.vel = [0, 0, 0];
+      // HS-049: a smoke goes on from the burst with the velocity the room tells (an older room's zero: it stands), its
+      // frames the room's from here and its still frames counted from now; what the room tells after it is taken as in flight.
+      g.vel = fliesOnAfterBurst(g.record) && u.velocity ? [u.velocity[0]!, u.velocity[1]!, u.velocity[2]!] : [0, 0, 0];
+      g.fuse = ownBurst ? 0 : Math.min(g.fuse, 0);
+      l.frames = u.frame;
+      l.hist = [];
+      l.from = { pos: [...g.pos], tumble: [...g.tumble] };
       g.state = 'detonated';
-      this.handle(l, { kind: 'explode', point: [...g.pos] });
+      if (!ownBurst) this.handle(l, { kind: 'explode', point: [...g.pos] });
       return;
     }
     const vel: V3 | undefined = u.velocity ? [u.velocity[0]!, u.velocity[1]!, u.velocity[2]!] : u.state === 'rest' ? [0, 0, 0] : undefined;
@@ -2896,10 +3267,10 @@ export class GrenadeCore {
       l.frames = u.frame;
       this.keepFrame(l);
       const cast = this.hull() ?? ((): [] => []);
-      while ((l.frames ?? 0) < own && g.state !== 'removed' && g.state !== 'detonated') {
+      while ((l.frames ?? 0) < own && g.state !== 'removed' && (g.state !== 'detonated' || fliesOnAfterBurst(g.record))) {
         this.holdForRoom(l);
         l.frames = (l.frames ?? 0) + 1;
-        for (const e of stepGrenade(g, GAME_FRAME_DT, g.state === 'flight' ? this.bodyCast(l, cast) : cast)) if (e.kind === 'rest') l.rest = e.material;
+        for (const e of stepGrenade(g, GAME_FRAME_DT, airborne(g) ? this.bodyCast(l, cast) : cast)) if (e.kind === 'rest') l.rest = e.material;
         this.keepFrame(l);
       }
     } else {
@@ -2911,6 +3282,41 @@ export class GrenadeCore {
     }
     l.trail = (l.hist ?? []).filter((s) => s.state === 'flight').map((s) => [...s.pos] as V3);   // the debug trail: the corrected path only (kept with the trail off too)
     l.from = { pos: [...g.pos], tumble: [...g.tumble] };       // MISSION R8: drawn from here, not eased from the old arc
+  }
+
+  /**
+   * Line 10535's (2) and the re-read of f06fa23d72: a KEPT charge at rest (`launchRemote`'s placed branch; `hydrateLive`'s
+   * kept welcome) brought `frames` game frames on as a page that was there stepped its copy -- each frame `holdOnlineC4`'s
+   * wait for the room's `detonate` (an online C4 the room named; counted in game frames, as an online page counts it), then
+   * `stepGrenade`'s timers at rest (the age, `Timer1`, `Timer2`). True -- SPENT, to be laid as nothing -- when that copy went
+   * off on the way by itself (its `Timer1`, then the wait: the room's word was not kept). Else the wait it has spent is kept
+   * (`serverFuseWait`, or `serverFuseTick` where the room's tick is wired), so its fallback goes off on the frame the page
+   * that was there showed it. A charge that holds its fuse (the claymore, the PMN: `holdsFuse`) only ages. Was (`keptSpent`):
+   * aged by one subtraction and judged spent from `Timer1` + the wait in seconds, so the live copy's last frame of the wait
+   * was laid and replayed, and every wait restarted whole at the first live step.
+   */
+  private ageKept(l: Live, frames: number): boolean {
+    const g = l.g, dt = GAME_FRAME_DT;
+    const held = this.source.online?.() === true && l.pid !== undefined && g.record.name === 'C4';
+    // Past this many frames a copy that can go off has gone off: the rest of an absurd age is applied at once.
+    const steps = holdsFuse(g.record) ? 0 : Math.min(frames, Math.ceil((Math.abs(g.fuse) + C4_SERVER_DETONATE_GRACE_S_ADAPTATION) / dt) + 2);
+    let waited: number | undefined;
+    for (let k = 0; k < steps; k++) {
+      if (held && g.fuse <= dt) {                                // `holdOnlineC4`'s game-frame branch
+        waited = (waited ?? 0) + dt;
+        if (waited < C4_SERVER_DETONATE_GRACE_S_ADAPTATION) g.fuse = dt * 2;
+      }
+      g.age += dt; g.fuse -= dt; g.removal -= dt;                // `stepGrenade` at rest
+      if (g.fuse <= 0) return true;
+    }
+    const rest = (frames - steps) * dt;
+    g.age += rest; g.fuse -= rest; g.removal -= rest;
+    if (waited !== undefined) {
+      const sim = this.source.simTick?.();
+      if (sim !== undefined) l.serverFuseTick = sim - waited * TICK_HZ;
+      else l.serverFuseWait = waited;
+    }
+    return false;
   }
 
   private holdOnlineC4(l: Live): void {
@@ -2927,8 +3333,10 @@ export class GrenadeCore {
     if (waited < C4_SERVER_DETONATE_GRACE_S_ADAPTATION) l.g.fuse = GAME_FRAME_DT * 2;
   }
 
-  private handle(l: Live, e: GrenadeEvent): void {
-    if ((e.kind === 'bounce' || e.kind === 'pass') && e.owner !== undefined) this.contact(l, e.owner, e.point);
+  private handle(l: Live, e: GrenadeEvent, burst = false): void {
+    if (l.scene && e.kind === 'explode') return;                   // protocol 24: a scene round's blast is the room's `sceneRound`
+    // HS-049: a smoke gone off deals its contacts nothing (the room's `flyFrame`).
+    if (!burst && (e.kind === 'bounce' || e.kind === 'pass') && e.owner !== undefined) this.contact(l, e.owner, e.point);
     if (e.kind === 'bounce') {
       const info: BounceInfo = { material: e.material, pos: e.point, speed: e.speed, sound: e.sound, anim: materialAnim(l.g.record.hitAnim, e.material) };
       this.bounceLog.push(info);
@@ -2965,14 +3373,26 @@ export class GrenadeCore {
     for (const h of this.smokeRuns) h.stop();
     this.smokeRuns.length = 0;
     this.smokes.length = 0;
-    for (const l of this.live) delete l.effectSmoke;
+    for (const l of this.live) { delete l.effectSmoke; delete l.smokeRun; }
   }
 
   /** PAR-45: the handles of the smokes the effects player runs (`effectSmoke`'s), for `clearSmokes`. */
   private readonly smokeRuns: EffectHandle[] = [];
 
-  private keepSmokeRun(ran: EffectHandle | boolean | null): void {
-    if (ran && typeof ran === 'object') this.smokeRuns.push(ran);
+  private keepSmokeRun(l: Live, ran: EffectHandle | boolean | null): void {
+    if (ran && typeof ran === 'object') { this.smokeRuns.push(ran); l.smokeRun = ran; }
+  }
+
+  /** `SMOKE_GONE_WITH_ROUND_READING`: a round removed (its Timer2, the room's `chargeGone`) takes its smoke with it. */
+  private endSmoke(l: Live): void {
+    const run = l.smokeRun;
+    if (run) {
+      delete l.smokeRun;
+      if (run.cut) run.cut(); else run.stop();
+      const at = this.smokeRuns.indexOf(run);
+      if (at >= 0) this.smokeRuns.splice(at, 1);
+    }
+    if (l.pid !== undefined) for (let i = this.smokes.length - 1; i >= 0; i--) if (this.smokes[i]!.pid === l.pid) this.smokes.splice(i, 1);
   }
 
   /**
@@ -3034,7 +3454,9 @@ export class GrenadeCore {
     if (detonation === 'flash' && snap && !this.source.online?.()) flash = blastFlashLevel(snap, blastPoint(pos));   // the room's own reckoning, from its lifted point (LATER 992)
     const anim = material && record.materialAnim ? materialAnim(record.materialAnim, material) : record.explosionAnim;
     const at: EffectAt = { position: [...pos], normal: material ? [0, 1, 0] : null };
-    const ran = !!this.playEffect && (this.playEffect(anim, at) || (anim !== record.explosionAnim && this.playEffect(record.explosionAnim, at)));
+    // JOINER_KEPT_PRESENTATION_READING (Codex C85b (c)): a kept burst runs no effect (a kept smoke's cloud is laid after
+    // its stepping, `startAged` -> `laySmoke`, as the welcome's).
+    const ran = this.presenting() && !!this.playEffect && (this.playEffect(anim, at) || (anim !== record.explosionAnim && this.playEffect(record.explosionAnim, at)));
     const byEffects = !!ran;
     const info: ExplosionInfo = {
       pos: [...pos], radius: record.explosionRadius, anim, baseAnim: record.explosionAnim,
@@ -3044,25 +3466,25 @@ export class GrenadeCore {
     };
     this.explosionLog.push(info);
     if (this.explosionLog.length > 32) this.explosionLog.shift();
-    if (!byEffects) {
+    if (!byEffects && this.presenting()) {
       if (detonation === 'blast') this.burst(pos);
       else if (detonation === 'flash') this.glow(pos);
     }
-    if (detonation === 'smoke' && (!byEffects || SMOKE_ALWAYS_PLACEHOLDER)) {
-      this.smokes.push({ pos: [...pos], until: record.removal - record.fuse, next: 0, age: 0, ...(l.pid !== undefined ? { pid: l.pid } : {}) });
+    if (detonation === 'smoke' && (!byEffects || SMOKE_ALWAYS_PLACEHOLDER) && this.presenting()) {
+      this.smokes.push({ of: l, pos: [...pos], until: record.removal - record.fuse, next: 0, age: 0, ...(l.pid !== undefined ? { pid: l.pid } : {}) });
     }
     if (detonation === 'smoke') l.effectSmoke = byEffects;          // PF-28: a rejoin does not start it again
-    if (detonation === 'smoke' && byEffects) this.keepSmokeRun(ran);
+    if (detonation === 'smoke' && byEffects) this.keepSmokeRun(l, ran);
     // AD-4: the decal on a hit only (`FUN_003c7af0` D:L318876-318880); was a flat scorch at the blast when none was found.
     const ground = detonation === 'blast' && material !== null ? this.groundUnder(pos) : null;
-    if (ground && material !== null) this.scorch(pos, material, ground);
-    // The smoke's canister lies where it went off; the others are gone.
+    if (ground && material !== null && this.presenting()) this.scorch(pos, material, ground);
+    // The smoke's canister stays, falling on if it burst in the air (HS-049); the others are gone.
     this.liveVisible(l, detonation === 'smoke');
     this.emit('explode', info);
   }
 
   /** Each smoke's puffs; `pid` the room's projectile id it pours from (PF-28: a rejoin replaces it, never doubles it). */
-  private readonly smokes: { pos: V3; until: number; next: number; age: number; pid?: number }[] = [];
+  private readonly smokes: { pos: V3; until: number; next: number; age: number; pid?: number; of: Live }[] = [];   // `of`: the canister it pours from (HS-049)
 
   /** `GetDamage` (0x3c7600) at the SEAL's feet: a claymore's a 32nd outside its cone (`claymoreCone`). */
   private damageAt(distance: number, record: ThrowableRecord, l: Live, pos: V3, feet: readonly number[]): number {

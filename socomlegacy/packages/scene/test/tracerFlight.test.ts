@@ -74,11 +74,11 @@ describe("the tracer's zAnim (FUN_003d5030 D:L327199-327211, FUN_003cabe0 D:L320
     expect(TRACER_ANIM).toEqual({ ally: 'tracer_ally_anim', enemy: 'tracer_enemy_anim', turret: 'tracer_enemy_anim' });
   });
 
-  it("a turret weapon's round is the turret's kind; everyone else's ally on the viewer's side and enemy on the other", () => {
+  it("a round's kind is the shooter's side, a mounted player's as the rifle's: ally on the viewer's side, enemy on the other", () => {
     expect(tracerKindFor(54, true)).toBe('ally');
     expect(tracerKindFor(54, false)).toBe('enemy');
-    expect(tracerKindFor(205, true)).toBe('turret');
-    expect(tracerKindFor(229, false)).toBe('turret');
+    expect(tracerKindFor(205, true)).toBe('ally');
+    expect(tracerKindFor(229, false)).toBe('enemy');
     expect(TRACER_POOL).toBe(100);
   });
 });

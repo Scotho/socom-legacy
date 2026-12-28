@@ -45,9 +45,8 @@ it('HID bytes -> PressurePad -> ControllerInput -> detection -> applyPressureDef
   const log: string[] = [];
   const frame = (pressure: number): void => {
     triangle(pressure);
-    input.poll(src);
-    if (input.crouch) log.push('crouch');
-    if (input.prone) log.push('prone');
+    const press = input.poll(src)?.stancePress;
+    if (press) log.push(press === 'light' ? 'crouch' : 'prone');
   };
 
   // The detection: two in-between Triangle reports; no Stance mode stored, so the default waits for the front end.
@@ -56,7 +55,15 @@ it('HID bytes -> PressurePad -> ControllerInput -> detection -> applyPressureDef
   expect(input.raw?.id).toBe(PRESSURE_PAD_ID);
   expect(pressureDetector.capable(input.raw)).toBe(true);
   expect(pendingPressureDefault()?.id).toBe(PRESSURE_PAD_ID);
-  expect(log).toEqual([]);                                   // COMBINED until then: pressure read, no binds
+  // The press that settles the pad's button order brings the pad in with the button already down: no press of the game's.
+  expect(log).toEqual([]);
+  // COMBINED until the front end applies the default, and it reads the pressure too (LATER 3598): a light press, a firm one.
+  for (let i = 0; i < 4; i++) frame(0);
+  frame(40); frame(50); frame(0);
+  expect(log.splice(0)).toEqual(['crouch']);
+  for (let i = 0; i < 4; i++) frame(0);
+  frame(40); frame(200); frame(0);
+  expect(log.splice(0)).toEqual(['prone']);
 
   // The front end's console frame applies it.
   expect(applyPressureDefault()).toBe(PRESSURE_SEPARATE_TOAST);

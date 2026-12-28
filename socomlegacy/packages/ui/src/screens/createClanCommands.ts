@@ -249,6 +249,14 @@ export function playerNameAndTag(tag: string, name: string): string {
 
 const str = (value: string): UiVarValue => ({ type: 'string', value });
 
+/**
+ * [reading (r0004), pending review] CreateClan's pause of the menu's input, seconds: 0x3f000000 passed to `FUN_001f3bb0`
+ * (`FUN_0027ba70` D4:L131573; D4:L59335-59344), the timer CREATE GAME's pause writes (`./gameLobbyCommands`
+ * `CREATE_GAME_INPUT_PAUSE_S_READING`: the pad alone waits; the unit is inferred from the timer's use). r0001 has none. Settles
+ * it: a capture of r0004's CREATE CLAN with a button pressed again inside half a second.
+ */
+export const CREATE_CLAN_INPUT_PAUSE_S_READING = 0.5;
+
 export interface CreateClanCommandsOptions {
   /** The game's one `CUIVarManager` (0x437e80). */
   uiVars: UiVarManager;
@@ -265,6 +273,8 @@ export interface CreateClanCommandsOptions {
   accountName?: () => string | null;
   /** The session's ticket, for `CREATE_CLAN_TICKET_ADAPTATION`; absent, not checked. */
   ticket?: () => string | null;
+  /** The active menu's input timer (`MenuShell.suspendInput`): `CREATE_CLAN_INPUT_PAUSE_S_READING`; absent, no pause. */
+  suspendMenuInput?: (seconds: number) => void;
   /** A row called, as it happens. */
   log?: (name: CreateClanCommandName, arg: string, answer: boolean) => void;
 }
@@ -304,9 +314,10 @@ export class CreateClanCommands {
   /**
    * `FUN_0027a950` (D:L124567-124586): CLANNAMEVAR (S:0x3eee68, added TEMPORARY when absent, D:L124577), its text when it
    * holds a string, else the command's own argument (`FUN_0026ed60` of the record's +8, D:L124578-124580), to
-   * `FUN_002e7a10`; 1.
+   * `FUN_002e7a10`; 1. r0004's twin (`FUN_0027ba70` D4:L131564-131584) pauses the menu's input first, whatever follows.
    */
   CreateClan: UiCommandHandler = (cmd) => {
+    this.o.suspendMenuInput?.(CREATE_CLAN_INPUT_PAUSE_S_READING);
     this.filterThenCreate(this.text(CLAN_NAME_VAR, TEMPORARY) ?? cmd.arg);
     return this.answer('CreateClan', cmd, true);
   };

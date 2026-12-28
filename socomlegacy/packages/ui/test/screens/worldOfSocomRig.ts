@@ -170,7 +170,8 @@ export function worldRig(o: WorldRigOptions = {}) {
   const events: number[] = [];
   const inputString = (cmd: ZAnimUiCommand): string | null => m.shell()?.inputString(cmd.anim) ?? null;
   const event = (kind: number): void => { events.push(kind); m.shell()?.event(kind); };
-  new MenuCommands({ valves: () => m.valves, uiVars, inputString, event }).register(host);
+  // r0004's TestUIVar asks the friends list's requests to me for ConfirmationListVar (FRIEND_INVITATION_TEST_READING).
+  new MenuCommands({ valves: () => m.valves, uiVars, inputString, event, friendInvitationsPending: () => (friends?.invitationRecords().length ?? 0) !== 0 }).register(host);
   new NetLoginCommands({ valves: () => m.valves, uiVars }).register(host);
   const queries: { announcement: unknown[]; invitations: unknown[]; rooms: unknown[] } = { announcement: [], invitations: [], rooms: [] };
   let world: WorldOfSocomCommands | null = null;

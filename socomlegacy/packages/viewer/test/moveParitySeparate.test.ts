@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { flat } from './parity/world';
-import { ACTION_CLIPS, ACTION_SECONDS, CROUCH_PRONE_PUSH_READING, STANCE_CANCEL_CLIP_SPEED_READING, TICK, type Stance } from '../src/mover';
+import { ACTION_CLIPS, ACTION_SECONDS, CROUCH_PRONE_PUSH_READING, TICK, type Stance } from '../src/mover';
 import { Button, COMMAND_STANCE_CODES, type Command } from '../src/net/protocol';
 import { popStance } from '../src/stanceButton';
+import { simClipsFromBytes } from '../src/sim';
+import { fixture } from '../../archive/test/fixtures';
 
 /**
  * MOVE-1 (B196; OT.R93: SEPARATE identical to the original, COMBINED as main has it -- and since H392, the owner's
@@ -323,26 +325,67 @@ describe('MOVE-2: the stance cancels (SEPARATE)', () => {
     expect(r.w.stance).toBe('stand');
   });
 
-  for (const [label, at] of [['early (100 ms)', 6], ['late (300 ms)', 18]] as const) {
-    it(`C1a ${label}: stand pressed during standToCrouch -- cut back to standing, no second clip`, () => {
-      expect(STANCE_CANCEL_CLIP_SPEED_READING).toBe('clip root 3D over 10 under a held transition');
-      const r = rig('stand', 'separate');
+  /**
+   * HS-064 part 3 (research 80 section 6g; reading, pending review): a stand <-> crouch press under the held clip takes the
+   * clip's own 3D root speed at the press (r0004 `FUN_00587210` D4:L483293-483304, `FUN_00586d80` D4:L483156-483176): over
+   * 10 u/s it cuts, at 10 or less the whole clip plays, backwards from its end to stand. By `seal_stand2crouch`'s keys, as
+   * CROUCH-STRAFE-1574-r0004 holds it, over 10 only between about 16% and 69%. *Was* a cut at every phase.
+   */
+  const PACK = fixture('RUN/MOTION_P.ZAR'), READERC = fixture('RUN/READERC.ZAR');
+  describe.skipIf(!PACK || !READERC)('HS-064: stand <-> crouch pressed under the held clip, by its 3D root speed (tracked fixture clips)', () => {
+    const held = (from: Stance, at: number) => {
+      const r = rig(from, 'separate');
+      r.w.actionRoots = simClipsFromBytes(PACK!, READERC!).roots;
       const ends: string[] = [];
       r.w.onActionEnd((e) => ends.push(`${e.body?.name}:${e.reason}`));
-      r.w.changeStance('crouch');
+      const to: Stance = from === 'stand' ? 'crouch' : 'stand';
+      r.w.changeStance(to);
       idle(r.w, at);
-      expect(r.w.action).toMatchObject({ name: 'standToCrouch', reversed: false });
-      r.w.changeStance('stand');
-      idle(r.w, 1);
-      expect(r.w.action).toBeNull();
-      expect(ends.at(-1)).toBe('standToCrouch:replaced');
-      expect(r.w.stance).toBe('stand');
-      expect(r.w.posture).toBe('stand');
-      idle(r.w, 40);
-      expect(r.w.action).toBeNull();
-      expect(ends).toHaveLength(1);
-    });
-  }
+      expect(r.w.action).toMatchObject({ name: 'standToCrouch', reversed: from === 'crouch' });
+      r.w.changeStance(from);                                      // pressed back
+      return { r, ends };
+    };
+    for (const from of ['stand', 'crouch'] as const) {
+      // Tick 6 of the rise tells the direction: it runs the keys backwards, still in the slow last ones, where the drop's
+      // tick 6 (below, C1a early) is in its fast ones.
+      for (const [label, at] of [['5% (tick 2)', 2], ...(from === 'crouch' ? [['100 ms (tick 6)', 6] as const] : []), ['90% (tick 34)', 34]] as const) {
+        it(`${from}, then back at ${label}: the clip is slow, so the whole ${from === 'stand' ? 'rise' : 'drop'} plays`, () => {
+          const { r, ends } = held(from, at);
+          expect(ends).toEqual(['standToCrouch:replaced']);
+          expect(r.w.stance).toBe(from);                            // the word at the press
+          expect(r.w.action).toMatchObject({ name: 'standToCrouch', reversed: from === 'stand', t: 0 });
+          const run = runAction(r.w);
+          expect(run.ticks * TICK).toBeGreaterThan(0.55);
+          expect(run.ticks * TICK).toBeLessThan(ACTION_SECONDS.standToCrouch + 2 * TICK);
+          idle(r.w, 3);
+          expect(r.w.action).toBeNull();
+          expect(r.w.posture).toBe(from);
+        });
+      }
+      for (const [label, at] of from === 'stand'
+        ? [['100 ms (C1a early)', 6], ['40% (tick 15)', 15], ['300 ms (C1a late)', 18]] as const : [['40% (tick 15)', 15]] as const) {
+        it(`${from}, then back at ${label}: over 10 u/s, cut back, no second clip`, () => {
+          const { r, ends } = held(from, at);
+          idle(r.w, 1);
+          expect(r.w.action).toBeNull();
+          expect(ends).toEqual(['standToCrouch:replaced']);
+          expect([r.w.stance, r.w.posture]).toEqual([from, from]);
+          idle(r.w, 40);
+          expect(r.w.action).toBeNull();
+          expect(ends).toHaveLength(1);
+        });
+      }
+    }
+  });
+
+  it('HS-064: without the root keys (no clips loaded) the speed is not known, and the press cuts as before', () => {
+    const r = rig('stand', 'separate');
+    r.w.changeStance('crouch');
+    idle(r.w, 2);
+    r.w.changeStance('stand');
+    expect(r.w.action).toBeNull();
+    expect(r.w.stance).toBe('stand');
+  });
 
   it('S3: crouch pressed during the dive -- kept to the dive\'s end, then crouchToProne reversed; ends crouched', () => {
     const d = diveRig('separate');

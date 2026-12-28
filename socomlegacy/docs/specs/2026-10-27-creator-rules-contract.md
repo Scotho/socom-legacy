@@ -38,7 +38,7 @@ under it naming its field) through the same planner edits, "Check rules" lists `
 type select's Custom group lists the rules modes, zones, markers and spawners are placed from the panel and drawn as
 editor-only gizmos and Outliner rows, and Play reads "PLAY · <mode name>" (`forge/panels/rulesPanel.ts`,
 `forge/rulesGizmos.ts`); the node editor is later. The owner's direction is GitHub issue #532
-(Craig, 2026-10-26, relayed into the UI seat that day: "adjust phase 4 as needed"). The plan that schedules it is
+(Scotho, 2026-10-26, relayed into the UI seat that day: "adjust phase 4 as needed"). The plan that schedules it is
 `docs/plans/2026-10-24-forge-creator-wishlist.md`, FCW.R18 and tasks FCW-30..34 with FCW-13..16 re-cast as examples.
 **Track:** the contract, its validator, the authoring surfaces, the pack format and the example packs are the
 product track (browser adaptations with no original). Whatever changes what a round does in a match -- the room's
@@ -251,25 +251,7 @@ refused here; `website_url` is written empty or as an http(s) address, which is 
 FCW-20's `MissionSpec` composes these events, conditions and actions (goals are phases and variables; triggers are
 rules); no second trigger engine. FCW-20..23 keep their ids, order and owners.
 
-## 10. Threat model (what a hostile pack or client can try)
-
-- *Code execution*: no pack code runs (H272); rules are data the engine interprets; level 3 is closed (H343).
-- *Denial of service*: rule storms, event chains, huge variable sets -> the budgets (§6), the pack's bounds
-  (`packs.ts:39-53`), and disable-on-exceed.
-- *Forged outcomes*: a client claiming a hit, a kill, a purchase or a pickup -> every outcome is the room's; requests
-  are validated against server state at their sequence; duplicates are dropped by sequence id.
-- *Stale or replayed requests*: a purchase priced at an old sequence, a request after the round ended -> refused with
-  a named reason.
-- *Escaping the sandbox of data*: unknown keys, external URIs, path escapes -> the existing validator's refusals.
-- *Persistence abuse*: no rule state outlives the match in S4 (persistent player stats are a gap, §12).
-- *Griefing through rules*: a pack that turns hazards, loadout limits or doors on the players who join it. S4 is
-  local only (the creator's own loopback room); hosted rooms wait for S5, where the operator's approval (H274) and
-  the join's declared requirements (FCW-18) name what a pack does before anyone joins it. The budgets still bound it.
-- *Presentation faking an outcome*: a pack's `message.show` or `hud.value` claiming a win, a score or a reward the
-  room did not decide. The engine draws the authoritative score, round result and winner itself; a pack's text is
-  shown as the pack's (labelled, never in the engine's result rows) and `hud.value` shows only a declared variable's
-  server value.
-- *Online exposure*: no rules pack in a hosted room before H273/H274 (S5).
+This part isn't published.
 
 ## 11. The proof experiences
 

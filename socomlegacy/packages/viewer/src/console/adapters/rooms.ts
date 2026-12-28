@@ -46,7 +46,7 @@ import { CLAN_GAME_WORDS, LOBBY_WORDS, gameDetail, lockWord, rankLimited, rankNa
  *   -- a room or a game -- is kept by id in the page's `lobbySelection` (the launch reads it there) and dropped when its
  *   row goes.
  *
- * - GAME-PING (Craig's "go", 2026-10-31/11-01; a browser adaptation): a game's ping is the page's own round trip to its
+ * - GAME-PING (Scotho's "go", 2026-10-31/11-01; a browser adaptation): a game's ping is the page's own round trip to its
  *   room's host door (`../../gamePing`, LATER 455's probe), banded by the original's bounds (under 300 Good, under 600
  *   Fair, else Poor), in place of GenericField2's band -- which is 65000, so red, for every game (research 343 R343.6);
  *   per door one probe out and none within `GAME_PING_CACHE_MS_ADAPTATION` of the last answer; a game with no players is

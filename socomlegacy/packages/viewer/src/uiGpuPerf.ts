@@ -34,9 +34,10 @@ export const UI_PERF_SLOW_FRAME_MS = 33.4;
 /**
  * UI_PERF_COLD_SWITCH_ADAPTATION: no original; bounds the browser instrument's verdict on GM-02b's cold-switch target
  * (the plan's "Performance", the targets; research 380 §6.2): on the GPU leg, a cold dialog switch with HD answers at
- * 2x and 4x has no animation frame over 50.0 ms (the 1x switches' 49.9 ms rounded up, also the clock's catch-up limit,
- * `CATCHUP_LIMIT_READING`: a frame at it loses nothing) and 0.00 s lost, the lost seconds printed to two digits. The
- * plan's ruling carried as numbers, not a game value; GM-13b's 33.4 ms (`UI_PERF_SLOW_FRAME_MS`) is reported as an aim.
+ * 2x and 4x has no animation frame over 50.0 ms (the 1x switches' 49.9 ms rounded up, r0001's clamp and so the clock's
+ * catch-up limit when the bound was set; `CATCHUP_LIMIT_READING` is r0004's 0.1 s now, so a frame at it loses
+ * nothing) and 0.00 s lost, the lost seconds printed to two digits. The plan's ruling carried as numbers, not a game
+ * value; GM-13b's 33.4 ms (`UI_PERF_SLOW_FRAME_MS`) is reported as an aim.
  */
 export const UI_PERF_COLD_SWITCH_ADAPTATION = Object.freeze({ maxFrameMs: 50.0, lostSecondsDigits: 2, scales: Object.freeze([2, 4] as const) });
 

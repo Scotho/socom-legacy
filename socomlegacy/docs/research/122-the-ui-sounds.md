@@ -27,7 +27,7 @@ It builds on web research 81 (the banks, the CRC-32 lookup, the zAnim `SOUND` co
 | R122.6 | **The binding table's sound commands** (0x3dd4d0, `readBindingTable`): row 126 `StopAllSounds` (id 127, `FUN_00277930` -> `FUN_00346c00` -> 989snd `SL_STOPALLSOUNDS` 24, no argument; 81 calls in the sets); row 127 `FadeAllSounds` (id 128, `FUN_00277910` -> `FUN_00346c30`: every **handle-tracked** voice -- not the one-shots -- to volume 0 over 360 ticks, 1.5 s, by `SL_AUTOVOL_A` 34; 10 calls); row 134 `VagStreaming` (id 135, `FUN_0027a5e0`, argument `ON`/`OFF`: starts or stops the stream system; 13 ON, 94 OFF). Three commands play a UI sound as a side effect: row 12 `SwitchMenu` with `PREVIOUS_SCREEN` plays **`BACK`** (16 calls); row 15 `ActivateButton` plays **`SELECTION`** when the named control is found (242 calls); row 13 `PopUpDialog` plays **`.METAL`** when the screen has a `POPUP` (252 calls). No row plays a sound by name | §4 | §4 |
 | R122.7 | **The widgets' implicit sounds** (by class, the vtables' typeinfo names): the screen's default focus move (UP/DOWN or the stick, when nothing bound the key) plays `SELECTION` when the focus index changed; `CUIListBox` UP/DOWN (repeat after 0.4 s held) plays `SELECTION` when the row moved; `CRadioStrip` LEFT/RIGHT/CROSS (wrapping) and `CSliderBar` LEFT/RIGHT (every step and every held frame past 0.4 s, at the ends too) and `CPopUpDialog` CROSS/TRIANGLE/LEFT/RIGHT play `SELECTION`; `CTeleType`, `C2DCounter` and `CListItemTimedTextTypeImpl` play `TELETYPE`; the soft keyboard plays its six. **A button's CROSS, a cancel and an error play nothing of their own**: those are the scripts' (`.DINK`, `.NEG`, `SwitchMenu PREVIOUS_SCREEN`) | §6 | §6 |
 | R122.8 | **The front end's table** (the menu init `FUN_001f4860` D:L54850-54853): blocks `HUDUI` (24, the one bank on the disc), `SMUS` (212, all `ST`: music) and `UIVOICE` (91, all `ST`: briefing and options voice), groups `GROUPS/UI` (2): **329 objects**. `TCM_ECHO` has no block in `sounds.rdr` and no bank, so it adds nothing: **`.TCM_SLIDE` and `.TCM_SELECT` resolve in HUDUI (12, 13)**, and `.METAL` is HUDUI 8 -- the roadmap's first unknown answered | §5 | §5 |
-| R122.9 | **The dev disc's names** (§7): the three zAnim archives' 399 `SOUND` commands name **89 distinct sounds**: **81 resolve** in the front end's table (9 HUDUI one-shots, 17 SMUS music streams, 53 UIVOICE voice streams, the 2 UI groups -- an object each, their member `UI_GROUP_PICK_READING`), **3 are silent** (`" "` 24 commands, `SND_DINK` 15, `^M73_113` 1), **5 not placed** (`SP_COMMON`'s grade groups in `dlgExitState`: `EXIT_STATE_GROUPS_READING`). The dialog files add 5 more names (.TYPE, .BACK, .SKB_TYPE, .SKB_NAV resolve; `".SLIDE\t"` is silent): **94 distinct, 85 resolve, 4 silent, 5 not placed** | §7 | §7 |
+| R122.9 | **The dev disc's names** (§7): the three zAnim archives' 399 `SOUND` commands name **89 distinct sounds**: **81 resolve** in the front end's table (9 HUDUI one-shots, 17 SMUS music streams, 53 UIVOICE voice streams, the 2 UI groups -- an object each, its member picked by weight, §11), **3 are silent** (`" "` 24 commands, `SND_DINK` 15, `^M73_113` 1), **5 not placed** (`SP_COMMON`'s grade groups in `dlgExitState`: `EXIT_STATE_GROUPS_READING`). The dialog files add 5 more names (.TYPE, .BACK, .SKB_TYPE, .SKB_NAV resolve; `".SLIDE\t"` is silent): **94 distinct, 85 resolve, 4 silent, 5 not placed** | §7 | §7 |
 | R122.10 | **Silence to reproduce** (§8): `SND_DINK` (no sigil), `" "`, `".SLIDE\t"` (the keyboard's `ScaleDownSound`, a trailing tab: the keyboard's scale-down is silent), `SND_NEG` (the code's refusal cue, `DAT_0048dd90`: no entry; outside the menus), `^M73_113` (no new-play flag), `SELECTION`'s fallback `""` (hash 0). Each is a lookup that returns null, never a substitute | §8 | §8 |
 | R122.11 | **Every UI play the recomp logged is unplaced and a one-shot** (§9): 202,807 HUDUI plays in the 454 `C:/Projects/socom_pc/logs/run_*.log` that carry one, and 183,014 more in 345 of the gate's 346 `*.game.log` (counted 2026-10-02), all 989snd 0x12 on the HUDUI handle with pan -1; volumes 0x400, 0x4cc (1.2), 0x333 (0.8), 0x2cc (0.7) -- the `SOUND` commands' own. So the menus' flag-2 (`0x82`) commands play unplaced (`UI_SOUND_PLACE_READING`) | §9 | §9 |
 | R122.12 | **The "87 boot one-shots" are the menus' own cues.** The archived boots play two `.METAL` before the intro movie (the two `POPUPDIALOG`s of `dlgIntroScreen`'s `do_onstart`: `BOOT_POPUP_METAL_READING`) and, on the main menu, `ActivateMenuBtns`'s slide-in: .TCM_SLIDE 1.2, .METAL 0.8, `ActivateButton`'s .METAL 1.0, .METAL 0.7, .TCM_SLIDE 0.7, .METAL 0.7 -- exactly the recomp log's order. The owner's "0 on the main menu" came from a log bucketed by line number, which the PC project retracted (PC KNOWN, the stray-sound row: settled 2026-09-22, the `blop_a/b/c` runs) | §9 | §9 |
@@ -156,7 +156,7 @@ The menu state's init `FUN_001f4860` (D:L54850-54853) and its IOP-reset twin `FU
 | `HUDUI` | `SETS`, 24, all `ONESHOT` | `BNKSTORE.ZAR/HUDUI.bnk` (24 named sounds) | 24 | from the bank |
 | `SMUS` | `SETS`, 212, all `ST` | none (status -1) | 212 | streamed (`MUS_MENU_THEME`, `MUS_ONLINE_MENU`, `MUS_ARMORY`, `MUS_JUKE_01..12` ...) |
 | `UIVOICE` | `SETS`, 91, all `ST` | none | 91 | streamed (the briefings' `^Mnn_nnn`, the options' `SND_VOT_*`); the 12 `SND_HST_*` carry `HS` and are queued for the headset route instead (§3, `HEADSET_ROUTE_READING`) |
-| `UI` | `GROUPS`, 2 | (not a bank) | 2 | a group picks a member (`UI_GROUP_PICK_READING`) |
+| `UI` | `GROUPS`, 2 | (not a bank) | 2 | a group picks a member by weight (§11) |
 
 `packages/viewer/src/soundData.ts` `SOUND_GLOBAL_BANKS` (`HUDUI.bnk`, research 81 §1) is the front end's whole bank
 list: nothing else the menus play comes from a bank. The music and the voice are streams (PLAT-19's and the options'
@@ -279,8 +279,18 @@ front-end name is one.
 - **Placement** (`UI_SOUND_PLACE_READING`): why the 0x82 commands play unplaced -- the 0xf9 node in a UI animation
   (`FUN_0026f4e0` D:L118170-118179: the animation's object +0x3c or its node) was not followed into the UI objects; the
   logs say unplaced. A trace of `FUN_002659c0`'s branch on the main menu settles it.
-- **The groups' pick** (`UI_GROUP_PICK_READING`): `FUN_00347f00` (D:L244833) and the group's play (vtable 0x406b50,
-  `+0xc` `FUN_00348710` D:L245161) were not read; `DYNAMIC_WEIGHTS 0.05` is the data.
+- **The groups' pick: settled** (HS-207, 2026-12-22; reading, pending review; `UI_GROUP_PICK_READING` retired, research
+  186's answer built). `FUN_00347f00` (D:L244833-244924) keeps each `ENTRIES` member the exact lookup finds, with its
+  `WEIGHT` (0 without one) and the group's `DYNAMIC_WEIGHTS` (0 without one); `FUN_00347d40` (D:L244775-244828) makes the
+  weights sum to 1, each 1/n when they sum to 0. A play (`FUN_00348710` D:L245161-245203, and with arguments
+  `FUN_003482e0` D:L245009-245054, `FUN_00348450` D:L245062-245105 and `FUN_003485c0` D:L245112-245154, the same pick in each) takes the first member whose cumulative weight is above `rand()` over 2^31, multiplies
+  its weight by `DYNAMIC_WEIGHTS`, normalises again and runs that member's own play with the same arguments; no member
+  plays nothing. One class for the match's groups and the menus': `packages/ui/src/sounds/soundGroup.ts` `SoundGroup`.
+  The draw is the page's own (`Math.random`): the original's shared `rand()` sequence is not reproduced. The member then
+  goes its own way: `SND_VOT_*` a VAGSTORE stream in the command's name slot, `SND_HST_*` the headset queue (research 233
+  §2), both to `packages/viewer/src/menuMusic.ts`. The `HQ`/`VQ` test of the `SOUND` tick is on the group's own object.
+  One member is silent: `SND_VOT_02` names `CS_0468A`, and the disc's `VAGSTORE.ZAR` holds `CS_0468` and `CS_0468B`-`H` only;
+  the original's play then finds no member and answers 0 (`FUN_00342240` D:L241795-241906), starting nothing and picking no other.
 - **The headset route** (`HEADSET_ROUTE_READING`): what drains `FUN_0034b6c0`'s queue (the object at `DAT_0049e158`),
   what sets that object's byte +0xb (with no `PD` and no `TYPE_DEATH_DAMAGE` on the 12 `SND_HST_*`, it alone decides
   queued or dropped) and what `DAT_0045a0c1` means; until then the 12 are not streamed (§3). The audio options' task
@@ -307,7 +317,7 @@ are *note only*.
 | `UI_BANK_PLACEHOLDER` (`viewer/src/armory.ts`) | the "UI" bank the menu init asks for | answered: "UI" is `sounds.rdr` `GROUPS/UI` (`FUN_00348130`), the menus' bank is HUDUI by `FUN_00344090` (R122.3) | open in code; answered here; the ARMORY's file is PLAT-34's (W9.R7), which retires it (2026-10-02: not PLAT-23) |
 | `TELETYPE_TICK_SOUND_READING` (`viewer/src/armoryText.ts`) | the teletype's sample | `.TYPE`, HUDUI 7, through `uisounds.rdr` `TELETYPE` and `DAT_0049ea88` (§1.2); the logs' sound 7 | open in code; confirmed here |
 | `UI_SOUND_PLACE_READING` | how a 0x82 `SOUND` plays in the menus | unplaced, the bank's pan, the command's volume: every logged HUDUI play has pan -1 (§9); the node branch not followed (§11) | open in code: `packages/ui/src/sounds/uiSoundCues.ts` (PLAT-23) |
-| `UI_GROUP_PICK_READING` | which member a `GROUPS` group plays | `DYNAMIC_WEIGHTS 0.05` over 12 entries; the pick function not read (§11): the two `GROUPS/UI` names resolve to an object but have no defined member yet | open in code: `packages/sound/src/uiSounds.ts` (PLAT-23) |
+| `UI_GROUP_PICK_READING` | which member a `GROUPS` group plays | read and built: a weighted pick, the picked weight times `DYNAMIC_WEIGHTS`, normalised again (§11); was `'no member chosen'` in `packages/sound/src/uiSounds.ts` | retired 2026-12-22 (HS-207) |
 | `HEADSET_ROUTE_READING` | where an `ST`+`HS` entry (`SND_HST_01..12`) goes while `DAT_0045a0c1` is 0 | handed to `FUN_0034b6c0` instead of streamed (§3), which queues only if the queue object's +0xb is set, the entry is `TYPE_DEATH_DAMAGE` or carries `PD` (else returns 1, nothing queued): these 12 have neither, so +0xb decides; +0xb's writer, the queue's consumer and the flag's meaning not read | open in code: `packages/sound/src/uiSounds.ts` (PLAT-23) |
 | `SOUND_OFF_SWITCH_READING` | the byte `DAT_0048dd28` that silences the whole sound system | tested first by every function of the chain (§2); no writer found by name; 0 on every logged run | open in code: `packages/sound/src/uiSounds.ts` (PLAT-23) |
 | `EXIT_STATE_GROUPS_READING` | the five grade groups of `dlgExitState` | `GROUPS/SP_COMMON`, loaded by a mission's `FUN_00344910`; reading: they resolve after a mission | *note only* |
@@ -379,7 +389,7 @@ for it, beyond §§1-8:
 
 ## 14. The stop at the round screens (OBF-31, 2026-10-31; reading, pending review)
 
-Added by OBF-31's implementer for Craig's v0.3.33 playtest ("i was still able to hear shots and sounds during the match
+Added by OBF-31's implementer for Scotho's v0.3.33 playtest ("i was still able to hear shots and sounds during the match
 end screen"). Read at the source in the retail decompilation, every line re-read for this section; the code is
 `packages/viewer/src/matchSound.ts` (`ROUND_SCREENS_STOP_ALL_READING`), `matchFirearm.ts` and `matchThrow.ts`, the test
 `packages/viewer/test/roundScreenSilence.test.ts`.

@@ -71,7 +71,9 @@
 
 /* the header: the eyebrow with the way back, the title on its gold trim */
 .sp-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px 28px; flex-wrap: wrap; margin-bottom: 20px; }
-.sp-eyebrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-weight: 500; font-size: 12px; letter-spacing: .22em; text-transform: uppercase; color: var(--s2u-lx-section); }
+/* positioned above the title: the h1's text area (84px at line-height .88) reaches ~30px over its box and took the
+   Play link's clicks on the leaderboard */
+.sp-eyebrow { position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-weight: 500; font-size: 12px; letter-spacing: .22em; text-transform: uppercase; color: var(--s2u-lx-section); }
 .sp-home { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px 0 8px; border: 1px solid var(--sp-edge-hi); border-radius: 999px; background: var(--s2u-lx-panel-from); color: var(--s2u-lx-ink); text-decoration: none; letter-spacing: .16em; }
 .sp-home:hover { border-color: var(--s2u-lx-accent); color: var(--s2u-lx-accent-hi); }
 .sp-home .sp-ico { width: 12px; height: 12px; fill: currentColor; stroke: none; }

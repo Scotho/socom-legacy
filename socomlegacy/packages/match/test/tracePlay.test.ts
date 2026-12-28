@@ -7,7 +7,7 @@ import { commandPlay, TRACE_ASIDE, tracePlay } from '../src/bots/tracePlay';
  * PV-trace (the player's-view lane; a product-track instrument's definition): the bot traces hash a decoded command with
  * the view's three fields set aside by name (`../src/bots/tracePlay`), so their hashes do not move with protocol 16's
  * wire. This file holds the helper's shape. The REASON the three are no play -- the room runs nothing from them (PV.R4)
- * -- is held by `roomViewWire.test.ts`'s hostile-view test, which forges exactly `TRACE_ASIDE`'s fields.
+ * -- is held by another test, which fills exactly `TRACE_ASIDE`'s fields.
  */
 const command = (seq: number, over: Partial<Command> = {}): Command => ({
   seq, forward: 1, right: -0.5, yaw: 90, pitch: -10, turn: 0.25, buttons: 3, stance: 1, weapon: 2, separate: false, ...over,

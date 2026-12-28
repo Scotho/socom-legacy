@@ -4,7 +4,7 @@ import { encodeSnapshot } from '../src/net/codec';
 import type { ServerEvent } from '../src/net/protocol';
 
 /**
- * HARD-FLOOD (research 169 measure 8, D9 (a): "watchers idle-limited as players are"): the room closes a watcher that
+ * HARD-FLOOD (an unpublished note, D9 (a): "watchers idle-limited as players are"): the room closes a watcher that
  * sends nothing for its idle time (`Room.idle`, `WATCHER_IDLE_CLOSE`), so a watching page -- which sends no commands --
  * answers its snapshots with the player's own 2 s ping. A browser adaptation with no original: the transport's
  * keep-alive, nothing the game shows.

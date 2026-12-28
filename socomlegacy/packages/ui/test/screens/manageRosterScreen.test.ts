@@ -153,6 +153,40 @@ describe('GetClan: GetMyClans\' state machine (FUN_002e8a90) in place of the stu
     expect([call(), call()]).toEqual([false, false]);
   });
 
+  it('HS-214 (REQUEST_FAILED_ADAPTATION): a request that failed lets the page go on and the next visit asks again; the clan held and its two texts are as they were, nothing said', async () => {
+    const r = rows({ clans: [mine()] });
+    r.run('GetClan');
+    await flush();
+    expect(r.run('GetClan')).toBe(true);
+    const texts = () => [r.value('CLANNAMEVAR'), r.value('Clan_Description'), r.clan.clanId];
+    const held = texts();
+    expect(held[0]).not.toEqual(str(''));
+    const [events, answer] = [r.events.length, r.service.myClans];
+    let failed = 0;
+    r.service.myClans = () => { failed++; return Promise.reject(new Error('503')); };
+    expect(r.run('GetClan')).toBe(false);
+    expect(texts()[0]).toEqual(str(''));
+    await flush();
+    expect([r.run('GetClan'), failed, texts(), r.events.length]).toEqual([true, 1, held, events]);
+    r.service.myClans = answer;
+    const before = r.requests.length;
+    expect(r.run('GetClan')).toBe(false);
+    expect(r.requests.slice(before).map((q) => q.op)).toEqual(['my-clans']);
+  });
+
+  it('HS-214: the first request failed: the two texts stay empty, no clan, and the next visit learns it', async () => {
+    const r = rows({ clans: [mine()] });
+    const answer = r.service.myClans;
+    r.service.myClans = () => Promise.reject(new Error('503'));
+    r.run('GetClan');
+    await flush();
+    expect([r.run('GetClan'), r.clan.member, r.value('CLANNAMEVAR')]).toEqual([true, false, str('')]);
+    r.service.myClans = answer;
+    r.run('GetClan');
+    await flush();
+    expect([r.run('GetClan'), r.clan.member]).toEqual([true, true]);
+  });
+
   it('the no-clan reply (FUN_002e8bd0 D:L187786-187802): the ids -1 and the name zeroed, both variables empty, the roster emptied and drawn -- CLAN_ROSTER [] and ClanRating 0 --, PLAYER_NAME_AND_TAG the name (PERMANENT); no MP_CLAN_DISBANDED for a player in no clan at the request', async () => {
     const r = rows();
     r.run('GetClan');

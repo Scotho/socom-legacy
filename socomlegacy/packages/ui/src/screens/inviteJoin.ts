@@ -2,8 +2,8 @@ import { DIALOG_EVENTS, type DialogDesign, type DialogRecord } from '../dialog';
 import { uiCommandFold, type UiBindingGate } from '../uiCommands';
 import { NODE_OP_BASE } from '../widgets/host';
 import type { ZAnimUiCommand } from '../zanimRuntime';
-import { AUTOPLAY_CLEAR_ROOM_FILTER, AUTOPLAY_LIST_QUERY, clanFieldAdmits, playerJoinFull, type AutoplayService } from './autoplayCommands';
-import { drawnGameName, type GameListEntry } from './briefingRoomCommands';
+import { AUTOPLAY_CLEAR_ROOM_FILTER, clanFieldAdmits, playerJoinFull, type AutoplayService } from './autoplayCommands';
+import { drawnGameName, type GameListEntry, type GameListQuery } from './briefingRoomCommands';
 import { GAME_LOBBY } from './gameLobbyCommands';
 import type { ChannelListEntry } from './worldOfSocomCommands';
 
@@ -139,12 +139,24 @@ export function inviteUniverse(link: InviteLink, listed: readonly { name: string
 /**
  * INVITE_JOIN_ADAPTATION: on SOCOM II ONLINE, with the session logged in (state 11) and the room list answered, the page
  * runs the screen's own `join_random_game` once for a pending invite; its `JoinMPGame(RANDOM)` (`FUN_002f83b0`
- * D:L197147-197155) then runs `InviteSearch` in AUTOPLAY's place: FilterID 10 cleared, the list asked (1 of 999),
- * the game found by world id and drawn name, AUTOPLAY's own candidate checks (a seat free past the spectator slots,
- * not closed, no password, the clan field admits), then AUTOPLAY's tail as the original runs it (`FUN_002f9220`
- * D:L197693-197710: the game held, MP_RANDOM_GAME_FOUND, `JoinMPRoom` with the room's name). A browser adaptation.
+ * D:L197147-197155) then runs `InviteSearch` in AUTOPLAY's place: FilterID 10 cleared, the list asked (its own
+ * query, `INVITE_JOIN_LIST_QUERY_ADAPTATION`), the game found by world id and drawn name, AUTOPLAY's own candidate checks (a seat free past the spectator slots,
+ * not closed, no password, the clan field admits), then AUTOPLAY's tail as the original runs it (r0004's `FUN_00316220`
+ * D4:L218325-218346: the nine settings valves written and the game held, MP_RANDOM_GAME_FOUND, `JoinMPRoom` with the
+ * room's name; r0001's `FUN_002f9220` D:L197693-197710 the same without the valves; reading (r0004), pending review,
+ * research 265 §2.7). Neither build has a game invitation of its own, so that tail is the invite's original. A browser
+ * adaptation.
  */
 export const INVITE_JOIN_ADAPTATION = 'join_random_game run for the invite; JoinMPGame(RANDOM) searches the invited game, then AUTOPLAY\'s tail' as const;
+/**
+ * INVITE_JOIN_LIST_QUERY_ADAPTATION (a browser adaptation: the original has no invite join): the invite search's
+ * GameList_ExtraInfo0 asks PageID 1, PageSize 999, central's largest page (`lobbyHttp.ts` `pageOf`, 1..999). It is
+ * not AUTOPLAY's r0004 100 (`AUTOPLAY_LIST_PAGE_SIZE_READING`): central lists the games by world id ascending and hands
+ * ids out increasing (`central/src/lobby.ts` `gameList`), so the invited game, the newest, is listed last, and a page
+ * of 100 would lose it once more than 100 games are listed -- the invitee told it has ended while it is live. r0004's
+ * 100 is AUTOPLAY's rule; nothing in the original applies it here. Changes nothing the game does.
+ */
+export const INVITE_JOIN_LIST_QUERY_ADAPTATION: GameListQuery = { pageId: 1, pageSize: 999 };
 /** SOCOM II ONLINE's AUTOPLAY row's animation, run for the invite. */
 export const INVITE_JOIN_ANIMATION = 'join_random_game';
 
@@ -172,7 +184,10 @@ export interface InviteSearchOptions {
   rooms: () => readonly ChannelListEntry[];
   /** `DAT_0044f3c8(name, argument)`: a named event into the built dialog, with its text. */
   event: (kind: number, text: string | null) => void;
-  /** The game found: the lobby holds it for state 15's JoinGame (`GameLobbyCommands.randomGameFound`). */
+  /**
+   * The game found: the lobby writes its nine settings valves and holds it for state 15's JoinGame
+   * (`GameLobbyCommands.randomGameFound`; r0004 D4:L218325-218346, research 265 §2.7).
+   */
   found: (game: GameListEntry) => void;
   /** `FUN_002e3790` with the random-join flag set (`BriefingRoomCommands.joinRoomForRandomGame`). */
   joinRoom: (name: string) => boolean;
@@ -207,7 +222,7 @@ export class InviteSearch {
     if (!svc) return;
     const live = (): boolean => seq === this.seq;
     svc.clearGameListFilter({ ...AUTOPLAY_CLEAR_ROOM_FILTER })
-      .then(() => (live() ? svc.gameList({ ...AUTOPLAY_LIST_QUERY }) : null))
+      .then(() => (live() ? svc.gameList({ ...INVITE_JOIN_LIST_QUERY_ADAPTATION }) : null))
       .then((list) => { if (list && live()) this.pick(link, list); })
       .catch(() => { /* never answered: the chain stands, as AUTOPLAY's */ });
   }
@@ -226,7 +241,8 @@ export class InviteSearch {
     this.o.event(DIALOG_EVENTS['MP_RANDOM_GAME_FOUND']!, null);
     this.active = true;
     this.invited = g.mediusWorldId;
-    if (!this.o.joinRoom(room.lobbyName)) this.active = false;
+    // As AUTOPLAY's tail in r0004 (`FUN_00316220` D4:L218344-218346): a join that cannot start says so, over the kept popup.
+    if (!this.o.joinRoom(room.lobbyName)) this.refuse('failed');
   }
 
   /**

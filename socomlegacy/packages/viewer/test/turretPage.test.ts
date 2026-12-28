@@ -23,7 +23,7 @@ import type { PlaySnapshot } from '../src/mover';
 import { remoteKit } from '../src/remotePlayers';
 import { TICK_HZ, type ClientEvent, type ServerEvent } from '../src/net/protocol';
 import {
-  TURRET_AMMO_HUD_READING, TURRET_HOLD_FACING_READING, TURRET_MOUNT_ASK_WINDOW_READING, TURRET_SOUNDS, TurretPage, turretBox, turretHoldKey, turretMagsBox, turretWeapon, type TurretPageDeps,
+  TURRET_AMMO_HUD_READING, TURRET_HOLD_FACING_READING, TURRET_MOUNT_ASK_WINDOW_READING, TURRET_MOUNT_REASK_READING, TURRET_SOUNDS, TurretPage, turretBox, turretHoldKey, turretMagsBox, turretWeapon, type TurretPageDeps,
 } from '../src/turretPage';
 import { buildGrid, parseMotionZar, readKitTable } from '@s2u/scene';
 import { Zar } from '@s2u/archive';
@@ -347,7 +347,9 @@ describe('PB-2: a seated body on either match (the shared TurretPage and Play)',
     // two `setMountPose` lines on `main.ts` and `matchMount.ts`, `matchMount.test.ts`).
     const src = (f: string) => readFileSync(resolve(import.meta.dirname, '../src', f), 'utf8');
     expect(src('walk.ts')).toMatch(/const mount = this\.deathPose \? null : this\.mountPose\?\.\(\) \?\? null;[^\n]*\n\s*if \(mount\) s\.traversal = mount;/);
-    expect(src('remotePlayers.ts')).toMatch(/const mount = r\.snap\.alive \? this\.mountPose\?\.\(b\.id\) \?\? null : null;[^\n]*\n\s*if \(mount\) \{ r\.flinch = null; r\.under = null; r\.coverLand = null; \}[\s\S]{0,2000}?\n\s*if \(mount\) r\.snap\.traversal = mount;/);   // LATER 512b: its drop (and the flinch step) between
+    // PR 1103 (research 91 s23.2): the heard death's first-key pose and its two comment lines lie between the clear and the
+    // mount's traversal now -- 2,202 characters, was 1,963 -- the order pinned unchanged: the bound 2,300 (was 2,000).
+    expect(src('remotePlayers.ts')).toMatch(/const mount = r\.snap\.alive \? this\.mountPose\?\.\(b\.id\) \?\? null : null;[^\n]*\n\s*if \(mount\) \{ r\.flinch = null; r\.under = null; r\.coverLand = null; \}[\s\S]{0,2300}?\n\s*if \(mount\) r\.snap\.traversal = mount;/);   // LATER 512b: its drop (and the flinch step) between
   });
 
   it("(c) the hold's key follows the gun's elevation (FUN_00585cd0): key 0 at 45 up, 1 level, 2 at 45 down, linear and held past -- the own body's by its clamped look, another's by its snapshot's pitch", () => {
@@ -957,7 +959,7 @@ describe("TURRET-AMMO: the mounted turret's magazines on the occupant's page (#2
   const ten = (...r: number[]): number[] => [...r, ...new Array<number>(10 - r.length).fill(0)];
   const PKM = { id: 205, capacity: 250, icon: 'turret_rmg.tif', fireMode: 3, reload: '.M63A_RLD' };
   const MGL = { id: 230, capacity: 24, icon: 'turret_mgl.tif', fireMode: 1, reload: '.M203_GREN_RLD' };
-  const seat = (weapon: typeof PKM | null = PKM, ammoInit = 750) => {
+  const seat = (weapon: typeof PKM | null = PKM, ammoInit: number | null = 750) => {
     const place = {
       id: 0, root: 'worldmodel/syn_turret', name: 'syn_turret', origin: [0, 0, 0], facing: 0,
       parts: { turret: 'syn/turret', gun: 'syn/turret/gun', firepoint: 'syn/turret/gun/firepoint' },
@@ -1003,6 +1005,16 @@ describe("TURRET-AMMO: the mounted turret's magazines on the occupant's page (#2
     tell(500);                                                                     // a re-mount: no mags kept from the last hold
     expect(page.hudAmmo()).toEqual({ rounds: 250, capacity: 250, spare: 1 });
     expect(page.reloading()).toBe(false);
+  });
+
+  it('the third read of b179262263 (4): a placement whose rounds this page cannot read (`ammoInit` null: no weapon record here) keeps the count the room confirmed at the round start\'s release -- never zero', () => {
+    const { page, tell } = seat(PKM, null);
+    tell(500);                                                                     // seat 1 holds it, 250 rounds fired
+    // The round's start (`room.ts` `startRound`): `resetTurrets` releases it and tells the restored count (FUN_003aa9d0
+    // D:L301330-301338), then the round's `roundStart`.
+    page.event({ type: 'turret', id: 0, occupant: null, ammo: 750 } as ServerEvent);
+    page.event({ type: 'roundStart', round: 2, seconds: 900, wins: { seal: 0, terrorist: 0 }, rounds: 11, epoch: 2, startTick: 0 } as ServerEvent);
+    expect(page.stats().turrets.find((t) => t.id === 0)?.ammo).toBe(750);
   });
 
   it("LATER 219: no release offered while the turret's own reload runs (action 20 behind the prompt's common gate, `FUN_00593500` D:L452277 -> `FUN_005a7de0` D:L462636 -> `FUN_005a7ab0`; research 215 s8.6) -- no prompt, the press sends nothing and stays the turret's; the landing's tell offers it again (was: offered and sent)", () => {
@@ -1275,8 +1287,24 @@ describe("LATER 104: the own release predicted at the press (no game data)", () 
     /** One tick: the hold for the command it sends, then that command sent. */
     const tick = (): boolean => { const placed = page.holdTick(w); seq++; now += 1 / TICK_HZ; return placed; };
     while (seq < to) tick();
-    return { page, w, sent, locks, heard, moved, tick, seq: () => seq, advance: (s: number) => { now += s; } };
+    return { page, w, look, sent, locks, heard, moved, tick, seq: () => seq, advance: (s: number) => { now += s; } };
   }
+
+  it("r0004 parity A12: the remount's 1 s runs from the press that let go, not from the room's event a round trip later (FUN_002c9750 D4:L176723-176724)", () => {
+    const k = keyed(AFTER + 75);
+    const mounts = (): number => k.sent.filter((e) => e.type === 'mount').length;
+    expect(k.page.action()).toBe(true);                                // the dismount, predicted
+    expect(k.page.mounted()).toBeNull();
+    k.look.yaw = 0;                                                    // the hold turned the look to the gun: back to the mount's way
+    k.advance(0.5);
+    k.page.event({ type: 'turret', id: 0, occupant: null, ammo: 750 });
+    expect(k.page.target(), 'the control: the gun is offered').toBe(0);
+    expect(k.page.action()).toBe(true);
+    expect(mounts(), '0.5 s after the press').toBe(0);
+    k.advance(0.6);
+    expect(k.page.action()).toBe(true);
+    expect(mounts(), '1.1 s after the press, 0.6 s after the event').toBe(1);
+  });
 
   it("past its own clip and the release's wait (the dismount's seq after + 75 or more: LATER 151) the press predicts the release: unlocked, no hold, the HUD the rifle's, .RELEASE_TURRET and the reversed clip from the press; the room's event plays no second sound and restarts nothing", () => {
     const k = keyed(AFTER + 75);                                       // LATER 151: past the release's wait
@@ -1330,6 +1358,7 @@ describe("LATER 104: the own release predicted at the press (no game data)", () 
     k.page.event({ type: 'turret', id: 0, occupant: null, ammo: 750 });   // the room's release
     const target = k.page.target();
     expect(k.page.prompt()).toBe(target !== null ? 'turret_mount' : null);
+    k.advance(TURRET_MOUNT_REASK_READING);                           // the remount's 1 s runs from the press (r0004 parity A12)
     expect(k.page.action(), "the target's again").toBe(target !== null);
     if (target !== null) expect(k.sent.at(-1)).toEqual({ type: 'mount', seq: k.seq(), turret: target, word: true });
   });
@@ -1478,7 +1507,9 @@ describe("LATER 109: the own release's reversed clip on the page's own mover (no
  * LATER 137 (research 215 s7.10; reading, pending review): the original's online press asks the network library for the
  * turret (`FUN_00546210` D:L412075-412084 -> `FUN_002c79f0` D:L167867-167869) only when the manager's millisecond clock has
  * reached the last ask's + 2000 -- one window for every turret (`DAT_004415d8`), opened by each ask sent, cleared when a
- * turret object is made on the console (`FUN_002c7e60` D:L168044-168051); a refused repeat does nothing.
+ * turret object is made on the console (`FUN_002c7e60` D:L168044-168051); a refused repeat does nothing. r0004 also sets
+ * the same deadline to now + 1000 when the console's own player lets a gun go (`TURRET_MOUNT_REASK_READING`, r0004 parity
+ * A12: `FUN_002c9750` D4:L176723-176724), so a release moves it, later or sooner.
  */
 describe("LATER 137: the online mount's repeat window (TURRET_MOUNT_ASK_WINDOW_READING; FUN_002c79f0 D:L167867-167869)", () => {
   const SPOT = {
@@ -1531,7 +1562,7 @@ describe("LATER 137: the online mount's repeat window (TURRET_MOUNT_ASK_WINDOW_R
     expect(r.mounts()[1]).toEqual({ type: 'mount', seq: 130, turret: 0, word: true });
   });
 
-  it('one window for every ask, opened only by a mount sent, running across the mount and its release: a quick remount is not sent', () => {
+  it('r0004: a release sets the same deadline to 1 s from it (FUN_002c9750 D4:L176723-176724): a remount 0.75 s after the release is not sent, one at 1 s is', () => {
     const r = rig();
     r.page.action();                                                           // asked at 100
     r.page.event({ type: 'turret', id: 0, occupant: 1, ammo: 750 });           // the room's mount
@@ -1539,13 +1570,38 @@ describe("LATER 137: the online mount's repeat window (TURRET_MOUNT_ASK_WINDOW_R
     expect(r.page.action()).toBe(true);                                        // the dismount (offered at 1.25 s: LATER 151)
     expect(r.sent.at(-1)?.type).toBe('dismount');
     r.page.event({ type: 'turret', id: 0, occupant: null, ammo: 750 });        // the room's release
-    r.advance(0.5);                                                            // 1.75 s after the ask (LATER 151: was 1.25)
+    r.advance(0.75);                                                           // 2.0 s after the ask, 0.75 s after the release
     expect(r.page.mounted()).toBeNull();
     expect(r.page.action()).toBe(true);
     expect(r.mounts(), 'the quick remount not sent').toHaveLength(1);
-    r.advance(0.25);                                                           // 2.0 s after the ask
+    r.advance(0.25);                                                           // 1.0 s after the release
     expect(r.page.action()).toBe(true);
     expect(r.mounts()).toHaveLength(2);
+  });
+
+  it('r0004: long after the ask, a release still holds the press for 1 s (was: sent at once)', () => {
+    const r = rig();
+    r.page.action();
+    r.page.event({ type: 'turret', id: 0, occupant: 1, ammo: 750 });
+    r.advance(10);
+    expect(r.page.action()).toBe(true);
+    expect(r.sent.at(-1)?.type).toBe('dismount');
+    r.page.event({ type: 'turret', id: 0, occupant: null, ammo: 750 });
+    r.advance(0.5);
+    expect(r.page.action(), 'the press stays the turret\'s').toBe(true);
+    expect(r.mounts()).toHaveLength(1);
+    r.advance(0.5);
+    expect(r.page.action()).toBe(true);
+    expect(r.mounts()).toHaveLength(2);
+  });
+
+  it("another player's release leaves this page's deadline alone", () => {
+    const r = rig();
+    r.page.event({ type: 'turret', id: 0, occupant: 2, ammo: 750 });
+    r.page.event({ type: 'turret', id: 0, occupant: null, ammo: 750 });
+    r.advance(0.25);
+    expect(r.page.action()).toBe(true);
+    expect(r.mounts()).toHaveLength(1);
   });
 
   it('the window cleared at a welcome (the turret objects made again, FUN_002c7e60 D:L168044-168051): the next press sends', () => {

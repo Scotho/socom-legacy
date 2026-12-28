@@ -1,7 +1,7 @@
 import type { FlyCamera } from '../camera';
 import type { Input } from '../gamepad';
 import type { NetClient } from '../net/client';
-import { RESPAWN_FADE_S, RESPAWN_PROMPT_S } from '../net/deaths';
+import { deathFadeS, RESPAWN_PROMPT_S } from '../net/deaths';
 import { BodyFlag, JOIN_STATE_VERSION, STANCE_CODES, TICK_HZ, type Rules, type ScoreRow, type ServerEvent, type Team } from '../net/protocol';
 import { eliminationLines } from '../net/rules';
 import { rootY } from '../mover';
@@ -18,16 +18,21 @@ import { flinchCutWindow, type FlinchWindow } from '../net/flinchReload';
 import { killFeedLine, killFeedSubject } from '../killFeed';
 import { botDisplayName, plainBotText } from '../botPresentation';
 import { MESSAGE_SCALE } from '../hudLayout';
+import { ownerRespawnRoom } from '../net/rules';
 
 export interface WalkingMatchDeps {
-  client(): Pick<NetClient, 'id' | 'role' | 'team' | 'state' | 'bodies' | 'roomSecondsDead' | 'replayed' | 'healthOf'> | null;
+  client(): Pick<NetClient, 'id' | 'role' | 'team' | 'state' | 'bodies' | 'roomSecondsDead' | 'deathAlpha' | 'replayed' | 'healthOf'> | null;
   walk: Pick<WalkMode, 'mode' | 'isDead' | 'setDead' | 'setMode' | 'resumeBody' | 'gridOfGround' | 'queueRespawnAction' | 'setDeathKiller' | 'setDeathPose' | 'setFlinchPose' | 'pushHeard'>;
   fly: Pick<FlyCamera, 'camera' | 'setPose' | 'setMagnification' | 'aspect'>;
   hud?: Pick<PrototypeHud, 'setSpectator' | 'setRoundScreen' | 'startRound' | 'postMessage'>;
+  /** HUD-ROUND-SCORE (`../roundScore`, a browser adaptation): this browser's Round score setting; absent, off. */
+  roundScore?: boolean;
   ownCorpseExpired(): boolean;
   rootOf(id: number): number | null;
   clips?(): PlayClips | null;
   flinch?(window: FlinchWindow): void;
+  /** `../netPage` `sweepDrops`: called once a result, when its screens' clock reaches 0 (the engine's read ended). */
+  resultSwept?(): void;
   now?(): number;
 }
 
@@ -45,9 +50,14 @@ export function walkingMatch(p: WalkingMatchDeps) {
   const displayNameOf = (id: number) => botDisplayName(nameOf(id), bots.has(id));
   /** `../netPage` `sideOf`: the score rows' side, else the room's roster. */
   const sideOf = (id: number): Team | null => rows.find(row => row.id === id)?.team ?? teams.get(id) ?? null;
+  /** The room's map and version, the welcome's: an owner's respawn room is told by them (`../netPage` `roomVariant`). */
+  let map = '', variant: string | undefined;
+  const missionSilent = () => ownerRespawnRoom(map, rules, variant);
   let rules: Rules = 'classic', rounds = 0, waiting = true, ghost = false, clockKnown = false;
   let dead: { at: number; atLoad: boolean; help: boolean } | null = null;
   let rows: ScoreRow[] = [], screens: RoundPresentation | null = null, sound: WalkingSound | null = null;
+  /** `../netPage` `dropsSweptFor`: the screens the drops were swept for, once a result. */
+  let sweptFor: RoundPresentation | null = null;
   let lastAction = false, following: { id: number; grid: ReturnType<WalkMode['gridOfGround']>; camera: PlayerCamera } | null = null;
   const localTeam = () => p.client()?.role === 'player' ? p.client()!.team : null;
   const resetFollow = () => { following = null; };
@@ -74,7 +84,7 @@ export function walkingMatch(p: WalkingMatchDeps) {
         yaw: Math.atan2(-dx, -dz) * 180 / Math.PI, pitch: Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI });
     },
   });
-  const screenAt = (at: number) => roundScreenAt(screens, roundScreensElapsed(screens, at), rows, p.client()?.id ?? -1, (at - joinedAt) / 1000);
+  const screenAt = (at: number) => roundScreenAt(screens, roundScreensElapsed(screens, at), rows, p.client()?.id ?? -1, (at - joinedAt) / 1000, p.roundScore);
   const post = (text: string, scale?: number) => p.hud?.postMessage(text, scale);
   const clearDeath = () => { dead = null; ghost = false; spectator.reset(); p.walk.setDeathPose(null); p.hud?.setSpectator(null); };
   const benchGhost = () => { ghost = true; spectator.bench(); p.walk.setDead(true); };
@@ -82,7 +92,8 @@ export function walkingMatch(p: WalkingMatchDeps) {
     const code = localTeam() === 'seal' ? 0 : localTeam() === 'terrorist' ? 8 : 16;
     const objective: { text: string; scale: number; waitBefore: number }[] = [];
     let carried = 0;
-    for (const line of sound?.audio.roundCues()?.objective?.[code] ?? []) {
+    // OT.R282 (`../netPage`'s objective lines): nothing of the map's own mission in an owner's respawn match
+    for (const line of missionSilent() ? [] : sound?.audio.roundCues()?.objective?.[code] ?? []) {
       if (line.text === null) { carried += line.waitBefore; continue; }
       objective.push({ text: line.text, scale: line.scale, waitBefore: carried + line.waitBefore }); carried = 0;
     }
@@ -98,22 +109,23 @@ export function walkingMatch(p: WalkingMatchDeps) {
       || c.state !== 'open' || p.walk.mode() !== 'walk' || !p.walk.isDead() || (now() - dead.at) / 1000 <= RESPAWN_PROMPT_S
       || (!dead.atLoad && !p.ownCorpseExpired()) || screenAt(now())) return false;
     const seconds = c.roomSecondsDead();
-    return seconds === null || (dead.atLoad ? seconds > RESPAWN_PROMPT_S : seconds >= Math.max(RESPAWN_PROMPT_S, RESPAWN_FADE_S));
+    return seconds === null || (dead.atLoad ? seconds > RESPAWN_PROMPT_S : seconds > RESPAWN_PROMPT_S && seconds >= deathFadeS(c.deathAlpha()));   // LATER 1843
   };
   return {
     setSound(next: WalkingSound | null) { sound = next; sound?.screen(!!screenAt(now())); },
     /** XBOX-TAGS-FEED: the names and bot marks the standard tag input reads (`../hudTags` `TeamTagPage`). */
     nameOf, isBot: (id: number) => bots.has(id),
-    rules: () => rules, waiting: () => waiting, ghost: () => ghost || dead?.atLoad === true,
+    rules: () => rules, missionSilent, waiting: () => waiting, ghost: () => ghost || dead?.atLoad === true,
     camera: () => spectator.benched || p.client()?.role === 'spectator',
     following: () => spectator.watching !== null,
     screenUp: () => !!screenAt(now()), respawnReady, respawnInputActive,
-    event(event: ServerEvent, at = now()) {
+    /** `keptStart`: a kept `roundStart` that is this seat's own launch's, its age in ticks (`../net/keptEvents` `keptLaunchStart`); else null. */
+    event(event: ServerEvent, at = now(), keptStart: number | null = null) {
       const self = p.client()?.id;
       if (event.type === 'welcome') {
         teams.clear(); names.clear(); hostages.clear(); bots.clear(); rows = []; screens = null; clockKnown = false; clearDeath();
         names.set(event.id, event.name);   // `../netPage`: the page's own seat named too, for its kill lines
-        rules = event.rules; rounds = event.rounds; waiting = event.waiting === true || event.phase === 'waiting' || event.phase === 'loading';
+        rules = event.rules; map = event.map ?? map; variant = event.variant; rounds = event.rounds; waiting = event.waiting === true || event.phase === 'waiting' || event.phase === 'loading';
         for (const player of event.players) { teams.set(player.id, player.team); names.set(player.id, player.name); seatBot(player.id, player.bot); }
         for (const hostage of event.hostages ?? []) hostages.add(hostage.id);
         if (event.ghost) benchGhost();
@@ -159,7 +171,8 @@ export function walkingMatch(p: WalkingMatchDeps) {
         let started = at;
         const pose = Object.assign(() => flinchPose(event.clip, (now() - started) / 1000, p.clips?.() ?? null),
           { at: (seconds: number) => { started = now() - seconds * 1000; } });
-        const cut = p.walk.setFlinchPose(pose, flinchCutWindow(event, event.clip, p.clips?.() ?? null)) ?? null;
+        const cut = p.walk.setFlinchPose(pose, flinchCutWindow(event, event.clip, p.clips?.() ?? null),
+          { clip: event.clip, replayed: after => p.client()?.replayed(after) }) ?? null;   // C112 fold #1: CanPitch's top; JUMP-POP: as `../netPage`
         p.flinch?.(cut === null ? event : { from: event.from, until: cut });
       } else if (event.type === 'motion' && event.id === self && !dead) {
         const cut = flinchCutWindow(event, event.clip, p.clips?.() ?? null);
@@ -172,9 +185,11 @@ export function walkingMatch(p: WalkingMatchDeps) {
         // input before a delayed or refused spawn (NetPage's RSP-6 rule).
         if (dead && rules === 'respawn') dead.help = false;
         if (event.ghosts?.includes(self ?? -1)) benchGhost();
-        banner(event.round); sound?.roundAudio.roundStart(localTeam(), rules === 'respawn');
+        banner(event.round); sound?.roundAudio.roundStart(localTeam(), rules === 'respawn', variant, keptStart === null ? null : keptStart / TICK_HZ);
       } else if (event.type === 'roundOver') {
-        screens = { start: at, list: event.screens, winner: event.winner, wins: event.wins, stats: event.stats };
+        // L1 (`../netPage` `roundOver` through `joinSinks` `screens`; LATER 74): one kept from the load is dated by the room's
+        // clock (`at`, the runtime's `momentOf`), at this page's own start at the earliest, as the welcome's standing result above.
+        screens = { start: Math.max(at, joinedAt - ENGINE_READ_S * 1000), list: event.screens, winner: event.winner, wins: event.wins, stats: event.stats };
         sound?.roundAudio.roundOver();
       } else if (event.type === 'abandoned') {
         screens = null; waiting = true; clockKnown = false; clearDeath(); sound?.roundAudio.reset();
@@ -200,6 +215,9 @@ export function walkingMatch(p: WalkingMatchDeps) {
     },
     frame(dt: number, at = now()) {
       const screen = screenAt(at); p.hud?.setRoundScreen(screen); sound?.screen(!!screen);
+      // `../netPage` `sweepDrops`'s gate, line for line: a result standing, its engine's read ended, not yet swept.
+      const elapsed = roundScreensElapsed(screens, at);
+      if (screens && elapsed !== null && elapsed >= 0 && sweptFor !== screens) { sweptFor = screens; p.resultSwept?.(); }
       p.fly.camera.updateMatrixWorld(); spectator.frame(cameraEye(p.fly.camera), dt);
       const watched = spectator.watching;
       // A dead view draws independently of setVisible. Preserve the walking

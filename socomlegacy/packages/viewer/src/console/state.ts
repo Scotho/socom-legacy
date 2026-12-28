@@ -1,3 +1,6 @@
+import type { MapVariant } from '@s2u/archive/mapNames';
+import type { LinkedAccounts } from './linked';
+import type { SignInWays } from './signInWays';
 import type { UiCue } from './sounds';
 import { ownNameShown } from '../streamerMode';
 import { controllerStanceMode } from '../startupSettings';
@@ -270,7 +273,7 @@ export interface ReplayRow {
    */
   stem?: string;
   /** DAY-STILLS (a browser adaptation): the record's map variant (`ReplayEntry.variant`); the drawer asks its still. */
-  variant?: 'day' | 'night';
+  variant?: MapVariant;
   result?: string; end?: 'match-over' | 'cut-short';
 }
 /**
@@ -323,6 +326,13 @@ export type LaunchResult = { ok: true } | { ok: false; cancelled: true } | { ok:
  * `accepted` (AGREEMENT-ONCE, MU.R14 amended): the agreement was accepted on this browser earlier, so none is asked; the line said.
  */
 export type SignInResult = { ok: true; next?: 'agreement'; note?: string; accepted?: string } | { ok: false; error: string };
+
+/** Browser adaptation. A privacy notice is read, never accepted in place of the user agreement. */
+export interface PrivacyNotice {
+  text: string | null;
+  retry(): Promise<string | null>;
+  viewed(): void;
+}
 /**
  * PERSONA-PERSIST (a) (OT.R61): the load's quick sign-in -- the card's remembered persona for this server tried once.
  * Refused: its words, and `askPassword` when the cookie is gone (-978: the password asked once, the persona chosen).
@@ -419,7 +429,7 @@ export interface PhraseRow { kind: PhraseKind; slot: number; label: string; valu
 /** CX-PERSONA: one persona's editor: gone (deleted, or the card changed), or its fields and the card's phrases. */
 export type PersonaEditorView =
   | { kind: 'gone' }
-  | { kind: 'ok'; id: string; name: string; host: string; town: string; gender: 0 | 1; phrases: readonly PhraseRow[]; help: Readonly<Record<PhraseKind, string>>; locked: string | null };
+  | { kind: 'ok'; id: string; name: string; host: string; slotLine?: string; town: string; gender: 0 | 1; phrases: readonly PhraseRow[]; help: Readonly<Record<PhraseKind, string>>; locked: string | null };
 /**
  * CX-PERSONA: the rank -- the medal 1-5, its name and band (PLAYER RANKING's legend), and its mark: the design's star
  * with no disc in, the disc's picture (`picture`, a data URL) once read, else none.
@@ -458,7 +468,7 @@ export interface RecordStanding {
  * (`open`), the universe a new persona is filed under when the Persona screen does; nothing at the making.
  */
 export interface ProfileAdapter {
-  open(screen: 'persona' | 'record'): void;
+  open(screen: 'persona' | 'record', slot?: 1 | 2): void;
   personas(): PersonaListView;
   editor(id: string): PersonaEditorView;
   matchName(): string;
@@ -535,6 +545,10 @@ export interface CustomMatchesAdapter {
 export const SAMPLE_DATA = 'sample' as const;
 
 export interface Adapters {
+  /** Linked profiles (`./linked`), where this build has the part; it reads what the server has open itself. */
+  linked?: LinkedAccounts;
+  /** What the server has open to sign in and register (`waysOf`), where there is no `linked`. */
+  ways?: SignInWays;
   /** `SAMPLE_DATA` for the prototype's sample adapters, `live` for the server's and the emulator's. */
   data: typeof SAMPLE_DATA | 'live';
   disc: {
@@ -577,6 +591,10 @@ export interface Adapters {
     note?(): string;
     /** INVITE-START (FI.R8 b): the disc's extraction is running, from the pick until it ends (its popover up, or about to be). */
     extracting?(): boolean;
+    /** KEPT-DISC-WAIT (LATER 3239): the load is still checking the disc kept in this browser, and no other was chosen. */
+    checking?(): boolean;
+    /** Resolves once that check is done. */
+    loaded?(): Promise<void>;
     /**
      * DSH-10 (the disc share plan, DSH.R17): the extraction kept in this browser (`KeptDisc`: `whole` once every file of the
      * read set is in, DSH.R7) or null with none (`./adapters/disc`'s). Absent: none. Read by `sendState`.
@@ -604,6 +622,7 @@ export interface Adapters {
     personas(): number;
     /** Every persona's name, in the card's order (the sign-in tiles); absent, `persona()` alone. */
     names?(): readonly string[];
+    namesAt?(slot: 1 | 2): readonly string[];
     /** Whether a card can be read at all; absent, true. */
     readable?(): boolean;
   };
@@ -611,11 +630,18 @@ export interface Adapters {
     signedIn(): boolean;
     persona(): string;
     /** `remember` (OT.R61): "Remember me" ticked -- the remember cookie asked for, the card's SAVE PASSWORD filed YES. */
-    signIn(persona: string, password: string, remember?: boolean): Promise<SignInResult>;
+    signIn(persona: string, password: string, remember?: boolean, readOnly?: boolean): Promise<SignInResult>;
+    /** The linked profile signed in, by its id; undefined with a password. */
+    linked?(): number | undefined;
+    linkedLogin?(name: string, id: number): Promise<SignInResult>;
     /** `forget` (OT.R61): "Forget this device" -- the remember cookie dropped, the card's SAVE PASSWORD filed NO. */
     signOut(forget?: boolean): Promise<void>;
     /** OT.R61 (b): "Remember me" is offered on the sign-in, ticked by default. Absent: not offered. */
     remembers?(): boolean;
+    /** ROLLING-SIGN-IN: "Remember me" ticked or unticked by the player; kept for a sign-in that shows no tick. */
+    rememberChosen?(on: boolean): void;
+    /** ROLLING-SIGN-IN: that last choice, which the tick opens with; null, none made. */
+    rememberChoice?(): boolean | null;
     /** OT.R61 (b): the Sign out confirm offers "Forget this device". Absent: not offered. */
     forgets?(): boolean;
     /** OT.R61 (a): the launcher's load's quick sign-in, tried once (null: nothing tried). Absent: none. */
@@ -639,8 +665,8 @@ export interface Adapters {
       waiting: string;
       /** Decline's question (the original's #763). */
       question: string;
-      text(): Promise<string>;
-      accept(): void;
+      text(): Promise<string | null>;
+      accept(displayed?: string): void;
       /** R681: the server's privacy notice (policy type 1), read beside the agreement; absent, no privacy line. */
       privacy?: {
         button: string;
@@ -649,6 +675,10 @@ export interface Adapters {
         waiting: string;
         /** The legend's words (the review of c8523cdb99): Triangle's on the agreement; Cross's and Circle's over the notice. */
         legend: { open: string; agreement: string; back: string };
+        /** An unseen notice before launcher sign-in, or before staging an ONLINE profile. */
+        pending?(): PrivacyNotice | undefined;
+        check?(name: string): Promise<PrivacyNotice | undefined>;
+        unavailable?: string;
         text(): Promise<string>;
       };
     };
@@ -861,6 +891,8 @@ export interface ModsRowView {
   detail: string; where: string; on: boolean | null;
   /** The pack's author, credited on its row ("HD texture pack by ..."): the HD kind's, `HD_PACK_AUTHOR` (the owner, 2026-11-09). */
   credit?: string;
+  /** What the pack cannot do yet, in words on its row (the downloadable maps'). */
+  note?: string;
   /** A data mod's place in the order (the lower wins a conflict): whether it can move up or down. */
   up?: boolean; down?: boolean;
 }
@@ -923,9 +955,11 @@ export type Screen = 'home' | 'rooms' | 'options' | 'replays' | 'remap' | 'press
  * `./render/extract`), drawn from `ConsoleState.extract`. `field`: CX-PERSONA's text field over the on-screen keyboard
  * (the sign-in dialog's parts, `./render/overlay`), drawn from `ConsoleState.fd`.
  */
-export type Overlay = null | 'signin' | 'states' | 'confirm' | 'launch' | 'agreement' | 'search' | 'news' | 'viewer' | 'extract' | 'field' | 'install'
-  | 'signedout'    // LR-12: the Signed out resting screen (`./render/signedOut`)
-  | 'share';       // DSH-5 (DSH.R12): the sender's dialog the pairing link opens (`./render/discShare`)
+export const OVERLAYS = ['linked', 'signin', 'states', 'confirm', 'launch', 'agreement', 'search', 'news', 'viewer', 'extract', 'field', 'install',
+  'signedout',     // LR-12: the Signed out resting screen (`./render/signedOut`)
+  'share',         // DSH-5 (DSH.R12): the sender's dialog the pairing link opens (`./render/discShare`)
+] as const;
+export type Overlay = null | typeof OVERLAYS[number];
 
 /** CX-PERSONA: what the text field edits -- the match name, the persona's home town, a phrase, the new persona's two. */
 export type FieldTarget =
@@ -936,6 +970,9 @@ export type FieldTarget =
   | { kind: 'option'; row: string };
 
 export interface SignInState {
+  /** The server is being asked what it has open. */
+  checking?: boolean;
+  slot?: 1 | 2;
   zone: 'keys' | 'personas';
   /** The persona tile: the card's personas in order, then Add new (index = their count). */
   persona: number;
@@ -970,6 +1007,8 @@ export type ConsoleMode = 'page' | 'overlay';
  * session): read at each draw, so a change is followed at the next one.
  */
 export interface ConsolePageReads {
+  /** Pre-fill a linked choice only while the underlying game is waiting for a name. */
+  onlinePicker?(): import('../launchProfile').OnlinePicker | null;
   /** The game's own account holds the persona (`../modern/overlay/session` `OverlaySession.gameHolds`). */
   gameHolds(): boolean;
   /** A round runs under the overlay (`overlayPageReads.roundRunning`). */
@@ -1091,6 +1130,15 @@ export interface ConsoleState {
   input: 'pointer' | 'pad';
   /** Ephemeral browser account disclosure, never persisted in route history. */
   accountOpen: boolean;
+  /**
+   * OSK-SHIFT (a browser adaptation, the owner 2026-12-14): the physical Shift key is held -- the on-screen keyboard shows
+   * and types capitals, as its SHIFT does, until it is let go (`./input`). Absent: not held.
+   */
+  shiftHeld?: boolean;
+  /** LATER 3236 (a browser adaptation, `../deviceKeyboard`): this device has a keyboard of its own, offered by a button over the on-screen one. */
+  deviceKeys?: boolean;
+  /** LATER 3236: that keyboard is the one typing, the on-screen one put away; let go when it closes or the dialog changes. */
+  ownKeys?: boolean;
   cat: number;
   item: number[];
   /**
@@ -1168,12 +1216,13 @@ export interface ConsoleState {
    * kept disc", or (CX-14) on the button mapping screen a conflict's Swap / Replace / Cancel and Restore defaults, or
    * (CX-LOADOUTS) on the loadout editor leaving with unsaved changes and its Defaults, or (CX-PERSONA) a persona's Delete,
    * or (DSH-10, RB-26's Q11) Deploy while the send area's share is busy (`SHARE_DEPLOY_CONFIRM`), or (the DSH-10 review's
-   * F2) closing the send area while a copy runs (`SHARE_CLOSE_CONFIRM`).
+   * F2) closing the send area while a copy runs (`SHARE_CLOSE_CONFIRM`), or (XBOX-PICK-WRONG) a saved Xbox pick on a device
+   * that names a part no Xbox has (`../xboxSetup` `XBOX_PICK_CONFIRM`).
    */
-  confirmKind: 'signout' | 'decline' | 'kept' | 'conflict' | 'restore' | 'loadout-leave' | 'loadout-defaults' | 'persona-delete' | 'share-deploy' | 'share-close';
+  confirmKind: 'signout' | 'decline' | 'kept' | 'conflict' | 'restore' | 'loadout-leave' | 'loadout-defaults' | 'persona-delete' | 'share-deploy' | 'share-close' | 'xbox-pick';
   /** The USER AGREEMENT: Accept (0) or Decline (1) focused, the text's scroll in CSS pixels, its text. */
   /** R681: `view` 'privacy' shows `privacy` in the agreement's box (absent: the agreement's text). */
-  ag: { row: number; scroll: number; text: string; view?: 'agreement' | 'privacy'; privacy?: string };
+  ag: { row: number; scroll: number; text: string; view?: 'agreement' | 'privacy'; privacy?: string; notice?: 'Continue' | 'Retry' | 'Loading'; usage?: 'Loading' | 'Retry' };
   start: 'idle' | 'arming' | 'launching';
   /** The hand-over: the target named when START was pressed (the launch screen's seam), and a refusal's one line. */
   launch: { target: string | null; error: string };
@@ -1182,6 +1231,8 @@ export interface ConsoleState {
    * extraction is shown. The page (DX-3) sets it with the overlay `extract`.
    */
   extract: ExtractView | null;
+  /** KEPT-DISC-WAIT: START was pressed while the kept disc was still checked, and is made when the check ends (`./grammar` `holdStart`). */
+  startHeld: boolean;
   legendError: string;
   toast: string;
 }
@@ -1199,8 +1250,8 @@ export const CATS: readonly { id: string; label: string; icon: IconName }[] = [
 ];
 export const HOME_CATEGORY = CATS.findIndex((c) => c.id === 'home');
 
-export const signInFresh = (): SignInState =>
-  ({ zone: 'keys', persona: 0, target: 'password', name: '', kr: 1, kc: 4, text: '', shift: false, busy: false, error: '', typing: false, remember: true });
+export const signInFresh = (remember?: boolean | null): SignInState =>
+  ({ zone: 'keys', persona: 0, target: 'password', name: '', kr: 1, kc: 4, text: '', shift: false, busy: false, error: '', typing: false, remember: remember ?? true });
 
 /** The prototype's opening state: Home current, the rooms screen opening on its second row. */
 export function createState(a: Adapters, mode: ConsoleMode = 'page', page: ConsolePageReads | null = null): ConsoleState {
@@ -1231,7 +1282,7 @@ export function createState(a: Adapters, mode: ConsoleMode = 'page', page: Conso
     confirmRow: 0,
     confirmKind: 'signout',
     ag: { row: 0, scroll: 0, text: '' },
-    start: 'idle', launch: { target: null, error: '' }, extract: null, legendError: '', toast: '',
+    start: 'idle', launch: { target: null, error: '' }, extract: null, startHeld: false, legendError: '', toast: '',
   };
 }
 
@@ -1260,20 +1311,40 @@ export const RESUME_LABEL = 'Resume game';
  * disc not in (empty, or refused by the reader), the input START counts (the controls adapter) -- or null when Cross on
  * Play launches (`startReady`). The microphone is optional and never blocks. Over a game there is no Play.
  */
-export type PlayNeed = 'reading' | 'disc' | 'controller';
+export type PlayNeed = 'checking' | 'reading' | 'disc' | 'controller';
 export function playNeed(s: ConsoleState, a: Adapters): PlayNeed | null {
   if (startReady(s, a)) return null;
   const disc = a.disc.state();
   if (disc === 'reading') return 'reading';
-  if (disc !== 'ready') return 'disc';
+  if (disc !== 'ready') return discUnknown(a) ? 'checking' : 'disc';
   return 'controller';
 }
 
 /** LR-23: the legend's Cross on Play -- "Play" when it launches, else what it still needs (the mockup's play line's sense). */
-export const PLAY_NEED_WORDS: Record<PlayNeed, string> = { reading: `${PLAY_LABEL}: disc being read`, disc: `${PLAY_LABEL}: disc needed`, controller: `${PLAY_LABEL}: controller needed` };
+export const PLAY_NEED_WORDS: Record<PlayNeed, string> = { checking: PLAY_LABEL, reading: `${PLAY_LABEL}: disc being read`, disc: `${PLAY_LABEL}: disc needed`, controller: `${PLAY_LABEL}: controller needed` };
+
+/**
+ * KEPT-DISC-WAIT: the words while a load looks for the disc kept in this browser. "Checking" until its record is read, true
+ * with or without a disc; "reading" once the record says there is one. The legend's line for a START held meanwhile
+ * promises the game only where it can start (`startHeldLine`).
+ */
+export const CHECKING_DISC_WORDS = 'Checking for your disc';
+export const KEPT_CHECK_LINE = 'Reading the disc kept in this browser…';
+export const START_CHECKING_WORDS = `${CHECKING_DISC_WORDS}. One moment.`;
+export const START_HELD_WORDS = 'Reading your disc. The game starts when it is ready.';
+export const startHeldLine = (a: Adapters): string => (a.disc.state() === 'empty' ? START_CHECKING_WORDS
+  : inputReady(a) ? START_HELD_WORDS : `Reading your disc. ${a.controls?.reason() ?? 'Connect a controller to start.'}`);
+
+/**
+ * KEPT-DISC-WAIT: the load has not yet read whether this browser keeps a disc: neither "needed" (a returning player's disc
+ * is here) nor "being read" (a first visitor has none) is said until it has.
+ */
+export const discUnknown = (a: Adapters): boolean => a.disc.state() === 'empty' && a.disc.checking?.() === true;
+/** KEPT-DISC-WAIT: what a screen that wants the disc says while it is out (`needs`, once none is known to be here). */
+export const discOutWords = (a: Adapters, needs = 'Needs disc'): string => (a.disc.state() === 'reading' ? 'Reading disc' : discUnknown(a) ? 'Checking disc' : needs);
 
 /** LR-23: Play's own line (not drawn on the page's Home: a reader's), the mockup's `sub('play')` in the launcher's words. */
-const PLAY_LINES: Record<PlayNeed, string> = { reading: 'Reading your disc…', disc: 'Disc needed', controller: 'Controller needed' };
+const PLAY_LINES: Record<PlayNeed, string> = { checking: `${CHECKING_DISC_WORDS}…`, reading: 'Reading your disc…', disc: 'Disc needed', controller: 'Controller needed' };
 
 /**
  * LR-36 (LR.R30, the owner, 2026-10-28: "pressing PLAY SOCOM 2 while controller is not connected was meant to bring up the
@@ -1346,7 +1417,8 @@ export type PageHold = 'disc' | 'target' | 'invite' | 'share' | 'loadout' | 'sig
 export function pageHold(s: ConsoleState, a: Adapters): PageHold | null {
   const d = a.disc.state();
   if (a.disc.extracting?.() === true) return 'disc';
-  if (a.data === 'live' && (d === 'reading' || (d === 'ready' && a.disc.kept?.()?.whole !== true))) return 'disc';
+  // KEPT-DISC-WAIT: the kept disc being checked is not held: the next load checks it again.
+  if (a.data === 'live' && ((d === 'reading' && !a.disc.checking?.()) || (d === 'ready' && a.disc.kept?.()?.whole !== true))) return 'disc';
   if (s.rooms.selected !== null || (a.rooms.selected?.() ?? null) !== null) return 'target';
   if (a.invite?.pending?.() === true) return 'invite';
   const sh = a.discShare;
@@ -1427,8 +1499,8 @@ export function launchCheckStart(a: Adapters): number {
  * LR-36: Deploy's line while it cannot launch (the mockup's "Disc required"; LR.R30, the dispatcher's reading: no "Deploy
  * with keyboard" -- with no controller it says to connect one) and the legend's Cross on it then (`./render/legend`).
  */
-export const DEPLOY_NEED_LINES: Record<PlayNeed, string> = { reading: 'Your disc is still being read', disc: 'Disc required', controller: 'Connect a controller' };
-export const DEPLOY_NEED_WORDS: Record<PlayNeed, string> = { reading: 'Deploy: disc being read', disc: 'Deploy: disc needed', controller: 'Deploy: controller needed' };
+export const DEPLOY_NEED_LINES: Record<PlayNeed, string> = { checking: CHECKING_DISC_WORDS, reading: 'Your disc is still being read', disc: 'Disc required', controller: 'Connect a controller' };
+export const DEPLOY_NEED_WORDS: Record<PlayNeed, string> = { checking: 'Deploy: checking for your disc', reading: 'Deploy: disc being read', disc: 'Deploy: disc needed', controller: 'Deploy: controller needed' };
 
 /** OVERLAY-CONSOLE: the console is over a game page (overlay mode; every page the overlay mounts on is one). */
 export const overGame = (s: ConsoleState): boolean => s.mode === 'overlay' && (s.page?.gamePage() ?? true);
@@ -1619,11 +1691,15 @@ export interface HomeItem {
 }
 
 /** The sign-in tiles' personas: the card's names (the sample: its one persona); Add new follows them. */
-export function cardNames(a: Adapters): readonly string[] {
+export function cardNames(a: Adapters, si?: SignInState): readonly string[] {
+  if (si?.slot && a.card.namesAt) return a.card.namesAt(si.slot);
   if (a.card.names) return a.card.names();
   const p = a.card.persona();
   return p ? [p] : [];
 }
+
+/** What the server has open to sign in and register, as this build reads it. */
+export const waysOf = (a: Adapters): SignInWays | undefined => a.linked ?? a.ways;
 
 /** The Replays category over the live list (slice 2): one item, as the ActionList README has a long collection. */
 function replaysItems(v: ReplaysView): HomeItem[] {
@@ -1698,6 +1774,8 @@ function discItem(disc: DiscState, a: Adapters): HomeItem {
   // Not in the prototype: a disc the reader refused says the reader's words once, in warn; Cross is the fix.
   if (disc === 'error') return { ...base, sub: a.disc.error?.() || (kind === 'folder' ? named : '') || 'That image could not be read', state: ['CHECK DISC', 'alert'] };
   if (disc === 'ready') return { ...base, sub: note || named || 'SOCOM II disc image loaded', state: ['READY', 'ready'] };
+  if (disc === 'reading' && a.disc.checking?.()) return { ...base, sub: KEPT_CHECK_LINE, state: ['READING', ''] };
+  if (discUnknown(a)) return { ...base, sub: `${CHECKING_DISC_WORDS}…` };
   if (disc === 'reading') return { ...base, sub: kind === 'folder' ? named || 'Reading your disc folder…' : 'Reading your disc image…', state: ['READING', ''] };
   const ask = folder ? FOLDER_SOURCE_LINE : 'Your SOCOM 2 ISO (or the retail disc)';
   const lead = [note, waiting].filter((l) => l !== '').join(' ');
@@ -1765,10 +1843,10 @@ function rawItems(catId: string, s: ConsoleState, a: Adapters): HomeItem[] {
   const t = a.server.totals();
   const signedIn = a.session.signedIn();
   // LATER 291 (H290): the Discord link, after the rows above so they keep their places. The mark is Discord's
-  // official symbol (`./discord`), not this icon — a stroke icon would take the focus colour (MU.R22's exception).
+  // official symbol (`./communityLinks`), not this icon — a stroke icon would take the focus colour (MU.R22's exception).
   const discord: HomeItem = { icon: 'globe', title: 'Discord', sub: 'Opens in a new tab', verb: 'Open', act: 'discord' };
   // The owner, 2026-11-12: "Add a github link beside the discord one with the same icon set on the launcher main menu".
-  // GitHub's row right after Discord's, the last (the rows above keep their places); its mark is GitHub's (`./discord`).
+  // GitHub's row right after Discord's, the last (the rows above keep their places); its mark is GitHub's (`./communityLinks`).
   const github: HomeItem = { icon: 'globe', title: 'GitHub', sub: 'The public source of the client', verb: 'Open', act: 'github' };
   // LR-23's Memory card row (the mockup's `sd_card` mark) left the page's Home with LR-37 (4) and the overlay's with LR-39.
   switch (catId) {
@@ -1789,6 +1867,7 @@ function rawItems(catId: string, s: ConsoleState, a: Adapters): HomeItem[] {
       s.mode === 'overlay'
         ? { icon: 'play', title: RESUME_LABEL, sub: 'Back to the game', verb: 'Resume', act: 'resume' }
         : { icon: 'play', title: PLAY_LABEL, sub: need ? PLAY_LINES[need] : 'Ready to deploy', verb: 'Play', act: 'play' },
+      ...(a.linked?.homeRows(s, a) ?? []),
       serverStatus(t, a),
       discord,
       github,
@@ -1846,27 +1925,45 @@ function rawItems(catId: string, s: ConsoleState, a: Adapters): HomeItem[] {
   return [];
 }
 
-/** Browser launcher adaptation: one account action model for Profile and its mouse disclosure. */
-export function profileItems(s: ConsoleState, a: Adapters): HomeItem[] {
+/**
+ * Browser launcher adaptation: one account action model for Profile and its mouse disclosure. LATER 292: signed out, the
+ * page lists no 'Sign in' -- the account button beside it does (`accountItems`), and a pad
+ * signs in from the page by the Service record's row or Triangle.
+ */
+export function profileItems(s: ConsoleState, a: Adapters, menu = false): HomeItem[] {
   const signed = a.session.signedIn();
   const lock = sessionLock(s);
   const out = lock === 'game' ? OVERLAY_LOCK_WORDS.signOutGame : OVERLAY_LOCK_WORDS.signOutRound;
-  return [
+  const items: HomeItem[] = [
+    ...(a.linked?.rows(s, a, menu) ?? []),
     { icon: 'record', title: 'Service record', sub: signed ? 'Your career on this server' : 'Sign in to see your record', verb: signed ? 'Open' : 'Sign in', act: signed ? (a.profile ? 'record' : 'todo:Service record') : 'signin' },
     { icon: 'replay', title: 'Replays', sub: 'Your recorded matches, newest first', verb: 'Open', act: 'replays' },
     { icon: 'armory', title: 'Loadouts', sub: 'Choose a side, then a mission', verb: 'Open', act: 'loadout-sides' },
-    { ...(lock && !a.profile ? { disabled: true } : {}), icon: lock ? 'lock' : 'user', title: 'Profiles', sub: lock ? (lock === 'game' ? OVERLAY_LOCK_WORDS.personaGame : OVERLAY_LOCK_WORDS.personaRound) : cardLine(a), verb: 'Open', act: a.profile ? 'persona' : lock ? 'lock:' + (lock === 'game' ? OVERLAY_LOCK_WORDS.personaGame : OVERLAY_LOCK_WORDS.personaRound) : 'todo:Profiles' },
-    signed ? lock ? { icon: 'lock', title: 'Sign out', sub: out, disabled: true, verb: 'Sign out', act: 'lock:' + out }
-      : { icon: 'signout', title: 'Sign out', sub: 'Your memory card is not changed', verb: 'Sign out', act: 'signout' }
-      : { icon: 'user', title: 'Sign in', sub: 'Connect to your account on this server', verb: 'Sign in', act: 'signin' },
   ];
+  if (lock || !a.linked?.connected) items.push({
+    ...(lock && !a.profile ? { disabled: true } : {}), icon: lock ? 'lock' : 'card', title: 'Profiles',
+    sub: lock ? (lock === 'game' ? OVERLAY_LOCK_WORDS.personaGame : OVERLAY_LOCK_WORDS.personaRound) : cardLine(a),
+    verb: 'Open', act: !lock && a.linked?.enabled && a.card.namesAt ? 'card-profiles' : a.profile ? 'persona'
+      : lock ? 'lock:' + (lock === 'game' ? OVERLAY_LOCK_WORDS.personaGame : OVERLAY_LOCK_WORDS.personaRound) : 'todo:Profiles',
+  });
+  if (signed || a.linked?.identified || a.linked?.connected || a.linked?.retryRow) items.push(lock
+    ? { icon: 'lock', title: 'Sign out', sub: out, disabled: true, verb: 'Sign out', act: 'lock:' + out }
+    : a.linked?.retryRow ?? { icon: 'signout', title: 'Sign out', sub: 'Your memory card is not changed', verb: 'Sign out', act: 'signout' });
+  else if (menu && (!a.linked?.enabled || lock)) items.push({ icon: 'user', title: 'Sign in', sub: 'Connect to your account on this server', verb: 'Sign in', act: 'signin' });
+  return items;
+}
+
+/** LATER 292: the header's account menu -- Profile's rows and, signed out, the sign-in. Drawn (`./render/header`) and acted on (`profileitem`) by its index. */
+export function accountItems(s: ConsoleState, a: Adapters): HomeItem[] {
+  return passes(profileItems(s, a, true), s, a);
 }
 
 /** The side chooser stays navigable without a disc or session; choosing a side explains the prerequisite. */
 export function loadoutSideItems(a: Adapters): HomeItem[] {
+  const wait = a.disc.state() === 'reading' ? DEPLOY_NEED_LINES.reading : discUnknown(a) ? CHECKING_DISC_WORDS : null;   // KEPT-DISC-WAIT
   return (['seal', 'terrorist'] as const).map((side) => ({
     icon: 'armory', title: side === 'seal' ? 'SEAL' : 'Terrorist',
-    sub: a.disc.state() !== 'ready' ? 'Choose your disc to read mission loadouts' : !a.session.signedIn() ? 'Sign in to read your loadouts' : 'Mission loadouts kept with your account',
+    sub: a.disc.state() !== 'ready' ? wait ?? 'Choose your disc to read mission loadouts' : !a.session.signedIn() ? 'Sign in to read your loadouts' : 'Mission loadouts kept with your account',
     verb: a.disc.state() !== 'ready' ? 'Choose disc' : !a.session.signedIn() ? 'Sign in' : 'Open',
     act: a.disc.state() !== 'ready' ? 'disc' : !a.session.signedIn() ? 'signin' : a.loadouts ? 'loadouts:' + side : 'todo:Loadouts',
   }));

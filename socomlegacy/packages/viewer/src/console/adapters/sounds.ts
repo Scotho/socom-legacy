@@ -5,6 +5,7 @@ import { readUiSoundFiles, type UiSoundFiles } from '../../uiSoundHost';
 import type { Adapters } from '../state';
 import { discVoices, uiSounds, type UiCue, type UiVoice } from '../sounds';
 import { CONSOLE_KEYS } from './options';
+import { audioContextConstructor, audioGate } from '../../audioGate';
 
 /**
  * CX-51 / CX-52 (CX.R19): the launcher page's UI sounds -- `../sounds`' player over the page's Web Audio, the original's
@@ -17,7 +18,8 @@ import { CONSOLE_KEYS } from './options';
  * end and its matches are never touched. A browser adaptation.
  */
 export interface LiveUiSoundDeps {
-  context?: () => AudioContext | null;
+  /** The context (see `UiSoundDeps.context`: undefined is NOT YET). */
+  context?: () => AudioContext | null | undefined;
   /** The disc's sound files (`readUiSoundFiles`). */
   read?: (source: AssetSource) => Promise<{ files: UiSoundFiles | null }>;
   /** The cues over them (`discVoices`). */
@@ -38,10 +40,15 @@ export function soundVolume(): number {
 }
 
 export function liveUiSounds(win: Window, doc: Document, deps: LiveUiSoundDeps = {}): { cue: NonNullable<Adapters['cue']>; dispose(): void } {
-  const context = deps.context ?? ((): AudioContext | null => {
-    const Ctor = (win as Window & { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext
-      ?? (win as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    return Ctor ? new Ctor() : null;
+  // AUDIO-CONSTRUCT-GATE (`../../audioGate`): the context only once the device has answered (desktop Chromium; elsewhere at
+  // once, as before); waiting, NOT YET (undefined) -- and the gate's answer unlocks again with no further gesture.
+  let sounds: ReturnType<typeof uiSounds> | null = null;
+  /** A user activation seen on the launcher (any of `GESTURES`). */
+  let gestured = false;
+  const retry = (): void => { void sounds?.unlock(); };
+  const context = deps.context ?? ((): AudioContext | null | undefined => {
+    if (!audioContextConstructor(win)) return null;
+    return audioGate.newContext(undefined, win, retry) ?? undefined;
   });
   const read = deps.read ?? readUiSoundFiles;
   const voicesOf = deps.voices ?? ((files: UiSoundFiles) => discVoices(files));
@@ -55,12 +62,22 @@ export function liveUiSounds(win: Window, doc: Document, deps: LiveUiSoundDeps =
     held = image;
     voice = null;
     if (!image) return;
-    void read(image).then((r) => { if (held === image && r.files) voice = voicesOf(r.files); }, () => { /* silent */ });
+    void read(image).then((r) => {
+      if (held !== image || !r.files) return;
+      voice = voicesOf(r.files);
+      // AUDIO-CONSTRUCT-GATE: where the gate acts, no context is made before the disc's voices (sounds off or no voices:
+      // none); a gesture that came before them unlocks now, as the context it would have made then would have played them.
+      if (gestured && audioGate.active()) void sounds?.unlock();
+    }, () => { /* silent */ });
   };
   const offDisc = onDiscChange(doc, sync);
   sync();
-  const sounds = uiSounds({
+  sounds = uiSounds({
     context,
+    // AUDIO-CONSTRUCT-GATE mend (2) (R1849): the rule acts only where the gate acts (desktop Chromium); elsewhere -- iPhone,
+    // Safari -- the context is made inside the first gesture, disc or none, sounds on or off, as before.
+    wanted: () => !audioGate.active() || (soundsOn() && voice !== null),
+    holdCue: () => audioGate.active(),
     voice: (cue) => { sync(); return voice?.(cue) ?? null; },
     enabled: soundsOn,
     volume: soundVolume,
@@ -72,10 +89,10 @@ export function liveUiSounds(win: Window, doc: Document, deps: LiveUiSoundDeps =
   // first unlock, and after the system suspends it (iOS: the background, a call, a route change; the re-review's N2).
   const GESTURES = ['keydown', 'click', 'pointerup', 'touchend'] as const;
   const stop = (): void => { for (const g of GESTURES) win.removeEventListener(g, onGesture, true); };
-  const onGesture = (): void => { if (!sounds.running()) void sounds.unlock(); };
+  const onGesture = (): void => { gestured = true; if (!sounds!.running()) void sounds!.unlock(); };
   for (const g of GESTURES) win.addEventListener(g, onGesture, true);
   return {
-    cue: { selection: () => { sounds.play('move'); }, play: (cue) => { sounds.play(cue); } },
-    dispose(): void { stop(); offDisc(); sounds.close(); },
+    cue: { selection: () => { sounds!.play('move'); }, play: (cue) => { sounds!.play(cue); } },
+    dispose(): void { stop(); offDisc(); sounds!.close(); },
   };
 }

@@ -1,9 +1,8 @@
-# Contributing -- the client's folder
+# Contributing in the application workspace
 
-This folder is the client's source. **How to contribute is the repository's root
-[`CONTRIBUTING.md`](../CONTRIBUTING.md)**: where to send a change, the parity rule, the quick checks while you work,
-what review checks, and how a pull request lands. Start there, and with the root [`README.md`](../README.md)'s
-Quickstart.
+Start with [local setup](docs/SETUP.md) for the client and server modes available in this release.
+The root [contributor guide](../CONTRIBUTING.md) explains the parity rule, quick checks, where to send
+a change and how a pull request lands. The [Quickstart](../README.md#quickstart) covers the first install.
 
 What to know in this folder:
 

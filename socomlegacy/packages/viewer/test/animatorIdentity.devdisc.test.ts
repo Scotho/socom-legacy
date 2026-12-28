@@ -60,6 +60,10 @@ const rig = HAVE_DISC ? await (async () => {
 function digest(layers: boolean): { hash: string; frames: number; events: number; world: string } {
   const { body, clips, table } = rig!;
   const skel = heldSkeleton(bodySkeleton(body));
+  // LATER 2397 (lane SIM-LAUNCHERS step A): `heldSkeleton` gained a third held node, `launcher`, after the pin was taken;
+  // the digest stays the pinned parts' (the body's, the rifle's and the pistol's, in their order), so the pin still holds
+  // every one of them to the float -- the new node is not in it, and none of theirs may move.
+  const pinned = skel.parts.filter((p) => p.name !== 'launcher').map((p) => p.index);
   const anim = new Animator(skel, clips, table, { random: () => 0.25 });
   const weapon = layers ? new WeaponPose(new Map(clips.map((c) => [c.name, c])), table) : null;
   if (weapon) { anim.addPoseLayer(weapon.fireLayer); anim.addPoseLayer(weapon.reloadLayer); }
@@ -72,8 +76,8 @@ function digest(layers: boolean): { hash: string; frames: number; events: number
     for (let k = 0; k < frames; k++, frame++) {
       weapon?.step(DT);
       anim.step(DT, mover);
-      for (const m of skel.local) h.update(new Uint8Array(m.buffer, m.byteOffset, m.byteLength));
-      for (const m of skel.world) hw.update(new Uint8Array(m.buffer, m.byteOffset, m.byteLength));   // part 2: the palette after the step
+      for (const i of pinned) { const m = skel.local[i]!; h.update(new Uint8Array(m.buffer, m.byteOffset, m.byteLength)); }
+      for (const i of pinned) { const m = skel.world[i]!; hw.update(new Uint8Array(m.buffer, m.byteOffset, m.byteLength)); }   // part 2: the palette after the step
     }
   }
   return { hash: h.digest('hex'), frames: frame, events, world: hw.digest('hex') };

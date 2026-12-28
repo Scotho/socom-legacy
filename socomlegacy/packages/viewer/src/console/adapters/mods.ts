@@ -1,5 +1,6 @@
 import type { LocalPackProgress, LocalPackSummary, PackRegistry } from '../../packs/registry';
 import type { ModsState } from '../../packs/modsState';
+import { DLC_BUNDLE_ID, DLC_MAPS_NOTICE } from '../../packs/dlcNotice';
 import type { HdPackSource } from '../../hdTexturePackStore';
 import { CUSTOM_MAP_ALREADY_HERE } from '../../packs/customMaps';
 import { customMapDetail, readinessSentence } from '../../packs/readiness';
@@ -129,6 +130,7 @@ export function modsRows(list: readonly LocalPackSummary[], state: ModsState): M
       ...(kind === 'hd' ? { credit: HD_PACK_AUTHOR } : {}) });
   }
   mods.forEach((p, i) => rows.push({ id: p.id, name: p.name, kind: 'mod', detail: `${plural(p.files, 'file')} · ${mb(p.bytes)}`, where: where(p),
+    ...(modId(p.id) === DLC_BUNDLE_ID ? { note: DLC_MAPS_NOTICE } : {}),
     on: state.mods.enabled && !state.mods.disabled.includes(modId(p.id)), up: i > 0, down: i < mods.length - 1 }));
   return rows;
 }
@@ -240,6 +242,7 @@ export function liveMods(doc: Document, notify: () => void, deps: ModsDeps = {})
       change('Reading…', async (r) => {
         const result = await r.importDrop(files);
         if (result.kind === 'custom-map') return customMapAdded(result);
+        if (result.id === `mod:${DLC_BUNDLE_ID}`) return `${result.name} added. Switch them on, then open the test room to choose one.`;
         return `${result.name} added.${result.kind === 'hd' || result.kind === 'texture' ? ' Choose it as the texture pack to see it.' : ''}`;
       });
     },

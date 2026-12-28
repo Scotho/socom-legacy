@@ -404,14 +404,17 @@ describe.skipIf(!MP6_ZDB)(`LANE-KILL B-06: the throw aim against the captures of
     expect(g.diag().latchH).toBe(THROW_AIM_ORIGIN_LATCH_READING.crouch.up);
   }, 60_000);
 
-  it("(iii) leg 8's pose (3.65 u off g373, facing it): the crouch gate keeps the press (`crouchRefused`, CROUCH_GATE_READING), the body never crouches, the select latches STAND", async () => {
+  // R0004-MOVER row 4 (research 391 section 10; `STANCE_REFUSED_REQUEST_READING`): the refused press is written back to
+  // the stance, rifle down (r0004 D4:L457707-457713; was "keeps the press ... asked each tick", r0001's D:L418958-418966).
+  // What the capture binds here -- the body never crouches, the select latches STAND -- is unchanged.
+  it("(iii) leg 8's pose (3.65 u off g373, facing it): the crouch gate refuses and drops the press (`crouchRefused`, CROUCH_GATE_READING), the body never crouches, the select latches STAND", async () => {
     const { grid } = await map();
     const { w, g, tick } = bodyAt(grid, [1640.1, 0, 1383.65], 0);
     expect(w.crouchRefused('stand'), 'the crouch gate meets g373').toBe(true);
     w.changeStance('crouch');
     for (let i = 0; i < 30; i++) tick();                         // the spec's walkFor(0.5)
     expect(w.posture).toBe('stand');
-    expect(w.effectiveAction().pendingStance, 'the press kept, asked each tick').toBe('crouch');
+    expect(w.effectiveAction().pendingStance, 'the press written back to the stance at the refusal').toBeNull();
     expect(g.select('M67')).toBe(true);
     expect(g.diag().selectPosture).toBe('stand');
     expect(g.diag().latchH).toBe(THROW_AIM_ORIGIN_LATCH_READING.stand.up);

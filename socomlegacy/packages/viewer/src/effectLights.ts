@@ -10,11 +10,14 @@ import {
 } from 'three/tsl';
 import { lightRange, type ZAnimLight } from '@s2u/scene';
 import { MODEL_PACK_DRAW } from './modelPackHook';
+import { isRunDraw, placeRunMember, runMembersOf, runOfMember } from './runMembers';
+import { PROP_RUN_DRAW, PROP_RUN_MEMBER } from './worldMerge';
 import { heldPartDrawn } from './heldBand';
 import { effectBrighten } from './effectMaterials';
 import type { EffectTexture } from './effectData';
 import {hdTextures} from './hdTexturePack';
 import { LIGHT_MAP_ROW, nightLightRgb } from './nightVision';
+import { LOD_POOL_DRAW, holdAlone, releaseAlone } from './drawAlone';
 
 /**
  * The zAnim `LIGHT` command's dynamic light, drawn as the engine draws it (socomlegacy/docs/research/89 §10): not a light on the
@@ -123,6 +126,17 @@ export function lightReach(light: Pick<ZAnimLight, 'ranges'>): number {
  * of one instance count link one program a pass. A receiver with more placements keeps three's instancing.
  */
 export const SHARED_INSTANCES_MAX = 256;
+
+/**
+ * XBOX-PERF pieces 1 and 5 (product track): the run a member stands in for, or null for a mesh that is no member -- a held
+ * run's member (`./runMembers` `runOfMember`: in no scene graph, its run on a list) or a world run's (`./worldMerge`
+ * `PROP_RUN_MEMBER`: hung at the identity under its run, `PROP_RUN_DRAW`).
+ */
+function memberRun(m: Object3D): Object3D | null {
+  const held = runOfMember(m);
+  if (held) return held;
+  return m.userData[PROP_RUN_MEMBER] === true && m.parent?.userData[PROP_RUN_DRAW] === true ? m.parent : null;
+}
 
 /** The instance count an overlay of `m` reads through its pass material's buffer, or null: three's own instancing. */
 function sharedInstances(m: Mesh): number | null {
@@ -263,9 +277,22 @@ export class EffectLights {
       if (seen.has(o) || (!hidden && !o.visible)) return;
       seen.add(o);
       const m = o as Mesh;
-      if (m.isMesh && m.parent && m.geometry?.getAttribute('position') && !m.userData.effectLightPass && m.userData[MODEL_PACK_DRAW] !== true) {
+      // XBOX-PERF piece 1 (product track): a merged run is the cameras' draw alone, never a receiver. In its place stand its
+      // members (`./runMembers`: one mesh a packet, on the run's own list, in no scene graph), the receivers the packets
+      // were, each with its own bounds and overlays; a member is visible exactly when its run is (this walk reached the
+      // run) and is placed at its run now (`placeRunMember`: the run's world matrix is fresh, from the walk above).
+      // XBOX-PERF piece 5 (product track): a world run (`./worldMerge` `PROP_RUN_DRAW`, the same flag) registers no pieces,
+      // so its list is empty and it is no receiver; its members (`PROP_RUN_MEMBER`), one mesh a packet, hang under it and
+      // are met below as its children (found by `visible`, not by layers), each with its own bounds and overlays.
+      // XBOX-PERF piece 2 (product track): the level-of-detail pool's draw is a stand-in for its members, which are
+      // receivers themselves (found by `visible`, not by layers); taken too, a light was blended twice (`./drawAlone`).
+      if (m.isMesh && m.parent && m.geometry?.getAttribute('position') && !m.userData.effectLightPass && m.userData[MODEL_PACK_DRAW] !== true
+        && m.userData[LOD_POOL_DRAW] !== true) {
         const mat = Array.isArray(m.material) ? m.material[0] : m.material;
-        if (!mat?.transparent) out.push(m);
+        if (!mat?.transparent) {
+          if (isRunDraw(m)) for (const member of runMembersOf(m)) out.push(placeRunMember(member));
+          else out.push(m);
+        }
       }
       for (const child of o.children) visit(child);
     };
@@ -301,14 +328,20 @@ export class EffectLights {
       };
       this.pairs.set(m, p);
     }
+    // XBOX-PERF piece 1 (product track): a merged run's member (`./runMembers`) sits at the identity under its run, in no
+    // scene graph; its overlays stand where its packet's own mesh stood -- beside the RUN, under the run's parent, at the
+    // run's transform (the packet mesh's own) -- so they are the packet's overlays as objects: not hidden with a run
+    // switched or banded out, not moved with a run moved, until the next pairing copies again, as the packet's were.
+    // XBOX-PERF piece 5: a world run's member (`PROP_RUN_MEMBER`) hangs at the identity under its run, so the same holds.
+    const at: Object3D = memberRun(m) ?? m;
     for (const o of [p.add, p.mix]) {
-      if (o.parent !== m.parent) m.parent?.add(o);
-      o.position.copy(m.position);
-      o.quaternion.copy(m.quaternion);
-      o.scale.copy(m.scale);
-      o.matrixAutoUpdate = m.matrixAutoUpdate;
+      if (o.parent !== at.parent) at.parent?.add(o);
+      o.position.copy(at.position);
+      o.quaternion.copy(at.quaternion);
+      o.scale.copy(at.scale);
+      o.matrixAutoUpdate = at.matrixAutoUpdate;
       // CPS H13 (`./sceneMatrix`): beside a frozen static nothing forces its walk any more, so the copy is flagged.
-      if (!m.matrixAutoUpdate) { o.matrix.copy(m.matrix); o.matrixWorldNeedsUpdate = true; }
+      if (!at.matrixAutoUpdate) { o.matrix.copy(at.matrix); o.matrixWorldNeedsUpdate = true; }
     }
     return p;
   }
@@ -325,7 +358,9 @@ export class EffectLights {
     for (const m of this.receiverMeshes(true)) {
       const p = this.pair(m);
       let shown = true;
-      for (let o: Object3D | null = m.parent; o; o = o.parent) if (!o.visible) { shown = false; break; }
+      // A run's member: its overlays hang beside the run (`pair`), so the run's parents decide, as the packet's did.
+      const at: Object3D = memberRun(m) ?? m;
+      for (let o: Object3D | null = at.parent; o; o = o.parent) if (!o.visible) { shown = false; break; }
       if (!shown) continue;
       for (const o of [p.add, p.mix]) { o.visible = true; this.shown.add(o); }
     }
@@ -366,10 +401,14 @@ export class EffectLights {
     // What its widest sphere meets (a skinned body always: its bounds do not follow the pose).
     const sphere = new Sphere(new Vector3(...at), lightReach(light));
     const reach = this.receiverMeshes().filter((m) => {
-      const s = m instanceof SkinnedMesh ? null : boundsOf(m, this.receiverBound);
+      // `placeRunMember`: a run's member is put at its run before its world bounds are read (anything else: untouched).
+      const s = m instanceof SkinnedMesh ? null : boundsOf(placeRunMember(m), this.receiverBound);
       return !s || s.intersectsSphere(sphere);
     });
     const pass: LivePass = { light, at: sphere.center, t: 0, alive, slot, reach, on: false, where };
+    // XBOX-PERF piece 2 (product track): each mesh of the reach (each once: `receiverMeshes`) is drawn alone while the
+    // light lives (`./drawAlone`), released at `end` -- the one door every path a light ends by goes through.
+    for (const m of reach) holdAlone(m);
     for (const m of reach) this.pair(m);
     this.live.push(pass);
     this.started++;
@@ -480,6 +519,7 @@ export class EffectLights {
     u.rMax.value = 0;
     u.opacity.value = 0;
     this.live = this.live.filter((p) => p !== pass);
+    for (const m of pass.reach) releaseAlone(m);
     if (refresh) this.refresh();
   }
 }

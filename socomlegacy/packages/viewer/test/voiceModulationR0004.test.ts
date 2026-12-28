@@ -165,6 +165,6 @@ describe('R4B-02 review P2: the page\'s own level load tells the encoder the fla
 
   it('both pages run it at their level load: the front end\'s match at its mount, /testroom at each map load', () => {
     expect(src('matchMount.ts')).toContain('startMenu.levelStart();');
-    expect(src('main.ts')).toMatch(/const load = \(path: string, armoryAfter = false\): void => \{[^]*?startMenu\.levelStart\(\);[^]*?loadingJoin\.begin\(wantedMap/);
+    expect(src('main.ts')).toMatch(/const load = \(path: string, armoryAfter = false, christmas = armoryAfter && !!loaded && christmasWorlds\.has\(loaded\) && loaded\.path === path\): void => \{[^]*?startMenu\.levelStart\(\);[^]*?loadingJoin\.begin\(wantedMap/);
   });
 });

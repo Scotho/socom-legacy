@@ -79,8 +79,9 @@ r0004 adds the bit to both gates a hit on a hostage passes.
   to a new test (r4 0x5b2600-0x5b261c): the bit set, return 0 -- no damage, no knock (0x5b2620's calls), no blast queue.
   This is the path of the host's own rounds and of every blast on the host's hostage.
 - What lands, then: a Backblast whose owner is not found live (left the room). A found owner's Backblast is dropped by
-  the 0x9f arm on any hostage, its 0xC0020000 sharing a bit with either side's mask (§6 records what the port does with
-  that arm on an unrescued hostage). `RESCUED_HIT_READING`.
+  the 0x9f arm on an Extraction hostage, its 0xC0020000 sharing a bit with either side's mask. On an Escort VIP (0x40020000)
+  a SEAL's is dropped and a Terrorist's, no bit shared, lands: the port's rescued rule still spares a rescued VIP that one
+  (LATER 3395). §6 says what the port does with the arm on an unrescued hostage. `RESCUED_HIT_READING`.
 
 **In the port:** `Room.hostageRefuses(attacker, itemId, h)` -- the friendly-fire gate's escortee pass as before, then
 `rescuedRefuses(h, attacker !== null, itemId)` (`./extraction`): the bit set and not (a Backblast with no live owner).
@@ -127,17 +128,21 @@ HX.R5 is recorded as superseded for these three where it is written: the hostage
 §8 rows, research 101's HX-4a and HX-5 rows, HUMAN_TASKS H126 and H127 (answered by OT.R97, kept as asked), the parity
 registry's `hostage.order.rescued-reorder`, `objective.extraction.double-credit` and `.double-count`.
 
-## 6. Found on the way: the Backblast arm is an AI victim's (note only, not ported)
+## 6. Found on the way: the Backblast arm is an AI victim's (the hostage's half built 2026-12-22; the player's note only)
 
 §3's vtable read reaches past G12. In r0001 and r0004 alike, OnWeaponHit's item arms -- the Backblast's own-side drop
 (0x9f) and the M67 / HE drop (0x79 / 0x7e with state 10) -- sit behind the victim controller's vt+0x38 answering
 non-null (r0001 0x5ac80c-0x5ac820, r4 0x5b250c-0x5b2520), which only `CSealCtrlAi` does (r0001 0x6693f0+0x38 = 0x575bf0
 returns `this`; `CSealCtrl` 0x6694b0+0x38 and `CRemoteCtrl` 0x669590+0x38 = 0x5431e0 return 0). Read so, a player is
-never spared his own side's Backblast by that arm, and a hostage is spared every found owner's. The port does the
-reverse on both counts: `ffRefuses` spares a player's side from the Backblast (PF-22, research 219 §1.2 item 4) and
-returns no refusal at once for an escortee (`HOSTAGE_FF_READING`, so a hostage takes any Backblast). Neither is G12's,
-and neither is changed here: `BACKBLAST_ARM_AI_VICTIM_READING` (*note only*), owed its own row -- the PF-22 gate re-read
-with the vtables, and a capture (a LAW fired with a teammate and a hostage behind the firer).
+never spared his own side's Backblast by that arm, and a hostage is spared a found owner's whose side bit it shares: either
+side's on Extraction, the SEALs' alone on Escort. When this note was written the port did the reverse on both counts. On a
+player it still does: `ffRefuses` spares his own side from the Backblast (PF-22, research 219 §1.2 item 4). On a hostage the
+arm is built since 2026-12-22 (`Room.hostageRefuses`, `HOSTAGE_FF_READING`; reading, pending review). It moved without a
+capture because the code settles whose arm it is: the host's hostage has the AI controller, following or not (vtable
+0x668d70, D4:L475671, D4:L164977, D4:L496455). Inferred, not seen: that the Backblast is dealt by the blast half (its record
+was not opened), and that no Extraction or Escort script changes a hostage's side.
+`BACKBLAST_ARM_AI_VICTIM_READING` keeps the rest, LATER 619: the player's half, and a capture (a LAW fired with a teammate
+and a hostage behind the firer).
 
 ## 7. Tests
 
@@ -167,4 +172,4 @@ test, not a case of its own.
 | `RESCUED_HIT_READING` | match `extraction.ts` (`rescuedRefuses`): `"every hit refused but a departed owner's Backblast"` (§3: r4 0x5a76d8-0x5a7718, 0x5b2600-0x5b261c, 0x5b25b0-0x5b25fc; vt+0x38 r4 0x57afd0). Reading, pending review. To proven: capture C2 on r0004 (research 206's owed run 12) -- a hostage shot inside its fade from the host and from a client, body `+0x1044`, `+0xe1` bit 4, `+0x105c` read; and an M67 at its feet. |
 | `RESCUED_REORDER_READING` | viewer `net/hostageOrder.ts`: re-valued `'refused while its state is 0x11'` (§4: r4 0x5976b0-0x5976fc; vt+0xa4 r4 0x579bc0, 0x5ee220). Reading, pending review. r0001's `'offered within the fade'` superseded (§5). To proven: on r0004, HOLD pressed at once on a hostage brought into Safety, from the host and a client -- the prompt and the AI's top state. |
 | `DOUBLE_COUNT_READING` | retired by R4B-04 (§5): r0001's `'copied'`, superseded by r0004 (OT.R97); the behaviour is `RESCUED_HIT_READING`'s. |
-| `BACKBLAST_ARM_AI_VICTIM_READING` (*note only*) | §6: OnWeaponHit's 0x9f and 0x79/0x7e arms are reached only for a victim whose controller's vt+0x38 is non-null (`CSealCtrlAi`), in r0001 and r0004; the port's `ffRefuses` spares players' sides from the Backblast and lets any Backblast through on a hostage. Owed: its own row (PF-22 re-read with the vtables), then a capture. |
+| `BACKBLAST_ARM_AI_VICTIM_READING` (*note only*) | §6: OnWeaponHit's 0x9f and 0x79/0x7e arms are reached only for a victim whose controller's vt+0x38 is non-null (`CSealCtrlAi`), in r0001 and r0004; the port's `ffRefuses` spares players' sides from the Backblast; on a hostage the arm is built (`Room.hostageRefuses`, 2026-12-22). Owed: the player's half and a capture, LATER 619. |

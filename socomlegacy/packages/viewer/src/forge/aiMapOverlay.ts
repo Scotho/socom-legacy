@@ -3,7 +3,8 @@ import {
   MeshBasicMaterial, PlaneGeometry, Quaternion, RingGeometry, Vector3,
 } from 'three';
 import { aiCellCentre, aiCellIndex, aiCellY, type AiLoc, type AiMaps } from '@s2u/scene';
-import { HostagePathPlanner, locateAiCell } from '../../../match/src/hostagePath';
+import { HostagePathPlanner } from '../../../match/src/hostagePath';
+import { locateAiCell } from '@s2u/scene';
 
 /**
  * The AI map overlay (the Forge's owner (crispy, OT.R112), 2026-11-12: "Is there any way we can visualize [the nav grid]?"; a browser adaptation,

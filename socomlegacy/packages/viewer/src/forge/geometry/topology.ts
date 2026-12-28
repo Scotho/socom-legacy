@@ -266,26 +266,45 @@ export class Topo {
     const face = this.m.faces[f];
     if (!face) throw new MeshError(`face ${f} is gone`);
     this.keepFace(f);
-    const was = face.corners, wasN = face.normal;
+    const was = face.corners, wasN = face.normal, wasDisp = face.disp;
     this.unlink(f, faceVerts(this.m, f));
     face.corners = corners;
     face.normal = null;
+    // LATER 3152 (reader 3's reread, R3): a displacement is a four-cornered face's -- its grid runs between corners 0, 1, 2
+    // and 3 (`./displacement`). A tool that gives the face another count of corners (an edge cut: five; a cut across: three)
+    // takes the displacement off with it, here, where every tool's ring change passes; left on, the Forge saved a geometry
+    // its own reader refused. The undo puts it back with the ring.
+    if (wasDisp && corners.length !== 4) delete face.disp;
     this.link(f, faceVerts(this.m, f));
-    this.log.push(() => { this.unlink(f, faceVerts(this.m, f)); face.corners = was; face.normal = wasN; this.link(f, faceVerts(this.m, f)); });
+    this.log.push(() => { this.unlink(f, faceVerts(this.m, f)); face.corners = was; face.normal = wasN; if (wasDisp) face.disp = wasDisp; this.link(f, faceVerts(this.m, f)); });
     this.touched.add(f);
   }
 
   /** A new face on `corners`, its fields `props`. */
   makeFace(corners: number[], props: FaceProps): number {
     const f = addFace(this.m, corners, props.style);
-    Object.assign(this.m.faces[f]!, props, { corners, normal: null });
+    const face = this.m.faces[f]!;
+    Object.assign(face, props, { corners, normal: null });
+    // Its mapping and its collision words are its OWN records (the Forge review of 2026-12-22, row 6): one `props` makes
+    // several faces (a bent face split into triangles, `./ops` `splitBentFaces`), and the texture tools change a face's
+    // mapping in place, once for each face given -- so faces sharing one record took every change once for each of them.
+    if (props.mapping) face.mapping = { ...props.mapping, u: [...props.mapping.u] as Vec3, v: [...props.mapping.v] as Vec3 };
+    if (props.surface) face.surface = [...props.surface] as NonNullable<Face['surface']>;
     this.link(f, faceVerts(this.m, f));
     this.log.push(() => { this.unlink(f, faceVerts(this.m, f)); this.m.faces.length = f; });
     this.touched.add(f);
     return f;
   }
 
-  /** A face's fields for a new face like it (its style, object, mapping), whether it is live or killed in this edit. */
+  /**
+   * A face's fields for a new face like it (its style, object, mapping), whether it is live or killed in this edit.
+   * With `surface`, the new face is a PIECE of that very face (a cut's part, a subdivided or clipped face's pieces, a
+   * bent face's triangles): it keeps the face's collision words -- and, on a hull, where it was cut from (`origin`:
+   * the owner that face was read under, or the origin it carried itself). Never `owner`: Build files a piece under an
+   * owner of its own, as any face made since (the probe takes one polygon an owner). Rows 28 and 31 of the Forge
+   * review of 2026-12-22, the readers' N1: with neither, a later delete of its section took a still-standing prop's
+   * cut faces for ones made by hand. A face that is really new (an extruded side, a cap) asks without it and has none.
+   */
   propsOf(src: number, opts: { mapping?: boolean; surface?: boolean } = {}): FaceProps {
     const s = this.m.faces[src] ?? this.faceWas.get(src);
     if (!s) throw new MeshError(`face ${src} is gone`);
@@ -293,6 +312,8 @@ export class Topo {
     if (s.group !== undefined) props.group = s.group;
     if (s.mapping && opts.mapping !== false) props.mapping = { ...s.mapping, u: [...s.mapping.u] as Vec3, v: [...s.mapping.v] as Vec3 };
     if (s.surface && opts.surface) props.surface = [...s.surface];
+    const from = s.owner ?? s.origin;
+    if (from !== undefined && opts.surface) props.origin = from;
     return props;
   }
 

@@ -313,7 +313,7 @@ export interface MatchSound {
    */
   frame(camera: ListenerCamera, game?: { eye: readonly [number, number, number]; target: readonly [number, number, number] } | null): void;
   /** The map's sound data (`./soundData`); the round's cues taken up as it lands (INT.R7). */
-  setData(data: SoundData | null): void;
+  setData(data: SoundData | null, snowFootsteps?: Float32Array): void;
   /** The beds' and emitters' loops the worker rendered. */
   setLoops(loops: readonly { name: string; sound: RenderedSound }[]): void;
   /** The match's end: the ears let go, the map's banks, beds and slot gone. */
@@ -425,6 +425,7 @@ export function mountSound(p: MatchSoundParts): MatchSound {
     roundFired: (e) => { if (!screens()) audio.onFire(e.weapon.name, e.from); },   // OBF-31: another's round
     // LATER 644: another's round past the page's feet (`FUN_00598000`, research 81); OBF-31: none under the screens.
     roundPast: (from, to, actor) => { if (!screens()) audio.onRoundPast(from, to, actor); },
+    heartbeat: (exertion) => { audio.setHeartbeat(screens() ? null : exertion); },   // HS-074; OBF-31: FUN_002aa910 stops it (D:L151230)
   };
   return {
     audio, walkSounds, roundAudio, ears, firearm,
@@ -444,6 +445,10 @@ export function mountSound(p: MatchSoundParts): MatchSound {
     },
     sceneSound: (name, at, volume) => {
       if (screens()) return;                                    // OBF-31
+      // Codex C85 (research 174 s10.13): a world program's SOUND of a name the map's stream table holds streams
+      // (R124.3, `FUN_00342240` D:L241797-241904) -- the breach radios' `^PO_02xx` voices on every map, not only a Forge's,
+      // on both full pages (this dispatch); the Xbox lightweight page's own `sceneSound` mirrors it (XP-LITE-KEPT).
+      if (audio.hasStream(name)) { audio.playStream(name, at); return; }
       // FORGE_SCRIPT_SOUND_ADAPTATION (`SoundData.lentStreams`): a Forge switch's stream, where no bank holds the name.
       if (!audio.play(name, at, 'play', volume) && data?.lentStreams?.includes(name)) audio.playStream(name, at);
     },
@@ -466,6 +471,7 @@ export function mountSound(p: MatchSoundParts): MatchSound {
     netDeps: () => ({
       // OBF-31 (`ROUND_SCREENS_STOP_ALL_READING`): none of these under the round screens
       reloadSound: (w, at) => { if (!screens()) audio.onReload(w.name, at); },   // another player's reload (REMOTE_RELOAD_SOUND_READING)
+      afterShotSound: (w, at) => { if (!screens()) audio.onReloadAfterShot(w.name, at); },   // another player's pump (`./remoteAfterShot`)
       // PF-10: a death's voice at the body, the victim character's by the cause (FUN_005979a0); the page's own body is the
       // seat's side and the type the page holds.
       deathVoice: (cause, side, type, at) => {
@@ -511,9 +517,15 @@ export function mountSound(p: MatchSoundParts): MatchSound {
       if (up) audio.setAmbience(false);
       else walkSounds.frame(game ? [game.eye[0], game.eye[1], game.eye[2]] : [camera.position.x, camera.position.y, camera.position.z]);   // the reverb, the beds
     },
-    setData: (next) => { if (next) startWorker(); data = next; audio.setData(next); if (next) roundAudio.dataChanged(); },
+    setData: (next, snowFootsteps) => {
+      if (next) startWorker();
+      walkSounds.setSnowFootsteps(next ? snowFootsteps : undefined);
+      data = next;
+      audio.setData(next);
+      if (next) roundAudio.dataChanged();
+    },
     setLoops: (loops) => { audio.setLoops(loops); },
-    dispose: () => { ears.stop(); roundAudio.reset(true); audio.setData(null); starts = false; if (renderer) { audio.setOffThreadRenderer(null); renderer.dispose(); renderer = null; } },   // the queue with it (review F4); SOUND-WORKER: the worker let go
+    dispose: () => { ears.stop(); roundAudio.reset(true); walkSounds.setSnowFootsteps(); audio.setData(null); starts = false; if (renderer) { audio.setOffThreadRenderer(null); renderer.dispose(); renderer = null; } },   // the queue with it (review F4); SOUND-WORKER: the worker let go
   };
 }
 

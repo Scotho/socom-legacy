@@ -31,6 +31,21 @@ const audio = (deviceId: string): MediaTrackConstraints => ({
  * it is called -- never at load. A browser adaptation.
  */
 export async function getGameMicrophone(media: MediaDevices | undefined = globalThis.navigator?.mediaDevices): Promise<MediaStream | null> {
+  return requestGameMicrophone(media).catch(() => null);
+}
+
+/** Browser adaptation: device absence, contention or interruption can recover without changing permission. */
+export function retryableMicrophoneError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('name' in error)) return false;
+  return error.name === 'NotFoundError' || error.name === 'NotReadableError' || error.name === 'AbortError';
+}
+
+/**
+ * The same saved-device request, retaining recoverable device errors for push-to-talk's next talk request.
+ * Permission denial, the switch off and unavailable capture APIs still return null. The setup adapter uses
+ * `getGameMicrophone` above and keeps its stream-or-null API. It schedules no later request.
+ */
+export async function requestGameMicrophone(media: MediaDevices | undefined = globalThis.navigator?.mediaDevices): Promise<MediaStream | null> {
   if (!gameMicrophoneOn() || typeof media?.getUserMedia !== 'function') return null;
   const saved = readPreference(MIC_DEVICE_KEY) ?? '';
   const device = saved === 'default' ? '' : saved;
@@ -39,12 +54,16 @@ export async function getGameMicrophone(media: MediaDevices | undefined = global
       return await media.getUserMedia({ video: false, audio: audio(device) });
     } catch (e) {
       const gone = e instanceof DOMException && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError');
-      if (!gone) return null;
+      if (!gone) {
+        if (retryableMicrophoneError(e)) throw e;
+        return null;
+      }
     }
   }
   try {
     return await media.getUserMedia({ video: false, audio: audio('') });
-  } catch {
+  } catch (e) {
+    if (retryableMicrophoneError(e)) throw e;
     return null;
   }
 }

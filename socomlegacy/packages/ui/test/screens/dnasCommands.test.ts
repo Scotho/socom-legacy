@@ -93,6 +93,18 @@ describe('the list the dialog names (every command answered by a task, none sile
   });
 });
 
+describe('a worker held from an earlier boot (the in-page reboot; the console starts its program again)', () => {
+  it.each(['InitNetwork', 'GetServerList'] as const)('%s: one that never ended is dropped at the next boot and a new one made', (name) => {
+    let boot = {}, made = 0;
+    const make = (): NetJob => { made++; return made === 1 ? { poll: () => false, result: 1 } : slowJob(1); };
+    const { run } = setup({ boot: () => boot, initNetwork: make, getServerList: make });
+    expect([run(name).answer, run(name).answer, made]).toEqual([false, false, 1]);
+    boot = {};
+    expect([run(name).answer, made]).toEqual([false, 2]);
+    expect([run(name).answer, made]).toEqual([true, 2]);
+  });
+});
+
 describe('InitNetwork (FUN_00276dc0) and GetServerList (FUN_002fb080): a worker started on the first tick, polled until it ends', () => {
   for (const name of ['InitNetwork', 'GetServerList'] as const) {
     const key = name === 'InitNetwork' ? 'initNetwork' : 'getServerList';

@@ -3,15 +3,16 @@
  * (`src/hud.ts`), kept verbatim but for its name and the imports, so `pageAllocA.test.ts` can hold the reworked
  * function to the same quads and rects with `Object.is` on every number. Not used by the game.
  *
- * One deliberate change carried since (the same edit made in `src/hud.ts` and here, so the pin keeps holding the
+ * Two deliberate changes carried since (the same edit made in `src/hud.ts` and here, so the pin keeps holding the
  * allocation rework, not the voice element's look): HUD-ALIVE-BOXES (OT.R117, a browser adaptation; the owner,
  * 2026-11-11/12, seat 2f; `agent/hud-alive-boxes`, 2026-11-12) -- with the alive counts on, the voice element's two
  * boxes in the scoreboard's team bar colours and each number on its own box (`HUD_ALIVE_BOX_COLOURS_ADAPTATION`,
- * `HUD_ALIVE_LEFT_LAYOUT_ADAPTATION`, `HUD_ALIVE_RIGHT_LAYOUT_ADAPTATION`).
+ * `HUD_ALIVE_LEFT_LAYOUT_ADAPTATION`, `HUD_ALIVE_RIGHT_LAYOUT_ADAPTATION`); and C-3 #15 (2026-12-22, `agent/values-look`)
+ * -- a compass mark's alpha by its distance under 200 units (`COMPASS_MARK_NEAR_ALPHA_READING`).
  */
 import {
   ACTION_COLOURS, ACTION_ICON_FADE, ACTION_ICONS, AT_REST, BASE_MARK_TYPE_RGB_READING, C4_FUSE_BAR_PRESENTATION_ADAPTATION,
-  compassMarks, FIRE_MODE_ROUNDS, HUD_ALIVE_BOX_COLOURS_ADAPTATION, HUD_ALIVE_LEFT_LAYOUT_ADAPTATION, HUD_ALIVE_RIGHT_LAYOUT_ADAPTATION, HUD_COLOURS, HUD_LAYOUT, infoBoxName, infoNumberText,
+  COMPASS_MARK_NEAR_ALPHA_READING, compassMarks, FIRE_MODE_ROUNDS, HUD_ALIVE_BOX_COLOURS_ADAPTATION, HUD_ALIVE_LEFT_LAYOUT_ADAPTATION, HUD_ALIVE_RIGHT_LAYOUT_ADAPTATION, HUD_COLOURS, HUD_LAYOUT, infoBoxName, infoNumberText,
   MP_TEAM_TAG_COLOUR_READING, NAV_MARK, OBJECTIVE_MARK_RGB_READING, OWN_BODY_HIDES, SPECTATOR_HELP, SPECTATOR_HELP_TAIL_PLACEHOLDER,
   SPECTATOR_HIDES, SPECTATOR_INFO_LAYOUT, SPECTATOR_INFO_RGB_PLACEHOLDER, SPECTATOR_INFO_TEXT_RGB_PLACEHOLDER,
   SPECTATOR_OWN_INFO_PLACEHOLDER, spectatorInfoText, STANCE_WORDS, taggedName, TEAM_TAG_LAYOUT, TEAMMATE_HIDES, teamTagLayout,
@@ -119,7 +120,8 @@ export function hudLayoutBase(
   for (const m of compassMarks(model)) {
     const c = m.type ? BASE_MARK_TYPE_RGB_READING[m.type]
       : m.objective ? OBJECTIVE_MARK_RGB_READING[m.bitmap as CompassMark['bitmap']] ?? NAV_MARK.rgb : NAV_MARK.rgb;
-    const rgbNav: Rgba4 = [c[0] / 128, c[1] / 128, c[2] / 128, m.pulse ? timing.marks ?? 1 : 1];
+    const near = m.distance < 200 ? 1 - m.distance * 0.005 + COMPASS_MARK_NEAR_ALPHA_READING : 1;
+    const rgbNav: Rgba4 = [c[0] / 128, c[1] / 128, c[2] / 128, (m.pulse ? timing.marks ?? 1 : 1) * near];
     const size = sizes[m.bitmap];
     if (!size) continue;
     const at = (radius: number): [number, number] => [K.cx + radius * m.sin, K.cy - radius * m.cos];

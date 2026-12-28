@@ -64,14 +64,18 @@ export const UI_GPU_TWIN_UNORM_ADAPTATION = 'f32 blend of [0, 1] values, one rou
  * GM-15b land):** the ppm and quadsPpm now as measured on origin/main 13cdc9a48 (the tally on the host, the twin on box
  * s1f), the same excess on GM-15b's branch; the cause is CPS-4b's VIDEO OPTIONS rows (40e037620, 10ff4f3a8): more 2D
  * quads, unchanged model columns, 0 differing pixels, exact class 0 bytes. These pins are readings of the port's own
- * output, not the original's. The max |Δ| values are unchanged.
+ * output, not the original's. The max |Δ| values are unchanged. **Re-pinned 2026-12-13 (the plan's Log, SUJO-OFFER):**
+ * '4x exact' alone, its ppm 3105.70 -> 3105.89 and quadsPpm 3098.61 -> 3098.95, as measured at agent/sujo-offer 214f4226e2
+ * on box s1e (4,958,413 and 4,947,333 of 1,596,456,960 pixels); the cause is MP61's row in CREATE GAME's play list (more
+ * 2D quads on that screen), max |Δ| 2/2/2/1 as before, exact class 0 bytes differing; the five other legs moved inside
+ * their pins and stay as they were.
  */
 export const UI_GPU_TWIN_CORPUS_B = Object.freeze({
   '1x exact': { maxAbs: 123, ppm: 1932.11, quadsMaxAbs: 3, quadsPpm: 1928.21 },
   '1x ff': { maxAbs: 123, ppm: 5476.74, quadsMaxAbs: 3, quadsPpm: 5472.58 },
   '2x exact': { maxAbs: 29, ppm: 3113.04, quadsMaxAbs: 2, quadsPpm: 3106.06 },
   '2x ff': { maxAbs: 29, ppm: 6234.77, quadsMaxAbs: 2, quadsPpm: 6227.12 },
-  '4x exact': { maxAbs: 82, ppm: 3105.70, quadsMaxAbs: 2, quadsPpm: 3098.61 },
+  '4x exact': { maxAbs: 82, ppm: 3105.89, quadsMaxAbs: 2, quadsPpm: 3098.95 },
   '4x ff': { maxAbs: 82, ppm: 6249.70, quadsMaxAbs: 2, quadsPpm: 6241.86 },
 } as const);
 

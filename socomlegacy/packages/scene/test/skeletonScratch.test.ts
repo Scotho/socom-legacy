@@ -63,6 +63,23 @@ describe('CPS bodies (b): the skeleton composed with no allocation, the same bit
     expect(s.palette()).toBe(s.world);
   });
 
+  it('preserves signed zero and all four columns in both full and chain updates', () => {
+    const s = skeleton();
+    s.modelMatrix.fill(1);
+    const local = Float32Array.from({ length: 16 }, (_, i) => (i < 4 ? -0 : (i - 6) / 7));
+    s.setLocal(0, local);
+    s.updateChain(0);
+    expect(bits(s.world[0]!)).toEqual(bits(referenceWorld(s)[0]!));
+    expect(Object.is(s.world[0]![0], 0)).toBe(true);
+
+    for (let i = 0; i < 16; i++) s.modelMatrix[i] = (i + 1) / 17;
+    const ref = referenceWorld(s);
+    s.updateChain(5);
+    expect(bits(s.world[5]!)).toEqual(bits(ref[5]!));
+    s.update();
+    s.world.forEach((world, i) => expect(bits(world)).toEqual(bits(ref[i]!)));
+  });
+
   it("partMatrixInto writes partMatrix's bits into the caller's buffer and makes none", () => {
     const out = new Float32Array(16);
     for (let k = 0; k < 50; k++) {

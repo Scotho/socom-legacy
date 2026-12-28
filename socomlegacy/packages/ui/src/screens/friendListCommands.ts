@@ -4,6 +4,7 @@ import type { UiVarManager, UiVarValue } from '../uiVars';
 import type { ZAnimUiCommand } from '../zanimRuntime';
 import { IGNORE_STATUS_GLYPH } from './ignoreListCommands';
 import type { LadderOnlineState } from './ladderLobbyCommands';
+import { LatestRequest, sameSession } from './latestRequest';
 import { atoi } from './menuCommands';
 
 /**
@@ -34,8 +35,8 @@ import { atoi } from './menuCommands';
  * word +0x3c), filled by the forward and by GetBuddyInvitations, emptied by nothing but an answer.
  *
  * The transport is ours (OT.R27): `FriendListService` is the page's seven `/lobby/friend-*` paths (`LOBBY_FRIEND_PATHS`)
- * with the session's ticket as the bearer (`packages/viewer/src/friendListHost.ts`). A rejection is a request never
- * answered.
+ * with the session's ticket as the bearer (`packages/viewer/src/friendListHost.ts`). A rejection is a request that
+ * failed (`REQUEST_FAILED_ADAPTATION`).
  *
  * Pure: no DOM, no viewer, no `tools/` (web sprint 6 package boundaries).
  */
@@ -124,6 +125,22 @@ export const FRIEND_LIST_LATEST_REPLY_ADAPTATION = 'a list reply taken only for 
  */
 export const FRIEND_TICKET_ADAPTATION = 'an answer acts only under the ticket its request began with' as const;
 
+/**
+ * FRIEND_ADD_NUMERIC_READING: r0004's UIAddFriendDirectly (`r0004:0x0027b050`, D4:L131190-131191) sends the add only
+ * when the text is non-null and its `atoi` is non-zero or its first character is '0'; otherwise it sends nothing,
+ * shows nothing, and returns 1 as on the sent branch (D4:L131193). r0001, superseded by r0004 (OT.R97): `FUN_00279fb0`
+ * (D:L124246-124248) sends the add for `atoi` of any non-null text, 0 included. Atlas lead L361.
+ * The decision rests on the port's shared `atoi` (`menuCommands.ts`), which differs from r0004's at the edges: r0004's
+ * `0x00191490` is a base-10 strtol (`0x0019ad20` -> `0x0019aae8`) that skips the ctype table's bit-8 white space
+ * (D4:L17650) and clamps to the 64-bit LONG_MIN / LONG_MAX with ERANGE (D4:L17669-17688), its result typed 32 bits by
+ * the export (D4:L10526-10535); the port's `atoi` wraps to 32 bits (`| 0`) and its `\s` also skips Unicode spaces. So
+ * "4294967296" reads 0 in the port (no add) and, in r0004, 0 or not by whether the caller sees the low word or the
+ * whole register -- not settled from the export (the wrapper's instructions would settle it); a text led by a Unicode
+ * space (U+00A0, U+3000) is skipped in the port and not by r0004's table for ASCII. Pinned as the port's, not r0004's.
+ * [reading, pending review]
+ */
+export const FRIEND_ADD_NUMERIC_READING = (text: string): boolean => atoi(text) !== 0 || text.startsWith('0');
+
 /** GetBuddyList_ExtraInfo's reply row (Lobby 0xd7): the fields `FUN_003020a0` keeps, as SVC-16's `/lobby/friend-list` answers them. */
 export interface FriendListEntry { status: number; accountId: number; accountName: string; onlineState: LadderOnlineState; endOfList: boolean }
 /** GetBuddyInvitations' reply row (LobbyExt 0x09): the account +0x1c, the name +0x20, the word +0x40 (`FUN_00301350`). */
@@ -135,7 +152,7 @@ export type FriendEvent =
   | { kind: 'forward'; accountId: number; accountName: string; addType: number }
   | { kind: 'answer'; accountId: number; accountName: string; status: number };
 
-/** The page's half: each request sent, its reply back (a rejection is a request never answered). */
+/** The page's half: each request sent, its reply back (a rejection is a request that failed: `REQUEST_FAILED_ADAPTATION`, `./latestRequest`). */
 export interface FriendListService {
   /** GetBuddyList_ExtraInfo (Lobby 0xd6): the rows, the last ending the list. */
   list(): Promise<readonly FriendListEntry[]>;
@@ -220,7 +237,9 @@ export class FriendListCommands {
   /** The requests to me (0x44fe00). */
   private requests: FriendRequestRecord[] = [];
   /** The latest list request's number (`FRIEND_LIST_LATEST_REPLY_ADAPTATION`). */
-  private listSeq = 0;
+  private readonly listAsk = new LatestRequest();
+  /** The records the newest answer left, and whether its session is still the one held (`REQUEST_FAILED_ADAPTATION`). */
+  private listHeld: { records: FriendListEntry[]; held: () => boolean } | null = null;
   private nextPoll = -Infinity;
   private polling = false;
   /**
@@ -257,9 +276,7 @@ export class FriendListCommands {
 
   /** `FRIEND_TICKET_ADAPTATION`: whether the session's ticket is still the one held now (absent the hook, always). */
   private sameSession(): () => boolean {
-    if (this.o.ticket === undefined) return () => true;
-    const ticket = this.o.ticket();
-    return () => ticket !== null && this.o.ticket!() === ticket;
+    return sameSession(this.o.ticket);
   }
 
   /** The row's text: INPUT_STRING the running animation's (`FUN_0026ed60`, `FUN_00198f18`, `FUN_00272480`), else the argument; none, null. */
@@ -278,13 +295,16 @@ export class FriendListCommands {
   /**
    * `FUN_00301750` (D:L202617-202629), also the answers' re-ask (`FUN_00300be0`, `FUN_00300c10`, `FUN_00301710`): the
    * list emptied (`FUN_00302210`, no draw), GetBuddyList_ExtraInfo sent (0x15 bytes, `FUN_0064ae58`) with the callback
-   * `FUN_003017a0`.
+   * `FUN_003017a0`. A request that failed (`REQUEST_FAILED_ADAPTATION`): the records of the newest answer put back, the ones
+   * the drawn list still shows, so its names can be messaged and removed.
    */
   private requestList(): void {
     this.friends = [];
-    const seq = ++this.listSeq;
     const held = this.sameSession();
-    this.o.service?.list().then((rows) => { if (seq === this.listSeq && held()) this.listReply(rows); }, () => { /* never answered */ });
+    this.listAsk.send(held, () => this.o.service?.list(), (rows) => {
+      this.listReply(rows);
+      this.listHeld = { records: this.friends, held };
+    }, () => { if (this.listHeld?.held()) this.friends = this.listHeld.records; });
   }
 
   /**
@@ -369,7 +389,7 @@ export class FriendListCommands {
     svc.request({ name }).then((r) => {
       if (!held()) return;                                                              // FRIEND_TICKET_ADAPTATION
       this.post(r.status === NOT_FOUND ? 'MP_PLAYER_NOT_FOUND' : 'MP_FRIEND_CONFIRMATION_REQUESTED');   // FRIEND_REQUEST_EVENT_READING
-    }, () => { /* never answered */ });
+    }, () => { /* failed: nothing changes */ });
   }
 
   // ---- the requests to me ----
@@ -384,7 +404,7 @@ export class FriendListCommands {
       this.o.service?.invitations().then((rows) => {
         if (!held()) return;                                                            // FRIEND_TICKET_ADAPTATION
         for (const r of rows) this.keepRequest({ accountId: r.accountId, accountName: r.accountName, addType: r.addType });   // FUN_00301350 D:L202457-202480: no status read
-      }, () => { /* never answered */ });
+      }, () => { /* failed: nothing changes */ });
     }
     return this.answer('GetFriendInvitations', cmd, true);
   };
@@ -432,13 +452,14 @@ export class FriendListCommands {
   /**
    * `FUN_00279fb0` (D:L124233-124251) -> `FUN_00300b70` (D:L202159-202175): AddToBuddyList for the account (`strtol`
    * of the text; +0x28), its reply `FUN_00300c10` (D:L202192-202205): Success ("AddToBuddyList", S:0x3f5f88) asks the
-   * list again, anything else nothing. 1.
+   * list again, anything else nothing. 1. r0004 (`r0004:0x0027b050`): a text whose `atoi` is 0 and which does not start
+   * with '0' sends nothing (`FRIEND_ADD_NUMERIC_READING`).
    */
   AddFriendDirectly: UiCommandHandler = (cmd) => {
     const text = this.argText(cmd);
-    if (text !== null) {
+    if (text !== null && FRIEND_ADD_NUMERIC_READING(text)) {
       const held = this.sameSession();
-      this.o.service?.add({ accountId: atoi(text) }).then((r) => { if (r.status === SUCCESS && held()) this.requestList(); }, () => { /* never answered */ });
+      this.o.service?.add({ accountId: atoi(text) }).then((r) => { if (r.status === SUCCESS && held()) this.requestList(); }, () => { /* failed: nothing changes */ });
     }
     return this.answer('AddFriendDirectly', cmd, true);
   };
@@ -452,7 +473,7 @@ export class FriendListCommands {
     const text = this.argText(cmd);
     if (text !== null) {
       const held = this.sameSession();
-      this.o.service?.remove({ accountId: atoi(text) }).then((r) => { if (r.status === SUCCESS && held()) this.requestList(); }, () => { /* never answered */ });
+      this.o.service?.remove({ accountId: atoi(text) }).then((r) => { if (r.status === SUCCESS && held()) this.requestList(); }, () => { /* failed: nothing changes */ });
     }
     return this.answer('RemoveFriend', cmd, true);
   };

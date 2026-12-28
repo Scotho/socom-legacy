@@ -20,7 +20,7 @@ vi.mock('../src/play', () => ({ Play: class {
   // These stand-ins never start a victory; stopping its empty state is inert (Play.stopVictory).
   stopVictory() {}
   drawnBody() { return DRAWN.caps; }
-  setBody() {} setFlyToggle() {} setClips() {} setAnimSet() {} setWeaponInput() {} setItem() {} setMounts() {}
+  setBody() {} setShadeMap() {} setFlyToggle() {} setClips() {} setAnimSet() {} setWeaponInput() {} setItem() {} setMounts() {}
   setWeapon() {} setSidearm() {} addPoseLayer() {} motionSource() { return null; } onEvent() {} frame() {}
 } }));
 /** The page's hit bodies (`hitBodiesOfPage`): empty by default (the placeholder capsules); a test may lay its own. */

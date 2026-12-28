@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { NO_BANS } from '../src/roomBans';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { RdrNode } from '@s2u/archive';
@@ -331,5 +332,28 @@ describe('PF-34: a pickup changes the live kit, never the pick (research 234 s3)
     l.setMap(table, map);
     expect([...l.spawn('seal', { network: true, kit: [54, 15, 121, 145, 255, 185] })]).toEqual([54, 15, 121, 145, 255, 185]);
     expect([...l.spawn('seal', { network: true, kit: new Array(31).fill(255) })]).toEqual([54, 15, 121, 126, 194]);
+  });
+});
+
+describe('ROOM-BANS: the page\'s kit under the room\'s bans (`PlayerLoadout.setRoomBans`)', () => {
+  it('empties the type\'s kit of a banned item and of a lethal slot past the limit; drops the picks as a new limit does; a new map clears them', () => {
+    const l = new PlayerLoadout();
+    l.setMap(table, map);
+    l.setPicks('seal', [{ slot: 2, id: 122 }]);
+    expect(l.picks('seal')).toEqual([{ slot: 2, id: 122 }]);
+    l.setRoomBans({ items: [54], grenades: 3 });
+    expect(l.roomBans()).toEqual({ items: [54], grenades: 3 });
+    expect(l.picks('seal')).toEqual([]);
+    expect(l.base('seal')).toEqual([255, 15, 121, 255, 194]);
+    expect(l.spawn('terrorist')).toEqual([57, 5, 121, 255, 194]);
+    l.setPicks('seal', [{ slot: 2, id: 122 }]);
+    l.setRoomBans({ items: [54], grenades: 3 });                           // the same: nothing dropped
+    expect(l.picks('seal')).toEqual([{ slot: 2, id: 122 }]);
+    l.setRoomBans(undefined);
+    expect(l.roomBans()).toEqual(NO_BANS);
+    expect(l.base('seal')).toEqual([54, 15, 121, 126, 194]);
+    l.setRoomBans({ items: [54], grenades: 9 });
+    l.setMap(table, map);
+    expect(l.roomBans()).toEqual(NO_BANS);
   });
 });

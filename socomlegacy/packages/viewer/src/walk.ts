@@ -1,18 +1,25 @@
 import type { MotionClip } from '@s2u/scene';
 import { placeActionRefused, placeCanFireRefused, type PlaceGateRefusal } from './net/placeGate';
-import { AUTO_STEP_UP_OWNER_SETTING, groundGrid, isPushedClip, launcherBaseCommand, launcherClipName, type PickupClipName, launcherMovingLowerCommands, LAUNCHER_SET_MOVES_READING, launcherStickLowers, moverSnapshot, playedOutCommand, probeLiftOf, reloadHold, rootY, STANCES, TICK, MAX_TICKS, Walker, type ActionEnd, type GroundData, type HoldClip, type HoldPass, type LauncherUp, type MoverState, type PlaySnapshot, type PopOutcome, type PushedClip, type PushedTop, type Stance, type SwapPick, type SwapProgress, type TraversalHooks, type TraversalKept, type WalkerState, type WalkInput } from './mover';
+import { AUTO_STEP_UP_OWNER_SETTING, groundGrid, isPushedClip, holdFamily, type MoverHold, launcherBaseCommand, launcherClipName, type PickupClipName, launcherMovingLowerCommands, LAUNCHER_SET_MOVES_READING, launcherStickLowers, moverSnapshot, playedOutCommand, probeLiftOf, reloadHold, rootY, STANCES, TICK, MAX_TICKS, Walker, type ActionEnd, type GroundData, type HoldClip, type HoldPass, type LauncherUp, type MoverState, type PlaySnapshot, type PopOutcome, type PushedClip, type PushedTop, type Stance, type SwapPick, type SwapProgress, type TraversalHooks, type TraversalKept, type WalkerState, type WalkInput } from './mover';
 import type { OtherBody } from './pushApart';
 import type { Grid } from '@s2u/scene';
+import { ALL_LAYERS, REJECT_ABOVE, probeGround } from '@s2u/scene';
 import type { TraversalPose } from './animator';
-import { Button, COMMAND_STANCE_CODES, holdBits, STANCE_CODES, type Command } from './net/protocol';
+import { Button, COMMAND_STANCE_CODES, holdBits, ownPostureOf, STANCE_CODES, type Command, type OwnPosture } from './net/protocol';
 import { MoverSim, type LauncherClip } from './net/moverSim';
 import { aimPitchLimitsOf, aimPostureOf, LookGate, LookLog, OPEN_LOOK_CONTEXT, type LookContext } from './net/lookGate';
-import { offlineRoomLookRate } from './net/loopback';
+import { CAMERA_ROOT_CLOCK_READING, type AirCoverLaid, type CameraRoot, type CameraRootState } from './net/cameraRoot';
+import { pushSerial } from './motionPose';
+import { LANDING_CLIP_ACTIONS } from './remotePoseRules';
+import { cacheLookStep } from './net/cacheLook';
+import { offlineRoomLookRate, offlineRoomSolo } from './net/loopback';
+import type { LadderNet } from './ladderRequest';
+import type { LadderSight, SeenBody } from './ladderSight';
 import { applyKnock, mountFallRefuses, mountPop, type Knock } from './net/blast';
 import { fireCapability } from './net/fireCapability';
 import type { StartBody } from './net/startLine';
-import { aimRoot } from './net/shotCone';
-import { flinchRefused, pushPopped } from './net/deaths';
+import { aimRoot, START_BODY_STAND_ROOT_READING } from './net/shotCone';
+import { flinchBodyOf, flinchRefused, flinchStance, pushPopped } from './net/deaths';
 import type { MotionTable } from './motionTable';
 import { quantiseCommand, viewState } from './net/codec';
 import { shortTurn, wrapYaw } from './yaw';
@@ -42,6 +49,38 @@ export * from './mover';
  * client's own history (`./net/client` `HISTORY`). A bound on what is kept, not a game value.
  */
 const KEPT_COMMANDS = 600;
+/**
+ * CAMERA-ROOT (F1 of the second reader): the camera root's state is kept every this many commands (and on the first
+ * command after the kept commands are forgotten or a root is made: `keepCameraStep`) -- a save copies every field its
+ * pose steps (0.25 to 0.4 ms and 38 to 44 KiB in the test of `cameraRootRestore`); a command's own step input is a few
+ * dozen numbers. A browser adaptation (how often the page keeps its own state), no game value.
+ */
+const CAMERA_ROOT_CHECKPOINT = 30;
+/**
+ * JUMP_POP_EASE_TICKS_ADAPTATION (JUMP-POP, an unpublished note; a browser adaptation, no original: there the jump
+ * comes off at the hit, on the victim's own console): the ticks over which the drawn body and the drawn camera are let from
+ * where the page stood them under the jump onto where the re-run left them (`WalkMode.popJumpHeard`) -- up to 4.5 u of the
+ * camera's height and, on a diagonal, about 0.45 u a command of the round trip. The reconcile's own count
+ * (`./net/client` `SMOOTH_TICKS`). Drawn only: the body, the shot's eye and its aim are the re-run's at once.
+ */
+export const JUMP_POP_EASE_TICKS_ADAPTATION = 6;
+/** CAMERA-ROOT: one step's input (`CameraRoot.step`) as the page stepped it, kept to step again (`rerunFrom`). */
+interface CameraStepInput { body: ReturnType<typeof moverSnapshot>; set: ReturnType<Walker['animSetInUse']>; clear: boolean }
+/**
+ * CAMERA-ROOT: a one-shot heard (`WalkMode.cameraFlinchHeard`), with the command it was heard after, for a re-run to lay
+ * again: its clip, whether a program's push, the landing it covers, and PAR-65's cover by the fall as heard (`air`, with
+ * the phase `at` in seconds it is laid at).
+ */
+interface CameraOneShot { after: number; clip: string; pushed: boolean; coverLand: number | null; air: AirCoverLaid; at: number }
+
+/**
+ * JUMP-POP: a popped jump's run waiting for a tick (`WalkMode.popJumpHeard`): the earliest `start` heard, every flinch heard
+ * for it, and the camera's one-shots as they stood before the first.
+ */
+interface PopWait { start: number; flinches: { start: number; clip: string | undefined }[]; before: readonly CameraOneShot[]; replayed: ((after: number) => void) | undefined }
+
+/** HS-064 part 4: a stance change's clip is on the mover (`KeptCommand.changing`). */
+const changingStance = (w: Walker): boolean => w.bodyOwner()?.family === 'transition';
 
 /** OWN-CORPSE-WATCH fold: a corpse's tick off the view, the stick at rest (the room's `DEAD_STICK`, `room.ts` `corpse`). */
 const CORPSE_STICK: WalkInput = { forward: 0, right: 0, boost: false };
@@ -65,22 +104,59 @@ const CORPSE_STICK: WalkInput = { forward: 0, right: 0, boost: false };
  */
 export const PICKUP_SWAP_OWN_LAG_READING = "from the claim's command" as const;
 
+/**
+ * POSTURE_RECONCILE_ADAPTATION (lane-stance PART 3; a BROWSER ADAPTATION of the port's own client-server netcode, labelled
+ * as one -- the original has no client prediction: each console runs its own SEAL, and nothing predicts or corrects one's
+ * own body, so nothing of the original is read here): the page adopts the room's own posture report
+ * (`WalkMode.reconcilePosture`) after `reports` reports with increasing command numbers have differed from its own (the
+ * debounce: the `?lag=` injector delays and reorders frames), at most `perSecond` adoptions in any second (the cap).
+ */
+export const POSTURE_RECONCILE_ADAPTATION = { reports: 2, perSecond: 4 } as const;
+/** What `WalkMode.reconcilePosture` did with one report. */
+export type PostureOutcome = 'adopted' | 'agree' | 'no body' | 'dead' | 'malformed' | 'no kept entry' | 'room clip' | 'moving'
+  | 'take in flight' | 'no replay' | 'press waiting' | 'debounce' | 'capped';
+
 /** PAR-37: one command sent, kept with the mover after its tick (`WalkMode.replayVictory`). */
 interface KeptCommand {
   seq: number;
   cmd: Command;
+  /**
+   * CAMERA-ROOT (the main controller's second reader of agent/look-root, F1): the camera root's state after this
+   * command's step (`CameraRoot.save`), kept every `CAMERA_ROOT_CHECKPOINT` commands -- a re-run of the walker
+   * (`rerunFrom`) re-steps the root from the newest one before it, through each command's `camIn`.
+   */
+  cam?: CameraRootState;
+  /** CAMERA-ROOT: what the camera root was stepped on for this command (`stepCameraRoot`); absent when it was not stepped. */
+  camIn?: CameraStepInput;
+  /** CORRECTION-BLOCKED-CONVERGES: the walker was in a motion of its own on this command's tick (`Walker.ownMotion`). */
+  own?: boolean;
   /** The period of the hold the command carried (`hold`), as the room derives it for its mover (`MoverSim.holdPeriod`). */
   period: number | undefined;
   /** PAR-74: the pass of the hold the command carried (`hold`), as the room derives it from its bomb (`MoverSim.holdPass`). */
   pass?: HoldPass;
+  /** HS-064 part 2: a reload of the page's rode it (`reloadStarted`): once it has run, the reload pops a `Prone cover`. */
+  reload?: boolean;
+  /** HS-064 part 2: that pop took a cover off here (`WalkMode.reloadRefused` puts it back). */
+  uncovered?: boolean;
   /** PAR-84: the launcher clip the command started (`launcherRaised` / `launcherLowered`), as the room keeps it (`MoverSim.launcherClip`). */
   launcher?: LauncherClip;
   walker: WalkerState;
   /** The net client's corrections laid on the mover since (`nudge`): the kept state stood where they moved it from. */
   shift: [number, number, number];
+  /**
+   * HS-077 (research 86 s2.11): how far the original's body was over the port's feet in the ladder move after the command
+   * (`Traversal.rungsUp`), for a knock replayed from it (`replayKnock`); absent or 0 off a ladder.
+   */
+  rungs?: number;
   stance: Stance;
   weapon: 0 | 1;
   jumps: number;
+  /** JUMP-POP: whether the standing jump was on the mover after the command (`popJumpHeard`). */
+  jumping: boolean;
+  /** HS-064 part 4: whether a stance change's clip was on the mover after the command. */
+  changing: boolean;
+  /** HS-064 part 4: the wanted stance a hit after the command writes (`./net/deaths` `flinchStance`), on this body as kept. */
+  row: Stance;
   /** PAR-51: whether the victory dance was playing on the mover after the command (and any stop or start between ticks). */
   dancing: boolean;
   /**
@@ -88,6 +164,14 @@ interface KeptCommand {
    * heard later is replayed over it, or a re-run steps it again -- for a re-run from this command to lay back.
    */
   flinch?: FlinchState;
+  /**
+   * lane-stance PART 3 (`POSTURE_RECONCILE_ADAPTATION`): the mover's request after the command and whether a clip held it
+   * (`ownPostureOf`, the room's capture's own function), for the comparison with the room's report after the same command;
+   * and whether a traversal move held the mover then (a rewind from here could not rebuild it).
+   */
+  pending: Stance | null;
+  clip: boolean;
+  moving: boolean;
 }
 
 /**
@@ -100,6 +184,8 @@ interface FlinchState {
   ended: number | null;
   /** The door-open body hold: the pushed clip that holds the body while the window is on top (`WalkMode.pushedTop`), or null. */
   hold: PushedClip | null;
+  /** C112 fold #1: the flinch's own clip, as the room told it (`WalkMode.flinchTop`), or null. */
+  top: string | null;
 }
 
 /**
@@ -107,7 +193,11 @@ interface FlinchState {
  * (`FUN_00588bc0` alone, no `FUN_005a2690` gate), and `clip` -- the door-open body hold -- the push's clip, which holds
  * the body while its window is on top when it is one of `PUSHED_CLIPS` (`./mover`).
  */
-export interface FlinchOpts { reloadGate?: boolean; pushed?: boolean; clip?: string }
+export interface FlinchOpts {
+  reloadGate?: boolean; pushed?: boolean; clip?: string;
+  /** JUMP-POP: hears the command run after when a late flinch's pop of the standing jump re-ran the commands since (`NetClient.replayed`). */
+  replayed?: (after: number) => void;
+}
 
 /** PAR-37: a victory dance's run under it (`WalkMode.syncVictoryMotion`). */
 interface VictoryReplay {
@@ -175,10 +265,38 @@ export interface WalkCameraState {
 export type PhasedPose = (() => TraversalPose | null) & { at?: (seconds: number) => void };
 
 /**
+ * CORRECTION-UNDER-FLOOR: the marks `WalkMode` gives the bodies it holds (`WalkMode.fallMark`), one count for every walk
+ * of the page so that no two walks ever share a mark (`NetClient.rebind` hands a client from one walk to another).
+ */
+let bodyMarks = 0;
+
+/**
+ * CORRECTION-UNDER-FLOOR (`WalkMode.hooked`): what follows a step of a mover the walk made -- kept beside the mover,
+ * not on it: `Walker.saveState` keeps every own field of the mover as its state (the per-command record, `restoreState`),
+ * so the mover carries nothing of this adaptation.
+ */
+const stepHooks = new WeakMap<Walker, { step: (w: Walker) => void; dance: () => void }>();
+/**
+ * CORRECTION-UNDER-FLOOR: the page's own mover, its step FOLLOWED by the walk's forgetting test (`WalkMode.fallStep`).
+ * The step itself is `Walker`'s, unchanged and called first; this class adds no field and changes no rule (`mover.ts`
+ * untouched). `advance` and `runSeedFrame` call `tick` and so pass here too.
+ */
+class HookedWalker extends Walker {
+  override tick(...a: Parameters<Walker['tick']>): void { super.tick(...a); stepHooks.get(this)?.step(this); }
+  override advanceVictory(...a: Parameters<Walker['advanceVictory']>): void { super.advanceVictory(...a); stepHooks.get(this)?.dance(); }
+}
+
+/**
  * The Ctrl keys, C's twins on the stance (the Forge's owner (crispy, OT.R112), 2026-11-16: "make ctrl work to crouch in play mode and test room
  * mode"; a browser adaptation, the PC's crouch key -- the original reads a pad): a tap crouches, a hold goes prone, as C.
  */
 export const STANCE_CTRL_KEYS: ReadonlySet<string> = new Set(['ControlLeft', 'ControlRight']);
+
+/**
+ * R4-LADDER head 2 (`../ladderRequest` `LadderNet`): the page's ladder console in a room -- the room's guest: its ask goes
+ * nowhere (the room reads the same command and answers it as the host), its grant is the room's `climbOk`.
+ */
+const PAGE_LADDER_GUEST: LadderNet = { id: 0, selfGrant: false, send: () => false };
 
 export class WalkMode {
   /** The map's ground, and the mover on it once walk is first asked for: the grid costs 15 ms on Guidance. */
@@ -376,15 +494,22 @@ export class WalkMode {
    * `cutLog`'s slots before LATER 551 (closer to the room's mover, which stepped its flinch on every command; not pinned).
    */
   private rerunFrom(from: number, between: (w: Walker) => void, stopAfter: number | null, replayed: ((after: number) => void) | undefined,
-    told: 'undone' | 'redone', opts: { held?: boolean; relog?: boolean; flinch?: (seq: number) => void } = {}): boolean {
+    told: 'undone' | 'redone', opts: { held?: boolean; relog?: boolean; flinch?: (seq: number) => void; camOnWalker?: boolean } = {}): boolean {
     const w = this.walker;
     if (!w || !this.canReplay(from)) return false;
+    this.newBody();                                              // CORRECTION-UNDER-FLOOR: the mover is rewound: no record made before a replay outlives it
+    // The second reader of d2af430fb1, (4): the net client's predictions after `from` are the run's from now -- told
+    // BEFORE the run's ticks (as the dance's deferred run tells it), so a correction the client discards there (found past
+    // `from`, LATER 528) is no longer pending under any replayed tick: none holds the feet or sets a contact aside for it.
+    replayed?.(from);
     const i = this.kept.findIndex((k) => k.seq === from), at = this.kept[i]!, look = this.lookLog.after(from)!;
     const firstJumps = this.kept[this.kept.length - 1]!.jumps - at.jumps;
     // LATER 551: a run that relogs and has no `flinch` of its own (the knock's, the dance's) lays the flinch back as it
     // stood after `from` and steps it itself (`layBefore`, then each relogged entry).
     const base = !opts.flinch && opts.relog ? at.flinch : undefined;
     if (this.moves && (this.moves.busy() || this.moves.pose())) this.moves.reset();
+    const drawnFrom = w.drawnFrom();                             // JUMP-POP: the run's ticks are not the drawing's
+    const taken = w.takeCorrectionRise();                        // the pending rise taken before the run: a replay's own steps are not new
     w.restoreState(at.walker);
     // LATER 1055 (research 423): a state kept before the page heard its kill was saved alive (`restoreState` lays `dead_`
     // back with the rest); the room ran every command after its kill on a dead body -- its blast death lays the knock and
@@ -394,6 +519,15 @@ export class WalkMode {
     if (this.dead) w.dead = true;
     w.state.x += at.shift[0]; w.state.y += at.shift[1]; w.state.z += at.shift[2];
     w.shiftAirHit(at.shift[0], at.shift[2]);                    // LATER 890 (review F1): the kept last hit with the body
+    // The third delta of 8abc30cf08 (B3, the state table's gap): and the ground path's last hit with it, its height too,
+    // the shift's rise counted as the frame's correction lift -- as `nudge` lays each correction -- so a replay never
+    // reads the corrections since as the body's own descent, nor puts a missed frame end back under them.
+    w.shiftGroundHit(at.shift[0], at.shift[1], at.shift[2]);
+    // C88 (3), B4: and the kept floor contact, judged at the kept feet as the corrections since shifted them (`nudge`):
+    // in force in front of its plane, set aside behind it -- each kept command's own (`Walker.reconcileFloorContact`).
+    // Mail 10559 (4): first the newest ack's decision on it, which a state kept before that ack was heard never saw.
+    w.layAckJudgement();
+    w.reconcileFloorContact();
     w.state.yaw = look.ref.yaw; w.state.pitch = look.ref.pitch;
     if (base) this.flinchLay(base);
     // LATER 551: what was laid between the commands (`flinchLaid`), before command `seq` -- a told window's cover read
@@ -416,6 +550,8 @@ export class WalkMode {
         this.flinchLay(l.s);
         this.flinchUnder = under;
         if (l.told && l.s.cut) this.flinchAir = w.airborne ? seq : -1;
+        if (l.told && l.s.cut && !l.s.pushed) this.flinchTaken(w);   // JUMP-POP, HS-064 part 4: as the room's flinch did here
+        if (l.over) w.layHitStance(w.stance, false);               // HS-064 part 4: a refused hit over it, in the same step
       }
       return n;
     };
@@ -423,6 +559,12 @@ export class WalkMode {
     const early = base ? from + 1 : -1;
     const earlyLaid = base ? layBefore(early, 0, true) : 0;
     between(w);
+    // CAMERA-ROOT (F1 of the second reader): the camera root from its state kept through `from`, then stepped on each
+    // command run again below -- as the room's root was stepped on the commands the room ran. A knock, a dance's start or
+    // stop and a take's undoing were laid by the room after command `from`, its root stepped on `from` before them (the
+    // delta review's F1): `from` keeps its own step. A posture report is the room's state AFTER `from` (`camOnWalker`):
+    // `from` is stepped again on the walker as `between` left it.
+    const camRestepped = this.cameraRestepped = this.restepCameraRootAt(i, at.jumps, opts.camOnWalker === true, opts.held);
     const sim = new MoverSim(w, this.moves);
     sim.seq = from;
     sim.weapon = at.weapon;
@@ -444,6 +586,7 @@ export class WalkMode {
       record: (...a: Parameters<LookLog['record']>) => log.record(a[0], a[1], a[2], a[3], a[4], a[5], { yaw: w.state.yaw, pitch: w.state.pitch }),
     });
     let jumps = 0;
+    this.markLanding = w.landing; this.markVy = w.airborne ? w.state.vy : 0;   // `fallStep`'s memory: the state the replay starts from
     let seen = w.landing;                                        // LATER 526 (`relog`): the landing seen after `from`
     const stepped = opts.flinch ?? (base ? (seq: number): void => { layBefore(seq, seq === early ? earlyLaid : 0); } : undefined);
     // LATER 549: the slot at the command the sim runs now (`MoverSim.prepare` sets `seq` before the stance is asked).
@@ -454,8 +597,11 @@ export class WalkMode {
       for (let k = i + 1; k < this.kept.length; k++) {
         cur = this.kept[k]!;
         stepped?.(cur.seq);                                        // LATER 549: what the room's slot held before this command
+        // JUMP-POP: a jump pressed under the flinch the run steps is refused, as the room refused it (`jumpRefused`, PAR-78).
+        const spent = (cur.cmd.buttons & Button.Jump) !== 0 && stepped !== undefined && !this.moves?.busy() && flinchOnTop(this.flinchCut, cur.seq);
+        const cmd = spent ? { ...cur.cmd, buttons: cur.cmd.buttons & ~Button.Jump } : cur.cmd;
         // T81-3: held to the turret as the room's `onTurret` holds it (LATER 526: not on foot, `held` false)
-        if (sim.apply(opts.held === false ? cur.cmd : this.aimHeld(cur.cmd)).jumped) jumps++;
+        if (sim.apply(opts.held === false ? cmd : this.aimHeld(cmd)).jumped) jumps++;
         // LATER 560: a climb's start or a ladder's mount on the command as run again (the moves heard it, `stackPopped`);
         // relogged on its entry, its step cuts the window there (`flinchLogStep`); a run that does not relog drops it.
         const pop = this.takeBasePop();
@@ -466,18 +612,35 @@ export class WalkMode {
           if (e && stepped) this.flinchLogStep(e);                 // LATER 549: the slot stepped on the command as re-run
         }
         this.stopDanceAt(cur.seq);
+        cur.uncovered = cur.reload === true && w.reloadPopsCover();   // HS-064 part 2: as the room's reload pops it here
         if (stopAfter !== null && cur.seq >= stopAfter) w.stopVictoryMotion();   // a stop heard while it waited
+        // lane-stance PART 3 (the design's review, change 4): a posture the room reported after this command and the page
+        // adopted is laid again by every re-run that passes it -- the room's report was its truth there.
+        const laid = this.postureLaid.get(cur.seq);
+        if (laid?.request) w.layHitStance(laid.pending ?? laid.stance, false);   // HS-064 part 4: a refused hit's request
+        else if (laid) w.adoptPosture(laid.stance, laid.pending);
+        const op = ownPostureOf(w, cur.seq);
+        cur.pending = op.pending;
+        cur.clip = op.clip;
+        cur.moving = this.movesHold();
         cur.walker = w.saveState();
         cur.shift = [0, 0, 0];
         cur.stance = w.stance;
         cur.weapon = sim.weapon;
         cur.jumps = at.jumps + jumps;
+        cur.jumping = w.action?.name === 'jump';                   // JUMP-POP
+        cur.changing = changingStance(w); cur.row = flinchStance(flinchBodyOf(w));
         cur.dancing = !!w.victoryMotion;
+        cur.own = w.ownMotion();                                   // CORRECTION-BLOCKED-CONVERGES: as run again
+        cur.rungs = this.rungsUp();                                // HS-077: as run again
+        if (camRestepped && this.cameraRoot) this.stepCameraRootOn(this.cameraRoot, w, cur, cur.jumps, opts.held);   // CAMERA-ROOT: as run again
       }
       if (base) layBefore(this.taps + 1, this.taps + 1 === early ? earlyLaid : 0);   // LATER 551: laid after the last command
     } finally {
       this.rerunSlot = null;
       this.rerunSeq = null;
+      w.layDrawnFrom(drawnFrom);
+      w.takeCorrectionRise(); w.keepCorrectionRise(taken);       // what the run's own ticks took is dropped
     }
     if (opts.relog && seen) this.poppedLanding = seen;           // LATER 526: the next tick's own landing judged after the run's
     this.jumps += Math.max(0, jumps - firstJumps);              // the count only grows: a take-off drawn stays drawn
@@ -489,7 +652,6 @@ export class WalkMode {
     this.lookGate = sim.gate;
     this.tickRef = { yaw: w.state.yaw, pitch: w.state.pitch };
     this.gateWeapon = sim.weapon;
-    replayed?.(from);
     return true;
   }
 
@@ -600,6 +762,18 @@ export class WalkMode {
   private repitchPending = false;
   private tickRepitch = false;
   /**
+   * R4-LADDER head 2 (`Command.climbTake`): the room's grant of this body's ladder request heard (`climbGranted`) and not
+   * yet taken; `tickClimbTake`: the tick being run takes it -- the arrival laid before its moves (`Traversal.ladderTake`),
+   * its command (`send`) sets the bit, so the page's mover, its re-runs and the room's mount on the same command.
+   */
+  private climbTakePending = false;
+  private tickClimbTake = false;
+  /**
+   * R4-LADDER head 2's review F4 (`../ladderSight`; R2836): the bodies the room's client draws, for the ladder's count on
+   * this body's console (`setLadderSight`, `NetClient` -- the main page's and the Xbox Lite page's alike); null, none.
+   */
+  private ladderSeen: ((seq: number) => readonly SeenBody[]) | null = null;
+  /**
    * PV-3 (D23's box red, walkViewCommand): the view source as the tick's look step read it (`null`: no source), for the
    * same command's `send` -- the source is read ONCE per command built; `undefined`: no tick step read it (the held
    * frame's command reads its own).
@@ -644,6 +818,34 @@ export class WalkMode {
    * so the camera rises with the standing jump's root and sinks through a crouch as the clips do.
    */
   private posedRoot: number | null = null;
+  /**
+   * CAMERA-ROOT (`./net/cameraRoot` `CAMERA_ROOT_CLOCK_READING` 'command'): the body's root posed once a command, which the
+   * camera and the round's body stand on in place of the drawn frame's (`posedRoot`); `cameraRootMake` makes a new one
+   * for each new life (`setCameraRoot`). Null with no skeleton or clips handed: the drawn frame's root, as before.
+   */
+  private cameraRoot: CameraRoot | null = null;
+  private cameraRootMake: (() => CameraRoot) | null = null;
+  /**
+   * The root the camera stands on: the command-clocked pose's (`cameraRoot`) when there is one, else the drawn frame's.
+   * SHOTS-DEATHCAM (release candidate 4ed629d0dc, reader A's findings 1 and 5; reading, pending review): a dead or a
+   * mounted body's is the drawn frame's. The original's camera reads the body's pose as it is now, whatever plays on it --
+   * `FUN_00296f10` takes the posed root (`FUN_0029a950`, D:L140696) before the death camera's test (`FUN_00297410`,
+   * D:L140697), and `FUN_0029a950` reads the actor's root node (`FUN_002869d0` on `actor+0x2e8`, D:L142453-142462):
+   * the death clip once dead, the turret anim set's pose once mounted. The command-clocked root is stepped for a living
+   * body's commands alone and on the mover's own snapshot (`stepCameraRoot`), which carries neither; the drawn body
+   * (`bodySnapshot`) plays both. Neither is a root the room judges: a dead body claims nothing, a turret's round leaves
+   * from its firepoint inside the gun's cone (`room.ts` `turretRound`), and a mounted body stands, so its start body is
+   * the stance's (`START_BODY_STAND_ROOT_READING`). Was: the living root held from the death to the respawn (11.48
+   * standing; `test/cameraRootDeath.test.ts`), and the idle's on a turret (0.97 u off its drawn pose). Dead means the
+   * death pose still laid too (reader A on 40c2c161c2, F1): a refused respawn (`./net/client` `spawned`:
+   * `setDead(false, { keepDeath: true })`, then `holdSpawn`) leaves the corpse drawn with no new life's root until
+   * `./netPage` `ownSpawn` clears the pose; was: the camera jumped back to the old life's frozen root for the hold.
+   */
+  private rootPosed(): number | null {
+    if (CAMERA_ROOT_CLOCK_READING !== 'command' || !this.cameraRoot) return this.posedRoot;
+    if (this.dead || this.deathPose !== null || (this.mountPose?.() ?? null) !== null) return this.posedRoot;
+    return this.cameraRoot.rootY();
+  }
   /** The look's yaw at the last frame, degrees, and the turn since, radians a second (left positive). */
   private lastYaw: number | null = null;
   private turnRate = 0;
@@ -750,8 +952,8 @@ export class WalkMode {
    * jump under a one-shot on top (D:L440805-440810). A new mover drops it (the room's spawn clears its life). PAR-82: its
    * `family` (`StillReloadLife.family`), which a landing (`landingPops`) and the mover's take-off (`holdCovered`) ask.
    */
-  private stillClip: { ran(count: number, w: Walker): void; lives(count: number): boolean; end(): void; family?(): ReloadItem | null } | null = null;
-  setStillClip(clip: { ran(count: number, w: Walker): void; lives(count: number): boolean; end(): void; family?(): ReloadItem | null } | null): void {
+  private stillClip: { ran(count: number, w: Walker): void; lives(count: number): boolean; end(): void; family?(): ReloadItem | null; clip?(): string | null } | null = null;
+  setStillClip(clip: { ran(count: number, w: Walker): void; lives(count: number): boolean; end(): void; family?(): ReloadItem | null; clip?(): string | null } | null): void {
     this.stillClip = clip;
   }
 
@@ -816,6 +1018,7 @@ export class WalkMode {
     const m = this.traversalFactory && this.ground ? this.traversalFactory(w, this.ground) : null;
     this.moves = m;
     w.driver = m;
+    this.wireLadderNet();                                        // R4-LADDER head 2: the new mover's ladder console
     // PAR-28 (research 251 s12.2): a climb's start and a ladder's mount pop the stack -- on the command whose tick lays them.
     const heard = m as (TraversalHooks & { on?: (l: (e: { type: string }) => void) => () => void }) | null;
     if (heard?.on && !this.popsHeard.has(heard)) {
@@ -830,6 +1033,7 @@ export class WalkMode {
     w.holdCovered = () => { const f = this.stillClip?.family?.() ?? null; return f === null || fallCovers(f); };
     w.climbLock = () => this.climbLocked();                      // NU-1b B1: the offer's refusals the mover does not carry
     w.reloading = () => this.kitReloading();                     // L50: the lean's start gate (LEAN_RELOAD_GATE_READING)
+    w.kitTimer = () => this.kitTimer?.(this.rerunSeq ? this.rerunSeq() : this.taps + 1) ?? false;   // HS-059 part 1: a held lean's end
     const hand = m as (TraversalHooks & { handRefusesClimb?: (() => boolean) | null }) | null;
     if (hand && 'handRefusesClimb' in hand) hand.handRefusesClimb = () => this.handRefusal?.() ?? false;   // R4P-243 (L367)
     w.pistolHand = () => this.weapon_ === 1;                     // LATER 509: the hand, for the gate's throw term
@@ -838,10 +1042,11 @@ export class WalkMode {
     w.launcherMountOn = () => this.launcherUp !== null;          // WEAPON-LINE: the launcher the mount until its put-away
     w.handGrenadeUp = () => this.handGrenadeSource?.() ?? false;   // GRENADE-LOWERS: a hand grenade up (LATER 1616: the line kept)
     w.oneShotOnTop = () => this.oneShotOnTop();                  // LATER 512c: a stance request waits under the flinch's slot
+    w.oneShotClip = () => this.oneShotTopClip();                 // C112 fold #1: which clip that one-shot is, for CanPitch's top
     w.pushedOnTop = () => this.pushedTop();                      // the door-open body hold: the push's clip holds the body
     if (!this.heard.has(w)) {                                    // PAR-19: every mover the walk makes is heard (`onActionEnd`)
       this.heard.add(w);
-      w.onActionEnd((e) => { if (this.walker === w) for (const f of [...this.actionEnds]) f(e); });
+      w.onActionEnd((e) => { if (this.walker === w && !(this.reloadStands && e.body?.family === 'reload')) for (const f of [...this.actionEnds]) f(e); });
     }
   }
   private readonly heard = new WeakSet<Walker>();
@@ -914,6 +1119,15 @@ export class WalkMode {
     this.reloadingLock = lock;
   }
   private reloadingLock: ((cmd: number) => boolean) | null = null;
+
+  /**
+   * HS-059 part 1 (`./traversal` `PEEK_HOLD_CONTINUES_READING`): the firearm's timer over the walk's command
+   * (`Fire.kitTimer`), under which a held lean ends; `./matchFirearm` sets it. Null: none.
+   */
+  setKitTimer(timer: ((cmd: number) => boolean) | null): void {
+    this.kitTimer = timer;
+  }
+  private kitTimer: ((cmd: number) => boolean) | null = null;
 
   /**
    * LATER 220 (research 369; `./net/actionGate`): the action prompts' common gate shut on the command a door's, a
@@ -1196,6 +1410,7 @@ export class WalkMode {
     this.ground = ground;
     this.hullGrid = grid;
     this.walker = null;
+    this.newBody();
     this.forgetKept();                                           // PAR-37: a new mover
     this.player = null;
     this.deathKept = null;                                       // LATER 496: a new map ends the last death's camera
@@ -1213,6 +1428,8 @@ export class WalkMode {
    */
   setNetTap(tap: ((cmd: Omit<Command, 'seq'>, feet: [number, number, number], facing?: readonly [number, number]) => void) | null, sent = 0): void {
     this.netTap = tap;
+    this.wireLadderNet();                                        // R4-LADDER head 2: a room joined or left
+    this.climbTakePending = this.tickClimbTake = false;
     this.pressed = 0;
     this.repitchPending = this.tickRepitch = false;               // D23: a switch before the tap is no command's
     this.tickView = undefined;
@@ -1228,18 +1445,26 @@ export class WalkMode {
   /** PAR-37: a new mover or a new numbering: no kept command reaches it, and no run under a dance waits. */
   private forgetKept(): void {
     this.kept.length = 0;
+    this.cameraOneShots = [];                                     // CAMERA-ROOT: by the old numbering too
+    this.cameraKeptFor = null;                                    // F3: the next kept command holds a state
     this.cutLog.length = 0;                                      // PAR-60: the flinch's cut axes, by the old numbering
     this.mountTook = null;                                       // LATER 524: the take's M, by the old numbering
     this.takeKept = null;                                        // LATER 525: and what the take ended
     this.danceReplay = null;
+    this.popWait = null;                                         // JUMP-POP
+    this.requestWait = null;                                     // HS-064 part 4
     this.danceHeard = null;
     this.danceStopAt = null;
     this.danceReloads = [];                                      // R39
+    this.pressedReload = false;                                  // HS-064 part 2
+    this.coverKnock = null; this.coverWait = null;
     this.pressedHoldPeriod = undefined;
     this.pressedHoldPass = undefined;
     this.pressedLauncher = null;                                 // PAR-84
     this.knockedAfter = -1;
     this.flinchLaid.clear();                                     // LATER 551: by the old numbering
+    this.postureLaid.clear();                                    // lane-stance PART 3: the adoptions, by the old numbering
+    this.postureMiss = null;
   }
 
   /** The trigger held (the body's fire pose on the other screens). */
@@ -1333,6 +1558,7 @@ export class WalkMode {
     // stands; with no window told (an older room) or no start heard, the pop as before. A program's push (`pushed`,
     // DOORS) has no such pop: `ai::ANIMATE` pushes through `FUN_00588bc0` alone (D:L487256-487260).
     const begun = this.climbFrom;
+    this.cameraFlinchLaid = false;
     // LATER 524 (research 215 section 8.6, "The flinch at the take"; PTW.R3 with `room.ts` `takeMount`'s LATER 523): a play
     // the room pushed before the turret's take (its push, `cut.start`, before the take's M) and this page hears after the
     // take (taken at send time, `mountTake`) was popped by it -- `FUN_0058c350` -> `FUN_0058a5e0(actor, 0, 1)` (D:L447984)
@@ -1369,10 +1595,14 @@ export class WalkMode {
     else if (pose && cut && this.flinchGates && open && open.until > cut.start) this.flinchUnder = { cut: { start: open.start, until: open.until }, at: cut.start, pose: this.flinchPose };
     if (pose && !popped && !opts.pushed && this.walking && this.walker && (cut === null || begun === null || begun <= cut.start - 1)) this.moves?.flinchPop?.(this.walker);
     this.flinchPose = pose;
+    if (pose && !this.flinchSerials.has(pose)) this.flinchSerials.set(pose, pushSerial());   // HS-111: heard again by a re-run, the same push
     this.flinchPushed = !!pose && !!opts.pushed;
     // The door-open body hold (research 92 section 2, "The body under the door clip"): a push of a door's clip holds the
     // body while its window is on top (`pushedTop`), as the room's mover holds it (`room.ts` `watchMoves`).
     this.flinchHold = pose && opts.pushed && opts.clip !== undefined && isPushedClip(opts.clip) ? opts.clip : null;
+    // C112 fold #1 (research 391 s14.9): the flinch's own clip, as the room told it (`./netPage`), for CanPitch's top
+    // (`oneShotTopClip`); a push leaves it, the flinch it covers handed back with it (`flinchUncover`).
+    if (!opts.pushed) this.flinchTop = pose ? opts.clip ?? null : null;
     // #485's review F2: whether this window refuses a reload at all -- a flinch's does (its motion flag 0x4), a program's push
     // does not -- so a hand-back by a clipless landing (`flinchDown`) does not turn the refusal on for the push.
     this.flinchGates = opts.reloadGate !== false;
@@ -1387,7 +1617,11 @@ export class WalkMode {
     this.flinchBack = false;
     this.flinchEnded = null;
     const told = this.flinchCut;
-    if (!told) { this.flinchLaidAt(this.taps + 1, false); return null; }   // LATER 551: none from the next command
+    if (!told) {
+      if (pose && !opts.pushed && this.walking) this.walker?.flinchPopsJump();   // JUMP-POP: no window told, popped as heard
+      this.flinchLaidAt(this.taps + 1, false);                    // LATER 551: none from the next command
+      return null;
+    }
     // The body after the command before the push: the walker's own when that is the last run (as the room reads it at the hit).
     const before = this.taps === told.start - 1 ? this.walker?.airborne ?? false : this.cutLog.find((e) => e.seq === told.start - 1)?.air ?? false;
     if (before) this.flinchAir = told.start;                      // PAR-65: pushed in the air, covered from its first command
@@ -1396,6 +1630,7 @@ export class WalkMode {
     // LATER 549: inside a re-run (`rerunAt`), only the commands it has run again; each command's slot kept (`flinchLogStep`).
     const upTo = this.rerunAt ?? Infinity;
     for (const e of this.cutLog) if (e.seq >= told.start && e.seq <= upTo) this.flinchLogStep(e);
+    if (pose && !popped && !opts.pushed) this.popJumpHeard(told.start, opts.clip, opts.replayed);   // JUMP-POP
     const w = this.flinchCut as FlinchCut | null;
     if (popped) {
       // LATER 524: the window's end on the commands already run (a cut, a way down, a hand-back's end), at M at the latest.
@@ -1415,7 +1650,123 @@ export class WalkMode {
     if (this.flinchAir >= 0) return null;                         // still in the air: the event's window stands for now
     return w.until !== told.until ? w.until : null;
   }
+  /**
+   * JUMP-POP (`./mover` `Walker.flinchPopsJump`; PTW.R3 with `room.ts` `flinch`): the flinch whose first command is `start`
+   * popped the standing jump on the room's mover before that command. Heard before it ran (or inside a re-run standing
+   * there), the jump comes off now. Heard later, the commands since ran under the jump here and off it in the room, so
+   * they run again from the state kept before `start` (`rerunFrom`, whose told flinch pops the jump, `layBefore`) -- the
+   * page stands where the room does instead of being pulled there, and its later rounds leave from there. A jump pressed
+   * in between, which the room refused under the flinch (PAR-78), goes in the same run. No kept state to run from: popped as heard,
+   * unless the jump on now is known to have started after the flinch did.
+   */
+  private popJumpHeard(start: number, clip: string | undefined, replayed?: (after: number) => void, waited: PopWait | null = null, inTick = false): void {
+    const w = this.walker;
+    if (!w || !this.walking) return;
+    if (this.popWait && this.rerunAt === null) {                  // another flinch before the tick the run waits for: one run, from the first
+      this.popWait.flinches.push({ start, clip });
+      if (start < this.popWait.start) { this.popWait.start = start; replayed?.(start - 1); }
+      return;
+    }
+    const before = this.keptAt(start - 1);
+    // HS-064 part 4: and a stance change under way or a request waiting there, which the flinch ended or rewrote.
+    const moved = waited !== null || before?.jumping === true || w.action?.name === 'jump' || before?.changing === true || (before?.pending ?? null) !== null;
+    if (moved && this.rerunAt === null && start <= this.taps && before && !before.moving) {
+      // A press acted on the mover since the last tick is in no kept command yet, and the run would lose it: the run waits
+      // for the tick that sends it (`tap`), as a dance's does (`syncVictoryMotion`).
+      if (!waited && ((this.pressed | this.pressedHold) !== 0 || this.pressedLauncher !== null)) {
+        this.popWait = { start, flinches: [{ start, clip }], before: [...this.cameraOneShots], replayed };
+        replayed?.(start - 1);
+        return;
+      }
+      const s = w.state, x = s.x, y = s.y, z = s.z, root = this.cameraRoot?.rootY() ?? null;
+      // CAMERA-ROOT: the flinch on the camera's root too, between command `start - 1` and the next, as the room laid it at the
+      // hit -- so the root blends from the jump into the flinch as the room's does, not to the idle first. The one-shots
+      // heard in the gap were laid by the room before this one (the wire's order): they go before it. A run that waited lays
+      // each flinch heard since at its own hit in place of the hearing's, and a door's push heard since after them.
+      const shots = this.cameraOneShots, laid: CameraOneShot[] = [];
+      if (this.cameraRoot) for (const f of waited?.flinches ?? [{ start, clip }]) if (f.clip !== undefined) laid.push({ after: f.start - 1, clip: f.clip, pushed: false, coverLand: null, air: null, at: 0 });
+      const since = waited ? shots.filter((o) => o.pushed && !waited.before.includes(o)) : [];
+      if (laid.length > 0) this.cameraOneShots = [...(waited?.before ?? shots).map((o) => (o.after < start ? o : { ...o, after: start - 1 })), ...laid, ...since];
+      const ran = this.rerunFrom(start - 1, () => undefined, null, replayed, 'redone', { relog: true });
+      this.cameraFlinchLaid = laid.length > 0 && ran && this.cameraRestepped;
+      if (!this.cameraFlinchLaid) this.cameraOneShots = shots;    // no state of the root to step again from: laid as heard
+      if (waited) this.cameraFlinchLaid = false;                  // `cameraFlinchHeard` has been and gone
+      if (ran) {
+        const by: Vec3 = [x - s.x, y - s.y, z - s.z], now = this.cameraRoot?.rootY() ?? null;
+        w.holdDrawn(by);
+        const was = this.popEase;                                  // one still easing goes on with it
+        if (was) for (let a = 0; a < 3; a++) by[a] = by[a]! + was.by[a]! * was.body[1];
+        this.popEase = { by, root: root !== null && now !== null ? root - now : 0, left: JUMP_POP_EASE_TICKS_ADAPTATION, body: [1, 1], cam: [0, inTick ? 1 : 0] };   // in the tick, its camera is still to come
+        return;
+      }
+    }
+    // HS-064 part 4: heard before the next command, a stance pressed on the mover since the last one and not sent yet: the
+    // room asks it after the hit, so the flinch is laid once its tick has sent it.
+    if (start === this.taps + 1 && this.rerunAt === null && (this.pressed & Button.Stance) !== 0 && before && !before.moving && this.canReplay(start - 1, false)) {
+      w.flinchPopsJump();
+      this.popWait = { start, flinches: [{ start, clip }], before: [...this.cameraOneShots], replayed };
+      return;
+    }
+    if (this.rerunAt !== null) { this.flinchTaken(w); return; }
+    const unsent = (this.pressed & Button.Stance) !== 0;
+    if (start > this.taps) {
+      // A press on the mover and not sent, where no run can wait for it (a climb the flinch popped, a dive): it has the
+      // request's place already, as the room's has it once the next command asks it.
+      if (unsent) w.flinchPopsJump();
+      else this.flinchTaken(w);
+      return;
+    }
+    if (before?.jumping !== false) w.flinchPopsJump();
+    // Nothing runs again: a move held the body there (a climb the flinch popped, a dive or a peek it does not end), or the
+    // record does not reach it (a knock laid since). What the hit wrote is laid on the live body as heard, unless a stance
+    // was pressed since: only a stance change's own clip ends with it (`Walker.layHitStance`), no move's.
+    if (!before || unsent || (!before.moving && !before.changing && before.pending === null)
+      || this.kept.some((k) => k.seq >= start && (k.cmd.buttons & Button.Stance) !== 0)) return;
+    w.layHitStance(flinchStance(flinchBodyOf(w)), true);
+  }
+  /**
+   * What a flinch the room took does to the body it finds (PTW.R3 with `room.ts` `flinch`): the standing jump comes off
+   * (JUMP-POP), and the hit's wanted stance is written from the flinch's row, read here off the page's own body at the same
+   * command -- the same function on the same state, so nothing more is told (HS-064 part 4, `Walker.layHitStance`).
+   */
+  private flinchTaken(w: Walker): void {
+    w.flinchPopsJump();
+    w.layHitStance(flinchStance(flinchBodyOf(w)), true);
+  }
+  /**
+   * JUMP-POP (`JUMP_POP_EASE_TICKS_ADAPTATION`; drawn only): what is left of the re-run's move -- the feet's `by`, the
+   * camera root's `root` -- as the share of it held at the last two ticks: `body`'s from the hearing on (the walker and its
+   * root moved then), `cam`'s from the next tick (`PlayerCamera`'s last tick stands where the page stood). Null: none.
+   */
+  private popEase: { by: Vec3; root: number; left: number; body: [number, number]; cam: [number, number] } | null = null;
+  /** JUMP-POP: the flinch just heard is on the camera's root already, laid by `popJumpHeard`'s re-run (`cameraFlinchHeard`). */
+  private cameraFlinchLaid = false;
+  /** Whether the last re-run stepped the camera's root again (`rerunFrom`). */
+  private cameraRestepped = false;
+  /** JUMP-POP: a run that waits for the tick that sends a press (`popJumpHeard`). */
+  private popWait: PopWait | null = null;
+  /** The waiting run made: in the tick that sends the press, or at the page's own death, on the body that still lives (`setDead`). */
+  private runPopWait(inTick: boolean): void {
+    const p = this.popWait;
+    this.popWait = null;
+    if (p) this.popJumpHeard(p.start, undefined, p.replayed, p, inTick);
+  }
+  /** One tick of it (`tap`). */
+  private easePop(w: Walker): void {
+    const e = this.popEase;
+    if (!e) return;
+    if (--e.left < 0) { this.popEase = null; return; }
+    const n = JUMP_POP_EASE_TICKS_ADAPTATION, now = e.left / n;
+    w.shrinkDrawn([e.by[0] / n, e.by[1] / n, e.by[2] / n]);
+    e.body = [e.body[1], now];
+    e.cam = [e.cam[1], now];
+  }
   private flinchPose: (() => TraversalPose | null) | null = null;
+  /**
+   * HS-111 (`./motionPose` `pushSerial`): the push each pose handed to `setFlinchPose` is. By the pose itself, which every
+   * state of the flinch kept, covered, laid back or handed back holds (`FlinchState`), so none of them is a new push.
+   */
+  private readonly flinchSerials = new WeakMap<() => TraversalPose | null, number>();
   /** DOORS: the pose is a program's push (`setFlinchPose` `pushed`): `FUN_005a2690`'s gate (`flinchRefused`) is not asked of it. */
   private flinchPushed = false;
   /**
@@ -1426,6 +1777,8 @@ export class WalkMode {
   private flinchHold: PushedClip | null = null;
   /** #485's review F2: the window refuses reloads (a flinch's), or not (a program's push: `setFlinchPose` `reloadGate` false). */
   private flinchGates = true;
+  /** C112 fold #1: the flinch's own clip (`setFlinchPose`'s `clip`, not a push's), or null: the slot's top while `flinchGates`. */
+  private flinchTop: string | null = null;
   /** PAR-60: the playing flinch's window for the stick's cut (`setFlinchPose`), or null. */
   private flinchCut: FlinchCut | null = null;
   /**
@@ -1555,10 +1908,36 @@ export class WalkMode {
    * review of 0b122c4034, F2): the replayed command's own tick (`rerunSeq`, on the walk's tick numbering, `replayKnock`'s
    * `+ ticks_ - taps`), as the flinch's slot asks the replayed command (`rerunSlot`) and the room asks `p.ran`.
    */
-  private stillClipOnTop(): boolean {
+  /**
+   * C112's fold #1 (research 391 s14.9, `CAN_PITCH_TOP_READING`; PTW.R3 with `room.ts` `watchMoves`' `oneShotClip`): WHICH
+   * one-shot `oneShotOnTop` finds on the command run now (a re-run's included), by name, for CanPitch's top
+   * (`Walker.oneShotClip`): the flinch's slot's -- the flinch's own clip (`flinchTop`), or a door's push over it
+   * (`flinchHold`) -- else the still clip's on its life (`StillReloadLife.clip`), not under a move; null: none. Not the
+   * frames past the life's end `stillClipOnTop` keeps for the stance (B-18): the clip is off the stack there.
+   */
+  private oneShotTopClip(): string | null {
+    if (this.rerunSlot ? this.rerunSlot() : this.slotAt(this.taps + 1)) return this.flinchGates ? this.flinchTop : this.flinchHold;
     const tick = this.rerunSeq ? this.rerunSeq() + this.ticks_ - this.taps : this.ticks_ + 1;
+    return !this.moves?.busy() && this.stillClip?.lives(tick) === true ? this.stillClip.clip?.() ?? null : null;
+  }
+
+  private stillClipOnTop(): boolean {
+    return this.stillClipAt(this.rerunSeq ? this.rerunSeq() + this.ticks_ - this.taps : this.ticks_ + 1);
+  }
+  /** B-18: `stillClipOnTop` asked of walk tick `tick` (C103-3: `oneShotAt` names its command). */
+  private stillClipAt(tick: number): boolean {
     const popped = this.stillClipPopAt >= 0 && tick > this.stillClipPopAt && tick - this.stillClipPopAt < STANCE_POP_FRAME_COMMANDS;
     return !this.moves?.busy() && (this.stillClip?.lives(tick) === true || popped);
+  }
+  /**
+   * C103-3 (lane-stance PART 3, the kept command's `clip`): the one-shot slot asked of command `seq` ITSELF, as the room's
+   * capture asks it right after that command's apply (`room.ts` `run`: `ownPostureOf`, its `flinchSlot` on `sim.seq` and
+   * `stillClip` on `ran`) -- the flinch's slot as the command's tick read it (`cutLog`'s `slot`, read before its step), else
+   * the window at `seq`, or the still clip's life on its tick; not `oneShotOnTop`'s live `taps + 1`. The live tick asks it
+   * before its pops (`tap`), as the room's capture comes before its `watchCut`.
+   */
+  private oneShotAt(seq: number): boolean {
+    return (this.cutLog.find((c) => c.seq === seq)?.slot ?? this.slotAt(seq)) || this.stillClipAt(seq + this.ticks_ - this.taps);
   }
   /**
    * B-18 (research 150 section 5, "B-18"; the KILL2 capture): the tick the still clip's life ended on in `tap` (its end
@@ -1718,6 +2097,7 @@ export class WalkMode {
     this.flinchAir = -1;
     this.flinchBack = false;
     this.flinchUnder = null;
+    this.flinchTop = null;
   }
 
   /** LATER 551: the page's own flinch as it stands now. */
@@ -1725,6 +2105,7 @@ export class WalkMode {
     return {
       pose: this.flinchPose, pushed: this.flinchPushed, gates: this.flinchGates, clock: this.flinchClock, cut: this.flinchCut,
       air: this.flinchAir, back: this.flinchBack, under: this.flinchUnder, ended: this.flinchEnded, hold: this.flinchHold,
+      top: this.flinchTop,
     };
   }
 
@@ -1733,6 +2114,7 @@ export class WalkMode {
     this.flinchPose = s.pose; this.flinchPushed = s.pushed; this.flinchGates = s.gates; this.flinchClock = s.clock;
     this.flinchCut = s.cut; this.flinchAir = s.air; this.flinchBack = s.back; this.flinchUnder = s.under; this.flinchEnded = s.ended;
     this.flinchHold = s.hold;
+    this.flinchTop = s.top;
   }
 
   /**
@@ -1743,7 +2125,7 @@ export class WalkMode {
    * (`rerunFrom`) lays each again before its command, between the steps of the commands it runs again, as the room's
    * events and its take fell between its commands. Pruned with `kept`; cleared with a new numbering.
    */
-  private readonly flinchLaid = new Map<number, { s: FlinchState; told: boolean; take?: boolean; cover?: boolean }[]>();
+  private readonly flinchLaid = new Map<number, { s: FlinchState; told: boolean; take?: boolean; cover?: boolean; over?: boolean }[]>();
 
   /**
    * LATER 551: the flinch as it stands now, laid before command `at` (`flinchLaid`). `cover` (review F2): a told push that
@@ -1897,10 +2279,10 @@ export class WalkMode {
    * mover (`room.ts`, the command step) -- so the prediction and the room agree and the reconcile has nothing to correct.
    * Null: none.
    */
-  setTurretHold(hold: ((w: Walker) => void) | null): void {
+  setTurretHold(hold: ((w: Walker, eased: boolean) => void) | null): void {
     this.turretHold = hold;
   }
-  private turretHold: ((w: Walker) => void) | null = null;
+  private turretHold: ((w: Walker, eased: boolean) => void) | null = null;
 
   /**
    * T81-3 (issue #81, research 215 s7.8): the held turret's hold on this walk's look -- `TurretPage.clampLook`, which answers
@@ -1938,13 +2320,71 @@ export class WalkMode {
 
   /**
    * PF-19 (research 218 s3; `./net/blast` KNOCK_COVER_RELOAD_READING): whether the knock's `Prone cover` plays on this
-   * page's own mover -- the room drops a reload named inside it `'proneCover'`, so the page's reload is refused too (the
-   * `Fire` source's reload gate beside `flinching`: `main.ts`, the controller's one-line wiring). A round is refused by
-   * the clip's `NoFire ()` (`fireAllowed`).
+   * page's own mover. HS-064 part 2: the reload's gate offline alone (`./fireCore` `beginReload`); in a match the reload is
+   * taken and pops the cover (`reloadStarted`). A round is refused by the clip's `NoFire ()` (`fireAllowed`).
    */
   knockCovered(): boolean {
     return this.walking && this.walker?.action?.name === 'proneCover';
   }
+
+  /**
+   * HS-064 part 2 (KNOCK_COVER_RELOAD_READING): the page's reload began, named on the last command sent; it rides the next
+   * one (`KeptCommand.reload`), after which it pops a `Prone cover` on top (`Walker.reloadPopsCover`), as the room decides
+   * a reload once the command after its own has run (`room.ts` `timed`). A knock's re-run laid under it pops it there too.
+   */
+  reloadStarted(): void {
+    this.pressedReload = true;
+  }
+  private pressedReload = false;
+
+  /** HS-064 part 2: the tick just run was the one a reload rode: the cover comes off, and the command is kept so. */
+  private reloadRan(w: Walker): void {
+    const last = this.kept[this.kept.length - 1];
+    if (!last || last.seq !== this.taps || last.reload !== true || !w.reloadPopsCover()) return;
+    last.uncovered = true;
+    const op = ownPostureOf(w, this.taps, () => this.oneShotAt(this.taps));
+    last.walker = w.saveState();
+    last.shift = [0, 0, 0];
+    last.pending = op.pending;
+    last.clip = op.clip;
+  }
+
+  /**
+   * HS-064 part 2: whether a reload of the page's is decided inside a knock laid after command `after`: named on it or past
+   * it, for it is decided once the command after its own has run (`KeptCommand.reload`), the first the knock is on.
+   */
+  private reloadedPast(after: number): boolean {
+    return this.netTap !== null && ((this.pressedReload && this.taps >= after) || this.kept.some((k) => k.reload === true && k.seq > after));
+  }
+
+  /**
+   * HS-064 part 2: the room refused the page's reload named on command `seq` -- dropped inside its flinch, or answered
+   * `stale` -- so its body kept the knock's `Prone cover`. The command carries no reload from now, and where it took the
+   * cover off, the commands since run again under it: from the state kept after `seq`, or, when the knock was laid at that
+   * command or later, from the knock. A press acted on the mover and not sent yet waits for its tick, as `popWait`'s.
+   */
+  reloadRefused(seq: number, replayed?: (after: number) => void): void {
+    if (this.pressedReload && seq === this.taps) { this.pressedReload = false; return; }   // on no command yet: nothing came off
+    const k = this.keptAt(seq + 1);
+    if (k?.reload !== true) return;
+    k.reload = false;
+    if (k.uncovered !== true || !this.walker || this.dead) return;
+    if ((this.pressed | this.pressedHold) !== 0 || this.pressedLauncher !== null) { this.coverWait = { seq, replayed }; return; }
+    this.coverAgain(seq, replayed);
+  }
+  private coverAgain(seq: number, replayed?: (after: number) => void): void {
+    if (this.dead || this.movesHold() || this.kept.some((k) => k.seq >= seq && k.moving)) return;   // a re-run drops a move
+    const c = this.coverKnock;
+    // A cover laid at `seq` or later (one the record did not reach, laid where the mover stood): from the knock.
+    if (c === null || c.at < seq || this.knockedAfter !== c.at) { this.rerunFrom(seq, () => undefined, null, replayed, 'redone', { relog: true }); return; }
+    this.knockedAfter = c.at - 1;                                // the state kept after `c.at` holds no knock: it is laid again
+    if (!this.replayKnock(c.at, c.knock, replayed)) this.knockedAfter = c.at;
+  }
+  /** While a knock is laid under a reload that stands: the end of its hold is not told (`onActionEnd`). */
+  private reloadStands = false;
+  /** The last `Prone cover` knock and the command it was laid after; a refused reload's run that waits for a press's tick. */
+  private coverKnock: { at: number; knock: Knock } | null = null;
+  private coverWait: { seq: number; replayed: ((after: number) => void) | undefined } | null = null;
 
   /**
    * The number of the walk's next command (`taps + 1`): a push made now lands on it -- the bare page's own door clip sizes its
@@ -1968,6 +2408,9 @@ export class WalkMode {
   private tap(w: Walker, wish: WalkInput): void {
     this.taps++;
     this.ticks_++;
+    this.easePop(w);                                           // JUMP-POP: drawn only
+    // C103-3: the command's clip as the room's capture reads it -- after its step, before the pops below (`oneShotAt`).
+    const clip = ownPostureOf(w, this.taps, () => this.oneShotAt(this.taps)).clip;
     const clipLived = this.stillClip?.lives(this.ticks_) === true;
     this.stillClip?.ran(this.ticks_, w);                       // PARITY-1 D02: the clip's last key or cut, as the room's `watchCut`
     if (clipLived && this.stillClip?.lives(this.ticks_ + 1) !== true) this.stillClipPopAt = this.ticks_;   // B-18: the life's end
@@ -1982,7 +2425,14 @@ export class WalkMode {
     const jumpWaits = this.jumpWaits, actionWaits = this.actionWaits;
     this.jumpWaits = false;
     this.actionWaits = false;
-    this.send(w, wish);
+    this.send(w, wish, false, clip);
+    this.runPopWait(true);                                     // JUMP-POP: a popped jump's run that waited for this tick
+    const asked = this.requestWait;                            // HS-064 part 4: a refused hit's request that waited for it
+    this.requestWait = null;
+    if (asked) (asked.dropped ? this.requestDropped(asked.r, asked.replayed) : this.layRequest(asked.r, asked.replayed));
+    const cover = this.coverWait;                              // HS-064 part 2: a refused reload's run that waited for it
+    this.coverWait = null;
+    if (cover) this.coverAgain(cover.seq, cover.replayed);
     const replay = this.danceReplay;                           // PAR-37: a run under the dance that waited for this tick
     this.danceReplay = null;
     if (replay && !this.replayVictory(replay)) {
@@ -1994,6 +2444,7 @@ export class WalkMode {
     const later = replay?.stopAfter ?? null;                   // a stop past the run's last command: at its tick
     if (later !== null && later > this.taps) this.danceStopAt = later;
     this.stopDanceAt(this.taps);                               // PAR-37: a reload's stop decided after this command
+    this.reloadRan(w);                                         // HS-064 part 2: a reload pops the knock's `Prone cover`
     this.keepDance(w);                                         // PAR-51: the kept state as the tick left it
     if (jumpWaits) this.jump();                                // the next tick's presses, in the update's order: they ride
     if (actionWaits) this.action();                            // on the next command
@@ -2001,10 +2452,12 @@ export class WalkMode {
 
   /**
    * The command for the tick just run (MULTIPLAYER: `netTap`), its presses cleared. `empty` (LATER 580's review F4, the
-   * round screens' `heldFrame`): no button, held or pressed, no stance, no raise -- the presses still cleared.
+   * round screens' `heldFrame`): no button, held or pressed, no stance, no raise -- the presses still cleared. `clip`
+   * (C103-3): the command's clip as its tick read it before its pops (`tap`); absent (the held frame, which pops nothing),
+   * asked of the command now (`oneShotAt`).
    */
-  private send(w: Walker, wish: WalkInput, empty = false): void {
-    if (!this.netTap) return;
+  private send(w: Walker, wish: WalkInput, empty = false, clip?: boolean): void {
+    if (!this.netTap) { this.pressedReload = false; return; }
     let buttons = this.pressed | this.pressedHold;
     this.pressed = 0;
     this.pressedHold = 0;
@@ -2031,17 +2484,23 @@ export class WalkMode {
       ...(view ? { view: view.view, swayX: view.swayX, swayY: view.swayY } : {}),   // PV-3 (WIRE-16): reported, never clamped here
       ...(this.tickRepitch && !empty ? { repitch: true as const } : {}),   // D23 / LATER 1582: the switch's re-pitch rides this one
       ...(this.autoStepUp_ ? {} : { manualStepUp: true as const }),   // AUTO-STEP-UP-SETTING: every command, an empty one too
+      ...(this.tickClimbTake ? { climbTake: true as const } : {}),   // R4-LADDER head 2: the grant taken on this command
     };
     this.tickRepitch = false;
+    this.tickClimbTake = false;
     this.netTap(cmd, [w.state.x, w.state.y, w.state.z], [w.state.yaw, w.state.pitch]);   // protocol 11: the gated facing, reconciled
     // PAR-37: the command kept with the mover after its tick, for a victory dance's run under it (`replayVictory`).
     this.kept.push({
-      seq: this.taps, cmd: { ...cmd, seq: this.taps }, period: this.pressedHoldPeriod, walker: w.saveState(), shift: [0, 0, 0],
-      stance: w.stance, weapon: this.weapon_, jumps: this.jumps, dancing: !!w.victoryMotion,
+      seq: this.taps, cmd: { ...cmd, seq: this.taps }, period: this.pressedHoldPeriod, walker: w.saveState(), shift: [0, 0, 0], own: w.ownMotion(),
+      stance: w.stance, weapon: this.weapon_, jumps: this.jumps, dancing: !!w.victoryMotion, jumping: w.action?.name === 'jump', changing: changingStance(w), row: flinchStance(flinchBodyOf(w)),
       flinch: this.flinchNow(),                                  // LATER 551: the flinch after this command's step (`flinchRan`)
+      pending: w.pendingStance, clip: clip ?? ownPostureOf(w, this.taps, () => this.oneShotAt(this.taps)).clip, moving: this.movesHold(),   // lane-stance PART 3, C103-3
       ...(this.pressedHoldPass !== undefined ? { pass: this.pressedHoldPass } : {}),
       ...(this.pressedLauncher !== null ? { launcher: this.pressedLauncher } : {}),
+      ...(this.pressedReload ? { reload: true as const } : {}),
+      rungs: this.rungsUp(),                                     // HS-077
     });
+    this.pressedReload = false;
     this.pressedHoldPeriod = undefined;
     this.pressedHoldPass = undefined;
     this.pressedLauncher = null;
@@ -2049,6 +2508,8 @@ export class WalkMode {
       this.kept.shift();
       const first = this.kept[0]!.seq;                           // LATER 551: no re-run starts before it
       for (const at of [...this.flinchLaid.keys()]) if (at <= first) this.flinchLaid.delete(at);
+      for (const at of [...this.postureLaid.keys()]) if (at <= first) this.postureLaid.delete(at);   // lane-stance PART 3
+      this.cameraOneShots = this.cameraOneShots.filter((o) => o.after >= first);   // CAMERA-ROOT: none before the kept
     }
   }
 
@@ -2064,7 +2525,7 @@ export class WalkMode {
   respawn(at: readonly [number, number, number], yaw: number, replay: readonly Command[] = [], told?: { seed?: readonly [number, number, number] }): boolean {
     const grid = this.walker?.grid ?? this.gridOfGround();
     if (!grid) return false;
-    const w = new Walker(grid);
+    const w = this.hooked(grid);
     w.actionRoots = this.actionRoots;
     w.bodies = () => this.bodiesSource?.() ?? [];                 // LATER 711: the page's other bodies
     if (this.heldModels) w.heldModels = { ...this.heldModels };   // SEGMENT-BODY part 4 (F1): the kit's models
@@ -2085,6 +2546,7 @@ export class WalkMode {
     } else w.adopt(at[0], at[1], at[2]);                         // the room's unseeded body: nothing to refuse
     this.deathKept = null;                                       // LATER 496 F1: a respawn that holds ends the last death
     this.walker = w;
+    this.newBody();                                              // CORRECTION-UNDER-FLOOR: the room stood another body
     this.forgetKept();                                           // PAR-37: a new mover
     if (!this.player) this.player = new PlayerCamera(grid);
     this.attachMoves(w);
@@ -2097,7 +2559,9 @@ export class WalkMode {
     const sim = new MoverSim(w, this.moves);
     sim.gate.trustRepitch = true;                                // LATER 1632 F2: the replay's gate page-side, trusting its re-pitch
     sim.lookContext = this.lookContext;                          // OT.R38: the replay's gate on the room's context
-    for (const cmd of replay) { const r = sim.apply(cmd); if (r.jumped) this.jumps++; }
+    this.cameraRoot = this.cameraRootMake?.() ?? null;           // CAMERA-ROOT: a new life's pose, stepped through the replay as the room's
+    for (const cmd of replay) { const r = sim.apply(cmd); if (r.jumped) this.jumps++; this.cameraRoot?.step(sim.body(), cmd.seq, w.animSetInUse()); }   // each step tested by the mover's hook (`hooked`)
+    this.newBody();                                              // and nothing of the replay is a record's body
     this.basePopped = false;                                     // LATER 560 review F4: a replayed mount's mark has no command step
     w.settle();
     const ref = { yaw: w.state.yaw, pitch: w.state.pitch };      // where the replay left the mover, as the room's
@@ -2140,6 +2604,7 @@ export class WalkMode {
     // `place` takes any clip off the mover -- a swap the page began in the gap among them (the review's F2) -- and the
     // walk's own record of a swap's undoing with it.
     if (!w.place(at[0], at[1] + probeLiftOf('stand'), at[2])) return false;
+    this.newBody();                                              // CORRECTION-UNDER-FLOOR: placed: no record from before it is this body's
     this.player?.placed();                                       // LATER 1005: a placing re-opens the camera's layers (Codex F1)
     this.swapTold = null;
     w.state.yaw = wrapYaw(yaw);
@@ -2156,6 +2621,161 @@ export class WalkMode {
   }
 
   /**
+   * lane-stance PART 3 (`POSTURE_RECONCILE_ADAPTATION`; a browser adaptation of the port's own client-server netcode, as
+   * CORRECTION-UNDER-FLOOR's reseat is: the original predicts and corrects no own body): the room's posture after command
+   * `r.seq` (`ownPosture`, match `room.ts` `tellOwnPosture`), compared with the page's own after the SAME command
+   * (`KeptCommand.stance`, rewritten by every re-run) -- so a press with a later number, still in flight, can never make
+   * them differ. When they differ the page lays the room's posture there and re-runs every command since (`rerunFrom`,
+   * relogged, `replayed` told), so a press already SENT is applied again. A press acted on the walker at once and not yet
+   * sent (`setStance`, a swap, a hold, a jump: between ticks on this base) lives only in the walker until its tick, and a
+   * re-run replays sent commands alone, so the adoption waits for it ('press waiting'; the review of record of 8eb8652866,
+   * finding 1): the debounce keeps its count and the next report, after the press is sent, adopts with it re-run. The adoption is recorded
+   * (`postureLaid`): every later re-run that passes the command lays it again, and the kept command is rewritten (the
+   * design's review, change 4). The guards, in order (the review's changes 1-4, 7 and its section 5.2):
+   * - dead (the live flag): none, and the debounce forgotten;
+   * - no kept command for `r.seq` (pruned, a new body, a new numbering): none (change 2: the skip test, not the body mark);
+   * - the stance WORD compared; the request too only when neither body holds a clip (change 3);
+   * - the room's body under a clip: wait (`adoptPosture` never ends a clip the room still plays);
+   * - a traversal move under way, or one any kept command since `r.seq` held: none (change 1: `rerunFrom` drops a move
+   *   for good; a page is never dropped off a ladder the room is on);
+   * - a turret take's command M after `r.seq` (5.2: the re-run would replay the take's wait without its pop);
+   * - no replay from `r.seq` (a knock laid at once since, `canReplay`); a report naming the latest command needs no look
+   *   record after it and adopts on the live body, nothing re-run (C103-1);
+   * - a debounce: two reports with increasing numbers, both differing (the `?lag=` injector reorders frames);
+   * - a cap: `POSTURE_RECONCILE_ADAPTATION.perSecond` adoptions in any second, the rest waited out.
+   * What the player sees when it fires: the own body's posture snaps to the room's -- no transition clip -- the camera's
+   * root height jumps between the stances' heights, the pitch limits change with it, the body's clip set switches and
+   * the HUD's stance icon flips; about a round trip (and up to two report periods) after the split began. No ease.
+   * Returns what it did (`PostureOutcome`); the net client counts the adoptions (`NetClient.postureCorrections`).
+   */
+  reconcilePosture(r: OwnPosture, replayed?: (after: number) => void, hurt = false): PostureOutcome {
+    const w = this.walker;
+    const out = (why: PostureOutcome): PostureOutcome => { this.postureLast = why; return why; };
+    if (!w || !this.walking) return out('no body');
+    if (this.dead || w.dead) { this.postureMiss = null; return out('dead'); }
+    if (!STANCES.includes(r.stance) || (r.pending !== null && !STANCES.includes(r.pending)) || !Number.isInteger(r.seq)) return out('malformed');
+    const at = this.kept.find((k) => k.seq === r.seq);
+    if (!at) return out('no kept entry');
+    // HS-064 part 4: the report the room sends at once for a hit whose flinch it refused (`room.ts` `hitStance`). Nothing on
+    // the wire marks it, so it is told by the report: the word is the page's, and the stance it leaves the body wanting is
+    // the one a hit writes on this very body (`KeptCommand.row`), which the page does not hold; `hurt` (heard in the same
+    // step, `NetClient`) alone lets it be asked. It is laid at once, under whatever clip plays, which goes on. A regular
+    // report that passes all of it is still the room's request after that command: nothing is laid the room does not hold,
+    // and less than an adoption lays (no word, no clip ended).
+    // Over a flinch taken after the same command (two hits in one step) the hit finds no change on top any more, so it
+    // writes the word: the return the first one asked for is dropped (`requestDropped`).
+    const taken = hurt ? this.flinchLaid.get(r.seq + 1)?.filter((l) => l.told && l.s.cut !== null && !l.s.pushed).at(-1) : undefined;
+    if (taken) {
+      if (at.stance !== r.stance || r.pending !== null || at.row === at.stance || taken.over) return out('agree');
+      taken.over = true;
+      return out(this.requestDropped(r, replayed) ? 'adopted' : 'no replay');
+    }
+    if (hurt && at.stance === r.stance && at.pending !== r.pending && (r.pending ?? r.stance) === at.row) return out(this.layRequest(r, replayed) ? 'adopted' : 'no replay');
+    const requestToo = !r.clip && !at.clip;
+    if (at.stance === r.stance && (!requestToo || at.pending === r.pending)) { this.postureMiss = null; return out('agree'); }
+    if (r.clip) return out('room clip');
+    if (this.movesHold() || this.kept.some((k) => k.seq >= r.seq && k.moving)) return out('moving');
+    if (this.mountTook !== null && this.mountTook > r.seq) return out('take in flight');
+    // C103-1 (the third reader of db1cb9e471): a report naming the latest command -- a link faster than a tick, heard
+    // before the next -- leaves no command to re-run, and the look record a re-run starts from is the next command's, not
+    // made yet (`LookLog.after`): it is laid on the live body as it stands (`latest`, below), not refused before the
+    // debounce (was: 'no replay', so on such a link no report ever corrected a split).
+    const latest = r.seq === this.taps;
+    if (!this.canReplay(r.seq, !latest)) return out('no replay');
+    // A press acted at once and not yet sent (its bit in `pressed`, a hold's in `pressedHold`, a launcher clip started): a
+    // re-run would erase it on the page while its bit rides on to the room. Wait; the debounce keeps its count.
+    if ((this.pressed | this.pressedHold) !== 0 || this.pressedLauncher !== null) return out('press waiting');
+    // The debounce: differing reports counted while their numbers rise; a number not above the last restarts the count.
+    const miss = this.postureMiss, count = miss !== null && miss.seq < r.seq ? miss.count + 1 : 1;
+    if (count < POSTURE_RECONCILE_ADAPTATION.reports) { this.postureMiss = { seq: r.seq, count }; return out('debounce'); }
+    const window = Math.round(1 / TICK);
+    this.postureAdopted = this.postureAdopted.filter((t) => this.ticks_ - t < window);
+    if (this.postureAdopted.length >= POSTURE_RECONCILE_ADAPTATION.perSecond) return out('capped');
+    this.postureLaid.set(r.seq, { stance: r.stance, pending: r.pending });
+    if (latest) {
+      // C103-1: the empty re-run -- the live body is the state after `r.seq` (a press since waits above, a knock laid since
+      // refuses `canReplay`), so the room's posture is laid on it there and the kept command rewritten, as `rerunFrom`'s
+      // `between` does; nothing is rewound, the look and the weapon stand.
+      w.adoptPosture(r.stance, r.pending);
+      at.walker = w.saveState(); at.shift = [0, 0, 0];
+      at.stance = w.stance; at.pending = w.pendingStance; at.clip = ownPostureOf(w, r.seq, () => this.oneShotAt(r.seq)).clip;   // C103-3
+      this.restepCameraRootAt(this.kept.indexOf(at), at.jumps, true);   // CAMERA-ROOT (F1): the root's pose of `r.seq` as adopted
+      this.stance_ = w.stance;
+      replayed?.(r.seq);
+      this.postureMiss = null;
+      this.postureAdopted.push(this.ticks_);
+      return out('adopted');
+    }
+    const ran = this.rerunFrom(r.seq, (m) => {
+      m.adoptPosture(r.stance, r.pending);
+      // The kept command rewritten: a re-run from here, or past it, starts from the room's posture.
+      at.walker = m.saveState(); at.shift = [0, 0, 0];
+      at.stance = m.stance; at.pending = m.pendingStance; at.clip = ownPostureOf(m, r.seq, () => this.oneShotAt(r.seq)).clip;   // C103-3: command A's, not the live next
+    }, null, replayed, 'redone', { relog: true, camOnWalker: true });
+    if (!ran) { this.postureLaid.delete(r.seq); return out('no replay'); }
+    this.postureMiss = null;
+    this.postureAdopted.push(this.ticks_);
+    return out('adopted');
+  }
+  /** lane-stance PART 3: the last outcome of `reconcilePosture` (the tests' and the playtest's read), null before any. */
+  postureOutcome(): PostureOutcome | null { return this.postureLast; }
+  private postureLast: PostureOutcome | null = null;
+  /** lane-stance PART 3: the room's postures the page adopted, by command (laid again by every re-run past it). */
+  private readonly postureLaid = new Map<number, { stance: Stance; pending: Stance | null; request?: true }>();
+  /**
+   * HS-064 part 4: the wanted stance a hit with no flinch wrote after command `r.seq` (`Walker.layHitStance`), and the
+   * commands since run again on it; every later re-run lays it again (`postureLaid`). A press acted on the mover and not sent
+   * yet is in no kept command, so the run waits for the tick that sends it, as a popped jump's does (`popWait`).
+   */
+  private layRequest(r: OwnPosture, replayed?: (after: number) => void): boolean {
+    const w = this.walker, at = this.keptAt(r.seq), latest = r.seq === this.taps;
+    if (!w || !at || this.dead) return false;
+    if (this.movesHold() || this.kept.some((k) => k.seq >= r.seq && k.moving)) {
+      // A move under way (a climb, a ladder, the hang), which a run again drops for good: the request is laid on the live
+      // body, where it stands as it did after `r.seq` and no stance was pressed since.
+      if (w.stance !== r.stance || w.pendingStance !== at.pending || (this.pressed & Button.Stance) !== 0
+        || this.kept.some((k) => k.seq > r.seq && (k.cmd.buttons & Button.Stance) !== 0)) return false;
+      w.layHitStance(r.pending ?? r.stance, false);
+      return true;
+    }
+    if (!this.canReplay(r.seq, false)) return false;
+    if ((this.pressed | this.pressedHold) !== 0 || this.pressedLauncher !== null) {
+      this.requestWait = { r, replayed };
+      replayed?.(r.seq);
+      return true;
+    }
+    this.postureLaid.set(r.seq, { stance: r.stance, pending: r.pending, request: true });
+    const lay = (m: Walker): void => {
+      m.layHitStance(r.pending ?? r.stance, false);
+      at.walker = m.saveState(); at.shift = [0, 0, 0]; at.pending = m.pendingStance;
+    };
+    if (!latest) return this.rerunFrom(r.seq, lay, null, replayed, 'redone', { relog: true });
+    lay(w);
+    replayed?.(r.seq);
+    return true;
+  }
+  /** HS-064 part 4: the return a flinch laid after command `r.seq` asked for is dropped, there and in every later re-run. */
+  private requestDropped(r: OwnPosture, replayed?: (after: number) => void): boolean {
+    const w = this.walker;
+    if (!w || this.dead) return false;
+    if (this.popWait) return true;                                // the run that waits lays the flinch, and this over it
+    if (r.seq === this.taps && (this.pressed & Button.Stance) === 0) { w.layHitStance(w.stance, false); return true; }
+    if (this.movesHold() || this.kept.some((k) => k.seq >= r.seq && k.moving) || !this.canReplay(r.seq, false)) return false;
+    if ((this.pressed | this.pressedHold) !== 0 || this.pressedLauncher !== null) { this.requestWait = { r, replayed, dropped: true }; replayed?.(r.seq); return true; }
+    return this.rerunFrom(r.seq, () => undefined, null, replayed, 'redone', { relog: true });
+  }
+  private requestWait: { r: OwnPosture; replayed: ((after: number) => void) | undefined; dropped?: true } | null = null;
+  /** lane-stance PART 3: the last differing report's command and how many have differed with rising numbers (the debounce). */
+  private postureMiss: { seq: number; count: number } | null = null;
+  /** lane-stance PART 3: the walk's tick (`ticks_`) of each recent adoption, for the cap. */
+  private postureAdopted: number[] = [];
+  /** lane-stance PART 3: a traversal move holds the mover now (busy, posed, or a peek held): a rewind could not rebuild it. */
+  private movesHold(): boolean {
+    const m = this.moves;
+    return !!m && (m.busy() || m.pose() !== null || m.peeking() !== 0);
+  }
+
+  /**
    * NU-12 B1 (research 328 R328.1): the spawns this walk has stood (`respawn`), never reset -- the body's play reads a
    * change as the original's rebuild of the body (`./play` `Play.frame`: `Play.respawn`).
    */
@@ -2169,18 +2789,34 @@ export class WalkMode {
    * (`FUN_0057e770` D:L440981-441027, research 85 §12). `after` is the command the room had run when it laid the knock.
    * When that command and every one since are still kept, the mover is laid back there, the knock is applied, and the
    * commands since run again (`rerunFrom`) -- the knock is on that frame, then the sim goes on, as on the room.
-   * `replayed` hears `after` when that replay ran (the net client's predictions after it are the run's). The same tick
+   * `replayed` hears `after` when that replay runs, before its ticks (the net client's predictions after it are the
+   * run's). The same tick
    * (`after` not behind the last command sent) and a command no longer kept are laid on the mover as it stands.
    */
   knock(k: Knock, after?: number, replayed?: (after: number) => void): boolean {
     if (!this.walker || !this.walking) return false;
-    if (typeof after === 'number' && after >= 0 && after < this.taps && this.replayKnock(after, k)) {
-      replayed?.(after);
-      return true;
-    }
+    // HS-064 part 2: a second blast's cover on the command the last was laid at: the room's `Prone cover` starts again before
+    // anything has run, so it is the same cover (`Walker.knock` gives it no velocity), and nothing is laid twice.
+    const c = this.coverKnock;
+    if (k.fall === 'proneCover' && c !== null && c.at === after && this.knockedAfter === after) return true;
+    // The second reader of d2af430fb1, (4): `replayed` is told by the replay itself, before its ticks (`rerunFrom`).
+    if (typeof after === 'number' && after >= 0 && after < this.taps && this.replayKnock(after, k, replayed)) return true;
     this.knockedAfter = this.taps;                               // no kept state before it holds the knock
-    const laid = applyKnock(this.walker, this.moves, k);
-    if (laid) this.stackPopped('knock', this.ticks_);            // PAR-28: as the room's `layKnock`
+    this.newBody();                                              // CORRECTION-UNDER-FLOOR: a knock laid with no step: no record outlives it
+    const at = typeof after === 'number' && after >= 0 ? after : this.taps;
+    // HS-064 part 2: a reload decided inside this cover stands: its hold, not on the room's body yet, is not ended by the
+    // knock and is laid again over the cover, as one asked under it.
+    const stands = k.fall === 'proneCover' && this.reloadedPast(at), held = stands ? this.heldReload() : null;
+    this.reloadStands = held !== null;
+    let laid: boolean;
+    try { laid = applyKnock(this.walker, this.moves, k); } finally { this.reloadStands = false; }
+    if (laid && held) this.walker.hold(held.clip, held.period, held.pass);
+    if (laid && k.fall === 'proneCover') this.coverKnock = { at: this.taps, knock: k };
+    if (laid && !stands) this.stackPopped('knock', this.ticks_);   // PAR-28: as the room's `layKnock`; HS-064 part 2
+    else if (laid) {                                             // its command has run, and none runs again
+      const ran = this.kept.filter((q) => q.reload === true && q.seq > at);
+      if (ran.length > 0 && this.walker.reloadPopsCover()) for (const q of ran) q.uncovered = true;
+    }
     if (laid) this.knockPops(k, this.taps + 1);                  // LATER 555
     return laid;
   }
@@ -2200,18 +2836,41 @@ export class WalkMode {
     this.endFlinch();
   }
 
-  /** The knock laid after command `after`, then every kept command since run again. False when the record does not reach it. */
-  private replayKnock(after: number, k: Knock): boolean {
+  /** The reload's own hold on the mover, or null: not a throw's or a placing's, which a knock ends for good. */
+  private heldReload(): MoverHold | null {
+    const h = this.walker?.holding ?? null;
+    return h !== null && holdFamily(h.clip) === 'reload' ? h : null;
+  }
+
+  /** HS-077: the original's body over the feet in the ladder move under way (`Traversal.rungsUp`); 0 with none. */
+  private rungsUp(): number {
+    return (this.moves as { rungsUp?: () => number } | null)?.rungsUp?.() ?? 0;
+  }
+
+  /**
+   * The knock laid after command `after`, then every kept command since run again. False when the record does not reach it.
+   * HS-077 (`KNOCK_LADDER_HEIGHT_READING`): the run has dropped the move before `between`, so `applyKnock` finds none and
+   * lifts no climber: he is lifted here by what the command kept (`KeptCommand.rungs`), as the room's `releaseMove` lifted
+   * him after that command -- a blast death's too, whose `setDead` then finds no move. Any other re-run lays the kept feet.
+   */
+  private replayKnock(after: number, k: Knock, replayed?: (after: number) => void): boolean {
+    const rungs = this.kept.find((c) => c.seq === after)?.rungs ?? 0;
+    // HS-064 part 2: a reload begun and on no command yet stands; its hold is in no kept state, so it is laid again below.
+    const held = k.fall === 'proneCover' && this.pressedReload ? this.heldReload() : null;
     const ok = this.rerunFrom(after, (w) => {
+      w.state.y += rungs;
       // The command the room laid it on, as the walk's tick it ran on: a pop is counted in `ticks_` (the still clip's and
       // the reload's lives), and command `taps + 1` runs on tick `ticks_ + 1` -- the two numberings differ after a
       // `setNetTap` (#441's review, finding 3).
       if (applyKnock(w, this.moves, k)) {
-        this.stackPopped('knock', after + this.ticks_ - this.taps);
+        // HS-064 part 2: not a reload named past `after`, which the room takes inside the cover this knock laid.
+        if (k.fall === 'proneCover') this.coverKnock = { at: after, knock: k };
+        if (k.fall !== 'proneCover' || !this.reloadedPast(after)) this.stackPopped('knock', after + this.ticks_ - this.taps);
         this.knockPops(k, after + 1);                            // LATER 555: the window ends at the knock, as the room's
       }
-    }, null, undefined, 'redone', { relog: true });                // LATER 551: the flinch stepped on the re-run's own air
+    }, null, replayed, 'redone', { relog: true });                 // LATER 551: the flinch stepped on the re-run's own air
     if (ok) this.knockedAfter = after;
+    if (ok && held && this.walker && !this.walker.holding) this.walker.hold(held.clip, held.period, held.pass);
     return ok;
   }
 
@@ -2220,7 +2879,9 @@ export class WalkMode {
    * down (`Walker.dead`, `DEATH_LANDING_GETUP_PLACEHOLDER` is the free walk's alone (`&nomatch`, `&fly`)).
    */
   setDead(on: boolean, opts: { keepDeath?: boolean; fall?: boolean } = {}): void {
+    if (on && !this.dead) this.runPopWait(false);                // JUMP-POP: the room popped the jump before it killed
     this.dead = on;
+    if (on) this.requestWait = null;                             // HS-064 part 4
     const w = this.walker;
     // The death drops a move: `FUN_005af590` on state 8 (L466696-466699) and the blast's death (L440992-440993) call
     // `FUN_005a5da0`, the hang and ladder detach -- the corpse falls from the rungs or the ledge. A death with no move
@@ -2481,6 +3142,53 @@ export class WalkMode {
   private motionTable: MotionTable | null = null;
 
   /**
+   * The third delta of 8abc30cf08 (`NetWalk.correctionPending`; a browser adaptation, OT.R27, the room never told): the
+   * correction the net client has yet to lay, told at every change (heard, each installment before it is laid, merged
+   * with a newer one, dropped: zero). The walker keeps it (`Walker.setPendingCorrection`; never in a kept state), judges
+   * its floor contact where the whole will leave the feet (`Walker.reconcileFloorContact`, C88b (3), B4) and holds the
+   * feet for a rise to a floor above (`Walker.correctionHold`, B1), so the walk's own floor pick never takes it back.
+   * During a replay (`rerunFrom`) it is the one pending now, before and after the re-run's ticks alike -- less what the
+   * run's `replayed` discarded, told before its ticks.
+   */
+  correctionPending(dx: number, dy: number, dz: number): void {
+    const w = this.walker;
+    if (!w) return;
+    w.setPendingCorrection(dx, dy, dz);
+    w.reconcileFloorContact();
+  }
+
+  /**
+   * `NetWalk.correctionRoomAt` (the second reader of d2af430fb1, (1); OT.R27): an acknowledged command heard, the room's
+   * feet there and the page's prediction there -- the walker sets aside a floor contact the room did not have at it, and
+   * lays it back at a later one the room had crossed by (`Walker.judgeFloorContactAt`).
+   */
+  correctionRoomAt(room: readonly [number, number, number], page: readonly [number, number, number]): void {
+    this.walker?.judgeFloorContactAt(room, page);
+  }
+
+  /**
+   * `NetWalk.stillOver` (CORRECTION-BLOCKED-CONVERGES; OT.R27): whether every command from `from` to `to` is kept and
+   * none of their ticks moved the body by a motion of its own (`Walker.ownMotion`, recorded as each was kept).
+   */
+  stillOver(from: number, to: number): boolean {
+    let seen = 0;
+    for (const k of this.kept) {
+      if (k.seq < from || k.seq > to) continue;
+      if (k.own !== false) return false;
+      seen++;
+    }
+    return seen === to - from + 1;
+  }
+
+  /**
+   * `NetWalk.correctionRiseTaken` (the third delta's reds at fc7629e346; OT.R27): the part of the pending rise the walk
+   * laid itself since last asked (`Walker.takeCorrectionRise`), handed over once; zero with no walker.
+   */
+  correctionRiseTaken(): number {
+    return this.walker?.takeCorrectionRise() ?? 0;
+  }
+
+  /**
    * A correction from the server: the mover moved by (dx, dy, dz) now (a small one is spread over ticks by the caller),
    * found at the room's snapshot acking command `ack`. PAR-37: the kept movers moved with it (`shift`).
    *
@@ -2502,11 +3210,138 @@ export class WalkMode {
     if (!w) return;
     w.state.x += dx; w.state.y += dy; w.state.z += dz;
     w.shiftAirHit(dx, dz);                                       // LATER 890: the airborne probe's last hit with the body
+    w.shiftGroundHit(dx, dy, dz);                                // CORRECTION-UNDER-FLOOR: and the ground path's, its height too
+    w.reconcileFloorContact();                                   // C88 (3), B4: a predicted floor contact the room's feet stand behind is set aside
     const t = this.takeKept, hold = t !== null && ack !== undefined && ack > t.taps ? t.taps : null;
     for (const k of this.kept) {
       if (hold !== null && k.seq <= hold) continue;              // LATER 528: the hold's correction, not the body's before M
       k.shift[0] += dx; k.shift[1] += dy; k.shift[2] += dz;      // PAR-37: the kept movers with it
     }
+  }
+
+  /**
+   * CORRECTION-UNDER-FLOOR (`NetWalk.reseat`; a browser adaptation, OT.R27: the port's own netcode, with no original --
+   * the field case of 2026-12-12, MP83, held by `test/correctionUnderFloor.test.ts`). `nudge` moves the mover by the
+   * room's error whatever stands there, so a body in the air can be carried into a column whose only floor is more than
+   * the pick's reject over its feet: it then lands on nothing, and each later correction lifts it by the error and leaves
+   * its fall speed, so it sits deeper under the room's body for the rest of the life. Asked by the client at an
+   * own-body snapshot whose error is real while the room's body has no vertical speed: when this mover is in the air
+   * over no floor (`overNoFloor`), it is stood on the floor at the room's feet `at` (`Walker.place`, as `resume` stands
+   * a body: any clip off, the fall ended, no speed), its facing and posture kept, and the kept movers forgotten
+   * (PAR-37: they stood on the fall). False, and nothing moves, for a mover on a floor, one that can still land, a dead
+   * one, or no floor at `at` on this page's ground. It reads the mover and changes no rule of it.
+   *
+   * LIKE WITH LIKE (the readers' finding on the first build, which read this mover NOW against the room's older, acked
+   * body: an honest flight over a floorless column, its acked snapshot still on the take-off ledge, was stood back on
+   * the ledge). `was` is where THIS mover stood after the acked command itself (`NetClient`'s record, never moved by a
+   * later correction), and the client keeps it ONLY for a command at which `overNoFloor` was true AS THE COMMAND WAS
+   * RECORDED (the readers' finding 2: the column is judged on the ground of that moment, never on today's -- a floor
+   * that has gone since would read a place that stood on it as a fall; so nothing here probes at `was`). The stand
+   * needs the fall to be older than the acknowledgement: at that command the mover was in the air over no floor (the
+   * client's record) and already under the room's feet by more than the pick's reject (`REJECT_ABOVE`) -- AND it still
+   * is now, on today's ground. A flight that began after the acked command (any jump, across a gap or off a
+   * ledge, whatever the lag) fails the first; one that has since found a floor fails the second. A body in flight over
+   * a floorless seam of the hull beside the room's own (40 recorded MP83 matches hold 48 such snapshots in 891,686
+   * airborne ones: `agent-mail/evidence/2026-12-12T0250Z-under-map-003a04f495e4ce47/census4_mp83.json`) is at the
+   * room's height or over it, and is left to its own rule (AIR-PROBE) whatever the two disagree by.
+   */
+  reseat(at: readonly [number, number, number], was: readonly [number, number, number], mark: number): boolean {
+    const w = this.walker;
+    if (!w || !this.walking || this.dead) return false;
+    if (mark !== this.body) return false;                         // the record is another body's (a spawn, a resume, a placing, a stand since)
+    if (at[1] - was[1] <= REJECT_ABOVE) return false;            // at the acked command: in the air over no floor (the client's record), not yet under the room's body
+    if (!this.overNoFloor() || at[1] - w.state.y <= REJECT_ABOVE) return false;                     // or no longer
+    if (!w.place(at[0], at[1] + probeLiftOf('stand'), at[2])) return false;
+    this.newBody();                                              // stood: the fall is over, and no record of it stands this body again
+    this.player?.placed();                                       // LATER 1005: a placing re-opens the camera's layers
+    this.forgetKept();
+    w.settle();
+    return true;
+  }
+
+  /**
+   * CORRECTION-UNDER-FLOOR (`NetWalk.fallMark`): null unless the mover is in the air over no floor now (`overNoFloor`);
+   * then this walk's mark of the body it holds, which every record of that fall carries.
+   *
+   * THE RULE, IN ONE SENTENCE (the main controller's, R2127; the client's half is at `NetClient.reconcileFeet`):
+   * evidence lives from the tick a body is found in the air over no floor until that body lands, is placed, is replaced
+   * or is stood, and only the newest ack heard may use it. Each clause, one place:
+   *   found in the air over no floor   `fallMark` (here), asked by `NetClient.tick` as the command is recorded;
+   *   lands                            `fallStep`, after EVERY step of the mover, from ONE hook on the mover itself
+   *                                    (`hooked`: `Walker.tick` wrapped where the walk makes it; a replay also forgets
+   *                                    at its start): the mark changes unless the step is positively the same fall;
+   *   is placed                        `resume`, the camera-pose placing, `stand` (`Walker.place` / `seed`);
+   *   is replaced                      `setGround` (the mover gone), `respawn` (a new one); another walk: `NetClient.rebind`
+   *                                    (and the marks are one count for every walk, so no two walks share one);
+   *   (a knock)                        `knock`, laid on the mover as it stands (replayed, it is `rerunFrom`'s): forgotten;
+   *   is stood                         `reseat` itself;
+   *   the newest ack heard             `NetClient.reconcile` (`heardAck`).
+   * Each of the walk's is one call of `newBody`, which is the only writer of the mark; `reseat` refuses a mark that is
+   * not the body's. A knock forgets, laid or replayed (`knock`, `rerunFrom`). A correction's translation alone moves the
+   * same body in the air and keeps its mark: it runs no step, and the next step tests where it was moved to.
+   * The mark changes also where a placing fails: to forget a record is always safe.
+   */
+  fallMark(): number | null {
+    return this.overNoFloor() ? this.body : null;
+  }
+  private body = 0;
+  /** The mover's landing record and its fall speed after the last step the walk ran (`fallStep`'s memory). */
+  private markLanding: object | null = null;
+  private markVy = 0;
+  private newBody(): void {
+    this.body = ++bodyMarks;
+  }
+  /**
+   * CORRECTION-UNDER-FLOOR, THE FORGETTING TEST, after EVERY step of the mover, whoever runs it (`hooked`: the mover's
+   * own `tick` is wrapped where the walk makes it). Round 5 (R2134: "the safe default is to forget"): the
+   * question is no longer "did something end the fall" (five rounds each found one more thing that can) but "is this
+   * step, positively, THE SAME FALL GOING ON": the body in the air, its landing record the one it had (a take-off
+   * clears it, a landing writes another), over a column with no floor it could land on, falling, and falling NO SLOWER
+   * than after the step before. Anything else changes the mark, and with it every record made before this step.
+   * The speed is what shows a landing and a new take-off (or a walk off another edge) INSIDE one step, which the flag
+   * and the landing record can both miss (`takeOff` clears the record): a body that touched a floor starts its next
+   * fall from rest, so after such a step it falls slower than it did -- a free fall only ever gains speed. Only the
+   * mover's own step writes that speed; a correction's translation does not, so a fall the room's corrections move
+   * about stays the same fall until a step says otherwise (and `reseat` asks again where the body is NOW).
+   * It reads the mover and changes no rule of it.
+   */
+  /**
+   * CORRECTION-UNDER-FLOOR, THE ONE HOOK (round 6, R2138: "put the test where the step is, not beside each caller").
+   * Every mover this walk makes is made through here (the only two makers of one in this file), as a `HookedWalker`:
+   * the mover's OWN step -- `Walker.tick`, which `advance`, `runSeedFrame`, `MoverSim.apply` and every direct caller
+   * (`walkFor`, a corpse's frames, a walk with no tap) run through -- is followed by `fallStep`; the dance's
+   * `advanceVictory` (collision movement with no tick) by `newBody`. So no road, present or future, steps this mover
+   * without the forgetting test, and none has to remember to ask.
+   */
+  private hooked(grid: ConstructorParameters<typeof Walker>[0]): Walker {
+    const w = new HookedWalker(grid);
+    stepHooks.set(w, { step: (m) => this.fallStep(m), dance: () => this.newBody() });
+    return w;
+  }
+  private fallStep(w: Walker): void {
+    const vy = w.state.vy;
+    const same = w.airborne && w.landing === this.markLanding && vy < 0 && vy <= this.markVy && this.noFloorAt(w.state.x, w.state.y, w.state.z);
+    if (!same) this.newBody();
+    this.markLanding = w.landing;
+    this.markVy = w.airborne ? vy : 0;
+  }
+
+  /**
+   * CORRECTION-UNDER-FLOOR (`reseat`'s test; the page's own, no rule of the mover's): whether the mover is in the air
+   * over a column that holds no face it could ever land on -- none at or under its feet, and none within the floor
+   * pick's reject over them (`REJECT_ABOVE`, the pick's own bound: a floor further over the feet is refused,
+   * `selectFloor`). Every layer, as a placing reads them (`Walker.place`).
+   */
+  overNoFloor(): boolean {
+    const w = this.walker;
+    return !!w && w.airborne && this.noFloorAt(w.state.x, w.state.y, w.state.z);
+  }
+  /** `overNoFloor`'s column test at a point: no face of the column at (x, z) at or under y + the pick's reject. */
+  private noFloorAt(x: number, y: number, z: number): boolean {
+    const w = this.walker;
+    if (!w) return false;
+    const top = y + REJECT_ABOVE;
+    return !probeGround(w.grid, x, z, ALL_LAYERS).some((h) => h.y <= top);
   }
 
   /**
@@ -2618,13 +3453,44 @@ export class WalkMode {
    * (`FUN_00299ed0`). The root is the one the head view and the camera stand on (`noteTick`'s). Not on the dead body (its
    * view is the death camera), off the walk, or with no point.
    */
+  /**
+   * R4-LADDER head 2 (`ServerEvent` `climbOk`, `../netPage`): the room granted this body's ladder request for `ladder`,
+   * asked on command `seq`. Taken on the next command (`Command.climbTake`) while the body's record still asks that ladder
+   * from that command; otherwise (the countdown ran out, a reset, a respawn, a re-run that no longer asks) it is let go:
+   * the page never mounts without its record, and the room's own countdown frees the holder (`Room.freeLadderHolders`).
+   */
+  private wireLadderNet(): void {
+    // R4-LADDER head 2: in a room the page's body is the room's guest (`PAGE_LADDER_GUEST`: it asks and waits for the
+    // room's `climbOk`); offline, or in its own solo room (the host's SEAL, `offlineRoomSolo`), the grant is the press's own.
+    const moves = this.moves as { setLadderNet?(net: LadderNet | null): void; setLadderSight?(sight: LadderSight | null): void } | null;
+    moves?.setLadderNet?.(this.netTap && !offlineRoomSolo() ? PAGE_LADDER_GUEST : null);
+    // Review F4: in any room (its own solo room too: the room's bots are drawn the same way) the count reads the bodies the
+    // client draws; offline, none.
+    const seen = this.ladderSeen;
+    moves?.setLadderSight?.(this.netTap && seen ? { seen } : null);
+  }
+
+  /**
+   * R4-LADDER head 2's review F4 (`NetWalk.setLadderSight`): the bodies the room's client draws at the command being made
+   * (`NetClient.ladderSeen`), which this body's ladder count reads; null, none.
+   */
+  setLadderSight(seen: ((seq: number) => readonly SeenBody[]) | null): void {
+    this.ladderSeen = seen;
+    this.wireLadderNet();
+  }
+
+  climbGranted(ladder: number, seq: number): void {
+    const a = (this.moves as { ladderAskState?(): { state: number; ladder: number; seq: number } } | null)?.ladderAskState?.();
+    if (a && a.state === 1 && a.ladder === ladder && a.seq === seq) this.climbTakePending = true;
+  }
+
   private repitchOnSwitch(toFirst: boolean): number | null {
     const w = this.walker;
     if (!this.walking || !w || this.dead || !this.placed || !this.aimPointAt) return null;
     const point = this.aimPointAt({ eye: [...this.placed.eye], far: [...this.placed.far] });
     if (!point) return null;
     const pitch = this.camera.pose().pitch, yaw = w.state.yaw, peek = this.moves?.peek() ?? 0;
-    const root = this.posedRoot ?? this.moves?.rootY() ?? rootY(w.posture);
+    const root = this.rootPosed() ?? this.moves?.rootY() ?? rootY(w.posture);
     const feet: Vec3 = [w.state.x, w.state.y, w.state.z];
     const vertex = toFirst
       ? toWorld(feet, yaw, scopeEye(aimPostureOf(w), root, peek, proneEyeTerms(w.floorNormal[1], w.state.pitch)))   // as noteTick's head eye
@@ -2838,11 +3704,14 @@ export class WalkMode {
   private bodySnapshot(w: Walker): PlaySnapshot {
     const s = moverSnapshot(w, this.moves, this.jumps, this.turnRate);
     s.drawnFeet = w.drawnFeet();                                // MISSION R8: the body's place; `feet` stays the simulated
+    const idle = this.cameraRoot?.idleSeq() ?? null;            // CROUCH-IDLE-DRAW: the drawn body's idle is the camera root's
+    if (idle !== null) s.idleSeq = idle;
     if (w.dead) s.dead = true;                     // DEAD-HEAD-LOOK: FUN_00587b40 refuses the head look in state 8
     if (this.deathPose) s.traversal = this.deathPose();     // MULTIPLAYER: the death clip in place of the mover's play
     else if (this.flinchPose && this.flinchAir < 0) {          // MULTIPLAYER: the own flinch, unless FUN_005a2690 refuses it (PF-21); PAR-65, PAR-71: not under the fall
       const pose = (this.flinchPushed ? pushPopped(s) : flinchRefused(s)) ? null : this.flinchPose();   // DOORS: a push has no FUN_005a2690 gate; the stack's pops take it (#485 F3)
-      if (pose) s.traversal = pose; else { this.flinchPose = null; this.flinchPushed = false; }
+      if (pose) s.traversal = { ...pose, serial: this.flinchSerials.get(this.flinchPose)! };   // HS-111: the push it is
+      else { this.flinchPose = null; this.flinchPushed = false; }
     }
     const mount = this.deathPose ? null : this.mountPose?.() ?? null;   // MAP-10b: the turret anim set's clip
     if (mount) s.traversal = mount;
@@ -2873,6 +3742,32 @@ export class WalkMode {
    */
   setPosedRoot(rootY: number | null): void {
     this.posedRoot = rootY !== null && Number.isFinite(rootY) ? rootY : null;
+  }
+
+  /**
+   * CAMERA-ROOT: how to make the body's command-clocked root pose (`./net/cameraRoot` `CameraRoot` on the body's own
+   * skeleton, clips and anim set: `./play` hands it with the pack), or null for none. A new one is made here and at every
+   * new life (`respawn`); it is stepped once for each command the living mover runs (`frame`, the respawn's replay).
+   */
+  setCameraRoot(make: (() => CameraRoot) | null): void {
+    this.cameraRootMake = make;
+    this.cameraRoot = make ? make() : null;
+  }
+
+  /**
+   * BODY-SHADE (`./bodyShade` `BODY_SHADE_TICK_ORDER_READING`): who is told each of this mover's LOGIC ticks -- the
+   * original's actor tick, once a 30 Hz game frame, not the port's 60 Hz step -- before its move, with the feet it starts
+   * from. Every live step of the walk is told (`frame`, the corpse off the view, `walkFor`), `starts` true on the first of
+   * a game frame (`Walker.startsGameFrame`); the others are told so a body placed inside a game frame can take its first
+   * write where it was placed. A frame with no step tells nobody, one with several tells each in order. The round screens' hold steps no actor, so
+   * none is told; a re-run of commands (the facing's, the room's corrections) is not a tick and is not told.
+   */
+  setLogicTick(on: ((feet: readonly [number, number, number], starts: boolean) => void) | null): void {
+    this.logicTick = on;
+  }
+  private logicTick: ((feet: readonly [number, number, number], starts: boolean) => void) | null = null;
+  private startLogicTick(w: Walker): void {
+    this.logicTick?.([w.state.x, w.state.y, w.state.z], w.startsGameFrame());
   }
 
   /**
@@ -2924,10 +3819,19 @@ export class WalkMode {
     // LATER 1201 (the fresh review's F1): the page's own walker takes the raise from the source its commands carry
     // (`raiseSource`, `Command.raised`), so its head line is the room's (`MoverSim.prepare` lays the same on the room's).
     w.raised = this.raiseSource?.() === true;
-    w.advance(dt, wish, () => { this.turretHold?.(w); this.tickRef = { yaw: w.state.yaw, pitch: w.state.pitch }; this.gateWeapon = this.weapon_; this.tap(w, wish); this.cameraTick(); this.noteTick(w, ++ran * TICK - since); }, () => {
+    w.advance(dt, wish, () => { this.turretHold?.(w, this.popEase !== null); this.tickRef = { yaw: w.state.yaw, pitch: w.state.pitch }; this.gateWeapon = this.weapon_; this.tap(w, wish); this.stepCameraRoot(w); this.cameraTick(); this.noteTick(w, ++ran * TICK - since); }, () => {
       // MULTIPLAYER: the look each tick starts from (a move may turn the mover inside a tick; the next starts there).
       w.commandSeq = this.taps + 1;                              // the command this tick will be (LANDING_HIT_DRAW_READING)
-      if (!this.netTap) return wish;
+      this.startLogicTick(w);                                    // BODY-SHADE: the number laid, the move not made
+      // LATER 1578 (Codex on C112, finding 4): not networked, no command's pitch is laid -- the override is cleared, so a
+      // walk released from the network casts its weapon cache along the look it holds now (`Walker.weaponCacheInput`).
+      if (!this.netTap) { w.lookPitch = null; return wish; }
+      // R4-LADDER head 2: a grant heard rides this command, its arrival before the tick's moves (`MoverSim.prepare`'s order).
+      if (this.climbTakePending) {
+        this.climbTakePending = false;
+        this.tickClimbTake = true;
+        this.moves?.ladderTake?.(w.commandSeq);                  // second review L3: the command it rides
+      }
       // Networked, the tick runs on the command as the server will read it (`quantiseCommand`), so the two agree.
       const f = spread.span > 0 ? Math.min(1, (++spread.k * TICK) / spread.span) : 1;
       // D23 / LATER 1582 (review F1): the first tick after a switch's re-pitch carries the word and the WHOLE re-pitch --
@@ -2960,6 +3864,7 @@ export class WalkMode {
       // LATER 1632: the page's own mover trusts its camera's re-pitch (`repitchOnSwitch`); the room checks it against its own.
       const looked = this.dead ? null : this.lookGate.step(this.tickRef, look, ctx, held, limits, 'trust');
       w.state.yaw = looked?.yaw ?? q.yaw; w.state.pitch = looked?.pitch ?? q.pitch; w.turn = looked?.turn ?? q.turn;
+      w.lookPitch = cacheLookStep(w.lookPitch, look.pitch, look.buttons, ctx, limits);   // LATER 1578 (`WEAPON_CACHE_LOOK_ADAPTATION`): as `MoverSim.prepare` steps the room's
       return { forward: q.forward, right: q.right, boost: wish.boost };
     });
     this.stance_ = w.stance;                                     // TRAVERSAL SEAM: a move or the water may stand the SEAL up
@@ -2984,7 +3889,7 @@ export class WalkMode {
     if (this.roundHold?.()) return;
     this.turnRate = 0;
     w.turn = 0;
-    w.advance(dt, CORPSE_STICK);
+    w.advance(dt, CORPSE_STICK, undefined, () => { this.startLogicTick(w); return CORPSE_STICK; });
   }
 
   /**
@@ -3031,6 +3936,7 @@ export class WalkMode {
     const at = this.camera.pose();
     this.forgetKept();                                           // PAR-37: a placing starts the mover afresh
     this.moves?.reset(w);                                        // TRAVERSAL SEAM: a new pose drops a move
+    this.newBody();                                              // CORRECTION-UNDER-FLOOR: a placing (a teleport, a set pose), stood or not
     if (w.place(at.x, at.y, at.z) || (keepOnFoot && this.stand())) this.restart();
     else this.leave();
   }
@@ -3043,7 +3949,7 @@ export class WalkMode {
     const w = this.walker;
     if (!this.walking || !w) return this.camera.pose();
     this.look(w);
-    for (let i = Math.round(seconds / TICK); i > 0; i--) { w.tick(input); this.cameraTick(); }
+    for (let i = Math.round(seconds / TICK); i > 0; i--) { this.startLogicTick(w); w.tick(input); this.cameraTick(); }
     this.stance_ = w.stance;                                     // TRAVERSAL SEAM
     w.settle();
     this.player?.settle();
@@ -3078,7 +3984,7 @@ export class WalkMode {
   }
 
   /** AS-34 L78: the walker's carried velocity and running-jump flag (`Walker.carriedAir`) the bloom reads; null in fly mode. */
-  carriedAir(): { x: number; z: number; runningJump: boolean; rise: number } | null {
+  carriedAir(): { x: number; z: number; runningJump: boolean; falling: boolean; rise: number } | null {
     return this.walking && this.walker ? this.walker.carriedAir : null;
   }
 
@@ -3086,6 +3992,15 @@ export class WalkMode {
   speed(): number {
     const w = this.walker;
     return this.walking && w ? Math.hypot(w.state.vx, w.state.vz) : 0;
+  }
+
+  /**
+   * The mover's speed with its height counted, units a second (0 in fly mode): what the pickup's gate squares (the body's
+   * velocity `+0x2c..+0x34`, r0004 `FUN_005adef0` D4:L503832-503835), as the room reads it off the claim's command.
+   */
+  bodySpeed(): number {
+    const w = this.walker;
+    return this.walking && w ? Math.hypot(w.state.vx, w.state.vy, w.state.vz) : 0;
   }
 
   /** The walk's camera as last placed, or null in fly mode (the hook's `camera()`). */
@@ -3151,7 +4066,7 @@ export class WalkMode {
       eye = [...v.aim.eye]; far = viewFar(v.aim.eye, v.aim.target, v.far);
     } else {
       const yaw = (w.state.yaw * Math.PI) / 180, pitch = (w.state.pitch * Math.PI) / 180;
-      const root = this.posedRoot ?? this.moves?.rootY() ?? rootY(w.posture);
+      const root = this.rootPosed() ?? this.moves?.rootY() ?? rootY(w.posture);
       const feet: Vec3 = [w.state.x, w.state.y, w.state.z];
       eye = headEye(w.grid, feet, toWorld(feet, w.state.yaw, scopeEye(aimPostureOf(w), root, this.moves?.peek() ?? 0, proneEyeTerms(w.floorNormal[1], w.state.pitch))));
       far = [eye[0] - Math.sin(yaw) * Math.cos(pitch) * 1000, eye[1] + Math.sin(pitch) * 1000, eye[2] - Math.cos(yaw) * Math.cos(pitch) * 1000];
@@ -3167,13 +4082,13 @@ export class WalkMode {
    * LATER 366 (OT.R80): the body the room measures a round's start from (`./net/startLine`, `room.ts` `startBody`): the
    * simulated feet and yaw, the stance, the move's root and peek. The root by the room's rule (`./net/shotCone`
    * `aimRoot`; JUMP-AIM-ROOT, research 80 s7): the move's, else a crouched body's posed root in the jump or above the
-   * crouch root, or a prone body's posed root (LATER 661) -- here this page's own `Play` animator's (`setPosedRoot`, the camera's root), the room's `HitPoser` there
+   * crouch root, or a prone body's posed root (LATER 661) -- a STANDING body's start body stays on the stance's root (`START_BODY_STAND_ROOT_READING`, 2026-12-19: its readers are strict and the two ends must read one number) -- here this page's own `Play` animator's (`setPosedRoot`, the camera's root), the room's `HitPoser` there
    * -- else the stance's. Null off the walk.
    */
   startBody(): StartBody | null {
     const w = this.walker;
     if (!this.walking || !w) return null;
-    const moveRoot = aimRoot(this.moves?.rootY() ?? null, { action: w.action?.name ?? null, posture: w.posture }, () => this.posedRoot);
+    const moveRoot = aimRoot(this.moves?.rootY() ?? null, { action: w.action?.name ?? null, posture: w.posture }, () => this.rootPosed(), START_BODY_STAND_ROOT_READING);   // the start body's rule, the room's `startBody`'s
     return { feet: [w.state.x, w.state.y, w.state.z], yaw: w.state.yaw, posture: w.posture, moveRoot, peek: this.moves?.peek() ?? 0, groundNormalY: w.floorNormal[1], aimProne: w.aimProne, pitch: w.state.pitch };   // LATER 597: the room's
   }
 
@@ -3306,9 +4221,11 @@ export class WalkMode {
 
   /** The floor under the camera, else spawn A's. */
   private stand(): boolean {
+    this.newBody();                                              // CORRECTION-UNDER-FLOOR: made or placed below, or neither: no older record stands
     if (!this.walker && this.ground) {
-      this.walker = new Walker(this.gridOfGround()!);
+      this.walker = this.hooked(this.gridOfGround()!);
       this.walker.actionRoots = this.actionRoots;
+      this.cameraRoot = this.cameraRootMake?.() ?? null;          // CAMERA-ROOT: a new mover's pose
       this.walker.bodies = () => this.bodiesSource?.() ?? [];     // LATER 711: the page's other bodies
       if (this.heldModels) this.walker.heldModels = { ...this.heldModels };   // SEGMENT-BODY part 4 (F1): the kit's models
       this.player = new PlayerCamera(this.walker.grid);
@@ -3349,18 +4266,137 @@ export class WalkMode {
     w.state.pitch = look.pitch;
   }
 
+  /**
+   * CAMERA-ROOT (`./net/cameraRoot` `CAMERA_ROOT_FLINCH_READING`): the room's flinch or door push for this body is heard
+   * (`./netPage`, after `setFlinchPose` has judged it against the commands already run). Laid into the camera root from
+   * the clip's start, as the drawn body starts it at the hearing (the main controller's measure-and-choose, 2026-12-19:
+   * laid at the room's phase instead, the two roots were no nearer -- the animator's cross-fade into the clip starts at
+   * the hearing either way -- and the camera stood 0.47 u off the drawn body through a flinch, 1.2 u through a door's
+   * push), unless the commands already run ended it or a take popped it (`setFlinchPose`'s own verdict: no pose standing).
+   *
+   * PAR-65, PAR-71 (an unpublished note; the owner's choice "A: parity cure", 2026-12-21; reading, pending review):
+   * one the fall covers as heard (`flinchAir`) is laid covered, as the room's root holds it since its hit, to be handed
+   * back or popped at the landing by the root's own rule (`CameraRoot` `airCover`) on the same command as the room's:
+   * pushed in the air (`flinchAir` at the window's start) from its start, handed back whole; covered later (PAR-71: walked
+   * off under it) at the phase it had reached, the commands from the window's start to the cover's. Was: not laid at all,
+   * while the room's root played it over the fall -- 0.19 u apart after a clipless landing (`cameraRootAirCover.test.ts`).
+   * JUMP-POP: one that popped the standing jump behind the page's commands is on the root already, from the hit's own
+   * command (`popJumpHeard`): there the root leads the drawn body, which starts the clip at the hearing, by the delay.
+   */
+  cameraFlinchHeard(clip: string, pushed = false): void {
+    if (this.cameraFlinchLaid && !pushed) { this.cameraFlinchLaid = false; return; }   // JUMP-POP: laid at the hit by the re-run
+    const cam = this.cameraRoot, w = this.walker;
+    if (!cam || !w || this.dead || !this.flinchPose) return;
+    const a = w.action, start = this.flinchCut?.start ?? null;
+    const air: AirCoverLaid = this.flinchAir < 0 || start === null ? null : this.flinchAir <= start ? 'whole' : 'kept';
+    const at = air === 'kept' ? (this.flinchAir - start!) * TICK : 0;
+    const shot = { after: this.taps, clip, pushed, coverLand: a && LANDING_CLIP_ACTIONS.has(a.name) ? a.serial : null, air, at };
+    this.layCameraOneShot(cam, shot);
+    this.cameraOneShots.push(shot);                              // kept with the command it was heard after, for a re-run
+  }
+
+  /** The one-shot laid on the camera root from its start (`cameraFlinchHeard`, and again by a re-run). */
+  private layCameraOneShot(cam: CameraRoot, o: CameraOneShot): void {
+    if (o.pushed) cam.push(o.clip, o.at, o.coverLand, o.air);
+    else cam.startFlinch(o.clip, o.at, o.air);
+  }
+
+  /**
+   * CAMERA-ROOT: the one-shots heard, each with the command it was heard after (`cameraFlinchHeard`) -- laid between
+   * that command's step and the next, as heard -- and the landing it covers, for a re-run to lay again (`rerunFrom`).
+   */
+  private cameraOneShots: CameraOneShot[] = [];
+
+  /**
+   * CAMERA-ROOT (the main controller's second reader of agent/look-root, F1): the camera root laid back to the newest
+   * state kept at or before kept command `i` (`CAMERA_ROOT_CHECKPOINT`) and stepped again on each command's kept input up
+   * to `i` -- or, `onWalker` (a posture report: the room's state after command `i`), up to `i - 1` and then on `i` with
+   * the walker as it stands now, `rerunFrom`'s `between` having laid that command's state -- the one-shots heard after
+   * each laid again. False when it could not (no state kept before it -- the oldest kept commands, or a root made since --
+   * and the root stays as it is).
+   */
+  private restepCameraRootAt(i: number, jumps: number, onWalker: boolean, held?: boolean): boolean {
+    const cam = this.cameraRoot, w = this.walker, at = this.kept[i];
+    if (!cam || !w || !at) return false;
+    const last = onWalker ? i - 1 : i;
+    let c = last;
+    while (c >= 0 && !this.kept[c]!.cam) c--;
+    if (c < 0 || !cam.restore(this.kept[c]!.cam!)) return false;
+    this.layCameraOneShotsAfter(cam, this.kept[c]!.seq);
+    for (let j = c + 1; j <= last; j++) {
+      const k = this.kept[j]!;
+      if (k.camIn) this.stepCameraInput(cam, k.seq, k.camIn);   // a command the root was not stepped on (dead) stays so
+    }
+    if (onWalker) this.stepCameraRootOn(cam, w, at, jumps, held);
+    return true;
+  }
+
+  /**
+   * One camera-root step of a command run again (`rerunFrom`) on the walker as it now stands, kept with the command. Its
+   * turret's clearing as stepped before (`camIn.clear`: the page's own take's pose then) -- none on a re-run on foot
+   * (`held` false: a take the room refused, `mountUntake`; the delta review's F2), as the room never mounted.
+   */
+  private stepCameraRootOn(cam: CameraRoot, w: Walker, k: KeptCommand, jumps: number, held?: boolean): void {
+    if (this.dead) { delete k.camIn; delete k.cam; return; }
+    const clear = held === false ? false : k.camIn?.clear ?? false;
+    const input: CameraStepInput = { body: moverSnapshot(w, this.moves, jumps, w.turn), set: w.animSetInUse(), clear };
+    this.stepCameraInput(cam, k.seq, input);
+    this.keepCameraStep(cam, k, input);
+    this.cameraReran = k;
+  }
+  /** The last command a re-run stepped the camera's root on: the tick it ran in (`tap`: a dance's) steps it no second time. */
+  private cameraReran: KeptCommand | null = null;
+
+  /** One camera-root step on a kept input, and the one-shots heard after that command laid. */
+  private stepCameraInput(cam: CameraRoot, seq: number, input: CameraStepInput): void {
+    if (input.clear) cam.clearFlinch();
+    cam.step(input.body, seq, input.set);
+    this.layCameraOneShotsAfter(cam, seq);
+  }
+
+  private layCameraOneShotsAfter(cam: CameraRoot, seq: number): void {
+    for (const o of this.cameraOneShots) if (o.after === seq) this.layCameraOneShot(cam, o);
+  }
+
+  /** A step's input kept with its command, a copy (the walker's own objects step on), and every 30th command the root's state. */
+  private keepCameraStep(cam: CameraRoot, k: KeptCommand, input: CameraStepInput): void {
+    k.camIn = { body: structuredClone(input.body), set: { ...input.set }, clear: input.clear };
+    // F3 of the delta review: and the first command kept after the kept commands were forgotten or a new root was made,
+    // so a re-run inside the first 30 commands of a life finds a state before it; a command that held one, stepped again,
+    // holds it still.
+    if (k.seq % CAMERA_ROOT_CHECKPOINT === 0 || this.cameraKeptFor !== cam || k.cam) { k.cam = cam.save(); this.cameraKeptFor = cam; }
+    else delete k.cam;
+  }
+
+  /** CAMERA-ROOT (F3): the root the kept commands hold a state of since they were last forgotten (`keepCameraStep`). */
+  private cameraKeptFor: CameraRoot | null = null;
+
+  /**
+   * CAMERA-ROOT: the body's root posed for the command just run (`CameraRoot.step` on the mover's own snapshot, its turn
+   * the gate's derived one as the room's mover has it) -- a living body's alone: the room runs no command on a dead one.
+   */
+  private stepCameraRoot(w: Walker): void {
+    const cam = this.cameraRoot, clear = !!this.mountPose?.();
+    if (clear) cam?.clearFlinch();                               // a turret's take pops every play, as the room clears its own
+    if (!cam || this.dead) return;
+    // kept with the command just tapped (`tap` pushed it), as the walker's state is (`KeptCommand.walker`): F1
+    const k = this.kept[this.kept.length - 1];
+    if (k && k === this.cameraReran && k.seq === this.taps) return;   // a re-run inside this tick stepped it already
+    const input: CameraStepInput = { body: moverSnapshot(w, this.moves, this.jumps, w.turn), set: w.animSetInUse(), clear };
+    cam.step(input.body, w.commandSeq, input.set);
+    if (k && k.seq === w.commandSeq) this.keepCameraStep(cam, k, input);
+  }
+
   /** One camera tick on the mover's last tick: on the body's posed root when there is one, else the stance's. */
   private cameraTick(): void {
     const w = this.walker!;
-    const posed = this.posedRoot;
+    const posed = this.rootPosed();
     // TRAVERSAL SEAM: the lean's peek (the move's root is the posed one). `peekPin` is the test room's disc-check hold.
     if (this.player) {
       this.player.peek = this.peekPin ?? this.moves?.peek() ?? 0;
       const aspect = this.camera.aspect?.();
       if (aspect !== undefined && Number.isFinite(aspect) && aspect > 0) this.player.nearAspect = aspect;
-      // JUMP_OVERHEAD_CAMERA_ADAPTATION's gate: in the air, or the jump's / launch's action on the floor.
-      const act = w.action?.name;
-      this.player.jumping = w.airborne || act === 'jump' || act === 'launch';
+      // (JUMP_OVERHEAD_CAMERA_ADAPTATION's gate was written here; the cap is removed, research 90 §10.3.)
     }
     this.player?.tick([w.state.x, w.state.y, w.state.z], w.state.yaw, w.state.pitch, posed ?? this.moves?.rootY() ?? rootY(w.posture), undefined, posed !== null);
   }
@@ -3382,6 +4418,7 @@ export class WalkMode {
     this.gateWeapon = this.weapon_;
     this.lastLook = { yaw: w.state.yaw, pitch: w.state.pitch };
     this.player?.reset();
+    this.popEase = null;                                         // JUMP-POP: a new body, nothing left to ease
     this.cameraTick();
     this.follow();
   }
@@ -3397,6 +4434,10 @@ export class WalkMode {
     const w = this.walker!;
     const simFeet = w.tickFeet(), drawn = w.drawnFeet();
     const d: Vec3 = [drawn[0] - simFeet[0], drawn[1] - simFeet[1], drawn[2] - simFeet[2]];   // MISSION R8's height; LATER 96's drawn-only offset
+    // JUMP-POP: what is left of a re-run's move, on the third person's own ticks (`popEase` `cam`) and on the head's eye now.
+    const e = this.popEase, of = (p: readonly [number, number]): number => p[0] + (p[1] - p[0]) * w.alpha();
+    if (e && this.view() === 'third') { const k = of(e.cam) - of(e.body); for (let a = 0; a < 3; a++) d[a] = d[a]! + e.by[a]! * k; d[1] += e.root * of(e.cam); }
+    else if (e) { drawn[1] += e.root * of(e.body); d[1] += e.root * of(e.body); }
     // The drawn camera comes lifted by `d` and rechecked there (`PlayerCamera.view`'s `lift`); the aim is the game's, unlifted.
     const third = this.player?.view(w.alpha(), d);
     if (!third) return;
@@ -3421,7 +4462,7 @@ export class WalkMode {
     const look = this.camera.pose(), yaw = (look.yaw * Math.PI) / 180, pitch = (look.pitch * Math.PI) / 180;
     // FUN_0029ae50 (PF-05): the eye on the skeleton root -- the posed one, as the third-person camera's (`cameraTick`),
     // else a move's or the stance's -- plus the head's offset, the peek across (TRAVERSAL SEAM), turned by the look.
-    const root = this.posedRoot ?? this.moves?.rootY() ?? rootY(w.posture);
+    const root = this.rootPosed() ?? this.moves?.rootY() ?? rootY(w.posture);
     // PRONE-TILT-2 (2): prone, the saved floor normal's y (`+0x1348`, D:L142596), the room's frame's too.
     // LATER 597: the eye's branch by the posture word as FUN_0029ae50 tests it (D:L142591): through the dive, standing.
     const local = scopeEye(aimPostureOf(w), root, this.moves?.peek() ?? 0, proneEyeTerms(w.floorNormal[1], look.pitch));   // PRONE_EYE_LOOK

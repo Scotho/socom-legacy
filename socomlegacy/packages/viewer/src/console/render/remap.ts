@@ -100,7 +100,7 @@ export const PRESSURE_STATUS_SUB: Readonly<Record<PressureLinkStatus, string>> =
   // LATER 2018: the order not known yet (a native pad never settled): the one firm press, never 'lightly' (a light press
   // cannot settle it). With the order known the line is PRESSURE_REPORTS_ORDERED_SUB (`pressureStatusSub`).
   reports: 'Connected: press Triangle firmly once',
-  pressure: 'Pressure seen (Triangle: light = crouch, firm = prone)',
+  pressure: 'Pressure seen: light = crouch, firm = prone',
   unreadable: 'Connected, but its reports cannot be read',
   refused: 'Connected, but its pressure reads are refused',
 };
@@ -162,21 +162,12 @@ export function pressureAbsentWords(why: 'no-webhid' | 'wrapped' | null, windows
   return why === 'no-webhid' ? PRESSURE_ABSENT_NO_WEBHID : why === 'wrapped' ? (windows ? PRESSURE_ABSENT_WRAPPED : PRESSURE_ABSENT_WRAPPED_OTHER) : '';
 }
 /** DS3-SXS: Windows reads it through DsHidMini's SXS mode; other systems by the native path, untested on hardware. */
-export const PRESSURE_HELP = 'Pressure needs a DualShock 3 on a USB cable, in Chrome or Edge. On Windows, install DsHidMini and set the controller to SXS mode; other systems need no driver (untested). Bluetooth is untested; Firefox, Safari, DS4 and DualSense give no pressure. Only Triangle\'s light (crouch) and firm (prone) press uses it; everyone else uses SEPARATE or COMBINED.';
-/**
- * DS3-PRESSURE (d) (product track; a browser adaptation, OT.R28): pressure is seen but the Stance mode is not SEPARATE, the
- * one mode that reads it (`../../controllerInput` `StancePress`; COMBINED reads Triangle on or off) -- the row says so in
- * place of "Pressure seen (light = crouch ...)", which would be false there. The mode is never switched for the player:
- * a saved choice stands (the auto default sets SEPARATE only where none is saved, `applyPressureDefault`).
- */
-export const PRESSURE_SEPARATE_NEEDED = 'Pressure seen. Set Stance mode to SEPARATE for light/firm Triangle';
-const PRESSURE_SEPARATE_NEEDED_ABOUT = `${PRESSURE_SEPARATE_NEEDED}. COMBINED reads Triangle as on or off; your saved Stance mode is kept until you change it on the Stance mode row.`;
+export const PRESSURE_HELP = 'Pressure needs a DualShock 3 on a USB cable, in Chrome or Edge. On Windows, install DsHidMini and set the controller to SXS mode; other systems need no driver (untested). Bluetooth is untested; Firefox, Safari, DS4 and DualSense give no pressure. The stance button\'s light (crouch) and firm (prone) press uses it, in COMBINED and in SEPARATE.';
 /**
  * The Connect row's sub line, its aside's about, and its note (the help line, always). DS3-SXS: `windows`
  * (`../../pressureDetect` `pressureOnWindows`) picks the Windows lines for the silent and unreadable states.
  */
 export function pressureConnectWords(status: PressureLinkStatus, mode: string = controllerStanceMode(), windows: boolean = pressureOnWindows(), hid: PressureHidMode | null = null, ordered: boolean | null = null): { sub: string; about: string; note: string } {
-  if (status === 'pressure' && mode !== 'separate') return { sub: PRESSURE_SEPARATE_NEEDED, about: PRESSURE_SEPARATE_NEEDED_ABOUT, note: PRESSURE_HELP };
   // DS3-SXS: a state that needs the player's hand (silent, unreadable or not in SXS mode, refused) points at the walkthrough.
   // Review F2: by the device's mode -- SXS that cannot be read is no "not in SXS mode".
   if (status === 'unreadable' && hid === 'sxs') return { sub: PRESSURE_SXS_UNREADABLE_SUB, about: PRESSURE_SXS_UNREADABLE_STEPS, note: PRESSURE_HELP };
@@ -215,6 +206,7 @@ export const FEATURE_ABOUT: Readonly<Record<PageFeature, string>> = {
   scoreboard: 'Shows the scoreboard while held, in a match. Tab by default; no controller needed. Keyboard keys only.',
   chatAll: 'Opens the text chat line in an online match, empty. Enter by default; in the lobby it opens the chat too. Keyboard keys only.',
   chatTeam: 'Opens the text chat line in an online match for your team only (the line starts with /). Slash by default. Keyboard keys only.',
+  startMenu: 'Opens or closes the start menu in matches and replays. Escape by default. Keyboard keys only.',
   damageReport: 'While the scoreboard is held after a round (or waiting to respawn), switches to the damage report and back. D by default; left unbound if D is already in use. Keyboard keys only.',
 };
 /**

@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import { ACCOUNT_SERVICE_ABSENT_ADAPTATION, ACCOUNT_SERVICE_ABSENT_BAR_MIN_ADAPTATION, ACCOUNT_SERVICE_ABSENT_LINE_ID } from '../src/connectHost';
 import { universeReplyOf } from '../src/universeHost';
 import { at, key, popup, pressUntil, typeIn, until } from './frontEndWalk';
+import { throughPrivacyNotice } from './privacyNotice';
 import { installStartupPads } from './startupDevices';
 import { FRONT_END } from './urls';
 
@@ -24,7 +25,7 @@ import { FRONT_END } from './urls';
  * that POST with its own 404 too, and with no universe `personaHost.ts` `entered` (:308-315) returns before
  * `lobby.connect`, so `LobbyLogin` answers 0 and no login is ever sent (RV-10b, run 9). So this spec answers the page's
  * `POST /texts/universe` itself (`page.route`, before `goto`) with {@link UNIVERSE_REPLY}: what the match server's
- * texts endpoint answers for an empty data directory. That answer is the test's; nothing else is routed. The login's
+ * texts endpoint answers for an empty data directory. That answer is the test's; besides it only the privacy notice's read is routed (H546). The login's
  * POST, its 404 and the line are the page's own: `/account/login` reaches the Vite server untouched.
  *
  * What it asserts: the 404 seen; the line shown with its words; its computed cap
@@ -90,6 +91,9 @@ const UNIVERSE_REPLY = {
   news: [{ status: 0, news: 'Placeholder server news: the owner writes the news in texts.json (H73).', endOfList: true }],
 } as const;
 
+/** The test's privacy notice: `ServerTexts.policy`'s answer in one chunk. A test arrangement, as UNIVERSE_REPLY. */
+const PRIVACY_REPLY = { chunks: [{ status: 0, policy: 'Placeholder privacy notice of this test.', endOfText: true }] } as const;
+
 /**
  * LOGIN_POST_BOUND_MS: how long the spec waits for the page's `POST /account/login`, armed just before NO's Enter. On
  * this path the request is made on `dlgNetConnect`'s first frames: the persona form's CONNECT runs `register_new_account`
@@ -109,13 +113,17 @@ const hit = (a: Box, b: Box): boolean => a.x < b.x + b.width && a.x + a.width > 
 
 for (const vp of VIEWPORTS) test.describe(`at ${vp.width} x ${vp.height}`, () => {
   test.use({ viewport: vp });
+  // Classic CONNECT holds a typed login until the player has been shown the privacy notice (`../src/loginPrivacy.ts`; HUMAN_TASKS
+  // H546, accepted as built by the owner on 2026-12-22). The notice is read from the login's own base, which has no account
+  // service here by design, so the spec answers that one read (`PRIVACY_REPLY`), holds that no login leaves before Continue, and
+  // walks the notice as a player does (`./privacyNotice`). The login's POST and its 404 stay the page's own.
   test(`the "no account service" line at ${vp.width} x ${vp.height}: inside the window, its 8 px gutters, off the dialog title, clear of any badge (RV-10, LATER 27 (a))`, async ({ page }) => {
     test.setTimeout(180_000);
     const note = (type: string, value: unknown): void => { test.info().annotations.push({ type, description: JSON.stringify(value) }); };
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await installStartupPads(page);
-    // The test's arrangement (UNIVERSE_REPLY): the universe query answered, in the page's parser's shape; nothing else routed.
+    // The test's arrangement (UNIVERSE_REPLY): the universe query answered, in the page's parser's shape; the notice's read below it.
     expect(() => universeReplyOf(UNIVERSE_REPLY)).not.toThrow();
     let universeAnswered = 0;
     await page.route('**/texts/universe', async (route) => {
@@ -123,6 +131,12 @@ for (const vp of VIEWPORTS) test.describe(`at ${vp.width} x ${vp.height}`, () =>
       universeAnswered++;
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(UNIVERSE_REPLY) });
     });
+    await page.route('**/texts/policy', async (route) => {
+      if (route.request().method() !== 'POST') { await route.fallback(); return; }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PRIVACY_REPLY) });
+    });
+    let logins = 0;
+    page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname === '/account/login') logins++; });
     await page.goto(`${FRONT_END}?devmode&menuflow=dlgNetPlayerName.rdr`);
 
     // The persona form's half of `toOnlineMenu` (frontEndWalk.ts): a new name, a password, CONNECT, NO to the card save.
@@ -147,7 +161,14 @@ for (const vp of VIEWPORTS) test.describe(`at ${vp.width} x ${vp.height}`, () =>
     await key(page, 'ArrowRight');
     // The login is posted on dlgNetConnect's first frames, after NO (LOGIN_POST_BOUND_MS): the wait armed here.
     const login = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/account/login', { timeout: LOGIN_POST_BOUND_MS });
-    await key(page, 'Enter');                                            // NO
+    // H546: the login waits for the notice, so NO now leads to it and Continue to the login (was: NO led straight to the login).
+    await throughPrivacyNotice(page, 'rvten', async () => {
+      const read = page.waitForResponse((r) => new URL(r.url()).pathname === '/texts/policy', { timeout: LOGIN_POST_BOUND_MS });
+      await key(page, 'Enter');                                          // NO
+      await read;
+      await page.waitForTimeout(500);
+      expect(logins, 'no login before the notice is continued').toBe(0);
+    }, { what: 'dlgNetConnect with the Login Failure', want: (s) => s.dialog === 'dlgNetConnect.rdr' && s.popup });
 
     // The account base is this page's origin, the dev server: a bare 404, the Login Failure, and the page's line beside it.
     const answered = await login;

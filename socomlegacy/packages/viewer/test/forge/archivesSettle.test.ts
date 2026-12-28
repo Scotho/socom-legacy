@@ -48,7 +48,7 @@ describe('LATER 1978: Archives.onSettled -- a map load says when it settles', ()
 /**
  * LATER 1978 (Codex's review of 8dfcd05901): the page's own hooks, pinned at the source (as `archivesLabel.test.ts` pins
  * the palette's line) -- the light rig's skyChoices never asks the census (it runs at every draw, the page's boot
- * included); skyOpened does, for a blank base; and the map loads' progress names its load and settles back.
+ * included); skyOpened does, for a blank base and a disc map (the owner, 2026-12-19); and the map loads' progress names its load and settles back.
  */
 describe("LATER 1978: the Forge page's wiring, at the source", () => {
   const page = readFileSync(resolve(here, '../../src/forge/page.ts'), 'utf-8');
@@ -58,9 +58,9 @@ describe("LATER 1978: the Forge page's wiring, at the source", () => {
     return page.slice(at, page.indexOf('\n    },', at));
   };
 
-  it('skyChoices draws the list and asks nothing; skyOpened asks the census for a blank base', () => {
+  it('skyChoices draws the list and asks nothing; skyOpened asks the census for a blank base and a disc map', () => {
     expect(hook('skyChoices')).not.toContain('askCensus(');
-    expect(page).toContain("skyOpened: () => { if (base?.kind === 'blank') askCensus(); },");
+    expect(page).toContain("skyOpened: () => { if (base?.kind === 'blank' || base?.kind === 'map') askCensus(); },");
   });
 
   it('a progress line names its load, and a settled load gives the line back', () => {

@@ -71,3 +71,34 @@ describe('LUI-14 finding C: a click on each record control runs its action', () 
     });
   }
 });
+
+/**
+ * LATER 2380 (and its second filing, LATER 2393; a browser adaptation, CX.R6): Refresh on the Service record keeps the
+ * pad's focus on its row. The read again sets the record to loading (`../../src/console/adapters/profile` `load`), its
+ * section then has no rows, and the draw's clamp (`../../src/console/render/profile` `normalizeProfile`) had pulled the focus to
+ * the first row, where it stayed when the record came back.
+ */
+describe('LATER 2380: Refresh keeps the focused row', () => {
+  const LOADING = { ...OK, record: { kind: 'loading' } };
+  it('down to a row, Square, the record read again: the focus is on the same row', () => {
+    let view: unknown = OK;
+    const A: Adapters = sampleAdapters();
+    const retry = vi.fn(() => { view = LOADING; });
+    A.profile = {
+      open: () => {}, record: () => view, standing: () => null, retry, locked: () => null, follow: () => {},
+      personas: () => ({ kind: 'unreadable', line: '' }), editor: () => ({ kind: 'gone' }),
+    } as unknown as NonNullable<Adapters['profile']>;
+    const ctl = (page = bootConsole(document, window, A, { keymap: true })).ctl;
+    ctl.doAct('record');
+    ctl.render();
+    ctl.press('down'); ctl.press('down');
+    expect(ctl.S.pf.rec).toBe(2);
+    ctl.press('square');                                                     // Refresh: the record read again
+    expect(retry).toHaveBeenCalledTimes(1);
+    ctl.render();                                                            // drawn while it loads
+    view = OK;                                                               // the read answers
+    ctl.render();
+    expect(ctl.S.pf.rec, 'the focus kept on its row').toBe(2);
+    expect(document.querySelector('#stage .cx-browse__row.is-focused')?.getAttribute('data-fk')).toBe(document.querySelectorAll('#stage .cx-browse__row')[2]?.getAttribute('data-fk'));
+  });
+});

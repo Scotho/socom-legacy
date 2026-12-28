@@ -136,15 +136,13 @@ export function fit(a: At): Fit {
   const roster = rem(side(apad, 0), a) + rem(side(apad, 2), a) + line(css('.cx-replay__aside-head', 'font'), a)
     + rem(side(css('.cx-replay__aside-head', 'margin'), 2), a) + rem(css('.cx-replay__aside', 'gap'), a) + tile;
 
-  // The rail's widths: Share and Include time (one rule for both buttons) and Keys; the score; the crumb.
-  const sb = '[data-cx-viewer] :is(.cx-replay__share-btn';
+  // The rail's widths: Share and Keys; the score; the crumb.
+  const sb = '[data-cx-viewer] .cx-replay__share-btn';
   const sbF = decl(VIEWER, sb, 'font');
   const sbPad = 2 * rem(side(decl(VIEWER, sb, 'padding'), 1), a);
   const sbGap = rem(decl(VIEWER, sb, 'gap'), a);
   const sbTrack = em(decl(VIEWER, sb, 'letter-spacing'));
-  const share = sbPad + rem(css('.cx-replay__share-btn .cx-ico', 'width'), a) + sbGap + width('Share', sbF, sbTrack, a)
-    + rem(side(css('.cx-replay__share', 'gap'), 1), a)
-    + sbPad + rem(css('.cx-replay__share-time::before', 'width'), a) + sbGap + width('Include time', sbF, sbTrack, a);
+  const share = sbPad + rem(css('.cx-replay__share-btn .cx-ico', 'width'), a) + sbGap + width('Share', sbF, sbTrack, a);
   const keys = 2 * rem(side(css('.cx-replay__keys-open', 'padding'), 1), a)
     + width('Keys', css('.cx-replay__keys-open', 'font'), em(css('.cx-replay__keys-open', 'letter-spacing')), a);
   const shareRow = share + rem(side(headGap, 1), a) + keys;

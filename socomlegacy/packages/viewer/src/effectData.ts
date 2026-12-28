@@ -46,7 +46,7 @@ export interface EffectData {
   programs: EffectProgram[];
   models: EffectModelData[];
   textures: [string, EffectTexture][];
-  /** Textures the programs name that neither library holds. */
+  /** Textures the programs name that no library holds (the common ones, the map's own, a donor's own). */
   absent: string[];
   /** SOILS names by the polygon's material byte (the engine's `UNKNOWN` 0 and `PARTICLE_SYSTEM` 1 first). */
   materials: string[];
@@ -66,8 +66,11 @@ export interface EffectData {
    * waterfalls' spray, the snow and rain about the camera, the bugs.
    */
   ambient: string[];
-  /** The scene nodes those name, by name: their world matrices (16 floats, three's element order). */
-  sceneNodes: [string, number[]][];
+  /**
+   * The scene nodes those name, by name: their world matrices (16 floats, three's element order), each its own
+   * sixteen-float buffer: posted as a typed array, never a plain one (XBOX-PERF piece 3, ./postedKinds).
+   */
+  sceneNodes: [string, Float32Array][];
   /** `zweapon.rdr`'s `HitAnimName` by weapon (`InternalName`). */
   hitAnims: [string, string][];
   /** Zero-muzzle, model-less scripted rounds, read from ZWEAPON; research 332 section 7. No gameplay authority here. */
@@ -78,6 +81,14 @@ export interface EffectData {
 }
 
 const why = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/**
+ * An animation's effect program with each node reference's search mode by index (`./effects` `SearchedProgram`; research
+ * 91 section 23.2, PR 1103's review): `ZAnimNodeRef.search`, the record's bits 19-21 (`FUN_0026f4e0` D:L118201,
+ * D:L118216) -- whether a run rooted on a body may look for a reference the body does not hold in the world.
+ */
+const searchedProgram = (a: Parameters<typeof decodeEffectProgram>[0]): EffectProgram =>
+  Object.assign(decodeEffectProgram(a), { nodeSearch: a.nodeRefs.map((r) => r.search) });
 
 /** The texture names a program draws (its particle sources'). */
 function programTextures(p: EffectProgram): string[] {
@@ -98,7 +109,7 @@ export async function effectProgramsFromDisc(source: AssetSource, mapPath: strin
     try {
       const zar = Zar.parse(await readZdbMember(source, mapPath, archiveName));
       for (const set of parseAnimSets(zar).sets) for (const a of set.anims) {
-        const p = decodeEffectProgram(a);
+        const p = searchedProgram(a);
         if (archiveName === 'MZANIM.ZAR') mission.push(p);
         if (seen.has(a.name.toLowerCase())) continue;
         seen.add(a.name.toLowerCase());
@@ -116,7 +127,8 @@ export interface EffectBorrow { path: string; names: readonly string[] }
  * Reads a map's effect data off `source`. `borrow` (the owner, 2026-11-06; a browser adaptation, FG.R2 -- the forge's
  * game type over a map of another, as `./soundData` `cuesFrom`): effect programs the map's own sets lack, by name, read
  * off another map's mission set -- the detonation's `base_explosion1` (`FUN_002c1c30` D:L163920) lives in a Demolition
- * or Breach map's own `MZANIM.ZAR`, not the common set; its bitmaps are the common libraries' (EFFE, ALPH).
+ * or Breach map's own `MZANIM.ZAR`, not the common set; its bitmaps are the common libraries' (EFFE, ALPH), the map's
+ * own, or -- one held only by the donor (MP82's `snow_falling`'s `effect_snow*.tif`) -- the donor map's own library.
  * Several donors may lend (the owner, 2026-11-10: a switch's effect from any map, `./forge/scriptAssets`), each in turn.
  */
 export async function effectsFromDisc(source: AssetSource, mapPath: string, archive: string, borrow?: EffectBorrow | readonly EffectBorrow[]): Promise<EffectData> {
@@ -139,7 +151,7 @@ export async function effectsFromDisc(source: AssetSource, mapPath: string, arch
           const key = a.name.toLowerCase();
           if (seen.has(key)) continue;
           seen.add(key);
-          programs.push(decodeEffectProgram(a));
+          programs.push(searchedProgram(a));
           if (archiveName === 'MZANIM.ZAR' && (a.params.flags & 3) === 1) autoStart.push(a.name);
           if (LENS_ANIMS.includes(a.name)) {
             // The command's bytes out of the animation's `Seq_Data` (the ambience's walk reads its commands the same way).
@@ -255,14 +267,8 @@ export async function effectsFromDisc(source: AssetSource, mapPath: string, arch
   const quiet = async (suffix: string): Promise<Uint8Array | null> => {
     try { return await readZdbMember(source, mapPath, suffix); } catch { return null; }
   };
-  // The effect libraries first, then the map's own (a mission's ambient effects draw its own bitmaps: Blizzard's
-  // `effect_snow*.tif`, Shadow Falls' butterflies), each against its own palettes.
-  for (const lib of [...EFFECT_TEXTURE_LIBS, archive, 'CLIB', 'FLIB']) {
-    if (left.size === 0) break;
-    const own = EFFECT_TEXTURE_LIBS.includes(lib);
-    const txr = own ? await member(`${lib}_TXR.ZED`) : await quiet(`${lib}_TXR.ZED`);
-    const pal = own ? await member(`${lib}_PAL.ZED`) : await quiet(`${lib}_PAL.ZED`);
-    if (!txr || !pal) continue;
+  // Decodes the textures still `left` out of one library (`<lib>_TXR.ZED`), against its own palettes (`<lib>_PAL.ZED`).
+  const decodeLibrary = (lib: string, txr: Uint8Array, pal: Uint8Array): void => {
     try {
       const zar = Zar.parse(txr);
       const palettes = PaletteTable.fromZars([Zar.parse(pal)]);
@@ -280,14 +286,39 @@ export async function effectsFromDisc(source: AssetSource, mapPath: string, arch
         } catch (e) { missing.push(`${name}: ${why(e)}`); }
       }
     } catch (e) { missing.push(`${lib}_TXR.ZED: ${why(e)}`); }
+  };
+  // The effect libraries first, then the map's own (a mission's ambient effects draw its own bitmaps: Blizzard's
+  // `effect_snow*.tif`, Shadow Falls' butterflies), each against its own palettes.
+  for (const lib of [...EFFECT_TEXTURE_LIBS, archive, 'CLIB', 'FLIB']) {
+    if (left.size === 0) break;
+    const own = EFFECT_TEXTURE_LIBS.includes(lib);
+    const txr = own ? await member(`${lib}_TXR.ZED`) : await quiet(`${lib}_TXR.ZED`);
+    const pal = own ? await member(`${lib}_PAL.ZED`) : await quiet(`${lib}_PAL.ZED`);
+    if (txr && pal) decodeLibrary(lib, txr, pal);
   }
-  // A texture neither library holds (`fire_very_large`'s `fire101.tif`, a mission's): its particles draw untextured.
+  // A browser adaptation (FG.R2; the owner, 2026-12-19, of the snow placed on a fan map drawing as grey squares: "oh
+  // yeah do the snowflake too"): a lent program's bitmaps held only in its donor map's own library (MP82's
+  // `snow_falling` draws `effect_snow*.tif` out of `MP82_TXR.ZED`) are read there, each donor in turn, against the
+  // donor's own palettes. Searched after this map's own and the common libraries, which keep precedence; with no
+  // borrow (every retail map, the test room) nothing more is read.
+  for (const lend of lends) {
+    if (left.size === 0) break;
+    const donor = (lend.path.split(/[\\/]/).pop() ?? '').replace(/\.ZDB$/i, '');
+    if (!donor || donor.toLowerCase() === archive.toLowerCase()) continue;
+    const read = async (suffix: string): Promise<Uint8Array | null> => {
+      try { return await readZdbMember(source, lend.path, suffix); } catch { return null; }
+    };
+    const txr = await read(`${donor}_TXR.ZED`), pal = await read(`${donor}_PAL.ZED`);
+    if (txr && pal) decodeLibrary(`${lend.path} ${donor}`, txr, pal);
+  }
+  // A texture no library holds -- the effect libraries, the map's own, CLIB, FLIB, a donor's own (`fire_very_large`'s
+  // `fire101.tif`, a mission's): its particles draw untextured.
   const absent = [...left];
 
   // The ambient effects and the scene nodes they sit at (the map's graph: the emitters' way, `./soundData`).
   const byName = new Map(programs.map((p) => [p.name.toLowerCase(), p]));
   const ambient = ambientOf(programs, autoStart);
-  const sceneNodes: [string, number[]][] = [];
+  let sceneNodes: [string, Float32Array][] = [];
   const wantedNodes = new Set<string>();
   for (const n of ambient) for (const node of byName.get(n.toLowerCase())?.nodes ?? []) if (node !== 'NA' && node !== 'camera') wantedNodes.add(node);
   if (wantedNodes.size > 0) {
@@ -296,13 +327,28 @@ export async function effectsFromDisc(source: AssetSource, mapPath: string, arch
       try {
         const graph = parseSceneGraph(Zar.parse(geo));
         applyR0004MapPatch(graph, archive);   // LATER 707 (research 383): a node r0004 moves, its effect with it
-        for (const inst of flattenScene(graph)) {
-          if (wantedNodes.has(inst.node.name) && !sceneNodes.some(([n]) => n === inst.node.name)) sceneNodes.push([inst.node.name, Array.from(inst.world)]);
-        }
+        sceneNodes = sceneNodesOf(flattenScene(graph), wantedNodes);
       } catch (e) { missing.push(`${archive}_GEO.ZED: ${why(e)}`); }
     }
   }
   return { archive, programs, models, textures, absent, materials, defaultMaterial, marks, footprints, ambient, sceneNodes, hitAnims, scriptWeapons, lenses, missing };
+}
+
+/**
+ * The scene nodes the ambient effects sit at (`EffectData.sceneNodes`): the first instance of each wanted node, in the
+ * scene walk's order, with its world matrix. Split out of `effectsFromDisc` (XBOX-PERF piece 3) so the posted shape is
+ * tested without the disc (test/postedKinds.test.ts). Each matrix is `world.slice()`, a fresh sixteen-float buffer: a
+ * structured clone of a view would clone its whole underlying buffer (flattenScene's `world` is its own sixteen floats
+ * today, `multiply`'s new Float32Array(16); the slice keeps the posted node apart from the instance whatever it is a
+ * view of). The page's `Matrix4.fromArray` reads the same float32 values `Array.from` had widened to doubles before:
+ * the same doubles reach the matrix.
+ */
+export function sceneNodesOf(instances: Iterable<{ node: { name: string }; world: Float32Array }>, wanted: ReadonlySet<string>): [string, Float32Array][] {
+  const out: [string, Float32Array][] = [];
+  for (const inst of instances) {
+    if (wanted.has(inst.node.name) && !out.some(([n]) => n === inst.node.name)) out.push([inst.node.name, inst.world.slice()]);
+  }
+  return out;
 }
 
 /** The control-flow ops a camera-state program may hold besides its camera commands (`ambientOf`). */

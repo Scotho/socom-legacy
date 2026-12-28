@@ -13,6 +13,13 @@ export interface CombatActions {
    * the standard page's `../matchLanes` `LaneParts.useOffered` (an inline rule there, not an importable function).
    */
   useOffered?(): boolean;
+  /**
+   * The page's focus gone or the page hidden (a browser adaptation; the console has no such case): a grenade held on the
+   * trigger is let go with no throw (`GrenadeCore.cancelMenuHold`). Asked by `bindPrototypeCombat`'s two handlers, never by
+   * `suspend`: a lost pad suspends too, and there the original reads the let-go and throws (`FUN_002f7920` zeroes a missing
+   * pad's buttons, r4 D4:L200028-200060).
+   */
+  cancelHold?(): void;
 }
 const pressLanes = ['reload', 'swap1', 'swap2', 'zoom', 'zoomOut', 'fireMode'] as const;
 type PressLane = typeof pressLanes[number];
@@ -41,6 +48,8 @@ export class PrototypeCombatInput {
     for (const lane of pressLanes) this.blocked.add(lane);
     this.fireMode.flush(false); this.trigger();
   }
+  /** The canvas or the window lost focus, or the page is hidden: no throw, then everything let go. */
+  focusLost() { this.actions.cancelHold?.(); this.suspend(); }
   pointer(on: boolean, enabled: boolean) {
     if (!enabled) { this.suspend(); return; }
     this.mouse = on;
@@ -94,8 +103,8 @@ export function bindPrototypeCombat(canvas: HTMLCanvasElement, input: PrototypeC
   const up = (event: PointerEvent) => { if (event.button === 0) input.pointer(false, enabled()); };
   const key = (event: KeyboardEvent) => { if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && input.key(event.code, enabled())) event.preventDefault(); };
   const menu = (event: Event) => event.preventDefault();
-  const blur = () => input.suspend();
-  const visibility = () => { if (document.hidden) input.suspend(); };
+  const blur = () => input.focusLost();
+  const visibility = () => { if (document.hidden) input.focusLost(); };
   canvas.addEventListener('pointerdown', down); window.addEventListener('pointerup', up);
   canvas.addEventListener('keydown', key); canvas.addEventListener('blur', blur); window.addEventListener('blur', blur);
   canvas.addEventListener('contextmenu', menu);

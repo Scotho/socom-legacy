@@ -18,9 +18,10 @@ export function roundScreensElapsed(screens: RoundPresentation | null, now: numb
 
 /** NetPage's existing screen projection. The last server-named screen stays up
  * until the next round event (research 315 §13); round lists use round counters,
- * GAME COMPLETE uses totals (research 216 §8). No render/backend dependencies. */
+ * GAME COMPLETE uses totals (research 216 §8). No render/backend dependencies.
+ * `roundScore`: ROUND-SCREEN-SCORE's numbers on (`./roundScore`, a browser adaptation); absent, none. */
 export function roundScreenAt(screens: RoundPresentation | null, elapsed: number | null,
-  rows: readonly ScoreRow[], self: number, timePlayed: number): RoundScreen | null {
+  rows: readonly ScoreRow[], self: number, timePlayed: number, roundScore = false): RoundScreen | null {
   if (!screens || elapsed === null || elapsed < 0) return null;
   let t = elapsed;
   for (let i = 0; i < screens.list.length; i++) {
@@ -37,7 +38,7 @@ export function roundScreenAt(screens: RoundPresentation | null, elapsed: number
           ? { kills: r.roundKills, deaths: r.roundDeaths, score: r.roundScore } : {}) })).filter(onBoard);
       const you = rows.find(r => r.id === self);
       return { kind: item.screen, secondsLeft: Math.max(0, item.seconds - t), elapsed: t,
-        winner: screens.winner, wins: screens.wins, rows: listed,
+        winner: screens.winner, wins: screens.wins, ...(roundScore ? { roundScore } : {}), rows: listed,
         you: you ? yourStatsOf(you, screens.stats?.[self]) : null, timePlayed };
     }
     t -= item.seconds;

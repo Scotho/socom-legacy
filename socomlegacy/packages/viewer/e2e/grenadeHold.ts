@@ -1,4 +1,4 @@
-import { stepThrowPower, THROW_PARAMS, THROW_POWER_RISE } from '@s2u/scene';
+import { stepThrowPower, throwAnim, THROW_PARAMS, THROW_POWER_RISE, type ThrowStance } from '@s2u/scene';
 
 /**
  * The grenade-flow spec's hold measure -- a test instrument (a browser adaptation, product track): it reads the spec's
@@ -51,7 +51,10 @@ export interface Hold {
   stepCapS: number;
   /** The trace's median frame interval, ms (the host's pace; reported). */
   frameMs: number;
-  /** The longest probe interval among the counted frames, ms (`t_k - t_(k-1)`): a stall inside the hold. */
+  /**
+   * The longest probe interval inside the counted hold's high bracket, ms (`t_k - t_(k-1)` over each run's counted frames
+   * and the interval before its first, which that frame's counted time can span; #1086): a stall inside the hold.
+   */
   longestFrameMs: number;
   /** The power the bracket allows. */
   powerLow: number;
@@ -86,10 +89,11 @@ export function measureHold(frames: readonly HoldFrame[], thrownPower: number): 
     const before = frames[i - 1]!, end = frames[j]!;
     if (first < 0) first = i;
     counted += j - i + 1;
-    for (let k = i; k <= j; k++) {
-      longest = Math.max(longest, k >= 2 ? frames[k]!.t - frames[k - 2]!.t : Infinity);
-      longestFrameMs = Math.max(longestFrameMs, frames[k]!.t - frames[k - 1]!.t);
-    }
+    for (let k = i; k <= j; k++) longest = Math.max(longest, k >= 2 ? frames[k]!.t - frames[k - 2]!.t : Infinity);
+    // #1086: the stall measure spans the high bracket (`t_(i-2)` to `t_j`): the run's first frame was credited
+    // `now_i - now_(i-1)`, and `now_(i-1)` may lie anywhere after `t_(i-2)` -- a stall in the frame before, after its clock
+    // read, is this run's though no counted frame's own interval shows it. With no sample `i-2`, unbounded.
+    for (let k = i - 1; k <= j; k++) longestFrameMs = Math.max(longestFrameMs, k >= 1 ? frames[k]!.t - frames[k - 1]!.t : Infinity);
     // LATER 1302: the first run's first raising frame may be mostly the hold's dead time from the press (two game frames,
     // `THROW_POWER_DEAD_FRAMES_READING`), its chase only the part past them: the low bound leaves that frame out.
     low += Math.max(0, frames[j - 1]!.t - (i === first ? frames[i]!.t : before.t)) / 1000;   // a one-frame first run: 0
@@ -111,15 +115,21 @@ export function shorterHold(short: Hold, full: Hold): boolean {
 }
 
 /**
- * The short hold must be measurably the shorter: none of its counted frames stalled past `FAST_FRAME_MS`. Then a short
- * hold as long as the full one is the release's own delay, not the host (the review's F1); one stall inside the hold (a
- * first-use compile, a late touch) waives it, as the median frame did not (the re-review's finding).
+ * The short hold must be measurably the shorter: no probe interval its counted time can span stalled past
+ * `FAST_FRAME_MS` (`longestFrameMs`). Then a short hold as long as the full one is the release's own delay, not the host
+ * (the review's F1); one stall inside the hold (a first-use compile, a late touch) waives it, as the median frame did not
+ * (the re-review's finding) -- the frame before the first counted one included (#1086: a stall there was credited to the
+ * hold and missed, and the separation demanded of a bracket that held it).
  */
 export function mustSeparate(short: Hold): boolean {
   return short.counted > 0 && short.longestFrameMs <= FAST_FRAME_MS;
 }
 
-/** The hold was too short to reach the toss threshold whatever the frames' steps: its throw must be a toss. */
-export function mustToss(h: Hold): boolean {
-  return h.counted > 0 && h.powerHigh < THROW_PARAMS.tossPowerThreshold;
+/**
+ * The hold was too short to reach the toss threshold whatever the frames' steps, and the game has a toss for the stance
+ * (its own chooser, `throwAnim`, the aim level): the throw must be a toss. A crouched thrower standing still has one clip at
+ * any power, so a short crouched hold owes none (#1086: it was demanded there, and six of ten slow runs failed on it).
+ */
+export function mustToss(h: Hold, stance: ThrowStance): boolean {
+  return h.counted > 0 && h.powerHigh < THROW_PARAMS.tossPowerThreshold && throwAnim(h.powerHigh, 0, stance).toss;
 }

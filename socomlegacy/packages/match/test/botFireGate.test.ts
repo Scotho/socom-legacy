@@ -10,7 +10,7 @@ import { botRaise } from '../src/bots/matchBots';
 
 /**
  * LATER 1147 (research 443 §1-§2; reading, pending review): the room's gate re-derived for the page's rounds at kit steps
- * (`FIRE_SCHEDULE_SLACK_ADAPTATION` kept at 2, one tick enough for the page's honest rounds; `../../viewer/src/net/fireGate`)
+ * (`FIRE_SCHEDULE_SLACK_ADAPTATION` kept at 2; `../../viewer/src/net/fireGate`)
  * refuses none of the CPU seats' rounds, at today's slack or at the one a tightening would take. The original's AI
  * bypasses the pad layer (`FUN_00597810` D:L428041, D:L454390-454420: ctrl+0x118 0 -> 2 on its first call), and the port's bots fire through
  * `BotFirePolicy` (OBF-19: the console's frames counted on the room's tick, each round on the tick at or after its moment,

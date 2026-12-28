@@ -52,6 +52,9 @@ function clock(): { every: (ms: number, fn: () => void) => () => void; after: (m
 }
 const flush = async (): Promise<void> => { for (let i = 0; i < 10; i++) await Promise.resolve(); await new Promise((r) => setTimeout(r, 0)); };
 
+/** fetch's mode that sends the cookies. */
+const INCLUDE = 'include' as const;
+
 describe('the modern session store', () => {
   beforeEach(() => { sessionStorage.clear(); localStorage.clear(); });
   afterEach(() => { sessionStorage.clear(); localStorage.clear(); });
@@ -84,7 +87,7 @@ describe('the modern session store', () => {
     expect(f.calls).toHaveLength(1);
     expect(f.calls[0]!.url).toBe(`${BASE}/account/login`);
     expect(f.calls[0]!.init.method).toBe('POST');
-    expect(f.calls[0]!.body).toEqual({ name, password, savePassword: false });
+    expect(f.calls[0]!.body).toEqual({ name, password, savePassword: false, rolling: true });
   });
 
   it.each([
@@ -145,7 +148,7 @@ describe('the modern session store', () => {
   it('NAMES-MIDDLE (MU_NAME_CHARACTERS_ADAPTATION): a name central would refuse is said at once, naming its characters, and nothing is sent', async () => {
     const f = fakeFetch({});
     const s = createSession(fetchAccountService(BASE, f.fetch), clock());
-    const r = await s.create({ name: 'Craig\u200b\u0430', password: gen('p') });
+    const r = await s.create({ name: 'Scotho\u200b\u0430', password: gen('p') });
     expect(r.ok).toBe(false);
     expect(s.error()).toMatchObject({ code: 'name-characters', status: null });
     expect(s.error()!.message).toContain('U+200B');
@@ -251,21 +254,20 @@ describe('the modern session store', () => {
     expect(localStorage.length).toBe(0);
     for (let i = 0; i < sessionStorage.length; i++) expect(sessionStorage.key(i)!.startsWith(SESSION_STORAGE_KEY)).toBe(false);
     expect(document.cookie).toBe(cookieBefore);
-    expect(f.calls[0]!.init.credentials).toBe('omit');
+    expect(f.calls[0]!.init.credentials).toBe(INCLUDE);                 // ROLLING-SIGN-IN: for the renewal cookie, `rolling`
   });
 
-  it('OT.R61: Remember me is on (MU_REMEMBER_ME_ENABLED), but a session made without a remember service remembers nothing: savePassword false, omitted', async () => {
+  it('OT.R61: Remember me is on (MU_REMEMBER_ME_ENABLED), but a session made without a remember service remembers nothing: savePassword false', async () => {
     expect(MU_REMEMBER_ME_ENABLED).toBe(true);
     const f = fakeFetch({ '/account/login': [{ body: { status: 0, ticket: gen('t') } }] });
     const s = createSession(fetchAccountService(BASE, f.fetch), clock());
     expect(s.remembers()).toBe(false);
     await s.signIn({ name: gen('n'), password: gen('p'), remember: true });
     expect(f.calls[0]!.body!['savePassword']).toBe(false);
-    expect(f.calls[0]!.init.credentials).toBe('omit');
+    expect(f.calls[0]!.init.credentials).toBe(INCLUDE);                 // ROLLING-SIGN-IN: for the renewal cookie, `rolling`
   });
 
   /** OT.R61 (PERSONA-PERSIST (a)): a session over the three services `pageSession` builds (`AccountRequestOptions`). */
-  const INCLUDE = 'include' as const;
   const threeServices = (f: ReturnType<typeof fakeFetch>) => createSession(fetchAccountService(BASE, f.fetch), {
     ...clock(), services: {
       remember: fetchAccountService(BASE, f.fetch, undefined, undefined, { credentials: INCLUDE }),
@@ -273,7 +275,7 @@ describe('the modern session store', () => {
     },
   });
 
-  it('OT.R61: ticked, the remember service (step 1: savePassword true, included); unticked, the plain one (savePassword false, omitted)', async () => {
+  it('OT.R61: ticked, the remember service (step 1: savePassword true, included); unticked, the plain one (savePassword false)', async () => {
     const f = fakeFetch({ '/account/login': [{ body: { status: 0, ticket: gen('t') } }, { body: { status: 0, ticket: gen('t') } }] });
     const s = threeServices(f);
     expect(s.remembers()).toBe(true);
@@ -284,7 +286,7 @@ describe('the modern session store', () => {
     await s.signOut();
     await s.signIn({ name: 'a', password: pw });
     const ins = f.calls.filter((c) => c.url.endsWith('/account/login'));
-    expect(ins.map((c) => [c.init.credentials, c.body!['savePassword']])).toEqual([['include', true], ['omit', false], ['omit', false]]);
+    expect(ins.map((c) => [c.init.credentials, c.body!['savePassword']])).toEqual([['include', true], ['include', false], ['include', false]]);
   });
 
   it('OT.R61: the quick sign-in is one request, no password, the credentials included (step 2); -978 is said as a wrong password with its status', async () => {
@@ -296,7 +298,7 @@ describe('the modern session store', () => {
     const r = await s.quickSignIn!('a');
     expect(r.ok ? null : [r.error.code, r.error.status]).toEqual(['bad-password', MEDIUS_STATUS.InvalidPassword]);
     const ins = f.calls.filter((c) => c.url.endsWith('/account/login'));
-    expect(ins.map((c) => [c.init.credentials, c.body])).toEqual([['include', { name: 'a', savePassword: true }], ['include', { name: 'a', savePassword: true }]]);
+    expect(ins.map((c) => [c.init.credentials, c.body])).toEqual([['include', { name: 'a', savePassword: true, rolling: true }], ['include', { name: 'a', savePassword: true, rolling: true }]]);
     // A session without the remember service tries none.
     const g = fakeFetch({});
     expect((await createSession(fetchAccountService(BASE, g.fetch), clock()).quickSignIn!('a')).ok).toBe(false);
@@ -445,10 +447,10 @@ describe('the modern session store, state by state (MU2-2)', () => {
   beforeEach(() => { sessionStorage.clear(); localStorage.clear(); });
 
   it.each([
-    ['login', 429, { status: MEDIUS_STATUS.LoginFailed }, 'failed', MEDIUS_STATUS.LoginFailed],
+    ['login', 429, { status: MEDIUS_STATUS.LoginFailed }, 'too-many', MEDIUS_STATUS.LoginFailed],
     ['login', 403, undefined, 'failed', MEDIUS_STATUS.Fail],
     ['login', 400, undefined, 'failed', MEDIUS_STATUS.Fail],
-    ['create', 429, { status: MEDIUS_STATUS.RegistrationFailed }, 'not-accepted', MEDIUS_STATUS.RegistrationFailed],
+    ['create', 429, { status: MEDIUS_STATUS.RegistrationFailed }, 'too-many', MEDIUS_STATUS.RegistrationFailed],
     ['create', 403, undefined, 'create-failed', MEDIUS_STATUS.Fail],
     ['create', 400, undefined, 'create-failed', MEDIUS_STATUS.Fail],
   ] as const)('/account/%s answered HTTP %i: read as the status its body carries, else MediusFail; signed out, nothing more sent', async (route, http, body, code, status) => {

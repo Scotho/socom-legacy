@@ -59,8 +59,8 @@ class FakeSocket implements WebSocketLike {
 }
 
 const seat = (id: number, name: string, team: 'seal' | 'terrorist' | null, host = false) => ({ id, name, team, ready: false, host, readyIn: 0 });
-const welcome = (id: number, team: 'seal' | 'terrorist'): ServerEvent => ({
-  type: 'welcome', id, version: 11, map: 'MP72', tick: 0, role: 'player', team, queue: 0, name: id === 1 ? 'Guest-1' : 'Guest-2',
+const welcome = (id: number, team: 'seal' | 'terrorist' | null): ServerEvent => ({
+  type: 'welcome', id, version: 11, map: 'MP72', tick: 0, role: team ? 'player' : 'spectator', team, queue: team ? 0 : 1, name: id === 1 ? 'Guest-1' : 'Guest-2',
   players: [], rules: 'classic', round: 0, rounds: 3, ghost: false,
 } as unknown as ServerEvent);
 
@@ -240,6 +240,17 @@ describe('FORGE lobby session: the events routed as GameSocketHost routes the ga
     const deps = lobby.deps(document, () => { closes++; });
     return { ...s, lobby, deps, closes: () => closes };
   };
+
+  it('a seat promoted in the lobby hands the match a player\'s welcome, one demoted a spectator\'s', () => {
+    const { sock, lobby } = session();
+    sock.emit(welcome(3, null));
+    sock.emit({ type: 'promoted', team: 'seal', ghost: false });
+    expect(lobby.handOff()!.welcome).toMatchObject({ id: 3, role: 'player', team: 'seal' });
+    const back = session();
+    back.sock.emit(welcome(3, 'seal'));
+    back.sock.emit({ type: 'demoted', position: 2 });
+    expect(back.lobby.handOff()!.welcome).toMatchObject({ id: 3, role: 'spectator', team: null, queue: 2 });
+  });
 
   it('welcome, gameLobby and chat reach the popup\'s seam; its requests reach the socket', () => {
     const { sock, deps } = session();
@@ -494,7 +505,7 @@ describe('FG-38: the guest\'s pass, in memory only', () => {
 
   it('FG-28\'s refusals in words of their own (limited 429, full and names 503), at the join and at the create', async () => {
     const words: string[] = [];
-    for (const [status, refused] of [[429, 'limited'], [503, 'full'], [503, 'names']] as const) {
+    for (const [status, refused] of [[429, 'limited'], [503, 'full'], [503, 'names'], [403, 'closed']] as const) {
       const j = await askGuest(BASE, 'L1', fakeFetch([{ status, body: { refused } }]).fetch);
       const c = await createLobby(BASE, 'BOXES', layout(), null, fakeFetch([{ status, body: { refused } }]).fetch);
       if (j.ok || c.ok) throw new Error('answered');
@@ -502,7 +513,7 @@ describe('FG-38: the guest\'s pass, in memory only', () => {
       expect(c.words).toBe(j.words);
       words.push(j.words);
     }
-    expect(new Set(words).size).toBe(3);
+    expect(new Set(words).size).toBe(4);
     expect(words[0]).toMatch(/guest/i);
     // The lobbies' own 503 (no guest refusal in the body) keeps its words.
     const lobbies = await createLobby(BASE, 'BOXES', layout(), null, fakeFetch([{ status: 503 }]).fetch);
@@ -1036,6 +1047,37 @@ describe('H460 fix 2: the session takes the client back after a full game', () =
     expect(lines).toEqual([{ from: 'Guest-2', text: 'again', team: false }]);
     deps.send('lobbyReady');
     expect(sock.sent.at(-1)).toEqual({ type: 'lobbyReady' });
+  });
+
+  it.each([
+    ['given a seat during the match', null, { type: 'promoted', team: 'seal', ghost: false }, { role: 'player', team: 'seal', queue: 0 }],
+    ['moved out for idling during it', 'terrorist', { type: 'demoted', position: 2 }, { role: 'spectator', team: null, queue: 2 }],
+  ] as const)('somebody %s: the next match is handed the welcome of the seat they have, with nothing of the last round', (_how, team, change, seatNow) => {
+    const { sock, lobby } = session();
+    sock.emit({ ...welcome(3, team), ghost: true, phase: 'live', startTick: 900, decided: true } as unknown as ServerEvent);   // came in mid-round
+    sock.emit(view(true));
+    const h = lobby.handOff()!;
+    expect(h.welcome).toMatchObject({ role: team ? 'player' : 'spectator', ghost: true });
+    sock.emit(change as unknown as ServerEvent);                          // heard by the match's client alone
+    sock.emit(gameOver);
+    const back = view(false);
+    sock.emit(back);
+    lobby.resume(h.client, back);
+    sock.emit(view(true));
+    const next = lobby.handOff()!;
+    expect(next.welcome).toMatchObject({ id: 3, ...seatNow, ghost: false, phase: 'waiting' });
+    expect(next.welcome).not.toHaveProperty('startTick');
+    expect(next.welcome).not.toHaveProperty('decided');
+    expect(next.events[0]).toBe(next.welcome);
+  });
+
+  it('a match that ended while its page was still loading: the next one is handed nothing of the last round either', () => {
+    const { sock, lobby } = session();
+    sock.emit({ ...welcome(3, 'seal'), ghost: true, phase: 'live', startTick: 900 } as unknown as ServerEvent);
+    sock.emit(view(true));
+    sock.emit(view(false));                                               // no hand-off between the two
+    sock.emit(view(true));
+    expect(lobby.handOff()!.welcome).toMatchObject({ id: 3, role: 'player', team: 'seal', ghost: false, phase: 'waiting' });
   });
 
   // H460 fix round 3 (the fresh review's finding 2): `resume` rebinds the client to the lobby's idle walk, as the

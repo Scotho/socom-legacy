@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  askRoomPass, GAME_RETOKEN_WAIT_MS_ADAPTATION, hostedRoom, isPinnedRoomDoor, pinnedRoomDoor, roomKeyOf, ownOriginRoomSocket, roomPathOf, startRoomJoin,
+  askRoomPass, GAME_RETOKEN_WAIT_MS_ADAPTATION, hostedRoom, isPinnedRoomDoor, pinnedRoomDoor, roomKeyOf, ownOriginRoomSocket, roomPathOf, roomRefusalLine, startRoomJoin,
   type RoomSeat, type RoomSeatProvider,
 } from '../src/connectHost';
 
@@ -73,11 +73,12 @@ describe('SA-7h S5: which rooms ask a pass (roomKeyOf, hostedRoom, ownOriginRoom
     expect(roomKeyOf('M01', 'classic')).toBeNull();
   });
 
-  // LATER 229: the page keys by the rules the room will play (`playedRules`, LATER 153: respawn is SUPPRESSION's alone,
-  // FUN_002a7560 D:L149405-149431), as the server keys its rooms (LATER 212) -- the map's type the page's own read of the
-  // mission list (`kitGameType`). A respawn page on a type 1-4 map looks for the classic room it shares.
-  it("LATER 229: a respawn page on a type 1-4 map asks the classic room's key; on SUPPRESSION (5), or a map off the list, none", () => {
-    for (const type of [1, 2, 3, 4] as const) expect(roomKeyOf('MP2', 'respawn', type), String(type)).toBe(ROOM);
+  // LATER 229: the page keys by the rules the room will play (`playedRules`; since OT.R282 a respawn page plays respawn on every
+  // multiplayer map, so it shares no classic room; *was* SUPPRESSION's alone, FUN_002a7560 D:L149405-149431),
+  // as the server keys its rooms (LATER 212) -- the map's type the page's own read of the mission list (`kitGameType`).
+  it('LATER 229, OT.R282: a respawn page asks no classic room on a map of any type, or off the list; a classic page asks it', () => {
+    for (const type of [1, 2, 3, 4] as const) expect(roomKeyOf('MP2', 'respawn', type), String(type)).toBeNull();
+    for (const type of [1, 2, 3, 4] as const) expect(roomKeyOf('MP2', 'classic', type), String(type)).toBe(ROOM);
     expect(roomKeyOf('MP2', 'respawn', 5)).toBeNull();
     expect(roomKeyOf('MP2', 'respawn', undefined)).toBeNull();
     expect(roomKeyOf('MP2', 'classic', 5)).toBe(ROOM);
@@ -143,12 +144,15 @@ describe('SA-7h S5: the room pass (askRoomPass)', () => {
       [{ status: 503 }, { kind: 'refused', why: 'unavailable' }],
       [{ status: 400 }, { kind: 'refused', why: 'rejected' }],
       [{ status: 403 }, { kind: 'refused', why: 'rejected' }],
+      [{ status: 403, body: { refused: 'closed' } }, { kind: 'refused', why: 'closed' }],
+      [{ status: 403, body: 'closed' }, { kind: 'refused', why: 'rejected' }],
       [{ status: 401 }, { kind: 'refused', why: 'rejected' }],
       [{ status: 418 }, { kind: 'refused', why: 'rejected' }],
       [{ status: 429 }, { kind: 'failed' }],                     // rate limited: transient, the backoff's
       [{ status: 500 }, { kind: 'failed' }],
       ['throw', { kind: 'failed' }],
     ];
+    expect(roomRefusalLine('closed')).toBe('these rooms are closed on this server');
     for (const [a, want] of cases) {
       const c = central([() => a]);
       expect(await askRoomPass({ base: BASE, room: ROOM, name: 'Kilo', devDoors: false, fetch: c.fetch }), JSON.stringify(a)).toEqual(want);

@@ -20,7 +20,7 @@ const drawn = vi.hoisted(() => ({ item: 'rifle', mounts: null as { rifle: string
 vi.mock('../src/bodyView', () => ({ buildBody: () => ({ group: new Group(), dispose: () => {} }) }));
 vi.mock('../src/play', () => ({ Play: class {
   stopVictory() {}
-  setBody() {} setFlyToggle() {} setClips() {} setWeaponInput() {} setAnimSet() {}
+  setBody() {} setShadeMap() {} setFlyToggle() {} setClips() {} setWeaponInput() {} setAnimSet() {}
   setItem(item: string) { drawn.item = item; }
   setMounts(m: { rifle: string; pistol: string }) { drawn.mounts = { ...m }; }
   setWeapon() {} setSidearm() {} addPoseLayer() {} motionSource() { return null; } onEvent() {} frame() {}

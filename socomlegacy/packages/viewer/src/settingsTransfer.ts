@@ -1,5 +1,5 @@
 /**
- * LATER 1795 SETTINGS-IMPORT-EXPORT (the owner, Craig, 2026-11-29: "add a new feature to import or export settings. All
+ * LATER 1795 SETTINGS-IMPORT-EXPORT (the owner, Scotho, 2026-11-29: "add a new feature to import or export settings. All
  * settings from a player account including all graphics settings and all bindings ... this excludes mods, but all
  * launcher and game settings."; product track, a browser adaptation with no original -- it never changes what the game
  * does): Options > System's Export settings and Import settings, over one file.
@@ -30,7 +30,7 @@ import { COD_MODERN_CHOSEN_KEY } from './controllerModern';
 import { OVERLAY_BUTTON_KEY, OVERLAY_MAX_BUTTON } from './overlayButtonSetting';
 import { PAD_SELECTION_KEY } from './setupPad';
 import { AUTO_STEP_UP_KEY, parseController, parseStanceSplit, SETUP_KEY, STANCE_MODE_KEY, STANCE_SPLIT_KEY, VIEWER_LOOK_KEY } from './startupSettings';
-import { FEATURE_BINDS_KEY, FEATURE_BINDS_VERSION, featureBindsRecord, PAD_BINDS_VERSION, PAD_EXTRAS_PREFIX, PAD_EXTRAS_VERSION, padBindsRecord, parseFeatureBinds, parsePadBinds, parsePadExtras } from './padExtras';
+import { combinedFeatureRecord, FEATURE_BINDS_KEY, FEATURE_BINDS_VERSION, PAD_BINDS_VERSION, PAD_EXTRAS_PREFIX, PAD_EXTRAS_VERSION, padBindsRecord, parsePadBinds, parsePadExtras, splitFeatureRecord, START_MENU_BINDS_KEY } from './padExtras';
 import { decodeLayout, MOBILE_LAYOUT_KEY } from './mobileLayout';
 import { TOUCH_CONTROLS_KEY } from './touchControlsSetting';
 import { MIC_ENABLED_KEY } from './gameMicrophone';
@@ -44,6 +44,8 @@ import { NAME_TAGS_KEY, NAME_TAGS_LOOKS } from './nameTags';
 import { CLAN_TAGS_CHOICES, CLAN_TAGS_KEY } from './clanTagOption';
 import { RANGE_READOUT_KEY, RANGE_READOUT_VALUES } from './rangeReadout';
 import { JOIN_LEAVE_LINE_KEY, JOIN_LEAVE_LINE_VALUES } from './joinLeaveLine';
+import { ROUND_SCORE_KEY, ROUND_SCORE_VALUES } from './roundScore';
+import { HUD_PREFERENCES_KEY, parseHudPreferences } from './hudPreferences';
 import { CROSSHAIR_COLOUR_KEY, CROSSHAIR_COLOUR_VALUES, CROSSHAIR_CUSTOM_KEY, parseCrosshairHex } from './crosshairColour';
 import { AMBIENCE_VOLUME_KEY, AMBIENCE_VOLUME_VALUES } from './ambienceVolume';
 import { GRAPHICS_BACKEND_KEY } from './graphicsBackend';
@@ -69,7 +71,7 @@ export type TransferCategoryId = 'display' | 'audio' | 'controls' | 'communicati
  * reads a new one.
  */
 export const TRANSFER_CATEGORIES: readonly { id: TransferCategoryId; label: string; about: string }[] = [
-  { id: 'display', label: 'Video and HUD', about: 'Every video setting: the preset and its rows, the picture, the shape, detail distance, each map’s brightness, the saturation, name and clan tags, the readouts; the card’s brightness and screen position.' },
+  { id: 'display', label: 'Video and HUD', about: 'Every video setting: the preset and its rows, the picture, the shape, detail distance, each map’s brightness, the saturation, name and clan tags, the readouts and HUD layout; the card’s brightness and screen position.' },
   { id: 'audio', label: 'Audio', about: 'The card’s music, sound, dialog and headset volumes and its sound mode; this browser’s ambience volume.' },
   { id: 'controls', label: 'Controller and bindings', about: 'Every controller’s button mapping and extra binds, its dead zone, the stance mode, the overlay button, controller labels, mouse look and the touch layout; the card’s layout, aim assist, invert, stick preset and its sliders.' },
   { id: 'communication', label: 'Voice & chat', about: 'The card’s external whispers; the microphone on or off (not which device); Streamer mode and its rows; the chat’s profanity filter.' },
@@ -94,7 +96,8 @@ export interface SettingsFile {
 }
 
 export interface TransferDeps {
-  settings: Pick<Settings, 'get' | 'set'>;
+  /** `remove` takes a fresh START key back out when an import's feature record is refused (C98-7); a double may omit it. */
+  settings: Pick<Settings, 'get' | 'set'> & Partial<Pick<Settings, 'remove'>>;
   /** Every key this browser holds (`./pageStore` `pageSettingKeys`): the pad profiles are per pad, found only so. */
   keys(): readonly string[];
   /** The memory card's options; absent or unusable, its part is not exported and refused on import. */
@@ -154,13 +157,18 @@ const BROWSER: Readonly<Record<TransferCategoryId, readonly BrowserEntry[]>> = {
     key(CLAN_TAGS_KEY, oneOf(CLAN_TAGS_CHOICES)),
     key(RANGE_READOUT_KEY, oneOf(RANGE_READOUT_VALUES)),
     key(JOIN_LEAVE_LINE_KEY, oneOf(JOIN_LEAVE_LINE_VALUES)),
+    key(ROUND_SCORE_KEY, oneOf(ROUND_SCORE_VALUES)),
+    key(HUD_PREFERENCES_KEY, (raw) => {
+      const prefs = parseHudPreferences(raw);
+      return prefs ? JSON.stringify(prefs) : null;
+    }, true),
     key(CROSSHAIR_COLOUR_KEY, oneOf(CROSSHAIR_COLOUR_VALUES)),
     key(CROSSHAIR_CUSTOM_KEY, (raw) => parseCrosshairHex(raw)),   // CROSSHAIR-COLOUR: the player's own hex code, kept as the reader keeps it (`#rrggbb`)
     key(FPS_SHOWN_KEY, oneOf(['0', '1'])),
     key(GRAPHICS_BACKEND_KEY, oneOf(['auto', 'webgl2', 'xbox', 'webgpu'])),
     key(LIGHTWEIGHT_MATCH_KEY, oneOf(['0', '1'])),
     key(GLOW_SCALE_KEY, oneOf(['auto', 'full', 'half'])),
-    // LATER 1666's per-map brightness (`./mapBrightness`, `{ <archive>: <percent> }`): each map's percent where the reader
+    // LATER 1666's per-map brightness (`./mapBrightness`, `{ <archive or version>: <percent> }`): each map's percent where the reader
     // takes it (one of its steps), the rest dropped as the reader drops them
     key(MAP_BRIGHTNESS_KEY, (raw) => {
       const o = jsonObject(raw);
@@ -207,8 +215,8 @@ const BROWSER: Readonly<Record<TransferCategoryId, readonly BrowserEntry[]>> = {
       const { extras } = parsePadExtras(raw, { overlayButton: -1, heldBinds: [] });
       return JSON.stringify({ version: PAD_EXTRAS_VERSION, doubles: extras.doubles, combos: extras.combos });
     } },
-    // BIND-COLUMN (N1): the page features' binds, one record for the browser (Streamer mode's chord and the rest).
-    key(FEATURE_BINDS_KEY, (raw) => (jsonObject(raw)?.version === FEATURE_BINDS_VERSION ? featureBindsRecord(parseFeatureBinds(raw)) : null), true),
+    // BIND-COLUMN (N1): one v1 feature record in the file. splitFeatureRecord validates its rows before writing.
+    key(FEATURE_BINDS_KEY, (raw) => (jsonObject(raw)?.version === FEATURE_BINDS_VERSION ? raw : null), true),
   ],
   communication: [
     key(MIC_ENABLED_KEY, oneOf(['on', 'off'])),
@@ -280,9 +288,15 @@ export function exportSettings(deps: TransferDeps, chosen: readonly TransferCate
     for (const e of BROWSER[id]) {
       const keys = e.fixed !== undefined ? [e.fixed] : stored.filter((k) => e.match(k)).sort();
       for (const k of keys) {
-        const raw = deps.settings.get(k);
+        const value = deps.settings.get(k);
+        const raw = k === FEATURE_BINDS_KEY ? combinedFeatureRecord(value, deps.settings.get(START_MENU_BINDS_KEY)) : value;
         if (raw === null) continue;
         if (!e.json) { browser[k] = raw; continue; }
+        if (k === HUD_PREFERENCES_KEY) {
+          const prefs = parseHudPreferences(raw);
+          if (prefs) browser[k] = prefs;
+          continue;
+        }
         try { browser[k] = JSON.parse(raw); } catch { /* a damaged value is not a setting: left out */ }
       }
     }
@@ -345,6 +359,16 @@ const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typ
 /** The checked categories of a read file written, each value through its setting's rule; the report says what was not. */
 export function importSettings(deps: TransferDeps, file: SettingsFile, chosen: readonly TransferCategoryId[]): ImportReport {
   const report: ImportReport = { applied: 0, refused: [], ignored: [], written: [] };
+  const write = (key: string, record: string): boolean => {
+    if (!deps.settings.set(key, record).ok) { report.refused.push(key); return false; }
+    report.applied++;
+    report.written.push(key);
+    return true;
+  };
+  const restore = (key: string, was: string | null): boolean => {
+    if (was !== null) return deps.settings.set(key, was).ok;
+    return !!deps.settings.remove && deps.settings.remove(key).ok;
+  };
   for (const { id } of TRANSFER_CATEGORIES) {
     const data = file.categories[id];
     if (!chosen.includes(id) || !isRecord(data)) continue;
@@ -357,8 +381,23 @@ export function importSettings(deps: TransferDeps, file: SettingsFile, chosen: r
         const raw = e.json ? (isRecord(value) ? JSON.stringify(value) : null) : (typeof value === 'string' ? value : null);
         const accepted = raw === null ? null : e.accept(raw);
         if (accepted === null) { report.refused.push(k); continue; }
-        if (deps.settings.set(k, accepted).ok) { report.applied++; report.written.push(k); }
-        else report.refused.push(k);
+        if (k === FEATURE_BINDS_KEY) {
+          const { features, menu } = splitFeatureRecord(accepted);
+          // An older file may arrive before the first pad read. Secure any inline choice before replacing its source.
+          let override = menu;
+          if (override === null && deps.settings.get(START_MENU_BINDS_KEY) === null) {
+            const previous = deps.settings.get(k);
+            if (previous !== null) override = splitFeatureRecord(previous).menu;
+          }
+          const kept = deps.settings.get(START_MENU_BINDS_KEY);
+          if (override !== null && !write(START_MENU_BINDS_KEY, override)) continue;
+          // C98-7 (GUARDED, stored data): a refused feature record takes START back to what it held, so no reader meets
+          // a mixed set; a restore the store also refuses leaves START reported as written.
+          if (!write(k, features) && override !== null && restore(START_MENU_BINDS_KEY, kept)) {
+            report.applied--;
+            report.written.splice(report.written.lastIndexOf(START_MENU_BINDS_KEY), 1);
+          }
+        } else write(k, accepted);
       }
     }
   }

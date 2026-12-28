@@ -6,7 +6,9 @@ import { pageSettings } from './pageStore';
  * the page while the picture is on a monitor, so the touch pad stays over the game): Options > Mobile > Touch controls.
  * `Auto` (absent) is the layer as it was -- shown on a touch device, hidden while the game reads a connected pad
  * (`./matchTouch`, FI.R4). `Hidden` hides the sticks and buttons always, as a read pad does; the page's Menu button
- * stays, so the setting can be turned back from a touch screen. No rule of the game is touched.
+ * stays, so the setting can be turned back from a touch screen (hidden only after a press on a connected pad that
+ * has the opening button, and back at any pointer on the page -- touch, pen or mouse -- `./modern/overlay`
+ * `followPad`). No rule of the game is touched.
  */
 export const TOUCH_CONTROLS_KEY = 's2u.viewer.touchControls';
 export const TOUCH_CONTROLS_ROW = 'touch-controls';

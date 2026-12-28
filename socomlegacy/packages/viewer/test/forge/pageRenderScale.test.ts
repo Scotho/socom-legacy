@@ -41,6 +41,8 @@ describe('FP-2: the mounted Forge viewport draws at the player\'s render scale (
   let clock = 0;
   /** One frame of the page at `ms` after the last: every callback asked for. */
   const frame = (ms = 1000 / 60): void => { clock += ms; for (const cb of queued.splice(0)) cb(clock); };
+  /** LATER 917: nine seconds of steady frames, in which a raised cap is followed all the way up, 2 s a move. */
+  const followed = (): void => { for (let i = 0; i < 450; i++) frame(20); };
   beforeEach(() => {
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
     queued = []; clock = performance.now();
@@ -85,6 +87,8 @@ describe('FP-2: the mounted Forge viewport draws at the player\'s render scale (
     videoSettingsKeeper().set({ renderScale: 'quality' });                       // the launcher's or VIDEO OPTIONS' step
     expect(ratio.now, 'not before the tick').toBe(capOf('balanced'));           // FP-2 review 2: met at the tick, not at the set
     frame(250); frame(16);                                                      // B1-RATIO-ORDER: put on at the next frame's start
+    expect(ratio.now).toBeCloseTo(capOf('balanced') * Math.SQRT2, 9);           // LATER 917: twice the pixels at once
+    followed();
     expect(ratio.now).toBe(capOf('quality'));
     videoSettingsKeeper().set({ renderScale: 'performance' });
     expect(ratio.now, 'not before the tick').toBe(capOf('quality'));
@@ -92,6 +96,8 @@ describe('FP-2: the mounted Forge viewport draws at the player\'s render scale (
     expect(ratio.now).toBe(capOf('performance'));
     videoSettingsKeeper().set({ renderScale: 'quality' });
     frame(250); frame(16);                                                      // B1-RATIO-ORDER: put on at the next frame's start
+    expect(ratio.now).toBeCloseTo(capOf('performance') * Math.SQRT2, 9);        // LATER 917
+    followed();
     expect(ratio.now).toBe(capOf('quality'));
     // The PS2 picture on: long frames for 4 s leave the ratio where it is (`AdaptiveRatio.frame`'s hold).
     const ps2 = document.querySelector<HTMLInputElement>('input[aria-label="PS2 picture (640×448)"]')!;
@@ -116,6 +122,6 @@ describe('FP-2: the mounted Forge viewport draws at the player\'s render scale (
     expect(ratio.now).toBe(capOf('balanced'));                                  // review F3: a real step, from CPS.R7's default
     videoSettingsKeeper().set({ renderScale: 'quality' });
     frame(250); frame(16);                                                      // B1-RATIO-ORDER: put on at the next frame's start
-    expect(ratio.now).toBe(capOf('quality'));
+    expect(ratio.now).toBeCloseTo(capOf('balanced') * Math.SQRT2, 9);           // LATER 917: the cap followed, by twice the pixels at once
   }, 90_000);
 });

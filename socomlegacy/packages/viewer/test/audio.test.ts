@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FsAssetSource } from '@s2u/archive/node';
+import { GameplayAudioSource } from '../../../tools/gameplayAudioSource';
+import { snowStepRequest } from '../src/snowFootsteps';
 import { parseZdb, Zar, zdbMember } from '@s2u/archive';
 import { parseSceneGraph, worldCollision } from '@s2u/scene';
 import { BANK_GROUP_READING, PAN_RESET, parseBankFile, roundStreamGains, SLOT_FADE_TICKS, soundNameHash, TUNER_DEFAULTS, type RenderedSound, type ReverbImpulse, type StreamTuners, type StreamVoiceGains } from '@s2u/sound';
@@ -11,7 +13,7 @@ import {
   GameAudio, LISTENING_GAIN_PLACEHOLDER, LOOP_SECONDS_PLACEHOLDER, loopMasterGain, MUSIC_SLOT_HANDOVER_SECONDS, panGains, WebAudioOut,
   type AudioOut, type LoopHandle, type SoundGenerator,
 } from '../src/audio';
-import { ambienceLoops, emitterPosition, LADDER_SLIDE_SOUND, loopKey, renderAmbienceLoops, SOUND_STREAMS_PATH, soundFromDisc, type SoundData } from '../src/soundData';
+import { ambienceLoops, emitterPosition, HEARTBEAT_SOUNDS, LADDER_SLIDE_SOUND, loopKey, renderAmbienceLoops, SOUND_STREAMS_PATH, soundFromDisc, type SoundData } from '../src/soundData';
 import { WalkSounds, type WalkSignals } from '../src/walkSounds';
 import type { AnimStats } from '../src/animator';
 import { footfallsHeard } from '../src/remotePlayers';
@@ -249,7 +251,7 @@ describe("the empty click and the ladder slide's loop (PAR-89, research 305)", (
   it.skipIf(!haveSound)("the worker renders the slide's loop with the beds; the page plays only that render", async () => {
     const full = await mp2();
     const bare: SoundData = { ...full, beds: { outside: [], inside: [] }, layers: { outside: [], inside: [] }, emitters: [] };
-    expect(ambienceLoops(bare).map((l) => l.name)).toEqual([LADDER_SLIDE_SOUND]);
+    expect(ambienceLoops(bare).map((l) => l.name)).toEqual([LADDER_SLIDE_SOUND, ...HEARTBEAT_SOUNDS]);
     const out = new Recorder(), audio = new GameAudio(out, () => 0.5, { inline: false });
     audio.setData(bare); out.unlock(); audio.setListener(IDENTITY);
     audio.setLadderSlide([0, 0, -10]);
@@ -1837,3 +1839,22 @@ describe.skipIf(!MP71_DISC_ROOT)(`DF-10: Fish Hook's emitters and beds on the de
     for (const s of heard) expect(names.has(s), `${s} in MP71_am.bnk`).toBe(true);
   }, 60_000);
 });
+
+// OT.R251: the layout adds snow floors to Crossroads. Resolve the four sounds in READERC.ZAR materials.rdr
+// through the original banks and assert that each produces samples, not just a name in the table.
+const snowDisc = process.env.SOCOM_DISC;
+it.skipIf(!snowDisc || !existsSync(resolve(snowDisc, 'RUN/MP72.ZDB')) || !existsSync(resolve(snowDisc, 'RUN/SOUNDS/BNKSTORE.ZAR')))(
+  'renders snow floors on Christmas Crossroads without replacing the default footstep', async () => {
+    const { lend } = snowStepRequest(new Float32Array([0, 0, 0, 0, 0, 1, 1, 0, 0, 1]));
+    const data = await soundFromDisc(new GameplayAudioSource(snowDisc!), 'RUN/MP72.ZDB', 'MP72', undefined, lend);
+    const snow = data.materials.find((m) => m.name === 'SNOW')!.index;
+    const out = new Recorder(), audio = new GameAudio(out, seeded(2), { inline: false });
+    audio.setData(data); out.unlock(); audio.setListener(IDENTITY);
+    expect(audio.onFootstep(snow, null)).toBe('.STEP_SNOW');
+    expect(audio.onFootstep(snow, null, { stick: 0.4 })).toBe('.STEALTH_SNOW');
+    expect(audio.onFootstep(snow, null, { stance: 2 })).toBe('.CRAWL_SNOW');
+    expect(audio.onLand(0, snow)).toEqual(['.SNOW_JUMP']);
+    expect(audio.onFootstep(0, null)).toBe('.STEP_STONE');
+    expect(out.played).toHaveLength(5);
+    expect(out.played.every((r) => r.left.length > 0 && r.peak > 0)).toBe(true);
+  }, 30_000);

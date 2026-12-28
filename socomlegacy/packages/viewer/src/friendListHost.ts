@@ -14,7 +14,7 @@ import {
  * the client does with them are the original's. The answers read as `BRIEFING_ROOM_HTTP_ADAPTATION`
  * (`./briefingRoomHost`) reads them: 2xx the reply's fields, checked (the answer's 204 no body); 401 the session lost
  * (handed to the lobby client's `sessionLost`: state 2, MP_MEDIUS_ERROR, which FRIENDS binds to
- * `OnMultiplayerDisconnect`); anything else a request never answered; no ticket, no request.
+ * `OnMultiplayerDisconnect`); anything else a request that failed; no ticket, no request.
  */
 
 /** A 401: the server holds no session for the ticket (`SESSION_LOST_READING`, `@s2u/ui`'s lobby client). */

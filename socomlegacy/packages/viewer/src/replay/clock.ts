@@ -48,9 +48,12 @@ export class ReplayClock {
 
   /** The replay's tick at wall time `now`. */
   tick(now: number = this.o.now()): number {
-    if (!this.playing) return this.base;
-    const t = this.base + ((now - this.baseAt) / 1000) * this.o.tickHz * this.rate;
-    return Math.max(this.o.start, Math.min(this.o.end, t));
+    return Math.max(this.o.start, Math.min(this.o.end, this.elapsedTick(now)));
+  }
+
+  /** BXR-4: the client's loop needs the overflow even when Out is the recording's final tick. */
+  elapsedTick(now: number): number {
+    return this.playing ? this.base + ((now - this.baseAt) / 1000) * this.o.tickHz * this.rate : this.base;
   }
 
   /** Whether the tick stands at the recording's last. */
@@ -58,9 +61,9 @@ export class ReplayClock {
     return this.tick(now) >= this.o.end;
   }
 
-  private rebase(tick: number): void {
+  private rebase(tick: number, now: number = this.o.now()): void {
     this.base = Math.max(this.o.start, Math.min(this.o.end, tick));
-    this.baseAt = this.o.now();
+    this.baseAt = now;
   }
 
   play(): void {
@@ -69,40 +72,40 @@ export class ReplayClock {
     this.playing = true;
   }
 
-  pause(): void {
+  pause(now: number = this.o.now()): void {
     if (!this.playing) return;
-    this.rebase(this.tick());
+    this.rebase(this.tick(now), now);
     this.playing = false;
   }
 
-  toggle(): boolean {
-    if (this.playing) this.pause(); else this.play();
+  toggle(now?: number): boolean {
+    if (this.playing) this.pause(now); else this.play();
     return this.playing;
   }
 
   /** The speed, 0.25-4x; anything else is refused (RangeError). */
-  speed(rate: number): number {
+  speed(rate: number, now: number = this.o.now()): number {
     if (!(rate >= REPLAY_SPEED_MIN && rate <= REPLAY_SPEED_MAX)) throw new RangeError(`replay speed ${rate}: 0.25-4x only`);
-    this.rebase(this.tick());
+    this.rebase(this.tick(now), now);
     this.rate = rate;
     return rate;
   }
 
   /** The next speed up the table (`REPLAY_SPEEDS_PLACEHOLDER`), the last kept at the top. */
-  faster(): number {
+  faster(now?: number): number {
     const next = REPLAY_SPEEDS_PLACEHOLDER.find((s) => s > this.rate);
-    return this.speed(next ?? this.rate);
+    return this.speed(next ?? this.rate, now);
   }
 
   /** The next speed down the table, the first kept at the bottom. */
-  slower(): number {
+  slower(now?: number): number {
     const next = [...REPLAY_SPEEDS_PLACEHOLDER].reverse().find((s) => s < this.rate);
-    return this.speed(next ?? this.rate);
+    return this.speed(next ?? this.rate, now);
   }
 
   /** The tick set (clamped to the recording), playing or paused as before; returns it. */
-  seek(tick: number): number {
-    this.rebase(tick);
+  seek(tick: number, now?: number): number {
+    this.rebase(tick, now);
     this.jumps++;
     return this.base;
   }
@@ -123,14 +126,14 @@ export class ReplayClock {
    * One snapshot on (`+1`: the first snapshot after the tick now) or back (`-1`: the last before it), paused there;
    * nothing past the first or the last. Returns the tick.
    */
-  step(dir: 1 | -1): number {
-    const t = this.tick();
+  step(dir: 1 | -1, now: number = this.o.now()): number {
+    const t = this.tick(now);
     const s = this.o.snaps;
     let to = t;
     if (dir > 0) { const i = firstAfter(s, t); if (i < s.length) to = s[i]!; }
     else { const i = firstAtOrAfter(s, t) - 1; if (i >= 0) to = s[i]!; }
     this.playing = false;
-    this.rebase(to);
+    this.rebase(to, now);
     this.jumps++;
     return this.base;
   }

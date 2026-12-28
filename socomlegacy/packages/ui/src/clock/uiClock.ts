@@ -14,8 +14,8 @@
  *   an integer before the reciprocal (D:L249327-249333). 525 H-blanks for two fields, so the game's own dt is
  *   525 / 15734 s (29.9695 Hz), 16 ppm longer than the hardware's two-field frame 1001/30000 s (29.97003 Hz).
  * - **A dropped frame** (work over one field) lasts three fields: one tick with dt = 0.05 s. The shell then clamps the
- *   step it gives scripts and fades to `min(dt, 0.05)` (`FUN_003654c0` A2, D:L262270-262273): past 0.05 s a frame's time
- *   is lost to the scripts, while everything counted in frames (the switch countdown, one movie picture a tick) moves
+ *   step it gives scripts and fades to `min(dt, 0.1)` in r0004 (`r0004:0x003836a0` D4:L284435-284437; r0001's
+ *   `FUN_003654c0` A2 clamps at 0.05, D:L262270-262273): past the clamp a frame's time is lost to the scripts, while everything counted in frames (the switch countdown, one movie picture a tick) moves
  *   one frame. This clock does not reproduce the console's overruns (that is the console's own load, PLAT-36's to
  *   measure); it reproduces the steady two-field tick, and a late browser frame is caught up in whole fixed ticks
  *   (`DROPPED_FRAME_READING`), at most `CATCHUP_LIMIT_READING` seconds of them per advance.
@@ -61,12 +61,27 @@ export const UI_TICK_RATE: Rate = { num: 2997, den: 100 };
  * (525 / 15734, 16 ppm longer); no tick count in research 110 moves between the two, and the clock hands on the tick's.
  */
 export const UI_TICK_SECONDS = 100 / 2997;
-/** The shell's step clamp: scripts, the fader and the widgets are stepped with `min(dt, 0.05)` (`FUN_003654c0` D:L262270-262273). */
-export const SHELL_STEP_CLAMP_SECONDS = 0.05;
 /**
- * The most wall time one `advance` turns into ticks; the rest is lost. [reading] The console's own limit: past 0.05 s
- * a frame's time is lost to its scripts (the shell's clamp, above), so a browser frame up to 0.05 s late -- a display at
- * 20 Hz or more -- loses nothing, and a longer stall runs at most two ticks, not a burst. Research 110 §3.
+ * MENU_STEP_CLAMP_READING: the most a menu frame steps its scripts, the fader and the widgets: r0004's CGameMenu::Tick
+ * `r0004:0x003836a0` clamps its step at 0.1 s (D4:L284435-284437; D4 = `socom2_game_r0004.elf.decomp.c`, lead L71).
+ * r0001's twin `FUN_003654c0` clamps at 0.05 (D:L262270-262273): r0001, superseded by r0004 (OT.R97). Reading, pending
+ * review; a capture of r0004 of a menu at a low frame rate would prove it (research 110 §10). [reading]
+ */
+export const MENU_STEP_CLAMP_READING = 0.1;
+/** The shell's step clamp: scripts, the fader and the widgets are stepped with `min(dt, MENU_STEP_CLAMP_READING)`. */
+export const SHELL_STEP_CLAMP_SECONDS = MENU_STEP_CLAMP_READING;
+/**
+ * The most wall time one `advance` turns into ticks; the rest is lost. [reading] The console's own limit: past the
+ * shell's clamp (0.1 s in r0004, above) a frame's time is lost to its scripts, so a browser frame up to 0.1 s late -- a
+ * display at 10 Hz or more -- loses nothing, and a longer stall runs at most three ticks, not a burst (r0001's 0.05 s:
+ * at most two). Research 110 §3, §10. It is the default for a clock that drives the menu's tick (the front end's, the
+ * in-match Options'); a clock whose original never takes that clamp passes its own `catchUpLimit` (the movie
+ * harness's `MOVIE_CATCHUP_LIMIT_ADAPTATION`, 0.05 s, viewer `movieRealtime.ts`): research 110 §10's table.
+ *
+ * What the limit does to the parts counted in frames is a BROWSER ADAPTATION (the main controller's ruling, 2026-12-22): the
+ * original has no such stall, so it has no rule for one. After a stall the front end's one clock may run its switch
+ * countdown, its background movie and its lobby steps up to three times in one browser frame; one clock keeps the menu's
+ * parts in step with each other, as in the original.
  */
 export const CATCHUP_LIMIT_READING = SHELL_STEP_CLAMP_SECONDS;
 /**

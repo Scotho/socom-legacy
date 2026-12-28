@@ -239,7 +239,7 @@ Research 80 also checks K against research 25's traced node speed: 1.1265 = 0.65
 
 ## 3. Sprint options from the 2026-10-04 research wave
 
-For review with Craig. Nothing here is implemented or adopted. Every item names the report (and section) that sources it;
+For review with Scotho. Nothing here is implemented or adopted. Every item names the report (and section) that sources it;
 each was either verified adversarially (V1-V7) or is marked unverified. "Source-read" = an exact read of the disc, code or
 `.data`, which is not a runtime measurement. The parity rule (`MISSION.md`) still wants a capture before calling a
 behaviour parity; `OWED-CAPTURES.md` groups those captures into sessions.
@@ -289,7 +289,7 @@ one-constant change. Several are visible in play.
 | A32 | Footsteps of others | only the 3 nearest players within 500 units are heard (distance-sorted list) | R2-MN | V7 #10 |
 | A33 | Ladder climb | 7.59 -> **13.5 u/s** at full stick: `traversal.ts:1108` never applies the loop-rate factor K = 1.7778 (`FUN_0028aa20`), because `cycleTravel` (`locomotion.ts:164-173`) ignores `VerticalMotion`. The other 122 looped clips are already right | R2-C2, V5, V6 | V6 (rate source-read; rise strong) |
 
-Size: about 34 small changes, each with a test first. Several (A1, A5, A9) change how play feels; Craig should play
+Size: about 34 small changes, each with a test first. Several (A1, A5, A9) change how play feels; Scotho should play
 them. Many more resolved READINGs sit in the ledgers (292 resolved rows in all); the rows above are the visible ones.
 
 ### 3.2 Option B -- "Five modes": the mode foundation, then Demolition on Crossroads
@@ -344,7 +344,7 @@ Sourced in M2 (verified V3), C1, M1 and wave-2:
 `OWED-CAPTURES.md` groups every owed measurement into a few PCSX2/recomp sessions (boot and front end at full frame rate,
 a Suppression map, a hosted two-console Desert Glory round, a Demolition map, the lobby against our own Horizon, card
 states). One hosted MP6 session alone settles most hostage unknowns. This sprint turns "source-read" into "measured" for
-the items above and settles about 100 UNRESOLVED rows. It is the loop's or Craig's to run; no research agent ran a game.
+the items above and settles about 100 UNRESOLVED rows. It is the loop's or Scotho's to run; no research agent ran a game.
 
 ### 3.6 Recommendation
 
@@ -360,7 +360,7 @@ the owner's tree) and **C** (Extraction), with **E** scheduled whenever the lock
 4. Cull the last LOD copy like the original (C9 A25)?
 5. The friendly-fire default: a fresh setting shows "disabled"; RESTORE DEFAULTS sets "enabled" (V1 #5). Both are the
    original's.
-6. Ban duration: the original's ban request carries 120, most likely **minutes** (2 hours; the field is `BanMinutes` in a public Horizon emulator -- a belief, R2-MN); the port bans 10 minutes.
+6. Ban duration: the original's ban request carries 120, most likely **minutes** (2 hours; the field is `BanMinutes` in a public Horizon emulator -- a belief, R2-MN).
 7. Hostage: copy the double-rescue quirk or not; rescued hostage still shootable (HOSTAGE-MODE §8).
 8. Filter direction: the client's two text filters read in opposite directions (C8).
 

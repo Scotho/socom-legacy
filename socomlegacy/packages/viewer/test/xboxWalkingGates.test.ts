@@ -23,7 +23,7 @@ for (const stem of ['MP11', 'MP62']) {
       const client = { state: 'open', role: 'player', setWorld: () => {}, doors: () => wire, roundEpoch: () => 1,
         acked: () => acked, heardTick: () => heardTick, lastSeq: () => 41 };
       const walk = { gridOfGround: () => grid, grid: () => grid, feet: () => null, fireAim: () => null,
-        mode: () => 'walk', isDead: () => false, isLocked: () => false, actionGateShut: () => false };
+        mode: () => 'walk', isDead: () => false, isLocked: () => false, actionGateShut: () => false, traversal: () => null };
       const world = walkingWorld({ map, walk, client: () => client, enabled: () => true, sound: () => null } as unknown as WalkingWorldDeps);
       return { map, world, setWire: (value: DoorWire[]) => { wire = value; }, wire,
         ack: (seq: number | null, tick: number) => { acked = seq; heardTick = tick; } };

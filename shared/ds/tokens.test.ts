@@ -399,3 +399,39 @@ describe('2.3.0: the launcher redesign tokens (LR-1; the artifact\'s THEMES and 
     expect(contrast(solid('--s2u-lx-accent'), solid('--s2u-lx-ring-ground'))).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+describe('2.5.0: overlays over moving content (browser adaptation)', () => {
+  it('adds the opt-in palette in the engineering tokens without changing the artifact', () => {
+    const [major, minor] = version.split('.').map(Number);
+    expect(major > 2 || (major === 2 && minor >= 5)).toBe(true);
+    const overlay = readTokens(baseRoot);
+    for (const [role, value] of Object.entries({
+      panel: 'linear-gradient(114deg, #0b1822f5, #050d14ee 63%, #07121bf2)',
+      dock: 'linear-gradient(177deg, #0b1924f5, #030b12f5 85%)',
+      popover: '#07131efc', edge: '#96c8eb33', shadow: '0 5px 18px #01050a40, inset 0 1px #9fd3ff08',
+      muted: '#a4b9c8', seal: '#80c9f5', ter: '#ff9385', hover: '#badaf615', selected: '#f2b43a24', rail: '#496071', mark: '#74b5cf',
+    })) expect(overlay.get('--s2u-overlay-' + role), role).toBe(value);
+  });
+
+  it.each(['panel', 'dock', 'popover'])('keeps labels and marks legible on every %s stop over white', (surface) => {
+    const stops = resolve(tokens, '--s2u-overlay-' + surface).match(/#[0-9a-f]{8}/gi) ?? [];
+    expect(stops).toHaveLength(surface === 'panel' ? 3 : surface === 'dock' ? 2 : 1);
+    const hover = parseColor(resolve(tokens, '--s2u-overlay-hover'));
+    const selected = parseColor(resolve(tokens, '--s2u-overlay-selected'));
+    for (const stop of stops) {
+      const rest = composite(parseColor(stop), parseColor('#ffffff'));
+      for (const bg of [rest, composite(hover, rest), composite(selected, rest)]) {
+        for (const name of ['lx-ink', 'lx-ink-hi', 'lx-accent', 'lx-accent-hi', 'overlay-muted', 'overlay-seal', 'overlay-ter']) {
+          expect(contrast(solid('--s2u-' + name), bg), name + ' over ' + stop).toBeGreaterThanOrEqual(4.5);
+        }
+        for (const name of ['focus', 'overlay-mark']) {
+          expect(contrast(solid('--s2u-' + name), bg), name + ' over ' + stop).toBeGreaterThanOrEqual(3);
+        }
+      }
+    }
+  });
+
+  it('keeps the active position visible against the rail', () => {
+    expect(contrast(solid('--s2u-lx-accent'), solid('--s2u-overlay-rail'))).toBeGreaterThanOrEqual(3);
+  });
+});

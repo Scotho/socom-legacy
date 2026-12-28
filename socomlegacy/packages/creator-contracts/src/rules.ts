@@ -436,12 +436,12 @@ interface Ctx {
 function scanCode(v: unknown, at: string, f: Findings): void {
   if (typeof v === "string") {
     if (URI_ANYWHERE.test(v) || URI_START.test(v)) f.err(PACK_CODES.externalUri, "A rules spec names no external URI: every byte comes from the pack or the user's own disc.", at, v.slice(0, 80));
-    else if (SCRIPT_FILE.test(v)) f.err(RULES_CODES.code, "A rules spec names no script: rules are data the engine runs (H272).", at, v.slice(0, 80));
+    else if (SCRIPT_FILE.test(v)) f.err(RULES_CODES.code, "A rules spec names no script: rules are data the engine runs.", at, v.slice(0, 80));
   } else if (Array.isArray(v)) v.forEach((x, i) => scanCode(x, `${at}[${i}]`, f));
   else if (isObj(v)) {
     for (const [k, x] of Object.entries(v)) {
       const here = at ? `${at}.${k}` : k;
-      if (CODE_KEYS.has(k.toLowerCase())) f.err(RULES_CODES.code, `A rules spec has no ${k.slice(0, 40)} field: rules are data the engine runs (H272).`, here);
+      if (CODE_KEYS.has(k.toLowerCase())) f.err(RULES_CODES.code, `A rules spec has no ${k.slice(0, 40)} field: rules are data the engine runs.`, here);
       scanCode(x, here, f);
     }
   }

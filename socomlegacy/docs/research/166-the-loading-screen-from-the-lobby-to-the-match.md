@@ -34,7 +34,7 @@ review** for every transcription; nothing is measured against the original runni
 `welcome` and `roundStart`, with `held: true`: the host stops listening without telling the lobby's client anything,
 so the session stays held. The front end's session hands it to its `LobbyMatch` (`frontEnd.ts`; before ONL-18 the
 default only logged it, leaving an open client with no listener -- the game lobby review's finding 1). `LobbyMatch.start`
-listens to the client at once and keeps every event (`LOBBY_MATCH_EVENTS_ADAPTATION`, at most 1024), shows the loading
+listens to the client at once and keeps every event but the presentation-only (`LOBBY_MATCH_EVENTS_ADAPTATION`, at most 1024), shows the loading
 screen for the mission and starts its load (`pageLobbyMatchScreen`: PR #10's panel covers at once and draws the map's
 own `dlgLoad` once `loadingFromDisc` has read it -- one module for every map, OT.R25 (a); the map's archive read while
 it shows, `LOBBY_MATCH_ASSETS_ADAPTATION`). Each frame the lanes go to PR #10's `LoadingJoin` -- the scene lane is the
@@ -236,7 +236,13 @@ are `./matchMount`'s, loaded only at the first match's load (§8).
 | `MATCH_MOUNT_PARTS_PLACEHOLDER` (`packages/viewer/src/matchMount.ts`) | the world, the walk on the pad, the bodies, the HUD, the match, and since ONL-18d the firearm with its reticle and effects mounted -- since ONE-WIRE (2026-10-06, research 222) one wiring with `/testroom`'s, not a copy; since MATCH-SOUND (2026-10-06, research 222 §7) the sound with the round's cues; since MATCH-THROW (2026-10-06, research 222 §8) the throwables, the launcher and the R2 inventory; the parts `FRONT_END_CAPABILITIES` has off not yet: the world drops, WEAPON EXCHANGE, the ARMORY, the doors, sprint 27's actions, the traversal, the touch layer, the tactical map, the shadow | the original's match has every one; each not mounted is still `./main`'s wiring, but for the action part (`./matchActions`, research 222 §5) | each part mounted by its switch turned on and its part handed; a two-page browser run (below in §8; no note 168 was written); the hostages' orders and marks (HX-4a/HX-5, web sprint 31: `/testroom`'s only, HX.R8); |
 
 Adaptations, named and not ledger suffixes: `LOBBY_MATCH_EVENTS_ADAPTATION`, `LOBBY_MATCH_ASSETS_ADAPTATION`
-(`lobbyMatch.ts`). Reused: research 221's `LOAD_BARRIER_TIMEOUT_PLACEHOLDER` (the server's ceiling, which bounds
+(`lobbyMatch.ts`; since F3 (b) of the review of 150cf52954 the first counts the load's own events only, and
+since N4 (finding 3 of the second read of 1500ee8b05) neither it nor the mount's pending keeps `KEPT_PRESENTATION_EVENTS`), and
+`LOBBY_HOST_EVENTS_ADAPTATION` (`gameLobbyHost.ts`, 8,192: every event the lobby's connection hears from its welcome to
+the launch, handed on as `GameLobbyHandOff.heard` around the round start the hand carries, for the match's fold -- the
+room welcomes a connection once; the count behind the bound, the superseded-first trim, the throws' share
+(`LOBBY_HOST_KEPT_THROWS_ADAPTATION`, half the bound: N4 of the second read of 1500ee8b05) and the overflow read-out
+`LOBBY_KEEP_READOUT` are in its doc and research 101's `JOINER_KEPT_PRESENTATION_READING` row). Reused: research 221's `LOAD_BARRIER_TIMEOUT_PLACEHOLDER` (the server's ceiling, which bounds
 LOAD-HOLD's wait), research 125's `LOAD_NET_HOLD_CEILING_PLACEHOLDER` (through `LoadingJoin`), research 159's
 `GAME_ENDED_DIALOG_READING`, `GAME_KICKED_DIALOG_READING`, research 165's `LOBBY_IDLE_WALK_ADAPTATION`.
 

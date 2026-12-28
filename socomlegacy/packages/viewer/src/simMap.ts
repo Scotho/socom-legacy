@@ -4,10 +4,10 @@ import type { CharacterCatalogue } from './characters/catalogue';
 import { victoryFromBytes } from './victoryData';
 import { parseRdr, parseZdb, rdrGet, Zar, zdbMember, type AssetSource, type RdrNode, type ZdbEntry } from '@s2u/archive';
 import {
-  aiCellCentre, applyR0004MapPatch, aiCellIndex, aiCellY, ARMORY_TYPES_PER_SIDE, characterModelNames, mapCollision, DEFAULT_GRID_PARAMS, namedPoint, parseAiMaps, parseCharacterTable,
+  aiCellCentre, applyR0004MapPatch, aiCellIndex, aiCellY, ARMORY_TYPES_PER_SIDE, characterModelNames, mapCollision, DEFAULT_GRID_PARAMS, namedPoint, readAiMaps, parseCharacterTable,
   parseEscortees, parseGridParams, parseSceneGraph, parseWorldRoot, placeEscortees, placeSpawnSlots, readSkeleton, readTurrets, spawnsFor, teamCharacter, parseClutter,
   type AiMaps, type EscorteeStart, type CharacterTable, type GameType, type SceneNode, type TurretPlacement, type Grid, type MotionClip, type Skeleton, type SpawnSlot, type Spawns, type CharacterTeam,
-  hullModels,
+  hullModels, chargeHullsOf, WEAPON_MEMBERS, type ChargeHulls,
 } from '@s2u/scene';
 import { actionRoots, ACTION_CLIPS, groundGrid, HOLD_CODES, packGround, PRONE_STRAFE_CLIPS, type GroundData, type Stance } from './mover';
 import { defaultMaterialByte } from './climb';
@@ -69,6 +69,12 @@ export interface SimMap {
    */
   defaultMaterial?: string;
   /**
+   * S2U-285 (`@s2u/scene` `CHARGE_HULL_READING`): the archive's `WEAP_GEO.ZED` models' collision polygons by model name --
+   * what the room casts a round against for a resting claymore or PMN (`match/src/room.ts` `fire`). Absent on a map built
+   * by hand without them, or when the member will not read: then no round strikes a charge.
+   */
+  chargeHulls?: ChargeHulls;
+  /**
    * MAP-01 (`./mapMeta`, research 209): the map's typed metadata -- every action record on its node, every placed
    * node's instance id (PF.R15), zAnim's initial state -- the page's `LoadedMap.meta` read the same way. Absent on a
    * map built by hand.
@@ -92,7 +98,7 @@ export interface SimMap {
    */
   bombStart?: [number, number, number];
   /**
-   * HX-0b (research 237 s1): the parsed `AIMAPS.MPS` (`@s2u/scene` `parseAiMaps`, research 75) -- its zones (EXTRACTION's
+   * HX-0b (research 237 s1): the parsed `AIMAPS.MPS` (`@s2u/scene` `readAiMaps`, research 75) -- its zones (EXTRACTION's
    * kind-1 `Safety`, `zonesOfKind`, `zoneContains`) and named points (the hostages' starts) for the room's modes. Read only:
    * a room's fork (`match/src/server.ts` `forkSimMap`) shares it by reference. Absent when the file will not read (a note)
    * or on a map built by hand. Desert Glory's: 171,424 bytes on disc, nine sub-maps, 13,547 stored cells.
@@ -162,7 +168,7 @@ export function simMapFromBytes(bytes: Uint8Array, path: string, kits: KitSource
   } catch (e) {
     notes.push(`DefaultMaterial: ${say(e)} -- a polygon's material byte 0 reads UNKNOWN`);
   }
-  const { doors, diagnostics } = readDoors(bytes, toc, models, owners, polys);   // marks the doors' owners: before the pack
+  const { doors, diagnostics } = readDoors(bytes, toc, stem, models, owners, polys);   // marks the doors' owners: before the pack
   const gatesRead = readGates(bytes, toc, stem, models, owners, polys);          // MAP-07: the gates' owners, before the pack
   notes.push(...diagnostics, ...gatesRead.diagnostics);
   const cranesRead = readCranes(bytes, toc, models, owners, polys);   // marks the hooks' owners: before the pack
@@ -177,7 +183,7 @@ export function simMapFromBytes(bytes: Uint8Array, path: string, kits: KitSource
   let bombStart: [number, number, number] | undefined;
   let ai: AiMaps | undefined;
   try {
-    ai = parseAiMaps(zdbMember(bytes, toc, 'AIMAPS.MPS'));
+    ai = readAiMaps(zdbMember(bytes, toc, 'AIMAPS.MPS'), stem);   // r0004's load-time patch applied (research 75 s12)
     slots = placeSpawnSlots(ai, spawns ?? undefined, grid);
     respawns = placeSpawnSlots(ai, spawns ?? undefined, grid, true);
     bombStart = bombStartOf(ai);
@@ -188,10 +194,18 @@ export function simMapFromBytes(bytes: Uint8Array, path: string, kits: KitSource
   const meta = readMapMeta(bytes, toc, stem, models, undefined, joined);
   notes.push(...meta.diagnostics);
   const turrets = mapTurrets(bytes, stem, kits, (line) => notes.push(line), models);
+  // S2U-285 (CHARGE_HULL_READING): the claymore's and the PMN's own collision polygons, off the archive's weapon models.
+  let chargeHulls: ChargeHulls | undefined;
+  try {
+    chargeHulls = chargeHullsOf(parseSceneGraph(Zar.parse(zdbMember(bytes, toc, WEAPON_MEMBERS.geo))));
+  } catch (e) {
+    notes.push(`charge hulls: ${say(e)} -- no round strikes a resting charge`);
+  }
   // SUP-03: C4's targets are the scene's destructibles (`meta.scene`, `./sceneHealth`), not the type-less actions.
   return {
     victory: victoryFromBytes(bytes, kits?.readerc ?? null),
     stem, name, ground, grid, spawns, slots, respawns, doors, gates: gatesRead.gates, cranes: cranesRead.cranes, meta, notes, defaultMaterial, ...(turrets ? { turrets } : {}),
+    ...(chargeHulls ? { chargeHulls } : {}),
     ...(bombStart ? { bombStart } : {}), ...(ai ? { ai } : {}), ...(escortees ? { escortees } : {}),
   };
 }

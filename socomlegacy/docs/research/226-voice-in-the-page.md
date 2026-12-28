@@ -279,7 +279,48 @@ up just a bit") is his choice, labelled, not the original's. At the default 0.75
 sample near full scale may clip in the WebAudio graph -- by ear, H137). One `VoicePlayback` serves the game lobby's
 client and the round's, so the lobby hears the same level (the original's one voice object, `DAT_0045b718`); the
 ruling named the match, and a lobby-only level would be a second setting no one asked for. Unit-tested
-(`test/voicePlayback.test.ts`: h at 0, 0.75 and 1, a tuner change, the clamp before the gain).
+(`test/voicePlayback.test.ts`: h at 0, 0.75 and 1, a tuner change, the clamp before the gain). [x 3 since 2026-10-29,
+x 2.7 since 2026-10-30, OBF-6: 2.025 at the default slider.]
+
+**The listener's levelling (B024, 2026-12-22): a browser adaptation, no original.** Players reported the others' voices
+too quiet beside the game after each of those raises, one with HEADSET VOLUME at its maximum. By source inspection: the
+page lifts the game's mix by x 4 (`audio.ts` `LISTENING_GAIN_PLACEHOLDER`, standing in for the television's knob) on the
+same output where the voice gets x 2.025 at the default slider and x 2.7 at most; nothing at the listener evened the
+talkers out; and with no limiter a sample above 0.49 of full scale (0.37 at the maximum) clipped, so a larger gain would
+only have spoiled the loud talkers. How loud players' microphones really are is not measured.
+
+The original gives no ratio to copy: it wrote the decoded voice to the headset as it came (`FUN_0030f7e0`
+D:L211393-211441), at HEADSET VOLUME only (r0004 `FUN_0032d480` D4:L232742-232749, the same rule as r0001's above), so the
+balance was the headset's hardware against the television's knob. It did steer the talker's record volume, by 5 within
+20..100 on the sign of the codec's level trend, every fifth 80 ms pass (`FUN_0030f990` D:L211500-211521; r0004
+`FUN_0032cf20` D4:L232545-232572; research 170 §6.1, `VOICE_RECORD_GAIN_STEER_READING`), which the page leaves to the
+browser's automatic gain, asked for as a preference and not checked.
+
+So `voice/voiceLevel.ts` levels each speaker's decoded frame before the gain node, whose value stays HEADSET VOLUME x 2.7:
+a boost of 1 to x 4 towards an RMS of 0.1 (never a talker turned down by it), then a limiter holding what is heard at or
+under 0.95. **Only his speech moves the boost.** The code keeps the talker's own level: up at once to a louder frame, down
+at 2 dB a second while his frames are quieter, starting at 0.1 and never above it. A frame more than 12 dB under that
+level, or at or under RMS 0.003, is a pause: the boost stays where his speech left it. What this does not catch: a word's
+soft tail within the 12 dB can add about 1 dB a frame, held through the pause after it; noise within 12 dB of his speech
+(over RMS 0.025 beside speech at 0.1) still counts as speech and is raised; and noise the talk key is held over long
+enough does too, once his level has come down to it (about 4 s at RMS 0.01, 7 s at 0.005). Its cost: a talker whose own
+voice is under RMS 0.025 waits for the same fall before he is raised, on his first talk and after loud words (about 4 s of
+talk at 0.01, then the rise). **Who hears no gain:** a talker at or over the target is not raised, and one whose peaks pass
+the ceiling is heard quieter than before, limited where he used to clip; for him HEADSET VOLUME above 0.75 adds less. A
+level is kept by the room's member id, which the server gives again when someone leaves: a newcomer after a very quiet
+talker starts from that low level, so his room's noise can be raised until his first word (follow-up).
+
+Boost and limiter rise at 12 dB a second and fall at 12 dB in 5 ms, sample by sample, carried over frames and talks; the
+limiter looks ahead inside its own 80 ms frame only, so a peak in a frame's first 5 ms can be clamped at the ceiling. A
+dropped frame moves nothing. The limiter is set for the slider's value when the frame is scheduled: a slider raised in the
+up to 480 ms before it sounds can still pass the ceiling. The talk cue is not levelled.
+
+**Unit tests only** (`test/voiceLevel.test.ts`, the real `VoicePlayback` over a fake context): a tone at RMS
+0.028 heard at 0.2 where it was 0.057; noise at RMS 0.0035, 0.005 and 0.01 left as it came for a talker at 0.1, for a
+second before his first word and two after; one of peak 0.9 heard at 0.95 at most where it was 1.82 (2.43 at the
+maximum). No browser ran and nobody has listened. **By ear, still owed (H137):** a quiet and a loud talker under gunfire --
+whether the target is right, whether the rise is heard as pumping, whether a noisy room is still lifted, whether a very
+quiet talker comes up soon enough, and whether the loud ones are now too quiet.
 
 Confidence: the gain's and the mute's cites are a **reading, pending review** (`FUN_0030fef0` D:L211697-211704 and
 `FUN_0030f7e0` D:L211411-211415, as the brief gives them; looked at here in the decompilation: the value x 100 clamped
@@ -1359,7 +1400,15 @@ unit-tested over fakes.
 | `VOICE_PACKET_MS_READING` | 20 ms | the original's SASE frame, four of 160 samples per 80 ms (R170.12; `FUN_0030f990` D:L211490-211498), taken as the Opus frame duration | the same trace | reading, reviewed 2026-10-08 |
 | `VOICE_FRAME_SAMPLES_READING` | 640 samples | the original's 0x500 bytes in before an encode, 80 ms at 8 kHz (R170.12; `FUN_0030f990` D:L211490-211498) | the same trace | reading, reviewed 2026-10-08 |
 | `VOICE_BITRATE_OWNER` | 12 000 bit/s (6 000 until 2026-10-09) | the owner's value (OT.R24, 6 000 "to start"; doubled by OT.R44, 2026-10-09), not an unread one; the original ran 3 200 bit/s | the owner's ear (H137) | the owner's value |
-| `VOICE_PLAYBACK_GAIN_OWNER` | x 1.5 over HEADSET VOLUME's gain | the owner's choice (OT.R44, 2026-10-09: the match's voice "far too low compared to other audio levels ... bumped up just a bit"), not the original's: the base stays `headset_controller` x 100 clamped to 0..100 (`FUN_0030fef0` D:L211697-211704; W20.R10); one playback for the lobby and the round (`voice/voicePlayback.ts`, §3) | the owner's ear (H137) | the owner's value |
+| `VOICE_PLAYBACK_GAIN_OWNER` | x 2.7 over HEADSET VOLUME's gain (1.5 on 2026-10-09, 3 on 2026-10-29) | the owner's choice (OT.R44, 2026-10-09: the match's voice "far too low compared to other audio levels ... bumped up just a bit"), not the original's: the base stays `headset_controller` x 100 clamped to 0..100 (`FUN_0030fef0` D:L211697-211704; W20.R10); one playback for the lobby and the round (`voice/voicePlayback.ts`, §3) | the owner's ear (H137) | the owner's value |
+| `VOICE_LEVEL_TARGET_RMS_ADAPTATION` | RMS 0.1 of full scale, before HEADSET VOLUME | no original (B024, §3; `voice/voiceLevel.ts`): the level a quiet talker is raised to, about 0.2 heard at the default slider | the owner's ear on real headsets, a quiet and a loud talker in a live match (H137) | adaptation |
+| `VOICE_LEVEL_BOOST_MAX_ADAPTATION` | x 4 (12 dB) | no original: the most a talker is raised, no more than the lift the game's mix gets (`LISTENING_GAIN_PLACEHOLDER`) | the owner's ear on real headsets, a quiet and a loud talker in a live match (H137) | adaptation |
+| `VOICE_LEVEL_FLOOR_RMS_ADAPTATION` | RMS 0.003 | no original: a frame at or under it is silence or breath and moves nothing | the owner's ear on real headsets, a quiet and a loud talker in a live match (H137) | adaptation |
+| `VOICE_LEVEL_PAUSE_UNDER_ADAPTATION` | x 4 (12 dB) | no original: a frame this far under the talker's own level is a pause and leaves the boost where it was | the owner's ear, an open microphone in a noisy room (H137) | adaptation |
+| `VOICE_LEVEL_FORGET_DB_PER_S_ADAPTATION` | 2 dB a second | no original: how fast the talker's own level comes down to quieter frames | the owner's ear: a long pause with noise against a very quiet talker's wait (H137) | adaptation |
+| `VOICE_LEVEL_CEILING_ADAPTATION` | 0.95 of full scale | no original: the highest a voice sample is heard | the owner's ear on real headsets, a quiet and a loud talker in a live match (H137) | adaptation |
+| `VOICE_LEVEL_RISE_DB_PER_S_ADAPTATION` | 12 dB a second | no original: how fast the boost and the limiter's gain rise | the owner's ear on real headsets, a quiet and a loud talker in a live match (H137) | adaptation |
+| `VOICE_LEVEL_FALL_DB_PER_MS_ADAPTATION` | 2.4 dB a millisecond (12 dB in 5 ms) | no original: how fast they fall, and so the limiter's look-ahead | the owner's ear on real headsets, a quiet and a loud talker in a live match (H137) | adaptation |
 | `VOICE_STALE_FRAME_MS_ADAPTATION` | 320 ms (the jitter window and two 80 ms frames) | no original (the original sent each message as it was read, research 170 §6.1): a frame of the talker's own older than this, by the capture context's clock, when it would be sent is not sent and its `seq` is spent (`voice/voicePlayback.ts`, applied in `voice/voiceClient.ts` `block`, the time handed through `voiceCodec.ts` `VoiceFrameOut.capturedAt`; the reviews of 22cd9c3ba and 7e2c5902f, §3.1). Replaces 7e2c5902f's `VOICE_BURST_KEEP_ADAPTATION` (a cap per codec call, which a backlog handed out over several calls passed). **Its costs:** the discarded audio, the stall's speech older than 320 ms (4 frames for one 500 ms stall), heard as the stall's hole, and a hole a stall over about 240 ms (300 ms every second: 6 holes, 9 frames); in exchange none of the newest speech dropped (8 frames without it) and the listener at most 480 ms behind after a stall (560 sent whole) | with `VOICE_JITTER_MS_PLACEHOLDER`: the owner's ear (H137), and the browser window's stall measurement (§3.1) | adaptation |
 | `VOICE_PACKET_GROUPING_ADAPTATION` | `'continuous-fifo'`: one encoder fed across a talk, its packets queued and handed out four a frame -- every complete four at each block (VOICE-2, 2026-10-09: a stall's backlog worked off, §3.1) -- a partial four kept; one flush at the talk's end, its tail dropped | no original: the original encoded each 80 ms read as four SASE frames of one continuous stream (`FUN_0030f990` D:L211490-211498, research 170 §6.1); the wire keeps four a frame (`VOICE_PACKETS_PER_FRAME_READING`, W20.R2). The page's adaptation to Chromium 153's packetisation (five packets for one flushed frame, observed 2026-10-08, §1; `voiceCodec.ts`, CLOSE-FIX-2) | none needed for Chromium (observed); Firefox's and Safari's packetisation and the latency by ear (H-next a) | adaptation |
 | `VOICE_RESAMPLE_ADAPTATION` | linear interpolation to 8 kHz | the console headset's native 8 kHz (no original: a browser adaptation, §2) | the three-browser check of an 8 000 Hz capture context (H-next a) | adaptation |

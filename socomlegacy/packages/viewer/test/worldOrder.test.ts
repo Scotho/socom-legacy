@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InstancedMesh, Mesh, OneMinusSrcAlphaFactor, PerspectiveCamera, SrcAlphaFactor, Vector2, type Material } from 'three';
-import type { GridParams, LodBand } from '@s2u/scene';
+import { GAME_FRAME_DT, type GridParams, type LodBand } from '@s2u/scene';
 import { buildWorld } from '../src/world';
 import type { LoadedMap, LoadedMesh } from '../src/loadMap';
 import type { TextureFlags } from '../src/materialSpec';
@@ -248,8 +248,8 @@ function vec2Uniforms(root: unknown): Vector2[] {
   return out;
 }
 
-describe('buildWorld: the texture scroll (FUN_003c0120 from FUN_00313c60, research 82)', () => {
-  it('steps a band\'s uv offset by du x the frame time, du per second, kept modulo 1', () => {
+describe('buildWorld: the texture scroll (r0004 FUN_003e2270 D4:339580-339598, FUN_003e2030 D4:339514-339576; research 82)', () => {
+  it('steps a band\'s uv offset by the whole 1/4096ths of du x the game frame, once a game frame, kept modulo 1; the draws, the materials and their graphs stand', () => {
     const base = map();
     const view = buildWorld({
       ...base,
@@ -264,12 +264,22 @@ describe('buildWorld: the texture scroll (FUN_003c0120 from FUN_00313c60, resear
     const camera = new PerspectiveCamera();
     camera.position.set(150, 15, 150);
     camera.updateMatrixWorld();
-    view.frame(camera, 1);
-    expect(offset!.x).toBeCloseTo(0.25, 12);                          // one second: du of a texture width
-    expect(offset!.y).toBe(0);
-    view.frame(camera, 0.5);
-    expect(offset!.x).toBeCloseTo(0.375, 12);                         // half a second: half of du
-    view.frame(camera, 3);
-    expect(offset!.x).toBeCloseTo(0.125, 12);                         // 1.125 wrapped: kept in 0..1
+    // The cost of a frame: what is drawn and what it is drawn with, before and after the drift.
+    const drawn = () => view.group.children.map((c) => {
+      const m = (c as Mesh).material as Material | undefined;
+      return [c.name, c.visible, m?.uuid, m?.version, (m as unknown as { colorNode?: { uuid?: string } } | undefined)?.colorNode?.uuid];
+    });
+    view.frame(camera, 0);
+    const before = drawn();
+    // du 0.25 is 34.17 steps a game frame, cut to 34 (C-4 #4).
+    view.frame(camera, GAME_FRAME_DT / 2);
+    expect(offset!.x).toBe(0);                                        // half a game frame: no step yet
+    view.frame(camera, GAME_FRAME_DT / 2);
+    expect([offset!.x, offset!.y]).toEqual([34 / 4096, 0]);
+    for (let i = 0; i < 58; i++) view.frame(camera, GAME_FRAME_DT / 2);
+    expect(offset!.x).toBe(1020 / 4096);                              // 30 game frames
+    for (let i = 0; i < 91; i++) view.frame(camera, GAME_FRAME_DT);
+    expect(offset!.x).toBe((121 * 34 - 4096) / 4096);                 // 4114 steps wrapped: kept in 0..1
+    expect(drawn()).toEqual(before);
   });
 });

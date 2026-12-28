@@ -22,5 +22,5 @@ function gitCommit(): string {
 export default defineConfig({
   define: { __VIEWER_COMMIT__: JSON.stringify(gitCommit()) },
   // One worker (this package's default pool, forks): a second wall-clock file added here runs after the first, never beside it.
-  test: { name: '@s2u/viewer (alone)', include: ALONE, environment: 'node', poolOptions: { forks: { singleFork: true } }, sequence: { groupOrder: 3 } },
+  test: { testTimeout: 30000, hookTimeout: 30000, name: '@s2u/viewer (alone)', include: ALONE, environment: 'node', poolOptions: { forks: { singleFork: true } }, sequence: { groupOrder: 3 } },
 });

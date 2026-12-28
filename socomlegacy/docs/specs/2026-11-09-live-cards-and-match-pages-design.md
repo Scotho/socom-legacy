@@ -1,7 +1,7 @@
 # The LIVE cards redone, a match history channel, and the match page -- design
 
 > Written 2026-11-09T00:45Z (`date -u`) on `agent/live-cards-design`, cut from `agent/match-stats` at `4d061af97` (PR
-> #753's lane head), in a Claude Code session (Opus 5.5) with the owner (Craig) in the seat. Evidence kind: source
+> #753's lane head), in a Claude Code session (Opus 5.5) with the owner (Scotho) in the seat. Evidence kind: source
 > inspection and read-only git at `4d061af97`, and mockups shown to the owner in a browser and chosen by him (copies in
 > `assets/live-cards/`). Nothing built or run. It builds on the match stats design
 > (`2026-11-07-match-stats-api-design.md`, plan `../plans/2026-11-07-match-stats-tracking.md`) and on sprint 43's LIVE
@@ -9,8 +9,7 @@
 
 **Track:** product (OT.R53). Discord cards, a match history channel, a match page, assist and damage counts: the
 original has none of these. Every new number is a labelled `*_ADAPTATION`; nothing here changes what a round does,
-and the career record (`match/src/stats/accountStats.ts`, the 256-byte blob and `applyMatch`) is untouched. Two
-pieces touch game data and carry the owner's word below: the medal icons and the map shots.
+and the career record (`match/src/stats/accountStats.ts`, the 256-byte blob and `applyMatch`) is untouched.
 
 ## 1. The owner's words (2026-11-08/09, in this seat; to be numbered into MISSION by the plan)
 
@@ -35,8 +34,6 @@ The calls made in the conversation, verbatim where quoted:
 3. **The 24/7 bot room is excluded** from the match history channel: "The 24/7 bot room is excluded specifically."
 4. **No JOIN buttons**: the Discord message's "JOIN #k" buttons go with the card's drawn JOIN MATCH; the lobby's title
    is the link instead, with a play symbol: "throw a play button icon in the default text to make it symbolize clicking".
-5. **The rank icons are the game's own**: "the game's own, if that is easy. take extractions for central if needed."
-   This is the owner's named exception (OT.R34's kind) for the five medal images on central's cards and pages.
 6. **The brand package's logo, not drawn text**: "use our brand package for the logo and remove our text".
 7. **The lobby card's layout is the manifest** (direction C of the overhaul), split by side ("split it into each
    side"), as first drawn: after two refinements he chose to "go back there". His other notes on it: "the whole
@@ -247,8 +244,7 @@ changed (the controller's call: no new storage cost; the posted card is a perman
 
 ### Part 9 -- the map shots
 
-The owner is capturing one shot per map. They are game imagery, so, like the medals, they live in central's data
-directory on the box, **not in git** (the builder's call, by RS.R8; the owner can rule otherwise), named by map stem
+The owner is capturing one shot per map. They are named by map stem
 (`MP9.jpg`), resized and compressed to the cards' width (about 1200 wide, under ~200 KB). The renderer embeds the
 map's shot behind the lobby card, the post-match card and the match page's header; a missing shot falls back to the
 plain ink. The replay page uses the same shot behind its player (owner: "use these images for the replay background

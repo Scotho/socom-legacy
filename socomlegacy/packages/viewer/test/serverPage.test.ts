@@ -67,7 +67,7 @@ describe('the pages read the generated data', () => {
     await Promise.resolve(); await Promise.resolve();
     const text = document.body.textContent!;
     for (const h of ['What it is', 'What it serves', 'Status', 'How to play online', 'The online roadmap']) expect(text).toContain(h);
-    expect(text).toContain('OT.R27');
+    expect(text).not.toMatch(/OT\.R\d/);
     // TS-4: the lobby's voice is push-to-talk (web sprint 20, landed); its text chat is the roadmap's (sprints 10, 22), not claimed.
     expect(text).toContain('push-to-talk');
     expect(text).not.toMatch(/chat and voice/);

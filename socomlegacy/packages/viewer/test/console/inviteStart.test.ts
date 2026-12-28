@@ -24,9 +24,9 @@ import {
 } from '../../src/inviteHost';
 import { publishDiscImage } from '../../src/modern/discImage';
 import { publishDisc } from '../../src/modern/discStore';
-import type { ModernSession, SessionState } from '../../src/modern/session';
 import { DISC_EXTRACT_SLOT, type RecordStore } from '../../src/pageStore';
 import { FakeOpfs, FakeStorage } from '../discExtractFakes';
+import { fakeSession } from '../modern/lobbies/fixtures';
 import { discStep } from './discStep';
 import { mountShell } from './shell';
 
@@ -91,7 +91,7 @@ interface Run { request: DiscRequest; hooks: ExtractHooks; resolve(r: DiscExtrac
 interface AtMount { path: string; search: string }
 interface Rig {
   ctl: ConsolePage['ctl']; disc: LiveDisc; mount: ReturnType<typeof vi.fn>; at: AtMount[]; runs: Run[];
-  done(i?: number): void; controls: { on: boolean }; session: { value: SessionState }; bus: ReturnType<typeof fakeBus>;
+  done(i?: number): void; controls: { on: boolean }; session: ReturnType<typeof fakeSession>; bus: ReturnType<typeof fakeBus>;
 }
 
 let page: ConsolePage | null = null;
@@ -121,15 +121,14 @@ async function rig(o: {
     o.onMount?.();
     return o.mount ? o.mount() : ({ canvas: document.createElement('canvas'), status: '', session: Promise.resolve(null), stop: () => {} } as FrontEndMount);
   });
-  const signOut = { signOut: async () => {}, end: () => {} } as unknown as ModernSession;
+  const session = fakeSession(o.signedIn ? 'signed-in' : 'signed-out');
   const launch = liveLaunch(document, {
-    session: signOut, mount: mount as never, base: '/', sheets: [], loadSheet: async () => {},
+    session, mount: mount as never, base: '/', sheets: [], loadSheet: async () => {},
     overlay: async () => ({ mountPageOverlay: () => {} }), ...(disc.start ? { start: disc.start } : {}),
   });
   const controls = { on: o.controls ?? true };
-  const session = { value: (o.signedIn ? 'signed-in' : 'signed-out') as SessionState };
   const bus = fakeBus();
-  const invite = liveInvite(window, { session: { state: () => session.value }, disc, notify, base: '/', open: bus.open, id: 'console' });
+  const invite = liveInvite(window, { session, disc, notify, base: '/', open: bus.open, id: 'console' });
   const A: Adapters = {
     ...sampleAdapters(), data: 'live', states: undefined, disc, launch, invite,
     controls: { ready: () => controls.on, line: () => '', reason: () => 'Connect a controller to start.' },
@@ -459,7 +458,7 @@ describe('part B: the invite channel', SLOW, () => {
     // Tab C: a second launcher in its own window (plain address, START idle and ready, the disc ready), signed in: free.
     const cWin = { location: { pathname: '/', search: '', hash: '' }, history: { replaceState: vi.fn() }, focus: () => {} };
     const cPage = { S: { start: 'idle' as const, overlay: null }, ready: () => true, start: vi.fn() };
-    const c = liveInvite(cWin as never, { session: { state: () => 'signed-in' as SessionState }, disc: { state: () => 'ready' }, base: '/', open: r.bus.open, id: 'C' }).attach(cPage as never);
+    const c = liveInvite(cWin as never, { session: fakeSession('signed-in'), disc: { state: () => 'ready' }, base: '/', open: r.bus.open, id: 'C' }).attach(cPage as never);
     // Tab A: a front end on the invite link (its own window), offering the address's invite first.
     const aWin = { location: { origin: 'http://localhost', pathname: '/main/online', search: INVITE_Q, hash: '' }, history: { state: null, replaceState: vi.fn() } };
     const a: InviteMount = { ...pageInvite(INVITE_Q, aWin as never), open: r.bus.open, wait };
@@ -506,11 +505,13 @@ describe('part B: the invite channel', SLOW, () => {
     expect(r.mount).not.toHaveBeenCalled();
   });
 
-  it('itself on an invite address (before its START): it answers held \'asking\', never offered, even with START ready again -- the asker ends busy', async () => {
+  it('on an invite address after a failed START and a fresh sign-in: it answers held \'asking\', never offered -- the asker ends busy', async () => {
     const r = await rig({ state: 'whole', kept: record(), signedIn: true, mount: () => null });
     await settle(400);
     r.ctl.press('circle');                                                      // its own START refused, Back: ready, idle
     expect([r.ctl.S.start, r.ctl.S.overlay]).toEqual(['idle', null]);
+    expect(r.session.state()).toBe('signed-out');                               // START released the launcher's session
+    r.session.set('signed-in');
     expect(await ask(r)).toBe('busy');                                          // the hard rule: never a login over its session
     expect(r.bus.log.map((m) => m.type)).toEqual(['ping', 'held']);            // 'asking': never offered
     expect(r.mount).toHaveBeenCalledTimes(1);

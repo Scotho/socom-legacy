@@ -1,16 +1,17 @@
-import { noInput, type Input } from './gamepad';
+import { noInput, PAD_FLAGS, type Input, type PadFlag } from './gamepad';
 
 /** Browser input ownership for Weapon Exchange: consumed controls stay consumed until release.
  * This is a port safeguard, not an extra original-game action or repeat rule (research 300).
  */
 export class ExchangeInput {
-  private held = new Set<keyof Input>();
+  private held = new Set<PadFlag>();
   private keys = new Set<string>();
 
   frame(input: Input, menu: boolean): Input {
     const out = menu ? noInput() : { ...input };
-    for (const name of Object.keys(input) as (keyof Input)[]) {
-      if (typeof input[name] !== 'boolean' || name === 'stanceOff') continue;   // OT.R107: `stanceOff` says how `stance` is held, no lane of its own
+    // The buttons alone: a mark of how one is held (`stanceOff`, OT.R107; `stanceTimed`, `pairedReload`) is no lane of its own,
+    // and is absent, never false, on release, so one taken here would never be given back.
+    for (const name of PAD_FLAGS) {
       if (menu && input[name]) this.held.add(name);
       if (this.held.has(name)) {
         Object.assign(out, { [name]: false });

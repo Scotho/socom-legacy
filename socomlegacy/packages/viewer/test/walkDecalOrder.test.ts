@@ -15,7 +15,7 @@ import { ParticleSystem } from '../src/particles';
 import type { PlaySnapshot } from '../src/walk';
 
 /**
- * OBF-32 (Craig's 2026-10-31 playtest: "bullet holes still visible through smoke grenades"): a mark, a footprint and a
+ * OBF-32 (Scotho's 2026-10-31 playtest: "bullet holes still visible through smoke grenades"): a mark, a footprint and a
  * grenade's scorch draw under the smoke's particles, not over them (socomlegacy/docs/research/89 §20, "the marks against the
  * alpha pass"). The original links a mark into the struck visual's own chain (`FUN_003b3800`, D:L306396-306413) and
  * `FUN_003b4580` ships that chain right after the visual's geometry (D:L307165-307190); a world wall is drawn in

@@ -1,6 +1,7 @@
 import type { GameType } from '@s2u/scene';
 import type { Rules, Team } from './protocol';
-import { ownerRespawnMap } from '@s2u/archive/respawnMaps';   // DGR A1 (OT.R137): `playedRules`' own call
+import { mapRow } from '@s2u/archive/mapNames';
+import { authoredRespawnMap, ownerRespawnMap, ownerRespawnRoom as ownerRespawnRoomOf } from '@s2u/archive/respawnMaps';   // DGR A1 (OT.R137): `playedRules`' own call
 
 /**
  * The match's rules, shared by the server's room and the page (web sprint 3, classic mode; the owner's ruling of
@@ -113,8 +114,11 @@ export const HOSTAGE_KILL_LINE_READING = 'none';
  * - The PF-11 review recounted `start` on all 22 maps (2026-10-04, `parseAnimSets` / `decodeEffectProgram`): the VIP
  *   maps MP52, MP53, MP82 wait only 5, 2, 10 and the breach maps MP61, MP62, MP73 only 5, 10 -- no WAIT after the guard,
  *   so 20 + 1 s as well. Every other map waits 2 in each outcome branch; `success` / `failure` are WAIT 20, WAIT 1 on all 22.
+ * - The downloadable maps, read off their packages (research 367 section 8): MP54 and MP74 have no WAIT after the guard
+ *   before the result; MP63 waits 2 in each outcome branch. `success` / `failure` are WAIT 20, WAIT 1 on all three. MP74's
+ *   Terrorists eliminated is the exception, as on every ESCORT map: `escort_success` first, 28 s, by the mode (the room's).
  */
-const NO_RESULT_WAIT = new Set(['MP2', 'MP5', 'MP52', 'MP53', 'MP61', 'MP62', 'MP64', 'MP73', 'MP82']);
+const NO_RESULT_WAIT = new Set(['MP2', 'MP5', 'MP52', 'MP53', 'MP61', 'MP62', 'MP64', 'MP73', 'MP82', 'MP54', 'MP74']);
 
 /**
  * The hold for a map that is not one of the disc's 22 (one built by hand, a test's): no script of its own is read, so
@@ -122,19 +126,19 @@ const NO_RESULT_WAIT = new Set(['MP2', 'MP5', 'MP52', 'MP53', 'MP61', 'MP62', 'M
  */
 export const ELIMINATED_HOLD_UNREAD_MAP_S = ELIMINATED_HOLD_S;
 
-/** The disc's 22 multiplayer maps (`RUN/MP*.ZDB`), whose `start` the PF-11 recount read. */
-const DISC_MAPS = new Set(['MP1', 'MP2', 'MP5', 'MP6', 'MP7', 'MP8', 'MP9', 'MP10', 'MP11', 'MP12', 'MP51', 'MP52', 'MP53',
-  'MP61', 'MP62', 'MP64', 'MP71', 'MP72', 'MP73', 'MP81', 'MP82', 'MP83']);
+/** The disc's 22 multiplayer maps (`RUN/MP*.ZDB`), whose `start` the PF-11 recount read, and the downloadable map that waits as MP51 does. */
+const READ_MAPS = new Set(['MP1', 'MP2', 'MP5', 'MP6', 'MP7', 'MP8', 'MP9', 'MP10', 'MP11', 'MP12', 'MP51', 'MP52', 'MP53',
+  'MP61', 'MP62', 'MP64', 'MP71', 'MP72', 'MP73', 'MP81', 'MP82', 'MP83', 'MP63']);
 
 /**
  * The hold from an elimination to the round's end state on the map `stem` (PF-11; owner's H95 default: the original's):
- * 20 + 1 s on the nine maps of `NO_RESULT_WAIT`, `ELIMINATED_HOLD_S` (2 + 20 + 1) on the other 13 of the disc's 22
- * (research 176 §3 and the PF-11 review's recount), `ELIMINATED_HOLD_UNREAD_MAP_S` on any other stem.
+ * 20 + 1 s on the maps of `NO_RESULT_WAIT` (nine of the disc's 22 and two downloadable), `ELIMINATED_HOLD_S` (2 + 20 + 1)
+ * on the disc's other 13 and MP63 (research 176 §3, the PF-11 review's recount, research 367 section 8), `ELIMINATED_HOLD_UNREAD_MAP_S` on any other stem.
  */
 export function eliminatedHoldS(stem: string): number {
   const s = stem.toUpperCase();
   if (NO_RESULT_WAIT.has(s)) return 20 + 1;
-  return DISC_MAPS.has(s) ? ELIMINATED_HOLD_S : ELIMINATED_HOLD_UNREAD_MAP_S;
+  return READ_MAPS.has(s) ? ELIMINATED_HOLD_S : ELIMINATED_HOLD_UNREAD_MAP_S;
 }
 
 /**
@@ -246,11 +250,21 @@ export const RESPAWN_TYPE0_KEEPS_CHOICE_ADAPTATION = true;
  * constructor and the server's replay header both take it (its review's finding 1), so a recording never claims rules
  * the room did not play; the server keys its rooms by it too (LATER 212), and the page its standing room (LATER 229, `connectHost.ts` `roomKeyOf`).
  */
-export function playedRules(rules: Rules, gameType: number | undefined, stem?: string): Rules {
+export function playedRules(rules: Rules, gameType: number | undefined, stem?: string, variant?: string | null): Rules {
   const type = gameType ?? 0;
   if (rules !== 'respawn' || type === 5 || (type === 0 && RESPAWN_TYPE0_KEEPS_CHOICE_ADAPTATION)) return rules;
-  if (stem !== undefined && ownerRespawnMap(stem, type)) return rules;   // DESERT_GLORY_RESPAWN_ADAPTATION (OT.R137)
+  if (stem !== undefined && ownerRespawnMap(stem, type, variant)) return rules;   // OT.R137, OT.R282: the owner's respawn maps
   return 'classic';
+}
+
+/**
+ * The rules a Forge room is made with, settled before the room is: an authored layout is not in OT.R282, so respawn over its
+ * own bomb, hostages or VIP plays classic as it did, Desert Glory's hostages alone excepted (`authoredRespawnMap`). What
+ * this answers, `playedRules` keeps.
+ */
+export function authoredRules(rules: Rules, gameType: number | undefined, stem: string): Rules {
+  const played = playedRules(rules, gameType);
+  return played === rules || authoredRespawnMap(stem, gameType) ? rules : played;
 }
 
 /**
@@ -259,7 +273,15 @@ export function playedRules(rules: Rules, gameType: number | undefined, stem?: s
  * loading its `@s2u/*` files natively) reads it without reaching this file's `@s2u/scene` re-export (the DGR fold,
  * 2026-12-05). Re-exported here for the room, the server and the page.
  */
-export { DESERT_GLORY_RESPAWN_ADAPTATION, ownerRespawnMap, ownerRespawnRoom, playedGameType } from '@s2u/archive/respawnMaps';
+export { authoredRespawnMap, DESERT_GLORY_RESPAWN_ADAPTATION, RESPAWN_EVERY_MAP_ADAPTATION, ownerRespawnMap, playedGameType } from '@s2u/archive/respawnMaps';
+
+/**
+ * OT.R282: whether the page's room plays respawn on a map with a mission of its own (`@s2u/archive/respawnMaps`
+ * `ownerRespawnRoom`), the map's TYPE off the one map table: its briefing's words and voices are then left out.
+ */
+export function ownerRespawnRoom(map: string, rules: Rules, variant?: string | null): boolean {
+  return ownerRespawnRoomOf(map, rules, variant, mapRow(map.replace(/^.*[\\/]/, '').replace(/\..*$/, ''))?.type);
+}
 
 /** A map's game type off the parsed `missionlist.rdr` (`@s2u/scene` `parseMissionList`), by its archive's stem; 0 off the list. */
 export function gameTypeOf(stem: string, list: ReadonlyMap<string, { type: GameType }>): GameType {

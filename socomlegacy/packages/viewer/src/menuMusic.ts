@@ -1,10 +1,11 @@
 import { isRanged, streamFile, Zar, ZAR_HEAD, zarIndexLength, type AssetSource } from '@s2u/archive';
 import {
-  FADE_ALL_TICKS, MUSIC_VOLUME_DEFAULT, STREAM_TICK_HZ, VpkStreamReader, mixStreamBuffer, streamFadeCurve, streamGroupMaster,
-  streamGroupModifier, streamMember, streamVoiceGains, vagStreamLoc, vagStreamPlayWords, type StreamVoiceGains,
+  FADE_ALL_TICKS, MUSIC_VOLUME_DEFAULT, STREAM_TICK_HZ, VpkStreamReader, decodeVagStream, groupModifier, mixStreamBuffer, streamFadeCurve,
+  streamGroupMaster, streamGroupModifier, streamMember, streamVoiceGains, vagStreamGroup, vagStreamLoc, vagStreamPlayWords,
+  type StreamTuners, type StreamVoiceGains,
 } from '@s2u/sound';
 import type { UiSoundPlay } from '@s2u/ui';
-import type { WebAudioOut } from './audio';
+import type { GameAudio, WebAudioOut } from './audio';
 import { webAudioOutContext } from './frontEndMovies';
 
 /**
@@ -19,6 +20,12 @@ import { webAudioOutContext } from './frontEndMovies';
  * `VagStreaming(OFF)` (`FUN_00344f80`: `snd_StopAllVAGStreams`) stop every stream; `FadeAllSounds` (`FUN_00346c30`)
  * ramps each to 0 over 360 ticks and leaves it playing, silent. The screens' exits are the scripts' own (research 152
  * §2): the streamer stops nothing of its own accord.
+ *
+ * **The voice lines** (LATER 1452; reading, pending review): a stream outside the `MUS` class -- AUDIO OPTIONS' samples
+ * `SND_VOT_*` and `SND_HST_*`, the briefings' `^Mnn_nnn` -- goes the same way (`FUN_00342240` names either member and
+ * plays both by `snd_PlayVAGStreamByLoc`, D:L241826-241890): its VAGp member read by its range and decoded whole
+ * (`decodeVagStream`; the samples are seconds long), mono, once, at its own group's master (2, DIALOG VOLUME's). Its end
+ * is the end of its sound, not of its schedule: its slot holds it and the headset queue's next line waits until then.
  *
  * The reads go through `AssetSource`: `readRange` where the source has it (the served tree's `HttpAssetSource`, the
  * visitor's disc image's `IsoAssetSource`), else its `stream` over the same extent; a source with neither is refused,
@@ -134,6 +141,8 @@ export interface MenuMusicOptions {
   whenRunning: (run: () => void) => void;
   /** `MUSIC_VOLUME` (the session's UI variable), read at each play; absent, `MUSIC_VOLUME_DEFAULT`. */
   musicVolume?: () => number;
+  /** The four option tuners, read at each voice line's play and while it sounds (its group's master); absent, the defaults. */
+  tuners?: () => StreamTuners;
   /** Seconds scheduled ahead (`MENU_MUSIC_LEAD_SECONDS_ADAPTATION`). */
   lead?: number;
   /** A failed stream, for the page's console. */
@@ -154,6 +163,8 @@ interface Stream {
   reader: VpkStreamReader | null;
   voice: MusicVoice | null;
   wake: (() => void) | null;
+  /** A voice line's end told once, however it ends (the headset queue's next line). */
+  ended?: () => void;
 }
 
 const why = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -173,7 +184,29 @@ function rangeReader(source: AssetSource, path: string): (offset: number, length
   return async () => { throw new Error(`${path}: this source reads neither by range nor by stream, and the music is never read whole`); };
 }
 
-/** The page's streamer for the front end's music (see the file's header). */
+/** What a stream's pieces are read from: `VpkStreamReader`'s two calls. */
+interface PieceReader {
+  open(): Promise<{ channels: number; sampleRate: number }>;
+  next(): Promise<{ left: Float32Array; right: Float32Array; wrapped: boolean } | null>;
+}
+
+/** A VAGp member as one piece: read whole and decoded at `open`. */
+function lineReader(read: () => Promise<Uint8Array>): PieceReader {
+  let piece: { left: Float32Array; right: Float32Array; wrapped: boolean } | null = null;
+  return {
+    async open() {
+      const s = decodeVagStream(await read());
+      piece = { left: s.left, right: s.right, wrapped: false };
+      return { channels: 1, sampleRate: s.sampleRate };
+    },
+    async next() { const p = piece; piece = null; return p; },
+  };
+}
+
+/** The `MUS` class, or a voice line. */
+const isMusic = (p: Extract<UiSoundPlay, { kind: 'stream' }>): boolean => p.resolution.object.music;
+
+/** The page's streamer for the front end's music and voice lines (see the file's header). */
 export class MenuMusic {
   private on = false;
   private dead = false;
@@ -186,6 +219,8 @@ export class MenuMusic {
    * a returning dialog whose own music comes later (a delayed binding, another slot) is the only stream heard.
    */
   private replayed: Stream[] = [];
+  /** A match beginning or ending: no voice line starts, so the headset lines waiting behind the one stopped are dropped (`hold`). */
+  private closing = false;
   /** `VagStreaming(OFF)`s heard: a returning dialog's silence counts as its say. */
   private offs = 0;
   private readonly live = new Set<Stream>();
@@ -203,13 +238,13 @@ export class MenuMusic {
   /**
    * MUSIC VOLUME moved (OPTIONS' AUDIO page, research 302 §4): each playing stream's matrix at the music group's master
    * now, where its voice takes one (`MusicVoice.setMix`) -- the original's group master changes the voices sounding
-   * (`CMusicTuner_UpdateUIVar` 0x38a040). Called each front-end frame; nothing changes while the volume does not.
+   * (`CMusicTuner_UpdateUIVar` 0x38a040). Called each front-end frame; nothing changes while the volume does not. A
+   * voice line's at its own group's.
    */
   refreshVolume(): void {
-    const modifier = this.modifier();
     for (const st of this.live) {
       if (!st.voice?.setMix || !st.stats.gains) continue;
-      const next = streamVoiceGains(st.vol, st.pan, st.channels, modifier);
+      const next = streamVoiceGains(st.vol, st.pan, st.channels, this.modifier(st.play));
       if (next.left.every((v, i) => v === st.stats.gains!.left[i]) && next.right.every((v, i) => v === st.stats.gains!.right[i])) continue;
       st.voice.setMix(next);
       st.stats.gains = next;
@@ -219,23 +254,28 @@ export class MenuMusic {
   /** `VagStreaming`: ON allows the plays; OFF stops every stream (`snd_StopAllVAGStreams`) and refuses plays until ON. */
   streaming(on: boolean): void {
     this.dropReplayed();
+    this.on = on;                                                             // first: a line waiting behind a stopped one is refused too
     if (!on) { this.stopStreams(); this.offs++; }
-    this.on = on;
   }
 
-  /** A `MUS_` stream play: true when it was taken (it may still wait for the output, or fail to open). */
-  play(p: Extract<UiSoundPlay, { kind: 'stream' }>): boolean {
-    if (this.dead || this.held) return false;
-    this.dropReplayed();
-    this.counts.plays++;
-    if (!this.on) { this.counts.off++; return false; }                        // STREAM_OFF_PLAY_READING
+  /**
+   * A stream play: true when it was taken (it may still wait for the output, or fail to open). A voice line is no music
+   * call of the menus' (`settleHeld`), and it plays while a match holds the music: the Options over the match are the
+   * page's own (`./nativeOptionsHost`), whose `VagStreaming` never reaches here. `ended` is called once when a line
+   * taken has finished or was stopped.
+   */
+  play(p: Extract<UiSoundPlay, { kind: 'stream' }>, ended?: () => void): boolean {
+    const music = isMusic(p);
+    if (this.dead || (music ? this.held !== null : this.closing)) return false;
+    if (music) { this.dropReplayed(); this.counts.plays++; }
+    if (!this.on && (music || !this.held)) { this.counts.off++; return false; }   // STREAM_OFF_PLAY_READING
     if (p.slot !== null) {                                                    // D:L112451-112455: the slot's voice first
       const had = this.slots.get(p.slot);
       if (had) this.end(had, 'stopped');
     }
     const o = p.resolution.object, member = streamMember(o);
     const st: Stream = {
-      play: p, channels: 2, vol: p.vol, pan: p.pan, alive: true, reader: null, voice: null, wake: null,
+      play: p, channels: 2, vol: p.vol, pan: p.pan, alive: true, reader: null, voice: null, wake: null, ...(ended ? { ended } : {}),
       stats: {
         name: p.resolution.name, member, slot: p.slot, loop: o.loop, words: [], gains: null, state: 'opening',
         buffers: 0, wraps: 0, scheduledSeconds: 0, startedAt: null, underruns: 0, faded: false, error: null,
@@ -249,20 +289,28 @@ export class MenuMusic {
 
   /**
    * MATCH-SOUND: the menus' music across a match (`MATCH_RETURN_MUSIC_PLACEHOLDER`). On: every stream stopped, its play
-   * kept, and no play taken until it is let go. Off: the plays kept started again, from their start.
+   * kept, and no play taken until it is let go. Off: the plays kept started again, from their start. A voice line is
+   * stopped at both and never started again, and the headset lines waiting behind it are dropped: a mission's close stops
+   * every stream (`CMission::Close` -> `CSnd::Close`, D4:L160159, D4:L264457-264459; r0001 D:L243220-243222) and drops
+   * the waiting lines (R4P-250, r0004; research 233 section 2.4).
    */
   hold(on: boolean): void {
+    if (on === (this.held !== null)) return;
+    this.closing = true;
+    try { this.holdMusic(on); } finally { this.closing = false; }
+  }
+
+  private holdMusic(on: boolean): void {
     if (on) {
-      if (this.held) return;
       // A faded stream (FadeAllSounds, a slot's fade) plays on silent: it is not one to start again audibly.
-      const plays = [...this.live].filter((st) => !st.stats.faded).map((st) => st.play);
+      const plays = [...this.live].filter((st) => !st.stats.faded && isMusic(st.play)).map((st) => st.play);
       this.stopStreams();
       this.pending = null;
       this.held = plays;
       return;
     }
-    if (!this.held) return;
-    this.pending = { plays: this.held, mark: this.mark() };
+    this.stopStreams();                                                       // the Options over the match: a line still sounding
+    this.pending = { plays: this.held ?? [], mark: this.mark() };
     this.held = null;
   }
 
@@ -276,7 +324,7 @@ export class MenuMusic {
     this.pending = null;
     if (!p || !replay || p.mark !== this.mark()) return;
     for (const play of p.plays) this.play(play);
-    this.replayed = [...this.live];
+    this.replayed = [...this.live].filter((st) => isMusic(st.play));
   }
 
   /** The menus spoke after a replay: the replayed streams stopped first (`MATCH_RETURN_MUSIC_PLACEHOLDER`), once. */
@@ -327,7 +375,7 @@ export class MenuMusic {
     this.slots.delete(slot);
     const ticks = Math.max(1, Math.trunc(Math.fround(Math.fround(seconds) * STREAM_TICK_HZ)));
     st.stats.faded = true;
-    st.voice?.fade(streamFadeCurve(st.vol, this.modifier(), ticks), seconds);
+    st.voice?.fade(streamFadeCurve(st.vol, this.modifier(st.play), ticks), seconds);
     const later = this.opts.later ?? ((run: () => void, s: number): void => { setTimeout(run, s * 1000); });
     later(() => this.end(st, 'stopped'), seconds);
   }
@@ -383,15 +431,17 @@ export class MenuMusic {
     this.kept.push(st.stats);
     if (this.kept.length > KEPT) this.kept.shift();
     const w = st.wake; st.wake = null; w?.();
+    const told = st.ended; delete st.ended; told?.();
   }
 
   private fade(st: Stream): void {
     st.stats.faded = true;
-    const modifier = this.modifier();
-    st.voice?.fade(streamFadeCurve(st.vol, modifier, FADE_ALL_TICKS), FADE_ALL_TICKS / STREAM_TICK_HZ);
+    st.voice?.fade(streamFadeCurve(st.vol, this.modifier(st.play), FADE_ALL_TICKS), FADE_ALL_TICKS / STREAM_TICK_HZ);
   }
 
-  private modifier(): number {
+  /** The play's group modifier: MUSIC VOLUME's for the `MUS` class, else its own group's tuner (`vagStreamGroup`, D:L241878-241890). */
+  private modifier(p: Extract<UiSoundPlay, { kind: 'stream' }>): number {
+    if (!isMusic(p)) return groupModifier(vagStreamGroup(p.resolution.object), this.opts.tuners?.());
     return streamGroupModifier(streamGroupMaster(this.opts.musicVolume?.() ?? MUSIC_VOLUME_DEFAULT));
   }
 
@@ -412,11 +462,12 @@ export class MenuMusic {
       const base = zar.dataOffset + key.offset;
       st.stats.words = vagStreamPlayWords(entry, st.vol, st.pan, vagStreamLoc(0, base));
       if (!st.alive) return;
-      const reader = new VpkStreamReader((at, n) => this.read(base + at, n), key.size, { loop: entry.loop });
-      st.reader = reader;
+      let reader: PieceReader;
+      if (entry.music) reader = st.reader = new VpkStreamReader((at, n) => this.read(base + at, n), key.size, { loop: entry.loop });
+      else reader = lineReader(() => this.read(base, key.size));
       const h = await reader.open();
       st.channels = h.channels;
-      const gains = streamVoiceGains(st.vol, st.pan, h.channels, this.modifier());
+      const gains = streamVoiceGains(st.vol, st.pan, h.channels, this.modifier(st.play));
       st.stats.gains = gains;
       const lead = this.opts.lead ?? MENU_MUSIC_LEAD_SECONDS_ADAPTATION;
       // The lead is read before the first piece is scheduled (and while the stream waits for the gesture): a slow first
@@ -457,7 +508,15 @@ export class MenuMusic {
         while (st.alive && (ready.length > 0 || next - out.currentTime < lead)) {
           const piece = await take();
           if (!st.alive) return;
-          if (!piece) { this.end(st, 'ended'); return; }
+          if (!piece) {
+            // A voice line is held until it has been heard out: its slot's next play stops it, the headset queue waits on it.
+            while (st.alive && !entry.music && out.currentTime < next) {
+              this.refreshVolume();
+              await new Promise<void>((r) => setTimeout(r, PUMP_MS));
+            }
+            this.end(st, 'ended');
+            return;
+          }
           if (next < out.currentTime) { st.stats.underruns++; next = out.currentTime; }
           const mixed = voice.setMix ? piece : mixStreamBuffer(piece.left, h.channels > 1 ? piece.right : null, gains);
           voice.play(mixed.left, mixed.right, h.sampleRate, next);
@@ -474,6 +533,22 @@ export class MenuMusic {
       this.opts.onError?.(st.stats.member, e);
     }
   }
+}
+
+/**
+ * The voice lines of the Options hosted over a match outside the front end (`/testroom`, `./playerSettings`: the page's
+ * own hosting, `./nativeOptionsHost`), on the match's own output at its tuners. That host keeps the menus' `MUS_` plays
+ * and `VagStreaming` out, so the streamer is on from the start. Null where the audio has no Web Audio output.
+ */
+export function overlayVoiceLines(source: AssetSource, audio: Partial<Pick<GameAudio, 'webOutput' | 'getTuners'>>): MenuMusic | null {
+  const out = audio.webOutput?.() ?? null;
+  if (!out) return null;
+  const lines = new MenuMusic({
+    source, out: frontEndMusicOut(out), whenRunning: (run) => out.onRunning(run), ...(audio.getTuners ? { tuners: () => audio.getTuners!() } : {}),
+    onError: (member, e) => console.warn('options: voice line', member, why(e)),
+  });
+  lines.streaming(true);
+  return lines;
 }
 
 /** A `MusicOut` over an `AudioContext`: each voice a gain stage into `destination`, its pieces buffer sources. */

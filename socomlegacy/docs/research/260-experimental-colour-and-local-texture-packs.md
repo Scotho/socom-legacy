@@ -1,9 +1,9 @@
 # 260 -- Experimental colour and optional local texture packs
 
-By Craig's dot, 2026-10-08. Base: web e50e086a0c2926a37904235446c1944ae301ab26.
+By Scotho's dot, 2026-10-08. Base: web e50e086a0c2926a37904235446c1944ae301ab26.
 
 **Confidence: browser adaptation, source inspection, synthetic/committed-fixture unit tests and offline shader tests;
-no console reading, GPU appearance claim or performance claim.** Craig authorized continuing
+no console reading, GPU appearance claim or performance claim.** Scotho authorized continuing
 the optional graphics experiment and local asset upscaling on 2026-10-08; the merge controller
 accepted build ownership for dot and integration ownership for itself at 22:48 UTC. This continues
 the test-room exception recorded in HUMAN_TASKS H135. These are chosen picture experiments,
@@ -138,12 +138,12 @@ asset selection, generation, loading cost, on/off frame cost and both-backend re
 owed in the controller's window. If driver VRAM cannot be measured, report that limitation and a
 separate calculated allocation estimate. A preview that reads maps through another tree's public
 directory must also serve this tree's own ignored pack directory before testing the checkbox;
-never write generated output into that other tree. The 5410 preview was stopped at Craig's request
+never write generated output into that other tree. The 5410 preview was stopped at Scotho's request
 on 2026-10-08; this delivery does not restart it.
 
 ## 5. Optional HUD, reticle and menu sampling
 
-Craig's follow-up was accepted by the controller on 2026-10-08 at 23:28 UTC. It extends the experiment
+Scotho's follow-up was accepted by the controller on 2026-10-08 at 23:28 UTC. It extends the experiment
 to UI presentation with no original console counterpart, under the same H135 exception. HUD/reticle
 and menu are separate groups, both OFF by default. They do not alter game state, inputs, timing,
 reticle spread/aim/size, text layout or menu transitions. The match page's own HUD remains untouched.
@@ -211,7 +211,7 @@ and the default test timeout. `experimentalHudCoverage.test.ts` compares actual 
 for five health values, full-screen fades, resize/step changes and stretched panels against OFF;
 it also checks that ordinary bitmap content still receives the integer inset.
 The first-slice review's active-group slider and variant-zero cache cases are also
-included. The controller owns fresh review and the landing gate; Craig owns visual judgment.
+included. The controller owns fresh review and the landing gate; Scotho owns visual judgment.
 
 Verification classification: the new pack/UI tests use synthetic pixels and fabricated archive records.
 The broader existing front-end regression files also read the repository's committed game-data

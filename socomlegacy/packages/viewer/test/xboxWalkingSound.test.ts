@@ -6,7 +6,8 @@ import type { FlyCamera } from '../src/camera';
 import type { FireEvent } from '../src/fireCore';
 
 function setup() {
-  const audio = { setFallTable: vi.fn(), onFire: vi.fn(), onReload: vi.fn(), onRoundPast: vi.fn(), play: vi.fn(),
+  // XP-LITE-KEPT (2): `sceneSound` asks the stream table first, as `../src/matchSound`'s (no stream here: the banks).
+  const audio = { setFallTable: vi.fn(), onFire: vi.fn(), onReload: vi.fn(), onReloadAfterShot: vi.fn(), onRoundPast: vi.fn(), play: vi.fn(), hasStream: vi.fn(() => false), playStream: vi.fn(),
     stopTransient: vi.fn(), stopMusic: vi.fn(), roundCues: () => null, setData: vi.fn(), setLoops: vi.fn(), setLadderSlide: vi.fn(), onLand: vi.fn(), onAnimCallback: vi.fn() };
   const walk = { mode: () => 'walk', drawnFeet: () => [1, 2, 3], posture: () => 'stand', grid: () => null, gridOfGround: () => null };
   return { audio, sound: walkingSound(audio as unknown as GameAudio, walk as unknown as WalkMode, {} as FlyCamera) };
@@ -46,11 +47,13 @@ it('stops existing sounds once at round screens and gates local and remote repor
   sound.fireEvent({ type: 'round', weapon, from: [4, 5, 6] } as FireEvent);
   sound.roundFired({ weapon, from: [4, 5, 6] });
   sound.reloadSound(weapon, [1, 2, 3]);
+  sound.afterShotSound(weapon, [1, 2, 3]);
   sound.roundPast([0, 0, 0], [1, 1, 1], [2, 2, 2]);
   sound.sceneSound('.DOOR', [1, 2, 3], 0.5);
   expect(audio.stopTransient).toHaveBeenCalledTimes(1);
   expect(audio.onFire).not.toHaveBeenCalled();
   expect(audio.onReload).not.toHaveBeenCalled();
+  expect(audio.onReloadAfterShot).not.toHaveBeenCalled();
   expect(audio.onRoundPast).not.toHaveBeenCalled();
   expect(audio.play).not.toHaveBeenCalled();
   sound.screen(false); sound.roundFired({ weapon, from: [4, 5, 6] });

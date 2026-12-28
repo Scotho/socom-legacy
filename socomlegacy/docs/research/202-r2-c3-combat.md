@@ -433,7 +433,9 @@ answer is wrong.
     - Sequence `restore_lensfx` (auto-start, word 0x102):
       1. `VALVE lensfx = 4`;
       2. `CAMERA_PARAMS` flag 2: its tick restores the camera saved by `init_lens_fx`'s flag-1 save (begin 0x2922a0
-         copies `+0xd0..+0xdc`, fog range, FOV to `+0x200..`; `FUN_002915f0` copies them back, D:L137866);
+         copies `+0xd0..+0xdc`, fog range, FOV to `+0x200..`; `FUN_002915f0` copies them back, D:L137866)
+         *(2026-12-22, B343: this runs after the zoom tick's +300, so the thermal scope sees no farther than the map's own
+         range; built, reading, pending review -- research 232 §2)*;
       3. if not `blinded`: `BLUR3D` passes = 0;
       4. `TRUE_COLOR_SCALE` row 3 = neutral (1,1,1,0).
     - Sequence `NA`:
@@ -473,7 +475,8 @@ answer is wrong.
   - **CAMERA** (`FUN_00266320`/`FUN_00265f20`, flags 0x8000, node 1, 0.001 s) moves the camera's `+0xd0..+0xd8` to
     (0, 0, 0.01).
     - `+0xd0` is the fog colour (the port's `nightVision.ts` names it).
-    - `+0x124`/`+0x128` are the fog start and end (D:L139078-139079), which this command does not touch.
+    - `+0x124`/`+0x128` are the fog start and end (D:L139078-139079), which this command does not touch (the
+      `CAMERA_PARAMS` restore above does).
     - The thermal view fogs to black at once.
   - In a multiplayer round the iris is otherwise off: passes 0 in both Frostfire dumps (`iris_rdram.out`; research 82
     D1). The thermal lens turns it on.

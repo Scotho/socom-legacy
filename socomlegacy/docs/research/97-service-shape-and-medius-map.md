@@ -319,7 +319,7 @@ GetLobbyPlayerNames_ExtraInfo, BanPlayer); accounts, rooms and games are SVC-03'
 
 What exists (V25): `packages/server` is a Node WebSocket match server (`server.ts` 515 lines, `room.ts` 2,377):
 `/health`, `/metrics`, `/rooms`, `/ws`; one `Room` per map; a session token per page (`isSessionToken`); guest names;
-rate limits (120 binary / 40 text frames a second, 4,096-byte frames); no accounts, no database, no lobby; the
+no accounts, no database, no lobby; the
 protocol (`viewer/src/net/protocol.ts`, version 9) declares a `chat` event no one sends. Our Horizon (V20, V24) is a
 separate C# server on the hosted box: MAS, MLS, MUIS, NAT, DME on TCP 10071-10078 and UDP; simulated mode on
 `config/simulated.db`.
@@ -337,8 +337,6 @@ a browser player and a PCSX2 player share a round; at most the lobby (chat, frie
 | **Persistence** | simulated mode keeps clans in `simulated.db` and does not persist stats (V20); a database mode or new code is needed | ours, every record at the original's widths (SVC-04) | ours, in the match server's process |
 | **What the 1:1 claim rests on** | the wire is the original protocol: ONL-32's transcripts replay byte for byte against it | the mapping of §5 (one operation per Medius request, the same fields and statuses), proven by an adapter that turns ONL-32's request bytes into the JSON operation and the JSON response into Medius bytes to compare with the transcript | as (b) |
 | **Cross-play** | the lobby with the recompilation and PCSX2 clients on the same Horizon: chat, friends, clans, ladder, the game list (not the match, above) | none with them unless a Medius front end is later put on the same operations (the conformance adapter is its start) | as (b) |
-| **R4's credential** | Horizon's MAS keeps an unsalted SHA-256 of the 32-byte password (`MAS.cs:403, 605, 643`): it must hash with argon2id or scrypt, keep issued credentials (hashed, revocable) and accept one in the password field (a 128-bit value is 22 base64url characters; the field holds 31). The change is to the server every console client of that Horizon uses, and its existing accounts' hashes migrate (the owner's call, SVC-04) | built in from the first line: `node:crypto` has scrypt on Node 22 (argon2id by a dependency or a later Node: SVC-03's choice); the card's credential is ours alone | as (b) |
-| **Security surface** | Horizon's C# parsers, already on the internet, now reached from any web page through the bridge; the bridge itself (an open TCP proxy unless pinned to three ports); RC4 inside TLS | a small JSON surface we write and test; no legacy crypto; the account store in its own process | (b)'s surface added to the match server's: a match-server fault can reach the account store; one process to harden |
 | **Deployment (the owner's hand)** | the bridge and the Horizon changes on the hosted box, where the console players' accounts live; any connection from our services to the hosted Horizon is the owner's (SVC-01's owner calls) | a new service and its database on a box the owner names (the prepared `socom-mp`, not live) | the existing `socom-mp` deployment, one process |
 
 ## 7. The recommendation (the note's; OC-7 is the owner's)

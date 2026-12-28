@@ -19,9 +19,12 @@ const SCRIPT: RdrNode = [
     'HUDUI', ['.DINK', '.BACK', '.THUNK', '.SLIDE', '.NEG', '.COUNT', '.TYPE_1', '.TYPE', '.METAL', '.SKB_ENTER', '.SKB_TYPE',
       '.SFX_VOL_SLIDER', '.TCM_SLIDE', '.TCM_SELECT', '.NV_GOGGLES_ON', '.NV_GOGGLES_OFF', '.SKB_NAV'].map((n) => [h(n), 'ONESHOT', []]),
     'SMUS', [[h('MUS_MENU_THEME'), 'ST', ['N1', ['MUUI0004'], 'LOOP', [], 'MUS', []]]],
-    'UIVOICE', [[h('SND_HST_01'), 'ST', ['N1', ['OPHS0001'], 'HS', []]]],
+    'UIVOICE', [[h('SND_HST_01'), 'ST', ['N1', ['OPHS0001'], 'HS', []]],
+      [h('SND_VOT_01'), 'ST', ['N1', ['OPDV0001']]], [h('SND_VOT_02'), 'ST', ['N1', ['OPDV0002']]]],
   ],
-  'GROUPS', ['UI', [['SND_HS_OPDV', 'DYNAMIC_WEIGHTS', ['0.05'], 'ENTRIES', [['SND_HST_01']]]]],
+  'GROUPS', ['UI', [['SND_HS_OPDV', 'DYNAMIC_WEIGHTS', ['0.05'], 'ENTRIES', [['SND_HST_01']]],
+    ['SND_VO_OPDV', 'DYNAMIC_WEIGHTS', ['0.05'], 'ENTRIES', [['SND_VOT_01'], ['SND_VOT_02']]],
+    ['SND_EMPTY', 'DYNAMIC_WEIGHTS', ['0.05'], 'ENTRIES', [['SND_NOT_LOADED']]]]],
 ];
 const NAMES: UiSoundNames = { teletype: '.TYPE', back: '.BACK', selection: '.METAL' };
 const KEYBOARD = ['.SLIDE', '.SLIDE\t', '.SKB_NAV', '.SKB_TYPE', '.THUNK', '.NEG'];
@@ -86,14 +89,47 @@ describe('the menus\' SOUND commands (ZAnimHost.sound)', () => {
     expect(out.plays).toEqual([]);
   });
 
-  it('a silent name plays nothing (SND_DINK, " "); a stream is handed on; HS goes to the headset; a group chooses none', () => {
+  it('a silent name plays nothing (SND_DINK, " "); a stream is handed on; HS goes to the headset', () => {
     const { cues: c, out } = cues();
     expect(c.sound(sound('SND_DINK', 0x82)).kind).toBe('silent');
     expect(c.sound(sound(' ', 0x280)).kind).toBe('silent');
     expect(c.sound(sound('MUS_MENU_THEME', 0x280)).kind).toBe('played');
     expect(c.sound(sound('SND_HST_01', 0x80)).kind).toBe('played');
-    expect(c.sound(sound('SND_HS_OPDV', 0x280)).kind).toBe('group');
     expect(out.log).toEqual(['stream MUS_MENU_THEME', 'headset SND_HST_01']);
+  });
+
+  it('a group plays its picked member as that member\'s own play, with the command\'s arguments and the command\'s name slot (FUN_003482e0)', () => {
+    const { cues: c, out } = cues({ random: () => 0.25 });
+    expect(c.sound(sound('SND_HS_OPDV', 0x280))).toMatchObject({ kind: 'played', play: { kind: 'headset', resolution: { name: 'SND_HST_01' }, vol: 0x400 } });
+    expect(c.sound(sound('SND_VO_OPDV', 0x290, (v) => v.setFloat32(8, 0.5, true)))).toMatchObject({
+      kind: 'played', play: { kind: 'stream', resolution: { name: 'SND_VOT_01' }, vol: 0x200, pan: -1, slot: streamNameSlot('A', 'SND_VO_OPDV') },
+    });
+    expect(out.log).toEqual(['headset SND_HST_01', 'stream SND_VOT_01']);
+  });
+
+  it('the pick: the first cumulative weight above the draw; the picked weight x DYNAMIC_WEIGHTS, renormalised, kept for the next (FUN_00348710, FUN_00347d40)', () => {
+    let u = 0;
+    const { cues: c, out } = cues({ random: () => u });
+    const pick = (draw: number): string => { u = draw; c.sound(sound('SND_VO_OPDV', 0x280)); return out.log.at(-1)!; };
+    expect(pick(0.25)).toBe('stream SND_VOT_01');                 // 1/2, 1/2
+    expect(pick(0.04)).toBe('stream SND_VOT_01');                 // 0.0476, 0.9524: still under the first
+    expect(pick(0.04)).toBe('stream SND_VOT_02');                 // 0.0025, 0.9975
+    expect(pick(0.04)).toBe('stream SND_VOT_01');                 // the second's cut in its turn
+  });
+
+  it('a group with no member loaded picks none and plays nothing', () => {
+    const { cues: c, out } = cues();
+    expect(c.sound(sound('SND_EMPTY', 0x280)).kind).toBe('group');
+    expect(out.log).toEqual([]);
+  });
+
+  it('a group\'s stream is held in the command\'s slot, so its 0x200 mark stops it at the animation\'s end', () => {
+    const { cues: c, out } = cues({ random: () => 0 });
+    const stopped: string[] = [];
+    out.stop = (slot) => { stopped.push(slot); };
+    c.sound(sound('SND_VO_OPDV', 0x280));
+    c.stopInstance('A');
+    expect(stopped).toEqual([streamNameSlot('A', 'SND_VO_OPDV')]);
   });
 });
 

@@ -459,7 +459,8 @@ export class PersonaCard {
   /**
    * A login's record into the list (replacing its own, else appended) and the file saved: Mkdir, Delete (its result
    * ignored, as the game ignores it), Open WRONLY|CREAT, Write of the nominal size, Close. On a failing command the
-   * list in memory stays as it was and the result is that command's. Throws `PersonaMalformedError` after a malformed
+   * list in memory stays as it was and the result is that command's; a browser that refuses to store the file leaves the
+   * old one whole, answered `DeniedPermit` (HS-213, `Libmc.atOnce`). Throws `PersonaMalformedError` after a malformed
    * load until `discardMalformed`.
    */
   saveLogin(login: PersonaLogin): { result: number; personas: PersonaRecord[] } {
@@ -472,7 +473,14 @@ export class PersonaCard {
     return { result, personas: this.personas() };
   }
 
+  /** `writeFile`, stored as one write (HS-213; `Libmc.atOnce`): refused by the browser, the stored card is as it was. */
   private write(list: PersonaRecord[]): number {
+    let result: number = MC_RESULT.DeniedPermit;
+    const stored = this.mc.atOnce(this.port, () => { result = this.writeFile(list); });
+    return stored || result < 0 ? result : MC_RESULT.DeniedPermit;
+  }
+
+  private writeFile(list: PersonaRecord[]): number {
     const made = this.mc.mkdir(this.port, 0, PERSONA_SAVE_DIR);
     if (made < 0 && made !== MC_RESULT.NoEntry) return made;   // FUN_003a0890 takes 0 or -4 (D:L295490)
     // FUN_003a05a0 deletes, syncs the result into a local and never reads it, then opens (D:L295406-295412).

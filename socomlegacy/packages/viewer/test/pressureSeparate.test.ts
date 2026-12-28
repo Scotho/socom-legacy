@@ -13,7 +13,7 @@ import { SETUP_KEY, controllerStanceMode, defaultController, setControllerStance
  * buttons would -- the original's press (`FUN_00594cf0` D:L453331-453425, `DAT_0066b410`, research 373 §1, research 180
  * §1.9): a press whose pressure reaches 0.3 is the full press (Prone, at once); one whose peak stays under it is the light
  * press, taken when its pressure first falls below the peak (Crouch). No stance decision of its own: B193's lanes
- * (`playerLanes`, `StanceButton.lanes`, `WalkMode.crouch`) decide. COMBINED is B193's, pressure or not.
+ * (`playerLanes`, `StanceButton.lanes`, `WalkMode.crouch`) decide. COMBINED on a pressure pad is `pressureCombined.test.ts`'s (LATER 3598).
  */
 type Btn = { pressed: boolean; value: number };
 interface Pad { index: number; id: string; mapping: string; connected: boolean; axes: number[]; buttons: Btn[]; stanceCancelled?: boolean }
@@ -93,8 +93,9 @@ describe('PS2P: SEPARATE with a pressure pad feeds its Crouch and Prone binds fr
 
   it('the light press is taken when its pressure first falls below its peak (D:L453336-453345), not only at zero', () => {
     const r = chain(separatePressurePad());
-    expect(r.run(0, 0.1, 0.2, 0.15)).toEqual([]);              // decided at 0.15: the crouch bind's one-frame press
-    expect(r.run(0.1)).toEqual(['crouch']);                    // ... released the next frame (`WalkMode.crouch` on the release)
+    expect(r.run(0, 0.1, 0.2)).toEqual([]);
+    expect(r.run(0.15)).toEqual(['crouch']);                   // decided and acted at 0.15 (LATER 3598; was a frame later)
+    expect(r.run(0.1)).toEqual(['crouch']);
     expect(r.run(0.25, 0.5, 0)).toEqual(['crouch']);           // spent until the button rests: no prone from the same press
     expect(r.run(0, 0.5)).toEqual(['crouch', 'stance:prone']);
   });
@@ -119,38 +120,9 @@ describe('PS2P: SEPARATE with a pressure pad feeds its Crouch and Prone binds fr
     expect(stanceLane(i), 'OT.R107: the Prone button is Triangle\'s action, never the stance lane').toBe(false);
   });
 
-  it('an explicit digital preference (`nativePressure: false`) keeps the pad digital: a shared bind is read as Prone alone', () => {
+  it('an explicit digital preference (`nativePressure: false`) keeps the pad digital: a shared bind is the timed tap and hold (LATER 3598; was Prone alone, no crouch left)', () => {
     const r = chain(separatePressurePad({ nativePressure: false }));
-    expect(r.run(0, 0.2, 0, 0)).toEqual(['stance:prone']);
-  });
-});
-
-describe('PS2P: COMBINED with a pressure pad is B193\'s, unchanged (the pop and the timed tap and hold)', () => {
-  // The same presses on the same pad, once with pressure values and once with the browser's 0 / 1: the lanes see the same.
-  const script: [number, boolean][] = [[0, false], [0.2, true], [0.2, true], [0, false], [0, false], ...Array.from({ length: 40 }, (): [number, boolean] => [0.6, true]), [0, false], [0, false], [0.1, false], [0, false]];
-  const play = (pressure: boolean): string[] => {
-    const p = pad();
-    saveProfile(p, { prone: TRIANGLE, crouch: TRIANGLE, ...(pressure ? { nativePressure: true } : {}) });
-    setControllerStanceMode('pop');
-    const r = chain(p);
-    const stance: boolean[] = [];
-    for (const [v, down] of script) stance.push(r.frame(pressure ? v : down ? 1 : 0, { pressed: down }).stance);
-    return [...r.calls.filter((c) => c === 'crouch' || c.startsWith('stance:')), stance.join('')];
-  };
-
-  it('the stance lanes act alike with and without pressure values, and the binds are not read', () => {
-    const digital = play(false);
-    expect(digital.slice(0, -1)).toEqual(['stance:crouch', 'stance:prone']);   // the tap, then the 0.4 s hold
-    expect(play(true)).toEqual(digital);
-  });
-
-  it('the light value under the browser\'s digital threshold is no stance press in COMBINED (B193\'s buttonDown)', () => {
-    const p = pad();
-    saveProfile(p, { nativePressure: true });
-    setControllerStanceMode('pop');
-    const r = chain(p);
-    expect(r.frame(0.2, { pressed: false }).stance).toBe(false);
-    expect(r.run(0, 0, 0)).toEqual([]);
+    expect(r.run(0, 0.2, 0, 0)).toEqual(['stance:crouch']);
   });
 });
 
@@ -183,14 +155,14 @@ describe('PS2P: Phil\'s pressure cases on SEPARATE\'s path (PR #625)', () => {
     expect(r.run(0, ...Array<number>(120).fill(0.2), 0, 0)).toEqual(['crouch']);
   });
 
-  it('changing the Stance mode cannot retrigger a held press: held from COMBINED into SEPARATE, it acts only after a rest', () => {
+  it('changing the Stance mode cannot retrigger a held press: held from COMBINED into SEPARATE, it acts once, and again only after a rest', () => {
     const p = separatePressurePad();
     setControllerStanceMode('pop');
     const r = chain(p);
-    r.frame(0); r.frame(0.8);
+    expect(r.run(0, 0.8)).toEqual(['stance:prone']);   // LATER 3598: COMBINED reads the press by its pressure too
     setControllerStanceMode('separate');
-    expect(r.run(0.8, 0.8, 0)).toEqual([]);
-    expect(r.run(0.5, 0)).toEqual([]);              // MOVE-S6 (`STANCE_PRESS_REARM_READING`): the release frame alone does not re-arm
-    expect(r.run(0, 0.5)).toEqual(['stance:prone']); // the release frame (above), then an idle one
+    expect(r.run(0.8, 0.8, 0)).toEqual(['stance:prone']);
+    expect(r.run(0.5, 0)).toEqual(['stance:prone']);              // MOVE-S6 (`STANCE_PRESS_REARM_READING`): the release frame alone does not re-arm
+    expect(r.run(0, 0.5)).toEqual(['stance:prone', 'stance:prone']); // the release frame (above), then an idle one
   });
 });

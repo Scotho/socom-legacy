@@ -1,6 +1,6 @@
 import { discIdentity, type AssetSource } from '@s2u/archive';
 import type { DiscExtractRecord, ExtractEnv, ExtractionState } from '../../discExtract';
-import { extractionState, storedExtraction } from '../../discExtractRecord';
+import { checkKeptDisc, extractionState, storedExtraction } from '../../discExtractRecord';
 import { canPickDiscFolder, pickDiscFolder, type PickerScope } from '../../discMemory';
 import { folderRequestFromInput, noteKeptDisc, openFrontEndDisc, openFrontEndImage, watchDiscPrompt } from '../../discPrompt';
 import { assetSourceFor, discLabel, discName, type DirRequest, type DiscRequest, type SourceRequest } from '../../discSource';
@@ -40,7 +40,8 @@ import type { Adapters, DiscSource, DiscState, KeptDisc } from '../state';
  *
  * DX-3 (front-end plan `docs/plans/2026-10-16-front-end-pad-and-disc.md`, FI.R6, FI.R7), with `extraction` given (the
  * page's adapters give it; absent, the adapter is as it was): the disc's read set kept in this browser (`../../discExtract`).
- * - **On load**, the kept extraction's state (`extractionState`): `whole`, the disc is ready from storage -- the store
+ * - **On load**, the kept extraction's state (`../../discExtractRecord` `checkKeptDisc`; while its files are checked the
+ *   disc is `reading`, KEPT-DISC-WAIT below): `whole`, the disc is ready from storage -- the store
  *   says `ready` under `KEPT_DISC_TITLE`, the published source is the stored one -- and START hands on `{ kind: 'stored' }`
  *   with no chooser and no prompt; `none` or `partial`, the chooser asks as before; `evicted`, the same with one line
  *   (`EVICTED_LINE`, the Disc item's `note`).
@@ -54,6 +55,12 @@ import type { Adapters, DiscSource, DiscState, KeptDisc } from '../state';
  *   extracted as a new extraction, which replaces the old.
  * - START's disc is `discForStart`'s (`start`), through this adapter's own seams. Options' "Delete the kept disc"
  *   (`./options`) is `forgetKept`.
+ *
+ * KEPT-DISC-WAIT (LATER 3239): the load's check of the kept disc can take seconds on a busy page, and the launcher said
+ * "disc needed" until it was done. `checking` is true from the load until the check ends (or a disc is chosen): the
+ * console holds a START pressed meanwhile (`../grammar` `holdStart`). `state` says `reading` only once the kept disc's
+ * record says it is whole, so a first visit never says so. The disc store itself stays `empty` until the answer: a
+ * `reading` there is a disc the player chose, which wins over the kept one.
  */
 
 /** The hidden picker's container (the input is `#disc-page-file`, as `watchDiscPrompt` reads it). */
@@ -81,6 +88,8 @@ export type LiveDisc = Adapters['disc'] & {
   start?: () => Promise<SourceRequest>;
   /** Resolves once the load's read of the kept extraction is done. */
   loaded(): Promise<void>;
+  /** KEPT-DISC-WAIT: the load is still checking the disc kept in this browser, and no other was chosen. */
+  checking(): boolean;
   /**
    * DSH-4 (the disc share plan, DSH.R4): a copy received whole from another device (`../../discShare`), its record
    * written in the extraction's form, taken as the load takes a kept extraction: re-read, and `whole` -> ready from
@@ -189,13 +198,19 @@ export function liveDisc(doc: Document, notify: () => void, deps: DiscDeps = {})
     noteKeptDisc(() => (kept ? storedRequestOf(kept, present) : null));   // LATER 322: Watch's frame takes the kept copy
   };
   const reRecord = (): Promise<void> => storedExtraction(env.records).then((r) => { recorded = r; }, () => undefined);
+  // KEPT-DISC-WAIT: where the load's check is -- `record` read, then its `files` (the record says it is whole) -- or null.
+  let looking: 'record' | 'files' | null = extraction ? 'record' : null;
+  const checking = (): boolean => looking !== null && readDisc(doc).state === 'empty';
   const loaded = extraction ? (async () => {
-    const state = await (extraction.state ?? extractionState)(env);
-    await reRecord();
-    if (state === 'whole' && recorded && !opened && readDisc(doc).state !== 'reading') { kept = recorded; publishKept(); }
-    else if (state === 'evicted') note = EVICTED_LINE;
+    try {
+      const found = await checkKeptDisc(env, { ...(extraction.state ? { state: extraction.state } : {}), whole: () => { looking = 'files'; notify(); } });
+      await reRecord();   // read again: an extraction, a received copy or a delete may have ended while the files were checked
+      if (found.state === 'whole' && recorded && !opened && readDisc(doc).state !== 'reading') { kept = recorded; publishKept(); }
+      else if (found.state === 'evicted') note = EVICTED_LINE;
+    } catch { /* a storage the browser will not open keeps nothing: the disc is asked for */ }
+    looking = null;
     notify();
-  })().catch(() => undefined) : Promise.resolve();
+  })() : Promise.resolve();
 
   /** DX-3: the extraction of `request` behind the console's popover, the disc ready from the disc meanwhile. */
   const extractNow = (request: DiscRequest): void => {
@@ -333,6 +348,7 @@ export function liveDisc(doc: Document, notify: () => void, deps: DiscDeps = {})
     } : null),
     forgetKept,
     loaded: () => loaded,
+    checking,
     ...(extraction ? {
       // START's disc: storage when whole (with the disc open on this visit, when it is the kept one); else the disc open
       // now, which the player chose to go on from (the console extracts at the pick, so START is never the first ask).
@@ -354,7 +370,7 @@ export function liveDisc(doc: Document, notify: () => void, deps: DiscDeps = {})
     } : {}),
     state(): DiscState {
       const s = readDisc(doc).state;
-      return s === 'in-game' ? 'ready' : s;
+      return s === 'in-game' ? 'ready' : looking === 'files' && checking() ? 'reading' : s;
     },
     title: () => readDisc(doc).filename ?? 'your disc image',
     error: () => (readDisc(doc).state === 'error' ? words : ''),

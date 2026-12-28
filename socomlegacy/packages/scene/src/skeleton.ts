@@ -1,5 +1,17 @@
 import { Reader, type Zar, type ZarKey } from '@s2u/archive';
-import { multiplyInto } from './sceneGraph';
+
+// Both skeleton paths own a separate scratch matrix. Keep the original positive-zero
+// accumulator and addition order, including the last column for non-affine inputs.
+function composeBone(local: Float32Array, parent: Float32Array, out: Float32Array): Float32Array {
+  for (let k = 0; k < 16; k += 4) {
+    const a = local[k]!, b = local[k + 1]!, c = local[k + 2]!, d = local[k + 3]!;
+    out[k] = 0 + a * parent[0]! + b * parent[4]! + c * parent[8]! + d * parent[12]!;
+    out[k + 1] = 0 + a * parent[1]! + b * parent[5]! + c * parent[9]! + d * parent[13]!;
+    out[k + 2] = 0 + a * parent[2]! + b * parent[6]! + c * parent[10]! + d * parent[14]!;
+    out[k + 3] = 0 + a * parent[3]! + b * parent[7]! + c * parent[11]! + d * parent[15]!;
+  }
+  return out;
+}
 
 /**
  * A character's skeleton: `CLIB_GEO.ZED`'s `models/<name>` tree read as the matrix palette the skinned mesh is
@@ -104,7 +116,7 @@ export class Skeleton {
   update(): void {
     for (const p of this.parts) {
       const parent = p.parent < 0 ? this.modelMatrix : this.world[p.parent]!;
-      this.world[p.index]!.set(multiplyInto(this.local[p.index]!, parent, this.product));
+      this.world[p.index]!.set(composeBone(this.local[p.index]!, parent, this.product));
     }
   }
 
@@ -120,7 +132,7 @@ export class Skeleton {
     for (let k = n - 1; k >= 0; k--) {
       const p = this.parts[chain[k]!]!;
       const parent = p.parent < 0 ? this.modelMatrix : this.world[p.parent]!;
-      this.world[p.index]!.set(multiplyInto(this.local[p.index]!, parent, this.product));
+      this.world[p.index]!.set(composeBone(this.local[p.index]!, parent, this.product));
     }
   }
 

@@ -2,11 +2,11 @@ import { releaseRenderObjects } from './renderRelease';
 import {
   AdditiveBlending, DataTexture, DoubleSide, Group, LinearFilter, Mesh, MeshBasicMaterial, NormalBlending,
   PlaneGeometry, RGBAFormat, Sprite, SpriteMaterial, UnsignedByteType, BufferGeometry, Float32BufferAttribute, Line,
-  LineBasicMaterial, LineSegments, Points, PointsMaterial, Quaternion, type Material, type Object3D, type Texture,
+  LineBasicMaterial, LineSegments, Points, PointsMaterial, Quaternion, Vector3, type Material, type Object3D, type Texture,
 } from 'three';
 import type { Rgba } from '@s2u/gs';
 import {
-  actorToWorldPoint, CLAYMORE_RULES, GRENADE_BLAST, THROW_ARC, releaseSeconds, tumbleQuaternion, weaponCategory,
+  actorToWorldPoint, airborne, fliesOnAfterBurst, CLAYMORE_RULES, GRENADE_BLAST, THROW_ARC, tumbleQuaternion, weaponCategory,
   type ThrowableRecord, type V3,
 } from '@s2u/scene';
 import type { GrenadeAssets } from './grenadeAssets';
@@ -22,12 +22,15 @@ import {
   HAND_PLACEHOLDER, type GrenadeItem, THROWABLES, type ThrowableRecords, type HeldItem, type ScorchGround,
   type GrenadeSource, type GrenadeStats, type GrenadeSprite, type GrenadeSpriteRole, type Live, GrenadeCore,
 } from './grenadeCore';
+import { arcRow, fillArcRow } from './throwArcRow';
 export * from './grenadeCore';
 
 /** Production three.js presentation for the shared numeric throwable rules. */
 /** MISSION R8's slerp ends (`GrenadeThrower.drawLive`), reused. */
 const SLERP_FROM = new Quaternion();
 const SLERP_TO = new Quaternion();
+/** Protocol 24: a scene rocket's model axis (positive X) and the flown segment it is turned to (`drawLive`). */
+const SCENE_ROUND_AXIS = new Vector3(1, 0, 0), SCENE_ROUND_SEGMENT = new Vector3();
 /** How many scorches without a drawn surface under them are asked again a frame (`GrenadeThrower.shadeLate`). */
 const SHADE_RETRIES_PER_FRAME = 4;
 const rand = (lo: number, hi: number, r: () => number): number => lo + (hi - lo) * r();
@@ -86,6 +89,8 @@ export class GrenadeThrower extends GrenadeCore {
   private readonly unclipped = new Map<Mesh, MarkFrame>();
   /** The held throw's arc (`FUN_005970b0`): one strip, refilled each frame while it shows. */
   private readonly arcLine: LineSegments;
+  /** The same arc a 448th of the picture thick (`./throwArcRow`), for a picture that isn't the PS2's 448 rows; none without a camera. */
+  private readonly arcRow: Mesh | null;
   /** Every model the map's grenade templates hold, by model name (a round's `ModelName`, when the map has it). */
   private modelTemplates: Readonly<Record<string, Group>> | null = null;
 
@@ -103,6 +108,8 @@ export class GrenadeThrower extends GrenadeCore {
     this.hand.visible = false;
     this.arcLine = arcStrip();
     this.object.add(this.arcLine);
+    this.arcRow = source.arcCamera ? arcRow(ARC_DEPTH_TEST_PLACEHOLDER) : null;
+    if (this.arcRow) this.object.add(this.arcRow);
   }
   protected override recordModel(item: GrenadeItem, record: ThrowableRecord): void {
     const t = this.modelTemplates?.[record.model];
@@ -125,7 +132,14 @@ export class GrenadeThrower extends GrenadeCore {
     if (model) model.visible = visible;
   }
   protected override arcDrawing(arc: { points: readonly V3[]; alphas: readonly number[]; color: V3 } | null): void {
+    const camera = arc && this.arcRow ? this.source.arcCamera?.() ?? null : null;
+    if (this.arcRow) this.arcRow.visible = false;
     if (!arc) { this.arcLine.visible = false; return; }
+    if (this.arcRow && camera) {
+      this.arcLine.visible = false;
+      fillArcRow(this.arcRow, arc.points, arc.alphas, arc.color, camera, this.source.pictureRows?.() ?? null);
+      return;
+    }
     fillStrip(this.arcLine, arc.points, arc.alphas, arc.color);
     this.arcLine.visible = arc.alphas.length > 0;
   }
@@ -259,8 +273,8 @@ export class GrenadeThrower extends GrenadeCore {
   protected override drawLive(l: Live, dt: number): void {
     const drawn = this.drawings.get(l);
     if (!drawn) return;
-    if (drawn.model && l.g.state !== 'detonated' && l.facing === undefined) {
-      const t = this.flight.alpha(), from = l.from;
+    if (drawn.model && (l.g.state !== 'detonated' || fliesOnAfterBurst(l.g.record)) && l.facing === undefined) {
+      const t = (l.sceneClock ?? this.flight).alpha(), from = l.from;   // protocol 24: a scene copy's own clock
       if (from) {
         const p = l.g.pos;
         drawn.model.position.set(from.pos[0] + (p[0] - from.pos[0]) * t, from.pos[1] + (p[1] - from.pos[1]) * t, from.pos[2] + (p[2] - from.pos[2]) * t);
@@ -275,7 +289,15 @@ export class GrenadeThrower extends GrenadeCore {
           const [fx, fy, fz, fw] = tumbleQuaternion(from.tumble);
           drawn.model.quaternion.slerpQuaternions(SLERP_FROM.set(fx, fy, fz, fw), SLERP_TO.set(x, y, z, w), t);
         }
-      } else if (l.g.state !== 'flight') {
+      } else if (l.scene && weaponCategory(l.g.record.id) === 0xb9 && l.g.state === 'flight') {
+        // Protocol 24 (lane MAPS; research 174 section 11.4; after pull request #1082's 3a12226448): a scene rocket's
+        // model is turned each frame so its positive X runs along the segment just flown -- `FUN_003cabe0`
+        // (D:L320483-320536, `FUN_00309200` D:L207498-207503) normalises the proposed position less the current one and
+        // turns +X to it for category 0xb9; before its first step (a joined phase), along its velocity.
+        if (from) SCENE_ROUND_SEGMENT.set(l.g.pos[0] - from.pos[0], l.g.pos[1] - from.pos[1], l.g.pos[2] - from.pos[2]);
+        else SCENE_ROUND_SEGMENT.set(l.g.vel[0], l.g.vel[1], l.g.vel[2]);
+        if (SCENE_ROUND_SEGMENT.lengthSq() > 0) drawn.model.quaternion.setFromUnitVectors(SCENE_ROUND_AXIS, SCENE_ROUND_SEGMENT.normalize());
+      } else if (!airborne(l.g)) {
         drawn.model.rotation.set(Math.PI / 2, drawn.model.rotation.y, 0);   // a launched round at rest: lying on its side
       }
     }
@@ -475,7 +497,7 @@ export class GrenadeThrower extends GrenadeCore {
     // every thrown copy are cloned from, sharing their geometries and bitmaps -- are in no scene, so their buffers and
     // textures were made at the first selection or throw (the owner's measurement at bb133165e: the first Mark141's
     // window made 4 geometries and a texture the second did not). Parked by `prepare` for the call, like the scorch.
-    return [this.arcLine, this.scorchWarm, this.scorchClipWarm!, ...Object.values(this.modelTemplates ?? {})];
+    return [this.arcLine, ...(this.arcRow ? [this.arcRow] : []), this.scorchWarm, this.scorchClipWarm!, ...Object.values(this.modelTemplates ?? {})];
   }
 
   /**
@@ -561,7 +583,7 @@ export class GrenadeThrower extends GrenadeCore {
     let offset: V3 = HAND_PLACEHOLDER;
     if (this.pending) {
       // The clip lifts the hand toward its release point [placeholder for the skeleton's hand].
-      const k = 1 - Math.max(0, this.pending.left) / Math.max(1e-6, releaseSeconds(this.pending.played));
+      const k = 1 - Math.max(0, this.pending.left) / Math.max(1e-6, this.pending.release);
       const to = this.pending.anim.offset;
       offset = [offset[0] + (to[0] - offset[0]) * k, offset[1] + (to[1] - offset[1]) * k, offset[2] + (to[2] - offset[2]) * k];
     }

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bootConsole, type ConsolePage } from '../../src/console/app';
 import { remapAdapter } from '../../src/console/adapters/remap';
-import { PRESSURE_CONNECT_ABOUT, PRESSURE_SEPARATE_NEEDED, PRESSURE_SILENT_STEPS, REMAP_CROUCH_ROW, REMAP_PRONE_ROW, pressureConnectWords, pressureConnectedToast } from '../../src/console/render/remap';
+import { PRESSURE_CONNECT_ABOUT, PRESSURE_SILENT_STEPS, REMAP_CROUCH_ROW, REMAP_PRONE_ROW, pressureConnectWords, pressureConnectedToast } from '../../src/console/render/remap';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
 import { REMAP_ROW, remapDeadRow, remapExtras, remapOwnRows, type Adapters } from '../../src/console/state';
 import { pressurePad, type PressureLinkStatus } from '../../src/pressurePad';
@@ -147,14 +147,14 @@ describe('PAD-DS3: the Connect row\'s states and help line', () => {
     waiting: 'Connected: waiting for the controller...',
     silent: 'Connected, but no input yet',
     reports: 'Connected: press Triangle firmly once',   // LATER 2018: the order not known yet (no device here); never 'lightly'
-    pressure: 'Pressure seen (Triangle: light = crouch, firm = prone)',
+    pressure: 'Pressure seen: light = crouch, firm = prone',
     unreadable: 'Connected, but its reports cannot be read',
     refused: 'Connected, but its pressure reads are refused',   // DS3-SXS
   };
   const connectIndex = (): number => titles().indexOf(CONNECT);
   const asideText = (): string => document.querySelector('#stage .cx-aside')?.textContent ?? '';
-  // DS3-PRESSURE (d): "Pressure seen (light = crouch ...)" is said only in SEPARATE, the one mode that reads pressure;
-  // COMBINED's line is PRESSURE_SEPARATE_NEEDED (remapPressureDs3.test.ts).
+  // DS3-PRESSURE (d): "Pressure seen (light = crouch ...)" is said in both Stance modes, which both read the pressure (LATER 3598);
+  // The line at 'pressure' is the same in both modes (remapPressureDs3.test.ts).
   function withStatus(status: PressureLinkStatus, mode: 'pop' | 'separate' = 'pop') {
     withHid(true);
     const spy = vi.spyOn(pressurePad, 'status').mockReturnValue(status);
@@ -195,7 +195,7 @@ describe('PAD-DS3: the Connect row\'s states and help line', () => {
     expect(sub(connectIndex())).toBe(SUBS.silent);
     spy.mockReturnValue('pressure');
     ctl.remapFrame(t += 16);
-    expect(sub(connectIndex())).toBe(PRESSURE_SEPARATE_NEEDED);   // DS3-PRESSURE (d): COMBINED here
+    expect(sub(connectIndex())).toBe(SUBS.pressure);   // LATER 3598: COMBINED here, which reads the pressure too
   });
 
   it('silent: the aside gives the next steps, and claims no cause it does not know', () => {
@@ -236,7 +236,7 @@ describe('PAD-DS3: the Connect row\'s states and help line', () => {
       expect(text).toContain('On Windows, install DsHidMini and set the controller to SXS mode; other systems need no driver (untested).');
       expect(text).toContain('Bluetooth is untested; Firefox, Safari, DS4 and DualSense give no pressure.');
       expect(text).not.toMatch(/no driver wrapper/);
-      expect(text).toContain('everyone else uses SEPARATE or COMBINED.');
+      expect(text).toContain('The stance button\'s light (crouch) and firm (prone) press uses it, in COMBINED and in SEPARATE.');
       expect(text).not.toMatch(/R1/);
       expect(text).not.toMatch(/start report/i);
       page!.dispose(); page = null; mountShell(document); vi.restoreAllMocks();
@@ -341,8 +341,19 @@ describe('PS2P fold (5d, 2026-11-01): Crouch unbound while pressure is active sa
   });
 
   it('Prone on another button: the light press is that button\'s', () => {
-    openMapping(pad(), { mode: 'separate', profile: { prone: 11, crouch: -1, nativePressure: true } });
-    expect(glyph(REMAP_CROUCH_ROW).textContent).toBe('Light press (R3)');
+    openMapping(pad(), { mode: 'separate', profile: { prone: 5, crouch: -1, nativePressure: true } });
+    expect(glyph(REMAP_CROUCH_ROW).textContent).toBe('Light press (R1)');
+  });
+
+  // LATER 3598: Start, Select and the stick clicks give no pressure (`../../src/controllerInput` `PRESSURE_BUTTONS`), so the
+  // game reads no light or firm press there, whatever the pad.
+  it.each([[8, 'Select'], [9, 'Start'], [10, 'L3'], [11, 'R3']] as const)('Prone on a button without pressure (%i, %s): no light press is claimed, bound to both or to Prone alone', (button, _name) => {
+    openMapping(pad(), { mode: 'separate', profile: { prone: button, crouch: -1, nativePressure: true } });
+    expect(glyph(REMAP_CROUCH_ROW).textContent).toBe('Unbound');
+    page!.dispose(); page = null; mountShell(document);
+    openMapping(pad(), { mode: 'separate', profile: { prone: button, crouch: button, nativePressure: true } });
+    expect(rows()[REMAP_CROUCH_ROW]!.textContent).not.toMatch(/Light press/);
+    expect(rows()[REMAP_PRONE_ROW]!.textContent).not.toMatch(/Firm press/);
   });
 
   it('no pressure (a digital pad), or COMBINED, or Crouch bound: the row is as B193\'s', () => {

@@ -66,8 +66,7 @@ host type 2 (peer to peer) does it run the library's NAT path and fill the addre
 (`H:Server.Medius/Medius/MediusManager.cs:316-358`) answers GameNotFound for no such game, InvalidPassword when the
 game's password is set and differs, WorldIsFull at MaxPlayers, and otherwise asks the game's DME for a seat
 (`MediusServerJoinGameRequest`: type ClientServerTCPAuxUDP, the DME world id, the session key, the server's key). What
-Sony's own server checked is not observable (`ORIGINAL_CONNECT_INFO_PLACEHOLDER`, §7). The port's checks are research
-154 §2's and 314's (the rank for a player only, the watcher's password), unchanged here.
+Sony's own server checked is not observable (`ORIGINAL_CONNECT_INFO_PLACEHOLDER`, §7). 
 
 ### 1.3 What the logs show
 
@@ -243,6 +242,35 @@ joiner (UpdateClientStatus, ArbitrateJoin), then the joiner's ClientUpdate (0x0f
 | `do_join`: `JoinGameServer` once | -- | #427 | P:L4686-4698 |
 | the host's Game Signal side 4 | -- | #527 and the reason | P:L4786-4795 |
 
+**r0004: a failed AUTOPLAY join gives the menu back** (A08, 2026-12-22; reading, pending review; not measured against the
+original running). AUTOPLAY's `join_game` shows #806 as a kept popup, and SOCOM II ONLINE's file has nothing that hides
+it when the join fails; on r0001 the popup stays and takes every button. r0004's code adds three things, all built:
+
+1. The joiner's reader of a refusal posts its text with MP_MEDIUS_JOIN_ROOM_FAILURE instead of MP_EJECT_SPECTATOR when the current
+   dialog is `dlgWorldOfSOCOM.rdr`, compared with its case (`FUN_002baca0` D4:L167942-167983; r0001's `FUN_002b9150` always
+   posts the second). The file's `OnJoinRoomFailure` shows the text, waits 2 s and hides it (ui `refusalEventOf`).
+2. The design reader `FUN_0039fa90` (image 0x3a00c8-0x3a1f50, read from the served r0004 image's instruction words; r0001's twin
+   `FUN_00381550`) adds MP_INVALID_PASSWORD, MP_BANNED_FROM_GAME and MP_EJECT_SPECTATOR, each to `OnRandomGameFailure` (#803),
+   to the dialog whose SCRIPT_LIBRARY names `dlgWorldOfSocom.rdr`, case ignored (ui `WOS_JOIN_REFUSED_BINDINGS_READING`).
+3. CALL_SEQUENCE and STOP_SEQUENCE hide the popup when `join_game` names `abort_join` (`FUN_0025dd50` D4:L113755-113781,
+   `FUN_0025dc80` D4:L113726-113752, both through `FUN_002800a0`, KillPopUp's body, D4:L133981; ui `ABORT_JOIN_KILLS_POPUP_READING`): the game's server never answers, or its
+   socket cannot be opened. In the second case ConnectToGameServer also puts the lobby back in state 11 (`FUN_0027f740`
+   D4:L133691-133695; r0001 `FUN_0027e4c0` D:L126463-126468), so AUTOPLAY can be pressed again.
+
+Not built: r0004's wait for the team word after the join (`FUN_002b93f0`, `PollNetworkGameInit`). The match server's welcome
+carries the seat's team, so the port has no moment at which the join is done and the team is not known.
+A full game has the original's text too: the host refuses any player once its players reach MaxPlayersValve, with reason 3,
+"Too many players" (`FUN_002be260` D4:L170103-170132; r0001 `FUN_002bc620` D:L161327-161355). Our room says it in its own
+words, "The game is full.", and the page shows it as reason 3 (ui `GAME_FULL_REFUSAL_ADAPTATION`).
+A JoinGame that is never answered has no original reading: `join_game` has not started, so the file hides nothing. The port
+ends it as a refused join, state 11 and #803 (ui `JOIN_GAME_UNANSWERED_ADAPTATION`). Still without an end: a room's join
+(JoinChannel) or one of the search's three requests that is never answered.
+Still silent for about 39 s, the popup up, then the menu: the room's other refusals  and a wrong version, whose event SOCOM II ONLINE does not bind.
+After a refusal is shown, `join_game` runs on to its own end (up to about 36 s): AUTOPLAY pressed in that time finds the lobby
+in state 17 and does not search. That is the original's script as read, not a fault of the port. If the player opens another
+screen in that time (OPTIONS, the ladders, friends), `join_game` never reaches the step that gives state 11 back: AUTOPLAY pressed
+afterwards shows its popup and never ends, until a reload (LATER 3324). r0001 has the same state test.
+
 AUTOPLAY's `join_game` (`dlgWorldOfSOCOM.rdr`) runs the same steps without the captions (P:L3689-3743); CREATE GAME's
 `create_game` runs them without `CheckJoinMP` (R165.10). Which sequence the `STOP_SEQUENCE` after `WAIT 5` stops is the
 script engine's to say; research 165 R165.1 reads the two bounds as above.
@@ -258,9 +286,7 @@ results' posts from the Medius slice only. Nothing of this note's path is in eit
 
 The page opens `pinnedMatchSocket` -- `wss://<the page's origin>/ws` (`packages/viewer/src/connectHost.ts`
 `matchSocketUrl`) -- and says hello with `game` (the mediusWorldId) and `ticket` (the login's bearer)
-(`packages/viewer/src/net/protocol.ts`, the hello's `game` and `ticket`). The server waits 10 s for the hello
-(`HELLO_MS`, `packages/server/src/server.ts`), refuses with `refused` then 4003 (`not logged in`, `no such game`,
-`no seat in that game`, `the game has no room yet`; `bridge.ts`), and otherwise seats the account -- the side by the
+(`packages/viewer/src/net/protocol.ts`, the hello's `game` and `ticket`). The server refuses or seats the account -- the side by the
 room and the game lobby's rules (the host's half of §3.3) -- and answers `welcome` and the first `gameLobby`, which
 the page takes as `CheckJoinMP` and `JoinGameServer` passing (`GAME_JOIN_NO_DME_ADAPTATION`).
 
@@ -281,10 +307,10 @@ the page takes as `CheckJoinMP` and `JoinGameServer` passing (`GAME_JOIN_NO_DME_
 | AddressList[1] (NAT service) | a NAT step | -- | not carried: the browser has no NAT step; the door is inbound TLS or a tunnel (SA.R15) |
 | ConnectInfo.WorldID | the connect's world, checked against the seat | the hello's `game` (= mediusWorldId) | the game's id, in the door's path and in the token: one id where the original had two |
 | ConnectInfo.ServerKey | the connect's key | -- | not carried: TLS takes its place |
-| ConnectInfo.SessionKey | appended to the connect | the hello's `ticket` (the login's bearer) | **the game token** (SA.R12): the login bearer never reaches a host |
-| ConnectInfo.AccessKey | appended to the connect; the game server seats by it | -- | **the game token**: per join, per player, minted on the lobby's side, checked on the game's |
+| ConnectInfo.SessionKey | appended to the connect | the hello's `ticket` (the login's bearer) | **the game token** (SA.R12) |
+| ConnectInfo.AccessKey | appended to the connect; the game server seats by it | -- | **the game token** |
 | the connect's flags: mask 1 (a watch: `JoinAsSpectator`, or the unread byte of `WATCH_BYTE_4413D8_PLACEHOLDER`) | read by the host | the seat's join type, from the room service | in the token (the join type) |
-| the connect's flags: mask 2 (a clan member) | the joiner's own claim, read by the host | the account's clan in the server's store at the seat (`CLAN_SIDE_MEMBERSHIP_READING`) | in the token (SA.R12's clan facts): frozen at the join, as the console's claim was at its connect |
+| the connect's flags: mask 2 (a clan member) | the joiner's own claim, read by the host | the account's clan in the server's store at the seat (`CLAN_SIDE_MEMBERSHIP_READING`) | in the token (SA.R12's clan facts) |
 | the DME session's name (11 characters) | the joiner's name to the other consoles | the account's name, whole | the account's name in the token (`DME_SESSION_NAME_CUT_READING`) |
 | the host's Game Signal: side, slot, clock; or a refusal | the second admission | the match server at the hello (`gameLobby`, `refused`) | the match server at the hello: **the side is the host's to decide, not the token's** (§6) |
 
@@ -298,7 +324,7 @@ other line of the decompilation writes -- so a SOCOM II host reports 65000 and t
 list entry nor the join's answer carries one (research 159 §2). So SA-6's answer feeds no drawn field; the PING column
 stays the world report's, the list central keeps.
 
-*GAME-PING (2026-11-01; product track, a browser adaptation, Craig's "go" relayed by 5d, OWNER-WORDS):* the page draws
+*GAME-PING (2026-11-01; product track, a browser adaptation, Scotho's "go" relayed by 5d, OWNER-WORDS):* the page draws
 the game list's PING -- the in-game list (`@s2u/ui` `BriefingRoomCommands`' `gamePing`, wired by viewer
 `briefingRoomHost.ts`) and the console's rooms list (viewer `console/adapters/rooms.ts`) -- from the player's own round
 trip to the game's room's host door (LATER 455's probe, viewer `gamePing.ts`), banded by the original's bounds above.
@@ -317,8 +343,7 @@ a game whose room has no door named (an older server, a local game) keeps the or
 - `gameHostType`: optional; the client never reads it (`JOIN_ANSWER_HOST_TYPE_READING`).
 - **the door** `wss://<host>/g/<gameId>`: in place of AddressList[0] and the world id.
 - **the game token**: in place of the session key and the access key at the connect, carrying the join type (mask 1)
-  and the clan claim (mask 2) the connect carried, and the account's name; its life covers the page's connect within
-  the script's 30 s (`GAME_TOKEN_LIFETIME_PLACEHOLDER`).
+  and the clan claim (mask 2) the connect carried, and the account's name.
 - **Not** the connection type, the NAT-service address or the server's RSA key; **not** a side.
 - **The creator** (R343.9): its own JoinGame precedes its first world report, and SA-6 places at the report that names
   a map. The port's page already waits on the report's settled status before `ConnectToGameServer`

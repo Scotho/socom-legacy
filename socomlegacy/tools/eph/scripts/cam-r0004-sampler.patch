@@ -1,0 +1,25 @@
+# PC 4's LOCAL camera columns for tools/eph/sampler.ts (CAM-R0004), relayed verbatim by seat-shadow; NOT applied on this branch.
+# Hunks against origin/agent/next 752917403e (line numbers are that tree's). A local instrument, unreviewed.
+@@ -588,6 +588,8 @@ export const PARITY_INFERRED
+ export const PCSX_PARITY_COLUMNS = [
+   'aimOriginH', 'pitchVel', 'coneWord', 'reticleSize', 'reticleGoal', 'frameTime', 'carriedY',
+   'footLX', 'footLY', 'footLZ', 'footRX', 'footRY', 'footRZ', 'footFlags', 'mates', 'parityTorn',
++  // PC 4 LOCAL (CAM-R0004, uncommitted, unreviewed): the camera object's eye/target/placed eye, read only with PC4_CAM_HOLDER set
++  'camEyeX', 'camEyeY', 'camEyeZ', 'camTgtX', 'camTgtY', 'camTgtZ', 'camPlcX', 'camPlcY', 'camPlcZ',
+ ] as const;
+@@ -1029,6 +1031,15 @@ export class Sampler {   (in parityOf, before the closing clock read)
++    // PC 4 LOCAL (CAM-R0004): PC4_CAM_HOLDER (hex) names the camera holder word (r0004 0x004429b0, socom2_addresses.h:229 as
++    // quoted in docs/atlas/sources/reviews/xCENTx__SOCOM-II-Unzipped-External.check.md -- a reading); in its object +0x2c
++    // the eye, +0x38 the target, +0xd8 the placed eye (r0001 tools/parity/h337PinePoll.ts's offsets, ASSUMED unchanged)
++    const camHolder = process.env['PC4_CAM_HOLDER'] ? parseInt(process.env['PC4_CAM_HOLDER'], 16) : null;
++    let cam3: (number | null)[] = [null, null, null, null, null, null, null, null, null];
++    if (camHolder !== null) {
++      const cw = await g.word(camHolder);
++      if (cw !== null && cw >= 0x00100000 && cw < 0x02000000) cam3 = [...(await g.floats(cw + 0x2c, 3)), ...(await g.floats(cw + 0x38, 3)), ...(await g.floats(cw + 0xd8, 3))];
++    }
+     const c4 = await g.word(this.col.guestClock);
+@@ -1038,6 +1049,8 @@ (the returned object)
+       footFlags, mates: mates.join(';'), parityTorn,
++      camEyeX: cam3[0] ?? null, camEyeY: cam3[1] ?? null, camEyeZ: cam3[2] ?? null, camTgtX: cam3[3] ?? null, camTgtY: cam3[4] ?? null, camTgtZ: cam3[5] ?? null,
++      camPlcX: cam3[6] ?? null, camPlcY: cam3[7] ?? null, camPlcZ: cam3[8] ?? null,
+     };

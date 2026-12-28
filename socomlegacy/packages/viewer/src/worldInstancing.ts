@@ -1,6 +1,7 @@
 import type { BufferGeometry, InstancedBufferAttribute, InstancedMesh, Object3D } from 'three';
 import { MeshBasicNodeMaterial, type Node, type NodeBuilder } from 'three/webgpu';
-import { Fn, instanceIndex, normalLocal, positionLocal, referenceBuffer, subBuild, transformNormal } from 'three/tsl';
+import { Fn, instanceIndex, modelViewMatrix as modelViewOf, normalLocal, positionGeometry, positionLocal, referenceBuffer, subBuild, transformNormal } from 'three/tsl';
+import { poolGraph, poolModelView, poolPlace } from './lodPoolExact';
 
 /**
  * IP5 (a renderer-internal adaptation, product track: nothing drawn changes): the world's own instanced meshes -- the
@@ -33,8 +34,29 @@ import { Fn, instanceIndex, normalLocal, positionLocal, referenceBuffer, subBuil
  * the instancing (`NodeMaterial.js` L770-796). A mesh that is not instanced is never touched.
  */
 export class WorldMeshMaterial extends MeshBasicNodeMaterial {
+  /**
+   * The level-of-detail pool's exact draw (`./lodPoolExact`): the model-view matrix of a pooled vertex is
+   * `cameraViewMatrix * W[member]`, set where three takes it (`ModelNode.js` L130) before the vertex graph is built.
+   */
+  override setup(builder: NodeBuilder): unknown {
+    const pool = poolGraph(builder);
+    if (pool) (builder as unknown as { context: Record<string, unknown> }).context['modelViewMatrix'] = poolModelView(pool);
+    return super.setup(builder);
+  }
+
+  /** A pooled vertex's view position: the model-view matrix times the member's own local position (`NodeMaterial.js` L724). */
+  override setupPositionView(builder: NodeBuilder): Node {
+    return poolGraph(builder) ? (modelViewOf.mul(positionGeometry).xyz as Node) : super.setupPositionView(builder);
+  }
+
   /** Three's `setupPosition` (`NodeMaterial.js` L766-812) with its instancing read through `sharedMatrices`. */
   override setupPosition(builder: NodeBuilder): Node {
+    const pool = poolGraph(builder);
+    if (pool) {
+      poolPlace(pool);
+      if (this.positionNode !== null) positionLocal.assign(subBuild(this.positionNode, 'POSITION', 'vec3'));
+      return positionLocal;
+    }
     const matrices = sharedMatrices(builder, this);
     if (matrices === null) return super.setupPosition(builder);
     sharedInstance(matrices);

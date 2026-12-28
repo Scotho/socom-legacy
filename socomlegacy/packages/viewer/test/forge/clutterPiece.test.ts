@@ -15,10 +15,14 @@ const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 /** A column-major 4x4: a uniform scale `k` and a shift. */
 const scaledAt = (k: number, x: number, y: number, z: number): number[] => [k, 0, 0, 0, 0, k, 0, 0, 0, 0, k, 0, x, y, z, 1];
 
-/** A 20 x 20 floor polygon at height `y`, model space. */
+/**
+ * A 20 x 20 floor polygon at height `y`, model space, wound with its own normal up as a `CLUTTER.ZAR` prop's top is (research
+ * 281 s8, the clutter faces seated): its owner carries a node's flag word, and the down probe is one-sided on a node
+ * (`@s2u/scene` probe.ts `firstHit`). (Was wound x0 z0, x1 z0, x1 z1, x0 z1: face down, an underside.)
+ */
 const deck = (y: number): WorldPoly => ({
   modelName: 'rock', path: 'rock', region: 0, ditype: 3, material: 0, ptcount: 4, cameratype: 0,
-  points: new Float32Array([-10, y, -10, 10, y, -10, 10, y, 10, -10, y, 10]),
+  points: new Float32Array([-10, y, -10, -10, y, 10, 10, y, 10, 10, y, -10]),
 });
 /**
  * The model `rock`'s walk: one owner at its root with the deck at height 10, its root box 20 x 20. Its flags active (bit 0)
@@ -35,12 +39,12 @@ const layoutText = (piece: Record<string, unknown>, extra: Record<string, unknow
   JSON.stringify({ forge: 1, base: { kind: 'map', archive: 'MP2' }, pieces: [{ asset: 'MP2:rock', m: IDENTITY, ...piece }], spawns: [], ...extra });
 
 describe('a prop placed as clutter', () => {
-  it('the layout keeps clutter: true, refuses any other value, and holds it back online', () => {
+  it('the layout keeps clutter: true, refuses any other value, and is admitted online', () => {
     const l = parseLayout(layoutText({ clutter: true }));
     expect(l.pieces[0]!.clutter).toBe(true);
     expect(parseLayout(layoutText({})).pieces[0]!.clutter).toBeUndefined();
     expect(() => parseLayout(layoutText({ clutter: false }))).toThrow(/clutter/);
-    expect(onlineCreatorLayoutRefusal(l).some((d) => d.text.includes('clutter'))).toBe(true);
+    expect(onlineCreatorLayoutRefusal(l)).toEqual([]);
     expect(onlineCreatorLayoutRefusal(parseLayout(layoutText({}))).some((d) => d.text.includes('clutter'))).toBe(false);
   });
 

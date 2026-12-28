@@ -22,7 +22,7 @@ Path short forms used throughout:
   159 lines of `shell/panel.ts` (the movable dock zones, `moveTab` and `resetLayout`).
 - The shell underneath is the project's own FUI work, and Crispy kept and built on it: the panel registry, card
   stack, notifier, pad focus, menu, operations registry and early-press hold.
-- So are the lobby window (`F/lobby/lobbyView.ts`, `lobby.css`, all 648 and 188 lines by Craig) and the Saves card.
+- So are the lobby window (`F/lobby/lobbyView.ts`, `lobby.css`, all 648 and 188 lines by Scotho) and the Saves card.
 - OT.R112 (`socomlegacy/docs/MISSION.md:752`) gives him "the Forge editor's keys, docks, tabs, gizmos, views and looks".
 - Its 2026-11-09 amendment (MISSION.md:762-765) moves the agent MCP section (`viewer/src/agent/**`) to the AX lane.
 
@@ -179,7 +179,7 @@ it holds no panel today.
 **The lobby window** is a separate floating window (`F/lobby/window.ts`, `F/lobby/lobbyView.ts`) in the original
 lobby's ALL-CAPS look: READY, SWITCH SIDES, ARMORY, LAUNCH, LISTED/UNLISTED, PASSWORD/LOCKED, KICK, CLOSE LOBBY and
 LEAVE (`lobbyView.ts:80`, `213-215`). Its own small cards (`.fx-lobby-card`) are separate from the page's card stack
-(`lobbyView.ts:230-294`). It is Craig's code, not Crispy's.
+(`lobbyView.ts:230-294`). It is Scotho's code, not Crispy's.
 
 **How a new panel is registered.**
 - Signature: `builtPanel(def, body, instance?)` (`panel.ts:686-688`), which returns a `ForgePanel` for
@@ -576,7 +576,7 @@ A new control is pinned by:
   `ForgeLobbySummary` (`viewer/src/modern/lobbies/data.ts:321-350`; `packages/central/src/forgeLobby.ts`) carries the
   field for those Forge surfaces only.
 - **Note.**
-  - The lobby window and its CSS are Craig's code, styled after the original's lobby, not Crispy's. Its ALL-CAPS words
+  - The lobby window and its CSS are Scotho's code, styled after the original's lobby, not Crispy's. Its ALL-CAPS words
     are the rule inside it.
   - Ruled: MISSION OT.R123 (the owner, 2026-11-11), which widens OT.R114. A Forge-made lobby's match may allow keyboard
     and mouse by its host's flag, in the Forge and the Test room only; a seat that arrives through the launcher's

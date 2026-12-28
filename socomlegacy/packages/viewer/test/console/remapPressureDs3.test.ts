@@ -5,7 +5,7 @@ import { remapAdapter } from '../../src/console/adapters/remap';
 import { PRESSURE_CONNECT_POINTER_WORDS } from '../../src/console/grammar';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
 import { REMAP_ROW, remapExtras, remapOwnRows, type Adapters } from '../../src/console/state';
-import { pressureDiagLine, PRESSURE_ABSENT_NO_WEBHID, PRESSURE_ABSENT_WRAPPED, PRESSURE_ABSENT_WRAPPED_OTHER, PRESSURE_SEPARATE_NEEDED, PRESSURE_STATUS_SUB, PRESSURE_UNREADABLE_STEPS } from '../../src/console/render/remap';
+import { pressureDiagLine, PRESSURE_ABSENT_NO_WEBHID, PRESSURE_ABSENT_WRAPPED, PRESSURE_ABSENT_WRAPPED_OTHER, PRESSURE_STATUS_SUB, PRESSURE_UNREADABLE_STEPS } from '../../src/console/render/remap';
 import { pressurePad } from '../../src/pressurePad';
 import { PadBinding } from '../../src/padBinding';
 import { pressureDetector } from '../../src/pressureDetect';
@@ -92,26 +92,16 @@ describe('DS3-PRESSURE (a), DS3-SXS UI: the row opens the setup screen; its Conn
   });
 });
 
-describe('DS3-PRESSURE (d): pressure seen, but the Stance mode reads none of it (COMBINED) -- the row says so', () => {
-  it('COMBINED: the row says to set SEPARATE, and the mode is NOT switched (the player\'s saved choice stands)', () => {
+describe('DS3-PRESSURE (d), LATER 3598: pressure seen, and both Stance modes read it -- the row says light and firm', () => {
+  it.each(['pop', 'separate'] as const)('%s: the row says pressure is seen, and the saved mode stands', (mode) => {
     withHid(true);
     vi.spyOn(pressurePad, 'status').mockReturnValue('pressure');
-    const { ctl } = openMapping(pad(), 'pop');
-    focusConnect(ctl, 'pop');
-    expect(sub(ctl.S.rm.row)).toBe(PRESSURE_SEPARATE_NEEDED);
-    expect(PRESSURE_SEPARATE_NEEDED).toBe('Pressure seen. Set Stance mode to SEPARATE for light/firm Triangle');
-    expect(asideText()).toContain(PRESSURE_SEPARATE_NEEDED);
-    ctl.remapFrame(t += 16);
-    expect(controllerStanceMode()).toBe('pop');
-  });
-
-  it('SEPARATE: the row says pressure is seen, light and firm', () => {
-    withHid(true);
-    vi.spyOn(pressurePad, 'status').mockReturnValue('pressure');
-    const { ctl } = openMapping(pad(), 'separate');
-    focusConnect(ctl, 'separate');
+    const { ctl } = openMapping(pad(), mode);
+    focusConnect(ctl, mode);
     expect(sub(ctl.S.rm.row)).toBe(PRESSURE_STATUS_SUB.pressure);
-    expect(asideText()).not.toContain(PRESSURE_SEPARATE_NEEDED);
+    expect(asideText()).not.toMatch(/Set Stance mode to SEPARATE|on or off/);
+    ctl.remapFrame(t += 16);
+    expect(controllerStanceMode()).toBe(mode);
   });
 
   it('before pressure is seen the line is not said, in either mode', () => {

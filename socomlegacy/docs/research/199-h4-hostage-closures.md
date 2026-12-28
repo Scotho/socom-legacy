@@ -753,3 +753,51 @@ and the hostage's stance and anim set during the first 2 s. Clients do nothing: 
 
 - **H-synthesis:** §8 decision 3 is no longer "copy the stranding"; it is "copy the UnitTick HOLD". Also, field 0x7e
   replicates the hands/raise state.
+
+## 13. r0004: CAiSRescued refuses every push online (brief A03, 2026-12-19)
+
+- **Level: reading, pending review** (transcribed from the r0004 export, `D4:L<line>` of
+  `socom2_game_r0004.elf.decomp.c`; not measured running). r0004 is the specification (MISSION OT.R97); it supersedes
+  s1's and s12.2's "CAiSRescued ... `return 1`" for the online game. The r0001 reading stays true of r0001.
+- **What r0004 changes.** CAiSRescued's vtable (r0001 0x00669260, r0004 0x00668be0; the atlas row
+  `vtable:r0001:0x00669260` in `atlas/data/r0004/fields/vtables4.jsonl`, `off4` 0x1c, REPLACED; atlas lead L144) holds
+  at +0x1c (CanPushAiState) the r0004-only `FUN_0055e8a0` (D4:L461366-461371) in place of r0001's `FUN_00555390`. It
+  answers yes only when the online byte `DAT_0045d481` (r0001's `DAT_0045a0c1`; research 186, 101) is zero, so online
+  a rescued hostage's state 0x11 on top refuses every push. The port: `RESCUED_PUSH_ONLINE_R0004_READING` (false), read
+  by `stateCanPush` (`socomlegacy/packages/match/src/hostageAi.ts`).
+- **Which operations ask the slot.** The gate `FUN_005fd4b0` (D4:L548153-548217; r0001 `FUN_005f5cd0`
+  D:L505594-505658) calls the top's +0x1c last (D4:L548212), after its own early yes for 0x12 (D4:L548165-548166), so
+  0x12 is still admitted. Both the push `FUN_005fd3e0` -> `FUN_005ff6c0` (D4:L548096-548108, D4:L549391-549426) and the
+  replace `FUN_005fd380` -> `FUN_005ff560` (D4:L548079-548091, D4:L549340-549385) call the gate first (r0001's
+  `FUN_005f5c00` and `FUN_005f5ba0`, D:L505520-505549): a Replace of the top asks the slot, as the port's `replace` does.
+- **The callers, and what each does on the refusal** (each read at r0004; the port already did the same on a refusal,
+  so only the answer changed):
+  - HOLD (OnCommand case 5, r0004 D4:L491268-491313; r0001 D:L450465-450540): ClearStack(0), `FUN_0055ac20(ctrl, 2)`
+    (0x17 refused by 0x11's mask), UnwindTo(6) (none), the Replace by 2 (D4:L491281) refused -- the stack keeps 0x11;
+    the YES and the escortee unit follow whatever the stack did (D4:L491323-491339). s1's double-credit route (HOLD on
+    a just-rescued hostage takes 0x11 off) is therefore r0001's: at r0004 online a HOLD no longer takes a lone 0x11 off,
+    and the port's CAiSHold (2) is not reached by that route. This is the LONE 0x11 only (a rescue over a lone 0x17).
+    A hostage rescued while following holds `[0x11, 0x17]`, and there a HOLD still takes 0x11 off in both builds:
+    `FUN_0055ac20` answers from the stack's present mask when 0x17 is on it (`+0x42c & 0x800000`, D4:L459222-459226),
+    never asking the gate, and unwinds to 0x17 (D4:L459241) -- r0001's `FUN_00555900` D:L420232-420253, the port's
+    `enterHostage`; pinned by `match/test/hostageRescuedPushR0004.test.ts` (the second reader's note, 2026-12-19).
+  - FOLLOW (case 4, D4:L491150-491209): the push of 9 (D4:L491192) was already refused by 0x11's mask; unchanged.
+  - The shot reaction (r0004 D4:L473763-473778; r0001 `FUN_0056fd00` D:L433253-433287): the 0x13 push refused, the
+    alert 3 and the counter zeroed -- the port's `controllerUpdate`.
+  - The flashbang cower (r0004 D4:L474613-474614 the coin, D4:L474669-474670 the push; r0001 `FUN_00571b10`
+    D:L434092-434168): the coin is drawn, the 0x1c push refused, nothing else -- the port's `cower`.
+  - The danger scan (r0004 D4:L525127-525128 the gate for 0x1b, D4:L524913-524914 the pop of 0x13 and the push; r0001
+    D:L482954-482955): the gate refuses 0x1b, the flight is never reached -- the port's `canFlee` / `flee`.
+  - The rescue's Replace by 0x11 (r0004 D4:L473481, the call site only, its function not re-read here): already refused
+    by the mask with 0x11 on the stack.
+- **Which refusals a match can reach.** No player's order reaches a rescued hostage: r0004's order test `FUN_00597630`
+  asks the controller's state (vtable `+0xa4`) and offers nothing to an escortee in 0x11 (D4:L492217-492224; research
+  377 §4; the port's `RESCUED_REORDER_READING`). HOLD then comes only from the UnitTick, when the leader dies or leaves
+  with the hostage in his unit; that is the `[0x11, 0x17]` case, unchanged. No route to a HOLD on a lone 0x11 is known at
+  r0004. In the port the room stops the flashbang and most shots earlier (`room.ts` `hostageRefuses`), so the case a
+  player can see is the danger scan: a frag or C4 beside a hostage inside its fade no longer turns it to flight.
+- **What would prove it.** A capture of r0004 online: a flashbang (0x1c), or a frag or C4 (0x1b), beside a hostage inside
+  its fade after the rescue (at most 1.33 s), its AI state stack (the controller's `+0x41c` list) read before and after.
+- **Not read.** Whether the 0x11 sub-state 2 fade ends before any of these callers can reach the hostage in play (s2:
+  at most 1.33 s), and r0004's `FUN_0055ac20` beyond its gate (taken as r0001's `FUN_00555900` twin by its call site).
+- Tests: `socomlegacy/packages/match/test/hostageRescuedPushR0004.test.ts`; the r0001 pin in `hostageAi.test.ts` re-filed.

@@ -189,7 +189,7 @@ describe('MU2-10: sign-out and the Report (MU2-1\'s answer; OVERLAY-CONSOLE: the
   it('signed out: no Sign out; the player card says Sign in (CX-PERSONA: the card\'s personas beside it)', () => {
     const o = mount();
     o.open();
-    expect(profileItems(o).map((x) => x.title)).toEqual(['Service record', 'Replays', 'Loadouts', 'Profiles', 'Sign in']);
+    expect(profileItems(o).map((x) => x.title)).toEqual(['Service record', 'Replays', 'Loadouts', 'Profiles']);   // LATER 292: Sign in is the account button's
     expect(player()).toBe('Sign in');
   });
 
@@ -217,6 +217,7 @@ describe('MU2-10: sign-out and the Report (MU2-1\'s answer; OVERLAY-CONSOLE: the
 });
 
 describe('MU2-10: the console\'s adapters ask the page\'s own address, never the frame\'s about:blank (MU2-9\'s finding (b))', () => {
+
   it('every request goes to the page\'s origin', async () => {
     const o = mount({ session: fakeSession('signed-in') });
     o.open();

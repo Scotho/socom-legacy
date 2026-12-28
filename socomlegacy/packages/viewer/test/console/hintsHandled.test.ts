@@ -286,7 +286,7 @@ describe('LUI-17: the replay viewer hints equal the buttons its handler takes', 
     const ctl = boot();
     watching(ctl);
     expect(prompts(ctl.S, ctl.A).map((p) => [p.k, p.label])).toEqual([
-      ['cross', 'Pause'], ['circle', 'Back'], ['START', 'Play / pause, hold: menu'], ['L1 R1', 'Back / on 10 seconds'], ['L2 R2', 'Round'], ['L3', 'Next kill'], ['SELECT', 'Scoreboard'],
+      ['cross', 'Pause'], ['circle', 'Back'], ['START', 'Menu'], ['L1 R1', 'Back / on 10 seconds'], ['L2 R2', 'Round'], ['L3', 'Next kill'], ['SELECT', 'Scoreboard'],
     ]);
     const keys = handledKeys(ctl.S, ctl.A)!;
     expect([keys.triangle, keys.square]).toEqual([undefined, undefined]);   // the world own
@@ -300,14 +300,14 @@ describe('LUI-17: the replay viewer hints equal the buttons its handler takes', 
     const ctl = boot();
     watching(ctl, { on: null, world: true });
     expect(prompts(ctl.S, ctl.A).map((p) => [p.k, p.label])).toEqual([
-      ['cross', 'Free camera'], ['circle', 'Back'], ['dpad-h', 'Previous / next player'], ['dpad-v', 'Scenic view'],
+      ['cross', 'Free camera'], ['circle', 'Back'], ['START', 'Menu'], ['dpad-h', 'Previous / next player'], ['dpad-v', 'Scenic view'],
       ['triangle', 'The player in view'], ['square', 'Up (Free camera)'], ['SELECT', 'Scoreboard'],
     ]);
     const keys = handledKeys(ctl.S, ctl.A)!;
-    expect([keys.options, keys.l1, keys.r1, keys.l2, keys.r2, keys.l3]).toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
+    expect([keys.options, keys.l1, keys.r1, keys.l2, keys.r2, keys.l3]).toEqual(['menu', undefined, undefined, undefined, undefined, undefined]);
     // after LUI-16 8872231664 a click on a shown hint is its press: the world hints only name what the world does, so only
     // Back is clickable (its click is the way back, as the pad Circle)
-    expect(prompts(ctl.S, ctl.A).filter((p) => p.act !== null).map((p) => [p.k, p.act])).toEqual([['circle', 'circle']]);
+    expect(prompts(ctl.S, ctl.A).filter((p) => p.act !== null).map((p) => [p.k, p.act])).toEqual([['circle', 'circle'], ['START', 'options']]);
     const narrow = prompts(ctl.S, ctl.A, false, { w: 844, h: 390 }).map((p) => p.k);
     expect(narrow).toContain('cross');
     expect(narrow).toContain('circle');

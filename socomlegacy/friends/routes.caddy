@@ -1,0 +1,83 @@
+# What a visitor may reach, for both ways (Caddyfile.domain, Caddyfile.tunnel). {args[0]} is the visitor's address as
+# that file found it. An adaptation: the original had no web page.
+#
+# `route` keeps the order written here, and of the `handle` blocks in it only the first that fits is used.
+encode zstd gzip
+header {
+	X-Content-Type-Options "nosniff"
+	Referrer-Policy "strict-origin-when-cross-origin"
+	X-Frame-Options "SAMEORIGIN"
+	-Server
+}
+
+route {
+	# To the game server, by name. Its other routes, those for hosts among them, are not reachable from outside.
+	# /maps is the list of maps, exactly; the files below it are never served.
+	@server path /account /account/* /lobby /lobby/* /modern /modern/* /rooms /rooms/* /health /texts /texts/* /replays /replays/* /api /api/* /clan /clan/* /maps /ws
+	handle @server {
+		reverse_proxy 127.0.0.1:{$PORT} {
+			# Set, never added to: whatever a visitor wrote under these names is gone. On /ws too.
+			header_up X-Forwarded-For {args[0]}
+			header_up X-S2u-Page-Server "{$S2U_PAGE_SERVER_WORD}"
+			header_up -Forwarded
+			header_up -Via
+			header_up -X-Real-Ip
+		}
+	}
+
+	# No disc file, wherever it lies.
+	@disc path /maps/* *.zdb *.zar *.zed *.rdr *.pss *.mps *.m2v *.iso
+	handle @disc {
+		respond "not found" 404
+	}
+
+	# The built page.
+	@hashed {
+		path /assets/*
+		file
+	}
+	handle @hashed {
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+	@setup path /setup /setup/ /testroom /testroom/* /forge /forge/* /playtest /playtest/*
+	handle @setup {
+		header Cache-Control "no-cache"
+		rewrite * /setup/index.html
+		file_server {
+			disable_canonical_uris
+		}
+	}
+	# A player's and a match's link: one document each, which reads the address by itself. (No link preview: that is the game
+	# server's page, which this setting doesn't ask for.)
+	@player path /player/*
+	handle @player {
+		header Cache-Control "no-cache"
+		rewrite * /leaderboard/player/index.html
+		file_server {
+			disable_canonical_uris
+		}
+	}
+	@match path /match/*
+	handle @match {
+		header Cache-Control "no-cache"
+		rewrite * /leaderboard/match/index.html
+		file_server {
+			disable_canonical_uris
+		}
+	}
+	@named path_regexp \.[A-Za-z0-9]+$
+	handle @named {
+		header Cache-Control "no-cache"
+		file_server {
+			disable_canonical_uris
+		}
+	}
+	handle {
+		header Cache-Control "no-cache"
+		try_files {path} {path}/index.html /index.html
+		file_server {
+			disable_canonical_uris
+		}
+	}
+}

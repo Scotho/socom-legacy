@@ -276,11 +276,13 @@ export const DEAD_DIM = 0.6;
 /** The SPECTATORS names: pen (24, 270 + 16.8 i), scale 0.8, up to 8 (research 87 §12). */
 export const SPECTATOR_LINES = { x: 24, y0: 270, pitch: 16.8, max: 8 } as const;
 /**
- * SPECTATOR_RGB_READING (ONL-19, research 269 §5.3, §5.6): the SPECTATORS names' colour. `FUN_0022ac30` sets only
- * their scale (+0x40) and their alpha 110 (+0x54, D:L79212-79216), so the colour is the text object's own default
- * (`FUN_003631c0`'s virtual initialiser, unread). The port draws the details' (115, 115, 115). [reading]
+ * SPECTATOR_RGB_READING (ONL-19, C-4; research 269 §5.3, §5.6): the SPECTATORS names' colour, the text object's own
+ * white. r0004 (`D4:` its export's lines): the eight slots are made by `FUN_00381750`, which starts the colour at
+ * 255, 255, 255 (D4:283168-283170), and `FUN_0022ac30` sets their scale and their alpha 110 alone (+0x40 and +0x54,
+ * D4:85469-85478). On the GS's scale of 128 that is over 1: kept so here, for the clamp comes after the texel (`./hud`),
+ * and 128 would draw the letters' softer parts darker. *Was* the details' (115, 115, 115), the default unread. [reading]
  */
-export const SPECTATOR_RGB_READING = [115, 115, 115] as const;
+export const SPECTATOR_RGB_READING = [255, 255, 255] as const;
 /**
  * SPECTATOR_ORDER_READING (ONL-19, research 269 §5.3, §5.6): the board lists the spectators in the order the room's
  * `score` frame names them. That order is the room's lobby: the queue head first, then the watchers in join order

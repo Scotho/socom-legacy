@@ -44,9 +44,7 @@ D:L82568-82582), so:
 **In the port:** `voteRowsOpenByReading` (viewer `spectatorVote.ts`, `VOTE_ROWS_CAMERA_GATE_READING`; `voteRowsOpen` adds the owner's OT.R168 departure on top) is
 `cameraOnSelf || spectator` over the page's `MatchGate` -- `cameraOnSelf` is the spectator view's `watching` null, the
 same state WEAPON EXCHANGE's gate reads (research 94 §B2). The Chat menu's TEAMMATES builds the VOTE row only then and
-SPECTATORS returns no row otherwise (viewer `matchChat.ts`), and `NetPage.toggleVote` refuses the same, so the developer
-K list cannot pass the menu's gate. The room keeps accepting a vote from a follower: the original's receive has no test
-(the cluster's §1, "Not changed"; a modified client could still send one, inference). The original reads an enable once,
+SPECTATORS returns no row otherwise (viewer `matchChat.ts`). The original reads an enable once,
 at the menu's opening; the port's menu reads its rows live, and `DEAD_CYCLE_WHILE_MENU_READING` keeps the camera from
 cycling while the menu is open, so the two agree on every path the port has.
 
@@ -74,8 +72,7 @@ by a leave after a tie.
 
 **In the port:** the room counts on the server (OT.R27; research 263 §5.2), so the r0004 branch is the room's: `vote`
 (match `room.ts`) tests `votePasses` after each counted vote and a pass removes that target at once through
-`removeVoted` (the address ban, `onRemoved`, `kicked` 'vote', the close 4002 that the page routes to #539's
-dlgNetBanned.rdr) -- `VOTE_KICK_AT_ONCE_READING`. `applyVotes` at `VOTE_KICK_POINT_READING`'s screen keeps the second
+`removeVoted` (the page shows #539's dlgNetBanned.rdr) -- `VOTE_KICK_AT_ONCE_READING`. `applyVotes` at `VOTE_KICK_POINT_READING`'s screen keeps the second
 trigger through the same `removeVoted`. The talk flag needs no step of its own here: the close ends the page's match and
 its voice with it. The original tests only the receiving console's own count (it is the target); the room tests the
 target of the vote it counted -- the same seat.
@@ -101,8 +98,10 @@ error is already being handled, it stops `UiBackToLobby`, shows `POPUP INPUT_STR
 player is shown the text and taken out of the game to the BRIEFING ROOM. r0001 took the new side silently.
 `TEAM_SWITCH_STALE_ERRNO_READING` (the review's P3-3): the Team Switch Error writes no `mp_net_errno`, so a 32 left by
 an earlier error (the port's `seatEnded` writes `NET_ERRNO_DISCONNECTED_READING`) would send the ARMORY to #44 and
-SWITCHMENU(REBOOT) instead; whether the original clears it on its REBOOT or a later join is not read. Nothing is
-written here, as the original writes nothing; settles: r0004's `mp_net_errno` writers traced, or a PCSX2 run of a game
+SWITCHMENU(REBOOT) instead. The original's REBOOT clears it (2026-12-22; reading, pending review): it is a new process
+(r0004 `FUN_0022ed10` D4:L87409-87427) whose registry reads `mp_net_errno` 0 from global_valves.rdr, so the page writes 0 at
+each relaunch (viewer `frontEnd.ts` `onLaunch`). Whether a later join clears it is not read. Nothing is
+written here, as the original writes nothing; settles: a PCSX2 run of a game
 left by a dropped connection, a new game joined, then a SWITCH TEAMS answer on the ARMORY.
 
 **In the port:** the room is the game's host (`GAME_LOBBY_SERVER_MASTER_ADAPTATION`), and its game lobby view is the
@@ -172,8 +171,7 @@ is nothing to change; not in G19's row, noted here only.
   R4B-08, when its kick waited for a ROUND COMPLETE the turret run never reached); the guard is 60 000 (the clan game
   decided in its 13th round, its match over and its second launch's round by tick 54 432).
 - viewer `test/matchChat.test.ts`: a dead follower's PLAYER n holds MUTE alone and SPECTATORS is not drawn; the own
-  body's camera, dead or alive, keeps both. `test/netPageVoteLines.test.ts`: `toggleVote` refused while following,
-  taken back on the own body.
+  body's camera, dead or alive, keeps both. 
 - ui `test/screens/teamSwitchErrorR0004.test.ts` (new): the strings; a move on the ARMORY posts the event after the side;
   none on the GAME LOBBY, on the first view, for a watcher, for the swap (affiliation 4), after a new welcome.
 
@@ -184,5 +182,5 @@ is nothing to change; not in G19's row, noted here only.
 | `VOTE_ROWS_CAMERA_GATE_READING` | viewer `spectatorVote.ts` (`voteRowsOpenByReading`; `voteRowsOpen` adds OT.R168), used by `matchChat.ts` and `netPage.ts`: the vote rows only while the camera views the own body or the page is a spectator (§1: r4 0x2d1710 / 0x2d15c0's prologue 0x2d1720-0x2d1748, bound at 0x234eb8 / 0x234f10); r0001's rows with no camera test (D:L83803, D:L83805) superseded. Reading, pending review. To proven: a PCSX2 `--build r0004` game, a dead player cycled onto a teammate opening the Chat menu (no VOTE row, no SPECTATORS), and on his own body (both). |
 | `VOTE_KICK_AT_ONCE_READING` | match `room.ts` (`vote` -> `removeVoted`): the deciding vote removes its target at once (§2: r4 0x2bbc84-0x2bbcbc); r0001's drop of the result (D:L159767) superseded. Reading, pending review. To proven: a PCSX2 `--build r0004` game of three or more a side, the deciding vote cast mid-round -- the target's dlgNetBanned.rdr at once. |
 | `TEAM_SWITCH_ERROR_SPLIT_READING` | ui `gameLobbyCommands.ts`: "Team Switch Error! \| Continue" (r4 0x41dbe0) handed whole to the ARMORY's `POPUP INPUT_STRING`; how the popup draws the ` \| ` is not read. To proven: a PCSX2 `--build r0004` capture of a SWITCH TEAMS answer landing on the ARMORY, the popup's frame. |
-| `TEAM_SWITCH_STALE_ERRNO_READING` | ui `gameLobbyCommands.ts`: the Team Switch Error writes no `mp_net_errno` (r4 0x2bccb0-0x2bcd04), so a 32 left by an earlier error sends the ARMORY's `OnNetError` to #44 and REBOOT; whether the original clears it is not read. To proven: r0004's `mp_net_errno` writers traced (a clear on REBOOT, the BRIEFING ROOM or `JoinGameServer`), or a PCSX2 `--build r0004` run: a game left by a dropped connection, a new game joined, a SWITCH TEAMS answer on the ARMORY. |
+| `TEAM_SWITCH_STALE_ERRNO_READING` | ui `gameLobbyCommands.ts`: the Team Switch Error writes no `mp_net_errno` (r4 0x2bccb0-0x2bcd04), so a 32 left by an earlier error sends the ARMORY's `OnNetError` to #44 and REBOOT; a relaunch clears it (section 3; built 2026-12-22), a later join is not read. To proven: a PCSX2 `--build r0004` run: a game left by a dropped connection, a new game joined, a SWITCH TEAMS answer on the ARMORY. |
 | `FORCE_NEW_DB_SWITCH_ENABLE_READING` (*note only*) | §4: r0004's `UIAdvanceMPMission` queues `EnableButton(Glswitchteams)` under `force_new_db` when `IsSwitchTeamsOK` (r4 0x27a4b8-0x27a56c); moot -- the port posts no ON_FORCE_NEW_DB. To proven: a PCSX2 r0004 late joiner in a lobby the host returns to, SWITCH TEAMS enabled after a use. |

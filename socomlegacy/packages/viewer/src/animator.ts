@@ -1,6 +1,6 @@
 import { partMatrix, partMatrixInto, sampleClipInto, SEAL_TUNING, type MotionClip, type PartPose, type SampleOptions, type Skeleton } from '@s2u/scene';
 import {
-  BLEND_TIME_DEFAULT, blendWeight, GUARD_SETS, LAUNCHER_ANIMS, PISTOL_ANIMS, MOTION_CLIPS, SEAL_ANIM_SET, SEAL_ANIMS, SEAL_SETS, crouchPlay, entryOf, motionOf, nodeSpeed, setsOf,
+  BLEND_TIME_DEFAULT, blendWeight, CROUCH_IDLE_DRAW_ADAPTATION, CROUCH_IDLE_REDRAW_PLACEHOLDER, GUARD_SETS, idleDraw, idleOf, LAUNCHER_ANIMS, PISTOL_ANIMS, MOTION_CLIPS, SEAL_ANIM_SET, SEAL_ANIMS, SEAL_SETS, crouchPlay, entryOf, motionOf, nodeSpeed, setsOf,
   type AnimSet,
   phaseRate, pronePlay, standPlay, type DirectionClass, type Motion, type MotionSets, type PlayNode,
 } from './locomotion';
@@ -8,9 +8,9 @@ import { HEAD_LOOK_NODES, HeadLook, lookFractions } from './headLook';
 import { bendTable, layBend } from './recoilBend';
 import type { MotionTable } from './motionTable';
 import type { LandingKind } from './physics';
-import type { Mount } from './heldItem';
-import { holdFamily, isHoldClip, STICK_SNAP_BLEND, TURN_IN_PLACE, type GroundMotion, type MoverAction, type Stance } from './mover';
-import { DIVE_CLIPS } from './rootTilt';
+import { LAUNCHER_ITEM, launcherCarryMatrix, type Mount } from './heldItem';
+import { holdFamily, isHoldClip, STICK_SNAP_BLEND, TICK, TURN_IN_PLACE, type GroundMotion, type MoverAction, type Stance } from './mover';
+import { DIVE_CLIPS, oneShotPhase } from './rootTilt';
 
 /**
  * The SEAL's clips on the mover, played the game's way (web sprint 2 W2.2b; the motion workstream's port, socomlegacy/docs/
@@ -93,6 +93,13 @@ export interface MoverSnapshot {
   /** The action holding the mover, or none. */
   action?: MoverAction | null;
   /**
+   * CROUCH-IDLE-DRAW (`./locomotion` `CROUCH_IDLE_DRAW_ADAPTATION` 'command'): the command number the crouch's idle is
+   * drawn from (`idleDraw`). Present: an idle that starts draws from it in place of the animator's own `random`, and an
+   * idle on screen that was drawn from another number starts anew on this one (the body left the idle and came back to
+   * it between two poses of this animator). Absent (another player's copy, the room's hit pose): the animator's own draw.
+   */
+  idleSeq?: number;
+  /**
    * The turn, radians a second, left positive (the look's yaw growing; web research 83's `LookState.turnRate`): prone
    * and still, a turn plays `seal_prone_turn` (`FUN_0054aa30`, decomp 415110, while `actor+0x48` is not 0); standing
    * and crouched a turn plays no clip -- the body pivots.
@@ -135,6 +142,12 @@ export interface MoverSnapshot {
    */
   dead?: boolean;
   /**
+   * LATER 1428's page half: the body is posed to be read, not drawn, at the frame a throw's hand opens (`Play`'s
+   * `PoseMoment`): the head look runs on but is not laid, the head stays ahead. The original's own player, by reading, never looks
+   * aside (research 201 §27.5, research 211 §3.4; LATER 1733), and its throwing hand opens at one place a clip (research 85 §4.5).
+   */
+  headAhead?: boolean;
+  /**
    * Research 442 (LATER 1144): the body's recoil value (`+0x378`, `./recoilBend` `RecoilBend`) and the hand's item
    * (`+0xf79`: the rifle 1, the pistol 2; null with no gun) -- `FUN_0057b550` bends the body by them after the aim's twist
    * and before the run's bank (`aim`). Absent or null: no bend (another's body: `RECOIL_BEND_REMOTE_READING`).
@@ -146,7 +159,7 @@ export interface MoverSnapshot {
  * TRAVERSAL SEAM: a clip a traversal move plays in place of the mover's own play (web research 86): the clip, where it is (keys,
  * the move's own clock: a ladder's phase follows the climbed height), whether it loops, and the skeleton root's height
  * over the drawn feet when the move carries the root's rise in the mover (null: the clip's own). The animator plays it
- * as a one-node play keyed `trav:<clip>`, its phase set from the move's key, so its `zanim_callback`s (`ladder_rung`,
+ * as a one-node play keyed `trav:<clip>` (and the push's `serial`, when it has one), its phase set from the move's key, so its `zanim_callback`s (`ladder_rung`,
  * `climb_up`, `pull_up`, `jump_whoosh`) fire through `onEvent` like any other play's.
  */
 export interface TraversalPose {
@@ -161,7 +174,40 @@ export interface TraversalPose {
    * The animator does not read it.
    */
   mounts?: { rifle?: Mount; pistol?: Mount };
+  /**
+   * Codex C93 and the delta review of fe2b66d431 (research 91 section 23.2): the key a move's FIRST step crosses its
+   * callbacks from, for a move the page saw begin -- a death it heard (`./motionPose` `deathPose`'s `live`: 0). The
+   * original crosses from the phase before each tick's advance (`FUN_0057a330` D:L438871, the advance D:L438901, after
+   * D:L438995, `FUN_0028c9e0` D:L439009; `FUN_0028c7c0` inclusive, D:L134339-134343), a pushed clip's first ADVANCING
+   * tick from 0 (`FUN_0028cea0` D:L134538 zeroes it; the hold `FUN_0028dc90` D:L135209-135212, `FUN_0028c4f0`
+   * D:L134241 / D:L134257). Absent: the first key fires nothing behind it (a corpse first seen dead, a move's catch-up).
+   */
+  from?: number;
+  /**
+   * The delta review of fe2b66d431, D-F2: the move's keys go forward only (a death: the original's one-shot only
+   * advances). A key that goes back -- a replay's seek re-laying a corpse younger -- fires nothing and re-arms the
+   * crossing from that key, so playing on fires each callback once, as a fresh viewing.
+   */
+  forwardOnly?: boolean;
+  /**
+   * The move's token (the hub review of 6bb85cf4fe, F1): its `from` is crossed once, by the first animator to take it --
+   * an animator rebuilt mid-death (`./play` `rebuild`) or a later key crosses nothing behind its first key. Codex C93b-1
+   * and C93b-3: a key whose token no animator has taken yet is its move's first key even on a play this animator holds
+   * (a replay seek's re-lay: `./motionPose` `deathPose`'s `relaid`, nothing behind it without a `from`); the token is
+   * taken only by an animator that steps that key, so a heard death posed before its clips or its animator came keeps it.
+   */
+  start?: object;
+  /**
+   * HS-111 (research 91 section 21.2; reading, pending review): which push of its clip this is (`./motionPose`
+   * `pushSerial`), part of the play's key: the same clip pushed again is a new play and cross-fades from the pose on
+   * screen, as each of the original's pushes does (`FUN_0028dc90` D:L135215-135220). Nothing to do with `start`, which
+   * is about callbacks. Absent: the clip's name alone is the play.
+   */
+  serial?: number;
 }
+
+/** `TraversalPose.start`s whose first step some animator has crossed (a rebuilt animator takes none again). */
+const takenStarts = new WeakSet<object>();
 
 /** An event for the page: `onEvent`'s listeners get each as the animator steps past it. */
 export type AnimEvent =
@@ -271,12 +317,33 @@ export const FIRE_SUB_MISSING_BONE_READING = 'whole' as const;   // 'leftover' n
 
 /** The held item's node (`FUN_00553290` 0x553290 names it `rifle`) and SOCOM 1's name for it in the older clips. */
 export const HELD_PART = 'rifle', HELD_ALIAS = 'weapon';
-/** WEAPON: the held items' nodes (`FUN_00553290` slots 1 and 2), whose unmixed locals `Animator.heldLocal` keeps. */
-const HELD_NODES = [HELD_PART, 'pistol'] as const;
+/**
+ * WEAPON: the held items' nodes (`FUN_00553290` slots 1 and 2), whose unmixed locals `Animator.heldLocal` keeps; LATER
+ * 2397: and the launcher's own node under `rhand` (`./heldItem` `LAUNCHER_ITEM`), posed by the clips' `launcher` track,
+ * else at the `launcher` gear's place (`launcherGear`).
+ */
+const HELD_NODES = [HELD_PART, 'pistol', LAUNCHER_ITEM.name] as const;
+/**
+ * LATER 2397 (a reading, pending review): the `launcher` node's local where the clip carries no `launcher` track -- the
+ * gear's translation and turn `FUN_0058acc0` writes into the node as it unbinds it (D:L447158-447183; the gear
+ * `REMOTE_LAUNCHER_MOUNT_READING`, `./heldItem` `launcherCarryMatrix`) -- with the binding's change not cross-faded: the
+ * push binds the clip's track or writes the gear at once. Made on first use.
+ */
+let launcherGearLocal: Local | null = null;
+function launcherGear(): Local {
+  if (!launcherGearLocal) {
+    const m = launcherCarryMatrix();
+    launcherGearLocal = { q: quatOfMatrix(m), t: [m[12]!, m[13]!, m[14]!] };
+  }
+  return launcherGearLocal;
+}
 /**
  * WEAPON: the clips whose `rifle` track is not a hold in the hand but the rifle's place on `spinelo` (`./heldItem`'s
  * `swap` mount): the four swaps, standing, crouched, prone and the moving overlay. Every other clip's `rifle` and
- * `pistol` tracks are the grip in `rhand` (1.27 along the hand, give or take the clip's own turn of it).
+ * `pistol` tracks are the grip in `rhand` (1.27 along the hand, give or take the clip's own turn of it) -- but the seven
+ * launcher clips' (LATER 2397: `seal_launcher`, `_step`, `_reload`, `seal_(mv_)rifle2launcher`,
+ * `seal_(mv_)pistol2launcher`), whose `rifle` track (6.30 u from the hand in the raised ones) no weapon follows once the
+ * raise's callback has put the rifle on its carry (`./heldItem` `launcherStow`): drawn by its mount, not this track.
  */
 export const SPINE_HELD_CLIPS: ReadonlySet<string> = new Set([SEAL_ANIMS.swapStand, SEAL_ANIMS.swapCrouch, SEAL_ANIMS.swapProne, SEAL_ANIMS.swapMoving]);
 
@@ -589,6 +656,8 @@ interface Play {
   backwards: boolean;
   /** The crouch idle drawn for this play (`CROUCH_IDLES`), kept while it lasts. */
   pick?: Motion;
+  /** CROUCH-IDLE-DRAW: the command number `pick` was drawn from (`MoverSnapshot.idleSeq`); absent for the animator's own draw. */
+  pickSeq?: number;
 }
 
 /** What the mover asks to be played: a key, and how to build (and rebuild) its nodes. */
@@ -597,6 +666,8 @@ interface Wanted {
   nodes: () => PlayNode[];
   /** A stance transition played backwards (`FUN_0028c160`). */
   backwards?: boolean;
+  /** CROUCH-IDLE-DRAW: the command number the crouch idle is drawn from; a play drawn from another starts anew. */
+  draw?: number;
   /** A locomotion play: footfalls count. */
   locomotion?: boolean;
   /** Rebuilt every tick (`FUN_0028bef0`'s swap, or a speed set each tick): the locomotion and the turn in place. */
@@ -606,7 +677,34 @@ interface Wanted {
    * other foot).
    */
   snapHalf?: boolean;
+  /** A mover action's one-shot with a finite run: its clock, `t` of `seconds` (`ACTION_CLOCK_START_READING`). */
+  clock?: { t: number; seconds: number };
 }
+
+/**
+ * ACTION_CLOCK_START_READING (LATER 3071; reading, pending review): a play made for a mover action already under way
+ * starts at the action's own clock, its phase the action's progress mapped as the mover maps a one-shot's
+ * (`./rootTilt` `oneShotPhase`, as `./mover` `Walker.tiltTop` does), not at the clip's first key. The original refuses or
+ * starts a flinch through `FUN_005a2690` (r0001 D:L460011-460035), which pops the stack to its base kind and pushes the
+ * flinch (`./net/deaths` `FLINCH_GATE_READING`): where the original starts a flinch over a get-up, the get-up is gone
+ * after it; where it refuses one (the pop's branch also tests the actor's state against 8, and states 8, 9 and 10 are
+ * unread by name, `FLINCH_GATE_READING`), the get-up plays straight through. Either way it is never played a second
+ * time. The port keeps the mover's get-up running under the flinch (`./remotePlayers` `FLINCH_LAYER_PLACEHOLDER`), and
+ * this makes the animator show that action at its own clock when the flinch ends: it removes the port's own second
+ * get-up (the body drawn back on the floor, the camera on its posed root dropping with it). Whether the body should
+ * instead stand at once (the original's pop) is the mover's, named and not built here.
+ * The step chosen (the fresh review's F1): the play starts one step short of the action's clock (`t - max(dt, TICK)`),
+ * so after its first step it stands exactly at the mover's own mapping of `t` -- one step BEHIND where an unbroken play
+ * of the same action stands, since the mover starts an action at `t` 0 and the animator steps it in the same frame.
+ * What else it changes in what is drawn (F4, F3): a body killed during its get-up, or a dead landing the stick cut
+ * (`./mover` `holdDeathLanding`: a new serial at `t = seconds`), cross-fades to the landing's last key where it replayed
+ * the landing from its first; a remote copy first seen mid-action (entering view, a snapshot gap, a join) starts at the
+ * action's clock where it replayed the action whole; and the wire carries `t` in milliseconds, so a copy's play first
+ * seen at one tick may start a fraction of a millisecond of clip past 0, not exactly at it. A play of the page's own
+ * body seen at its action's first step starts at phase 0 exactly, as before; loops, locomotion, idles, a traversal's
+ * play and the fall (`seconds` null) are untouched.
+ */
+export const ACTION_CLOCK_START_READING = 'the action\'s own clock' as const;
 
 /**
  * PAR-85 (research 251 section 12.9, B2; reading, pending review) [reading]: the play under a throw's hold, by stance.
@@ -760,6 +858,8 @@ export class Animator {
   private readonly layerT: Vec = [0, 0, 0];
   private readonly heldIdx: readonly number[];
   private readonly rifleIdx: number;
+  /** LATER 2397: the `launcher` node's slot (`./heldItem` `heldSkeleton`), -1 on a skeleton with none (the room's). */
+  private readonly launcherIdx: number;
   private readonly heldOwn: HeldLocal[];
   private readonly overlaidOn: boolean[];
   private readonly overlaidSpine: boolean[];
@@ -838,6 +938,7 @@ export class Animator {
     this.lookQ = this.bind.map(() => null);
     this.heldIdx = HELD_NODES.map((name) => skeleton.indexOf(name)).filter((i) => i >= 0);
     this.rifleIdx = skeleton.indexOf(HELD_PART);
+    this.launcherIdx = skeleton.indexOf(LAUNCHER_ITEM.name);
     this.foldFirst = new Int32Array(skeleton.size).fill(-1);
     this.heldOwn = this.heldIdx.map(() => ({ local: { q: [0, 0, 0, 0], t: [0, 0, 0] }, spine: false }));
     this.overlaidOn = this.heldIdx.map(() => false);
@@ -900,7 +1001,7 @@ export class Animator {
     const wanted = this.wanted(mover);
     if (!wanted) return;
     let play = this.play;
-    if (!play || play.key !== wanted.key) play = this.start(wanted, covered);
+    if (!play || play.key !== wanted.key || (wanted.draw !== undefined && play.pickSeq !== wanted.draw)) play = this.start(wanted, covered, dt);
     else if (wanted.rebuild) {
       // B138 (BTL.R8 run 3's host page): a locomotion rebuilt to no nodes -- the stick inside the dead zone on both axes
       // (`standPlay`: neither off 0.03), a body slowing to a stop -- adds no node (`FUN_00583030` adds none), so nothing
@@ -938,7 +1039,8 @@ export class Animator {
     const m = this.motions.get(over.clip);
     if (!m) return;
     const second = over.blend ? this.motions.get(over.blend.clip) : undefined;
-    const key = second ? `trav:${over.clip}+${second.name}` : `trav:${over.clip}`;
+    const clips = second ? `trav:${over.clip}+${second.name}` : `trav:${over.clip}`;
+    const key = over.serial === undefined ? clips : `${clips}#${over.serial}`;   // HS-111: each push of a clip its own play
     let play = this.play;
     if (!play || play.key !== key) {
       // A blend's play is made for its second node (the medium: `FUN_00581110` starts "Climb medium", then swaps in
@@ -954,7 +1056,14 @@ export class Animator {
     const frames = lead.clip.frameCount;
     let after = over.frame / frames;
     after = over.loop ? ((after % 1) + 1) % 1 : Math.max(0, Math.min(lead.end, after));
-    const before = play === this.play && play.key === key && play.phase !== undefined && this.traversalStarted ? play.phase : after;
+    // Codex C93b-1 / C93b-3: a `start` no animator has taken makes this key its move's first, whatever phase this play
+    // held -- a death heard (taken only here, so a key not posed or not stepped keeps it) or a replay's re-lay.
+    const unseen = over.start !== undefined && !takenStarts.has(over.start);
+    const going = play === this.play && play.key === key && play.phase !== undefined && this.traversalStarted && !unseen;
+    // C93 / the hub review of 6bb85cf4fe: a move the page saw begin crosses its first step from `from`, once per `start`.
+    const fresh = !going && over.from !== undefined && !over.loop && (over.start === undefined || unseen);
+    if (unseen) takenStarts.add(over.start!);
+    const before = going ? play.phase! : fresh ? Math.max(0, Math.min(lead.end, over.from! / frames)) : after;
     this.traversalStarted = true;
     play.phase = after;
     this.lastRate = dt > 0 ? ((after - before) * frames) / dt : 0;
@@ -963,7 +1072,10 @@ export class Animator {
     // A ladder or a climb holds the body to its clip: no aim twist, no run bank (FUN_005aca70, FUN_0057a330 are the
     // ground state's).
     this.pose({ ...mover, pitch: undefined, turnRate: 0 });
-    if (after !== before) this.fire(play, before, after, after < before && !over.loop, false);
+    // D-F2: a forward-only move's key that went back fires nothing (its phase is the new key's: the crossing re-armed).
+    // A loop's step is its short way round: down a ladder the phase falls, and is no whole cycle forward (`crosses`).
+    const step = over.loop ? after - before - Math.round(after - before) : after - before;
+    if (after !== before && !(over.forwardOnly === true && !over.loop && after < before)) this.fire(play, before, after, step < 0, false);
   }
 
   /** The play the mover asks for (the header's rules), or null when there is nothing to play it with. */
@@ -979,7 +1091,9 @@ export class Animator {
       // The stance change is the body's set's (`Stand -> Crouch`); the rest are the Seal set's, which no other set asks for.
       const name = a.name === 'fall' ? SEAL_ANIMS.inAir : a.name === 'launch' ? SEAL_ANIMS.launch
         : a.name === 'standToCrouch' ? this.anims.standToCrouch : SEAL_ANIMS[a.name];
-      return one(`${a.name}#${a.serial}`, name, a.reversed);
+      const w = one(`${a.name}#${a.serial}`, name, a.reversed);
+      if (a.seconds !== null && a.seconds > 0 && a.t > 0) w.clock = { t: a.t, seconds: a.seconds };   // ACTION_CLOCK_START_READING
+      return w;
     }
     const g = mover.ground;
     const stance: Stance = mover.stance ?? (mover.crouched ? 'crouch' : 'stand');
@@ -1012,9 +1126,13 @@ export class Animator {
       }
     }
     if (stance === 'crouch') {
+      // CROUCH-IDLE-DRAW: the command the idle is drawn from, when the snapshot names one (the body's own poses)
+      const seq = CROUCH_IDLE_DRAW_ADAPTATION === 'command' ? mover.idleSeq : undefined;
       return {
-        key: 'idle:crouch', nodes: () => {
-          const pick = this.play?.key === 'idle:crouch' && this.play.pick ? this.play.pick : this.crouchIdle();
+        key: 'idle:crouch', ...(seq !== undefined ? { draw: seq } : {}), nodes: () => {
+          // CROUCH_IDLE_REDRAW_PLACEHOLDER 'each-idle-start': kept while this play lasts, drawn again at each new one
+          const kept = CROUCH_IDLE_REDRAW_PLACEHOLDER === 'each-idle-start' && this.play?.key === 'idle:crouch' && this.play.pick && (seq === undefined || this.play.pickSeq === seq) ? this.play.pick : undefined;
+          const pick = kept ?? this.crouchIdle(seq);
           return pick ? [{ motion: pick, weight: 1, speed: nodeSpeed(pick, 1), offset: 0 }] : [];
         },
       };
@@ -1022,39 +1140,48 @@ export class Animator {
     return stance === 'prone' && this.anims.prone !== null ? one('idle:prone', this.anims.prone) : one('idle:stand', this.anims.stand);
   }
 
-  /** `CROUCH_IDLES`: one of the crouch's three, by their chances; the plain crouch when the others are not on hand. */
-  private crouchIdle(): Motion | undefined {
+  /**
+   * `CROUCH_IDLES`: one of the crouch's three, by their chances (`idleOf`); the plain crouch when the others are not on
+   * hand. The draw: the command's (`idleDraw(seq)`, CROUCH-IDLE-DRAW) when the snapshot names one, else this animator's own.
+   */
+  private crouchIdle(seq?: number): Motion | undefined {
     const on = this.anims.crouch.filter((c) => this.motions.has(c.clip));
-    const total = on.reduce((t, c) => t + c.chance, 0);
-    let r = this.random() * total;
-    for (const c of on) {
-      r -= c.chance;
-      if (r < 0) return this.motions.get(c.clip);
-    }
-    return on.length ? this.motions.get(on[on.length - 1]!.clip) : undefined;
+    // PISTOL-CROUCH (2026-12-19; reading, pending review): with the pistol in the hand the Crouch action is the pistol's
+    // pair (`FUN_0058c820` D:L448155-448195, through the anim set's pair table, `+0x5c`, with `m_item` 2; the clip picked
+    // from that type's record, `FUN_00588bc0` D:L446076-446091), whose mode holds the pistol's own crouch alone: here the
+    // idle with a pistol version (`PISTOL_ANIMS`; the plain crouch, laid with `seal_p_crouch`). A capture of the original
+    // (seat-shadow's crouch-idle leg E, 2026-12-19: memory reads, free-run, unscored): 9 of 9 crouched rests with the
+    // pistol up stood on the pistol's crouch, root 5.625. Was: one of the three drawn, the alert two on the rifle's clips.
+    const pool = this.weapon === 'pistol' ? on.filter((c) => { const v = PISTOL_ANIMS[c.clip]; return v !== undefined && this.motions.has(v); }) : on;
+    const c = idleOf(pool.length ? pool : on, seq !== undefined ? idleDraw(seq) : this.random());
+    return c ? this.motions.get(c.clip) : undefined;
   }
 
   /**
    * A new play (`FUN_0028dc90`): the pose on screen frozen for the cross-fade over the new main motion's `BlendTime`;
    * the phase kept from a looped play into a looped one, a backwards one-shot started at its end. `covered` (PAR-85): a
    * throw on the stack's top covers it -- the stack draws its top alone (`FUN_00577ea0` D:L437430-437455) -- so no
-   * cross-fade starts and the one running (the throw's push) runs on.
+   * cross-fade starts and the one running (the throw's push) runs on. ACTION_CLOCK_START_READING (LATER 3071): a mover
+   * action's one-shot already under way starts at its own clock -- its progress one step (`dt`, at least a tick) back,
+   * the step that follows then advancing it to `t` -- so one first seen at its first tick starts as before.
    */
-  private start(wanted: Wanted, covered = false): Play {
+  private start(wanted: Wanted, covered = false, dt = 0): Play {
     const nodes = wanted.nodes();
     const prev = this.play;
     const main = nodes[0]?.motion;
     const looped = main?.looped ?? true;
     const backwards = wanted.backwards === true;
     let phase = 0;
-    if (backwards && main) phase = main.end;
+    const lead = wanted.clock ? wanted.clock.t - Math.max(dt, TICK) : 0;
+    if (main && !looped && wanted.clock && lead > 0) phase = oneShotPhase(lead / wanted.clock.seconds, main.frames, backwards);
+    else if (backwards && main) phase = main.end;
     else if (prev && prev.looped && looped) phase = prev.phase;
     if (wanted.snapHalf && prev) {
       const at = Math.trunc(prev.phase * 60);
       if (at >= 17 && at <= 47) phase = 0.5;
     }
     const play: Play = { key: wanted.key, nodes, phase, looped, backwards };
-    if (wanted.key === 'idle:crouch' && main) play.pick = main;
+    if (wanted.key === 'idle:crouch' && main) { play.pick = main; if (wanted.draw !== undefined) play.pickSeq = wanted.draw; }
     if (!nodes.length) return play;
     if (prev && !covered) {
       // The snapshot holds the pose drawn, the aim's twist in it when one was drawn (`shown` carries it, `aim`;
@@ -1263,7 +1390,8 @@ export class Animator {
       untracked[i] = false;
       if (!(a.w > 0)) {
         untracked[i] = true;
-        const last = this.heldShown.get(i)?.local ?? this.shown[i]!;
+        // LATER 2397: but the `launcher` node, which a clip with no track for it unbinds at the gear's place.
+        const last = i === this.launcherIdx ? launcherGear() : this.heldShown.get(i)?.local ?? this.shown[i]!;
         copy4(last.q, to.q); copy3(last.t, to.t);
         continue;
       }
@@ -1282,6 +1410,8 @@ export class Animator {
     // in the hand.
     const mainClip = mainNode.motion.name;
     for (let k = 0; k < held.length; k++) this.overlaidOn[k] = false;
+    // LATER 2397: a pose layer or the overlay that carries a `launcher` track binds the node to it (its frame the track's).
+    let launcherLaid = false;
     // The pose layers (`addPoseLayer`: the weapon's fire set and reload, `./weaponPose`), each over what is below it.
     this.layerNoTwist = false;
     if (context) {
@@ -1309,6 +1439,7 @@ export class Animator {
           const p = over.parts[j]!;
           const i = partIndex(this.skeleton, over.parts, p.name);
           if (i < 0) continue;
+          if (i === this.launcherIdx) launcherLaid = true;
           if (top) carried[i] = true;
           const to = target[i]!, t = this.layerT;
           if (i === this.root) { t[0] = 0; t[1] = p.translation[1]; t[2] = 0; }
@@ -1351,6 +1482,7 @@ export class Animator {
         const p = parts[j]!;
         const i = this.slotOf(parts, count, p.name);
         if (i < 0 || i === this.root) continue;
+        if (i === this.launcherIdx) launcherLaid = true;
         const to = target[i]!;
         copy3(this.clipTranslation[i] ? p.translation : this.bind[i]!.t, to.t);
         copy4(p.rotation, to.q);
@@ -1376,8 +1508,10 @@ export class Animator {
     for (let k = 0; k < held.length; k++) {
       const i = held[k]!;
       const last = this.heldShown.get(i);
-      // PB-2b: an untracked held node stays in the frame it was last drawn in.
-      const spine = untracked[i] ? last?.spine ?? false : this.onSpine(i, mainClip);
+      // PB-2b: an untracked held node stays in the frame it was last drawn in. LATER 2397: the `launcher` node's frame is
+      // the gear's (`spine` true) where nothing tracks it, its track's where something does: the two are never mixed.
+      const spine = i === this.launcherIdx ? untracked[i] === true && !launcherLaid
+        : untracked[i] ? last?.spine ?? false : this.onSpine(i, mainClip);
       const toLocal = this.overlaidOn[k] ? this.overlaidLocal[k]! : target[i]!;
       const toSpine = this.overlaidOn[k] ? this.overlaidSpine[k]! : spine;
       const from = this.from?.held.get(i);
@@ -1393,7 +1527,11 @@ export class Animator {
       const to = target[i]!;
       const from = fromPose?.[i];
       const shown = this.shown[i]!;
-      if (!from) { copy4(to.q, shown.q); copy3(to.t, shown.t); }
+      // LATER 2397: the `launcher` node drawn as `heldLocal` gives it (its prop is posed from this local, `Play.heldNode`):
+      // the gear and the track are not cross-faded into each other with the body.
+      const own = i === this.launcherIdx ? this.heldShown.get(i)?.local : undefined;
+      if (own) { copy4(own.q, shown.q); copy3(own.t, shown.t); }
+      else if (!from) { copy4(to.q, shown.q); copy3(to.t, shown.t); }
       else mixLocalInto(from, to, w, shown);
       // PRONE-TILT: the rule's write over the root's rotation (D:L413274-413279), the snapshot a push freezes holding it.
       if (i === this.root && tilt) copy4(tilt, shown.q);
@@ -1598,7 +1736,7 @@ export class Animator {
     if (stance !== 'prone' && !mover.traversal && !mover.dead && mover.action?.name !== 'landDeath' && (weight === 0 || !this.look.done)) {
       this.look.advance(this.lookDt);
       let turned = 0;
-      for (let k = 0; k < HEAD_LOOK_NODES.length; k++) {
+      for (let k = 0; k < HEAD_LOOK_NODES.length && !mover.headAhead; k++) {
         const name = HEAD_LOOK_NODES[k]!, i = this.skeleton.indexOf(name);
         if (i >= 0) { if (!lookHas[i]) turned++; lookHas[i] = true; this.lookQ[i] = this.look.quat(name); }
       }
@@ -1727,6 +1865,17 @@ export class Animator {
     return l ? partMatrix(l.q, l.t) : null;
   }
 
+  /**
+   * LATER 2116: the drawn play's main motion, its phase (a one-shot's held at its end) and whether it runs backwards --
+   * what the launcher raise's phase callbacks are tested on (`./heldItem` `launcherStow`, `./play`); null with no play.
+   */
+  drawnPlay(): { clip: string; phase: number; backwards: boolean } | null {
+    const play = this.play;
+    if (!play || !play.nodes.length) return null;
+    const main = this.main(play);
+    return { clip: main.motion.name, phase: play.looped ? play.phase : Math.min(play.phase, main.motion.end), backwards: play.backwards };
+  }
+
   /** The pose on screen frozen for a cross-fade (`from`), the held nodes as `heldLocal` gave them with their frames. */
   private freeze(name: string): { name: string; pose: Local[]; held: Map<number, HeldLocal> } {
     const held = new Map([...this.heldShown].map(([i, h]) => [i, { local: { q: [...h.local.q], t: [...h.local.t] } as Local, spine: h.spine }]));
@@ -1758,5 +1907,15 @@ export class Animator {
   /** The root's height over the feet as posed (the clips', blended), or null for a skeleton without a root. */
   rootY(): number | null {
     return this.root < 0 ? null : this.shown[this.root]!.t[1];
+  }
+
+  /** The crouch idle on screen: its clip's name, or null while another play runs. */
+  idleClip(): string | null {
+    return this.play?.key === 'idle:crouch' ? this.play.pick?.name ?? null : null;
+  }
+
+  /** CROUCH-IDLE-DRAW: the command number the crouch idle on screen was drawn from; null for none or for this animator's own draw. */
+  idleSeq(): number | null {
+    return this.play?.key === 'idle:crouch' ? this.play.pickSeq ?? null : null;
   }
 }

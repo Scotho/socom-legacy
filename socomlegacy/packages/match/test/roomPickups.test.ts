@@ -1138,3 +1138,59 @@ describe("LATER 135 (the review): the decided frame's cone, a dropped backlog ov
     expect(g.room.player(2)!.loadout[0]).toBe(DEFAULT_RIFLE.id);
   });
 });
+
+/**
+ * ROOM-BANS, the review's F4 (pull request #1112 at c31a853ceb): a room with NO bans must walk over a body as `main` did
+ * before ROOM-BANS. Pinned against origin/main 0d13ef0792, read at the source: `match/src/pickups.ts` :546-577 (the
+ * grant -- every equipment entry whose item and ammunition match an asked one -- and the take: each granted entry poured
+ * and "Cleared all the same", nothing un-granted), `match/src/worldDrops.ts` :332 (`takeEquipment` called with no limit)
+ * and :342-351 (only the un-granted entries pass on as residue; none left, the bundle goes, told `taken`), and
+ * `match/src/room.ts` :10482 (the room hands `WorldDrops` no `lethalLimit`). The original's rule is
+ * `bundleEquipment.test.ts`'s header (F4 of the slotcost read's review: an entry granted is cleared WHOLE whatever fitted,
+ * `FUN_003cfc40` D:L323024-323047; reading, pending review).
+ *
+ * The boundary: the taker carries M67 3, M67 3 and HE 2 -- eight lethal grenades, one short of the limit's DEFAULT (9) --
+ * and walks over a body whose bundle holds two HE entries of 3. Both are asked (his HE slot has room) and granted; the
+ * first tops his HE slot up to 3, the second pours nothing (the slot is full) and is cleared all the same: the bundle is
+ * gone. A real Room, the real walk-over (the room's own tick), no `bans` option.
+ */
+describe('ROOM-BANS F4: no bans, a walk-over at nine lethal grenades is the original\'s (every granted entry cleared whole)', () => {
+  /** The boundary in a room of `opts` (its `bans`, if any): the taker's HE topped up to 3, both entries cleared. */
+  const walkAtNine = (opts: Partial<ConstructorParameters<typeof Room>[2]>, bans: { items: number[]; grenades: number }): void => {
+    const g = fourInRound(opts, null, kits(
+      kit(DEFAULT_RIFLE.id, HELD_SIDEARM.id, M67.id, M67.id, HE.id),           // the SEAL taker (seat 2)
+      kit(HELD_RIFLE.id, HELD_SIDEARM.id, HE.id, HE.id, EMPTY_ITEM),          // the Terrorist body (seat 1)
+    ));
+    expect(g.room.roomBans(), 'harness: the room\'s bans').toEqual(bans);
+    g.place(2, [200, 0, 0]); g.drive(2, 2);                      // the taker out of reach while the body falls
+    setRing(g.room, 1, 0, []); setRing(g.room, 1, 1, []);        // a dry body: its bundle is its two HE slots alone
+    const taker = g.room.player(2)!;
+    expect(taker.equipmentSlots.spend('HE', 4), 'harness: one HE thrown from slot 4').toBe(4);
+    expect(taker.equipmentSlots.state().map((s) => [s.slot, s.kind, s.rounds.reduce((n, r) => n + r, 0)]), 'harness: eight lethal grenades')
+      .toEqual([[2, 'M67', 3], [3, 'M67', 3], [4, 'HE', 2]]);
+    g.kill(1, true);                                             // his grenades KEPT: they join the bundle
+    const bundle = g.room.joinWire().drops?.find((d) => d.kind === 'ammo');
+    expect(bundle?.entries, 'harness: the body\'s bundle, its two HE entries').toEqual([
+      { ammo: HE.ammo, item: HE.id, count: 3 }, { ammo: HE.ammo, item: HE.id, count: 3 },
+    ]);
+    const marks = g.b.events.length;
+    g.place(2, [10, 0, 0]);                                      // 10 units off the body: in reach (PICKUP_REACH_READING)
+    g.drive(2, 2);
+    const p = g.room.player(2)!;
+    expect(p.equipmentSlots.state().map((s) => [s.slot, s.kind, s.rounds.reduce((n, r) => n + r, 0)])).toEqual([[2, 'M67', 3], [3, 'M67', 3], [4, 'HE', 3]]);
+    expect([...p.loadout]).toEqual([DEFAULT_RIFLE.id, HELD_SIDEARM.id, M67.id, M67.id, HE.id]);
+    // Both entries granted and cleared whole: nothing is left lying for the next player, told once as taken.
+    expect(g.room.joinWire().drops?.some((d) => d.did === bundle!.did) ?? false).toBe(false);
+    expect(g.b.events.slice(marks).filter((e) => e.type === 'taken' && e.did === bundle!.did)).toEqual([{ type: 'taken', did: bundle!.did, by: 2 }]);
+  };
+
+  it('a taker at M67 3, M67 3, HE 2 over a body with two HE 3 entries: his HE topped up to 3, both entries cleared, the bundle taken', () => {
+    walkAtNine({}, { items: [], grenades: 9 });
+  });
+
+  // The readers' LATER (a), taken into this head: 9 is no limit everywhere else (`GRENADE_LIMITS`' DEFAULT, the original's
+  // own most), so a banned room left at 9 walks over a body as the original does too.
+  it('the same in a room that bans an item but leaves the grenade limit at its DEFAULT (9): no walk-over limit', () => {
+    walkAtNine({ bans: { items: [58], grenades: 9 } }, { items: [58], grenades: 9 });   // the AK-47, in neither kit
+  });
+});

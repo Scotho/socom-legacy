@@ -7,6 +7,7 @@ export const CONSOLE_HTML = readFileSync(resolve(dirname(fileURLToPath(import.me
 
 export function mountShell(doc: Document): void {
   const parsed = new DOMParser().parseFromString(CONSOLE_HTML, 'text/html');
+  parsed.getElementById('first-load-veil')?.remove();   // the launcher's own regions: the first load's veil is test/firstLoadVeil.test.ts's
   doc.body.innerHTML = parsed.body.innerHTML;
   doc.documentElement.removeAttribute('style');
   doc.documentElement.dataset.input = parsed.documentElement.dataset.input ?? '';

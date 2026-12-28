@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import type { ProxyOptions } from 'vite';
 
 /**
@@ -32,13 +33,50 @@ export const DEV_LOCAL_PROXY_PREFIXES = ['/account', '/lobby', '/modern', '/room
 /** The proxy's own opt-in: the local match server's port. Server-side only (no `VITE_` prefix). */
 export const DEV_PROXY_PORT_VAR = 'S2U_DEV_PROXY_PORT';
 
+// PSYNC-4. Only the local launcher selects these routes. Preserve the Lobby
+// tab's separate opt-in below, including its existing target and HTTP scope.
+export const STACK_PROXY_PORT_VAR = 'S2U_LOCAL_STACK_PORT';
+
+/** Only accept the preload that ran before Vite. Requiring it for the first time here is too late. */
+export function preloadedPageWord(): string | undefined {
+  const load = createRequire(import.meta.url);
+  const read = load.cache[load.resolve('./localPage.cjs')]?.exports;
+  return typeof read === 'function' ? read() : undefined;
+}
+
+function stackProxy(raw: string, word: string | undefined): Record<string, ProxyOptions> {
+  if (!/^\d{1,5}$/.test(raw) || Number(raw) < 1 || Number(raw) > 65535) {
+    throw new Error(`${STACK_PROXY_PORT_VAR} must be a port number (1-65535)`);
+  }
+  if (!word || !/^[a-f0-9]{64}$/.test(word)) throw new Error('Missing local page server identity');
+  // Vite calls bypass before copying the incoming headers on both HTTP and
+  // upgrade. Returning nothing continues the proxy. Keep the value out of
+  // serializable options. xfwd appends the socket peer to X-Forwarded-For.
+  // Central refuses registration when an earlier hop makes that header a list.
+  const options: ProxyOptions = {
+    target: `http://127.0.0.1:${Number(raw)}`, changeOrigin: false, xfwd: true,
+    bypass(req) { req.headers['x-s2u-page-server'] = word; },
+  };
+  // Match whole path segments. /maps lists maps, /maps/... belongs to Vite.
+  // Host control and split game doors are separate from the page.
+  return {
+    '^/(?:account|lobby|modern|rooms|health|texts|replays|api|clan)(?:/|\\?|$)': options,
+    '^/maps(?:\\?|$)': { ...options },
+    '^/ws(?:\\?|$)': { ...options, ws: true },
+  };
+}
+
 /**
  * The dev server's proxy for `env`, or undefined: unset (or empty), a build, or the preview server. A value that is not
  * a port (1-65535, digits only) is refused by name, never guessed at.
  */
-export function devLocalProxy(env: Record<string, string | undefined>, command: 'build' | 'serve', isPreview: boolean | undefined): Record<string, ProxyOptions> | undefined {
+export function devLocalProxy(env: Record<string, string | undefined>, command: 'build' | 'serve', isPreview: boolean | undefined,
+  pageWord: () => string | undefined = () => env.S2U_PAGE_SERVER_WORD): Record<string, ProxyOptions> | undefined {
+  if (command !== 'serve' || isPreview === true) return undefined;
+  const stack = env[STACK_PROXY_PORT_VAR];
+  if (stack !== undefined) return stackProxy(stack, pageWord());
   const raw = env[DEV_PROXY_PORT_VAR];
-  if (raw === undefined || raw === '' || command !== 'serve' || isPreview === true) return undefined;
+  if (raw === undefined || raw === '') return undefined;
   const port = /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
   if (!(port >= 1 && port <= 65535)) throw new Error(`${DEV_PROXY_PORT_VAR} must be a port number (1-65535), not "${raw}"`);
   const target = `http://localhost:${port}`;

@@ -28,8 +28,8 @@ password), `connectScreen.test.ts` over the rig `personaRig.ts` (CI on the fixtu
 layout and set), `tools/test/connectEntryCommands.test.ts` (CI: the pin), `packages/viewer/test/connectHost.test.ts`
 (CI), five cases in `packages/viewer/test/frontEnd.test.ts` (CI on the fixtures), three in
 `packages/viewer/test/personaHost.test.ts`, one in `packages/card/test/persona.test.ts`, two in
-`personaScreen.test.ts`, `tools/test/connectScore.test.ts` (dev host: the score), `tools/test/connectNote.test.ts`
-(the fix round's N4 and §7; its two decompilation lines on the dev host). Confidence: **reading, pending
+`personaScreen.test.ts`, `tools/test/connectScore.test.ts` (dev host: the score), another test
+(the fix round's N4; its two decompilation lines on the dev host). Confidence: **reading, pending
 review** for every transcription; the frames are **scored** (§8), not pixel-exact; §11 lists the placeholder, the
 adaptations and the readings touched.
 
@@ -226,9 +226,7 @@ state is back to 0, `enter_server_select`'s `LobbyDisconnect`, and a second CROS
 ## 5. The page (`connectHost.ts`, `frontEnd.ts`)
 
 `fetchAccountService(base)` is the `LobbyService` over SVC-03's endpoint at the page's own origin
-(`pageAccountService` / `accountServiceBase`, `ACCOUNT_SERVICE_OWN_ORIGIN_ADAPTATION`, the fix round's N1: `server=` is
-honoured for the account requests only under the developer's `?devmode` on a development build -- Vite's
-`import.meta.env.DEV`, false in every built page -- so a crafted link cannot send a typed password to another host; the
+(`pageAccountService` / `accountServiceBase`, `ACCOUNT_SERVICE_OWN_ORIGIN_ADAPTATION`, the fix round's N1; the
 universe list and the match keep ONL-04's `universeServiceBase`): `login` posts `{ name, password, savePassword: false }` to `/account/login`,
 `register` `{ name, password }` to `/account/create`, `logout` `{ ticket }` to `/account/logout`, each as JSON with
 `credentials: 'omit'` and `cache: 'no-store'`. It has no `sessionBegin`, `filterName` or `enterLobby`: the client's two
@@ -254,7 +252,7 @@ halves of `LobbyConnect` (`personaHost.ts` `entered`), so CONNECT can log in fro
 
 **Our service against the brief's reading of OT.R17.** The brief has "our service creates the account on first login as
 our Horizon does". SVC-03's does not: `AccountService.login` answers -998 for a name it does not hold and leaves the
-create to `/account/create` (research 132 §6). On the page that is the original client's own path for -998 (R157.4):
+create to `/account/create`. On the page that is the original client's own path for -998 (R157.4):
 the register question, and on YES the registration and a second login. Our Horizon's `CreateAccountOnNotFound`
 (`MAS.cs:619`) makes the account inside the login and so never shows the question -- which is why no capture has it.
 Either server is the original client's to talk to; which one ours is to be is the service's (SVC-07a's, or the
@@ -310,7 +308,7 @@ a browser (no browser run for this task).
 
 **The seam.** A login's success carries the server's `ticket`. The lobby client keeps it in memory
 (`LobbyClient.ticket()`), with the account's name (`account()`) and the flag (`loggedIn()`); the page reaches it as
-`FrontEndSession.lobby` (and, for a browser run, `window.__frontEnd.session.lobby`). A later screen's service takes
+`FrontEndSession.lobby`. A later screen's service takes
 `() => session.lobby?.ticket() ?? null` and presents it as its bearer (`/lobby/*`, the WebSocket's join). It is never
 written to `localStorage`, `sessionStorage`, a cookie or the address (held by `connectHost.test.ts` and
 `frontEnd.test.ts`), so a reload ends the page's hold on the session. `LobbyService.enterLobby(ticket)` is the place for
@@ -356,29 +354,14 @@ and CORS for the page's origin (the endpoint answers only origins on its list, w
    non-persisted `pagehide` the front end stops and its session's close sends the logout with `keepalive: true`
    (`PAGEHIDE_LOGOUT_ADAPTATION`, `connectHost.ts`; the listener in `frontEnd.ts`, cleared by the gameplay seat and
    applied at addee21d5), so a reload logs in at once (on a `?devmode&server=` link, cross-origin, a browser may drop
-   the keepalive logout -- the adaptation's doc); a page gone without it (a crash) holds the name -997 for up to 300 s.
-   **SESSION-TAKEOVER, 2026-10-15** (the owner's word, in the merge controller's seat): that logout is best-effort -- a
-   whole-browser close, a crash, a phone backgrounding, sleep or a back/forward-cache keep loses it -- and the owner met
-   -997 when signing in again after reopening the browser. The server now relieves it: a login whose secret is right
-   (a password, typed or browser-filled, or a remember token -- the page sent no remember cookie then:
-   `credentials: 'omit'`, `SAVE_PASSWORD_YES_NOT_HONOURED_PLACEHOLDER`, the modern panel's `MU_REMEMBER_ME_ENABLED`
-   false; *2026-10-17, SAVE-PASSWORD: the LOGIN now sends it for a saved persona, a right secret for the takeover too,
-   research 153 §8, research 132 §8.5a*) for an account whose session no socket holds (no match socket, no map seat) ends that session, told as an
-   expiry is told (logged off the room service), and logs in; only a session a socket holds is still answered -997
-   (#543). The lobby page holds no socket (it renews by requests), so a second window open in the lobby only is taken
-   over too and learns it at its next request: a 401 carrying `{ reason: 'taken-over' }` (server
-   `SESSION_TAKEN_OVER_REASON`, the lobby endpoint's `bearerIdentify`). `SESSION_TAKEOVER_ADAPTATION` (server
-   `accounts.ts`; research 159 §1, §8): a service adaptation (OT.R27) -- the original server's rule for a second login
-   is unread. **The displaced window's message** (the merge controller's condition): the original's flow is unchanged
+   the keepalive logout -- the adaptation's doc). **The displaced window's message** (the merge controller's condition): the original's flow is unchanged
    -- the session lost queues state 2, MP_MEDIUS_ERROR with UIMnLOC 450 (`SESSION_LOST_READING`) -- and no caption of
    the original says the account signed in elsewhere (research 315 §2: #365 is the GAME LOBBY's errno-32 popup, #548 no
    script's, #1067 / #1068 the network library's), so the page asks why once (`LobbyService.sessionEndedWhy`) and, for a
    takeover, shows its own labelled line beside the dialog: "this account signed in elsewhere, so its session here ended"
    (viewer `connectHost.ts`, `SIGNED_IN_ELSEWHERE_ADAPTATION`), cleared at the next login's answer; the modern panel says
    "Signed out: this account signed in elsewhere" (`modern/session.ts`, `MU_SIGNED_IN_ELSEWHERE_ADAPTATION`). After a
-   restart the reason is forgotten and the line does not show. `claimTicket` is called by no production path (the
-   bridge holds a session by `attach` / `detach`, which leave it unclaimed), so after a match a session no socket holds
-   idles out `SESSION_SILENT_MS_READING` (300 s) after its socket's close, or is taken over by a login before that.
+   restart the reason is forgotten and the line does not show. 
 4. **Create at login, or not** (§5).
 5. **`savePassword`** follows the card's SAVE PASSWORD (MISSION OT.R61, SAVE-PASSWORD; research 153 §8): a saved
    persona not retyped is the remember cookie's quick sign-in, a password typed under YES the remembered login, both
@@ -386,22 +369,7 @@ and CORS for the page's origin (the endpoint answers only origins on its list, w
    (`pageLoginService`, `SAVED_PASSWORD_BY_COOKIE_ADAPTATION`). *Was, until 2026-10-17: always false, no cookie sent or
    kept (OT.R17; `SAVE_PASSWORD_YES_NOT_HONOURED_PLACEHOLDER`, retired).*
 
-**HARD-SEAT, 2026-10-04 (research 169 measures 1 and 7).** (a) The game socket's half of the seam is built in
-`NetPage` (`NetPageDeps.game`: the hello's `game` and `ticket`; `holds` is `lobby.socketHolds`, true at the welcome,
-false at every close -- 4006, 4007, 4008, 1011, a network drop -- and at the page's own close; `netPageGame.test.ts`).
-**No page code opens a game socket with a ticket yet** (the game lobby's screens, ONL-13 on, will pass
-`session.lobby?.socketHolds` there): the helper and its test are built, the frontEnd wiring is not. (b) The socket that
-carries the ticket is pinned to the page's own origin by the account requests' rule (`matchSocketUrl`, `connectHost.ts`:
-`accountServiceBase`'s `server=` only under `?devmode` on a development build; `netSettings(search, location,
-{ devBuild })`); a socket without a ticket -- the maps' rooms of `?mp`, `/testroom` -- keeps `server=` for development.
-No other request on the universe base carries the ticket (the texts, the agreement, the news and the invitations send
-none). The review's fix round made the pin a guard: a game's socket that carries the ticket takes its URL from
-`pinnedMatchSocket` only (`NetPageDeps.game.pinned`), and `NetPage` refuses a game whose URL did not come from it -- or,
-since SA-6b, from `pinnedGameDoor` with a game token (below); *was, until 2026-10-18: "a game's socket takes its URL
-from `pinnedMatchSocket` only"*; a 4010 close
-(`JOIN_FAILED_CLOSE`, a hello the server failed to answer) is retried, not final. (c) Item 3 above is bounded twice now: the bridge's 60 s idle end, and an absolute end
-`SESSION_ABSOLUTE_LIFETIME_MS` (12 h, an owner's default) after the login whatever its use; the page meets either as
-today, the keep-alive's 401 and state 2 (UIMnLOC 450).
+This part isn't published.
 
 **SA-6b, 2026-10-18: a placed game's door and game token** (the server split, `docs/plans/2026-10-17-server-split.md`
 SA.R22 (1)-(4), (6); product track, labelled adaptations, the game's behaviour unchanged). With the split on, central
@@ -464,64 +432,11 @@ is, and a request that hangs is aborted and both paths' waits answered as the ba
 - anything else -- no answer, a 5xx, 400, 403, 415, 429, a body not of the shape, and 404 from a central without the split
   (the route is mounted only with it, `lobbyHttp.ts` `LOBBY_GAME_TOKEN_PATHS`; today's default) -- back into the backoff,
   the next attempt asking again.
-A **local** seat never asks and reconnects as today. No token is kept between reconnects, so a token's expiry (central's
-`GAME_TOKEN_LIFETIME_PLACEHOLDER`, 60 s) is never the seat's end; the adopted socket needs none until its first drop. The
+A **local** seat never asks and reconnects as today. No token is kept between reconnects; the adopted socket needs none until its first drop. The
 tests: viewer `gameRetoken.test.ts`, `gameLobbyRetoken.test.ts`, `netPageRetoken.test.ts`, `gameLobbySplit.test.ts`'s
 SA-6c case (central's route in process), `matchMount.test.ts`'s hand-over case (unit; no browser run).
 
-## 7. What the login exposes (OT.R22; for research 169)
-
-Stated plainly, as built.
-
-- **In transit.** The name and the typed password cross the network in the body of `POST /account/login` (and, for a
-  new name, `/account/create` and a second login, as the original client sends them: §5). They are protected only
-  when the page is served over HTTPS (the account requests go to its own origin); a page served over `http:` -- a
-  local run, a LAN playtest -- sends them in clear, readable by anyone on the path. The page does not refuse to log in
-  over `http:`. This remains after N1.
-- **Where the password is sent: the page's own origin (closed by the fix round's N1).** Before it the account
-  requests' base was `server=`'s origin whenever the address carried one (`universeServiceBase`), so a link to the
-  genuine page with `server=https://evil.example` made it post the name and the typed password to that host -- the
-  login's sharpest edge, needing only a followed link. Now `/account/login`, `/account/create`, `/account/logout` and
-  the keep-alive (which carries the ticket) go only to the page's own origin (`ACCOUNT_SERVICE_OWN_ORIGIN_ADAPTATION`,
-  held by `connectHost.test.ts`); `server=` moves them only under `?devmode` on a development build, which no built
-  page is. **What remains:** `server=` still chooses the universe list, the user agreement's text and the match
-  server, so a crafted link can show a player another host's universe list and news and send their game to another
-  match server -- with no password, and (until the match socket carries the ticket, the bridge's) no ticket; the
-  page's own origin is trusted as served (a compromised or look-alike site is outside this fix).
-- **In the page's memory.** From the keyboard's ENTER until the login is answered (§3.4) the password is in
-  PLAYERPASSWORD, in the keyboard's edit line, in the persona form's script argument, under SAVE PASSWORD: YES in the
-  account list, and in the lobby client. Any script running in the page -- a browser extension, an injected script, a
-  dependency -- can read it there while it is typed and until the answer; the page also exposes its session on the
-  window (`__frontEnd`), which saves such a script the search. After the answer no reference is kept (and since N2
-  none either when CONNECT runs with the lobby down), but JavaScript strings cannot be wiped and the engine frees them
-  when it chooses. N1 does not touch this: it remains.
-- **The session's ticket.** Kept in memory only, for the life of the page; readable by any script in the page for that
-  whole time (`__frontEnd.session.lobby.ticket()`), which is the account's session while it lasts -- and, since N3, a
-  session the page keeps alive for as long as it stays open. Not in storage, a cookie or the address: another site's
-  page cannot read it, a shared link does not carry it, a reload loses it. Its lifetime on the server is the server's
-  (60 s after its last use, renewed every 30 s by the page, §6). It remains readable by any script in the page.
-- **What a hostile page on another origin can do.** Not call the endpoint from a browser (the Origin list refuses it,
-  403) and not act as a logged-in player (no cookie, no ambient authority: nothing to forge a request with). It can
-  frame or imitate the page; the page sets no frame policy of its own.
-- **What a hostile client that is not a browser can do.** Send any `Origin` it likes: the Origin check is no barrier to
-  it. It can guess passwords online at SVC-03's rate (10 failures in 15 minutes a name and an address, research 132
-  §4), lock a name out for a window by spending that name's failures (research 132 §6a), learn whether a name exists
-  (-998 against -978: the original's own distinction, and the register question shows it), and register names it does
-  not want anyone else to have (10 creates in 15 minutes an address).
-- **The passwords themselves.** No rule beyond the keyboard's caps (1 to 12 characters; H80 is the owner's): a
-  one-character password is accepted. The server stores an argon2id hash.
-- **What is not exposed.** The card's record holds the name, hometown and gender, never a password, a length or a
-  token (ONL-06); the page writes no log line with a password or a ticket; no remember token exists to steal.
-- **2026-10-05, the review's second round (left open).** (a) *The hidden tab* (`KEEPALIVE_HIDDEN_TAB_READING`, §11):
-  Chrome slows a repeating timer in a tab hidden for more than 5 minutes to about once a minute, so the 30 s keep-alive
-  against the server's 60 s idle end can lose the session of a player who leaves the tab behind USER AGREEMENT; not
-  measured and not mended here. (b) *The match socket* still follows `server=` (`universeServiceBase`); once a ticket
-  rides its hello it must take the same own-origin rule as the account requests (research 169 weak point 11, measure
-  7) -- left to the game socket's wiring, not this round. Mended in the same round: the keep-alive's 403 and 404 end the
-  session loudly (`KEEPALIVE_REFUSAL_IS_LOSS_ADAPTATION`, `connectHost.ts`; 5xx stays alive-unknown, retried), a 401
-  during a logout posts nothing (`LOGOUT_SILENCES_SESSION_LOST_ADAPTATION`), a 401 for a ticket a logout and a new
-  login replaced is ignored, and the front end's `stop` logs the lobby out and disconnects it
-  (`LOBBY_CLOSE_AT_STOP_ADAPTATION`, `lobbyClient.ts`), so no keep-alive outlives the page's front end.
+## 7. This part isn't published.
 
 ## 8. The score
 
@@ -651,11 +566,10 @@ logout's states run to 0 and call `/account/logout`, but nothing here clears the
 
 | name | value | why | what settles it |
 |---|---|---|---|
-| `NAME_FILTER_PLACEHOLDER` (`packages/ui/src/screens/lobbyClient.ts`) | no text filter: every name passes | state 3's filter on a new name (`FUN_00648678`, reply `FUN_002eea70`) is SVC-23's; the name rules are the owner's (H80; OT.R17: meanwhile the keyboard's caps only) | SVC-23's filter handed in as `LobbyService.filterName`; H80's ruling |
+| the original's name filter (no constant) | a new name goes through a text filter | state 3 of the client's login (`FUN_00648678`, reply `FUN_002eea70`) | -- |
 | `SESSION_LOST_READING` (`packages/ui/src/screens/lobbyClient.ts`) | a keep-alive answered 401 queues state 2: MP_MEDIUS_ERROR with UIMnLOC 450's text | state 2 (`FUN_002ee610` D:L190804-190820) is the client's one MP_MEDIUS_ERROR for a lobby connection that fails (the event's string is posted there and at the login's "Login Failure", D:L191181, only); which site the console's Medius library reaches when its lobby connection drops in mid-session is not traced | the Medius library's socket callback traced to the lobby's state byte |
-| `KEEPALIVE_HIDDEN_TAB_READING` (a note only, no constant: §7, 2026-10-05) | the 30 s keep-alive is assumed to fire on time in a hidden tab | Chrome throttles a repeating timer in a tab hidden more than 5 minutes to about once a minute, which against the server's 60 s idle end can lose the session behind USER AGREEMENT; not measured **2026-10-15 (NU-16), met in a playtest:** the owner's server log (outside the tree; routes and times only) shows two pages renewing after a game's end, then one: the other sent nothing more -- no renewal, no poll, no 401, no logout -- until a fresh page and login 2 min 44 s later, so its script had stopped (a hidden window frozen or discarded by the browser, or closed). *NU-16's
-  review (L1):* the lobby's request lines carry no account, so which page stopped is an inference from that account's
-  fresh login; the game's third seat (the late joiner) renewed nothing after the game either -- probably a closed window,
+| `KEEPALIVE_HIDDEN_TAB_READING` (a note only, no constant; 2026-10-05) | the 30 s keep-alive is assumed to fire on time in a hidden tab | Chrome throttles a repeating timer in a tab hidden more than 5 minutes to about once a minute, which against the server's 60 s idle end can lose the session behind USER AGREEMENT; not measured **2026-10-15 (NU-16), met in a playtest:** the owner's server log (outside the tree; routes and times only) shows two pages renewing after a game's end, then one: the other sent nothing more -- no renewal, no poll, no 401, no logout -- until a fresh page and login 2 min 44 s later, so its script had stopped (a hidden window frozen or discarded by the browser, or closed). *NU-16's
+  review (L1):*  the game's third seat (the late joiner) renewed nothing after the game either -- probably a closed window,
   which would also explain its socket closing first (NU-17), not accounted for here; and the mechanism NU-16 fixed (a
   window hidden at its game's end, the keep-alive paused while a socket held the session) is a real latent defect, not
   the owner's case, whose two renewing pages both heard the close; its session ended 60 s after its last request and the lookup that followed found no one. No page code can renew from a stopped script; the mend left is this row's second, a longer idle for a session no socket holds (the original's server holds a silent client 300 s, research 159 §1), the server's and the seat's to decide (NU-16's report). **2026-10-15 (NU-16b), that mend built** on the merge controller's word (option (a)): an account's session no socket holds idles out after `SESSION_SILENT_MS_READING` (300 s, Horizon's `ClientLongTimeoutSeconds`, a reimplementation's figure; research 159 §1, §8), not 60 s, so a script stopped for less than 5 minutes keeps its player found (viewer `sessionAfterMatch.test.ts`); the cost, a reload answered -997 for those 5 minutes, met by the logout at a non-persisted `pagehide`, sent `keepalive` (`PAGEHIDE_LOGOUT_ADAPTATION`, `connectHost.ts`; its `frontEnd.ts` listener waits on the gameplay seat's clearance). Not measured in a browser: the row stays open | a hidden-tab run measured against the bridge's idle end, then a mend (a renewal on `visibilitychange`, or a longer idle while the page holds no socket) or this row retired |
@@ -664,14 +578,11 @@ logout's states run to 0 and call `/account/logout`, but nothing here clears the
 Adaptations, named and not ledger suffixes: `SESSION_BEGIN_ADAPTATION`, `LOBBY_SERVER_ADAPTATION`,
 `PASSWORD_HELD_UNTIL_ANSWER_ADAPTATION` (`lobbyClient.ts`), `PASSWORD_DROPPED_AT_ANSWER_ADAPTATION`
 (`connectCommands.ts`), `ACCOUNT_HTTP_REFUSAL_ADAPTATION` (`connectHost.ts`); added by the fix round:
-`ACCOUNT_SERVICE_OWN_ORIGIN_ADAPTATION` (`connectHost.ts`, N1: a browser adaptation -- the account requests, which
-carry the typed password and the ticket, go only to the page's own origin, because ONL-04's `server=` takes any host
-and a crafted link would otherwise send a player's password elsewhere; the console has no such parameter),
+`ACCOUNT_SERVICE_OWN_ORIGIN_ADAPTATION` (`connectHost.ts`, N1: a browser adaptation),
 `PASSWORD_DROPPED_ON_REFUSED_ROW_ADAPTATION` (`connectCommands.ts`, N2: OT.R17 where a row answers 0) and the
 keep-alive's period `LOBBY_KEEPALIVE_MS` (`lobbyClient.ts`, N3: 30 s under the bridge's 60 s idle end; the console
 holds a TCP connection instead); added by the review's second round (2026-10-05): `KEEPALIVE_REFUSAL_IS_LOSS_ADAPTATION`
-(`connectHost.ts`), `LOGOUT_SILENCES_SESSION_LOST_ADAPTATION` and `LOBBY_CLOSE_AT_STOP_ADAPTATION` (`lobbyClient.ts`;
-§7); added by PTT-3 (2026-10-09): `ACCOUNT_SERVICE_ABSENT_ADAPTATION` (`connectHost.ts`; its row above, §5); changed: `PERSONA_LOAD_ADAPTATION`
+(`connectHost.ts`), `LOGOUT_SILENCES_SESSION_LOST_ADAPTATION` and `LOBBY_CLOSE_AT_STOP_ADAPTATION` (`lobbyClient.ts`); added by PTT-3 (2026-10-09): `ACCOUNT_SERVICE_ABSENT_ADAPTATION` (`connectHost.ts`; its row above, §5); changed: `PERSONA_LOAD_ADAPTATION`
 (`personaHost.ts`, §10). Earlier notes' names this task touched, each still in the code for a host with no lobby and
 each with a dated line in its doc: research 153's `LOBBY_CONNECT_PLACEHOLDER` (retired on the page: the client's
 connect and its MP_SUCCESS) and `LOBBY_STATE_PLACEHOLDER` (the client's state byte on the page); research 156's
@@ -682,16 +593,14 @@ retired 2026-10-17 by SAVE-PASSWORD, research 153 §8) and
 `PERSONA_HOST_PLACEHOLDER`; research 118's `POPUP_FONT_READING` (the face whose opacity the popup's lines now take).
 Added 2026-10-15 by NU-16: `KEEPALIVE_THROUGH_MATCH_ADAPTATION` (`lobbyClient.ts`: the keep-alive runs whenever the session
 holds a ticket, a game socket or not). Added 2026-10-15 by NU-16b: `PAGEHIDE_LOGOUT_ADAPTATION` (`connectHost.ts`: the
-logout sent `keepalive`, for the front end's stop at a non-persisted `pagehide`; §7 item 3). Added 2026-10-15 by
-SESSION-TAKEOVER, on the server: `SESSION_TAKEOVER_ADAPTATION` (`accounts.ts`: a login with the right secret takes over
-its account's session no socket holds; §6 item 3) and `SESSION_TAKEN_OVER_REASON` (the displaced ticket's 401 says why);
+logout sent `keepalive`, for the front end's stop at a non-persisted `pagehide`). Added 2026-10-15 by
+SESSION-TAKEOVER, on the server: `SESSION_TAKEOVER_ADAPTATION` (`accounts.ts`) and `SESSION_TAKEN_OVER_REASON` (the displaced ticket's 401 says why);
 on the page `SIGNED_IN_ELSEWHERE_ADAPTATION` (`connectHost.ts`: the line beside state 2's dialog) and
 `MU_SIGNED_IN_ELSEWHERE_ADAPTATION` (`modern/session.ts`) -- adaptations, no ledger row.
 
 **2026-10-04 (C8-FIX, from `C8-card-online-services.md` (research wave 2026-10-04; held outside the tree, at the controller's) Q3; H85's default meanwhile).** The client's persona-name rules, as the tree already
 enforces them (`keyboardDisc.test.ts` over the disc's `GetTextInput` block for `dlgNetPlayerName`; `PERSONA_NAME_MAX` 14
 in `@s2u/card`): at most **14 characters and 31 UTF-8 bytes**; `NoDQuote` -- a typed `"` becomes `'`; the keyboard's grid
-characters only; **no reserved-name list** (none in the ELF: reserved names were the original server's filter). No code
-changed: the rules are the disc's block values already read, and the tests above hold them. They are H85's default until
-the owner rules; a word list and reserved names stay SVC-23's. The second, silent filter at entry (`NetCensorText`, a
-type 1 replace that writes the reply back into the field) is `NET_CENSOR_TEXT_PLACEHOLDER`'s (C5a), not done here.
+characters only. No code
+changed: the rules are the disc's block values already read, and the tests above hold them. They are H85's default until the owner rules. The second, silent filter at entry (`NetCensorText`, a
+type 1 replace that writes the reply back into the field) is `NET_CENSOR_TEXT_PLACEHOLDER`'s (C5a).

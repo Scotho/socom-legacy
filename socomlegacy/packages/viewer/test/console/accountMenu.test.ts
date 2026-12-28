@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { bootConsole, type ConsolePage } from '../../src/console/app';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
+import { CATS, homeItems } from '../../src/console/state';
 import { mountShell } from './shell';
 import { captureLauncher } from '../../src/console/history';
 
@@ -110,4 +111,37 @@ it('a navigation, a dialog, or history travel closes ephemeral account UI', () =
   ctl.S.overlay = null; ctl.render();
   toggle().click(); ctl.applySnap(snap);
   expect(details().open).toBe(false);
+});
+
+/**
+ * LATER 292 (a browser adaptation): one sign-in on the Profile page. Signed out, the page lists no 'Sign in' row -- the
+ * account button's menu keeps it -- and a player with only a controller signs in from the
+ * page by the Service record's row or by Triangle.
+ */
+async function signedOut(o: { round?: boolean } = {}) {
+  const a = sampleAdapters();
+  a.session = { ...a.session, signedIn: () => false, persona: () => '' };
+  page = bootConsole(document, window, a, { keymap: false, ...(o.round ? { mode: 'overlay' as const, page: { gameHolds: () => false, gamePage: () => true, roundRunning: () => true } } : {}) });
+  return { a, ctl: page.ctl, rows: () => homeItems('profile', page!.ctl.S, a).map((x) => x.title) };
+}
+const menu = () => [...document.querySelectorAll<HTMLElement>('[data-act="profileitem"]')];
+const menuTitles = () => menu().map((b) => b.querySelector('.cx-account-menu__label')!.textContent);
+const pick = (title: string) => { toggle().click(); menu().find((b) => b.querySelector('.cx-account-menu__label')!.textContent === title)!.click(); };
+const REST = ['Service record', 'Replays', 'Loadouts', 'Profiles'];
+it('LATER 292, signed out: the page lists no sign-in row, the menu offers it, and each opens the password sheet', async () => {
+  const { ctl, rows } = await signedOut();
+  expect(rows()).toEqual(REST);
+  expect(menuTitles()).toEqual([...REST, 'Sign in']);
+  pick('Sign in');
+  expect(ctl.S.overlay).toBe('signin');
+});
+it.each(['cross', 'triangle'] as const)('LATER 292: a controller alone reaches sign-in from the Profile page by %s, and Back returns there', async (how) => {
+  const { ctl } = await signedOut();
+  for (let i = 0; i < CATS.length && CATS[ctl.S.cat]!.id !== 'profile'; i++) ctl.padPress('l1');
+  for (let i = 0; i < 6; i++) ctl.padPress('up');
+  expect([ctl.homeItem()?.title, ctl.homeItem()?.act]).toEqual(['Service record', 'signin']);
+  ctl.padPress(how);
+  expect(ctl.S.overlay).toBe('signin');
+  ctl.padPress('circle');
+  expect([ctl.S.overlay, CATS[ctl.S.cat]!.id]).toEqual([null, 'profile']);
 });

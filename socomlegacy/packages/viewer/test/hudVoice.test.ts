@@ -158,7 +158,7 @@ describe('RED 2: the number beside the icon (voice+0x5c; LATER 77)', () => {
   });
 });
 
-// HUD-ALIVE (OT.R117; a browser adaptation, the owner's chosen deviation -- Craig, 2026-11-09, seat 99): the box's left
+// HUD-ALIVE (OT.R117; a browser adaptation, the owner's chosen deviation -- Scotho, 2026-11-09, seat 99): the box's left
 // corner shows the SEALs alive and a mirrored right corner the Terrorists alive, from the page's own round state (the
 // score rows: alive, on that side; bots are rows, spectators and hostages are not). The original's number here is the
 // voice channel's member count (`FUN_00238ac0` D:L85707-85716) and it draws nothing in the right corner; the speaker's
@@ -397,7 +397,7 @@ describe('RED 6: the hud_talk.tif compass mark at the holder, pulsing, hidden pa
     const q = hudLayout(PS2, { ...DEFAULT_MODEL, position: [0, 0], talkMarks: [{ bitmap: 'hud_talk.tif', x: 0, z: -50, pulse: true }] }, SIZES, timing)
       .quads.filter((x) => x.texture === 'hud_talk.tif');
     expect(q).toHaveLength(1);
-    expect(q[0]!.rgba).toEqual([32 / 128, 62 / 128, 62 / 128, 0.75]);
+    expect(q[0]!.rgba).toEqual([32 / 128, 62 / 128, 62 / 128, expect.closeTo(0.8625, 9)]);   // 50 units away: times 1.15 (COMPASS_MARK_NEAR_ALPHA_READING)
     hud.setTalkMarks([{ bitmap: 'hud_talk.tif', x: 1, z: 2, pulse: true }]);
     expect(hud.state().model.talkMarks).toEqual([{ bitmap: 'hud_talk.tif', x: 1, z: 2, pulse: true }]);
   });

@@ -13,7 +13,15 @@ import { Traversal, type TraversalEvent } from '../src/traversal';
  * mount hung it (each miss puts it back on the record's point) and is left within a bounded time; (2) a body left under its column's floor by a foot mount (the
  * 22-map census's shape: 10 ladders of 7 maps, `ladderFoot.devdisc.test.ts`) steps off on that floor when the stick
  * is pulled back -- the pick sees floors up to 1 over the feet (r0004 0x5bc180). Simulation track; synthetic geometry.
+ * Turned by HS-077 (research 86 s2.11): on the rungs the original's body is `UP` over the port's feet, so a miss puts the
+ * feet that far under the record, and the step off comes with the feet under the floor + 1 - `UP` (r0004 `FUN_00589840`
+ * D4:L484424), standing on it. *Was:* the feet on the record, the step off under the floor + 1.
  */
+
+/** The original's body over the port's feet on the rungs: the climb's root 15.58 (a clip key, held as a float) less 11.487. */
+const UP = Math.fround(15.58) - 11.48699951171875;
+/** The lowest the feet go before the step off: the test's height and a tick's climb. */
+const LOWEST = 1 - UP - 13.5 / 60 - 1e-6;
 
 const BACK: WalkInput = { forward: -1, right: 0, boost: false };
 const FORWARD: WalkInput = { forward: 1, right: 0, boost: false };
@@ -138,7 +146,7 @@ describe('B-50: the ladder ends on its floor record, never below it', () => {
     expect(t.state().kind).toBe('ladder');
     w.state.y = -0.8;                                              // the census's shape: the mount ends under the floor
     const { ticks, lowest } = whileOnLadder(w, t, BACK, 3000);
-    expect(lowest).toBeGreaterThanOrEqual(-1);
+    expect(lowest).toBeGreaterThanOrEqual(LOWEST);
     expect(ticks).toBeLessThan(3000);
     for (let i = 0; i < 400 && t.state().kind !== 'none'; i++) w.tick(STILL);
     expect(t.state().kind).toBe('none');
@@ -162,7 +170,7 @@ describe('B-50: the ladder ends on its floor record, never below it', () => {
     expect(t.state().kind).toBe('ladder');
     expect(w.state.z).toBeLessThan(10);                            // the mount ended over the floorless column
     w.tick(STILL);                                                 // a tick on the rungs: the miss's read step
-    expect([w.state.x, w.state.y, w.state.z]).toEqual(press);
+    expect([w.state.x, w.state.y, w.state.z]).toEqual([press[0], press[1] - UP, press[2]]);
     expect(t.state().kind).toBe('ladder');
     w.tick(BACK);                                                  // and the foot test fires on the record's y
     expect(t.state().kind).toBe('ladderOffBottom');
@@ -180,7 +188,7 @@ describe('B-50: the ladder ends on its floor record, never below it', () => {
     for (let i = 0; i < 400 && t.state().kind !== 'ladder'; i++) w.tick(STILL);
     expect(t.state().kind).toBe('ladder');
     w.tick(STILL);
-    expect([w.state.x, w.state.y, w.state.z]).toEqual(press);
+    expect([w.state.x, w.state.y, w.state.z]).toEqual([press[0], press[1] - UP, press[2]]);
   });
   // Re-review item 8: the slide's own put-back. Over a column with no floor every slide tick misses; the tick's end puts
   // the body back on the record's point (the deck where it pressed), and the slide lands there.
@@ -205,9 +213,11 @@ describe('B-50: the ladder ends on its floor record, never below it', () => {
     expect(Math.hypot(w.state.x - press[0], w.state.z - press[2])).toBeLessThan(3);
   });
 
-  // Fold delta F2 (ii): the miss branch of the foot test pinned -- the FIRST rung tick is the stick back over a floorless
-  // column: the step-off starts from the record's point (where the mover pressed), not from the ladder column.
-  it("a foot mount over a floorless column, the stick back on the first rung tick: the step off starts from the press point", () => {
+  // Fold delta F2 (ii): the miss branch of the foot test pinned -- the stick back over a floorless column: the step-off
+  // starts from the record's point (where the mover pressed), not from the ladder column. HS-077: the mount leaves the
+  // original's body 3.8 over the floor, so the first tick climbs down and is put back, and the second steps off. *Was:*
+  // the first.
+  it("a foot mount over a floorless column, the stick back at once: the step off starts from the press point", () => {
     const { grid, polys } = floorlessFootWorld();
     const w = new Walker(grid), t = new Traversal(grid, polys);
     w.driver = t;
@@ -218,6 +228,9 @@ describe('B-50: the ladder ends on its floor record, never below it', () => {
     for (let i = 0; i < 400 && t.state().kind !== 'ladder'; i++) w.tick(FORWARD);
     expect(t.state().kind).toBe('ladder');
     expect(w.state.z).toBeLessThan(10);
+    w.tick(BACK);
+    expect(t.state().kind).toBe('ladder');
+    expect([w.state.x, w.state.y, w.state.z]).toEqual([press[0], press[1] - UP, press[2]]);
     w.tick(BACK);
     expect(t.state().kind).toBe('ladderOffBottom');
     expect([w.state.x, w.state.y, w.state.z]).toEqual(press);

@@ -19,7 +19,7 @@ import { Room, type Conn } from '../../src/room';
  * browser frame's last command as before, and the room (its cycle the rate less a tick) refuses none at a steady rate. Was: the leftover carried at 30 fps, rounds up to
  * a frame early, refused 'rate', the room's cone left behind and the rest refused 'cone'.
  *
- * The flat floor and the seat as `roomRifleJitterBloom.test.ts` stages them (copied, not imported); one ordered socket
+ * The flat floor and the seat as another test stages them (copied, not imported); one ordered socket
  * with no delay -- the commands of a page frame in one batch, its rounds after it -- the room stepping a tick at a time.
  */
 
@@ -145,7 +145,7 @@ export function burst(rec: WeaponRecord, fps: number, seconds: number, frames?: 
     roundSeq: (own?: number) => (base ? roundSeqOf(own) : null),          // LATER 587's fold: as `NetPage.roundSeq`
   } as ConstructorParameters<typeof Fire>[0], { ...rec, magazine: 1000 } as WeaponRecord, undefined, () => 0.5);
   // `corner`: the page's own bloom (`Accuracy`, as `matchFirearm`'s gun) and each claim at 0.95 of its cone's corner, the
-  // corners turning (the worst honest claim, rolled before the round's bloom: `roomRifleJitterBloom.test.ts`'s) -- so a
+  // corners turning (the worst honest claim, rolled before the round's bloom: another test's) -- so a
   // round the room refuses unbloomed leaves its cone behind the page's and the rest are refused 'cone' (the review's F3).
   const bloom = new Accuracy(rec);
   const corners = [[1, 1], [-1, -1], [1, -1], [-1, 1]] as const;
@@ -160,7 +160,7 @@ export function burst(rec: WeaponRecord, fps: number, seconds: number, frames?: 
       const c = bloom.cone(0, 1), [kx, ky] = corners[rolled++ % 4]!;
       lastRoll = { cone: { x: c.offsetX, y: c.offsetY, r: c.radius }, burst: bloom.rounds() + 1 };
       corner = opts.corner ? [c.offsetX + 0.95 * c.radius * kx, c.offsetY + 0.95 * c.radius * ky] : [0, 0];
-      // SEC-F1 (`spread`): the claim at the page's cone centre plus its radius times the factors given (each in [-1, 1]).
+      // (`spread`): the claim at the page's cone centre plus its radius times the factors given (each in [-1, 1]).
       if (opts.spread) { const [sx, sy] = opts.spread(); corner = [c.offsetX + c.radius * sx, c.offsetY + c.radius * sy]; }
       drawn.push(corner);
       if (drawn.length > 16) drawn.shift();
@@ -272,13 +272,13 @@ export function burst(rec: WeaponRecord, fps: number, seconds: number, frames?: 
   if (line) { const held: (() => void)[] = line; line = null; for (const f of held) f(); }
   // A second more of the page's commands, the trigger let go: each round is decided once the command after its own runs.
   for (let i = 0; i < fps; i++) { const n = page(1 / fps, false); for (let k = 0; k < n; k++) { now += TICK_MS; room.step(); } }
-  // SEC-F1: the seat's round signals as the room kept them (`Player.signals`), the shot-centring statistic among them.
+  // The seat's round signals as the room kept them (`Player.signals`).
   const signals = (): { shots: number; centring?: { rounds: number; mean: number; centred10: number } } => (p as unknown as { signals: { shots: number; centring?: { rounds: number; mean: number; centred10: number } } }).signals;
   return { tally, named, cycle: interval * TICK_HZ - 1, rows, blooms: () => blooms, seen, traced, signals };
 }
 
 /**
- * A forged burst: a round every `gap` commands at 60 Hz for `seconds`, each inside the cone, decided as it comes.
+ * A burst: a round every `gap` commands at 60 Hz for `seconds`, each inside the cone, decided as it comes.
  * LATER 336: `at`, the rounds' ticks after the burst's start instead of every `gap`; `around`, called before the room
  * decides the `call`-th round with the seat (a test may move its line's best offset, `lagFloor`); `delay`, the ticks the
  * line holds back the commands made at tick `t` (a rise is the line slowing; a fall delivers the held commands at once, in
@@ -286,7 +286,7 @@ export function burst(rec: WeaponRecord, fps: number, seconds: number, frames?: 
  * at; `onFired`, the room's tick of each round fired; `onReload`, the room's tick and the seat after each reload decided;
  * `clips`, the room's clips (none by default: an after-shot lock is then its timer alone, `Room.afterShotPick`).
  */
-export function forger(rec: WeaponRecord, gap: number, seconds: number, opts: {
+export function pacedRounds(rec: WeaponRecord, gap: number, seconds: number, opts: {
   at?: readonly number[]; around?: (call: number, seat: unknown) => void; delay?: (t: number) => number;
   reloads?: readonly number[]; onFired?: (tick: number) => void; onReload?: (tick: number, seat: unknown) => void;
   clips?: ConstructorParameters<typeof Room>[1];
@@ -350,7 +350,7 @@ export function forger(rec: WeaponRecord, gap: number, seconds: number, opts: {
 
 
 /**
- * P3-room (AR-4): a launched round after forged rifle rounds -- the carrier's rifle (`rec`, the M203 FRAG's carrier) and its
+ * P3-room (AR-4): a launched round after rifle rounds -- the carrier's rifle (`rec`, the M203 FRAG's carrier) and its
  * M203 FRAG in the kit (stand-in round data as central's `room.test.ts` M4 block: 270 u/s, `FireWait` 1, the 0.5 s
  * after-shot lock). Rifle rounds named at the commands `rifleAt` (ticks after the seat settled, each inside the cone);
  * the round thrown by name once the room has run the command `launchAt` (`launchRound` judges at its arrival, `p.ran`).

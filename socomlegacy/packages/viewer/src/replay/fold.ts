@@ -9,9 +9,10 @@ import type { TurretWire } from '../net/emplacement';
 import type { BombWire } from '../net/objective';
 import {
   ACTION_CODES, BodyFlag, JOIN_STATE_VERSION, type BodyState, type DropWire, type HostageWire, type JoinCorpseWire, type JoinProjectileWire,
-  type DecidedWire, type JoinResultWire, type JoinWire, type RoomPhase, type ServerEvent,
+  type DecidedWire, type JoinResultWire, type JoinWire, type RoomPhase, type SceneProjectileWire, type ScenePresentationWire, type ServerEvent,
 } from '../net/protocol';
 import { MAX_ROUNDS } from '../net/rules';
+import { boundedPresentation, newerScenePhase, soundScenePhase } from '../sceneProjectile';
 
 /**
  * The seek's fold (web sprint 37 PTT-6; ruling W37.R4, an addition to spec 4.1 "Seek"; research 244 §7).
@@ -75,6 +76,7 @@ export const EVENT_CLASS: Record<ServerEvent['type'], EventClass> = {
   renamed: 'stateful',         // the roster, as `joined`
   hostageState: 'stateful',    // EXTRACTION's hostages: folded on the `hostages` record's roster (RE-2), told in the welcome
   seatTold: 'stateful',        // SVC-07c: the seats' told pairs, the last one; a joiner is told it after its welcome (the bridge)
+  sceneProjectile: 'stateful', // protocol 24: a flying scene round's latest phase, for the folded welcome (its blast is `sceneRound`'s)
   // ---- transient: drawn or heard once, never replayed ----
   shot: 'transient',           // a round's muzzle, tracer and report
   impact: 'transient',         // to the shooter alone
@@ -108,8 +110,9 @@ export const EVENT_CLASS: Record<ServerEvent['type'], EventClass> = {
   promoted: 'transient',       // to one page
   demoted: 'transient',        // to one page
   hurt: 'transient',           // to one page
-  health: 'transient',         // NU-3c: to a seat's side and the spectators, sent, never recorded
+  health: 'transient',         // NU-3c: to a seat's side and the spectators; REPLAY-HEALTH: recorded, kept by the client (`healthAt`), not folded here
   stale: 'transient',          // to one page
+  climbOk: 'transient',        // to one page, never recorded (R4-LADDER head 2: the ladder request's grant)
   roundRefused: 'transient',   // LATER 876: to one page (the shooter's refused round)
   blast: 'transient',          // to one page
   votes: 'transient',          // to one page
@@ -120,6 +123,7 @@ export const EVENT_CLASS: Record<ServerEvent['type'], EventClass> = {
   kit: 'transient',            // to one page
   kitHeld: 'transient',        // KIT-HELD: to one page (`send`, never recorded)
   resume: 'transient',         // OT.R59 (RECONNECT-GHOST): to one page (`send`, never recorded)
+  ownPosture: 'transient',     // lane-stance PART 2: the seat's own posture, to its own page (`send`, never recorded)
   deadAtLoad: 'transient',     // VRJ-1: to the loading seat alone (`send`, never recorded)
   victoryOffer: 'transient',   // to one page
   voiceFloor: 'transient',     // to one page; voice is never recorded
@@ -145,6 +149,17 @@ type SeatToldEvent = Extract<ServerEvent, { type: 'seatTold' }>;
 
 /** What the stateful events leave at a tick. Ticks are the recording's (the room's tick). */
 export interface FoldState {
+  /**
+   * Protocol 24 (lane MAPS; `SCENE_FLIGHT_WIRE_ADAPTATION`): each flying scene round's latest phase by pid, a terminal one
+   * kept so an older phase cannot revive it; the folded welcome carries the ones still in the air or at rest, as they
+   * were told, and the page brings each to the seek's tick (`../sceneProjectile` `advanceSceneProjectile`).
+   */
+  sceneProjectiles: Map<number, SceneProjectileWire>;
+  /**
+   * Protocol 24 (`SCENE_PRESENTATION_JOURNAL_ADAPTATION`): the newest aircraft journal an `action` carried and its tick --
+   * a seek's join rebuilds the trees from it, aged to the target (a tree that has ended by then ends in the rebuild).
+   */
+  scenePresentation: { state: ScenePresentationWire; tick: number } | null;
   /** LATER 1784: SEALcheck's chopper call this round (the room's `chopper` event), for the folded welcome; null before one. */
   chopper: { anim: string; at: number } | null;
   /** ESCORT-TIMER-BAR: SEALcheck's HUD_START_DEFUSE_TIMER this round (the room's `timerBar` event), for the folded welcome; null before it. */
@@ -163,6 +178,8 @@ export interface FoldState {
   phase: RoomPhase | null;
   /** LATER 155: what decided the round (`eliminated`, `timedOut`; the first), the welcome's `decided` while `phase` is 'decided'. */
   decided: DecidedWire | null;
+  /** Codex C85 (4): the room's tick `decided` was set at (the PERIMETER BREACHED watchers' stop counts from it). */
+  decidedTick?: number | null;
   /**
    * LATER 158 (its review's F1): the recording's rules are classic (its header's `rules`; true with no header) -- a bomb's
    * result decides the room's round only there (`room.ts`'s play arm returns before it under respawn rules).
@@ -351,6 +368,7 @@ function heldLanding(b: BodyState | undefined): string | null {
 
 export function emptyFold(): FoldState {
   return {
+    sceneProjectiles: new Map(), scenePresentation: null,
     chopper: null, timerBar: null, score: null, endsTick: null, roundSeconds: 0, roundLength: 0, round: null, phase: null, decided: null, classic: true, result: null, countdownEnds: null, bomb: null,
     turrets: new Map(), corpses: new Map(), kits: new Map(), chars: new Map(), characters: new Map(), bots: new Map(), drops: new Map(),
     dances: new Map(), charges: new Map(), smokes: new Map(), seats: new Set(), spawned: new Set(), known: new Set(), rostered: false, hostages: null,
@@ -364,9 +382,18 @@ export function emptyFold(): FoldState {
  */
 export function foldEvent(s: FoldState, ev: ServerEvent, tick: number, tickHz: number, throwable: ThrowableLookup = bakedThrowable): void {
   if (ev.type === 'grenade' || ev.type === 'detonate') { foldCharge(s, ev, tick, throwable); return; }
-  if (ev.type === 'chargeGone') { s.charges.delete(ev.pid); return; }   // R4P-224: gone with no blast, no trip after it
+  if (ev.type === 'chargeGone') { s.charges.delete(ev.pid); s.smokes.delete(ev.pid); return; }   // R4P-224: gone with no blast, no trip after it; A20: a leaver's smoke too
+  // Protocol 24: an `action` stays transient; the journal an aircraft one carries is the seek's state.
+  if (ev.type === 'action' && ev.presentation) { s.scenePresentation = { state: boundedPresentation(ev.presentation), tick }; return; }
   if (EVENT_CLASS[ev.type] !== 'stateful') return;
   switch (ev.type) {
+    case 'sceneProjectile': {
+      const p = ev.projectile;
+      if (!soundScenePhase(p)) break;                          // SCENE_WIRE_BOUNDS_ADAPTATION: a bad recording's
+      const old = s.sceneProjectiles.get(p.pid);
+      if (!old || newerScenePhase(p, old)) s.sceneProjectiles.set(p.pid, p);
+      break;
+    }
     case 'score':
       s.score = ev;
       // the page's: a null leaves the clock; LATER 152: a held one stops at its figure (a defuse)
@@ -376,6 +403,7 @@ export function foldEvent(s: FoldState, ev: ServerEvent, tick: number, tickHz: n
     case 'chopper': s.chopper = { anim: ev.anim, at: ev.at }; break;   // LATER 1784
     case 'timerBar': s.timerBar = { seconds: ev.seconds, countUp: ev.countUp, at: ev.at }; break;   // ESCORT-TIMER-BAR
     case 'roundStart':
+      s.sceneProjectiles.clear(); s.scenePresentation = null;   // protocol 24: the room's `clearAir`, the world's reset
       s.chopper = null;                                   // LATER 1784: a call is the round's
       s.timerBar = null;                                  // ESCORT-TIMER-BAR: the bar is the round's (`HideTimer` at its start)
       s.round = { round: ev.round, rounds: ev.rounds, startTick: tick };
@@ -400,6 +428,7 @@ export function foldEvent(s: FoldState, ev: ServerEvent, tick: number, tickHz: n
     case 'timeExpired': s.endsTick = tick; s.phase = 'expired'; break;
     case 'eliminated': case 'timedOut':
       s.phase = 'decided';
+      if (!s.decided) s.decidedTick = tick;               // Codex C85 (4)
       s.decided ??= { winner: ev.winner, reason: ev.type === 'timedOut' ? 'timeout' : ev.reason ?? 'elimination' };   // LATER 155
       // A bomb's result decides the room's round too (`decided` 'bomb'): folded from its `bomb` event (LATER 158, below).
       break;
@@ -413,6 +442,7 @@ export function foldEvent(s: FoldState, ev: ServerEvent, tick: number, tickHz: n
       s.figure = drawnFigure(s, tick, tickHz); s.launchEnds = null;   // RE-3: the page's `abandoned` stops both clocks
       s.endsTick = null; s.phase = 'waiting'; s.decided = null; s.result = null; s.drops.clear();
       s.charges.clear();                                  // RE-1: the room's `clearAir` at its abandon
+      s.sceneProjectiles.clear(); s.scenePresentation = null;   // protocol 24: the same clear
       s.smokes.clear();                                   // RV-7: the same clear
       s.corpses.clear();                                  // RE-1: `Room.abandon` sets every seat's `diedAt` back to -1
       for (const id of s.seats) s.known.add(id);
@@ -450,6 +480,7 @@ export function foldEvent(s: FoldState, ev: ServerEvent, tick: number, tickHz: n
       // a round already decided keeps its first reason (a defuse in an elimination's or BREACH's time-out hold, LATER 145, 150).
       if (s.classic && s.phase === 'play' && (wire.state === 4 || wire.state === 5) && wire.plantingTeam) {
         s.phase = 'decided';
+        if (!s.decided) s.decidedTick = tick;             // Codex C85 (4)
         s.decided ??= { winner: wire.state === 5 ? wire.plantingTeam : wire.plantingTeam === 'seal' ? 'terrorist' : 'seal', reason: 'bomb' };
       }
       break;
@@ -632,7 +663,8 @@ export function foldedFigure(s: FoldState, target: number): number | null {
 }
 
 /** The welcome's fields the fold sets, beside the watcher's own (`ReplayClient`'s welcome). */
-export type FoldedWelcome = Pick<Welcome, 'tick' | 'round' | 'rounds' | 'startTick' | 'phase' | 'decided' | 'objective' | 'turrets' | 'countdown' | 'join' | 'hostages' | 'chopper' | 'timerBar'>;
+export type FoldedWelcome = Pick<Welcome, 'tick' | 'round' | 'rounds' | 'startTick' | 'phase' | 'decided' | 'objective' | 'turrets' | 'countdown' | 'join' | 'hostages' | 'chopper' | 'timerBar'>
+  & { /** Codex C85 (4), the replay's own (no room sends it): the tick `decided` was set at. */ decidedTick?: number };
 
 /**
  * What the page is told at `target` from the fold: a joiner's welcome fields and the room's `score` after it (the room
@@ -674,13 +706,22 @@ export function foldedJoin(s: FoldState, target: number, tickHz: number, bodies:
   const wins = s.score?.wins ?? s.result?.wins ?? { seal: 0, terrorist: 0 };
   const result: JoinResultWire = s.result ?? { round: s.round?.round ?? 0, winner: null, wins, matchOver: false, screens: [], at: target };
   const join: JoinWire = { v: JOIN_STATE_VERSION, result, projectiles, corpses, ghosts, drops: [...s.drops.values()] };
+  // Protocol 24: the flying scene rounds still in the air or at rest, their latest phases as told (the page advances each).
+  const scene = [...s.sceneProjectiles.values()].filter((p) => p.state === 'flight' || p.state === 'rest');
+  if (scene.length) join.sceneProjectiles = scene.map((p) => ({ ...p, pos: [...p.pos], vel: [...p.vel], launch: [...p.launch], tumble: [...p.tumble] }));
+  if (s.scenePresentation) {
+    const { state, tick } = s.scenePresentation;
+    join.scenePresentation = { valves: state.valves.map(([k, v]) => [k, v]), actions: state.actions.map((a) => ({
+      ...a, age: a.age + Math.max(0, target - tick) / tickHz, valves: a.valves.map(([k, v]) => [k, v]),
+    })) };
+  }
   const occupied = [...s.turrets.values()].filter((t) => t.occupant !== null);
   const countdown = s.countdownEnds !== null && s.countdownEnds > target ? (s.countdownEnds - target) / tickHz : null;
   const welcome: FoldedWelcome = {
     tick: target, round: s.round?.round ?? 1, rounds: s.round?.rounds ?? MAX_ROUNDS, join,
     ...(s.round ? { startTick: s.round.startTick } : {}),
     ...(s.phase ? { phase: s.phase } : {}),
-    ...(s.phase === 'decided' && s.decided ? { decided: { ...s.decided } } : {}),   // LATER 155
+    ...(s.phase === 'decided' && s.decided ? { decided: { ...s.decided }, ...(typeof s.decidedTick === 'number' ? { decidedTick: s.decidedTick } : {}) } : {}),   // LATER 155; C85 (4)
     ...(s.bomb ? { objective: { ...s.bomb, pos: [...s.bomb.pos] as [number, number, number] } } : {}),
     ...(occupied.length ? { turrets: occupied.map((t) => ({ ...t })) } : {}),
     ...(countdown !== null ? { countdown } : {}),

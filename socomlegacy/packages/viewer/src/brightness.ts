@@ -71,7 +71,7 @@ export function brightnessOfVars(vars: { find(name: string): { value: unknown } 
 
 /**
  * The original slider's top: b = 1 gives A = trunc(204.8 x 0.5) = 102, the picture Cd x (1 + 102/128) = 1.796875
- * (research 358 s3). LATER 1666's per-map value never lifts the composed picture past it (the owner, Craig, his Decision
+ * (research 358 s3). LATER 1666's per-map value never lifts the composed picture past it (the owner, Scotho, his Decision
  * Desk 2026-11-29, relayed by the main controller R79(c), verbatim: "Cap at the original's maximum").
  */
 export const BRIGHTNESS_MAX_FACTOR = brightnessFactor(1);

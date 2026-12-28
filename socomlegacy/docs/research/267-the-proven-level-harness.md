@@ -16,7 +16,7 @@
 - Stands on research [155](155-the-stats-record-the-ladder-and-the-ranks.md) (§1.3 the posts and the slice, R155.4,
   R155.6; §1.4 our Horizon's answers, R155.12; §2.1 the rating's inputs), [261](261-the-stats-record-and-the-ladder.md)
   (§1 the fold, §4 the record's bytes and the slice's four records, §6 the names it masks, §8 the rating, §9 the ladder)
-  and [264](264-the-results-path-and-the-ladders-guards.md) (§2 the results applied; §2.9 what ONL-32 through this
+  and 264 (§2 the results applied; §2.9 what ONL-32 through this
   harness would prove), and does not restate them.
 - Code: `tools/prove-results.ts` -- `proveResults`, `checkInputSheet` and `InputSheetRefusal`, `recordUnreadable`,
   `formatReport`, `writeReport`, `outputRefusal` and `insideDir`, `readPeekDump`, the inputs sheet's types (`InputSheet`, `SheetRound`, `SheetSeat`,

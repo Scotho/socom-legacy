@@ -77,7 +77,7 @@ function onPage(row: GateRow): string {
       m.walkFor(row.input.after * TICK, stick);
       const pose = { clip: 'seal_flinch_rarm', frame: 1, loop: false, rootY: null };
       m.setFlinchPose(() => pose);
-      const drawn = m.snapshot()?.traversal === pose;
+      const top = m.snapshot()?.traversal, drawn = top?.clip === pose.clip && top.frame === pose.frame;   // a copy with its push's serial (HS-111)
       m.setFlinchPose(null);
       return drawn ? `flinch from ${flinchStance(flinchBodyOf(w))}` : 'no flinch';
     }

@@ -1,4 +1,3 @@
-import { REPEAT_DELAY } from '../../console/padRepeat';
 import { REPLAY_EXTRA, type ReplayExtra } from './extra';
 import type { SpectatorPress } from './stage';
 import type { TransportAction } from './transport';
@@ -36,6 +35,7 @@ export type ViewerKeyAct =
   | { kind: 'camera'; camera: ViewerCamera }
   | { kind: 'press'; press: SpectatorPress }
   | { kind: 'list' }
+  | { kind: 'next-event' }
   | { kind: 'back' }
   | { kind: 'extra' }
   | { kind: 'steer' }
@@ -74,7 +74,7 @@ function extraRow(x: ReplayExtra): ViewerKeyRow {
 
 /** The map (the brief's table, row by row). */
 export const VIEWER_KEY_ROWS: readonly ViewerKeyRow[] = Object.freeze([
-  { section: 'playback', codes: ['Space', 'KeyK'], caps: ['Space', 'K'], shortcut: 'Space K', does: 'Play / pause', pad: 'START', act: { kind: 'transport', action: 'toggle' } },
+  { section: 'playback', codes: ['Space', 'KeyK'], caps: ['Space', 'K'], shortcut: 'Space K', does: 'Play / pause', pad: 'Cross on Play / Pause', act: { kind: 'transport', action: 'toggle' } },
   { section: 'playback', codes: ['KeyJ'], caps: ['J'], shortcut: 'J', does: `Back ${J} seconds (held: pages back)`, pad: 'L1 (held: pages back)', act: { kind: 'transport', action: 'jump-back' } },
   { section: 'playback', codes: ['KeyL'], caps: ['L'], shortcut: 'L', does: `On ${J} seconds (held: pages on)`, pad: 'R1 (held: pages on)', act: { kind: 'transport', action: 'jump-forward' } },
   { section: 'playback', codes: ['Comma'], caps: [','], shortcut: ',', does: 'One snapshot back', pad: WALK, act: { kind: 'transport', action: 'back' } },
@@ -85,6 +85,7 @@ export const VIEWER_KEY_ROWS: readonly ViewerKeyRow[] = Object.freeze([
   { section: 'playback', codes: ['End'], caps: ['End'], shortcut: 'End', does: 'To the end', pad: WALK, act: { kind: 'transport', action: 'end' } },
   { section: 'playback', codes: ['KeyB'], caps: ['B'], shortcut: 'B', does: 'Previous round', pad: 'L2', act: { kind: 'transport', action: 'round-back' } },
   { section: 'playback', codes: ['KeyN'], caps: ['N'], shortcut: 'N', does: 'Next round', pad: 'R2', act: { kind: 'transport', action: 'round-forward' } },
+  { section: 'playback', codes: ['KeyM'], caps: ['M'], shortcut: 'M', does: 'Next event', pad: WALK, act: { kind: 'next-event' } },
   { section: 'playback', codes: [], caps: ['← ↓', '→ ↑'], shortcut: 'ArrowLeft ArrowRight', does: `On the seek bar: back / on ${J} seconds`, pad: 'D-pad Left / Right on the bar', act: { kind: 'seek' } },
   { section: 'camera', codes: ['Digit1', 'Numpad1'], caps: ['1'], shortcut: '1', does: 'Player camera', pad: WALK, act: { kind: 'camera', camera: 'follow' } },
   { section: 'camera', codes: ['Digit2', 'Numpad2'], caps: ['2'], shortcut: '2', does: 'Free camera', pad: WALK, act: { kind: 'camera', camera: 'free' } },
@@ -118,20 +119,20 @@ export const VIEWER_KEY_ROWS: readonly ViewerKeyRow[] = Object.freeze([
  * the public page's pad. A browser adaptation's words.
  */
 // LUI-20: a replay's own page reads the pad on the same map (`../../console/render/replayPublic.ts`); LUI-17 mend: Circle from the world
-export const VIEWER_KEYS_NOTE = "On the launcher's Watch and on a replay's own page the controller drives the viewer: its D-pad walks the controls and Cross presses one; Triangle, Square, SELECT and the right stick reach the world itself, and nothing reaches it while the replay menu is open. With the world clicked, the controller drives the world but for Circle: Circle brings the controls back. While paused, the play button at the picture's centre is play / pause: drag and wheel off it.";
+export const VIEWER_KEYS_NOTE = "On the launcher's Watch and on a replay's own page the controller drives the viewer: its D-pad walks the controls and Cross presses one; Triangle, Square, SELECT and the right stick reach the world itself, and nothing reaches it while the replay menu is open. With the world clicked, Circle brings the controls back and START opens the in-game START screen. While paused, the play button at the picture's centre is play / pause: drag and wheel off it.";
 
 /**
  * LUI-17 (RB.R9; the launcher submenus plan, "The replay pad map"): what the controller does on the launcher's Watch with
  * no key of its own -- the keys list's Controller section (`./keysList`), after the rows above. A browser adaptation's words.
  */
-export interface ViewerPadRow { pad: string; does: string }
+export interface ViewerPadRow { pad: string; does: string; binding?: 'start' | 'board' }
 export const VIEWER_PAD_ROWS: readonly ViewerPadRow[] = Object.freeze([
-  { pad: 'START, held', does: 'The replay menu: speed, Share, Keys' },
+  { pad: 'START', does: 'Open start menu', binding: 'start' },
   { pad: 'L3', does: "The followed player's next kill" },
-  { pad: 'SELECT, held', does: "The scoreboard (the world's own)" },
+  { pad: 'SELECT, held', does: 'Show scoreboard', binding: 'board' },
   { pad: 'Triangle, Square, right stick', does: "The world's own: the player in view, up (Free camera), look" },
   { pad: 'D-pad, Cross', does: "Walk the viewer's controls; press the one it stands on" },
-  { pad: 'Circle', does: 'Back: the world first (the focus back on the controls), then the replay menu or the keys list; never the world press, so no boost by pad' },
+  { pad: 'Circle', does: 'Back: the world first (the focus back on the controls), then START or the keys list; never the world press, so no boost by pad' },
 ]);
 
 /**
@@ -161,7 +162,7 @@ export function rowOf(act: ViewerKeyAct): ViewerKeyRow | null {
     if (a.kind === 'transport' && act.kind === 'transport') return a.action === act.action;
     if (a.kind === 'camera' && act.kind === 'camera') return a.camera === act.camera;
     if (a.kind === 'press' && act.kind === 'press') return a.press === act.press;
-    return a.kind === 'list' || a.kind === 'back' || a.kind === 'extra';
+    return a.kind === 'list' || a.kind === 'back' || a.kind === 'extra' || a.kind === 'next-event';
   };
   return VIEWER_KEY_ROWS.find((r) => same(r.act)) ?? null;
 }
@@ -218,9 +219,8 @@ export function steerOf(camera: string, held: ReadonlySet<SteerPart>, boost: boo
 }
 
 /*
- * LUI-17 (RB.R9; the launcher submenus plan, `docs/plans/2026-12-09-launcher-submenus.md`, "The replay pad map"; RB.R9 in
- * `docs/plans/2026-11-08-replay-batch.md`: "L1/R1 step 10 s back and on, START plays and pauses; the round steps move to
- * L2/R2"). A browser adaptation with no original -- SOCOM II plays no recording back. The launcher's Watch reads the pad
+ * BXR-2 browser adaptation. START now opens or closes the replay menu on press.
+ * L1/R1 jump, L2/R2 step rounds. The launcher's Watch reads the pad
  * through the console (`../../console/grammar.ts`, the viewer overlay) and hands the viewer these acts by its handle
  * (`ReplayWatchPad`, `../../console/adapters/replays.ts`); the world keeps the buttons the console never reads
  * (`VIEWER_PAD_WORLD`, through the frame's pad gate, `./worldSteer` `replayPadGate`).
@@ -231,10 +231,15 @@ export type ViewerPadAct = 'toggle' | 'menu' | 'jump-back' | 'jump-forward' | 'r
 
 /** LUI-17: the viewer handle's pad side (`../../console/adapters/replays.ts` `watch`), optional beside `ReplayWatch`. */
 export interface ReplayWatchPad {
-  /** One act; nothing while the world itself holds the focus (its surface, LUI-15), or no recording is open. */
+  /** One act. The world yields START even while its surface holds focus. */
   pad(a: ViewerPadAct): void;
   /** The replay menu is open (the D-pad, Cross and Circle are its; the world reads nothing). */
   menuOpen(): boolean;
+  /** Native Options, reached through the spectator START screen. */
+  settingsOpen?(): boolean;
+  /** BXR-2: sample logical SELECT before this frame's other presses. Both holds spend repeats. */
+  sampleSelect?(down: boolean): void;
+  boardHeld?(): boolean;
   /** A recording is open with its transport drawn: the pad map applies (a refusal, the lock or the opening: it does not). */
   mapped(): boolean;
   /** LUI-17 mend: the world itself has the focus (its surface or frame): the pad is its, Circle the way back. */
@@ -246,7 +251,7 @@ export function hasViewerPad(w: unknown): w is ReplayWatchPad {
   return !!p && typeof p.pad === 'function' && typeof p.menuOpen === 'function' && typeof p.mapped === 'function' && typeof p.worldFocused === 'function';
 }
 
-/** LUI-17: the standard mapping's SELECT, START and L3 -- buttons the console's walk never reads (`../../console/input` `PADMAP`). */
+/** LUI-17: the standard mapping's SELECT, START (options) and L3 (`../../console/input` `PADMAP`). */
 export const PAD_SELECT = 8;
 export const PAD_START = 9;
 export const PAD_L3 = 10;
@@ -260,35 +265,12 @@ export const PAD_L3 = 10;
  */
 export const VIEWER_PAD_WORLD: ReplayPadShare = Object.freeze({ buttons: Object.freeze([2, 3, PAD_SELECT]), axes: Object.freeze([2, 3]) });
 
-/** LUI-17: START held this long opens the replay menu -- the console's own hold figure (`../../console/padRepeat` REPEAT_DELAY), no new one. */
-export const VIEWER_START_HOLD_MS = REPEAT_DELAY;
-
-/**
- * LUI-17 mend (the coordinator's Circle ladder): the button the world never reads, held or not -- Circle (1), the page's way
- * out of the world (the focus back on the controls), the replay menu, the keys list and the viewer. So no Circle boost by
- * pad in the free camera on the launcher's Watch.
- */
-export const VIEWER_PAD_MASKED: readonly number[] = Object.freeze([1]);
-
-/** LUI-17: START down since `t`; `fired` once the hold has opened the menu (its release is then no tap). */
-export interface StartHold { readonly t: number; readonly fired: boolean }
-/**
- * LUI-17: one frame of START -- a tap (let go before `holdMs`) plays or pauses at its release, a hold opens the menu once
- * at `holdMs`. Answers the state after the frame and what fires in it. Pure.
- */
-export function startFrame(h: StartHold | null, down: boolean, now: number, holdMs: number): { h: StartHold | null; fire: 'toggle' | 'menu' | null } {
-  if (down) {
-    if (!h) return { h: { t: now, fired: false }, fire: null };
-    if (!h.fired && now - h.t >= holdMs) return { h: { t: h.t, fired: true }, fire: 'menu' };
-    return { h, fire: null };
-  }
-  if (!h) return { h: null, fire: null };
-  return { h: null, fire: h.fired ? null : 'toggle' };
-}
+/** BXR-2: Circle hands focus back and START opens the replay menu, neither goes to the game iframe. */
+export const VIEWER_PAD_MASKED: readonly number[] = Object.freeze([1, PAD_START]);
 
 /** LUI-17: the hint bar's words for the pad map (`../../console/render/legend.ts`, the viewer branch). */
 export const VIEWER_PAD_HINTS = Object.freeze({
-  start: 'Play / pause, hold: menu',
+  start: 'Menu',
   jump: `Back / on ${MU_REPLAY_JUMP_SECONDS_ADAPTATION} seconds`,
   round: 'Round',
   kill: 'Next kill',

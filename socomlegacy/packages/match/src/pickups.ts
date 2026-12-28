@@ -1,7 +1,9 @@
 import { EMPTY_ITEM, FULL_SLOT, ITEM, itemClass, slotKindOf, type KitTable, type Loadout, type WeaponRecord } from '@s2u/scene';
+import { isLethal } from '../../viewer/src/roomBans';
 import { firearmSlotPresent, kitRecords, type FirearmSlot } from '../../viewer/src/loadout';
 import { magazinesCarried, MagazineRing } from '../../viewer/src/magazines';
-import { rocketRoundOf, throwableOf, type EquipmentSlots } from '../../viewer/src/equipment';
+import { equipmentKind, rocketRoundOf, throwableOf, type EquipmentSlots } from '../../viewer/src/equipment';
+import { roundFits } from '../../viewer/src/firearms';
 import type { BundleEntryWire, DropWire } from '../../viewer/src/net/protocol';
 import {
   launcherClaimSlots, launcherRoundOf, PICKUP_SPENT_EXEMPT_IDS_READING, pickupKitOf, PICKUP_LAUNCHER_ROUNDS_READING, type PickupKitSlot,
@@ -195,6 +197,34 @@ export const PICKUP_EQUIPMENT_SLOT_PLACEHOLDER = 'the five-slot kit, EQUIP_NONE 
  * slot-generic index. No throwable or charge record the port reads has `NumMags` 2, so no take reaches it today.
  */
 export const PICKUP_EQUIPMENT_POUR_READING = "as a firearm's: the loaded one skipped from 2 magazines" as const;
+/**
+ * R0004-GATES row 1 (the r0004 parity ledger's section 6 item 9; research 234 s4.1; reading, re-read at the source by
+ * its fresh review 2026-12-14): r0004's
+ * CanPickup `FUN_005c1280`, with no same-item slot for the entry (D4:L514540-514566), asks HasLauncherForPickup
+ * `FUN_005c1040` before its free-slot search (D4:L514567-514568) and refuses the entry when it answers 0 (D4:L514673).
+ * HasLauncherForPickup (D4:L514420-514503) tests only a round whose class (`FUN_003f3cb0`, r0001's `FUN_003d1a60`,
+ * `itemClass`) is 0xab -- the launcher rounds 171-184 -- or the RPG round 0xba (186): it passes when the kit, any slot
+ * below its count, holds the M79 (0x8f) and the round is in `FUN_003e7ca0`'s group 1, the MGL (0x8e) and group 2, the
+ * RPG-7 (0x92) and the round is 0xba, or the F2000 (0x3f) and group 5 (`FUN_003e7ca0` D4:L342952-342984, identical to
+ * r0001's `FUN_003c5b20`: viewer `firearms.ts` `roundFits`); anything else passes (D4:L514502). So a kit with none of
+ * the four takes no launcher round from a stash, and -- as decompiled -- a kit whose only carrier is an M203 rifle (52,
+ * 61) takes none of the M203 rounds it holds no slot of. The LAW HEAT (0xb9) is not tested here. r0001's CanPickup
+ * `FUN_005ba770` goes straight to the slot search (D:L472898). Only the ask calls it (its one caller, D4:L514567; the
+ * ask's caller `FUN_005c24c0` D4:L515258), so the grant never gives a refused entry and it stays in the stash.
+ */
+export const PICKUP_LAUNCHER_ROUND_GATE_READING = 'a launcher round or the RPG round only with its launcher in the kit' as const;
+
+/** The four kit items HasLauncherForPickup tests, in its order (D4:L514437, D4:L514452, D4:L514468, D4:L514484). */
+const PICKUP_ROUND_LAUNCHERS: readonly number[] = [ITEM.M79, ITEM.MGL, ITEM.RPG7, ITEM.F2000];
+
+/**
+ * HasLauncherForPickup `FUN_005c1040` (`PICKUP_LAUNCHER_ROUND_GATE_READING`): false only for a class-0xab round or the RPG
+ * round whose launcher the kit (`kit`, each slot's item) does not hold.
+ */
+export function hasLauncherForPickup(kit: readonly number[], round: number): boolean {
+  if (itemClass(round) !== 'launcherRound' && round !== ITEM.RPG_ROUND) return true;
+  return PICKUP_ROUND_LAUNCHERS.some((launcher) => kit.includes(launcher) && roundFits(launcher, round));
+}
 // R142: the line a take posts (`FUN_005bb000` D:L473356-473375) is the page's, posted from the room's `kit` -- the room
 // posts nothing; the page's line and its open questions are viewer `src/pickupLine.ts` (PICKUP-LINE).
 /**
@@ -461,6 +491,17 @@ export function transferAmmo(
   return { moved, filled, added, residual };
 }
 
+/**
+ * Codex's review C62, row 1's F1 (reading, pending review): a launcher round's ring by its kit slot -- the port keeps it in
+ * `KitRounds`, never in `EquipmentSlots` (viewer `equipment.ts` `equipmentSlotsOf`: throwable, placed and C4 slots only).
+ * `at`, the round ring at `slot` (null for none); `install`, the rings after `slot` took a round in `loadout`: the new
+ * slot's ring EMPTY (the record given, `FUN_005bc410`, the pour after it), every other kept.
+ */
+export interface RoundRings {
+  at(slot: number): MagazineRing | null;
+  install(loadout: Loadout, slot: number): void;
+}
+
 /** What `takeEquipment` reads and changes of the taker: his live kit, his throwable and charge rings, his rounds' rings. */
 export interface EquipmentTaker {
   loadout: Loadout;
@@ -468,6 +509,8 @@ export interface EquipmentTaker {
   equipmentSlots: EquipmentSlots;
   /** A launcher round's rounds at `slot` (`KitRounds.held`), for the slot search's "spent" test. */
   roundsAt(slot: number): number;
+  /** C62 F1: the launcher rounds' rings (`RoundRings`); absent, no launcher round is taken (as before C62). */
+  rounds?: RoundRings;
 }
 
 /** A bundle entry the equipment take is for: one carrying a record that is not EQUIP_NONE (`FUN_005bb000` D:L473175). */
@@ -515,7 +558,7 @@ function sameItemSlot(kit: readonly PickupKitSlot[], item: number): number | nul
  * at most ten, never doubled (`FUN_005ba3d0` D:L472718-472746); the capacity, the ring's (the record's `Ammo_Capacity`).
  */
 export function takeEquipment(
-  bundle: readonly BundleEntryWire[], taker: EquipmentTaker, table: KitTable | null,
+  bundle: readonly BundleEntryWire[], taker: EquipmentTaker, table: KitTable | null, lethalLimit = Infinity,
 ): { loadout: Loadout; granted: boolean[]; installed: number[] } {
   const slots = taker.equipmentSlots;
   let loadout = taker.loadout;
@@ -535,11 +578,41 @@ export function takeEquipment(
   // PICKUP_EQUIPMENT_POUR_READING (R4P-219): the ask passes over the loaded magazine as the take does, the record's own
   // NumMags 2 or more (r0004 `FUN_005c0e40` D4:L514401-514403; r0001 `FUN_005ba5b0` D:L472779-472837 counts it).
   const skipLoaded = (item: number): boolean => (throwableOf(table, item)?.mags ?? 0) >= 2;
+  // ROOM-BANS (`ROOM_BANS_ADAPTATION`; `lethalLimit`, the room's grenade limit, Infinity outside such a room): the lethal
+  // grenades (M67, HE) carried, summed over their slots; at the limit a lethal entry is not asked (the body keeps it),
+  // below it only the room left is poured (what does not fit is lost, as what does not fit a slot is)
+  const lethalCarried = (kit: readonly PickupKitSlot[]): number => kit.reduce((n, s, i) => n + (i >= 2 && isLethal(s.item) ? s.rounds : 0), 0);
+  // C62 F1 (`RoundRings`): a launcher round's ring is its slot's own, its own NumMags the arsenal's; the room test is
+  // `EquipmentSlots.room`'s on that ring (`FUN_005c0e40` D4:L514398-514404, the loaded one passed over from 2 magazines).
+  const isRound = (item: number): boolean => equipmentKind(item) === 'round';
+  const ownMagsOf = (item: number): number => table?.arsenal.items.get(item)?.mags ?? 0;
+  const roundRoom = (slot: number, item: number): boolean => {
+    const ring = taker.rounds?.at(slot);
+    if (!ring) return false;
+    const { slots: held, current } = ring.state(), skip = ownMagsOf(item) >= 2;
+    for (let i = 0; i < Math.min(held.length, capOf(item)); i++) {
+      if (skip && i === current) continue;
+      if (ring.capacity - held[i]! > 0) return true;
+    }
+    return false;
+  };
+  const ringable = (item: number): boolean => {
+    const cls = table?.arsenal.items.get(item)?.cls;
+    return cls === 'launcherRound' || cls === 'rocketRound';
+  };
   const kit0 = kitNow();
   const asked = bundle.filter((e) => {
     if (!isEquipmentEntry(e) || !(e.count > 0)) return false;
+    if (isLethal(e.item) && lethalCarried(kit0) >= lethalLimit) return false;
     const at = placeOf(kit0, e.item);
-    return at !== null && (at.install || slots.room(at.slot, capOf(e.item), skipLoaded(e.item)));   // a full same-item slot: refused (D:L472830)
+    if (at === null) return false;
+    // PICKUP_LAUNCHER_ROUND_GATE_READING: with no same-item slot r0004 asks for the round's launcher before the slot
+    // search and refuses without it (`FUN_005c1280` D4:L514567-514568, D4:L514673; r0001 D:L472898 had no such ask).
+    if (at.install && !hasLauncherForPickup(loadout as readonly number[], e.item)) return false;
+    // C62 F1; C82 item 3: a new round only where its ring can be made (the arsenal's record of a round class, as
+    // `KitRounds` builds one), so a granted entry always has a ring to receive it.
+    if (isRound(e.item)) return taker.rounds !== undefined && (at.install ? ringable(e.item) : roundRoom(at.slot, e.item));
+    return at.install || slots.room(at.slot, capOf(e.item), skipLoaded(e.item));   // a full same-item slot: refused (D:L472830)
   });
   // The grant (`FUN_0059e580` D:L457845-457846; at most as many as asked, `FUN_0059dfb0` D:L457694-457797).
   let grants = 0;
@@ -560,9 +633,34 @@ export function takeEquipment(
   const installed: number[] = [];
   bundle.forEach((e, k) => {
     if (!granted[k] || !isEquipmentEntry(e)) return;
-    const at = placeOf(kitNow(), e.item);
+    const now = kitNow(), at = placeOf(now, e.item);
+    // ROOM-BANS: an earlier entry filled the limit: this one is not taken, and stays on the body
+    const room = isLethal(e.item) ? lethalLimit - lethalCarried(now) : Infinity;
+    if (room <= 0) { granted[k] = false; return; }
     // Cleared all the same, whatever its index (PICKUP_CLEAR_INDEX_GUARD_PLACEHOLDER: the guard not built).
     if (at === null) return;                                     // nothing taken (D:L473284, D:L473341)
+    // C62 F1: a launcher round into its slot's own ring -- a new slot given the round (`FUN_005bc410`) with an empty ring,
+    // then the pour (`FUN_005c0c20`, `pourMagazines`: under its own NumMags, the loaded one passed over from 2).
+    if (isRound(e.item)) {
+      const rings = taker.rounds;
+      if (!rings) return;
+      // C82 item 4: r0004's take refuses a rocket round (category 0xb9) to a kit holding no rocket launcher (class 0x91),
+      // after the ask passed it (`FUN_005c1b30` D4:L514859-514878): nothing taken; the caller clears the granted entry.
+      if (itemClass(e.item) === 'rocketRound' && !loadout.some((id) => itemClass(id) === 'rocketLauncher')) return;
+      if (at.install) {
+        const before = loadout;
+        const next = [...loadout];
+        next[at.slot] = e.item;
+        loadout = next as unknown as Loadout;
+        rings.install(loadout, at.slot);
+        // C82 item 3: no ring made (no record), no install -- the kit as it was (the ask's `ringable` keeps this from arising).
+        if (!rings.at(at.slot)) { loadout = before; rings.install(loadout, at.slot); return; }
+        installed.push(at.slot);
+      }
+      const ring = rings.at(at.slot);
+      if (ring) pourMagazines(ring, capOf(e.item), ownMagsOf(e.item), e.count);
+      return;
+    }
     const record = throwableOf(table, e.item);
     if (at.install) {
       if (!record || !slots.install(at.slot, { name: record.name, capacity: record.capacity, mags: record.mags })) return;
@@ -572,7 +670,7 @@ export function takeEquipment(
       installed.push(at.slot);
     }
     // PICKUP_EQUIPMENT_POUR_READING: r0004's skip as a firearm's -- the record's own NumMags 2 or more (D4:L514322-514323).
-    slots.pour(at.slot, e.count, capOf(e.item), skipLoaded(e.item));
+    slots.pour(at.slot, Math.min(e.count, room), capOf(e.item), skipLoaded(e.item));
   });
   return { loadout, granted, installed };
 }

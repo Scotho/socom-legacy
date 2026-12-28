@@ -1,12 +1,12 @@
 import {
-  findLadders, ladderFrame, probeFloor, probeGround, probeWater, segmentHits, selectFloor, surfaceWord, APP_LADDER, GAME_FRAME_DT, GameFrameAccumulator, SEAL_TUNING, SURFACE_SIDE, SURFACE_SKIP,
-  type Grid, type Ladder, type MotionClip, type WorldPoly,
+  findLadders, ladderFrame, modelGate, probeFloor, probeGround, probeWater, segmentHits, selectFloor, surfaceWord, APP_LADDER, GAME_FRAME_DT, GameFrameAccumulator, SEAL_TUNING, SURFACE_SIDE, SURFACE_SKIP,
+  type CollisionOwner, type Grid, type Ladder, type MotionClip, type WorldPoly,
 } from '@s2u/scene';
 import type { TraversalPose } from './animator';
 import { BLEND_TIME_DEFAULT, blendWeight, entryOf, loopScale, oneShotSeconds, rootTravel, SEAL_ANIMS, type AnimSet } from './locomotion';
 import { blendShapes, ClipPath, clipShape, reverseShape, rootAt, shapeTravel, STEER_RATE, straightShape, truncateShape, type ClipShape, type PathPoint } from './clipPath';
 import {
-  CLIMB_TOP_FLOOR_READING, CLIMBABLE, contactFromHits, contactHolds, contactOf, cornerDrop, obstacleRay, planClimb, topFloor, type ClimbClass, type ClimbContact, type ClimbPlan, type WalkHit,
+  CLIMB_TOP_FLOOR_READING, CLIMBABLE, contactFromHits, contactHolds, contactOf, cornerDrop, footStepOffset, obstacleRay, planClimb, topFloor, type ClimbClass, type ClimbContact, type ClimbPlan, type WalkHit,
 } from './climb';
 
 export { CLIMB_TOP_FLOOR_READING } from './climb';
@@ -15,7 +15,12 @@ import { mountPlayedOut, mountRootVelocity, OneShotSteer } from './net/emplaceme
 import { CROUCH_HEIGHT, PRONE_HEIGHT, STANDING_HEIGHT } from './stature';
 import { shortTurn } from './yaw';
 import {
-  BODY_RADIUS, holdFamily, RELOAD_PUSH_LAG, rootY as stanceRootY, probeLiftOf, STICK_SNAP_BLEND, TICK, TURN_IN_PLACE,
+  askLadder, climbAsked as askedOf, ladderGrantArrives, NO_LADDER, noAsk, ownConsole, releaseLadderAsk, tickLadderAsk,
+  type LadderAsk, type LadderBody, type LadderConsole, type LadderNet,
+} from './ladderRequest';
+import { seenOnLadder, type LadderSight } from './ladderSight';
+import {
+  BODY_RADIUS, FALL_FLAG_HANG_DROP_READING, holdFamily, RELOAD_PUSH_LAG, rootY as stanceRootY, probeLiftOf, STICK_SNAP_BLEND, throttleFrameEnds, TICK, TURN_IN_PLACE,
   WALL_BODY_READING,
   type HoldPass, type PopOutcome, type Stance, type TraversalHooks, type TraversalKept, type Walker, type WalkInput,
 } from './mover';
@@ -46,10 +51,12 @@ import {
  * climbing      state 5, FUN_00584240 (443742): the clip's rate = stick x 0.135 (max_velocity 1.35 x 10 / 100,
  *               FUN_00287620), backwards for a stick back; the rise is the root's (UseVelY, VerticalMotion);
  *               no turning (NoTurn; FUN_0054f7e0), the lateral stick zeroed (FUN_00550ef0)
- * the head      at each cycle's end with the stick up (>= 0.03): a ray 11 along the facing from the root raised by
- *               the climb-off's rise less 1 (FUN_005b0eb0); no ladder polygon hit -> "Climb off ladder" forward,
- *               the SEAL set on the top at its end (FUN_00588bc0, 446544)
- * the foot      stick back and the feet under the ground + 1.0: "Stand -> Ladder" backwards (FUN_00584240); "the
+ * the head      every tick with the stick up (>= 0.03), before the foot and the climb: a ray 11 along the facing from
+ *               the root raised by the climb-off's `refPt` y less 1 (FUN_005b0eb0), one-sided; its nearest hit no
+ *               ladder polygon -> "Climb off ladder" forward from that height, the SEAL set on the top at its end
+ *               (FUN_00588bc0, 446544). HS-077, s2.11
+ * the foot      stick back and the original's body (`+0x20`, 4.093 over the port's feet here: `ladderBodyUp`) under the
+ *               ground + 1.0: "Stand -> Ladder" backwards (FUN_00584240); "the
  *               ground" is the actor's cached floor RECORD (`+0x400..+0x41c`, its y `+0x404`, copied to `+0x2e4` each
  *               climb frame), the last floor the probe answered, kept when it answers nothing (B-50, `ladderFloorAt`)
  * the slide     the action button's "LADDER SLIDE" (0x3e4de8; FUN_00592d50 -> FUN_0057f530 -> FUN_0057f3e0):
@@ -186,8 +193,19 @@ export const LADDER_RATE = 0.135;
 const RUNG_AT = [0.01, 0.5] as const;
 /** `FUN_005b0eb0`: the head ray's reach along the facing. */
 const HEAD_RAY = 11;
-/** `FUN_00584240`: the foot is reached with the feet under the ground + 1.0. */
+/** `FUN_005b0eb0` (r0004 `FUN_005b6d60`, D4:L508693-508783): the head ray is the climb off's `refPt` y less this over the root. */
+const HEAD_LESS = 1;
+/** `FUN_00584240` (r0004 `FUN_00589840`, D4:L484424): the foot is reached with the original's body under the ground + 1.0. */
 const FOOT_CLEAR = 1;
+/** r0004 `FUN_0058f040` (D4:L487212-487222): the root over the standing height as the mount from the foot ends. */
+const FOOT_MOUNT_ROOT = 15.3;
+/**
+ * LADDER_TOP_MOUNT_DROP_READING (HS-077, research 86 s2.11; reading, pending review): how far the original's body goes
+ * down through the mount from the top, the reversed climb off's own travel (no height is written at its end, r0004
+ * `FUN_0058f040` D4:L487207-487209; its steer's y is zeroed, D4:L510292-510300). 18.82 as the original ran it (capture
+ * BLAST-LADDER-EXIT-r0004, MP5: 18.822, 18.815, 18.817), taken over the 18.91 between the clip's end keys; the 0.09 is not read.
+ */
+export const LADDER_TOP_MOUNT_DROP_READING = 18.82;
 /** `FUN_00586f00`'s / `DAT_003f3428`'s dead zone. */
 const DEAD = 0.03;
 /** `FUN_005b3890`: the contact is dropped with the feet this far under a short quad (the 24 across: `climb.ts` `CONTACT_KEEP`). */
@@ -271,19 +289,26 @@ export const PEEK_CUTS_ACTION_READING = true;
 export const LEAN_START_STOP_TICKS_READING = 0;
 
 /**
- * READING (named; research 86 s7.2; PF-20's review, research 217 s3.2): a peek already held goes on through the kit's
- * one-shot -- the lean's toss and a reload, still or not, each played over the held lean. `FUN_005b4340(seal, 1)` skips
- * `FUN_00587c20` for a SEAL in state 3 (decomp 469345-469346), and the toss is thrown from the peek (`GetThrowAnim`
- * D:L441773-441796, research 86 section 4.4). A reload mid-peek is accepted (`FUN_005b4340`'s code-3 path
- * D:L469305-469520 has no posture-3 refusal, research 201 s10) and pops nothing: `FUN_005a82e0` D:L462925-462928 pops to
- * the base only `if (bVar3 && cVar1 == cVar7)`, `cVar1` the SEAL's `+0x174` (3 while peeking) and `cVar7` `FUN_0057dc20`
- * (D:L440540), the first posture down the stack that is not 3 -- never equal mid-peek -- and the reload is pushed over
- * the lean in posture 3 (`FUN_00588bc0(actor, clip, cVar1, 0, 0)`), state 3 kept (research 180 s1.13 had it backwards;
- * retracted). Not read: whether `FUN_00588bc0`'s mapped-type pops (D:L446070-446240) catch a reload's type. The reload
- * half is a choice between two readings, not ruled (`LEAN_RELOAD_GATE_READING`, research 86 s7.2): this one, kept, is
- * the port's behaviour before the L50 fold and stands meanwhile (PLAN-2 s.8).
+ * READING (named; HS-059 part 1, H506; research 86 s4.1, s7.2; r0004, reading, pending review): a peek already held goes on
+ * through the kit's one-shots -- the lean's own toss (`GetThrowAnim` D:L441773-441796, research 86 section 4.4) and a
+ * reload's clip once it is pushed -- but ENDS on a tick that starts with the kit's timer still above 0 and no such clip
+ * pushed yet. r0004's PreTick resets the request `+0x375` to 2 each frame and writes a side only while IsReloading
+ * (`FUN_005ad790` D4:L503576-503631) answers 0 (`FUN_0059a6e0` D4:L494367-494399); the peek's update then pops the stack
+ * while a lean id is on top (`FUN_005829f0` D4:L480974-480991, called at D4:L457314). With the key still held the peek
+ * starts again once timer and clip are over (`LEAN_RELOAD_GATE_READING`). So it drops at a shot of the M40A1, the M87ELR or
+ * the 870 and at R on the 870, the Spas 12 or the JACKHAMMER, and is kept at R on every gun with the 0.01 s `ReloadDelay`,
+ * spent in R's own frame (R read after the lean, D4:L494403-494407, the countdown after both, D4:L518305-518325).
+ * The 870's 0.01 s pump timer is armed after that frame's countdown (`FUN_005ca780` D4:L521393-521414), so the next frame's
+ * PreTick reads it: its shot drops too. r0001 keeps the lean (its PreTick has no gate, D:L453445, D:L453456). Unread: where
+ * the top entry's flag 0x10, which the pop asks beside a clear 0x20, is set on the lean's play (research 86 s7.2). An
+ * ordinary gun's last round arms no timer (the count, asked before the spend, still reads 1: D4:L521367-521371, D4:L517307,
+ * D4:L517325): kept. A shotgun's last shell arms its `ReloadDelay` through its later pellets: it drops. NOT built, left as
+ * it was: a launched round's timer (one reader; research 86 s4.1), and, with no spare magazine, R or the last shell on the
+ * three shotguns: the original arms the timer all the same, the port's `Fire` starts none and keeps the lean. Settles it: a
+ * recording on r0004 of a held lean through a shot of the 870 and of the M40A1 and R on the Spas 12, `+0x174` and `+0x375`
+ * each frame. *Was `true`: kept through every reload and shot (reading (a), PLAN-2 s.8).*
  */
-export const PEEK_HOLD_CONTINUES_READING = true;
+export const PEEK_HOLD_CONTINUES_READING = 'until the kit timer' as 'until the kit timer' | 'always';
 
 /**
  * READING (named; L50, atlas ledger row 102; research 86 s4.1, s7.2): no peek STARTS while the kit's IsReloading answers,
@@ -300,18 +325,9 @@ export const PEEK_HOLD_CONTINUES_READING = true;
  * `watchMoves`) asked on the peek's start (`peekHeld` with no lean on), the reload's end letting the held key peek on
  * the next tick that reads it.
  *
- * `'start refused'`: a peek ALREADY held (state 3) when IsReloading begins to answer is kept (`PEEK_HOLD_CONTINUES_READING`).
- * NOT settled -- two readings, recorded for the owner (research 86 s7.2), neither ruled:
- * (a) kept, the port's behaviour, the default (PLAN-2 s.8): `FUN_005a82e0` pushes a still reload over the lean and pops
- * nothing (D:L462925-462928).
- * (c) per case: r0001 `FUN_0057d810` D:L440457-440465 ends the peek on the request's 2 only while a LEAN id (0x1d-0x20,
- * `DAT_003deb00` / `DAT_003deb08`) is the stack's top, and pops nothing once a still reload clip is the top -- so the drop
- * happens only under the kit's timer with the lean still on top: a long reload delay (the Spas 12, the JACKHAMMER, the
- * 870) or a bolt's / pump's after-shot timer (a shot from the peek, whose still pump then keeps a new start refused);
- * the default 0.01 s `ReloadDelay` puts the reload clip on top at once, and the peek is kept.
- * Settles it: a capture on r0004 of R pressed mid-peek, standing and crouched, with a long-delay shotgun, and a bolt's
- * and a pump's shot from a peek. *Was (the L50 fold, retired by the re-review's R1): 'start refused, held dropped'; before
- * L50, a peek refused only under a crouched or prone still reload's hold.*
+ * `'start refused'`: the START's gate alone. A peek ALREADY held when IsReloading begins to answer is
+ * `PEEK_HOLD_CONTINUES_READING`'s: ended while the lean clip is still on top under the kit's timer (HS-059 part 1; the old
+ * reading (c), research 86 s7.2), kept once a reload's clip covers it.
  */
 export const LEAN_RELOAD_GATE_READING = 'start refused' as 'start refused' | 'never';
 
@@ -554,13 +570,50 @@ export const DIVE_END_BLEND_READING = "the animator's own end" as const;
  * at rest (the dive's end, `diveTick`).
  */
 export const DIVE_PRONE_TAKE_READING = 'down and at rest' as const;
+/**
+ * DIVE_AIR_END_READING (LATER 1816, F2 of the review of record of #1110; research 86 s6.1 and s7.2; reading, pending
+ * review): where a dive carried off an edge ends -- the port's `'on the floor'`: current through the whole fall,
+ * however long, then bled and ended at rest on the floor (`DIVE_PRONE_TAKE_READING`), its landing the dive's (no clip
+ * for a living body, the stance kept prone: `Walker.land`); `diveTick` reads it. Read: none of the dive's own rules
+ * ends it in the air -- the body's tick `FUN_00550ef0` pops it only off the airborne bit (D:L418158-418167), the
+ * airborne branch pushes nothing over it (D:L466957-466958) and the contact sends a body with it current to the dive's
+ * landing (`FUN_00580360`, D:L466887 and D:L466914; when it is charged, at the contact or at the dive's pop, is two
+ * readings: research 86 s6.1), whose living branch pushes nothing (D:L441948). Unread: the body
+ * tick's general end of the action on top (D:L418172-418203), which every action meets -- skipped when the top entry's
+ * `+0x28` word has 0x40 (D:L418174); else, with no stick in the air (zeroed while airborne, D:L466811-466815), the
+ * clip's own end (`FUN_00582540` D:L418193) pops it (`FUN_005870e0` D:L418203). Whether the dive's entry carries 0x40
+ * (the word is not the push's argument: the dive's push `FUN_0057e540` D:L440896-440897 through `FUN_00588bc0`
+ * D:L446053) and what `FUN_00582540` answers for `seal_dive2prone` (a one-shot of 1.406 s, research 86 s6.1) are not
+ * read. So a fall that outlasts the clip -- reachable alive (the review: a dive landing is survivable to about 83 u,
+ * 0.84 s of air, after up to about 1 s of slide) -- may end the dive in the air, `Jump fall` then pushed for the living
+ * body (D:L466816-466828, D:L466956-466969) and the landing the ordinary one (`FUN_005af590`, D:L466910), which stands
+ * the body (LATER 1349). Settled by the dive entry's `+0x28` word and `FUN_00582540` read for it, or a capture of a
+ * dive off a ledge whose fall outlasts the clip.
+ */
+export const DIVE_AIR_END_READING = 'on the floor' as const;
+/**
+ * DIVE_KNOCK_READING (LATER 1816, F1's second twin; research 86 s6.1 and s7.2; reading, pending review): what a blast's
+ * knock lays on a LIVING diver -- the port's `'prone cover'`: `blastKnock` (`./net/blast`) sees the dive's posture,
+ * prone (the dive writes the stance word prone at its press), and lays `Prone cover` in place; on a diver in the air
+ * `Walker.knock` then zeroes the carry and the fall goes on under it (`reset`: a body in its own flight keeps it). The
+ * original's knock (`FUN_0057e770`) pops the stack first (D:L440997, the dive with it) and lays `Prone cover` only for
+ * the posture word 2 (D:L441003; the push D:L441017-441020), but the dive's press sets that word to 6 (`FUN_0057e540`
+ * D:L440898, through the actor's `+0x90`; research 86 s6.1, LATER 597): so by the reading a diver, on the floor or in
+ * the air, takes the knock's fall -- `FUN_005807d0` by the push's side (D:L441046-441051), the knock's velocity laid as
+ * the kept `+0x1350` and the fall speed (D:L441064-441069). A departure of `blastKnock`'s posture test, older than
+ * LATER 1816; owed there (the knock's choice and the posture the room hands it), outside this fix-forward's claim.
+ * Settled by a read of the word through the dive (that nothing between the press and the knock writes 2), or a capture
+ * of a blast on a diver.
+ */
+export const DIVE_KNOCK_READING = 'prone cover' as const;
 /** `FUN_0054d9a0` (decomp 416527-416545): the carried speed runs down by 150 a second each second on the ground. */
 const DIVE_BLEED = 150;
 /** `FUN_0059b870`: the root's height through the slide. */
 const SLIDE_ROOT = 11.44;
 /**
  * B-50 (research 86 s2.7; the residue R1 of the row 7 read): the ladder's floor probe -- its column's offset from the
- * body (`ahead`, along the facing) and its origin's lift over the feet (`lift`). The original issues it through the
+ * body (`ahead`, along the facing) and its origin's lift over the original's body (`lift`; that body is `ladderBodyUp` over
+ * the port's feet, HS-077). The original issues it through the
  * body's own column plus the local translation of the node the `+0x88` virtual returns, turned into the world (r0004
  * 0x5b6718-0x5b67f4; r0001 `FUN_005b0840` D:L467169-467290); r0004's inserted raise is 0 for state 5 (0x5b67f8-0x5b6844).
  * UNREAD is only which node that is (0x5b6718-0x5b674c): the clips' root -- whose heights the port already holds,
@@ -580,6 +633,26 @@ const STAND_ROOT = stanceRootY('stand');
 export type TraversalKind =
   | 'none' | 'ladderMount' | 'ladderMountTop' | 'ladder' | 'ladderOffTop' | 'ladderOffBottom' | 'ladderSlide' | 'ladderSlideLand'
   | 'climb' | 'hang' | 'hangUp' | 'hangDown' | 'hangDropFall' | 'turn180' | 'dive';
+
+/**
+ * R4-LADDER (r0004 CanPerformAction `FUN_00599b40`'s type 0; research 389 s4; reading, pending review): the kinds in which
+ * r4 0x554630(actor, 1, 1, 1) answers (D4:L455944-455974) -- the ladder's state 5, a posture-5 top, or the current blend
+ * 0x2e `Climb off ladder`, `Ladderslide`, `Ladderslide land` or `Ladder -> slide`. Every ladder phase holds state 5 from
+ * the mount's push to the end of the climb-off or the step-off (section 2.8 of research 86: the state's one writer keeps
+ * a one-shot's found state until it ends), and the slide's landing is that blend. The door's offer and its ask ask it
+ * (`./actionWiring` `pageSources`, match `room.ts`'s door). The step-off at the foot (`ladderOffBottom`, 0x2c played
+ * backwards, posture 0) is in the set on `LADDER_RELOAD_FOOT_READING`'s inference alone -- state 5 held through that
+ * one-shot -- so its membership follows that reading (head 1's review F5; match `roomLadderDoor.test.ts` binds the two:
+ * a flipped reading turns it red until the step-off leaves this set).
+ */
+export const LADDER_KINDS: ReadonlySet<TraversalKind> = new Set<TraversalKind>([
+  'ladderMount', 'ladderMountTop', 'ladder', 'ladderOffTop', 'ladderOffBottom', 'ladderSlide', 'ladderSlideLand',
+]);
+
+/** Whether `kind` is a ladder phase (`LADDER_KINDS`); null or undefined: none. */
+export function onLadder(kind: string | null | undefined): boolean {
+  return kind != null && LADDER_KINDS.has(kind as TraversalKind);
+}
 
 /**
  * What the audio (and anything else) hears (research 86 section 6): `ladderRung` is `motion.rdr`'s `ladder_rung`
@@ -638,12 +711,44 @@ const REF_AHEAD: Record<string, number> = {
   seal_step_up: 8, seal_climbcrate: 8.92, seal_climb_medium: 8.92, seal_climb_over: 10.28, seal_stand2hang: 5.65,
 };
 /**
+ * R0004-MOVER row 3a (research 391 section 12; reading, pending review; LATER 1720): what r0004's AlignForClimb
+ * (`r0004:0x005b7cc0`, D4:L509204-509300) adds to the stored `refPt`'s z of a "Step up" when the stance request
+ * `actor+0x374` reads crouch (D4:L509257-509260) -- 1.0, so the aligned start sits 7 back from the edge's target where a
+ * standing SEAL's sits 8 back, and the track and its end lie 1.0 further onto the top. r0001's `FUN_005b1a10` adds the
+ * `refPt` y's 1 alone, for every stance (D:L467904-467906). Three captures of r0004 read that unit (LATER 1720's
+ * STEPUP-CROUCH and B1-STEPUP-r0004; R4P-101, 2026-12-14: 1.000, 1.000 and 1.255 u at an 8.47 u face, crouched against
+ * standing, 3 trials a stance -- exact in 2 of 3; unscored).
+ * The request is the byte `+0x374` as the align reads it (`stepUpCrouchAsked`), sampled before the start stands the
+ * mover. The crate, the medium, the hang and the climb over take no such term (D4:L509243-509281).
+ */
+export const STEP_UP_CROUCH_REF_READING = 1.0;
+/** A climb's stored `refPt` z, as far back from the edge's target as the aligned start sits (`REF_AHEAD`, `STEP_UP_CROUCH_REF_READING`). */
+function refAhead(clip: string, crouchAsked: boolean): number {
+  const z = REF_AHEAD[clip] ?? 8.92;
+  return crouchAsked && clip === 'seal_step_up' ? z - STEP_UP_CROUCH_REF_READING : z;
+}
+/**
+ * Codex C59 (2) (research 391 section 12.2; reading, pending review): whether the stance request `actor+0x374` reads
+ * crouch when AlignForClimb reads it (`r0004:0x005b7cc0` D4:L509258), asked of the walker BEFORE a climb's start stands
+ * it (the port's stance writer clears the request; the original's start does not): the start pops the stack and pushes
+ * the climb (`r0004:0x00586110` D4:L482843-482889, then `r0004:0x0058e160`), which writes the request 1 for a body not
+ * standing (D4:L486910-486924) and leaves it for a standing one (D4:L486895-486909), before the align (`r0004:0x005b8920`
+ * D4:L509856-509865). So crouch for a crouched body, and for a STANDING body whose request is crouch -- a crouch the step's
+ * own face refused with the rifle up and kept (`../mover` `STANCE_REFUSED_REQUEST_READING`, D4:L457714). Asked by the
+ * align, the steer's stored `refPt`, the end's floor pick and the owner's floor guard alike, so all four take one distance.
+ */
+export function stepUpCrouchAsked(w: Walker): boolean {
+  return w.stance === 'crouch' || (w.stance === 'stand' && w.pendingStance === 'crouch');
+}
+/**
  * `motion.rdr`'s `refPt` y of each climb (research 86 section 1's table [data]): the point the clip is placed by, this far
  * over the root -- the ledge the hands take, for the crate and the medium 13 and 21.5 less the root's 11.52. "Step up"
- * adds 1 (`FUN_005b1a10`, decomp 467905); the crate/medium blend weighs the two (467919; `lift`).
+ * adds 1 (`FUN_005b1a10`, decomp 467905); the crate/medium blend weighs the two (467919; `lift`). The climb off's is the
+ * ladder's head ray's (`headClear`; `ladderHead.devdisc.test.ts` holds it to the disc).
  */
 const REF_UP: Record<string, number> = {
   seal_step_up: -3.48 + 1, seal_climbcrate: 1.48, seal_climb_medium: 9.98, seal_climb_over: -0.96, seal_stand2hang: 18.51,
+  seal_climboffladder: 8.824,
 };
 /**
  * `FUN_0059afd0` (D:L456455-456456): under a non-reversed `UseVelY` top the root node's height is capped at 11.487 over
@@ -727,17 +832,20 @@ export const AIR_STEP_UP_READING = 'not-in-jump-blend' as 'not-in-jump-blend' | 
  */
 export const STEP_UP_FLOOR_GUARD_OWNER = true as boolean;
 
-/** How far past the target an uncut climb's end looks for the top's floor: the clip's travel less its `refPt` z. */
-function uncutPast(shape: ClipShape, clip: string): number {
-  return Math.max(0.5, shapeTravel(shape).ahead - (REF_AHEAD[clip] ?? 8.92));
+/**
+ * How far past the target an uncut climb's end looks for the top's floor: the clip's travel less its `refPt` z as
+ * stored (`refAhead`: a Step up asked crouched ends 1.0 further on, `STEP_UP_CROUCH_REF_READING`).
+ */
+function uncutPast(shape: ClipShape, clip: string, crouchAsked = false): number {
+  return Math.max(0.5, shapeTravel(shape).ahead - refAhead(clip, crouchAsked));
 }
 
 /**
  * The floor an uncut climb's end lands the feet on (`Traversal.climbClip`'s `topFloor` at `uncutPast`), or null: what
  * `STEP_UP_FLOOR_GUARD_OWNER` asks of an automatic step-up before it starts.
  */
-export function stepUpEndFloor(grid: Grid, shapes: TraversalShapes, plan: ClimbPlan): number | null {
-  return topFloor(grid, plan.target, plan.contact, uncutPast(shapes.get(plan.clip), plan.clip));
+export function stepUpEndFloor(grid: Grid, shapes: TraversalShapes, plan: ClimbPlan, crouchAsked = false): number | null {
+  return topFloor(grid, plan.target, plan.contact, uncutPast(shapes.get(plan.clip), plan.clip, crouchAsked));
 }
 
 /**
@@ -977,16 +1085,26 @@ export function climbNoInterrupt(clip: string, hand: 0 | 1): number | undefined 
 }
 
 /**
- * READING (named; NU-1a, research 313 sections 2.2, 6 and 8.4, its D5): the climbs a SEAL crouched at the press ends
- * crouched -- the step-up, the crate and the medium (their blend among them). `FUN_00580b70` pops the stack to index 1
- * for a SEAL not standing (D:L442186-442214), `FUN_00588bc0` pops the same way for these three and writes the stance
- * request crouch (`actor+0x374` = 1, D:L446244-446274), and the climb's pop reveals the crouch base, the pop writing the
- * state from the revealed entry (D:L135104): crouched again, the request already crouch, no transition played. The hang
- * (pushed over a pop to index 0, D:L446105; `Hang -> Climb`, D:L446199) and the climb over (D:L442152-442163) end
- * standing. The clip itself plays in state 0 (D:L442225-442277), as `startClimb` stands the mover for it. Owed: a capture
- * of a crouched climb at a 12 crate and at a 30 face (research 313 section 8.2).
+ * READING (named; HS-059 part 2, research 313 section 8.4; reading, pending review): the end of a climb a SEAL started
+ * crouched -- every class: the step-up, the crate, the medium, the hang pulled up and the climb over. The end's pop writes
+ * the state from the climb clip's OWN posture, 0 (r0004 `FUN_0058c710` D4:L485780-485811), not the revealed base's, so the
+ * body stands on the end's frame (R4P-101, the step-up: posture 0 for one frame, 3 of 3, research 391 s12.3). The request
+ * `+0x374` still reads crouch: the push of the step-up, the crate and the medium writes it for a body not standing
+ * (D4:L486894-486924) and no push of the hang or the climb over touches it (D4:L486755-486769, D4:L486864-486878,
+ * `FUN_00586020` D4:L482797-482826). The next frame's applier (`FUN_00557f20` D4:L457579-457605) asks it of the gate
+ * (`FUN_00558080` D4:L457695-457731: an obstacle near clears it with the rifle down; no headroom is asked of a crouch from a
+ * stand) and plays Stand -> Crouch by the body's speed (`FUN_00586d80` D4:L483156-483176). *Was* (NU-1a): `['step', 'low',
+ * 'med']`, crouched on the end's own tick with no clip; the hang and the climb over standing. Owed: a capture of a crouched
+ * vault, a crouched ledge climb and a crouched crate climb at rest.
  */
-export const CLIMB_CROUCH_END_READING: readonly ClimbClass[] = Object.freeze(['step', 'low', 'med'] as ClimbClass[]);
+export const CLIMB_CROUCH_END_READING = 'stands a frame, then the request' as const;
+
+/**
+ * The climbs pushed over the crouch base a crouched body stood on (its stack popped to index 1, not 0: D4:L486894-486924):
+ * what a HIT's pop reveals, whose state is the revealed base's (`FUN_0058fad0` D4:L487409-487440, `FUN_0028ed90`
+ * D4:L142865-142874) -- crouched at once. The hang and the climb over stand on the stand base.
+ */
+const CLIMB_OVER_CROUCH_BASE: ReadonlySet<ClimbClass> = new Set<ClimbClass>(['step', 'low', 'med']);
 
 /**
  * READING (named; NU-1a, research 313 sections 3, 6 and 8.4, its D10): the walk after a climb, cut or not, starts at the
@@ -1124,10 +1242,22 @@ export const CLIMB_OFFER_GATE_READING = 'gated' as const;
  * align, the clip, `Hang -> Climb` -- is the mover's request (`Walker.changeStance`), kept while the climb owns the body
  * (`TickDriver.topOneShot`; `FUN_00552ec0` D:L418927-418930) and asked from the tick after its end (`FUN_00552d60`
  * D:L418867-418908); the climb's end keeps it (`Walker.requestStance`), and a crouched SEAL's push writes it crouch
- * (`FUN_00588bc0` D:L446244-446274). A press during `Stand -> Hang` or the hang is the hang's owner's (D16, research
- * 313's review F1): unchanged. Owed: a capture, crouch pressed mid-climb (research 313 section 8.2).
+ * (`FUN_00588bc0` D:L446244-446274). HS-093: the same in every part of a hang (`Stand -> Hang`, the hang, `Hang ->
+ * Climb`, the push off, the fall), and the walker's own request is its one holder. *Was:* dropped under `Stand -> Hang`,
+ * a climb or a let-go in the hang (D16). Owed: a capture, crouch pressed mid-climb (research 313 section 8.2).
  */
 export const CLIMB_PENDING_STANCE_READING = 'kept' as const;
+
+/**
+ * READING (named; HS-093, research 313 section 8.25; reading, pending review): a prone request in the hang's loop. The
+ * original's gate asks a prone's clearance probe before it asks the state (r0004 `FUN_00558080` D4:L457673-457677), and a
+ * probe that meets something writes the request back: the prone is dropped, though no stance is taken in state 4. The hang
+ * faces the wall it hangs from, within the probe's reach (`step_height` x 0.5 up, `mover.ts`), so the best evidence is `'dropped'`: the port asks its own probe
+ * (`Walker.proneRefused`) each tick of the loop and drops the prone it meets; one that meets nothing is kept. Not proven:
+ * that r0004's loader writes `step_height` (6.5 from boot; 4.0 static, D4:L363367) into `DAT_0044f5fc`, the probe's height. Settled by a trace of `+0x374` over a full stance press while
+ * hanging.
+ */
+export const HANG_PRONE_PROBE_READING = 'dropped' as const;
 
 /**
  * READING (named; NU-1b B5, research 313 sections 5 and 8.1, its D6): a reload's start is refused while a climb's clip or
@@ -1247,10 +1377,51 @@ function axes(yaw: number): { fx: number; fz: number; rx: number; rz: number } {
  * page calls `action()` for the action button and reads `pose()`, `rootY()` and `yaw()` each frame.
  */
 /** LATER 526: the `Traversal` fields a kept state leaves alone (`keep`): the grid, the ladders, the shapes, the listeners. */
-const TRAVERSAL_KEPT_SHARED: ReadonlySet<string> = new Set(['grid', 'ladders', 'shapes', 'listeners']);
+const TRAVERSAL_KEPT_SHARED: ReadonlySet<string> = new Set(['grid', 'ladders', 'shapes', 'listeners', 'ladderNet_']);
 
 /** The kinds whose `step` takes the walker's tick whole (`Traversal.movesTick`, `owns`): not the dive's nor the hang-drop's fall. */
 const TICK_KINDS: ReadonlySet<string> = new Set(['ladder', 'ladderSlide', 'hang', 'turn180']);
+
+/**
+ * LADDER_CONTACT_REMOVAL_READING (the fresh reader's F4; research 86 s2.9; the port's own reading, pending a capture): a
+ * ladder contact the mover already holds -- `Traversal`'s copy, or the walker's restored one (`offerLadder`) -- is
+ * dropped before a new offer when its collision owner, or an ancestor, has been removed since: 'dropped'. NOT the
+ * original's gate: `FUN_002d3030` D:L175073-175074 and `FUN_002d2890` D:L174789-174792 keep a disabled node's polygons
+ * from FRESH rays (the half `ladderHits` asks of the previous move's hits, in the original's order), but how the
+ * original treats a contact already stored at `+0x1090` across a scripted removal is untraced (`FUN_005b3890`
+ * D:L468975-469005, `FUN_005b3ce0` D:L469121-469240, `FUN_005b4b40` D:L469598-469665 inspected: they do not establish
+ * it) -- it may keep the contact and offer a ghost mount. Settled by a capture: stand offered CLIMB at Foxtrot's ladder
+ * (MP61 `ladder_astrike2`) when its strike lands (`destroy_strike_2`), then press Action -- is the mount still offered,
+ * and taken?
+ */
+export const LADDER_CONTACT_REMOVAL_READING = 'dropped' as const;
+
+/**
+ * MAPS (research 86 s2.9): the live owner gate a fresh ray passes (FUN_002d3030 D:L175073-175074, FUN_002d2890
+ * D:L174789-174792; research 422 s2.3), asked of two cached things, of two confidences: the previous move's wall hits a
+ * ladder offer reads (`ladderHits`: the original's gate, in its order) and a ladder contact already held (`offerLadder`:
+ * the port's own reading, `LADDER_CONTACT_REMOVAL_READING`). *Was* (the carried comment): "cache coherence in the port,
+ * not a reading of an additional original contact-drop rule" -- true of the first half only. The index is shared by the grid's movers; only the
+ * polygon-to-owner association is cached, never the owner's flags. Use the grid's polygons: `groundPolygons` can
+ * give the constructor a second set of polygon objects over the same points. Walker's save/restore deep-copies hit
+ * polygons too, so their stable node path resolves the live owner when identity does not. `groundPolygons` gives
+ * every polygon its owner's path; replay must not mistake a copied contact for absent collision. Occupied ladders
+ * do not ask this gate.
+ */
+const CONTACT_OWNERS = new WeakMap<Grid, { polygons: WeakMap<WorldPoly, CollisionOwner>; paths: Map<string, CollisionOwner> }>();
+function contactActive(grid: Grid, poly: WorldPoly): boolean {
+  let owners = CONTACT_OWNERS.get(grid);
+  if (!owners) {
+    owners = { polygons: new WeakMap(), paths: new Map() };
+    for (const object of grid.objects) if (object.kind === 'collision') {
+      owners.paths.set(object.owner.path, object.owner);
+      for (const p of object.polys) owners.polygons.set(p, object.owner);
+    }
+    CONTACT_OWNERS.set(grid, owners);
+  }
+  const owner = owners.polygons.get(poly) ?? owners.paths.get(poly.path);
+  return owner !== undefined && modelGate(owner);
+}
 
 export class Traversal implements TraversalHooks {
   readonly ladders: Ladder[];
@@ -1330,6 +1501,21 @@ export class Traversal implements TraversalHooks {
    */
   private ladderOffer: { ladder: Ladder; tall: boolean; facing: number; front: number } | null = null;
   /**
+   * R4-LADDER head 2 (`./ladderRequest`; research 391 s2.9): the body's ladder request record (`+0x1328..+0x1334`, plain
+   * data: `keep` copies it, `restore` lays a copy back), the ladder it holds (`+0x1062`, an index of `ladders`, -1 none),
+   * and the console its requests go through (`setLadderNet`; null offline, the default: the mount on the press). The net is
+   * the mover's owner's and never kept (`TRAVERSAL_KEPT_SHARED`).
+   */
+  private ladderAsk_: LadderAsk = noAsk();
+  private ladderHeld_: number = NO_LADDER;
+  private ladderNet_: LadderNet | null = null;
+  /**
+   * R4-LADDER head 2's review F4 (`./ladderSight`; the main controller's R2836): the other bodies' holds this body's
+   * console counts (`setLadderSight`): the page's and the room's mirror of it, the climbers the view draws; the room's own
+   * bodies, every other body's hold; null (offline, the default), none. The owner's, never kept, as the net.
+   */
+  private ladderSight_: LadderSight | null = null;
+  /**
    * R4P-243 (ATLAS L367; `climbOffered`'s `handRefuses`): whether an equipment item is in hand that the kit's
    * selectability refuses (`./equipment` `slotSelectable`, the twin of r0004's isSelectableItem 0x5c47e0: an emptied
    * launcher, the Detonator with no claymore down) -- the climb, the step-up and the ladder are not offered then. Set
@@ -1339,13 +1525,14 @@ export class Traversal implements TraversalHooks {
   /**
    * The climb under way. `over` (LATER 1222, the climb over only): its carried vertical, once a game frame (`OverCarry`) --
    * `climbClip` lays it, `overFrame` steps it, `climbSettle` and the hand-off read it. *Was* (LATER 278): `overPick`, a
-   * second `ClipPath` the end's floor pick started from.
+   * second `ClipPath` the end's floor pick started from. The stance request is not on it (HS-093; *was* `request`, a copy
+   * beside the walker's): `Walker.pendingStance` alone holds it, so what clears it there clears it for the climb's end.
    */
-  private climbing: { plan: ClimbPlan; crouched: boolean; request: Stance | null; over?: OverCarry } | null = null;
+  private climbing: { plan: ClimbPlan; crouched: boolean; crouchAsked: boolean; over?: OverCarry } | null = null;
 
   constructor(readonly grid: Grid, polys: readonly WorldPoly[]) {
-    // MAP-02 (`./worldState`): read once, not against `Grid.revision` -- no ladder's node is switched by the world's
-    // state on the maps in play (sprint 26 switches arches, barriers and panes); one that is would need the gate here.
+    // The span geometry is stable; a new offer checks the contact's live owner (`contactActive`, research 86 s2.9).
+    // A script may disable a ladder (Sujo, Guidance) and restore it without rebuilding this list.
     this.ladders = findLadders(polys, grid);
   }
 
@@ -1401,16 +1588,25 @@ export class Traversal implements TraversalHooks {
   }
 
   /**
-   * A stance button while a move holds the mover or the peek holds (`WalkMode.setStance`, `MoverSim.stance`): hanging,
-   * standing climbs up and crouch or prone let go (`FUN_00581ed0`, decomp 442695-442732, 418877-418906); peeking, the
+   * A stance button while a move holds the mover or the peek holds (`WalkMode.setStance`, `MoverSim.stance`): in any
+   * part of a climb or a hang the press writes the request and nothing else (HS-093; r0004 D4:L494250-494367 writes
+   * `+0x374` with no test for the hang, and the hang's tick `FUN_00589990` D4:L484444-484497 reads no stance; *was*: the
+   * hang climbed on stand and let go on crouch or prone); peeking, the
    * press pops the peek, plays no transition and keeps the stance (`PEEK_STANCE_ENDS_PEEK_READING`), and clears the
    * lean's read (`+0x375 = 2`): the caller reads the d-pad after it (D:L453431-453458). True when it did something.
    */
   stanceButton(w: Walker, stance: Stance): boolean {
     // NU-1b B3 (CLIMB_PENDING_STANCE_READING): under a climb's one-shot the press is the mover's request, kept to the end.
-    if (CLIMB_PENDING_STANCE_READING === 'kept' && this.climbOneShot() && !this.standToHang()) {
-      if (this.climbing) this.climbing.request = stance;            // `actor+0x374` whole, against the base the end reveals
+    if (CLIMB_PENDING_STANCE_READING === 'kept' && this.climbOneShot()) {
       w.changeStance(stance);
+      return true;
+    }
+    // HS-093: hanging, pushing off or falling from a hang, the request alone, not asked of the gate now: the hang's state 4
+    // takes none (D4:L457700, D4:L457729-457732), and after a let-go the state is 0 but the jump-down's one-shot on top keeps it
+    // (D4:L457634-457635). Asked from the tick after the climb's end, or once he has landed -- there early: the original's
+    // clip is on top about 15 game frames past the landing (HANGDROP-PC1, research 151 s10.8; the departure, research 313 s8.25).
+    if (this.kind_ === 'hang' || this.kind_ === 'hangDown' || this.kind_ === 'hangDropFall') {
+      w.requestStance(stance);
       return true;
     }
     if (PEEK_STANCE_ENDS_PEEK_READING && this.leanOn && this.kind_ === 'none') {
@@ -1427,10 +1623,85 @@ export class Traversal implements TraversalHooks {
       w.requestStance(stance);
       return true;
     }
-    if (this.kind_ !== 'hang') return false;
-    if (stance === 'stand') this.hangUp(w);
-    else this.hangDown(w);
+    return false;
+  }
+
+  /**
+   * R4-LADDER head 2: the console this body's ladder requests go through (`./ladderRequest` `LadderNet`): the page's
+   * guest, the room's mirror of it or its own body (`selfGrant`); null, offline -- the grant made within the press.
+   */
+  setLadderNet(net: LadderNet | null): void {
+    this.ladderNet_ = net;
+  }
+
+  /** R4-LADDER head 2's review F4: the other bodies' holds this body's console counts (`./ladderSight` `LadderSight`); null, none. */
+  setLadderSight(sight: LadderSight | null): void {
+    this.ladderSight_ = sight;
+  }
+
+  /**
+   * R4-LADDER head 2's review F4: the body's console (`./ladderRequest` `ownConsole`): its own hold, and the other bodies'
+   * as `setLadderSight` counts them (`SEEN_LADDER_HOLD_ADAPTATION` for a page and the room's mirror of it).
+   */
+  private ladderConsole(seq: number): LadderConsole {
+    const sight = this.ladderSight_;
+    if (!sight) return ownConsole(this.ladderBodyHeld());
+    // Head 2's second review L3: the bodies drawn for the command being run (`seq`), made now or run again.
+    const others = sight.held ? (l: number): number => sight.held!(l) : (l: number): number => seenOnLadder(sight.seen?.(seq) ?? [], this.ladders, l);
+    return ownConsole(this.ladderBodyHeld(), others);
+  }
+
+  /** R4-LADDER: the pending-climb test (`+0x1334` at 1 or more, `./ladderRequest` `climbAsked`): the jump, the dive and the door refused. */
+  climbAsked(): boolean {
+    return askedOf(this.ladderAsk_);
+  }
+
+  /** R4-LADDER: the request record as it stands (a copy). */
+  ladderAskState(): LadderAsk {
+    return { ...this.ladderAsk_ };
+  }
+
+  /** R4-LADDER: the ladder the body holds (`+0x1062`), an index of `ladders`; -1 none. */
+  ladderHeld(): number {
+    return this.ladderHeld_;
+  }
+
+  /**
+   * R4-LADDER head 2: the grant's arrival (`FUN_005b6fe0`, D4:L508820-508883) on the command that carries it
+   * (`Command.climbTake`, laid by `./net/moverSim` `prepare` before the tick): the asked record goes to 3 and the hold is
+   * taken, and the tick (`step`'s top) mounts on this command. A take the host did not grant (`LadderNet.granted`), or
+   * with no asked record, does nothing. True when the record went to 3.
+   */
+  ladderTake(seq: number): boolean {
+    const a = this.ladderAsk_, net = this.ladderNet_;
+    if (!net || a.state !== 1 || !(net.granted?.(a.ladder) ?? true)) return false;
+    const ladder = a.ladder;
+    if (!ladderGrantArrives(this.ladderBody(), this.ladderConsole(seq), ladder)) return false;
+    net.arrived?.(ladder);
     return true;
+  }
+
+  /**
+   * R4-LADDER head 2: the request record reset (`FUN_005b7640` D4:L508993-509008) without leaving any move -- the holder
+   * freed on the host's records when it is this body (`LadderNet.release`), the record cleared. The room's mirror of a
+   * page taken over by a new connection (OT.R59's resume, match `room.ts` `handBack`): the new page asks nothing yet.
+   */
+  releaseLadderRequest(): void {
+    const a = this.ladderAsk_;
+    if ((a.state === 1 || a.state === 3) && a.ladder !== NO_LADDER) this.ladderNet_?.release?.(a.ladder);
+    releaseLadderAsk(this.ladderBody(), ownConsole(this.ladderBodyHeld()));
+  }
+
+  /** The body as `./ladderRequest`'s functions see it: its id, its hold (written through) and its record. */
+  private ladderBody(): LadderBody {
+    const t = this;
+    return { id: this.ladderNet_?.id ?? 0, get held() { return t.ladderHeld_; }, set held(v: number) { t.ladderHeld_ = v; }, ask: this.ladderAsk_ };
+  }
+
+  /** The hold as `ownConsole` reads it (live). */
+  private ladderBodyHeld(): { readonly held: number } {
+    const t = this;
+    return { get held() { return t.ladderHeld_; } };
   }
 
   /** Whether a move owns the mover. */
@@ -1555,7 +1826,11 @@ export class Traversal implements TraversalHooks {
    * The peek held this tick (`leanTick`, 469347-469353; state 3 too while nothing but the kit's one-shot is over it).
    * R4P-108: a crouched body in water deeper than `PEEK_WATER_DEPTH_READING` is refused, every tick (the side ray's,
    * r0004 0x59c800 / r0001 `FUN_00596d60`, asked each frame the lean is held), so a held peek ends as the water rises.
-   * L50: a start is refused while `Walker.reloading` answers (`LEAN_RELOAD_GATE_READING`), a held peek not.
+   * L50: a start is refused while `Walker.reloading` answers (`LEAN_RELOAD_GATE_READING`); a held peek ends under
+   * `Walker.kitTimer` while nothing covers the lean clip (`PEEK_HOLD_CONTINUES_READING`; r0004 D4:L480974-480991).
+   * r0004's kind 1 of the action gate (0x5ba680; research 86 s4.1, reading, pending review) refuses the peek under the six
+   * climb blends (D4:L510728-510741) and the ladder's own (r4 0x554630, D4:L510704): not asked here -- every one is a move
+   * `step` runs (or a ladder kind it returns for) before it reaches `leanTick` (`peekClimbBlends.test.ts`).
    */
   private peekHeld(w: Walker): boolean {
     const cont = this.leanOn !== null && w.action === null;
@@ -1564,7 +1839,10 @@ export class Traversal implements TraversalHooks {
     const drowned = w.stance === 'crouch' && this.depth_ > PEEK_WATER_DEPTH_READING;
     // L50 (LEAN_RELOAD_GATE_READING): the start only -- r0004 FUN_0059a6e0 writes no lean request under IsReloading.
     const reloadRefused = LEAN_RELOAD_GATE_READING === 'start refused' && this.leanOn === null && (w.reloading?.() ?? false);
-    return this.leanSide !== 0 && !w.airborne && !w.dead && !w.leanRefused() && !drowned && !reloadRefused
+    // HS-059 part 1: the lean clip on top (no toss, `holding`) under the kit's timer -- the request reads 2, popped --
+    // and no start under it (IsReloading's own first term), where the port's press window ends a frame before the timer does.
+    const timedOut = PEEK_HOLD_CONTINUES_READING === 'until the kit timer' && w.holding === null && (w.kitTimer?.() ?? false);
+    return this.leanSide !== 0 && !w.airborne && !w.dead && !w.leanRefused() && !drowned && !reloadRefused && !timedOut
       && (cont || (w.holding === null && w.actionInterruptible()));
   }
 
@@ -1578,6 +1856,7 @@ export class Traversal implements TraversalHooks {
    * late (`Room.reload`) -- r0004 writes no lean request while IsReloading answers (`FUN_0059a6e0` D4:L494382-494385, the
    * atlas's read; `LEAN_RELOAD_GATE_READING`), which the page, knowing its own R, kept. Ends the peek with no transition,
    * as a refused lean (`leanTick`'s `peekHeld` false); the held key peeks again once the reload is over.
+   * HS-153: a climb over's start, a ladder's mount and a climb refused from a peek end it so too.
    */
   endPeek(): void {
     this.leanOn = null;
@@ -1609,7 +1888,7 @@ export class Traversal implements TraversalHooks {
     return this.running !== null && (this.running.kind === 'climb' || this.running.kind === 'hangUp');
   }
 
-  /** NU-1b: `Stand -> Hang` on top: the hang's push, not this row's for the stance (D16). */
+  /** NU-1b: `Stand -> Hang` on top: a flinch's pop has no case for it (`flinchPop`). */
   private standToHang(): boolean {
     return this.climbing?.plan.kind === 'high' && this.running?.kind === 'climb';
   }
@@ -1643,8 +1922,7 @@ export class Traversal implements TraversalHooks {
    * L50: `peekHeld`'s start test). A SEAL
    * already peeking skips that test (`state == 3 ||`, 469345): a hold taken from the peek -- the lean's own toss,
    * `seal_toss_rlean` / `llean` (research 86 section 4.4: "the throw leaves the peek as it is") -- leaves the peek held
-   * and so does a reload, still or not (`PEEK_HOLD_CONTINUES_READING`: `FUN_005a82e0` D:L462925-462928 pops nothing in
-   * state 3; the per-case reading, `LEAN_RELOAD_GATE_READING`, is not applied). Only that test is skipped: the ground, the
+   * and so does a reload's clip once pushed, but not the kit's timer before it (`PEEK_HOLD_CONTINUES_READING`). Only that test is skipped: the ground, the
    * jump and the landing tests (469347-469353) follow it and run in state 3 as well, every tick the lean is held. A
    * stance press ends the peek with no transition, the stance kept (`PEEK_STANCE_ENDS_PEEK_READING`, `stanceButton`),
    * the held lean peeking again the next tick from its held key (`PEEK_REPUSH_KEY_READING`); a jump press is
@@ -1779,6 +2057,41 @@ export class Traversal implements TraversalHooks {
     return rootAt(this.shapes.get(TRAVERSAL_CLIP.ladder), 0)[1];
   }
 
+  /**
+   * HS-077 (research 86 s2.11): the original's body (`+0x20`) over the port's feet on the rungs, 4.093 -- both hang the same
+   * root, the port's feet `ladderRoot` under it and the original's body 11.487 (r0004 `FUN_005a0af0` D4:L497477-497485,
+   * the word `HANG_ROOT_CAP_READING` holds). The ladder's heights are the original's, less this.
+   */
+  private ladderBodyUp(): number {
+    return this.ladderRoot() - HANG_ROOT_CAP_READING;
+  }
+
+  /**
+   * HS-077 (research 86 s2.11, "The ways off the rungs"): the original's body over the port's feet in the ladder move under
+   * way -- the drawn root less 11.487, the most it hangs over the body (r0004 `FUN_005a0af0` D4:L497477-497485): `ladderBodyUp`
+   * on the rungs, run in by the mounts and out by "Ladder -> slide" and the climb off (the original takes the climb off from
+   * the live body to the floor record, D4:L487195-487205, so its first ticks have the rungs' height), 0 in the slide, whose
+   * feet are the original's body. 0 in every other move, the step off among them: the port stands that body on the floor
+   * from its first tick, where the original's comes down to it from 0.775 over (research 86 s2.11, "Left as it is", 1).
+   */
+  rungsUp(): number {
+    const k = this.kind_;
+    if (k !== 'ladder' && k !== 'ladderMount' && k !== 'ladderMountTop' && k !== 'ladderSlide' && k !== 'ladderOffTop') return 0;
+    return Math.max(0, (this.pose()?.rootY ?? 0) - HANG_ROOT_CAP_READING);
+  }
+
+  /**
+   * HS-077: a body let go on the rungs (a death, a knock, a take) leaves from the original's body, not from the port's feet
+   * 4.093 under it: the death copies the body's own height into the fall's (r0004 `FUN_005a7d20` D4:L500765). The drawn root
+   * stays where it was. At the foot the feet are up to 3.318 under the floor, the body 0.775 or more over it. Called once,
+   * before the move is dropped (`reset(w)`; `./net/blast` `releaseMove`). The knock takes the same height: the original's is
+   * not read (`KNOCK_LADDER_HEIGHT_READING`, `./net/blast`). A knock the page replays takes it from the kept command
+   * (`WalkMode.replayKnock`), the move being dropped by then.
+   */
+  leaveRungs(w: Walker): void {
+    w.state.y += this.rungsUp();
+  }
+
   // ---- the tick ----
 
   /** Normal AI contact dispatch: FUN_0057f2a0 D:L441293-441311 and FUN_005b4b40
@@ -1795,7 +2108,7 @@ export class Traversal implements TraversalHooks {
       ? planClimb(this.grid, this.contact, s.x, s.y, s.z, a.fx, a.fz) : null;
     if (!plan) return false;
     // DG-GUARD (OWNER): the same floorless step-up refused for an AI body (a following hostage) as for a seat's.
-    if (STEP_UP_FLOOR_GUARD_OWNER && plan.automatic && stepUpEndFloor(this.grid, this.shapes, plan) === null) return false;
+    if (STEP_UP_FLOOR_GUARD_OWNER && plan.automatic && stepUpEndFloor(this.grid, this.shapes, plan, stepUpCrouchAsked(w)) === null) return false;
     this.startClimb(w, plan);
     return true;
   }
@@ -1803,14 +2116,58 @@ export class Traversal implements TraversalHooks {
   tick(w: Walker, input: WalkInput, dt: number = TICK): boolean {
     this.diveEndTick(w, dt);
     const owned = this.step(w, input, dt);
+    this.ladderRequestTick(w);                                   // R4-LADDER: TickLadderRequest after the press, as D4:L457228 -> :457236
     this.easePeek(dt);                                           // the camera's, after the actor's tick
     return owned;
+  }
+
+  /**
+   * R4-LADDER head 2: TickLadderRequest's asked and other states (`./ladderRequest` `tickLadderAsk`; its granted state is
+   * `step`'s top, where a mount takes the tick), once a game frame -- this command a frame's first (`throttleFrameEnds` of
+   * the one before it, the numbering `Walker.commandSeq` gives the room and the page alike). Run after the press's step,
+   * as the body's pre-tick runs it after the controller's (D4:L457228 -> D4:L457236), so the press's own frame counts.
+   */
+  private ladderRequestTick(w: Walker): void {
+    this.ladderElapse(w.commandSeq);
+  }
+
+  /**
+   * R4-LADDER head 2 (its review F3): TickLadderRequest's asked and other states for command `seq` with no step -- the
+   * request's countdown on a command the room drops or never gets (match `room.ts` `dropStretch`, the gap path), which
+   * the page ran, so the two count it down alike. A granted record (3) waits for the next run command's step, where its
+   * mount takes the tick.
+   */
+  ladderElapse(seq: number): void {
+    const a = this.ladderAsk_;
+    if (a.state === 0 || a.state === 3) return;
+    tickLadderAsk(this.ladderBody(), this.ladderConsole(seq), throttleFrameEnds(seq - 1), () => false,
+      (type, ladder) => { this.ladderNet_?.send(type, ladder, seq); });
+  }
+
+  /**
+   * R4-LADDER head 2: TickLadderRequest's granted state (`FUN_005b76d0` D4:L509027-509052): the start asked again --
+   * no move holding the mover, the ladder's common gates (`climbOffered`) and not prone, the port's terms of
+   * `FUN_00584cf0` / `FUN_00584f20` (research 391 s2.4) -- then the mount (`FUN_005b7f80`); refused, the hold dropped and
+   * the release (type 4) sent. True when it mounted.
+   */
+  private ladderGranted(w: Walker): boolean {
+    const canStart = (): boolean => this.kind_ === 'none' && !this.running && !w.airborne && w.stance !== 'prone' && climbOffered(w, this.handRefusesClimb);
+    const go = tickLadderAsk(this.ladderBody(), this.ladderConsole(w.commandSeq), throttleFrameEnds(w.commandSeq - 1), canStart,
+      (type, ladder) => { this.ladderNet_?.send(type, ladder, w.commandSeq); });
+    const l = go ? this.ladders[go.mount] : undefined;
+    if (!go || !l) { if (go) this.ladderHeld_ = NO_LADDER; return false; }
+    this.ladderOffer = null;
+    if (go.top) this.mountTop(w, l, true); else this.mountBottom(w, l);
+    return true;
   }
 
   private step(w: Walker, input: WalkInput, dt: number): boolean {
     const pressed = this.actionPressed;
     this.actionPressed = false;
     this.water(w);
+    // R4-LADDER head 2: a granted request (`Command.climbTake`'s arrival, or an offline press's) is TickLadderRequest's
+    // state 3 -- asked whatever holds the mover, as the body's pre-tick asks it every frame (D4:L457236).
+    if (this.ladderAsk_.state === 3 && this.ladderGranted(w)) return true;
     // NoFire common-action gate during a dance. Keep water/peek bookkeeping and consume old presses.
     if (w.victoryMotion) { this.ladderOffer = null; return false; }
     if (this.kind_ !== 'none' || this.running) this.ladderOffer = null;
@@ -1818,13 +2175,14 @@ export class Traversal implements TraversalHooks {
     switch (this.kind_) {
       case 'ladder': this.climbLadder(w, input, dt, pressed); return true;
       case 'ladderSlide': this.slide(w, dt); return true;
-      case 'hang': this.hang(w, input, pressed); return true;
+      case 'hang': this.hang(w, input); return true;
       case 'turn180': this.turning(w, dt); return true;
       case 'dive': return this.diveTick(w, dt);
       case 'hangDropFall': this.dropping(w, dt); return false;
       default: break;
     }
-    if (this.leanTick(w, dt)) return true;
+    // HS-153: in a peek (state 3) the offers are asked again as out of one and the press is answered; the tick stays the peek's.
+    const peeking = this.leanTick(w, dt);
     // LC-1: the ladder is offered from its contact (CLIMB) and mounted only on the action press -- `FUN_00550ef0` calls the
     // mount `FUN_005b4b40` only under the controller's one-frame bit +0x170 0x4 (D:L418120-418155), set by `FUN_00592d50`
     // on the Action release with CLIMB selected (D:L452181-452183). The step-up below stays automatic (its own plan).
@@ -1839,9 +2197,29 @@ export class Traversal implements TraversalHooks {
       && (CLIMB_STEP_UP_STICK_READING === 'none' || this.pushing(w, input, plan.contact)) && w.autoStepUp;
     // DG-GUARD (OWNER): a floorless step-up plan starts neither by itself nor on a press (DG-GUARD-AFTER-PC4's hole: the
     // press started it from `pressed`).
-    const floorless = STEP_UP_FLOOR_GUARD_OWNER && plan?.automatic === true && stepUpEndFloor(this.grid, this.shapes, plan) === null;
+    const floorless = STEP_UP_FLOOR_GUARD_OWNER && plan?.automatic === true && stepUpEndFloor(this.grid, this.shapes, plan, stepUpCrouchAsked(w)) === null;
+    if (peeking) {
+      if (plan && (pressed || stepUp)) { if (plan.kind === 'over') this.startClimb(w, plan); else this.refuseFromPeek(w); }
+      return true;
+    }
     if (plan && !floorless && (pressed || stepUp)) { this.startClimb(w, plan); return true; }
     return false;
+  }
+
+  /**
+   * HS-153 (research 313 s8.26; reading, pending review): a step up (pressed or automatic), a crate, a medium climb or a hang
+   * asked from a peek. r0004 `FUN_00586110` reads the state on entry (D4:L482841), pops the lean and writes the lean request 2
+   * (D4:L482858-482872), then starts from states 0, 1 and 2 alone (D4:L482885-482951): REFUSED. `FUN_005baf80` drops the
+   * contact and zeroes the stick and the velocity all the same (D4:L511063-511073), so the press is spent. `leanSide` is
+   * left: it is the button the player holds, and it peeks again on the next tick (`leanTick`).
+   */
+  private refuseFromPeek(w: Walker): void {
+    const s = w.state;
+    this.endPeek();
+    this.contact = null;
+    this.plan = null;
+    w.dropContact();
+    s.vx = 0; s.vy = 0; s.vz = 0; s.stickForward = 0; s.stickRight = 0;
   }
 
   // ---- the water (research 86 section 5) ----
@@ -1968,7 +2346,11 @@ export class Traversal implements TraversalHooks {
 
   // ---- the climb (research 86 section 3; the geometry in ./climb) ----
 
-  /** The HUD's climb icon (`action_climb.tif`): shown while a press would climb, and which climb; null when not. */
+  /**
+   * The HUD's climb icon (`action_climb.tif`): shown while the climb is offered, and which; null when not. In a peek too
+   * (r0004 `FUN_005adae0` D4:L503680 takes state 3), though a step up, a crate, a medium climb or a hang is refused there
+   * (`refuseFromPeek`): the original shows CLIMB and refuses it (HS-153).
+   */
   climbPrompt(): ClimbPrompt | null {
     if (this.kind_ !== 'none' || this.running) return null;
     if (this.ladderOffer) return { visible: true, kind: 'ladder', automatic: false };   // LC-1: a ladder's CLIMB, on the press
@@ -2035,15 +2417,21 @@ export class Traversal implements TraversalHooks {
    */
   private startClimb(w: Walker, plan: ClimbPlan): void {
     const s = w.state, c = plan.contact;
-    const back = REF_AHEAD[plan.clip] ?? 8.92;
+    this.endPeek();                                              // HS-153: the push pops the peek (`FUN_00586020` D4:L482807-482820)
+    const crouched = w.stance === 'crouch';                      // the base the push keeps (CLIMB_OVER_CROUCH_BASE)
+    const crouchAsked = stepUpCrouchAsked(w);                    // Codex C59 (2): `+0x374` as the align reads it, sampled before the stand below
+    const back = refAhead(plan.clip, crouchAsked);               // row 3a: a Step up asked crouched, 1.0 less (STEP_UP_CROUCH_REF_READING)
     const aligned: [number, number, number] = [plan.target[0] + c.nx * back, s.y, plan.target[2] + c.nz * back];
-    const crouched = w.stance === 'crouch';                      // the base the push keeps (CLIMB_CROUCH_END_READING)
+    // NU-1b B3: the request the end asks (`actor+0x374`): crouch as the push of the step-up, the crate and the medium writes
+    // it for a crouched body (D4:L486910-486924), else LEFT as it stands -- for a standing one (D4:L486895-486909; Codex
+    // C59 (2)) and by the hang's and the climb over's pushes for both (CLIMB_CROUCH_END_READING). The body ends standing
+    // with it, asked from the next tick (`endClimb`). HS-093: on the walker for the hang too (*was*: on the climb's record
+    // alone, which the drop lost), and a prone request is left as a crouch is. Read before the stand below, which forgets it.
+    const request: Stance = crouched && CLIMB_OVER_CROUCH_BASE.has(plan.kind) ? 'crouch' : w.pendingStance ?? w.stance;
     w.stance = 'stand';                                          // the clip plays in state 0 (D:L442225-442277)
     w.setAirborne(false);                                        // a jump-grab: the jump and its fall end here
-    // NU-1b B3: the request the end asks (`actor+0x374`): crouch as the push writes it (D:L446244-446274), else none yet.
-    const request: Stance | null = crouched && CLIMB_PENDING_STANCE_READING === 'kept' && CLIMB_CROUCH_END_READING.includes(plan.kind) ? 'crouch' : null;
-    this.climbing = { plan, crouched, request };
-    w.requestStance(request);                                    // a press under the climb toggles from it
+    this.climbing = { plan, crouched, crouchAsked };
+    if (CLIMB_PENDING_STANCE_READING === 'kept') w.requestStance(request);   // a press under the climb steps from it
     this.plan = null;
     this.lock = s.yaw;
     s.vx = 0; s.vz = 0; s.vy = 0;                                // FUN_005b4b40: the velocity zeroed (D:L469667-469674)
@@ -2069,7 +2457,7 @@ export class Traversal implements TraversalHooks {
     const steer = (): void => {
       const r = this.running!;
       const tilt: ClimbTilt | undefined = tri
-        ? { normal: [-tri[0], -tri[1], -tri[2]], refX: 0, refY: this.refUp(plan), refZ: -(REF_AHEAD[plan.clip] ?? 8.92), v: 0 }
+        ? { normal: [-tri[0], -tri[1], -tri[2]], refX: 0, refY: this.refUp(plan), refZ: -refAhead(plan.clip, k.crouchAsked), v: 0 }
         : undefined;
       r.steer = CLIMB_STEER_READING === 'concurrent'
         ? { core: new OneShotSteer(r.path.seconds, r.path.shape.keys, plan.yaw), facing: plan.yaw, ex: from[0] - s.x, ez: from[2] - s.z, open: 1, lift, ...(tilt ? { tilt } : {}) }
@@ -2132,23 +2520,26 @@ export class Traversal implements TraversalHooks {
       if (CLIMB_OVER_FRAME_ORDER_READING === 'push-advances') this.overFrame(w, this.running!, o);
       return;
     }
-    const to: [number, number, number] = [x, topFloor(this.grid, plan.target, c, uncutPast(shape, plan.clip)) ?? c.top, z];
+    const to: [number, number, number] = [x, topFloor(this.grid, plan.target, c, uncutPast(shape, plan.clip, k.crouchAsked)) ?? c.top, z];
     const path = new ClipPath(shape, from, to, startRoot, STAND_ROOT, lift);
     this.run('climb', plan.clip, path, false, (m) => this.endUncut(m), [{ at: 0.1, event: { type: 'climbUp' }, fired: false }]);
     steer();
   }
 
   /**
-   * The hang (state 4, `FUN_00584390`, decomp 443780): held while the stick rests (0.03, no timer); the stick ahead
-   * pulls up ("Hang -> Climb", 443810), any other push -- back or aside -- lets go ("Hang jump down", 443830), as do
-   * the jump (418136) and an action with nothing offered (the jump latch, 451991-451994).
+   * The hang (state 4; r0004 `FUN_00589990` D4:L484444-484497, r0001 `FUN_00584390`, decomp 443780): held while the
+   * stick's push is within the dead zone (0.03, no timer); over it, any part of it ahead pulls up ("Hang -> Climb"), any
+   * other push -- back or aside -- lets go ("Hang jump down"), as does the jump (`jump`). It reads no stance and no Action
+   * (HS-093; *was*: the forward part itself over 0.03 to pull up, and an Action let go, D17).
    */
-  private hang(w: Walker, input: WalkInput, pressed: boolean): void {
+  private hang(w: Walker, input: WalkInput): void {
     const s = w.state;
     s.vx = 0; s.vz = 0; s.vy = 0;
-    const push = Math.hypot(input.forward, input.right);
-    if (input.forward > DEAD) this.hangUp(w);
-    else if (push > DEAD || pressed) this.hangDown(w);
+    // The applier's ask of a prone, before the stick is read (HANG_PRONE_PROBE_READING).
+    if (HANG_PRONE_PROBE_READING === 'dropped' && w.pendingStance === 'prone' && w.proneRefused()) w.requestStance(null);
+    if (Math.hypot(input.forward, input.right) <= DEAD) return;
+    if (input.forward > 0) this.hangUp(w);
+    else this.hangDown(w);
   }
 
   /** "Hang -> Climb" (0x23): onto the top, `pull_up` at 0.01. */
@@ -2187,11 +2578,13 @@ export class Traversal implements TraversalHooks {
       // The push over: the fall from here, at the root's rise rate at 0.2 (the clip's own, per second).
       const a = rootAt(shape, key - 1), b = rootAt(shape, key + 1);
       const vy = ((b[1] - a[1]) / 2) * ((shape.keys - 1) / shape.seconds);
-      this.climbing = null;
+      this.climbing = null;                                      // HS-093: the request stays the walker's, asked once he has landed
       this.lock = null;
       this.kind_ = 'hangDropFall';
       this.dropTime = HANG_PUSH * shape.seconds;
-      m.setAirborne(true, vy);
+      // C4 (`FALL_FLAG_HANG_DROP_READING`): the jump-down's fall carries no flag -- HANGDROP-PC1, the original's +0x1061
+      // byte 0x04 on every frame of the drop (research 151 s10.8).
+      m.setAirborne(true, vy, FALL_FLAG_HANG_DROP_READING === 'flagged');
     });
   }
 
@@ -2241,6 +2634,9 @@ export class Traversal implements TraversalHooks {
   canDive(w: Walker): boolean {
     const s = w.state;
     if (this.kind_ !== 'none' || w.airborne || w.stance === 'prone' || w.action || w.swapping()) return false;
+    // R4-LADDER head 2 (reading, pending review): r0004's CanDiveToProne refuses while a ladder request waits, online
+    // (`FUN_0058a100` D4:L484650: `+0x1334` at 1 or more; `climbAsked`).
+    if (this.climbAsked()) return false;
     return this.depth_ <= DIVE_WATER && s.vx * s.vx + s.vz * s.vz >= DIVE_SPEED2;
   }
 
@@ -2351,6 +2747,17 @@ export class Traversal implements TraversalHooks {
       d.fall = v + g * f;
       kept += f; left -= f;
     }
+    // LATER 1816, the air (reading, pending review): in the air the dive stays current and moves nothing itself. The
+    // original pops the dive only on the floor with its kept velocity spent (the body's tick `FUN_00550ef0`: the dive
+    // current, not airborne, `+0x1350` zero, D:L418158-418167; the atlas's matched tree, `seal.cpp`), pushes no `Jump
+    // fall` over it (`PostCheckDIDown`, `FUN_005af930` D:L466732-467017, the skip at D:L466957-466958) and in the air
+    // moves the body at the kept `+0x1350`, run down at 150 a second only when not airborne (`ComputeNextPosition`,
+    // `FUN_0054d9a0` D:L416524-416556). Here the walker's fall moves the body at its `carried` -- the dive's velocity,
+    // laid at the take-off, unbled -- and lands it as the dive's (`markDiveFall`); the clip and its drawn root run on by
+    // the dive's clock, held at the clip's last key once it runs out (`pose`). How long it stays current in the air:
+    // `DIVE_AIR_END_READING`. *Was:* the dive ended at the edge and the walker's `Jump fall` (`seal_runningjump_in_air`)
+    // drew the fall upright.
+    if (w.airborne && DIVE_AIR_END_READING === 'on the floor') { s.yaw = this.lock ?? s.yaw; return false; }
     let dx = d.vx * kept, dz = d.vz * kept;
     if (left > 0 && d.root <= DIVE_ROOT) {                        // down: the carried speed bleeds off
       const v = Math.hypot(d.vx, d.vz);
@@ -2364,30 +2771,28 @@ export class Traversal implements TraversalHooks {
     s.vx = d.vx; s.vz = d.vz;
     w.glide(dx, dz, undefined, true);                           // FLE-2: the dive's carry, held on the bare floor (D:L456503; bare at D:L456544-456559)
     s.yaw = this.lock ?? s.yaw;
-    if (w.airborne || (d.vx === 0 && d.vz === 0 && d.root <= DIVE_ROOT)) {   // off an edge, or down and at rest: prone (decomp 418158-418167)
+    // Carried off an edge this tick: the dive goes on in the air (LATER 1816, above; `DIVE_AIR_END_READING`); the
+    // walker's fall takes the body. R4P-104: the dive's clip is in play at the contact (r0004 0x5b5ce4-0x5b5cfc;
+    // D:L466908-466914), so the walker's landing is the dive's (`Landing.dived`, read at x 1.2:
+    // `DIVE_LANDING_SPEED_FACTOR`).
+    if (w.airborne) { w.markDiveFall(); return false; }
+    if (d.vx === 0 && d.vz === 0 && d.root <= DIVE_ROOT) {        // down and at rest, on the floor: prone (decomp 418158-418167)
       this.diving = null;
       this.kind_ = 'none';
       this.lock = null;
       // LATER 414 (research 87 1.13): the dive wrote the request only (FUN_0057e540 D:L440912); the prone stance is taken
-      // once FUN_00552ec0 accepts it, raising the word's bit -- here, down and at rest (DIVE_PRONE_TAKE_READING). Off an
-      // edge the take is the landing's (not modelled: a named gap; the word shows at the next take).
-      if (!w.airborne) w.markStanceTaken();
-      // R4P-104: off an edge the dive's clip is still in play at the contact (r0004 0x5b5ce4-0x5b5cfc; D:L466908-466914),
-      // so the walker's landing is the dive's (`Landing.dived`, read at x 1.2: `DIVE_LANDING_SPEED_FACTOR`).
-      else w.markDiveFall();
+      // once FUN_00552ec0 accepts it, raising the word's bit -- here, down and at rest (DIVE_PRONE_TAKE_READING).
+      w.markStanceTaken();
       // F2 (`DIVE_END_BLEND_READING`): at rest the seam fades from the root drawn last on the clock of the play the
-      // animator draws next (the prone base's, a crawl's, a turn's: `diveEndPlay`); off an edge the fall's own.
-      if (!w.airborne) {
-        // This tick the animator plays the ground word as it stands -- still the press's, the dive owned every tick
-        // (`Walker.ground`) -- frozen at the root drawn last, at weight 0; the prone play takes over on the next.
-        const play = this.diveEndPlay(w, false);
-        this.diveEnd = play && {
-          from: shown, t: 0, seconds: this.shapes.blendTime(play.clip), key: play.key, last: shown, fresh: false, turn: false,
-          snaps: w.stickSnaps,
-        };
-        this.endWalker = w;
-      }
-      return w.airborne ? false : true;
+      // animator draws next (the prone base's, a crawl's, a turn's: `diveEndPlay`).
+      // This tick the animator plays the ground word as it stands -- still the press's, the dive owned every tick
+      // (`Walker.ground`) -- frozen at the root drawn last, at weight 0; the prone play takes over on the next.
+      const play = this.diveEndPlay(w, false);
+      this.diveEnd = play && {
+        from: shown, t: 0, seconds: this.shapes.blendTime(play.clip), key: play.key, last: shown, fresh: false, turn: false,
+        snaps: w.stickSnaps,
+      };
+      this.endWalker = w;
     }
     return true;
   }
@@ -2419,29 +2824,39 @@ export class Traversal implements TraversalHooks {
     this.endClimb(w);
   }
 
-  /** The climb's end, cut or not: the pop reveals the base the start kept -- crouched for `CLIMB_CROUCH_END_READING`'s. */
-  private endClimb(w: Walker): void {
+  /**
+   * The climb's end (`CLIMB_CROUCH_END_READING`): played out or cut, the body stands and the kept request is asked from the
+   * next tick. `how` 'cut': this tick goes on to the walk, whose own ask waits a tick (`Walker.requestStance`). 'hit': the
+   * flinch's pop, which reveals the base the start kept -- crouched for `CLIMB_OVER_CROUCH_BASE`'s.
+   */
+  private endClimb(w: Walker, how: 'end' | 'cut' | 'hit' = 'end'): void {
     const kind = this.climbing?.plan.kind ?? 'low';
-    const crouched = this.climbing?.crouched === true && CLIMB_CROUCH_END_READING.includes(kind);
-    const pending = this.climbing?.request ?? w.pendingStance;   // NU-1b B3: a press under the climb, kept
+    const crouched = how === 'hit' && this.climbing?.crouched === true && CLIMB_OVER_CROUCH_BASE.has(kind);
+    // NU-1b B3: a press under the climb, kept. HS-093: the walker's request alone, read whole -- none pending is the stand he
+    // climbs in, which the crouch base a hit reveals (`crouched`, below) is then asked to rise to.
+    const pending = w.pendingStance ?? w.stance;
     this.climbing = null;
     this.contact = null;
     this.emit({ type: 'climbEnd', kind });
     this.finish(w, CLIMB_RESUME_STICK_READING === 'held');       // the ramp kept at the last advance's stick
-    if (crouched) w.stance = 'crouch';                           // the stance and its request, no transition (D:L135104)
-    if (CLIMB_PENDING_STANCE_READING === 'kept') w.requestStance(pending);   // asked from the next tick (D:L418867-418908)
+    if (crouched) w.stance = 'crouch';                           // the revealed base's state, no transition (D4:L142865-142874)
+    if (CLIMB_PENDING_STANCE_READING === 'kept') w.requestStance(pending, how === 'cut');   // asked from the next tick (D:L418867-418908)
   }
 
   /**
    * NU-1b B7 (`CLIMB_HIT_CANCELS_READING`): a flinch taken over a running climb pops it -- the align or the clip, `Hang ->
    * Climb` -- running the end handler: settled on the floor pick (`climbSettle`) and ended as a cut ends it (`endClimb`:
    * the crouch base revealed, a pending press kept); `Stand -> Hang` mid-clip has no case and is handed to the fall from
-   * where it is. Not the hang's loop, the ladder or the dive. True when a climb was popped.
+   * where it is. Not the hang's loop, the ladder or the dive. The pop writes no request: the hit does, after it
+   * (`Walker.layHitStance`, HS-064 part 4). True when a climb was popped.
    */
   flinchPop(w: Walker): boolean {
     if (CLIMB_HIT_CANCELS_READING !== 'popped') return false;
     // NU-1b review F3: the hang's jump down is a one-shot too (motion.rdr looped 0): popped, no case in FUN_00589aa0 to
-    // settle it -- its push handed to the fall from where it is, its fall going on without its clip.
+    // settle it -- its push handed to the fall from where it is, its fall going on without its clip. Either phase's pop
+    // leaves nothing listed on top of a body in the air, so the airborne branch pushes the fall WITH the flag
+    // (D:L466816-466828, D:L466956-466970): the push's by `setAirborne` ([c]), the fall's by `flagFall` (0x24 stays on top
+    // through the drop, HANGDROP-PC1; the second reader of C113's later item -- *was* no flag for the fall's pop).
     if (this.kind_ === 'hangDown' || this.kind_ === 'hangDropFall') {
       const pushing = this.kind_ === 'hangDown';
       this.running = null;
@@ -2449,6 +2864,7 @@ export class Traversal implements TraversalHooks {
       this.lock = null;
       this.kind_ = 'none';
       if (pushing) w.setAirborne(true);
+      else w.flagFall();
       return true;
     }
     if (!this.climbOneShot()) return false;
@@ -2456,7 +2872,7 @@ export class Traversal implements TraversalHooks {
     const time = this.running?.time ?? 0;                        // the clip's clock at the pop (LATER 278)
     this.running = null;
     if (!hanging) this.climbSettle(w, time);
-    this.endClimb(w);
+    this.endClimb(w, 'hit');
     if (hanging) w.setAirborne(true);                            // no case in FUN_00589aa0: no settle, the fall from here
     return true;
   }
@@ -2489,10 +2905,12 @@ export class Traversal implements TraversalHooks {
     for (const c of r.calls) if (!c.fired && f >= c.at) { c.fired = true; this.emit(c.event); }
     // `FUN_00582540` (decomp 442907-442978): the action held in the last 0.2 of a reversed climb-off -- the top mount --
     // drops straight into "Ladderslide" from where the SEAL is, no "Ladder -> slide" (network code 8).
+    // HS-077: the slide's height is the original's body (r0004 D4:L483631), so the feet go there.
     if (r.kind === 'ladderMountTop' && this.actionHeld && f > 1 - TOP_SLIDE_WINDOW && this.ladder) {
+      const up = this.rungsUp();
       this.running = null;
       const at = this.onLadder(this.ladder, w.state.y);
-      w.state.x = at[0]; w.state.z = at[2];
+      w.state.x = at[0]; w.state.z = at[2]; w.state.y += up;
       this.kind_ = 'ladderSlide';
       this.slideVy = 0;
       this.slideTime = 0;
@@ -2723,7 +3141,7 @@ export class Traversal implements TraversalHooks {
       return true;
     }
     this.climbSettle(w, r.time);
-    this.endClimb(w);
+    this.endClimb(w, 'cut');
     return false;
   }
 
@@ -2763,6 +3181,9 @@ export class Traversal implements TraversalHooks {
 
   /** A move's end: the walk's again. `keepStick`: the ramp left at the stick the move last copied (a climb's). */
   private finish(w: Walker, keepStick = false): void {
+    // R4-LADDER: the ladder's end drops the hold (`FUN_005a3270` at the climb-off's, the step-off's and the slide landing's
+    // ends, D4:L487205, D4:L487224, D4:L487370).
+    if (LADDER_KINDS.has(this.kind_)) this.ladderHeld_ = NO_LADDER;
     this.kind_ = 'none';
     this.ladder = null;
     this.ladderFloor = null;
@@ -2791,6 +3212,18 @@ export class Traversal implements TraversalHooks {
   private offerLadder(w: Walker): { ladder: Ladder; tall: boolean; facing: number; front: number } | null {
     const s = w.state;
     const a = axes(s.yaw);
+    // The review of record's (5) and Codex's (5): the offer reads the actor's one stored contact (`+0x1090`,
+    // `FUN_005b3ce0` D:L469121-469132) -- the walker's, which `keepContact` also copies here at each tick's end. Read it
+    // here, not the copy: a rewind (`WalkMode.rerunFrom`) restores the walker and resets the traversal only when it is busy
+    // or posed, so the copy may be none (reset) or a later live tick's (idle); the replayed press must meet the offer the
+    // restored tick had (then the live owner gate below).
+    if (WALL_BODY_READING === 'segments') {
+      const k = w.storedContact();
+      this.contact = k ? contactOf(k.poly, k.poly.appflags ?? 0, s.x, s.z, [k.x, k.y, k.z]) : null;
+    }
+    // LADDER_CONTACT_REMOVAL_READING: a held contact whose owner was removed is dropped -- the port's reading, not the
+    // original's gate (research 86 s2.9; the fresh rays' half is `ladderHits`').
+    if (this.contact?.app === APP_LADDER && !contactActive(this.grid, this.contact.poly)) this.contact = null;
     // The original's order: `FUN_005b3890` drops the kept contact (D:L413860), then the move's hit is stored (D:L413866),
     // and `FUN_005b4b40` reads it later in the tick (D:L418132) -- so a hit made this tick is tested before any drop.
     if (this.contact && (!contactHolds(this.contact, s.x, s.z, a.fx, a.fz) || shortDrop(this.contact, s.y))) this.contact = null;
@@ -2810,9 +3243,14 @@ export class Traversal implements TraversalHooks {
     // The ladder's offer is the crate's function (`FUN_005b3ce0(a, 2)`): the same common gates (`climbOffered`,
     // `CLIMB_OFFER_GATE_READING`) and none prone, as `keepContact`'s plan asks.
     if (!l || w.stance === 'prone' || !climbOffered(w, this.handRefusesClimb)) return null;
+    // R4-LADDER head 2's review F4: the offer's one-SEAL test (r0004 `FUN_005b9ff0` kind 2, D4:L510524-510531; r0001
+    // `FUN_005b3ce0` D:L469166-469172): offered only to a body that holds no ladder, at a ladder whose count on its
+    // console is under 1 -- its own console's count (`ladderConsole`: on a page, the climbers it draws). The AI
+    // controller's further term (D4:L510532-510545) is not modelled (`./ladderRequest` `ladderEligible`).
+    if (this.ladderHeld_ !== NO_LADDER || this.ladderConsole(w.commandSeq).count(this.ladders.indexOf(l)) >= 1) return null;
     // R4P-243 (ATLAS L372; reading, pending review; capture IQ-179 queued): r0004's CanTraverse `FUN_005b9ff0` kind 2
-    // refuses the ladder while `Place claymore` (DAT_00409d18) is the top blend, after its one-SEAL-a-ladder test
-    // (D4:L510555-510557); the r0001 twin (D:L469165-469197) has none. The blend's clip, `seal_place_claymore`, is pushed
+    // refuses the ladder while `Place claymore` (DAT_00409d18) is the top blend (D4:L510555-510557), after its
+    // one-SEAL-a-ladder test (above); the r0001 twin (D:L469165-469197) has none. The blend's clip, `seal_place_claymore`, is pushed
     // by the claymore's placing and by the PMN's and the bomb plant's too (`./bombPage` `PLANT_ANIM`, D:L475322,
     // D:L475354, D:L475480-475481), so all three are refused; C4's `put_onwall` shares the 'place' family (`./mover`
     // `holdFamily`) but not the blend. OPEN (research 313 s8.24): the pistol pair `Pistol place claymore` (0x409d20,
@@ -2829,7 +3267,17 @@ export class Traversal implements TraversalHooks {
    */
   private mountOffered(w: Walker, o: { ladder: Ladder; tall: boolean; facing: number; front: number }): boolean {
     if (o.front < IN_FRONT) return false;
+    // R4-LADDER head 2: ImpactFront's ladder branch (`FUN_005b8920` D4:L509797-509842; `./ladderRequest` `askLadder`): the
+    // record written and, offline or on the host's own body, the grant within the press and the mount on it (the same
+    // pre-tick's TickLadderRequest, D4:L509045); a guest's ask waits for the host's grant (`ladderTake`).
+    const index = this.ladders.indexOf(o.ladder), net = this.ladderNet_;
+    const granted = askLadder(this.ladderBody(), this.ladderConsole(w.commandSeq), index, !o.tall, w.commandSeq, net !== null,
+      (type, ladder) => (net ? net.send(type, ladder, w.commandSeq) && net.selfGrant : false));
+    if (!granted) return false;
+    if (net) net.arrived?.(index);
     this.ladderOffer = null;
+    const a = this.ladderAsk_;
+    a.state = 0; a.ladder = NO_LADDER; a.top = false; a.wait = 0; a.seq = 0;   // TickLadderRequest's state 3, at once: the record cleared
     if (o.tall) this.mountBottom(w, o.ladder); else this.mountTop(w, o.ladder, o.facing > 0);
     return true;
   }
@@ -2844,7 +3292,7 @@ export class Traversal implements TraversalHooks {
    * (`LADDER_STILL_CAST_ACTORS_READING`).
    */
   private ladderHits(w: Walker): readonly WalkHit[] {
-    const hits = w.wallHits(), s = w.state;
+    const hits = w.wallHits().filter((h) => contactActive(this.grid, h.poly)), s = w.state;
     if (hits.length > 0 || Math.abs(s.vx) >= STILL_V || Math.abs(s.vz) >= STILL_V) return hits;
     const a = axes(s.yaw), y = s.y + SEAL_TUNING.stepHeight, reach = BODY_RADIUS * STILL_AHEAD;
     const ray = segmentHits(this.grid, [s.x, y, s.z], [s.x + a.fx * reach, y, s.z + a.fz * reach]);
@@ -2871,6 +3319,7 @@ export class Traversal implements TraversalHooks {
   /** `FUN_0057f880`: "Stand -> Ladder" from where the mover stands to the ladder's foot, facing the rungs. */
   private mountBottom(w: Walker, l: Ladder): void {
     const s = w.state;
+    this.endPeek();                                              // HS-153: the mount pops the peek (`FUN_00584bb0` D4:L482085)
     w.stance = 'stand';
     w.setAirborne(false);                                        // a landing or a stance change ends here
     this.ladder = l;
@@ -2878,22 +3327,35 @@ export class Traversal implements TraversalHooks {
     this.lock = yawFacing(l.nx, l.nz);
     s.yaw = this.lock;
     const shape = this.shapes.get(TRAVERSAL_CLIP.toLadder);
-    // B-50 (research 86 s2.7): the mount ends at the y of the press (the walk's height, its soil included). Ending it on
-    // the column's bare floor failed review (the soil offset, r0004 0x5a1264-0x5a1278). The original's end pop is READ
-    // (0x58f2a8-0x58f350: y = `+0x2e4` + 15.3 - 11.487 = +3.8129, matched 9/9 by the r0004 capture LADDER-PC3) and NOT
-    // built here: what it means for the port's ladder height and `FOOT_CLEAR` is open (86 s2.7, Open (1b)).
-    const path = new ClipPath(shape, [s.x, s.y, s.z], this.onLadder(l, s.y), STAND_ROOT, this.ladderRoot());
+    // HS-077: the end's height is the floor's at the rungs, asked again as the clip ends (the original's pop reads the
+    // height the floor law wrote that frame). *Was* the y of the press: the root 0.28 high.
+    const [x, , z] = this.onLadder(l, s.y), up = FOOT_MOUNT_ROOT - this.ladderRoot();
+    const path = new ClipPath(shape, [s.x, s.y, s.z], [x, this.standingAt(x, z, s.y) + up, z], STAND_ROOT, this.ladderRoot());
     this.emit({ type: 'ladderMount', from: 'bottom' });
-    this.run('ladderMount', TRAVERSAL_CLIP.toLadder, path, false, () => this.enterLadder());
+    this.run('ladderMount', TRAVERSAL_CLIP.toLadder, path, false, (m) => {
+      const e = m.state;
+      e.y = this.standingAt(e.x, e.z, e.y - up) + up;
+      this.enterLadder();
+    });
+  }
+
+  /**
+   * The standing height at (x, z) for a body standing at `y`: the walk's pick there and its soil's `FOOT_STEP_OFFSET`
+   * (r0004 `FUN_005a0f60`, the `+0x2e4` the foot mount's end reads); `y` where no floor answers.
+   */
+  private standingAt(x: number, z: number, y: number): number {
+    const hit = selectFloor(probeGround(this.grid, x, z), y + probeLiftOf('stand'), y);
+    return hit ? hit.y + footStepOffset(hit.poly.material, this.grid.defaultMaterial ?? 0) : y;
   }
 
   /**
    * `FUN_0057f690`: from the deck onto the ladder's head -- "Climb off ladder" played backwards, from the deck to the
-   * height the climb off starts at (`headStart`). A mover facing away turns first ("180", not played: the turn is
+   * height the clip's own travel leaves the body at (`LADDER_TOP_MOUNT_DROP_READING`). A mover facing away turns first ("180", not played: the turn is
    * instant here, a named simplification).
    */
   private mountTop(w: Walker, l: Ladder, _facing: boolean): void {
     const s = w.state;
+    this.endPeek();                                              // HS-153: as at the foot (`FUN_00584de0` D4:L482178)
     w.stance = 'stand';
     w.setAirborne(false);                                        // a landing or a stance change ends here
     this.ladder = l;
@@ -2919,19 +3381,13 @@ export class Traversal implements TraversalHooks {
     const shape = reverseShape(this.shapes.get(TRAVERSAL_CLIP.offLadder));
     const deck = this.deckPoint(l);
     const from: [number, number, number] = [deck[0], s.y, deck[2]];
-    const path = new ClipPath(shape, from, this.onLadder(l, this.headStart(l)), STAND_ROOT, this.ladderRoot());
+    const path = new ClipPath(shape, from, this.onLadder(l, s.y - LADDER_TOP_MOUNT_DROP_READING - this.ladderBodyUp()), STAND_ROOT, this.ladderRoot());
     this.run('ladderMountTop', TRAVERSAL_CLIP.offLadder, path, true, () => this.enterLadder());
   }
 
   private enterLadder(): void {
     this.kind_ = 'ladder';
     this.phase = 0;
-  }
-
-  /** The height of the feet on the ladder where the head ray first clears the ladder (the climb off's start). */
-  private headStart(l: Ladder): number {
-    const off = shapeTravel(this.shapes.get(TRAVERSAL_CLIP.offLadder)).rise;
-    return l.capTop - (this.ladderRoot() + off - 1);
   }
 
   /** The deck the climb off ends on: over the plane on the deck's side, the body's radius and a half clear of it. */
@@ -2961,11 +3417,14 @@ export class Traversal implements TraversalHooks {
    * `FUN_005b0420` D:L467091-467103, the frame's read step after the move, `FUN_00550570` D:L417768-417771), as the
    * walk's own miss does (`mover.ts`, "back at the last hit"). The column and the origin: `LADDER_PROBE_COLUMN_PLACEHOLDER`.
    * *Was* `groundUnder`: a fresh pick of the highest floor under the feet, null with none, which skipped the foot test
-   * and the slide's landing (B-50's fall for ever).
+   * and the slide's landing (B-50's fall for ever). HS-077: the origin is the original's body, `ladderBodyUp` over the
+   * feet -- on the rungs the port's feet go 3.1 under the foot's floor before the step off, and a pick from them would
+   * take a floor lying under it. `up`: that lift, 0 in the slide, whose feet are the original's body.
    */
-  private ladderFloorAt(w: Walker): { y: number; miss: boolean } {
+  private ladderFloorAt(w: Walker, up: number): { y: number; miss: boolean } {
     const s = w.state, a = axes(s.yaw), c = LADDER_PROBE_COLUMN_PLACEHOLDER;
-    const hit = selectFloor(probeGround(this.grid, s.x + a.fx * c.ahead, s.z + a.fz * c.ahead), s.y + c.lift, s.y);
+    const body = s.y + up;
+    const hit = selectFloor(probeGround(this.grid, s.x + a.fx * c.ahead, s.z + a.fz * c.ahead), body + c.lift, body);
     if (hit) this.ladderFloor = [s.x, hit.y, s.z];
     else if (!this.ladderFloor) this.ladderFloor = [s.x, s.y, s.z];
     return { y: this.ladderFloor[1], miss: !hit };
@@ -2986,42 +3445,42 @@ export class Traversal implements TraversalHooks {
    * the miss also clears `+0x1061` bit 1, sets bit 2, calls the body's slot +0x10 and 0x55d5e0 (0x5b63e0-0x5b6474). The fall law's speed (r0004 `+0x1340`, integrated at 0x5a105c-0x5a1068) is not
    * touched. *Was* (the row 7 re-review F1): "+0x1344 unread, no speed touched" (atlas-parity's second read, c2d5527c8e).
    */
-  private putBack(w: Walker): void {
+  private putBack(w: Walker, up = 0): void {
     const s = w.state;
     [s.x, s.y, s.z] = this.ladderFloor!;
+    s.y -= up;                                                   // HS-077: on the rungs the original's body is on the record, `ladderBodyUp` over the feet
     w.stopSlopeSlide();
   }
 
   /**
    * State 5 (`FUN_00584240`): the stick's forward axis climbs at `LADDER_RATE` x K of the clip, 0.625 units a key; the
-   * rungs sound at 0.01 and 0.5 of each cycle; at a cycle's end going up the head ray (`FUN_005b0eb0`) decides the
-   * climb off; going down, the ground + 1.0 decides the step off; the action button slides.
+   * rungs sound at 0.01 and 0.5 of each cycle; going up the head ray (`FUN_005b0eb0`) decides the climb off; going down,
+   * the ground + 1.0 decides the step off; the action button slides. HS-077: both are asked of the height the last tick
+   * left, the head first, before the climb (r0004 `FUN_00556050` D4:L456832-456861, `FUN_00589840` D4:L484424). The
+   * original asks once a 1/30 s frame, the port each 60 Hz tick (MISSION R8). *Was:* the head at a cycle's end only, the
+   * foot after the climb.
    */
   private climbLadder(w: Walker, input: WalkInput, dt: number, pressed: boolean): void {
-    const l = this.ladder!, s = w.state;
+    const s = w.state;
     s.yaw = this.lock ?? s.yaw;
     if (pressed) { this.startSlide(w); return; }
+    if (input.forward >= DEAD && this.headClear(w)) { this.phase = 0; this.climbOffTop(w); return; }
     const stick = Math.abs(input.forward) <= DEAD ? 0 : Math.max(-1, Math.min(1, input.forward));
     const keys = this.shapes.get(TRAVERSAL_CLIP.ladder).keys;
-    const { keysPerSecond, perKey, rise } = this.shapes.ladderClimb();   // 0.135 x 1.7778 x 16 / 0.178 s = 21.6 at a full stick
+    const { keysPerSecond, perKey } = this.shapes.ladderClimb();   // 0.135 x 1.7778 x 16 / 0.178 s = 21.6 at a full stick
     const before = this.phase;
     let next = before + stick * keysPerSecond * dt;
-    // The head: at the cycle's end with the stick up.
-    if (stick > 0 && next >= keys) {
-      if (this.headClear(w)) { this.phase = 0; this.climbOffTop(w); return; }
-    }
-    // The foot: going down with the feet under the floor record + 1 (B-50: never skipped).
-    const { y: ground, miss } = this.ladderFloorAt(w);
-    let y = s.y + (next - before) * perKey;
-    if (stick < 0 && y < ground + FOOT_CLEAR) {
+    // The foot: going down with the original's body under the floor record + 1 (B-50: never skipped).
+    const { y: ground, miss } = this.ladderFloorAt(w, this.ladderBodyUp());
+    if (stick < 0 && s.y + this.ladderBodyUp() < ground + FOOT_CLEAR) {
       // B-50: on a miss the ORIGINAL steps off first (its move task, r0004 0x2a0930 -> 0x58c9c8) and the put-back is
       // the frame's last word (the read task, 0x2a06a0); the port puts back FIRST so its step-off clip starts where the
       // original's frame ends (row 7 fold delta F1).
-      if (miss) this.putBack(w); else { y = Math.max(y, ground); s.y = y; }
+      if (miss) this.putBack(w); else s.y = Math.max(s.y, ground);   // on the floor from its first tick, as the original's
       this.climbOffBottom(w, ground);
       return;
     }
-    y = Math.min(y, this.headStart(l) + rise);                   // never past the head, whatever the ray says
+    const y = s.y + (next - before) * perKey;
     for (const at of RUNG_AT) {
       const k = at * keys;
       const crossed = stick > 0 ? before < k && next >= k || before < k + keys && next >= k + keys
@@ -3032,16 +3491,22 @@ export class Traversal implements TraversalHooks {
     this.phase = next;
     s.y = y;
     s.vx = 0; s.vz = 0; s.vy = stick * perKey * keysPerSecond;
-    if (miss) this.putBack(w);                                   // B-50: the frame's read step, after the move
+    if (miss) this.putBack(w, this.ladderBodyUp());              // B-50: the frame's read step, after the move
   }
 
-  /** `FUN_005b0eb0`: the ray from the root, raised by the climb off's rise less 1, `HEAD_RAY` along the facing; clear of ladder polygons. */
+  /**
+   * `FUN_005b0eb0` (r0004 `FUN_005b6d60` D4:L508693-508783): the ray from the root, raised by the climb off's `refPt` y less 1,
+   * `HEAD_RAY` along the facing. Clear unless its NEAREST hit is a ladder polygon, and one-sided (r0004 `FUN_002ef7a0`
+   * D4:L195322-195328): the cap over the span faces the deck, so a climber's ray meets the span alone and clears at its top.
+   * As every movement query it meets only the surfaces with bit 1 set and bit 18 clear (`isMoveSurface`; D4:L195336-195340):
+   * a pass-through face before the rungs clears nothing. HS-077. *Was:* the clip's rise less 1 (10.09 higher) against both faces, so at the cap's top -- the two together
+   * nearly this height; either one alone is about 10 out.
+   */
   private headClear(w: Walker): boolean {
     const s = w.state, a = axes(s.yaw);
-    const up = this.ladderRoot() + shapeTravel(this.shapes.get(TRAVERSAL_CLIP.offLadder)).rise - 1;
-    const from: [number, number, number] = [s.x, s.y + up, s.z];
-    const to: [number, number, number] = [s.x + a.fx * HEAD_RAY, s.y + up, s.z + a.fz * HEAD_RAY];
-    return segmentHits(this.grid, from, to, (p) => (p.appflags ?? 0) === APP_LADDER).length === 0;
+    const y = s.y + this.ladderRoot() + REF_UP[TRAVERSAL_CLIP.offLadder]! - HEAD_LESS;
+    const hits = segmentHits(this.grid, [s.x, y, s.z], [s.x + a.fx * HEAD_RAY, y, s.z + a.fz * HEAD_RAY], isMoveSurface, undefined, true);
+    return (hits[0]?.poly.appflags ?? 0) !== APP_LADDER;
   }
 
   /** "Climb off ladder" forward: from the ladder onto the deck, the mover stood on the top at its end (`FUN_00588bc0`). */
@@ -3062,11 +3527,15 @@ export class Traversal implements TraversalHooks {
     this.run('ladderOffBottom', TRAVERSAL_CLIP.toLadder, path, true, (m) => { this.emit({ type: 'ladderDismount', at: 'bottom' }); this.finish(m); });
   }
 
-  /** `FUN_0057f3e0`: "Ladder -> slide", then the slide itself. */
+  /**
+   * `FUN_0057f3e0`: "Ladder -> slide", then the slide itself. HS-077: the clip ends with the feet on the original's body,
+   * whose height its pop gives the slide (r0004 `FUN_0058f040` D4:L487227-487230); the hips stay, 11.44 over it. *Was:* the
+   * feet kept, so the slide began 4.093 low -- under the floor from the foot.
+   */
   private startSlide(w: Walker): void {
     const s = w.state;
     const shape = this.shapes.get(TRAVERSAL_CLIP.toSlide);
-    const path = new ClipPath({ ...shape, root: shape.root }, [s.x, s.y, s.z], [s.x, s.y, s.z], this.ladderRoot(), SLIDE_ROOT);
+    const path = new ClipPath({ ...shape, root: shape.root }, [s.x, s.y, s.z], [s.x, s.y + this.ladderBodyUp(), s.z], this.ladderRoot(), SLIDE_ROOT);
     this.emit({ type: 'ladderSlide', on: true });
     this.run('ladderSlide', TRAVERSAL_CLIP.toSlide, path, false, () => { this.kind_ = 'ladderSlide'; this.slideVy = 0; this.slideTime = 0; });
   }
@@ -3077,7 +3546,7 @@ export class Traversal implements TraversalHooks {
     s.yaw = this.lock ?? s.yaw;
     this.slideTime += dt;
     this.slideVy -= SEAL_TUNING.gravity * SLIDE_GRAVITY * dt;
-    const { y: ground, miss } = this.ladderFloorAt(w);         // B-50: the record's y ends it (r0004 0x5a11e8-0x5a11f4)
+    const { y: ground, miss } = this.ladderFloorAt(w, 0);      // B-50: the record's y ends it (r0004 0x5a11e8-0x5a11f4)
     let y = s.y + this.slideVy * dt;
     s.vy = this.slideVy;
     if (y <= ground) {
@@ -3126,10 +3595,28 @@ export class Traversal implements TraversalHooks {
   /** LATER 526 (`TraversalHooks.restore`): the state `keep` kept laid back (no event is heard: the move is put back). */
   restore(kept: TraversalKept): void {
     Object.assign(this, kept as Record<string, unknown>);
+    this.ladderAsk_ = { ...this.ladderAsk_ };                    // R4-LADDER: the record is written in place: a copy laid back
   }
 
-  /** Drops any move (a new pose from the hook, leaving the walk): the mover is the walk's again. */
+  /**
+   * Drops any move (a new pose from the hook, leaving the walk): the mover is the walk's again, put on the floor where
+   * it is (`Walker.setAirborne(false)`) -- unless the walker's own fall already carries it (a dive carried off an edge,
+   * the dive current in the air; the hang's jump-down's fall): LATER 1816, F1's twins (the review of record of #1110;
+   * reading, pending review), that flight is kept. The original drops the move by popping the stack and writes nothing
+   * of the flight: the death (`FUN_005a2490` D:L459768-459817, its pop `FUN_0058a4d0` D:L446751-446781, the overlay
+   * completion `FUN_005a5da0` D:L461651-461758; the page's own, `WalkMode.setDead`) and the knock's `Prone cover` branch
+   * (`FUN_0057e770` D:L440992-440997 and D:L441003-441038; `releaseMove(..., false)`, `DIVE_KNOCK_READING`), and
+   * `FUN_0059b440` goes on for the body in the air (D:L466809). *Was:* grounded in mid-air, the fall speed and the
+   * carry zeroed.
+   */
   reset(w?: Walker): void {
+    if (w) this.leaveRungs(w);                                   // HS-077: off the rungs from the original's body
+    // R4-LADDER head 2: a new pose (a death, a knock off the move) resets the request (`FUN_005b7640`, the holder freed on
+    // the host's records when it is this body: `LadderNet.release`) and drops any hold (the ladder left).
+    const asked = this.ladderAsk_;
+    if ((asked.state === 1 || asked.state === 3) && asked.ladder !== NO_LADDER) this.ladderNet_?.release?.(asked.ladder);
+    releaseLadderAsk(this.ladderBody(), ownConsole(this.ladderBodyHeld()));
+    this.ladderHeld_ = NO_LADDER;
     this.running = null;
     this.kind_ = 'none';
     this.ladder = null;
@@ -3149,7 +3636,7 @@ export class Traversal implements TraversalHooks {
     this.diveEnd = null;
     this.endWalker = null;
     this.actionHeld = false;
-    if (w) w.setAirborne(false);
+    if (w && !w.airborne) w.setAirborne(false);                  // LATER 1816: a body in its own flight keeps it (above)
   }
 }
 

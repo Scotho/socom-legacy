@@ -16,6 +16,8 @@ import {
  */
 
 const TYPED = 'secret';
+/** fetch's mode that sends the cookies. */
+const INCLUDE = 'include' as const;
 const BASE = 'http://127.0.0.1:5304';
 
 interface Call { url: string; init: RequestInit }
@@ -309,7 +311,7 @@ describe('PTT-3 (d): nothing the page sends changes', () => {
     expect(absent).toEqual(answered);
     expect(absent).toEqual(without);
     expect(absent[0]).toEqual({ url: `${BASE}/account/login`, init: {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'socomc', password: TYPED, savePassword: false }), credentials: 'omit', cache: 'no-store',
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'socomc', password: TYPED, savePassword: false, rolling: true }), credentials: INCLUDE, cache: 'no-store',
     } });
     expect(absent[1]!.url).toBe(`${BASE}/account/create`);
   });

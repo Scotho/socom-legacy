@@ -1,7 +1,7 @@
 // @vitest-environment node
 // LATER 1148 (from the bugs seat's P10 read, evidence/weekend-mega-2026-11-14/bugs/P10-crossroads-wall-fresh-read.md): a player held on the top of Crossroads' low wall beside
-// the bell tower (MP72 `worldmodel/b2_wc07`, top y 98.81, x 1526.77-1529.9) while pushing toward the square (match 4684-28,
-// ticks 12640-12830: x held at 1527.0-1526.75 at 55-64 u/s for 3.2 s). Simulation track: reading, pending review.
+// the bell tower (MP72 `worldmodel/b2_wc07`, top y 98.81, x 1526.77-1529.9) while pushing toward the square
+// (x held at 1527.0-1526.75 at 55-64 u/s for 3.2 s). Simulation track: reading, pending review.
 //
 // The cause, on the disc's own collision (no r0004 edit in the box): between the top's west edge (x 1526.77) and the road's
 // east edge (`worldmodel/wc25/di_road25`, y 42.5) lies a WEDGE WITH NO FLOOR, 0.14 u wide at z 1200 widening to 2.0 u at z

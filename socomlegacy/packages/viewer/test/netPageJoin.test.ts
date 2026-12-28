@@ -305,3 +305,14 @@ describe('NU-4: the welcome hands the room\'s rules to the others\' bodies', () 
     expect(p.calls.filter((c) => c[0] === 'rules').at(-1)).toEqual(['rules', 'respawn']);
   });
 });
+
+describe('ROOM-BANS: the welcome\'s and the staging push\'s bans handed to the shared loadout', () => {
+  it('before seating, as the limit is; again at each staging push', () => {
+    const calls: unknown[] = [];
+    const p = page({ roomBans: (b) => { calls.push(b); }, seated: () => { calls.push('seated'); } });
+    p.server({ ...welcome(), bans: { items: [54], grenades: 3 } } as ServerEvent);
+    expect(calls).toEqual([{ items: [54], grenades: 3 }, 'seated']);
+    p.server({ type: 'gameLobby', seats: [], countdown: null, launched: false });
+    expect(calls.at(-1)).toEqual({ items: [], grenades: 9 });
+  });
+});

@@ -137,7 +137,7 @@ export interface Binds { l1: number; l2: number }
 export const DEFAULT_BINDS: Readonly<Binds> = { l1: 0, l2: 1 };
 
 /**
- * QUICK_SLOTS_PRESET_ADAPTATION -- a browser adaptation on the owner's word (QSP.R1: Craig, 2026-12-05, seat
+ * QUICK_SLOTS_PRESET_ADAPTATION -- a browser adaptation on the owner's word (QSP.R1: Scotho, 2026-12-05, seat
  * redotcom-b1; plan `docs/plans/2026-12-05-quick-slots-preset.md`; MISSION's number at the merge). The original sets the
  * quick slots only in this menu, alive (`FUN_0021bda0` D:L72629-72660), and a new body starts on 0 / 1 (`FUN_00598280`).
  * On, a player chooses the pair before the round (the ARMORY) and while dead (WEAPON EXCHANGE) through `assign`, and the

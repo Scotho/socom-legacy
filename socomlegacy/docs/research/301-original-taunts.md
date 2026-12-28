@@ -81,8 +81,7 @@ browse/select sounds are not reused for cancel. Opening resets selection to the 
 (`FUN_00235440`, `0x002354d4..0x002354dc`).
 
 Each of the six taunt nodes has its own five-second cooldown (`FUN_00232240`, node `+0x73c/+0x740`), retained when
-the menu closes. Sending another distinct slot is allowed during that time. Client and server enforce the same
-per-node limit. This is not a newly invented global cooldown.
+the menu closes. Sending another distinct slot is allowed during that time.  This is not a newly invented global cooldown.
 
 ## 4. Eligibility and recipients
 
@@ -97,7 +96,7 @@ Both custom and vocal sender paths select the opposing team, then execute a loca
 (`0x0022fc34..0x0022fc7c`, `FUN_005e7f20`). Receiver `FUN_002bac40` checks team selectors `-3/-2` using
 `FUN_002c31a0` / `FUN_002c3080`; those compare team words, with no alive filter. The sender sees/hears its own
 taunt once; enemy players, including dead enemies, receive it. Teammates and non-team spectators do not.
-The server derives sender name, team, character and position; client-supplied recipients are refused.
+
 
 Local controller `FUN_005431f0` versus remote `FUN_002b3bd0` is selected
 at `FUN_005e7de8`. Local audio dispatch is unplaced `FUN_00343550`; remote dispatch `FUN_00342b20` uses actor
@@ -195,11 +194,7 @@ Its own dialog scripts request no music or movie; the full front-end retains its
 
 ## 7. Browser safeguards (not original behavior claims)
 
-Plain text only; no HTML injection or TTS. Server rejects unknown fields/IDs, forged recipients, empty/oversized
-text, control characters and stale/duplicate request numbers. UTF-8 byte bounds are conservative for the
-original single-byte editor. Native per-node cooldown bounds accepted broadcasts; monotonic IDs prevent
-duplicate processing. The client deduplicates delivered sender/request pairs. Invalid requests are dropped;
-only authoritative server echoes count as accepted sends.
+The original's editor is single-byte. The rest isn't published.
 
 Menu input is consumed until release (`matchTaunts.ts`, both pages). Entering a menu explicitly releases the rifle/turret latch and cancels
 an uncommitted held grenade without throwing or changing ammunition. Already committed throws are retained.
@@ -220,13 +215,11 @@ yet read, so this closure is a browser safeguard, not an established original tr
 - The seven-way server choice follows the original range; the original PRNG's sequence/state is not reproduced.
 - The supplied screenshot is not a controlled original-running trace. No claim here is upgraded to **proven**.
 
-- Custom text beyond the soft keyboard's character set (Unicode typed or sent by a modified client): the server's
-  bounds hold its length and control characters only; whether to censor or refuse it is the owner's moderation
-  question with the original's `NetCensorText` (the rework review, 2026-10-07). Left as it is.
+- This part isn't published.
 
 ## 9. Verification
 
-Focused tests cover native tap/hold/repeat, bounds/dedup/cooldown, server recipient routing, real disc defaults and
+Focused tests cover native tap/hold/repeat, cooldown, recipient routing, real disc defaults and
 all character mappings, original editor script/USB entry, positional streams, panel UV/alpha and grenade input
 cancellation. The task plan and packaged test record contain actual run results, skips and browser outcomes;
 an unfinished or skipped run is not a pass.

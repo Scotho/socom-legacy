@@ -2,20 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { DIALOG_EVENTS } from '../../src/dialog';
 import type { ChannelListEntry } from '../../src/screens/worldOfSocomCommands';
 import { PARKED_ROWS, WORLD_OF_SOCOM, parkedRowGate } from '../../src/screens/worldOfSocomCommands';
-import { GAME_LOBBY, GAME_NAME_VAR, LOBBY_STATE_IN_GAME, LOBBY_STATE_JOIN_GAME, PLAYER_GAME_PASSWORD_VAR } from '../../src/screens/gameLobbyCommands';
-import { BriefingRoomCommands } from '../../src/screens/briefingRoomCommands';
+import { GAME_LOBBY, GAME_NAME_VAR, GameLobbyCommands, LOBBY_STATE_IN_GAME, LOBBY_STATE_JOIN_GAME, PLAYER_GAME_PASSWORD_VAR } from '../../src/screens/gameLobbyCommands';
+import { BriefingRoomCommands, GAME_INFO_DETAILS_VAR } from '../../src/screens/briefingRoomCommands';
 import { LobbyClient } from '../../src/screens/lobbyClient';
 import { lobbySessionStart } from '../../src/screens/worldOfSocomCommands';
-import { UiCommandHost } from '../../src/uiCommands';
+import { UiCommandHost, uiCommandRowByName } from '../../src/uiCommands';
 import { UiVarManager } from '../../src/uiVars';
-import { ValveStore } from '../../src/valves';
+import { VALVE_TYPE, ValveStore } from '../../src/valves';
 import type { GameListEntry } from '../../src/screens/briefingRoomCommands';
 import {
   AUTOPLAY_CLEAR_PLAYER_FILTER, AUTOPLAY_CLEAR_ROOM_FILTER, AUTOPLAY_LIST_QUERY, AUTOPLAY_PLAYER_FILTER, AutoplaySearch, autoplayCandidate, autoplayPick,
   clanFieldAdmits, type AutoplayBriefing, type AutoplayService,
 } from '../../src/screens/autoplayCommands';
 import { HAVE } from './worldOfSocomRig';
-import { gameLobbyRig } from './gameLobbyRig';
+import { gameLobbyRig, seat, type GameLobbyRigOptions } from './gameLobbyRig';
 
 /**
  * ONL-15's AUTOPLAY (web research 265 §2): `JoinMPGame(RANDOM)`'s chain -- `FUN_002f83b0` D:L197147-197155,
@@ -39,7 +39,7 @@ const room = (lobbyName: string, mediusWorldId: number, o: Partial<ChannelListEn
 const ROOMS = [room('Alpha', 1), room('Bravo', 2, { endOfList: true })];
 const names = Object.fromEntries(Object.entries(DIALOG_EVENTS).map(([k, v]) => [v, k]));
 
-describe('the candidate test (FUN_002f8fd0 D:L197629-197639) and the pick (FUN_002f9220 D:L197678-197692)', () => {
+describe('the candidate test (FUN_002f8fd0 D:L197629-197639) and the pick (r0004 FUN_00316220 D4:L218311-218323)', () => {
   const ok = { playerFilter: 0, admits: () => true, clanId: -1 };
   it('a game with a free seat, more players than GamePlayerFilter, open, not closed, not another clan\'s, that the list\'s filter admits', () => {
     expect(autoplayCandidate(game('a', 1), ok)).toBe(true);
@@ -86,9 +86,19 @@ describe('the candidate test (FUN_002f8fd0 D:L197629-197639) and the pick (FUN_0
     expect(autoplayPick([game('e', 5, { minPlayers: 4, maxPlayers: 16 }), game('f', 6, { minPlayers: 2, maxPlayers: 15 })])?.gameName).toBe('f');   // 12 < 13
     expect(autoplayPick([])).toBeNull();
   });
+
+  // r0004 parity A08 / 0x00316220 (LATER 1539, lead L387; reading, pending review): the room is less the spectator slots,
+  // GameStats D[4] at +0x19e (D4:L218313-218316); r0001's FUN_002f9220 D:L197683-197684 counted them as room.
+  it('spectator slots are no room; between equals the smaller GenericField2, then the first listed', () => {
+    const g = (name: string, id: number, maxPlayers: number, slots: number, genericField2 = 300) => game(name, id, { maxPlayers, gameStats: statsHex(slots), genericField2 });
+    expect(autoplayPick([g('a', 1, 16, 8), g('b', 2, 12, 0)])?.gameName, '6 against 10').toBe('b');
+    expect(autoplayPick([g('a', 1, 24, 8, 600), g('b', 2, 16, 0, 300)])?.gameName, '14 each').toBe('b');
+    expect(autoplayPick([g('a', 1, 24, 8), g('b', 2, 16, 0)])?.gameName, 'a full tie').toBe('a');
+    expect(autoplayPick([g('a', 1, 4, 8), g('b', 2, 8, 8)])?.gameName, '-6 against -2: signed, never clamped').toBe('b');
+  });
 });
 
-function search(entries: GameListEntry[] | 'never', o: { rooms?: ChannelListEntry[]; filters?: { players: number; admits?: (e: GameListEntry) => boolean } } = {}) {
+function search(entries: GameListEntry[] | 'never', o: { rooms?: ChannelListEntry[]; filters?: { players: number; admits?: (e: GameListEntry) => boolean }; joins?: boolean } = {}) {
   const sent: string[] = [];
   const events: string[] = [];
   const found: string[] = [];
@@ -101,7 +111,7 @@ function search(entries: GameListEntry[] | 'never', o: { rooms?: ChannelListEntr
   };
   const briefing: AutoplayBriefing = {
     readAutoplayFilters: () => { reads++; }, admits: o.filters?.admits ?? (() => true), playerFilter: () => o.filters?.players ?? 0,
-    joinRoomForRandomGame: (n) => { joined.push(n); return true; },
+    joinRoomForRandomGame: (n) => { joined.push(n); return o.joins ?? true; },
   };
   const s = new AutoplaySearch({ service, briefing, rooms: () => o.rooms ?? ROOMS, event: (k) => { events.push(names[k]!); }, found: (g) => { found.push(g.gameName); } });
   const flush = async (): Promise<void> => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
@@ -109,19 +119,29 @@ function search(entries: GameListEntry[] | 'never', o: { rooms?: ChannelListEntr
 }
 
 describe('AutoplaySearch: the chain\'s requests and its ends', () => {
-  it('the constants are the builders\' (D:L197152, D:L197547-197549, D:L197580-197581, D:L197617)', () => {
+  // The list's PageSize is r0004's 100 (cbSetGameListFilter r0004:0x00315ed0 D4:L218210-218211; lead L363); r0001's
+  // FUN_002f8ed0 asked 999 (D:L197580-197581), superseded by r0004 (OT.R97).
+  it('the constants are the builders\' (D:L197152, D:L197547-197549, r0004 D4:L218210-218211, D:L197617)', () => {
     expect([AUTOPLAY_CLEAR_ROOM_FILTER, AUTOPLAY_PLAYER_FILTER, AUTOPLAY_LIST_QUERY, AUTOPLAY_CLEAR_PLAYER_FILTER]).toEqual([
-      { filterId: 10 }, { filterField: 1, comparisonOperator: 3, baselineValue: 1 }, { pageId: 1, pageSize: 999 }, { filterId: 1 },
+      { filterId: 10 }, { filterField: 1, comparisonOperator: 3, baselineValue: 1 }, { pageId: 1, pageSize: 100 }, { filterId: 1 },
     ]);
   });
 
-  it('clear 10, set 1 >= 1, the five filters read, list 1 of 999; the pick found, MP_RANDOM_GAME_FOUND, its room joined by GF1; clear 1', async () => {
+  it('clear 10, set 1 >= 1, the five filters read, list 1 of 100; the pick found, MP_RANDOM_GAME_FOUND, its room joined by GF1; clear 1', async () => {
     const t = search(last([game('a', 1, { maxPlayers: 8 }), game('b', 2, { genericField1: 2 }), game('c', 3, { securityLevel: 1, maxPlayers: 32 })]));
     t.s.start();
     await t.flush();
-    expect(t.sent).toEqual(['clear 10', 'set 1 3 1', 'list 1 999', 'clear 1']);
+    expect(t.sent).toEqual(['clear 10', 'set 1 3 1', 'list 1 100', 'clear 1']);
     expect(t.reads()).toBe(1);
     expect([t.found, t.events, t.joined]).toEqual([['b'], ['MP_RANDOM_GAME_FOUND'], ['Bravo']]);
+  });
+
+  // r0004 FUN_00316220 D4:L218343-218346 (r0001 dropped the answer, D:L197710); reading, pending review.
+  it('the room join that cannot start (its answer 0): the failure is posted too, after the found event', async () => {
+    const t = search(last([game('a', 1)]), { joins: false });
+    t.s.start();
+    await t.flush();
+    expect([t.found, t.events, t.joined, t.sent.at(-1)]).toEqual([['a'], ['MP_RANDOM_GAME_FOUND', 'MP_MEDIUS_JOIN_GAME_FAILURE'], ['Alpha'], 'clear 1']);
   });
 
   it('no candidate: MP_MEDIUS_JOIN_GAME_FAILURE (#803 on the menu), clear 1, no join', async () => {
@@ -135,7 +155,7 @@ describe('AutoplaySearch: the chain\'s requests and its ends', () => {
     const t = search([NO_RESULT]);
     t.s.start();
     await t.flush();
-    expect([t.sent, t.events]).toEqual([['clear 10', 'set 1 3 1', 'list 1 999', 'clear 1'], ['MP_MEDIUS_JOIN_GAME_FAILURE']]);
+    expect([t.sent, t.events]).toEqual([['clear 10', 'set 1 3 1', 'list 1 100', 'clear 1'], ['MP_MEDIUS_JOIN_GAME_FAILURE']]);
   });
 
   it('the game\'s room not among the client\'s rooms: the game is kept, MP_MEDIUS_JOIN_GAME_FAILURE, no join (D:L197699-197703)', async () => {
@@ -160,7 +180,68 @@ describe('AutoplaySearch: the chain\'s requests and its ends', () => {
     const t = search('never');
     t.s.start();
     await t.flush();
-    expect([t.sent, t.events]).toEqual([['clear 10', 'set 1 3 1', 'list 1 999'], []]);
+    expect([t.sent, t.events]).toEqual([['clear 10', 'set 1 3 1', 'list 1 100'], []]);
+  });
+});
+
+/**
+ * LATER 1539's valve half (reading (r0004), pending review; research 265 §2.7): the pick writes the nine valves through
+ * the listed join's writer (`FUN_00316220` -> `FUN_00316450`, D4:L218325) before its room is looked up (D4:L218332), so
+ * the GAME LOBBY's GAME DETAILS (`GetGameInfo('CurrentGame')`, `FUN_002e24d0`, from the valves) is the picked game's --
+ * and the valves stand when its room is missing (D4:L218333-218336).
+ */
+describe('AUTOPLAY\'s pick writes the picked game\'s settings valves (FUN_00316450 at D4:L218325)', () => {
+  const settings = (minutes: number, eq: number): string => { const b = new Uint8Array(256); b[0] = 0x44; b[1] = 1; b[2] = minutes; b[5] = eq; b[8] = 2; return [...b].map((x) => x.toString(16).padStart(2, '0')).join(''); };
+  // RulesSet tells the two bits apart (the readers' F3): the listed game respawn on, friendly fire off; the pick the reverse.
+  const OPEN_10 = game('open$~Alpha', 3, { gameStats: settings(10, 0), rulesSet: 2 });
+  const PISTOLS_3 = (o: Partial<GameListEntry> = {}): GameListEntry => game('pistols$~Bravo', 7, { genericField1: 2, gameStats: settings(3, 1), rulesSet: 1, endOfList: true, ...o });
+  const RULES = ['mp_friendly_fire', 'mp_allow_respawn'];
+  const GAME_INFO = { anim: 'show_game_details', sequence: 'NA', nodeIndex: 0, node: null, opcodeByte: 0, fn: 'GetGameInfo', arg: 'CurrentGame', loc: 0, bytes: new Uint8Array(0x10) };
+  function lobbyAndSearch(list: GameListEntry[]) {
+    const valves = new ValveStore();
+    const uiVars = new UiVarManager();
+    const lobby = new GameLobbyCommands({ uiVars, valves: () => valves, games: () => [] });
+    const room = new BriefingRoomCommands({ uiVars, valves: () => valves, rooms: () => ROOMS, currentGame: () => lobby.currentGame() });
+    /** SELECT in the GAME LOBBY: `show_game_details`'s GetGameInfo(CurrentGame) into GAME_INFO_DETAILS. */
+    const details = (): string => {
+      room.GetGameInfo(GAME_INFO, uiCommandRowByName('GetGameInfo')!, undefined);
+      const v = uiVars.find(GAME_INFO_DETAILS_VAR)?.value;
+      return v?.type === 'string' ? v.value : '';
+    };
+    const events: string[] = [], joined: string[] = [];
+    const s = new AutoplaySearch({
+      service: { clearGameListFilter: () => Promise.resolve({ status: 0 }), setGameListFilter: (q) => Promise.resolve({ status: 0, filterId: q.filterField }), gameList: () => Promise.resolve(list) },
+      briefing: { readAutoplayFilters: () => {}, admits: () => true, playerFilter: () => 0, joinRoomForRandomGame: (n) => { joined.push(n); return true; } },
+      rooms: () => ROOMS, event: (k) => { events.push(names[k]!); }, found: (g) => { lobby.randomGameFound(g); },
+    });
+    const flush = async (): Promise<void> => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+    const valve = (n: string): number => valves.acquire(n, VALVE_TYPE.PERM).value;
+    return { lobby, details, s, flush, events, joined, valve };
+  }
+
+  it('a listed join of an open 10-minute game, then AUTOPLAY into a PISTOLS ONLY 3-minute game: GAME DETAILS reads ROUND TIME:3 min. and PISTOLS ONLY', async () => {
+    const t = lobbyAndSearch([PISTOLS_3()]);
+    t.lobby.enterGameLobby(OPEN_10);
+    expect(t.details()).toContain('ROUND TIME:10 min.');
+    expect(t.details()).not.toContain('PISTOLS ONLY');
+    expect(RULES.map(t.valve)).toEqual([0, 1]);
+    t.s.start();
+    await t.flush();
+    expect([t.events, t.joined]).toEqual([['MP_RANDOM_GAME_FOUND'], ['Bravo']]);
+    expect(t.details()).toContain('ROUND TIME:3 min.');
+    expect(t.details()).toContain('PISTOLS ONLY');
+    expect(RULES.map(t.valve)).toEqual([1, 0]);                             // friendly fire on, respawn off
+    expect(t.details()).toContain('FRIENDLY FIRE');
+    expect(t.details()).not.toContain('RESPAWN');
+  });
+
+  it('the picked game\'s room missing: MP_MEDIUS_JOIN_GAME_FAILURE, nothing joined, and the valves written anyway', async () => {
+    const t = lobbyAndSearch([PISTOLS_3({ genericField1: 9 })]);
+    t.lobby.enterGameLobby(OPEN_10);
+    t.s.start();
+    await t.flush();
+    expect([t.events, t.joined]).toEqual([['MP_MEDIUS_JOIN_GAME_FAILURE'], []]);
+    expect([t.valve('mp_max_round_time'), t.valve('EQlimit'), ...RULES.map(t.valve)]).toEqual([180, 1, 1, 0]);
   });
 });
 
@@ -172,22 +253,26 @@ type Rig = Awaited<ReturnType<typeof gameLobbyRig>>;
 async function until(r: Rig, done: () => boolean, frames = 60 * SECOND): Promise<void> { for (let i = 0; i < frames && !done(); i++) await r.settle(1); }
 const str = (r: Rig, n: string): string | null => { const v = r.uiVars.find(n)?.value; return v?.type === 'string' ? v.value : null; };
 
-async function menu(games: GameListEntry[], extra: { clears?: number[] } = {}): Promise<Rig & { autoplay: string[] }> {
+async function menu(games: GameListEntry[], extra: { clears?: number[]; rig?: GameLobbyRigOptions; joinFails?: boolean } = {}): Promise<Rig & { autoplay: string[] }> {
   let s!: AutoplaySearch;
   const autoplay: string[] = [];
-  const r = await gameLobbyRig({ name: 'socomc', announcement: '', rooms: ROOMS, games, randomGame: () => s.start() });
+  const r = await gameLobbyRig({ name: 'socomc', announcement: '', rooms: ROOMS, games, randomGame: () => s.start(), ...extra.rig });
   s = new AutoplaySearch({
     service: {
       clearGameListFilter: (q) => { autoplay.push(`clear ${q.filterId}`); extra.clears?.push(q.filterId); return Promise.resolve({ status: 0 }); },
       setGameListFilter: (q) => { autoplay.push(`set ${q.filterField}`); return Promise.resolve({ status: 0, filterId: q.filterField }); },
       gameList: (q) => { autoplay.push(`list ${q.pageSize}`); return Promise.resolve(games); },
     },
-    briefing: r.briefing, rooms: () => r.world()?.rooms() ?? [], event: (k) => { r.post(names[k]!); }, found: (g) => { r.commands.randomGameFound(g); },
+    briefing: extra.joinFails
+      ? { readAutoplayFilters: () => { r.briefing.readAutoplayFilters(); }, admits: (e) => r.briefing.admits(e), playerFilter: () => r.briefing.playerFilter(), joinRoomForRandomGame: () => false }
+      : r.briefing,
+    rooms: () => r.world()?.rooms() ?? [], event: (k) => { r.post(names[k]!); }, found: (g) => { r.commands.randomGameFound(g); },
   });
   await r.settle(SETTLED);
   r.press('CROSS', 10);                                                    // SERVER NEWS' popup closed
   return Object.assign(r, { autoplay });
 }
+const popupText = (r: Rig): string => (r.parts.current?.popup()?.popup.text.lines ?? []).map((l) => new TextDecoder().decode(Uint8Array.from(l.bytes)).trim()).join(' ');
 function go(r: Rig, name: string): void { for (let i = 0; i < 12 && r.focused() !== name; i++) r.press('DOWN', 6); expect(r.focused()).toBe(name); }
 
 describe('AUTOPLAY\'s gate is lifted (OT.R8\'s row retired by ONL-15)', () => {
@@ -208,7 +293,7 @@ describe.skipIf(!HAVE)(`AUTOPLAY over the machine${HAVE ? '' : ' (no disc and no
     expect(r.shown()).toBe(true);                                                                          // #801, kept
     await until(r, () => r.joins.length > 0);
     expect(r.calls(WORLD_OF_SOCOM, from).filter((c) => c.startsWith('JoinMPGame'))[0]).toBe('JoinMPGame(RANDOM) table');
-    expect(r.autoplay).toEqual(['clear 10', 'set 1', 'list 999', 'clear 1']);
+    expect(r.autoplay).toEqual(['clear 10', 'set 1', 'list 100', 'clear 1']);
     expect(r.requests.filter((q) => q.op === 'join-channel').map((q) => q.body)).toEqual([{ mediusWorldId: 2, lobbyChannelPassword: '' }]);
     expect(r.requests.filter((q) => q.op === 'set-filter').map((q) => q.body)).toEqual([{ filterField: 10, comparisonOperator: 0, baselineValue: 0 }]);
     expect(r.joins).toEqual([{ mediusWorldId: 7, joinType: 0, gamePassword: '' }]);
@@ -225,10 +310,128 @@ describe.skipIf(!HAVE)(`AUTOPLAY over the machine${HAVE ? '' : ' (no disc and no
     go(r, 'autoplay');
     r.press('CROSS', 4);
     await r.settle(SETTLED);
-    expect(r.autoplay).toEqual(['clear 10', 'set 1', 'list 999', 'clear 1']);
+    expect(r.autoplay).toEqual(['clear 10', 'set 1', 'list 100', 'clear 1']);
     expect([r.current(), r.joins.length, r.requests.filter((q) => q.op === 'join-channel').length]).toEqual([WORLD_OF_SOCOM, 0, 0]);
     expect(r.shown()).toBe(true);
-    expect((r.parts.current?.popup()?.popup.text.lines ?? []).map((l) => new TextDecoder().decode(Uint8Array.from(l.bytes)).trim()).join(' ')).toContain(r.loc.byId.get(803)!.split('.')[0]!.trim());
+    expect(popupText(r)).toContain(r.loc.byId.get(803)!.split('.')[0]!.trim());
+  });
+
+  it('a game found whose room join cannot start: #803 takes the kept popup\'s place, the menu stays', async () => {
+    const r = await menu(last([game('pick$~Alpha', 7)]), { joinFails: true });
+    go(r, 'autoplay');
+    r.press('CROSS', 4);
+    await r.settle(SETTLED);
+    expect([r.current(), r.joins.length, r.shown()]).toEqual([WORLD_OF_SOCOM, 0, true]);
+    expect(popupText(r)).toContain(r.loc.byId.get(803)!.split('.')[0]!.trim());
+  });
+});
+
+describe.skipIf(!HAVE)(`A08: AUTOPLAY's failed join on SOCOM II ONLINE (r0004)${HAVE ? '' : ' (no disc and no fixtures)'}`, () => {
+  const popup = (r: Rig): string => (r.parts.current?.popup()?.popup.text.lines ?? []).map((l) => new TextDecoder().decode(Uint8Array.from(l.bytes)).trim()).join(' ');
+  const pick = (): GameListEntry[] => last([game('pick$~Bravo', 7, { genericField1: 2, maxPlayers: 24 })]);
+  const noGame = (r: Rig): string => r.loc.byId.get(803)!.split('.')[0]!.trim();
+
+  it('the game refuses the join: its reason is shown for 2 seconds, then the menu is given back (FUN_002baca0 -> OnJoinRoomFailure)', async () => {
+    const r = await menu(pick(), { rig: { refuse: 'Closed clan game' } });
+    go(r, 'autoplay');
+    r.press('CROSS', 4);
+    await until(r, () => popup(r).includes('Closed clan game'));
+    expect(popup(r)).toContain('Closed clan game');
+    await r.settle(3 * SECOND);
+    expect([r.shown(), r.current()]).toEqual([false, WORLD_OF_SOCOM]);
+  });
+
+  it('a ban (-972) and a wrong password (-978): #803, no game found (the three added bindings, FUN_0039fa90)', async () => {
+    for (const status of [-972, -978]) {
+      const r = await menu(pick(), { rig: { joinGame: () => Promise.resolve({ status, mediusWorldId: 0 }) } });
+      go(r, 'autoplay');
+      r.press('CROSS', 4);
+      await until(r, () => r.joins.length > 0);
+      await r.settle(SECOND);
+      expect(popup(r), String(status)).toContain(noGame(r));
+      expect(r.current()).toBe(WORLD_OF_SOCOM);
+    }
+  });
+
+  it('a server that never answers: abort_join hides the popup (FUN_0025dd50), so the menu takes the pad again', async () => {
+    const r = await menu(pick(), { rig: { welcome: null } });
+    go(r, 'autoplay');
+    r.press('CROSS', 4);
+    await until(r, () => r.joins.length > 0);
+    await r.settle(5 * SECOND);
+    expect(r.shown()).toBe(true);                                                                          // #806, kept, while the join waits
+    await r.settle(45 * SECOND);
+    expect([r.shown(), r.current()]).toEqual([false, WORLD_OF_SOCOM]);
+  });
+
+  it('a full game: "Too many players" for 2 seconds, then the menu (FUN_002be260 D4:L170103-170132, reason 3; the port\'s room says it in its own words)', async () => {
+    const r = await menu(pick(), { rig: { refuse: 'The game is full.' } });
+    go(r, 'autoplay');
+    r.press('CROSS', 4);
+    await until(r, () => popup(r).includes('Too many players'), 10 * SECOND);
+    expect(popup(r)).toContain('Too many players');
+    await r.settle(3 * SECOND);
+    expect([r.shown(), r.current()]).toEqual([false, WORLD_OF_SOCOM]);
+  });
+
+  // SECOND-LOBBY: JOIN GAME's and CREATE GAME's scripts write `mp_x_sec_clock` 11 on the way in (P:L4611, P:L6127); AUTOPLAY's
+  // join_game (P:L3690-3731) does not, so the clock a HOST's launch left under 11 ran CountDown's locks in the next lobby.
+  it('SECOND-LOBBY: a host leaves the match it launched, then AUTOPLAY -- the next lobby has no countdown, BACK and its buttons its own', async () => {
+    let second = false;
+    const r = await menu(pick(), { rig: { viewLate: () => second, lobbyView: (id) => ({ seats: [seat(id, 'socomc', 'seal', { host: true }), seat(3, 'other', 'terrorist')], countdown: null, launched: false }) } });
+    const autoplay = async (): Promise<void> => { go(r, 'autoplay'); r.press('CROSS', 4); await until(r, () => r.current() === GAME_LOBBY); expect(r.current()).toBe(GAME_LOBBY); await r.settle(SETTLED); };
+    await autoplay();
+    const hosted = [seat(2, 'socomc', 'seal', { host: true }), seat(3, 'other', 'terrorist')];
+    r.commands.gameLobby({ seats: hosted, countdown: 3, launched: false });
+    await r.settle(2 * SECOND);
+    r.commands.gameLobby({ seats: hosted, countdown: null, launched: true });
+    await r.settle(SECOND);
+    expect([r.starts.length, r.valve('mp_x_sec_clock')! < 11]).toEqual([1, true]);
+    second = true;
+    r.m.menu.startDialog = 'dlgNetAbort.rdr';
+    r.m.states.switchTo(r.m.menu);
+    await until(r, () => r.current() === WORLD_OF_SOCOM && r.builds.at(-1) === WORLD_OF_SOCOM);
+    await r.settle(SETTLED);
+    if (r.shown()) r.press('CROSS', 10);
+    go(r, 'autoplay');
+    r.press('CROSS', 4);
+    await until(r, () => r.current() === GAME_LOBBY);
+    expect(r.valve('mp_x_sec_clock')).toBe(11);                                     // the clock by itself, before check_loop has run on
+    await r.settle(5 * SECOND);
+    expect([r.current(), r.starts.length, r.valve('mp_major_game_state'), r.valve('mp_x_sec_clock'), r.valve('NoTriangle'), r.node('CountDownFrame')!.visible]).toEqual([GAME_LOBBY, 1, 1, 11, 0, false]);
+  });
+
+  it('the game socket cannot be opened: the lobby goes back to state 11 (FUN_0027f740 D4:L133691-133695), so a second AUTOPLAY searches again', async () => {
+    let opens = false;
+    const r = await menu(pick(), { rig: { opens: () => opens } });
+    go(r, 'autoplay');
+    r.press('CROSS', 4);
+    await until(r, () => r.joins.length > 0);
+    await r.settle(5 * SECOND);
+    expect([r.shown(), r.current(), r.lobby.state()]).toEqual([false, WORLD_OF_SOCOM, 11]);
+    opens = true;
+    go(r, 'autoplay');
+    r.press('CROSS', 4);
+    await until(r, () => r.current() === GAME_LOBBY);
+    expect([r.joins.length, r.current()]).toEqual([2, GAME_LOBBY]);
+  });
+
+  it('JoinGame never answered: #803 and state 11, so the menu is not dead (JOIN_GAME_UNANSWERED_ADAPTATION)', async () => {
+    let answer = false;
+    const r = await menu(pick(), { rig: { joinGame: (q) => (answer ? Promise.resolve({ status: 0, mediusWorldId: q.mediusWorldId }) : Promise.reject(new Error('timed out'))) } });
+    go(r, 'autoplay');
+    r.press('CROSS', 4);
+    await until(r, () => r.joins.length > 0);
+    await r.settle(SECOND);
+    expect(popup(r)).toContain(noGame(r));
+    expect([r.current(), r.lobby.state()]).toEqual([WORLD_OF_SOCOM, 11]);
+    r.press('CROSS', 10);                                                  // #803 closed
+    expect(r.shown()).toBe(false);
+    answer = true;
+    go(r, 'autoplay');
+    r.press('CROSS', 4);
+    await until(r, () => r.current() === GAME_LOBBY);
+    expect(r.current()).toBe(GAME_LOBBY);
   });
 });
 

@@ -106,7 +106,8 @@ for (const size of [{ width: 390, height: 844 }, { width: 375, height: 667 }, { 
       expect(m.top).toBeGreaterThanOrEqual(0);
       expect(m.bottom).toBeLessThanOrEqual(m.vh + 1);
       expect(Math.abs(m.top - (m.vh - m.bottom)), 'centred: the same room over and under it').toBeLessThan(3);
-      expect(m.bar).toBe('none');
+      // `thin`, was `none`: the accepted sheet's own bar (LATER 2966). A phone lays it over the content, so it still takes no room:
+      expect(m.bar).toBe('thin');
       expect(m.barW, 'no scrollbar drawn beside it').toBeLessThanOrEqual(2);   // its 1px border each side
       if (m.scrolls) expect(m.h, 'it scrolls only once it fills the room (the safe areas or 12px each side)').toBeGreaterThanOrEqual(m.vvh - 2 * 12 - 2);
       // the password field, tapped, is in the dialog's view

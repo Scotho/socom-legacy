@@ -51,7 +51,11 @@ export const packMethod=(v:unknown):v is string=>typeof v==='string'&&v.length>0
 export const packScale=(v:unknown):v is PackScale=>(PACK_SCALES as readonly unknown[]).includes(v);
 const edge=(n:unknown,max:number):n is number=>integer(n,1,max)&&(Number(n)&(Number(n)-1))===0;
 export async function sha256(bytes:Uint8Array):Promise<string>{
-  const digest=await crypto.subtle.digest('SHA-256',bytes.slice().buffer as ArrayBuffer);
+  // Avoid copying a whole decoded texture again before Web Crypto takes its snapshot.
+  // Preserve the selected range for sliced inputs and copy shared backing stores.
+  const data=bytes.buffer instanceof ArrayBuffer&&bytes.byteLength===bytes.buffer.byteLength
+    ? bytes.buffer : new Uint8Array(bytes).buffer;
+  const digest=await crypto.subtle.digest('SHA-256',data);
   return Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
 }
 function canonical(value:unknown):unknown {

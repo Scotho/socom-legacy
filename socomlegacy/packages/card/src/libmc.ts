@@ -13,7 +13,8 @@
  *
  * What the stub does that this does not: the stub's commands return 0 and leave their result for `sceMcSync`; here
  * each command returns its result too (the caller's convenience, not the original's) and leaves it for `sync()` as the
- * stub does; no busy state is modelled, so `sync()` never answers 0 ("still running"). Guest
+ * stub does; no busy state is modelled, so `sync()` never answers 0 ("still running") -- the card's timing is the
+ * recomp's instant answers by the owner's ruling (H20, 2026-12-13, R2503; OPT-06: no latency model per command). Guest
  * memory (a table address, a buffer) does not exist here: a Read answers the count and the file's JSON, a Write takes
  * a count and, optionally, the file's new JSON (R7: the card's contents are ours, the sizes the original's).
  *
@@ -178,7 +179,7 @@ export class Libmc {
   private lastResult = 0;
   private pending = false;
 
-  constructor(private readonly slots: CardSlots, options: LibmcOptions) {
+  constructor(private slots: CardSlots, options: LibmcOptions) {
     this.log = options.log;
     this.trace = options.trace ?? false;
     this.now = options.now ?? (() => Date.now());
@@ -205,6 +206,31 @@ export class Libmc {
     this.pending = false;
     if (this.trace) this.log(`[MC] Sync cmd=${this.lastCmd} result=${this.lastResult}`);
     return { ret: 1, cmd: this.lastCmd, result: this.lastResult };
+  }
+
+  /**
+   * CARD_SAVE_STORED_ONCE_ADAPTATION (`@s2u/ui` `cardCommands`; not libmc's): the commands `body` gives on `port`'s card
+   * run on a memory copy of the slots (`CardSlots.stage`), this object's folder, handles and Sync as ever, and what they
+   * leave is stored as one write. False when the browser refused that write, or another tab's save came between: the
+   * stored card is then as it was, byte for byte. A body that throws stores nothing. A card with nothing to store (none
+   * in the slot, a damaged record) is true: its commands have answered for it.
+   */
+  atOnce(port: number, body: () => void): boolean {
+    const st = port === 0 || port === 1 ? this.ports[port] : undefined;
+    if (!st) { body(); return true; }
+    const real = this.slots;
+    const seen = st.seen;
+    const stage = real.stage();
+    let stored: CardResult<void> | undefined;
+    this.slots = stage.slots;
+    try {
+      body();
+      stored = stage.commit(port === 0 ? 1 : 2);
+    } finally {
+      this.slots = real;
+      if (stored?.ok) { const read = this.slot(port).read(); st.seen = { rev: revOf(read), sig: sigOf(read) }; } else st.seen = seen;
+    }
+    return stored.ok || (stored.failure.kind !== 'write-failed' && stored.failure.kind !== 'changed');
   }
 
   // ---- the card ----

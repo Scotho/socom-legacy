@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { RENEW_EVERY_MS_ADAPTATION } from '../src/connectHost';
 import { createPrototypeLobbySession } from '../src/xboxPrototype/lobbySession';
 
 const BASE = 'https://experiment.example';
@@ -36,6 +37,9 @@ async function listed(session: ReturnType<typeof createPrototypeLobbySession>) {
 }
 afterEach(async () => { await Promise.all(sessions.splice(0).map(s => s.close())); vi.useRealTimers(); });
 
+/** fetch's mode that sends the cookies. */
+const INCLUDE = 'include' as const;
+
 describe('experiment-only authenticated lobby session', () => {
   it('uses a separate account session and the selected existing game, without creating a room', async () => {
     const { session, calls } = rig();
@@ -43,14 +47,24 @@ describe('experiment-only authenticated lobby session', () => {
     expect(await session.games()).toEqual([{ id: 3, name: 'Test room', map: 'MP71', players: 1 }]);
     expect(await session.join(3, 'MP71')).toEqual({ url: 'wss://experiment.example/ws', name: 'RendererTest', map: 'MP71', game: { id: 3, ticket: TICKET } });
     expect(calls.some(c => c.path === '/lobby/create-game')).toBe(false);
-    expect(calls[0]?.body).toEqual({ name: 'RendererTest', password: PASSWORD, savePassword: false });
-    for (const call of calls) { expect(call.init.credentials).toBe('omit'); expect(call.init.cache).toBe('no-store'); }
+    expect(calls[0]?.body).toEqual({ name: 'RendererTest', password: PASSWORD, savePassword: false, rolling: true });
+    for (const call of calls) { expect(call.init.credentials).toBe(call.path === '/account/login' ? INCLUDE : 'omit'); expect(call.init.cache).toBe('no-store'); }
     expect(JSON.stringify(session)).not.toContain(PASSWORD);
     expect(JSON.stringify(session)).not.toContain(TICKET);
     await session.close();
     expect(calls.slice(-2).map(c => c.path)).toEqual(['/lobby/leave-game', '/account/logout']);
     expect(calls.slice(-2).map(c => c.init.keepalive)).toEqual([true, true]);
     expect(calls.at(-1)?.body).toEqual({ ticket: TICKET });
+  });
+
+  it('ROLLING-SIGN-IN: an open session renews its sign-in once an hour, with the cookies; a refusal never ends it', async () => {
+    vi.useFakeTimers();
+    const { session, calls } = rig(c => (c.path === '/account/renew' ? new Response(null, { status: 403 }) : undefined));
+    await session.login('RendererTest', PASSWORD);
+    await vi.advanceTimersByTimeAsync(RENEW_EVERY_MS_ADAPTATION * 2 + 120_000);
+    const renewals = calls.filter(c => c.path === '/account/renew');
+    expect(renewals.map(c => [c.init.credentials, c.body])).toEqual([[INCLUDE, { ticket: TICKET }], [INCLUDE, { ticket: TICKET }]]);
+    expect(calls.some(c => c.path === '/account/logout')).toBe(false);
   });
 
   it('only registers when explicitly requested, and preserves a refused account status without secrets', async () => {
@@ -73,15 +87,14 @@ describe('experiment-only authenticated lobby session', () => {
     for (const m of [plain, withReason]) expect(m).not.toMatch(/status|-972/);
   });
 
-  // LATER 2061, Codex's FAIL: a refused HTTP answer (429 when rate limited) reads as the modern panel reads it -- the body's
-  // Medius status when carried, else MediusFail (ACCOUNT_HTTP_REFUSAL_ADAPTATION) -- never '/account/login: HTTP 429'.
+  // LATER 2061, Codex's FAIL: a rate-limited answer never shows '/account/login: HTTP 429'. PSYNC-2 (LATER 3237 (3)): it says
+  // too many tries, whatever status its body carries, never a wrong password.
   it('a rate-limited sign-in (HTTP 429) shows the panel words, never the HTTP code', async () => {
     const said = async (body: unknown) => {
       const { session } = rig(c => c.path === '/account/login' ? json(body, 429) : undefined);
       return session.login('RendererTest', PASSWORD).then(() => '', (e: Error) => e.message);
     };
-    expect(await said({})).toBe('Sign-in failed. Try again');                       // no status carried: MediusFail
-    expect(await said({ status: -978 })).toBe('Wrong password');                     // a status carried: its words
+    for (const body of [{}, { status: -978 }]) expect(await said(body)).toBe('The server is not taking more tries right now. Wait a few minutes, then try again.');
     for (const m of [await said({}), await said({ error: 'slow down' })]) expect(m).not.toMatch(/HTTP|429|slow down/);
   });
 

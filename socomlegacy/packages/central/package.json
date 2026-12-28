@@ -1,0 +1,25 @@
+{
+  "name": "@s2u/central",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local accounts, lobby and game services for the public multiplayer stack.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "tsx src/publicMain.ts"
+  },
+  "dependencies": {
+    "@s2u/archive": "*",
+    "@s2u/scene": "*",
+    "@s2u/ui": "*",
+    "@resvg/resvg-wasm": "^2.6.2",
+    "hash-wasm": "^4.12.0",
+    "wawoff2": "^2.0.1",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.12"
+  }
+}

@@ -1,3 +1,4 @@
+import { isMapVariant, type MapVariant } from '@s2u/archive/mapNames';
 import type { ServerEvent } from '../../../viewer/src/sim';
 import { TICK_HZ, type MatchStats, type ScoreRow } from '../../../viewer/src/net/protocol';
 import { DEATH_CAUSE } from '../../../viewer/src/net/deaths';
@@ -36,7 +37,7 @@ import type { HandOver, RoomMatchResult, RoomRoundResult } from './roomResults';
 export const MATCH_EVENTS_PER_ROUND_MAX_ADAPTATION = 500;
 
 /**
- * LCM-6a (a product adaptation, the owner's "can we do assists??"; the original keeps none): the least health an enemy
+ * LCM-6a (a product adaptation; the original keeps none): the least health an enemy
  * must have taken from a victim in one life for an assist at that victim's death -- any health at all.
  */
 export const ASSIST_MIN_DAMAGE_ADAPTATION = 1;
@@ -60,7 +61,7 @@ export const MATCH_DAMAGE_PART_MANY_ADAPTATION = PARTS;
  * record's own bound, 256 KiB less 4 KiB, kept under the two bounds it travels through: the supervisor's pipe
  * (`pipe.ts` `PIPE_MATCH_RECORD_MAX_BYTES`, `parseUp` refuses a part past it) and the host's link to central
  * (`host/src/link.ts` `CONTROL_MAX_MESSAGE_BYTES`, its envelope `{ v, ...part }` a few bytes more). Neither is imported
- * here (the public export keeps this file and leaves `host/` and `pipe.ts` out); `test/matchRecordDamage.test.ts` pins
+ * here; `test/matchRecordDamage.test.ts` pins
  * this under both with margin. A part past it drops its oldest damage events until it fits, each counted in
  * `damageDropped` -- a reader sees the count, never a silent cut.
  */
@@ -89,7 +90,7 @@ export interface MatchRecordOpen {
    * variant (`RoomOptions.variant`, DAY-7b) beside `map`, which stays the stem; absent for a plain room. Additive: central
    * keeps it as `settings.variant` only for a `MAP_VARIANTS` pair (`central/src/stats/matchRecords.ts`).
    */
-  variant?: 'day' | 'night';
+  variant?: MapVariant;
 }
 export interface MatchRecordRound {
   t: 'matchRecord'; part: 'round'; game: number; match: MatchRecordOpen['match'];
@@ -174,7 +175,7 @@ export const MATCH_ROUND_REASONS_ADAPTATION = ['elimination', 'rescue', 'hostage
 export const sideNumber = (team: 'seal' | 'terrorist'): number => (team === 'seal' ? 0 : 1);
 
 /** DAY-VARIANT-STATS: the open's `variant`, absent for a plain room. */
-const variantOf = (v: 'day' | 'night' | null): { variant?: 'day' | 'night' } => (v === 'day' || v === 'night' ? { variant: v } : {});
+const variantOf = (v: MapVariant | null): { variant?: MapVariant } => (isMapVariant(v) ? { variant: v } : {});
 
 /** What the recorder asks of the game it records (`game.ts` `matchSource`; a test's fake). */
 export interface RoomStreamSource {
@@ -184,7 +185,7 @@ export interface RoomStreamSource {
   match(): { serial: number; startedAt: number };
   map(): string;
   /** DAY-VARIANT-STATS: the room's map variant (`RoomOptions.variant`), or null for a plain room; absent, none. */
-  variant?(): 'day' | 'night' | null;
+  variant?(): MapVariant | null;
   gameType(): number;
   settings(): MatchRecordOpen['settings'];
   lobbyName(): string;
@@ -193,6 +194,8 @@ export interface RoomStreamSource {
   accountOf(id: number): string | null;
   /** The players seated now (the lobby's, in join order). */
   seats(): { id: number; name: string; team: 'seal' | 'terrorist'; bot?: boolean }[];
+  /** Whether a seat's player was gone before the match started and isn't back (`Room.goneSinceLobby`): not in the record. */
+  gone?(id: number): boolean;
   now(): number;
 }
 
@@ -577,6 +580,9 @@ export class MatchRecorder {
     }
   }
 
+  /** A seat of the room that is not in the match (`RoomStreamSource.gone`). */
+  private gone(id: number): boolean { return this.room.gone?.(id) === true; }
+
   private matchId(): MatchRecordId {
     if (this.id) return this.id;
     const m = this.room.match();
@@ -651,12 +657,12 @@ export class MatchRecorder {
       case 'abandoned': this.onAbandoned?.(); this.forgetAssists(); return;   // WM-DATA (a): after its close, as the room's rows
       case 'roundOver':
         this.over = { round: ev.round, winner: ev.winner, tick };
-        this.takeStats(Object.entries(ev.stats ?? {}).map(([id, stats]) => ({ id: Number(id), stats })));
+        this.takeStats(Object.entries(ev.stats ?? {}).map(([id, stats]) => ({ id: Number(id), stats })).filter((s) => !this.gone(s.id)));
         return;
       case 'score':
-        this.rows = ev.rows.map((r) => ({ ...r }));
-        if (this.rosterDue) { this.rosterDue = false; this.roster = new Set(ev.rows.map((r) => r.id).filter((id) => !this.ghosts.has(id))); }
-        for (const r of ev.rows) { if (r.bot === true) this.bots.add(r.id); this.totalsOf(this.seatOf(r.id)).row = { ...r }; }
+        this.rows = ev.rows.filter((r) => !this.gone(r.id)).map((r) => ({ ...r }));
+        if (this.rosterDue) { this.rosterDue = false; this.roster = new Set(this.rows.map((r) => r.id).filter((id) => !this.ghosts.has(id))); }
+        for (const r of this.rows) { if (r.bot === true) this.bots.add(r.id); this.totalsOf(this.seatOf(r.id)).row = { ...r }; }
         this.noteJoiners(this.rows);                                     // PR #753 F1: a joiner as they first appear (its CPU mark read)
         return;
       default:
@@ -738,7 +744,7 @@ export function matchRecording(source: RoomStreamSource, send: (part: MatchRecor
     },
     onRoundOver(report: RoundOverReport): void {
       guard(() => {
-        if (!recorder.isOpen) return;
+        if (!recorder.isOpen || report.notBegun) return;               // LATER 3320: a round that never began is no row; the abandon closes
         if (report.emptied === true) recorder.takeStats(report.seats);  // PR #753 fourth pass: no roundOver for an emptied round
         const decided = report.results?.find((r): r is RoomRoundResult => r.kind === 'round')?.winner;
         send(recorder.round(report.round, report.emptied === true, decided, report.respawn));

@@ -12,7 +12,7 @@
  */
 import type { MatchBlock, Side } from './accountStats';
 import type { PageKind } from '../../../viewer/src/net/protocol';
-import type { RatingSeat, RoundResult } from './rating';
+import type { PostingRound, RatingSeat, RoundResult } from './rating';
 
 /**
  * JOIN_IN_PROGRESS_MARK_READING (research 264 §1, §6; research 155 §2.1, §8): a seat "joined the game in progress" when
@@ -61,6 +61,8 @@ export type LeaveCost = 'none' | 'counted';
  * on the others, +0xfd1 by `FUN_002bef60` D:L162534, which the calculator skips, D:L76717), so `roundResultOf` leaves
  * him out (`'none'`); its `'counted'` branch stays the owner's other option for the round. The original's leaver folds
  * nothing (`FUN_00223970` runs the fold at the game over only, D:L76078-76082): the kept match is the owner's departure.
+ * OT.R293 (the owner, 2026-12-24) narrows the round's half: who leaves after a round was decided is in that round's rating as
+ * if he had stayed (`Room.withLeftDecided`), its 15 in round 1 included, and in no later one's.
  */
 export const LEAVE_COST_OWNER = 'the match kept' as const;
 
@@ -79,6 +81,12 @@ export interface MatchId { room: number; serial: number; startedAt: number }
 export interface RoomRatingSeat extends Omit<RatingSeat, 'rating'> {
   account: number;
   left?: true;
+  /**
+   * LATER 1781 (b) (research 261 s8.7, `RATING_JOIN_MARK_READING`): the join mark as a number -- the rounds completed when
+   * the room seated the seat in progress, -1 when not in progress (`joinMarkOf`). The room always sets it; absent only on a
+   * result from an older host build, whose match then takes no ante (`anteCarried`, `RATING_HISTORY_ABSENT_ADAPTATION`).
+   */
+  joinMark?: number;
 }
 
 /**
@@ -86,8 +94,8 @@ export interface RoomRatingSeat extends Omit<RatingSeat, 'rating'> {
  * rounds played (game +0x11c), each side's round wins (+0x120 / +0x124), the winner (+0x128; null none), and each seat on
  * a side in the room's order. `respawn`: a respawn room's round, which the rating's caller skips (the round's rating has
  * the fold's two conditions, D:L75798; research 261 §3). `emptied`: the round a leave emptied a side of, handed over
- * before the room abandons it (research 169 §4.2) -- the wins as they stand, its winner the decided one, else the side
- * still seated.
+ * before the room abandons it (an unpublished note) -- the wins as they stand, its winner the side still seated -- or the
+ * round that never began, a side empty at its start (`Room.reportNotBegun`): no winner.
  */
 export interface RoomRoundResult extends Omit<RoundResult, 'seats'> {
   kind: 'round';
@@ -96,6 +104,13 @@ export interface RoomRoundResult extends Omit<RoundResult, 'seats'> {
   respawn: boolean;
   emptied: boolean;
   seats: RoomRatingSeat[];
+  /**
+   * LATER 1781 (b) (research 261 s8.7, `RATING_MATCH_OVER_STATE_READING`): the round that ended the match (`Room.endRound`'s
+   * `matchOver`; never a round a leave emptied) -- the round whose posting takes r0004's +15. The room always sets it;
+   * absent only on a result from an older host build, whose match then takes no ante (`anteCarried`,
+   * `RATING_HISTORY_ABSENT_ADAPTATION`).
+   */
+  matchOver?: boolean;
 }
 
 /**
@@ -141,16 +156,11 @@ export interface RoomMatchResult {
 export type HandOver = RoomRoundResult | RoomMatchResult;
 
 /**
- * SVC-23b's read-outs for a seat and its round (research 169 §4.2; the roadmap's OT.R22 note on SVC-12d): the shots and
+ * SVC-23b's read-outs for a seat and its round (an unpublished note; the roadmap's OT.R22 note on SVC-12d): the shots and
  * hits (`HIT_COUNT_READING`'s), the hits by the part met (`PART`'s numbers; -1 a shotgun's shell, whose pellets meet
  * several), the requests the room refused by why (`dropped`'s key, the seat's own), the steps in which it ran more than
  * one command (a burst drawn on the credit a stall saved, `CREDIT_MAX`), the commands run, and whether one of them
- * carried input (the idle kick's test). No judgement: a flag is SVC-23b's.
- *
- * SVC-23b (research 264 §5): `burstSizes` -- those steps counted by how many commands each ran (`{ 2: 40, 31: 1 }`), so a
- * flag can tell a stall-and-burst (a step of many commands after a silence) from an honest line's jitter (steps of two
- * or three), which `bursts` alone cannot: an honest page's 400 ms hiccup is 24 commands in a step (HARD-ROUND's
- * `FIRE_STALL_CREDIT_TICKS` and its jitter), a lag switch's second 60.
+ * carried input. No judgement.
  */
 export interface SeatSignals {
   seat: number;
@@ -162,7 +172,7 @@ export interface SeatSignals {
   burstSizes: Record<number, number>;
   commands: number;
   input: boolean;
-  /** SEC-F1 (OT.R98 step 1): the accepted rounds' offsets from the cone's centre (`ShotCentring`); absent before the first. */
+  /** An instrument of the server's; absent before the first. */
   centring?: ShotCentring;
   /**
    * SIMDROP-INSTR (sim drop #3; an instrument with no original, it changes nothing judged): the page's health. Optional
@@ -198,11 +208,7 @@ export interface SeatSignals {
    * round -- each command's first copy queued at intake (`Room.binary`, beside `noteArrival`), apart from `commands`, the
    * commands it ran -- and `wallMs`, the seat's wall time in the round on the room's clock (`RoomOptions.now`), from the
    * round's start or the seat's seating, the later, to the report, in ms, rounded. `commandsReceived / (wallMs / 1000) /
-   * TICK_HZ` is the seat's commands per real second over the page's 60 (1.0 real time; central's `commandRate`). A
-   * number is received once, however many copies come (an unsynced page's flood cut, `Room.receivedFloor`). The wall time
-   * runs on while the seat is away or parked (a reconnect's `handBack` keeps the same seat): it can only lower the ratio
-   * (60 s away of 180 s reads about 0.67 at real time), never make a page look fast. Both absent for a seat that sent
-   * nothing this round, and from a host of an older build.
+   * TICK_HZ` is the seat's commands per real second over the page's 60 (1.0 real time). Both absent for a seat that sent nothing this round, and from a host of an older build.
    */
   commandsReceived?: number;
   wallMs?: number;
@@ -227,7 +233,7 @@ export interface SeatSignals {
    * LATER 2031 (an instrument with no original, the product track): the seat's page kind, its hello's `page`
    * (`Room.clientPageOf`): 'lite' when the page CHOSE the lightweight match at the hello -- it still says 'lite' if the Lite
    * chunk then failed to load and the page fell back to the standard engine -- else 'standard'. Absent from an older
-   * page, the room's own bots and the Forge's NPCs, or an unbuilt page, and from a host of an older build. Read by nothing judged or flagged.
+   * page, the room's own bots and the Forge's NPCs, or an unbuilt page, and from a host of an older build.
    */
   page?: PageKind;
   /**
@@ -246,10 +252,14 @@ export interface SeatSignals {
   /**
    * NCW-2 B-trade (the review's F1; an instrument, it changes nothing judged): the dead shooter's rounds this round the
    * room took into the trade window (`Room.tradeFrame`) -- decided, and refused (each also in `refused` under
-   * `fire: trade: <reason>`). Absent before the seat's first. Central's reader (`hostResults.ts` `readSignals`) keeps
-   * only the members it names, so it does not store this one yet.
+   * `fire: trade: <reason>`). Absent before the seat's first.
    */
   trade?: { decided: number; refused: number };
+  /**
+   * JUMP-POP's hearing window (`Room.unpoppedTakes`; an unpublished note; an instrument, it changes nothing judged and goes
+   * to no page): counts of this round's. (The rest is not published.)
+   */
+  unheardPop?: { windows: number; full: number; taken: number };
 }
 
 /**
@@ -315,7 +325,7 @@ export function shownMissOf(rays: readonly RewindRay[]): boolean {
  * NCW-17 (an instrument's bands, no game value: an adaptation, research 223 §4): the claim's lead over the picture
  * (`viewTick - shownTick`) in whole ticks at `TICK_HZ` 60 -- `0` the claim on the picture (two snapshots bracket the view
  * tick, or the gap shorter than the page's interpolation); then bands up to 2, 4, 8 and 12 ticks (the scored rewind's
- * floor, `MAX_REWIND_MS` 12 ticks), 24 (Benny's 500 ms gap; since NCW-2 B-bound also the ceiling of a seat's cap,
+ * floor, `MAX_REWIND_MS` 12 ticks), 24 (a 500 ms gap; since NCW-2 B-bound also the ceiling of a seat's cap,
  * `REWIND_CEILING_MS_ADAPTATION`) and past it. A lead of 13-24 is clamped only for a seat whose cap is below it (a seat
  * under about 50 ms round trip, or with no measure, has 12): the band does not say which. Seven `/metrics` series.
  */
@@ -426,18 +436,14 @@ export function rttSummary(samples: readonly number[]): RttSummary | undefined {
 }
 
 /**
- * SEC-F1 (OT.R98 step 1; product track: a detection statistic with no original -- it decides nothing and changes no game
- * value): a seat's accepted rounds in the round, each read as its offset from the centre of the cone the room ran at its
- * command, over the cone's half side (`../../../viewer/src/net/shotCone` `centringOf`: 0 the centre, 1 the edge) --
- * their count, their mean, and the share of them under `CENTRED10_FRACTION`. The page's own sample (`perturb`) has the
- * mean 1/2 and a tenth under 0.1 (`HONEST_CENTRING_MEAN`); a page that sends the cone's centre, ~0 and ~all. Central's
- * `shot-centring` flag reads it (`../../../central/src/stats/signals.ts`).
+ * An instrument of the server's with no original: it decides nothing and changes no game value. Running means over a seat's
+ * accepted rounds in the round (`../../../viewer/src/net/shotCone` `centringOf`).
  */
 export interface ShotCentring { rounds: number; mean: number; centred10: number }
-/** SEC-F1: the offset under which a round counts as centred (`ShotCentring.centred10`): the statistic's own definition. */
+/** The instrument's own definition (`ShotCentring.centred10`). */
 export const CENTRED10_FRACTION = 0.1;
 
-/** SEC-F1: one accepted round's offset (`centringOf`, in [0, 1]) taken into the seat's round statistic. */
+/** One round taken into the running means. */
 export function noteCentring(s: { centring?: ShotCentring }, offset: number): void {
   const c = s.centring ?? (s.centring = { rounds: 0, mean: 0, centred10: 0 });
   c.rounds++;
@@ -481,6 +487,8 @@ export interface RoundInput {
   winner: Side | null;
   seats: readonly RoomRatingSeat[];
   leavers: readonly RoomRatingSeat[];
+  /** LATER 1781 (b): the round ended the match (`RoomRoundResult.matchOver`); absent, not over. */
+  matchOver?: boolean;
 }
 
 /** The round's result: the seats now and, under `'counted'` (the owner's other option for the round), the round's leavers. */
@@ -490,12 +498,51 @@ export function roundResultOf(input: RoundInput, leaveCost: LeaveCost = 'none'):
     kind: 'round', match: { ...input.match }, round: input.round, respawn: input.respawn, emptied: input.emptied,
     roundsPlayed: input.round, sealRoundWins: input.wins.seal, terroristRoundWins: input.wins.terrorist, winner: input.winner,
     seats: [...input.seats.map((s) => ({ ...s })), ...leavers],
+    matchOver: input.matchOver === true && !input.emptied,
   };
 }
 
-/** SVC-07's step before `ratingsAfterRound`: each seat given its stored rating -- the one input the room cannot know. */
-export function withRatings(result: RoomRoundResult, ratingOf: (account: number) => number): RoundResult {
-  return { ...result, seats: result.seats.map((s) => ({ ...s, rating: ratingOf(s.account) })) };
+/**
+ * LATER 1781 (b) (research 261 s8.7, `RATING_JOIN_MARK_READING`; research 155 s2.1): a seat's join mark -- -1 when the room
+ * did not seat it in progress (`JOIN_IN_PROGRESS_MARK_READING`), else the rounds completed when it did, as the original's
+ * writer stores the rounds played (`FUN_002c2290` D4:L171953-171958; r0001 `FUN_002c06a0` D:L163205-163210), which the
+ * master counts up at the round's end (D4:L159215, beside the round-over state at D4:L159229) -- so a seat seated in a
+ * round in play (the room's `play`, `expired` or `decided`) takes that round's number less one, and one seated between
+ * rounds the rounds ended. That the room's `decided` hold is still the original's round in play is a reading of the same
+ * lines (the counter beside the state-4 write), not measured.
+ */
+export function joinMarkOf(joinedInProgress: boolean, roundsCompleted: number): number {
+  return joinedInProgress ? Math.max(0, roundsCompleted | 0) : -1;
+}
+
+/**
+ * RATING_HISTORY_ABSENT_ADAPTATION (LATER 1781; the controller's ruling R307, correcting R305 (5); product track, a reader's
+ * handling of an older build with no original): the ante needs to know whether the round ended the match and, for a seat
+ * that joined in progress, the round it joined at (its mark). A round report from a host build older than this one carries
+ * neither, and no value is guessed for them. Such a report is RATED EXACTLY AS LIVE -- r0001's per-round result
+ * (`ratingsAfterRound`), no ante, no floor or cap change -- never left unrated, so no operator's ranked games go unrated
+ * during a roll-out. A match is all or nothing on its FIRST report (central's `ResultsWorker` remembers it per match): one
+ * whose round-1 report lacked the members takes no ante for the whole match, though a later report carries them, so no
+ * seat pays a -15 a host's build keeps it from getting back; and a later report lacking them in an ante match closes its
+ * ante at once, each seat in it that paid repaid +15 on that round (Codex's review F1; central's paid set).
+ */
+export const RATING_HISTORY_ABSENT_ADAPTATION = 'rated as live' as const;
+
+/** LATER 1781 (R307): the report carries what the ante needs -- `matchOver`, and a mark for every seat joined in progress. */
+export function anteCarried(result: RoomRoundResult): boolean {
+  return typeof result.matchOver === 'boolean' && result.seats.every((s) => !s.joinedInProgress || s.joinMark !== undefined);
+}
+
+/**
+ * SVC-07's step before the rating (`ratingsPosted`, LATER 1781; `ratingsAfterRound` for the calculator alone): each seat
+ * given its stored rating -- the one input the room cannot know. The ante is posted only for a report that carries its
+ * members (`anteCarried`); a seat not in progress with no mark is -1 (`FUN_002c2290`, the mark of a seat not joined late).
+ */
+export function withRatings(result: RoomRoundResult, ratingOf: (account: number) => number): PostingRound & RoundResult {
+  return {
+    ...result, matchOver: result.matchOver === true,
+    seats: result.seats.map((s) => ({ ...s, rating: ratingOf(s.account), joinMark: s.joinMark ?? -1 })),
+  };
 }
 
 /**

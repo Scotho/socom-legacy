@@ -11,6 +11,7 @@ import type { HeldBand } from '../heldBand';
 import { lodPlacements, type PrototypeLod } from './lod';
 import type { WorldPlacementSpec } from './worldPlacement';
 import { BOMB_MODEL_READING } from '../bombPage';
+import { under } from '../mapMeta';
 
 /** Experimental browser instrument, not the production world renderer or simulation. */
 export interface PrototypeDraw {
@@ -31,12 +32,12 @@ export interface PrototypeDraw {
 export const PROTOTYPE_BONE_LIMIT_ADAPTATION = 48;
 export const PROTOTYPE_OMISSIONS = [
   'Base team bodies only; complete remote poses, character variants, targeting and threat indicators remain incomplete',
-  'Scope/fire-mode controls, masks, bomb controls and traversal are connected but need rendered validation; night/thermal lens colors, pickups, grenades, other equipment and remaining objectives are incomplete',
+  'Scope/fire-mode controls, masks, bomb controls, traversal and weapon pickups are connected but need complete match validation; night/thermal lens colors, grenades, other equipment and remaining objectives are incomplete',
   'Seamless map changes and resuming an existing combat seat remain unsupported; a clean logout and fresh join are separate checks',
   'Primary/sidearm, round-screen and sound integration still needs complete match and physical console testing',
   'Effect particles, effect models (muzzle flashes, casings), their sounds and the weather are drawn; effect lights, bullet marks and footprints are not',
   'No water reflections, detail passes or character shadows',
-  'Door/gate collision and scene visibility/opacity/UV follow shared rules; moving cranes/facade attachments, gate handle animation/sounds, scene particles and engine grid ordering remain incomplete',
+  'Door/gate collision, gate handles and their sounds, and scene visibility/opacity/UV follow shared rules; moving cranes/facade attachments, scene particles and engine grid ordering remain incomplete',
   'Raw path culls static off-screen batches and shares current distance/fade rules; production grid/order and full picture parity remain owed',
   'Approximate transparent ordering; visual parity is not established',
   // XBOX-INTEGRATE's review (2026-11-20, findings 2, 3, 5): omissions the list did not name.
@@ -49,6 +50,20 @@ export function prototypeDraws(map: LoadedMap, body: LoadedBody | readonly Loade
   for (const model of models) if (model.parts.length > PROTOTYPE_BONE_LIMIT_ADAPTATION) throw new Error('Prototype bone limit exceeded');
   const out: PrototypeDraw[] = [];
   const origin = new Matrix4().makeTranslation(...map.origin);
+  // SCENE-REGION-GATE (`../regionCull`; research 436 s10): the chain of the deepest gated held node a placement lies under
+  // (`MapMeta.motion.regionGated`), which its `worldPlacement` tests against the camera's mask; a draw under none carries
+  // no `gates` at all, so every draw of a map without such a node is as it was.
+  const regionGated = map.meta?.motion?.regionGated ?? [];
+  const gateOf = (path: string | undefined): readonly number[] | undefined => {
+    let deepest: (typeof regionGated)[number] | undefined;
+    if (path) for (const g of regionGated) if (under(path, g.path) && (!deepest || g.path.length > deepest.path.length)) deepest = g;
+    return deepest?.flags;
+  };
+  const gatesOf = (paths: readonly (string | undefined)[]): { gates?: (readonly number[] | undefined)[] } => {
+    if (regionGated.length === 0) return {};
+    const gates = paths.map(gateOf);
+    return gates.some(Boolean) ? { gates } : {};
+  };
   const add = (mesh: { positions: Float32Array; normals: Float32Array | null; uvs: Float32Array; colors?: Float32Array | null;
     indices: Uint32Array; textureName: string | null; fog: boolean; cull?: boolean; vertexAlpha?: boolean },
     model: Matrix4, lit: boolean, order: number, extra: Partial<PrototypeDraw> = {}) => {
@@ -56,8 +71,8 @@ export function prototypeDraws(map: LoadedMap, body: LoadedBody | readonly Loade
     out.push({ positions: mesh.positions, normals: mesh.normals, uvs: mesh.uvs, colors: mesh.colors ?? null, indices: mesh.indices,
       textureName: mesh.textureName, spec, state: drawState(spec, false), model, lit, skinned: false, actor: false, modelIndex: 0, order, ...extra });
   };
-  for (const part of map.world) add(part, origin, part.lit, part.order, { scroll: part.scroll,
-    world: { path: part.switchPath, scrollPath: part.scrollPath, alternate: part.alternate } });
+  for (const part of map.world) add(part, part.movePath ? origin.clone() : origin, part.lit, part.order, { scroll: part.scroll,
+    world: { path: part.switchPath, movePath: part.movePath, scrollPath: part.scrollPath, alternate: part.alternate, ...gatesOf([part.movePath]) } });
   const placements = lodPlacements(map.props);
   for (const prop of map.props) {
     const lods = placements.get(prop);
@@ -68,13 +83,13 @@ export function prototypeDraws(map: LoadedMap, body: LoadedBody | readonly Loade
         for (let i = 0; i < prop.matrices.length; i += 16) {
           const placed = origin.clone().multiply(new Matrix4().fromArray(prop.matrices, i));
           add(part, placed, part.lit, part.order, { facade: prop.facade, scroll: part.scroll,
-            world: { path: prop.paths?.[i / 16], alternate: prop.alternate } });
+            world: { path: prop.paths?.[i / 16], movePath: prop.paths?.[i / 16], alternate: prop.alternate, ...gatesOf([prop.paths?.[i / 16]]) } });
         }
       } else if (lods) lods.forEach((lod, i) => add(part, origin, part.lit, part.order,
         { instances: prop.matrices.subarray(i * 16, (i + 1) * 16), scroll: part.scroll, lod,
-          world: { paths: prop.paths?.slice(i, i + 1), alternate: prop.alternate } }));
+          world: { paths: prop.paths?.slice(i, i + 1), alternate: prop.alternate, ...gatesOf([prop.paths?.[i]]) } }));
       else add(part, origin, part.lit, prop.order, { instances: prop.matrices, scroll: part.scroll,
-        world: { paths: prop.paths, alternate: prop.alternate } });
+        world: { paths: prop.paths, alternate: prop.alternate, ...gatesOf(prop.paths ?? []) } });
     }
   }
   models.forEach((body, modelIndex) => {

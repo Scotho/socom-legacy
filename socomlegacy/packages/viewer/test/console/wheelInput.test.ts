@@ -9,7 +9,7 @@ import { MENU_WHEEL_IDLE_RESET_MS_ADAPTATION } from '../../src/menuWheel';
 import { mountShell } from './shell';
 
 /**
- * LATER 335 (Craig's ask, 2026-10-22: "scroll wheel anywhere on the core launcher ui should go between tabs at a graceful
+ * LATER 335 (Scotho's ask, 2026-10-22: "scroll wheel anywhere on the core launcher ui should go between tabs at a graceful
  * pace ... except for when scrolling scrollable regions that have overflowed content ..., and for areas like settings or
  * any submenus like replays etc."): the wheel as `console/input.ts` attaches it, through `bootConsole`. A notch is an
  * L1 / R1 press entered as the keymap enters one (the forge seat 02's guidance), so the shoulders' grammar answers it --

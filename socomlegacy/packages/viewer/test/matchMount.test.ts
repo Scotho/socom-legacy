@@ -9,6 +9,7 @@ import type { RdrNode } from '@s2u/archive';
 import { pinnedMatchSocket } from '../src/connectHost';
 import { GameSocketHost, type GameLobbyHandOff } from '../src/gameLobbyHost';
 import { FlyCamera } from '../src/camera';
+import { operatorToast } from '../src/operatorToast';
 import type { VideoShape } from '../src/shape';
 import { Hud, MESSAGE_SCALE } from '../src/hud';
 import { HUD_LIBRARIES } from '../src/hudAssets';
@@ -42,6 +43,7 @@ import { GAME_ENDED_DIALOG_READING, NetPage, type NetPageDeps } from '../src/net
 import { RemotePlayers } from '../src/remotePlayers';
 import { HostagePage } from '../src/hostagePage';
 import { GameAudio } from '../src/audio';
+import { PerfPhases } from '../src/perfPhases';
 import { silentOut, type MatchAudio } from '../src/matchSound';
 import type { SoundData } from '../src/soundData';
 import type { ViewerRequest, ViewerResponse } from '../src/worker';
@@ -57,6 +59,8 @@ import type { MapAction } from '../src/mapActions';
 import type { BombWire } from '../src/net/objective';
 import { Play } from '../src/play';
 import { TraversalPage } from '../src/traversalPage';
+import { Rumble, ScopePulse } from '../src/rumble';
+import { TacMap } from '../src/tacMap';
 import { PICKUP_PROMPT_COOLDOWN_READING } from '../src/net/pickupRules';
 import { STANCE_HOLD_S_PLACEHOLDER } from '../src/stanceButton';
 import { TurretPage } from '../src/turretPage';
@@ -451,6 +455,45 @@ describe('mountMatch: the match built from parameters, with no /testroom markup 
     m.close();
   });
 
+  it('N4 (finding 3 of the second read of 1500ee8b05): 1,100 shots heard between the mount and the match, then a plant and a turret release: both reach the adopted page\'s followers', async () => {
+    const x = handOff();
+    let land: (v: null) => void = () => {};
+    const t = options(x, { assets: new Promise((r) => { land = r; }) });
+    const handed: string[] = [];
+    const replay = NetPage.prototype.replayAdopted;                // the mount's door: each kept event to the room's followers
+    vi.spyOn(NetPage.prototype, 'replayAdopted').mockImplementation(function (this: NetPage, each: (ev: ServerEvent) => void) { replay.call(this, (ev) => { handed.push(ev.type); each(ev); }); });
+    const m = mountMatch(document.body, t.o);
+    for (let i = 0; i < 1100; i++) x.say({ type: 'shot', id: 3, from: [0, 0, 0], to: [1, 0, 0], weapon: 1 } as unknown as ServerEvent);
+    x.say({ type: 'bomb', state: 3, pos: [0, 0, 0], carrier: null, planter: 3, plantingTeam: 'terrorist', defuser: null, detonateTick: 1800, pickupAfterTick: 0 } as unknown as ServerEvent);
+    x.say({ type: 'turret', id: 0, occupant: null, ammo: 700, gunYaw: 0.5 } as unknown as ServerEvent);
+    land(null);
+    await flush();
+    expect(m.net()).not.toBeNull();
+    expect(handed.filter((e) => e === 'bomb' || e === 'turret')).toEqual(['bomb', 'turret']);
+    m.close();
+  });
+
+  it('the third read of b179262263 (1): 1,100 system notices heard between the mount and the match, then a plant and a turret release: none replayed on the HUD, both reach the adopted page\'s followers', async () => {
+    const x = handOff();
+    let land: (v: null) => void = () => {};
+    const notices: string[] = [];
+    const t = options(x, { assets: new Promise((r) => { land = r; }), systemMessage: (ev) => { notices.push(ev.text); } });
+    const handed: string[] = [];
+    const replay = NetPage.prototype.replayAdopted;
+    vi.spyOn(NetPage.prototype, 'replayAdopted').mockImplementation(function (this: NetPage, each: (ev: ServerEvent) => void) { replay.call(this, (ev) => { handed.push(ev.type); each(ev); }); });
+    const m = mountMatch(document.body, t.o);
+    for (let i = 0; i < 1100; i++) x.say({ type: 'system', text: `notice ${i}`, severity: 0 } as unknown as ServerEvent);
+    x.say({ type: 'bomb', state: 3, pos: [0, 0, 0], carrier: null, planter: 3, plantingTeam: 'terrorist', defuser: null, detonateTick: 1800, pickupAfterTick: 0 } as unknown as ServerEvent);
+    x.say({ type: 'turret', id: 0, occupant: null, ammo: 700, gunYaw: 0.5 } as unknown as ServerEvent);
+    land(null);
+    await flush();
+    expect(m.net()).not.toBeNull();
+    expect(notices).toEqual([]);                                                        // the loader's rule: a load's notice is dropped by its type
+    expect(handed).not.toContain('system');
+    expect(handed.filter((e) => e === 'bomb' || e === 'turret')).toEqual(['bomb', 'turret']);
+    m.close();
+  });
+
   it('a Terrorist seat replayed at the mount is spawned and bodied as a Terrorist (the client team before the NetPage is set)', async () => {
     const x = handOff('terrorist');
     expect(x.h.client.team).toBe('terrorist');
@@ -629,6 +672,23 @@ describe("LATER 1666 BRIGHTNESS-PER-MAP (a browser adaptation): the map in play 
     expect(mapInPlay()).toBe('MP2');
     m.close();
     expect(mapInPlay()).toBeNull();
+  });
+
+  it('HS-080: a match told its map\'s day version puts that version in play, prepared before the attach or placed after it', async () => {
+    for (const before of [true, false]) {
+      setMapInPlay(null);
+      const r = fakeRenderer();
+      const w = fakeWindow();
+      const day = { ...welcome, variant: 'day' } as unknown as ServerEvent;
+      const x = handOff('seal', undefined, day);
+      const p = prepareMount(document.body, { assets: Promise.resolve({ map: { ...synthetic(), archive: 'MP5' }, clips: null }), win: w.win, renderer: () => Promise.resolve(r.r as unknown as MatchRenderer) });
+      if (before) { await flush(); await flush(); }
+      const m = p.attach(document.body, { client: x.h.client, events: [day], handOff: x.h, holds: () => {}, win: w.win } as never);
+      await flush(); await flush();
+      expect(mapInPlay(), String(before)).toBe('MP5-day');
+      m.close();
+      expect(mapInPlay()).toBeNull();
+    }
   });
 
   it('a prepared mount dropped unattached leaves the map in play null', async () => {
@@ -915,17 +975,19 @@ describe('MATCH_MOUNT_PARTS_PLACEHOLDER names the parts the front end switch has
 
 describe('sprint 28 wave 4: one Fire source for both pages (PF-17, PF-18, PF-19; ONE-WIRE, research 222)', () => {
   const src = (f: string): string => readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src', f), 'utf-8');
-  // Without these the room drops the round ('nofire') or the reload ('flinch', 'proneCover') before its magazine moves,
+  // Without these the room drops the round ('nofire') or the reload ('flinch') before its magazine moves,
   // and the page's does not -- the menu-launched match desynced when they were wired into main.ts alone. Since the one
   // wiring the Fire source is written once, in `./matchFirearm`, and both pages mount it (test/matchFirearm.test.ts
   // drives each hook); neither page writes a Fire source of its own, so there is no copy to drift.
   const hooks: [string, RegExp][] = [
     ['PF-17: NoFire refuses the round', /fireRefused: \(\): boolean => fireRefused\(zoom\.state\(\)\) \|\| !walk\.fireAllowed\(\),/],
-    ['PF-18/19: no reload in the own flinch nor in Prone cover', /flinching: \(\): boolean => walk\.flinching\(\) \|\| walk\.knockCovered\(\),/],
+    // HS-064 part 2: `Prone cover` is its own hook, asked offline alone (r0004 D4:L481621-481623, D4:L510832).
+    ['PF-18: no reload in the own flinch', /flinching: \(\): boolean => walk\.flinching\(\),/],
+    ['HS-064 part 2: Prone cover told to the reload\'s gate', /knockCovered: \(\): boolean => walk\.knockCovered\(\),/],
     ['PF-18: the reload lock ends at the clip\'s cut', /reloadCut: \(\) => play\.takeReloadCut\(\),/],
     ['NU-1b B5: no reload begins under a climb', /climbHolds: \(\): boolean => walk\.climbHolds\(\),/],
     ['NU-1b B1: the climb\'s offer asks the firearm\'s reload lock', /walk\.setReloadLock\(\(cmd\) => fire\.reloadLocked\(cmd\)\);/],
-    ['AD-1: the aim\'s cap is the map camera\'s MID with the view\'s extension', /aimCap: \(\) => cameraAimCap\(d\.map\(\)\?\.camera\?\.mid, zoom\.renderView\(\)\.farExtra\),/],
+    ['AD-1: the aim\'s cap is the map camera\'s MID with the view\'s extension', /aimCap: \(\) => cameraAimCap\(d\.map\(\)\?\.camera\?\.mid, zoom\.renderView\(thermalLens\(\)\)\.farExtra\),/],
   ];
   for (const [what, line] of hooks) {
     it(`${what}: once, in matchFirearm.ts; in neither page`, () => {
@@ -968,7 +1030,7 @@ describe('sprint 30 wave 4: the parts the front end switch has off carry their h
     expect(FRONT_END_CAPABILITIES.worldDrops).toBe(true);                               // PAR-4 (H120)
     expect(src('matchMount.ts')).not.toMatch(/tagOwnProjectile|detonateProjectile/);
     for (const f of ['main.ts', 'matchMount.ts']) {
-      expect(src(f), f).toMatch(/new WorldDrops\(dropModels\(scene, \(\) => loadouts\.tables\(\), \(m\) => dropCopy\(view\?\.held\(m\) \?\? null\), \(\) => pickupKitOf\(loadouts\.loadout\(\), loadouts\.tables\(\), \(s\) => firearm\.heldRounds\(\)\[s\]\?\.rounds \?\? 0, ((?:throws\.)?grenade)\.stats\(\)\.leftByItem, \1\.stats\(\)\.equipmentSlots\), \(item\) => \{ const h = heldOfItem\(item\); if \(h\) play\.dropHeld\(h\); \}\)\);/);   // MLS-EQ: the same thrower's aggregate and exact slot rings in both mounts; OBF-15: the own death's drop off the own body
+      expect(src(f), f).toMatch(/new WorldDrops\(dropModels\(scene, \(\) => loadouts\.tables\(\), \(m, item, own\) => dropCopy\(view\?\.held\(m\) \?\? null, item, own \? loadouts\.loadout\(\) : null\), \(\) => pickupKitOf\(loadouts\.loadout\(\), loadouts\.tables\(\), \(s\) => firearm\.heldRounds\(\)\[s\]\?\.rounds \?\? 0, ((?:throws\.)?grenade)\.stats\(\)\.leftByItem, \1\.stats\(\)\.equipmentSlots\), \(item\) => \{ const h = heldOfItem\(item\); if \(h\) play\.dropHeld\(h\); \}\)\);/);   // MLS-EQ: the same thrower's aggregate and exact slot rings in both mounts; OBF-15: the own death's drop off the own body
       expect(src(f), f).toMatch(/^\s+drops,\s/m);
       expect(src(f), f).toMatch(/drops: \{ ahead: \(\) => drops\.promptAt\(walk\.feet\(\), walk\.snapshot\(\)\?\.yaw \?\? 0\), candidates: /);   // PAR-34 group 7: the count beside it
       // OT.R59: a resume's pouch (`k`) too; the pour's amounts (`a`, the `kit` event's `added`, PICKUP_POUR_READING) since
@@ -978,7 +1040,7 @@ describe('sprint 30 wave 4: the parts the front end switch has off carry their h
     expect(src('matchThrow.ts')).toMatch(/tagOwnProjectile: \([^)]*\) => grenade\.tagOwn\(/);
     expect(src('matchThrow.ts')).toMatch(/detonateProjectile: \([^)]*\) => grenade\.detonateRemote\(/);
     expect(src('main.ts')).toMatch(/kitChanged: \([^)]*\) => \{ firearm\.takeKit\(/);
-    expect(src('matchFirearm.ts')).toMatch(/takeKit: \(l, s, r, f, resumed, added\) => \{\s+fireModes\[kitItem\] = fireMode; takeRoomKit\(kitTaker, l, s, r, f, added\);/);   // the pour's amounts handed on (2026-11-13)
+    expect(src('matchFirearm.ts')).toMatch(/takeKit: \(l, s, r, f, resumed, added\) => \{\s+fireModes\[kitItem\] = fireMode; takeRoomKit\(kitTaker, l, s, r, f, added, isTakenEquipment\(resumed\) \? undefined : resumed\);/);   // the pour's amounts handed on (2026-11-13); a resume's magazines (HS-205)
   });
   it('PF-37: the R2 inventory\'s launcher reads the wading depth (matchThrow.ts inventoryKit, the same depth selectSlot reads): once, for both pages', () => {
     expect(src('matchThrow.ts')).toMatch(/if \(equipmentKind\(id\) === 'launcher'\) return slotSelectable\(id, \{ claymoresDown: 0, roundsFor: \(l\) => rocket\.roundsFor\(l\), wadingDepth: \(\) => rocket\.wadingDepth\(\) \}\);/);
@@ -1112,7 +1174,7 @@ describe('ACT-5: the hostages part on both pages (HX-4a, HX-5; ruling HX.R8 clos
     expect(main).toMatch(/acts\.bomb\.hudFrame\(\);[^\n]*\n\s+hostages\.frame\(\);/);
     expect(main).toMatch(/drops\.reset\(\);[^\n]*\n\s+hostages\.reset\(\);/);
     expect(main).toMatch(/\.\.\.sound\.netDeps\(\),[^\n]*\n\s+hostageState: \(ev\) => hostages\.state\(ev\),/);
-    expect(main).toMatch(/hud\.setHostageMarks\(net\?\.hostageMarks\(loaded\?\.ai\) \?\? \[\]\);[^\n]*\n\s+hud\.render\(/);
+    expect(main).toMatch(/hud\.setHostageMarks\(net\?\.hostageMarks\(loaded\?\.ai, \[\], watchedTeam\) \?\? \[\]\);[^\n]*\n(?:[ \t]*\/\/[^\n]*\n)*\s+if \(replayStart && startMenu\.isOpen\(\)\) \{ hud\.setVisible\(true\); hud\.setRoundScreen\(null\); \}\s+hud\.render\(/);
   });
 });
 
@@ -1141,7 +1203,7 @@ describe('sprint 29 wave 4: the front end match mirrors main.ts\'s view and spec
       // the test room alone may put the private build's replay extra's say first, on a recording (`main.ts` `replayExtraView`:
       // undefined where it is not the extra's to say, null for none -- the owner's 2026-12-08 rule, Names OFF hides them)
       expect(src(f), f).toMatch(f === 'main.ts'
-        ? /hud\.setTeamTags\(page \? extraView !== undefined \? extraView : teamTags\(\{ \.\.\.teamTagInput\([^\n]*\), original: hud\.teammateNamesOriginal\(\) \}\) : null\);/
+        ? /hud\.setTeamTags\(page \? extraView !== undefined \? extraView : teamTags\(\{ \.\.\.teamTagInput\([^\n]*\), original: hud\.teammateNamesOriginal\(\), \.\.\.\(watched \? \{ self: \{ id: watched\.id, team: watchedTeam \} \} : \{\}\) \}\) : null\);/   // a replay's watched seat (POV_HUD_ADAPTATION); the look unchanged
         : /hud\.setTeamTags\(page \? teamTags\(\{ \.\.\.teamTagInput\([^\n]*\), original: hud\.teammateNamesOriginal\(\) \}\) : null\);/);
       expect(src(f), f).toMatch(/hud\.setTeammateNames\(teamNames !== 0, readNameTags\(\) === 'original'\);/);   // SS-2: the card 0 / 1 on or off, the browser key the look
       // the owner, 2026-12-08 ("no replay setting should bleed outside replays"): TEAMMATE NAMES is set from the card alone --
@@ -1751,6 +1813,56 @@ describe("MATCH-SOUND: matchLoader asks the map's sound of the worker, as /testr
     say({ kind: 'soundLoops', id: sound!.id, loops });
     const a = await assets;
     expect(a?.sound).toEqual({ data, loops });
+    // XMAS-FIRE-AUDIO: a stock map's request lends nothing and carries no emitters of a layout's.
+    expect(sound).not.toHaveProperty('lend');
+    expect(sound).not.toHaveProperty('emitters');
+    loader.dispose();
+  });
+
+  it("XMAS-FIRE-AUDIO: Frostroads' request lends the map reply's borrowed sounds and carries its ambients' loops as emitters", async () => {
+    const asked: ViewerRequest[] = [];
+    let hear: ((e: MessageEvent<ViewerResponse>) => void) | null = null;
+    const say = (m: unknown): void => { hear!({ data: m } as MessageEvent<ViewerResponse>); };
+    const worker: MatchWorker = {
+      postMessage: (r) => { asked.push(r); },
+      addEventListener: ((type: string, fn: (e: MessageEvent<ViewerResponse>) => void) => { if (type === 'message') hear = fn; }) as MatchWorker['addEventListener'],
+      terminate: () => {},
+    };
+    const loader = matchLoader({ kind: 'http', baseUrl: '/maps' } as never, () => worker);
+    void loader.load('mp72', 'xmas');
+    const map = synthetic();
+    const load = asked[0] as Extract<ViewerRequest, { kind: 'load' }>;
+    const borrowedSounds = { lend: [{ from: 'M53', names: ['~FIRE_SM'] }],
+      emitters: [{ anim: 'loop_cfire2', sound: '~FIRE_SM', node: 'forge/object_2', position: [820.7, 95, 1432.1] as [number, number, number] }] };
+    say({ kind: 'map', id: load.id, map, crossroadsXmasRevision: load.crossroadsXmasRevision, borrowedSounds });
+    say({ kind: 'play', id: asked[1]!.id, data: null });
+    await flush();
+    expect(asked.find((r) => r.kind === 'sound')).toMatchObject({ kind: 'sound', path: map.path, archive: map.archive,
+      lend: borrowedSounds.lend, emitters: borrowedSounds.emitters });
+    loader.dispose();
+  });
+
+  it("SNOW-STEPS-LEND: Frostroads' request with painted snow lends the MP82 snow steps AND the borrowed fire", async () => {
+    const asked: ViewerRequest[] = [];
+    let hear: ((e: MessageEvent<ViewerResponse>) => void) | null = null;
+    const say = (m: unknown): void => { hear!({ data: m } as MessageEvent<ViewerResponse>); };
+    const worker: MatchWorker = {
+      postMessage: (r) => { asked.push(r); },
+      addEventListener: ((type: string, fn: (e: MessageEvent<ViewerResponse>) => void) => { if (type === 'message') hear = fn; }) as MatchWorker['addEventListener'],
+      terminate: () => {},
+    };
+    const loader = matchLoader({ kind: 'http', baseUrl: '/maps' } as never, () => worker);
+    void loader.load('mp72', 'xmas');
+    const map = { ...synthetic(), snowFootsteps: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1, 1]) };
+    const load = asked[0] as Extract<ViewerRequest, { kind: 'load' }>;
+    const borrowedSounds = { lend: [{ from: 'M53', names: ['~FIRE_SM'] }],
+      emitters: [{ anim: 'loop_cfire2', sound: '~FIRE_SM', node: 'forge/object_2', position: [820.7, 95, 1432.1] as [number, number, number] }] };
+    say({ kind: 'map', id: load.id, map, crossroadsXmasRevision: load.crossroadsXmasRevision, borrowedSounds });
+    say({ kind: 'play', id: asked[1]!.id, data: null });
+    await flush();
+    const sound = asked.find((r) => r.kind === 'sound') as Extract<ViewerRequest, { kind: 'sound' }>;
+    expect(sound.lend).toEqual([{ from: 'MP82', names: ['.STEP_SNOW', '.STEALTH_SNOW', '.CRAWL_SNOW', '.SNOW_JUMP'] }, ...borrowedSounds.lend]);
+    expect(sound.emitters).toEqual(borrowedSounds.emitters);
     loader.dispose();
   });
 });
@@ -1808,10 +1920,123 @@ describe('TAUNTS in the front end match (one wiring with /testroom: ./matchTaunt
   });
 });
 
+/** HS-074 (research 81 s18): what stops the scope's heartbeat beside the view itself, on the mounted match. */
+describe('HS-074: the scope\'s heartbeat under the tactical map and on a hidden page', () => {
+  /** A match in view state 5 with what its audio was last asked. */
+  const scoped = async (extra: Partial<MatchMountOptions> = {}) => {
+    const set = vi.spyOn(GameAudio.prototype, 'setHeartbeat');
+    vi.spyOn(Zoom.prototype, 'state').mockReturnValue(5);
+    const a = await armed({}, extra);
+    a.t.w.step(2);
+    return { a, set, last: () => set.mock.calls.at(-1)?.[0] };
+  };
+
+  it('the map open (FUN_0020a780 D:L64810, D:L64829): no heartbeat, no pulse, the motors reset once; closed, both go on', async () => {
+    const open = vi.spyOn(TacMap.prototype, 'isOpen').mockReturnValue(false);
+    const { a, last } = await scoped({ kbm: 'forge' });
+    expect(last()).toEqual(expect.any(Number));
+    const reset = vi.spyOn(Rumble.prototype, 'reset'), tick = vi.spyOn(ScopePulse.prototype, 'tick');
+    open.mockReturnValue(true); a.t.w.step(3);
+    expect(last()).toBeNull();
+    expect([reset.mock.calls.length, tick.mock.calls.length]).toEqual([1, 0]);
+    open.mockReturnValue(false); a.t.w.step(1);
+    expect(last()).toEqual(expect.any(Number));
+    expect([reset.mock.calls.length, tick.mock.calls.length]).toEqual([1, 1]);
+    a.m.close();
+  });
+
+  it('the page hidden (a browser adaptation: no frame runs to stop it): stopped at once, sounded again by the next frame; the listener let go with the match', async () => {
+    const { a, set, last } = await scoped();                       // a lobby's match: no tactical map
+    expect(last()).toEqual(expect.any(Number));
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(last()).toBeNull();
+    hidden.mockReturnValue(false); state.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(last()).toBeNull();                                     // shown: the frame's to start, not the event's
+    a.t.w.step(1);
+    expect(last()).toEqual(expect.any(Number));
+    a.m.close();
+    const calls = set.mock.calls.length;
+    hidden.mockReturnValue(true); state.mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(set.mock.calls).toHaveLength(calls);
+  });
+});
+
 describe('MATCH-01: the in-round START menu in the front end match (./startMenu, research 266 §8)', () => {
   /** Past the round start's 2 s lockout (`DAT_003dc420`): 25 frames of 0.1 s. */
   const settle = (a: Awaited<ReturnType<typeof armed>>): void => { a.t.w.step(2); a.t.w.step(25, 100); };
   const tap = (a: Awaited<ReturnType<typeof armed>>, b: number): void => { a.press(b, true); a.t.w.step(1); a.press(b, false); a.t.w.step(1); };
+
+  it.each(['operator message', 'vote menu', 'pointer lock', 'controls popover'])(
+    'BXR-2: Escape dismisses the %s before START in a mounted match', async (owner) => {
+      // Put the mount, the camera, the developer vote list and a late operator toast on the same
+      // DOM event path. The plain clock fixture's key() does not model capture or propagation.
+      const clock = fakeWindow();
+      const shown = vi.spyOn(Hud.prototype, 'setStartMenu');
+      const posts = vi.spyOn(Hud.prototype, 'postMessage');
+      const a = await armed({}, { win: { ...clock.win, addEventListener: window.addEventListener.bind(window),
+        removeEventListener: window.removeEventListener.bind(window) } });
+      const press = (code: string) => document.body.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true }));
+      const toast = operatorToast(document, { onCross: () => () => {} }, null);
+      const controls = document.createElement('div');
+      const closeControls = (e: KeyboardEvent) => { if (e.code === 'Escape') controls.hidden = true; };
+      let locked = false;
+      const release = vi.fn(() => { locked = false; });
+      const lock = Object.getOwnPropertyDescriptor(document, 'pointerLockElement');
+      const exit = Object.getOwnPropertyDescriptor(document, 'exitPointerLock');
+      try {
+        clock.step(2); clock.step(25, 100);
+        if (owner === 'operator message') {
+          toast.show({ id: 1, severity: 0, text: 'Test', kind: 'say', until: 4_000_000_000_000 });
+          expect(document.querySelector('[data-operator-say]')).not.toBeNull();
+        } else if (owner === 'vote menu') {
+          posts.mockClear();
+          press('KeyK');
+          expect(posts).toHaveBeenCalled();
+        } else if (owner === 'pointer lock') {
+          locked = true;
+          Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => locked ? a.m.canvas : null });
+          Object.defineProperty(document, 'exitPointerLock', { configurable: true, value: release });
+        } else {
+          // The controls popover belongs to the test room. Mirror ui.ts's window listener here.
+          controls.id = 'controls';
+          document.body.append(controls);
+          window.addEventListener('keydown', closeControls);
+        }
+        press('Escape');
+        clock.step(2);
+        expect(document.querySelector('[data-operator-say]')).toBeNull();
+        if (owner === 'pointer lock') expect(release).toHaveBeenCalledOnce();
+        if (owner === 'controls popover') expect(controls.hidden).toBe(true);
+        expect(shown).not.toHaveBeenCalled();
+        press('Escape');
+        clock.step(2);
+        expect(shown.mock.calls.at(-1)?.[0]).toBe(true);
+      } finally {
+        window.removeEventListener('keydown', closeControls);
+        if (lock) Object.defineProperty(document, 'pointerLockElement', lock); else Reflect.deleteProperty(document, 'pointerLockElement');
+        if (exit) Object.defineProperty(document, 'exitPointerLock', exit); else Reflect.deleteProperty(document, 'exitPointerLock');
+        toast.dispose();
+        a.m.close();
+      }
+    },
+  );
+
+  it('BXR-2: keyboard Escape uses the same START menu in a mounted match and the physical button closes it', async () => {
+    const shown = vi.spyOn(Hud.prototype, 'setStartMenu');
+    const a = await armed();
+    settle(a);
+    a.t.w.key('Escape');
+    a.t.w.step(2);
+    expect(shown.mock.calls.at(-1)?.[0]).toBe(true);
+    tap(a, 9);
+    a.t.w.step(1);
+    expect(shown.mock.calls.at(-1)?.[0]).toBe(false);
+    a.m.close();
+  });
 
   it('START (button 9) opens the menu in the round: the HUD hides under it (Hud.setStartMenu), START again closes it', async () => {
     const shown = vi.spyOn(Hud.prototype, 'setStartMenu');
@@ -1840,6 +2065,81 @@ describe('MATCH-01: the in-round START menu in the front end match (./startMenu,
     a.press(5, false); a.t.w.step(1); a.press(5, true); a.t.w.step(RAISE_STEPS);        // LATER 180: the first pull raises the rifle
     expect(a.fires().length).toBeGreaterThan(0);                                         // a fresh pull fires
     a.m.close();
+  });
+
+  /**
+   * START with a pin pulled (the values comparison of 2026-12-22; reading, pending review). In the original the open sets
+   * the controller's menu number +0x221 to 3 (`FUN_0059d240`, r4 D4:L495294-495304, asked at D4:L67321); with it the input
+   * test `FUN_0059c140` takes its off branch and answers 1 (D4:L494708-494709, 494812-494858), and the wind-up with its
+   * release runs only where it answers 0 (D4:L494094, 494421-494487): nothing is thrown while the menu is up. Ours takes
+   * R1 off the pad at the open, which the thrower would read as the let-go.
+   */
+  describe('START with a grenade held: nothing thrown, the grenade kept', () => {
+    /** R2 opens the inventory; two d-pad Ups step to slot 2 (the M67 of the baked kit); Cross takes it up. */
+    const heldM67 = async () => {
+      const taken = vi.spyOn(GrenadeThrower.prototype, 'selectEquipment');
+      const starts = vi.spyOn(NetPage.prototype, 'throwStartEvent'), sent = vi.spyOn(NetPage.prototype, 'throwEvent');
+      const a = await armed();
+      settle(a);
+      tap(a, 7); a.t.w.step(60); tap(a, 12); a.t.w.step(30); tap(a, 12); a.t.w.step(30); tap(a, 0); a.t.w.step(2);
+      const g = taken.mock.contexts.at(-1) as GrenadeThrower;
+      expect(g.held()).toBe('M67');
+      const full = g.magazineOf(2)!.rounds;
+      a.press(5, true); a.t.w.step(20);                                                  // R1 held: the pin pulled, the power up
+      expect([g.phase(), g.stats().power > 0]).toEqual(['holding', true]);
+      return { a, g, full, starts, sent };
+    };
+
+    // /testroom's page is no module to mount here: its wiring read in its source, as `armoryGlue.test.ts` reads it.
+    it("main.ts's START lets the held grenade go at its open too, before its trigger line reads the R1 the menu took", () => {
+      const main = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/main.ts'), 'utf-8');
+      expect(main).toMatch(/const startMenu = new StartMenu\(\{[\s\S]*?\n {2}opened: \(\) => \{ taunts\.reset\(\); grenade\.cancelMenuHold\(\); \},[\s\S]*?\n\}\);/);
+      const pad = main.indexOf('startMenu.pad(down, input, dt)');
+      expect(pad).toBeGreaterThan(0);
+      expect(main.indexOf('else if (menu && padMerged.fire) trigger(false);')).toBeGreaterThan(pad);
+    });
+
+    it('the control: with no menu the let-go throws it, once', async () => {
+      const { a, g, full, starts, sent } = await heldM67();
+      a.press(5, false); a.t.w.step(120);
+      expect([starts.mock.calls.length, sent.mock.calls.length, g.magazineOf(2)!.rounds]).toEqual([1, 1, full - 1]);
+      a.m.close();
+    });
+
+    it('START pressed with R1 still down: no throw begun, none sent, the pouch full; R1 let go in the menu throws none either', async () => {
+      const { a, g, full, starts, sent } = await heldM67();
+      a.press(9, true); a.t.w.step(1); a.press(9, false); a.t.w.step(120);               // the menu up, past any throw's clip
+      expect([starts.mock.calls.length, sent.mock.calls.length, g.magazineOf(2)!.rounds]).toEqual([0, 0, full]);
+      expect([g.held(), g.phase()]).toEqual(['M67', 'ready']);
+      a.press(5, false); a.t.w.step(10);
+      tap(a, 9); a.t.w.step(120);                                                        // closed: the original throws here, ours keeps it (part 2)
+      expect([starts.mock.calls.length, sent.mock.calls.length, g.magazineOf(2)!.rounds]).toEqual([0, 0, full]);
+      a.m.close();
+    });
+
+    it('START closed with R1 still held: a new wind-up from 0; let go, one throw', async () => {
+      const { a, g, full, starts, sent } = await heldM67();
+      const before = g.stats().power;
+      tap(a, 9); a.t.w.step(10);
+      tap(a, 9); a.t.w.step(1);                                                          // closed: R1 the game's again
+      const phases = new Set<string>(); let first = -1;
+      for (let i = 0; i < 20; i++) { a.t.w.step(1); phases.add(g.phase()); if (first < 0 && g.phase() === 'holding') first = g.stats().power; }
+      expect(phases.has('holding')).toBe(true);
+      expect(first).toBeLessThan(before);
+      expect(starts).not.toHaveBeenCalled();
+      a.press(5, false); a.t.w.step(120);
+      expect([starts.mock.calls.length, sent.mock.calls.length, g.magazineOf(2)!.rounds]).toEqual([1, 1, full - 1]);
+      a.m.close();
+    });
+
+    it('START just after the let-go, the arm already moving: still exactly one throw', async () => {
+      const { a, g, full, starts, sent } = await heldM67();
+      a.press(5, false); a.t.w.step(2);
+      expect(g.phase()).toBe('throwing');
+      tap(a, 9); a.t.w.step(120);
+      expect([starts.mock.calls.length, sent.mock.calls.length, g.magazineOf(2)!.rounds]).toEqual([1, 1, full - 1]);
+      a.m.close();
+    });
   });
 
   it('the match\'s dispose tears the menu down (StartMenu.dispose)', async () => {
@@ -1875,26 +2175,28 @@ describe('MATCH-01: the in-round START menu in the front end match (./startMenu,
   });
 });
 
-describe('OT.R29 (controller only): a release build hands no key to the match\'s padFrame', () => {
+describe('OT.R29 (controller only): a release build hands no key to the gameplay lanes', () => {
   afterEach(() => { vi.unstubAllEnvs(); });
-  it('vi.stubEnv DEV false: the match adds no key listener, and keys pressed reach no lane -- no round, no reload, no step', async () => {
+  it('vi.stubEnv DEV false: scoreboard and menu listeners, and keys pressed reach no lane -- no round, no reload, no step', async () => {
     vi.stubEnv('DEV', false);
     const reload = vi.spyOn(Fire.prototype, 'reload'), pull = vi.spyOn(Fire.prototype, 'pull');
     const a = await armed();
-    a.t.w.step(2);
-    // LATER 2020 (OT.R192's page binds, a browser adaptation): the scoreboard's bound hold (`./scoreboardKeys`) is the
-    // match's one key listener in a release -- a HUD view, no lane; every key below still reaches none.
-    expect(a.t.w.heard.get('keydown')?.size ?? 0).toBe(1);
-    expect(a.t.w.heard.get('keyup')?.size ?? 0).toBe(1);
-    const before = a.x.socks[0]!.sent.length;
-    for (const code of ['KeyR', 'KeyW', 'Space', 'KeyI', 'Digit3', 'KeyB', 'Tab', 'ArrowUp', 'KeyC']) { a.t.w.key(code); a.t.w.step(2); }
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR', bubbles: true }));
-    a.t.w.step(2);
-    expect(reload).not.toHaveBeenCalled();
-    expect(pull).not.toHaveBeenCalled();
-    const sent = a.x.socks[0]!.sent.slice(before).filter((d) => typeof d === 'string' && /"type":"(fire|reload|throw|loadout|taunt)"/.test(d));
-    expect(sent).toEqual([]);
-    a.m.close();
+    try {
+      a.t.w.step(2);
+      // Page adaptations in release: the scoreboard hold and Open start menu. Neither feeds a gameplay lane.
+      expect(a.t.w.heard.get('keydown')?.size ?? 0).toBe(2);
+      expect(a.t.w.heard.get('keyup')?.size ?? 0).toBe(2);
+      const before = a.x.socks[0]!.sent.length;
+      for (const code of ['KeyR', 'KeyW', 'Space', 'KeyI', 'Digit3', 'KeyB', 'Tab', 'ArrowUp', 'KeyC', 'Escape']) { a.t.w.key(code); a.t.w.step(2); }
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR', bubbles: true }));
+      a.t.w.step(2);
+      expect(reload).not.toHaveBeenCalled();
+      expect(pull).not.toHaveBeenCalled();
+      const sent = a.x.socks[0]!.sent.slice(before).filter((d) => typeof d === 'string' && /"type":"(fire|reload|throw|loadout|taunt)"/.test(d));
+      expect(sent).toEqual([]);
+    } finally { a.m.close(); }
+    expect(a.t.w.heard.get('keydown')?.size ?? 0).toBe(0);
+    expect(a.t.w.heard.get('keyup')?.size ?? 0).toBe(0);
   });
 });
 
@@ -2290,7 +2592,8 @@ describe('ACT-1: one action part, both pages (ONE-WIRE)', () => {
     // `OWN_BODY_FADE_READING` -- BODY_FADE_S in a respawn game, Infinity in classic, a classic waiting room the respawn rule.
     // The rules by `NetPage.roomRules()`, the public reader (was: `net['rules']`, the private field by element access).
     // NU-11b H2: and the seat a ghost (`NetPage.ghost()`), its own body unseen (nu11GhostOwnBody.test.ts holds the hide).
-    const call = /play\.frame\(dt, walk, fly\.camera, frameTime\.real\(\), net \? corpseShownS\(net\.roomRules\(\), 'own', net\.waitingRoom\(\)\) : Infinity, net\?\.ghost\(\) === true\);/g;
+    // LATER 1843: and the own body's alpha at its death (`NetPage.ownDeathAlpha()`), the fade's start.
+    const call = /play\.frame\(dt, walk, fly\.camera, frameTime\.real\(\), net \? corpseShownS\(net\.roomRules\(\), 'own', net\.waitingRoom\(\), net\.ownDeathAlpha\(\)\) : Infinity, net\?\.ghost\(\) === true\);/g;
     for (const f of ['main.ts', 'matchMount.ts']) {
       expect(src(f).match(call), f).toHaveLength(1);
       expect(src(f), f).toMatch(/^import \{ corpseShownS, DEATH_CLIPS, FLINCH_CLIPS \} from '\.\/net\/deaths';$/m);
@@ -2382,7 +2685,7 @@ describe("ACT-4: the HUD's prompts on the menu-launched match", () => {
     expect(model().extraMarks).toEqual([{ bitmap: 'ret_base.tif', x: TERRORIST_TENT[0], z: TERRORIST_TENT[2], type: 2, pulse: true }]);   // BOMB-MARKS: the carrier's side, type 2
     a.x.say({ type: 'bomb', ...onGround, state: 3, pos: TERRORIST_TENT, carrier: null, planter: 2, plantingTeam: 'seal', detonateTick: 600 } as unknown as ServerEvent);
     a.t.w.step(1);
-    expect(model().extraMarks).toEqual([{ bitmap: 'ret_bomb.tif', x: TERRORIST_TENT[0], z: TERRORIST_TENT[2], pulse: true }]);
+    expect(model().extraMarks).toEqual([{ bitmap: 'ret_base.tif', x: TERRORIST_TENT[0], z: TERRORIST_TENT[2], type: 2, pulse: true }]);   // C-2 #10: the base mark stands
     expect(model().defuseTimer).toBeGreaterThan(0);                                      // the fuse in the round timer's place
     a.x.say({ type: 'bomb', ...onGround, state: 4, pos: TERRORIST_TENT, carrier: null, planter: 2, plantingTeam: 'seal', defuser: 3, detonateTick: 600 } as unknown as ServerEvent);
     a.t.w.step(1);
@@ -2684,8 +2987,9 @@ describe("ACT-3: the hold on Cross (XR-06's lifecycle on the menu-launched match
     // /testroom's padFrame past its hold: the watch, the pad, the trigger, the inventory, the menu's cancel, the lanes, the end.
     const mainPad = bodyOf(main, /function padFrame\(dt: number\): void \{/, /\n\}\n/);
     order(mainPad.slice(mainPad.indexOf('return;')), [
-      /pads\.poll\(navigator\);/, /gamePad\.poll\(gamePadSource\);/,   // LUI-15: the replay world's gated source (`navigator` outside it)
-      /nativeSettings\.frame\(performance\.now\(\), down, polled, touch\.pad\);/, /const start = startMenu\.pad\(down, input, dt\);/,
+      /pads\.poll\(navigator\);/, /const polled = readReplayPad \? readReplayPad\(\) : gamePad\.poll\(gamePadSource\);/,   // LUI-15: the replay world's gated source (`navigator` outside it)
+      /nativeSettings\.frame\(performance\.now\(\), replayStart\?\.settingsInput\(down\) \?\? down, polled, touch\.pad\);/,
+      /if \(startKeys\.take\(\)\) down\.add\('Start'\);/, /const start = startMenu\.pad\(down, input, dt\);/,
       /const menu = start\.owns \|\| editorOwns \|\| chat\.owns \|\| playOn && \(armory\.isOpen\(\) \? armory\.pad\(edges\) : exchangePart\.pad\(edges\)\);/,
       /input = exchangeInput\.frame\(input, menu\);/, /if \(playOn && !menu && input\.fire !== padMerged\.fire\) trigger\(input\.fire\);/,
       /const game = menu \|\| !walking \? input : inventory\.frame\(padMerged, input, dt, frameTime\.real\(\)\);/,
@@ -2701,7 +3005,8 @@ describe("ACT-3: the hold on Cross (XR-06's lifecycle on the menu-launched match
       /if \(held && acts\.wiring\.lifecycle\.down\(\)\) acts\.cancel\('loading'\);/, /pads\.poll\(nav\);/, /gamePad\.poll\(nav\);/,
       // WM-13: the damage panel's gate on the merged lanes, before WEAPON EXCHANGE's edges and the START menu (`./damagePanel`).
       /const padIn = damagePanelFrame\(hud, net, down, mergeInput\(touch\.input, pad\), scoreboardKeys\.hold\(\), promptDeviceOf\(pads\.count\(\), 'pad'\)\);/,
-      /o\.settings\?\.frame\(now, down, polled, touch\.pad\);/, /const start = startMenu\.pad\(down, padIn, dt\);/,
+      /o\.settings\?\.frame\(now, down, polled, touch\.pad\);/,
+      /if \(startKeys\.take\(\)\) down\.add\('Start'\);/, /const start = startMenu\.pad\(down, padIn, dt\);/,
       /const menu = start\.owns \|\| chat\.owns \|\| \(armory\.isOpen\(\) \? armory\.pad\(edges\) : exchange\.pad\(edges\)\);/,
       /const input = exchange\.input\.frame\(chat\.input, menu\);/, /firearm\.triggerLane\(padMerged, input\);/,
       /const game = menu \|\| !walking \? input : throws\.inventory\.frame\(padMerged, input, dt, frameTime\.real\(\)\);/,
@@ -2720,7 +3025,7 @@ describe("ACT-3: the hold on Cross (XR-06's lifecycle on the menu-launched match
     expect(mount).toMatch(/died: \(\) => \{ acts\.cancel\('death'\); \},/);
     // The part's own lane, which both pages hand `playerLanes`: Cross's edges, the hold, PF-34's elapse, research 86's lanes.
     order(bodyOf(src('matchActions.ts'), /lanes: \(before, after, dt\) => \{/, /\n {4}\},\n/), [
-      /wiring\.press\(\);/, /wiring\.release\(\);/, /wiring\.hold\(dt\);/, /wiring\.lifecycle\.elapse\(dt, d\.drops\?\.candidates\?\.\(\) \?\? \(dropAhead\(\) !== null\)\);/, /traversal\.padLanes\(\{ \.\.\.before, action: was \}, \{ \.\.\.after, action: act, leanLeft: sides\.left, leanRight: sides\.right \}\);/,
+      /wiring\.press\(\);/, /wiring\.release\(\);/, /wiring\.hold\(dt\);/, /wiring\.lifecycle\.elapse\(dt, runningPast\(\) \? 0 : d\.drops\?\.candidates\?\.\(\) \?\? \(dropAhead\(\) !== null\)\);/, /traversal\.padLanes\(\{ \.\.\.before, action: was \}, \{ \.\.\.after, action: act, leanLeft: sides\.left, leanRight: sides\.right \}\);/,
     ]);
   });
 });
@@ -3509,8 +3814,13 @@ describe('NU-9: the names and the over-head tags through the front end\'s match 
 describe('PAR-94 B2: the front end match draws no HUD and no reticle before the room spawns the seat', () => {
   // The HUD's batches need its bitmaps: the map's `hud` record, every library's name at a small size.
   const tiny = (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(255) });
+  // XMAS-MAPNAME (730fdc5772, intended): the measured spawns are looked up by the archive a map is built on, so the
+  // shared fixture's `RUN/MP2.ZDB` now stands this 400-unit floor at MP2's measured spawn A, off the floor, where the
+  // walk cannot stand on the first frame. These cases are about the spawn gate, not the stand: the map is given a
+  // non-disc path (as `name: 'synthetic'` alone had it before that change), so no stock table holds it.
   const hudMap = (): LoadedMap => ({
     ...grounded(),
+    path: 'content/synthetic.zdb',
     hud: Object.fromEntries(Object.values(HUD_LIBRARIES).flat().map((n) => [n, n === 'font_text_01.tif' ? tiny(512, 128) : tiny(32, 32)])),
   } as unknown as LoadedMap);
   const spawnOf = (kit?: number[]) => ({ type: 'spawn', id: 2, at: [0, 0, 0], yaw: 0, after: 0, ...(kit ? { kit } : {}) } as unknown as ServerEvent);
@@ -4785,5 +5095,110 @@ describe("LATER 1956: the Shadows setting changes only the player's own shadow, 
     expect(localStorage.getItem(VIDEO_SETTINGS_KEY)).toBe(raw);
     expect(videoSettingsKeeper().get().shadows).toBe(false);
     expect(videoSettingsKeeperV2().get().shadows).toBe('off');
+  });
+});
+
+/**
+ * LATER 2923, HUD-EDITOR-LOST-AFTER-RECONNECT (product track, the HUD; no original): after a drop `NetPage.reopen` makes a
+ * new client, and the hand-off's stays the dropped one. What the mount asks of the connection is asked of the page's
+ * client, not the hand-off's.
+ */
+describe('LATER 2923: the HUD editor, the chat recall and the match\'s own listener follow a reconnect', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  /** A match on the lobby's client, the page's own sockets faked, its HUD caught, on a clock the test moves. */
+  async function match() {
+    const opened: Sock[] = [];
+    class FakeSocket {
+      binaryType = ''; readyState = 1; sent: string[] = []; closed: number[] = [];
+      onopen: ((e: unknown) => void) | null = null; onclose: ((e: unknown) => void) | null = null;
+      onmessage: ((e: unknown) => void) | null = null; onerror: ((e: unknown) => void) | null = null;
+      constructor() { opened.push(this as unknown as Sock); }
+      send(d: string): void { this.sent.push(d); }
+      close(c?: number): void { this.closed.push(c ?? 0); }
+    }
+    vi.stubGlobal('WebSocket', FakeSocket);
+    let clock = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    const steps = vi.spyOn(Hud.prototype, 'step');
+    // No map here, so the HUD has nothing drawn to edit: its own answer stands in; the connection's gate is the mount's.
+    vi.spyOn(Hud.prototype, 'editableFrame').mockReturnValue({ width: 640, height: 448, visible: 0, binoculars: false, spectator: false, path: undefined });
+    const x = handOff();
+    const t = options(x);
+    const m = mountMatch(document.body, t.o);
+    await flush();
+    const run = (n = 5): void => { for (let i = 0; i < n; i++) { clock += 100; t.w.step(); } };
+    run();
+    const hud = steps.mock.contexts[0] as Hud;
+    const drop = (s: Sock): void => { s.onclose?.({ code: 1006, reason: '' }); run(); };
+    /** The page's own retry (`NetPage.reopen`), its backoff passed, then the socket open and welcomed. */
+    let retries = 0;
+    const reconnect = (): Sock => {
+      // The retry waits a random part of RESUME_RETRY_JITTER_MS_ADAPTATION, so `drop`'s own 0.5 s may have opened it already:
+      // a minute more would drop that one as hung (RESUME_ATTEMPT_WAIT_MS_ADAPTATION), and the welcome below would go to a socket nobody hears.
+      if (opened.length === retries) { clock += 60_000; t.w.step(); run(2); }
+      expect(opened).toHaveLength(++retries);                  // one socket a drop
+      const s = opened.at(-1)!;
+      s.onopen?.({});
+      s.onmessage?.({ data: JSON.stringify(welcome) });
+      run();
+      expect(m.net()!.client).not.toBe(x.h.client);
+      expect(m.net()!.client.state).toBe('open');
+      return s;
+    };
+    const key = (type: 'keydown' | 'keyup', code: string): void => { document.body.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true, cancelable: true })); };
+    /** Alt held: whether the editor opened; the release closes it. */
+    const altOpens = (): boolean => {
+      key('keydown', 'AltLeft'); run(1);
+      const open = document.querySelector('[data-hud-action]') !== null;
+      key('keyup', 'AltLeft'); run(1);
+      expect(document.querySelector('[data-hud-action]')).toBeNull();
+      return open;
+    };
+    return { x, t, m, hud, run, drop, reconnect, altOpens };
+  }
+
+  it('Alt opens the editor before a drop, not while the connection is down', async () => {
+    const g = await match();
+    expect(g.altOpens()).toBe(true);
+    g.drop(g.x.socks[0]!);
+    expect(g.altOpens()).toBe(false);
+    g.m.close();
+  });
+
+  it('Alt opens the editor again on the reconnected client', async () => {
+    const g = await match();
+    g.drop(g.x.socks[0]!);
+    g.reconnect();
+    expect(g.altOpens()).toBe(true);
+    g.m.close();
+  });
+
+  it('a second drop clears the recall and closes the composer', async () => {
+    const g = await match();
+    g.drop(g.x.socks[0]!);
+    const second = g.reconnect();
+    const clear = vi.spyOn(g.hud, 'clearMessageHistory');
+    g.hud.setTextLine('old room', true);
+    g.run();
+    expect(g.hud.textLineText()).toBe('old room');
+    g.drop(second);
+    expect(clear).toHaveBeenCalledWith(true, false);
+    expect(g.hud.textLineText()).toBe('');
+    g.m.close();
+  });
+
+  it.each([0, 0.99])('the mount\'s own listener (the perf report\'s phases, a development build\'s count) hears the new client, the retry\'s random wait at %s of its span', async (wait) => {
+    vi.spyOn(Math, 'random').mockReturnValue(wait);
+    const shots = vi.spyOn(PerfPhases.prototype, 'shot');
+    const g = await match();
+    const hook = (g.t.o.win as unknown as Record<string, MatchWindowHook | undefined>)[MATCH_WINDOW_HOOK]!;
+    g.drop(g.x.socks[0]!);
+    const second = g.reconnect();
+    const before = hook.heard()['shot'] ?? 0;
+    second.onmessage?.({ data: JSON.stringify({ type: 'shot', id: 3, weapon: 0, from: [0, 0, 0], to: [1, 0, 0], normal: null, material: null }) });
+    expect(hook.heard()['shot'] ?? 0).toBe(before + 1);
+    expect(shots).toHaveBeenCalledTimes(1);
+    g.m.close();
   });
 });

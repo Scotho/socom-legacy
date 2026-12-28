@@ -27,6 +27,8 @@ export interface MemoryTraceOptions {
   now(): number;
   heap?(): { usedJSHeapSize?: number; totalJSHeapSize?: number; jsHeapSizeLimit?: number } | undefined;
   save?(text: string, failed: boolean): void;
+  /** Each stage as it is noted, also after a failure froze this trace (`./xboxProgramTrace`'s match and end). */
+  stage?(name: string, fields: MemoryFields): void;
 }
 const count = (n: unknown): number | undefined => typeof n === 'number' && Number.isFinite(n) && n >= 0
   ? Math.min(Number.MAX_SAFE_INTEGER, Math.round(n)) : undefined;
@@ -48,6 +50,7 @@ export class XboxMemoryTrace {
       events: this.events.map(e => ({ ...e })) };
   }
   note(stage: string, fields: MemoryFields = {}, failure = false): void {
+    try { this.o.stage?.(stage, fields); } catch { /* never interrupts the page */ }
     if (this.failed) return;
     try {
       const name = stage.slice(0, 64);

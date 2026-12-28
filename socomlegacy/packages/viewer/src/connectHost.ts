@@ -1,12 +1,18 @@
+import { launchDeadline, launchProfile, stageLaunchProfile } from './launchProfile';
 import { seatKeptInThisUnload } from './seatKeep';
 import {
   BANNED_PERMANENT_ADAPTATION, KICKED_LINE_ADAPTATION, moderationMessagesOf, type ModerationMessage, ConnectCommands, LobbyClient, MEDIUS_STATUS, PLAYER_BANNED_STATUS, PLAYER_PASSWORD_VAR, shownBanOf, SECURE_PASSWORD_VALVE, lobbyEventInto, locTextOf,
-  type AcctDb, type CaptionSource, type DialogPartsHost, type FrontEndMachine, type LobbyLoginReply, type LobbyService, type SoftKeyboardFrontEnd,
+  type AcctDb, type CaptionSource, type DialogPartsHost, type FrontEndMachine, type LobbyLoginReply, type LobbyService, type SoftKeyboardFrontEnd, type TooManyTries,
   type UiCommandHost, type UiVarManager, type ValveStore,
 } from '@s2u/ui';
 import { playedRules } from './net/rules';
+import type { OnlineHandoff } from './modern/session';
+import { linkedWire } from './linkedWire';
 import { isSavedPasswordStandIn, savedAtSuccess, standInRefused } from './personaHost';
+import { dropKicked, markKicked } from './kickedMark';
+import { dropForgetMark } from './rememberForget';
 import { devSwitches } from './source';
+import { retryAfterS, tooManyTriesWords } from './tooManyTries';
 import { universeServiceBase } from './universeHost';
 
 /**
@@ -26,9 +32,9 @@ import { universeServiceBase } from './universeHost';
  * the keyboard's ENTER until the login is answered (`@s2u/ui`'s `PASSWORD_DROPPED_AT_ANSWER_ADAPTATION`), and crosses
  * the network in this request's body: over TLS when the page and the server are served over HTTPS, in clear when they
  * are not (a LAN or local run over `http:`). It is never put in the address, in storage, in a cookie or in a log line
- * of the page's. A typed password under SAVE PASSWORD: NO goes with no credentials (`credentials: 'omit'`): no cookie
- * is shown or set. Under YES, and for a saved password, the login is the remember cookie's (MISSION OT.R61; the
- * server's HttpOnly token, which no page script reads): `pageLoginService`, `SAVED_PASSWORD_BY_COOKIE_ADAPTATION`.
+ * of the page's. A typed password under SAVE PASSWORD: NO carries the browser's cookies for the renewal cookie alone
+ * (ROLLING-SIGN-IN): a remember cookie is neither read nor set. Under YES, and for a saved password, the login is the
+ * remember cookie's (MISSION OT.R61; the server's HttpOnly token, which no page script reads): `pageLoginService`, `SAVED_PASSWORD_BY_COOKIE_ADAPTATION`.
  * *Was, until 2026-10-17: every login went 'omit', the remember token unbuilt (OT.R17).*
  *
  * **The session's ticket: the seam.** A login's success carries the server's `ticket`. It is kept in the lobby
@@ -410,7 +416,7 @@ export function accountServiceBase(search: string, location: { protocol: string;
 }
 
 /**
- * HARD-SEAT, research 169 measure 7 (weak point 11; OT.R26): the match socket whose hello carries the login's ticket
+ * HARD-SEAT, OT.R26: the match socket whose hello carries the login's ticket
  * (a game's, `NetPageDeps.game`; the session's live bearer) goes where the account requests go -- the page's own
  * origin, at `/ws`, `wss:` on an `https:` page -- by the same rule (`accountServiceBase`: `server=` only under the
  * developer's `?devtools` -- which `?devmode` sets -- on a development build), so a crafted `server=` link never sends a live bearer to another
@@ -559,12 +565,13 @@ export function isRoomSeatOf(v: unknown, room: string): v is RoomSeat {
  * A pass's answer as the page reads it: a seat; a refusal -- `already seated` (409: the account seated in a game or
  * another room), `no room` (404: no placeable host runs it), `unavailable` (503: the host's door not one central hands
  * out), `rejected` (any other refusal -- 400, 401, 403 --, an answer of another shape or a door the page does not follow),
- * `name` (a guest's name central would refuse: none asked); or `failed` (a 5xx, a 429, the network), the backoff's. On a
+ * `name` (a guest's name central would refuse: none asked), `closed` (403 `{ refused: 'closed' }`: the server takes no
+ * guests, and these rooms are off); or `failed` (a 5xx, a 429, the network), the backoff's. On a
  * reconnect `no room` and `unavailable` are the backoff's too (a host restarting, `NetPage`); `rejected` never is.
  */
 export type RoomPass =
   | { readonly kind: 'seat'; readonly seat: RoomSeat }
-  | { readonly kind: 'refused'; readonly why: 'already seated' | 'no room' | 'unavailable' | 'rejected' | 'name' }
+  | { readonly kind: 'refused'; readonly why: 'already seated' | 'no room' | 'unavailable' | 'rejected' | 'name' | 'closed' }
   | { readonly kind: 'failed' };
 
 /**
@@ -573,7 +580,7 @@ export type RoomPass =
  */
 export function roomRefusalLine(why: Extract<RoomPass, { kind: 'refused' }>['why']): string {
   return why === 'already seated' ? 'already seated' : why === 'no room' ? 'the room is not running'
-    : why === 'name' ? 'set a name to join this room' : 'the room could not be joined';
+    : why === 'name' ? 'set a name to join this room' : why === 'closed' ? 'these rooms are closed on this server' : 'the room could not be joined';
 }
 
 /**
@@ -622,7 +629,10 @@ export async function askRoomPass(o: {
     if (res.status === 409) return { kind: 'refused', why: 'already seated' };
     if (res.status === 404) return { kind: 'refused', why: 'no room' };
     if (res.status === 503) return { kind: 'refused', why: 'unavailable' };
-    if (res.status !== 200) return { kind: 'refused', why: 'rejected' };
+    if (res.status !== 200) {
+      const said = res.status === 403 ? await res.json().catch(() => null) as { refused?: unknown } | null : null;
+      return { kind: 'refused', why: said?.refused === 'closed' ? 'closed' : 'rejected' };
+    }
     let body: { status?: unknown; door?: unknown; token?: unknown };
     try { body = await res.json() as typeof body; } catch { return { kind: 'refused', why: 'rejected' }; }
     const pinned = body && body.status === 0 ? pinnedRoomDoor(body.door, o.room, o.devDoors) : null;
@@ -637,8 +647,8 @@ export async function askRoomPass(o: {
 /**
  * The standing room's key for a map room of `stem` under `rules`, or null (respawn has no standing room). LATER 229: keyed
  * by the rules the room will play (`playedRules`, LATER 153) off the map's type (`gameType`, the page's own read of the
- * mission list, `kitGameType`), as the server keys its rooms (LATER 212) -- a respawn page on a type 1-4 map asks the
- * classic room it shares.
+ * mission list, `kitGameType`), as the server keys its rooms (LATER 212) -- since OT.R282 a respawn page plays
+ * respawn on every multiplayer map, so it asks none (*was*: on a type 1-4 map, the classic room it shared).
  */
 export function roomKeyOf(stem: string, rules: string, gameType?: number): string | null {
   const played = rules === 'respawn' || rules === 'classic' ? playedRules(rules, gameType, stem) : rules;   // DGR A1 (OT.R137): by its stem
@@ -1041,14 +1051,15 @@ export function pageAccountService(
  * service with no option and one with `credentials` `'include'` (`SAVED_PASSWORD_BY_COOKIE_ADAPTATION`).
  */
 export interface AccountRequestOptions {
+  /** Launcher adaptation. A linked profile is authorized with the parent session's HttpOnly cookie. */
+  linked?: number;
   /**
-   * fetch's credentials mode for `/account/login` alone; default `'omit'` -- the original's (the login
-   * `savePassword: false`): the cookie is neither shown nor set. `'include'` is the console's remembered sign-in's and
-   * the game's LOGIN's for a saved password or one typed under YES (`pageLoginService`), and it brings the contract's
+   * Whether `/account/login` is a remembered sign-in; default `'omit'`, a plain one (`savePassword: false`).
+   * `'include'` is the console's remembered sign-in's and the game's LOGIN's for a saved password or one typed under YES (`pageLoginService`), and it brings the contract's
    * body with it, so the mode and the body cannot disagree: `{ name, password, savePassword: true }`
-   * (step 1), or with no password the quick sign-in `{ name, savePassword: true }` (step 2). A login under NO that showed
-   * the cookie would drop that account's remember chain, which only Forget this device may do: an unticked sign-in goes
-   * through a service without the option.
+   * (step 1), or with no password the quick sign-in `{ name, savePassword: true }` (step 2). ROLLING-SIGN-IN: a plain
+   * sign-in's request carries the browser's cookies too, for the renewal cookie its answer sets; its `rolling: true` has
+   * the server neither read nor clear a remember cookie shown with it, so only Forget this device ends that chain.
    */
   credentials?: 'omit' | 'include';
   /**
@@ -1061,7 +1072,66 @@ export interface AccountRequestOptions {
    * MODERATION-CORE (LATER 1682; a browser adaptation): told a successful login's moderation messages (central's
    * `messages`, read by `@s2u/ui`'s `moderationMessagesOf`), once, when there are any; the screens' reply is unchanged.
    */
-  modMessages?: (list: ModerationMessage[]) => void;
+  modMessages?: (list: ModerationMessage[]) => unknown;
+  /** Hold central's messages until the issuing ticket acknowledges display. */
+  deferMessages?: boolean;
+  /** ROLLING-SIGN-IN: the page's clock, ms (tests). */
+  now?: () => number;
+  /** ROLLING-SIGN-IN part C: the game's LOGIN: a sign-in here is the player's own press even with no password typed (`kickedMark.ts`). */
+  byHand?: boolean;
+  /** ROLLING-SIGN-IN part C: a sign-in the load tries by itself: refused, no line is shown. */
+  quiet?: boolean;
+  /** PSYNC-2: a panel of the launcher's own asks and says a refusal for too many tries itself, so the page's line does not. */
+  panel?: boolean;
+}
+
+/**
+ * ROLLING-SIGN-IN (OT.R288; product track, a browser adaptation): how often an open page renews its sign-in, on its
+ * keep-alive's beat (`LOBBY_KEEPALIVE_MS`): `POST /account/renew` with the ticket and, unlike every other request of the
+ * session, this browser's cookies. Central's session lasts 12 h from its last renewal, so a night asleep costs nothing
+ * and a renewal lost is made up in time.
+ */
+export const RENEW_EVERY_MS_ADAPTATION = 60 * 60 * 1000;
+
+/** The page's words for a registration central keeps closed, beside the game's own REGISTRATION FAILURE. */
+export const REGISTRATION_CLOSED_LINE = 'Registration is closed here. Sign in with an existing profile or try again later.';
+/** Whether a refused create says so: a central with a sign-in provider and one without (PSYNC-2) name it differently. */
+export const registrationClosed = (body: Record<string, unknown> | null): boolean =>
+  linkedWire()?.registrationClosed(body) === true || body?.['registrationClosed'] === true;
+
+/** A failed acknowledgement leaves the batch available on the next login. A synthetic
+ * password confirmation is local to this login and never consumes a moderation batch. */
+export async function acknowledgeLoginMessages(base: string, ticket: string, list: readonly ModerationMessage[],
+  fetchFn: typeof fetch = fetch): Promise<void> {
+  if (!list.some(m => m.kind !== 'password')) return;
+  try {
+    await fetchFn(base + '/account/ack-messages', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket }),
+      credentials: 'omit', cache: 'no-store', redirect: 'error',
+    });
+  } catch { /* Best effort. Never invalidate a login when central is unavailable. */ }
+}
+
+// Both CONNECT and the one-use launcher handoff confirm display through the same page toast.
+function deliverLoginMessages(opts: AccountRequestOptions, base: string, ticket: string,
+  list: ModerationMessage[], fetchFn?: typeof fetch): void {
+  try {
+    const displayed = opts.modMessages?.(list);
+    if (opts.deferMessages) void Promise.resolve(displayed).then(shown => {
+      if (shown === true) return acknowledgeLoginMessages(base, ticket, list, fetchFn);
+    }, () => { /* No confirmation from the page. */ });
+  } catch { /* A missing display leaves the batch pending without disrupting the session. */ }
+}
+
+// Browser adaptation. A CONNECT request belongs to one privacy visit. Keep the page's
+// notification off the wire and the game reply, and leave standalone sign-ins synchronous.
+const heldMessages = new WeakMap<object, { notify?: () => void }>();
+export function holdLoginMessages(query: object, parent?: object): () => void {
+  // A privacy visit copies its query. When the lobby started it, only that lobby may release the batch.
+  const receiver = parent && heldMessages.get(parent);
+  const receipt: { notify?: () => void } = receiver ?? {};
+  heldMessages.set(query, receipt);
+  return () => { if (!receiver) receipt.notify?.(); };
 }
 
 /**
@@ -1081,9 +1151,10 @@ async function statusOf(res: Response): Promise<{ status: number; body: Record<s
 }
 
 /**
- * The account service over the match server's `POST <base>/account/*` (SVC-03). By default `savePassword` is false
- * and no credentials are sent, so the endpoint's cookie is neither shown nor set (the game's LOGIN picks this service or
- * an 'include' one per login: `pageLoginService`, SAVE-PASSWORD). `absent`, when given, is told of the login screen's
+ * The account service over the match server's `POST <base>/account/*` (SVC-03). By default `savePassword` is false: the
+ * login carries the browser's cookies, but a remember cookie is neither read nor set (ROLLING-SIGN-IN; the game's LOGIN
+ * picks this service or an 'include' one per login: `pageLoginService`, SAVE-PASSWORD). `absent`, when given, is told of
+ * the login screen's
  * answers (`ACCOUNT_SERVICE_ABSENT_ADAPTATION`): shown at an absent service's 404, cleared at an answer with a status.
  * `elsewhere`, when given, is `SIGNED_IN_ELSEWHERE_ADAPTATION`'s line: `connectLobby`'s client shows it, and a login's
  * or a registration's answer with a status clears it. `opts` (`AccountRequestOptions`) is OT.R61's console half:
@@ -1096,6 +1167,7 @@ export function fetchAccountService(base: string, fetchFn: typeof fetch = (...a)
   const forget = opts.forget === true;
   const post = (path: string, body: Record<string, unknown>, keepalive = false, credentials: RequestCredentials = 'omit'): Promise<Response> => fetchFn(`${base}${path}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials, cache: 'no-store',
+    ...(path === linkedWire()?.login ? { signal: launchDeadline() } : {}),
     ...(keepalive ? { keepalive: true } : {}),
   });
   const held = absent ? { line: absent, live: () => true } : null;
@@ -1104,36 +1176,88 @@ export function fetchAccountService(base: string, fetchFn: typeof fetch = (...a)
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${ticket}` }, body: JSON.stringify({ userAction: 1 }),
     credentials: 'omit', cache: 'no-store',
   });
+  const clock = opts.now ?? Date.now;
+  /** ROLLING-SIGN-IN: the ticket last renewed (or first kept alive) and when. */
+  let renewed: { ticket: string; at: number } | null = null;
+  /** The sign-in renewed once an hour; whatever the answer, the session's end is the keep-alive's to tell. No answer: again at the next beat. */
+  const roll = (ticket: string): void => {
+    const at = clock();
+    if (renewed?.ticket !== ticket) { renewed = { ticket, at }; return; }
+    if (at - renewed.at < RENEW_EVERY_MS_ADAPTATION) return;
+    const before = renewed;
+    renewed = { ticket, at };
+    post('/account/renew', { ticket }, false, 'include').then((res) => { if (res.status >= 500 && renewed?.at === at) renewed = before; }, () => { if (renewed?.at === at) renewed = before; });
+  };
   /** The login screen's routes: the answer read, and the absent-service line told (ACCOUNT_SERVICE_ABSENT_ADAPTATION). */
-  const asked = async (path: string, body: Record<string, unknown>, credentials: RequestCredentials = 'omit'): Promise<{ status: number; body: Record<string, unknown> | null }> => {
-    const r = await statusOf(await post(path, body, false, credentials));
+  const asked = async (path: string, body: Record<string, unknown>, credentials: RequestCredentials = 'omit'): Promise<{ status: number; body: Record<string, unknown> | null; tooMany?: TooManyTries }> => {
+    const selected = launchProfile();
+    if (opts.deferMessages && path !== '/account/create') body.deferMessages = true;
+    if (path !== '/account/create') body.rolling = true;                   // ROLLING-SIGN-IN: the renewal cookie asked for
+    const response = await post(path, body, false, credentials);
+    const r = await statusOf(response);
     if (r.absent) { if (held?.live()) held.line.show(base); } else if (r.carried) { held?.line.clear(); elsewhere?.clear(); }
+    // Browser-only guidance. The original registration and login status codes still drive ONLINE.
+    if (response.status === 429) {
+      const tooMany = { waitS: retryAfterS(response) };
+      if (!opts.panel) elsewhere?.show(tooManyTriesWords(tooMany.waitS), 'TOO_MANY_TRIES_ADAPTATION');
+      return { ...r, tooMany };
+    }
+    const wire = linkedWire();
+    const refused = path === wire?.login && !opts.quiet ? wire.refused(response.status, r.body) : null;
+    if (path === '/account/create' && registrationClosed(r.body)) {
+      elsewhere?.show(REGISTRATION_CLOSED_LINE, linkedWire()?.registrationAdaptation ?? 'REGISTRATION_CLOSED_ADAPTATION');
+    } else if (refused) {
+      // A late rejection must never drop a newer selection, even one with the same name.
+      if (selected && selected.id === opts.linked && selected === launchProfile()) stageLaunchProfile(null);
+      elsewhere?.show(refused.line, refused.adaptation);
+    }
     return r;
   };
   const service: LobbyService = {
-    login: async ({ name, password }): Promise<LobbyLoginReply> => {
+    login: async (query): Promise<LobbyLoginReply> => {
+      const { name, password } = query;
+      const receipt = heldMessages.get(query);
       // OT.R61 (`AccountRequestOptions`): under 'include' the contract's step 1, or with no password its step 2.
-      const { status, body } = remember
+      const linked = opts.linked === undefined ? undefined : linkedWire()?.login;
+      if (opts.linked !== undefined && linked === undefined) return { status: MEDIUS_STATUS.Fail };   // no such sign-in in this build
+      const { status, body, tooMany } = linked !== undefined
+        ? await asked(linked, { id: opts.linked }, 'include')
+        : remember
         ? await asked('/account/login', password ? { name, password, savePassword: true } : { name, savePassword: true }, 'include')
-        : await asked('/account/login', { name, password, savePassword: false });
+        : await asked('/account/login', { name, password, savePassword: false }, 'include');   // `rolling`: a remember cookie shown is neither read nor cleared
       const ticket = body?.['ticket'];
       if (status === MEDIUS_STATUS.Success && typeof ticket === 'string' && ticket !== '') {
-        const told = moderationMessagesOf(body?.['messages']);              // MODERATION-CORE: told once at this sign-in
-        if (told.length > 0) opts.modMessages?.(told);
+        // LATER 2355 (R3267): a remembered sign-in of this name is the player's newer choice: a deleted profile's pending
+        // forget of it (`./rememberForget`) goes, so a stale mark never forgets the chain this sign-in began.
+        if (remember && opts.linked === undefined) dropForgetMark(name);
+        if (password || opts.byHand) dropKicked();                         // ROLLING-SIGN-IN part C: never a load's own (it types none)
+        const raw = body?.['messages'];
+        const parsed = moderationMessagesOf(raw);
+        // Central acknowledges a whole batch. Leave an incompletely understood batch pending.
+        const told = opts.deferMessages && Array.isArray(raw) && parsed.length !== raw.length
+          ? parsed.filter(m => m.kind === 'password') : parsed;
+        if (told.length > 0) {
+          const notify = () => deliverLoginMessages(opts, base, ticket, told, fetchFn);
+          if (receipt) receipt.notify = notify;
+          else notify();
+        }
         return { status, ticket };
       }
       // OPS-A3: a banned refusal carries what central shows of the ban (`shownBanOf`); out of shape or absent, none.
       const ban = status === PLAYER_BANNED_STATUS ? shownBanOf(body?.['ban']) : null;
-      return ban ? { status, ban } : { status };
+      return ban ? { status, ban } : { status, ...(tooMany ? { tooMany } : {}) };
     },
-    register: async ({ name, password }) => ({ status: (await asked('/account/create', { name, password })).status }),
+    register: async ({ name, password }) => {
+      const { status, tooMany } = await asked('/account/create', { name, password });
+      return { status, ...(tooMany ? { tooMany } : {}) };
+    },
     // NU-16b (PAGEHIDE_LOGOUT_ADAPTATION): keepalive, so the pagehide's logout outlives the page's unload.
     // OT.R61: with `forget` Forget this device (the contract's step 6); else the plain logout, the token kept (step 5).
     // LATER 896 part 2 (`./seatKeep`): a "Reload and rejoin" unload sends no logout -- its session ends with the parked seat
     // and the next login takes it over (central lobbyGameParkedResume.test.ts: a logout heard first frees the seat).
     logout: async (ticket) => (seatKeptInThisUnload() ? { status: MEDIUS_STATUS.Success } : { status: (await statusOf(await post('/account/logout', forget ? { ticket, forget: true } : { ticket }, true, forget ? 'include' : 'omit'))).status }),
     // N3 (LOBBY_KEEPALIVE_MS): the bridge's session renewed -- KEEPALIVE_REFUSAL_IS_LOSS_ADAPTATION reads the answer.
-    keepAlive: async (ticket) => keepAliveAnswer((await renew(ticket)).status),
+    keepAlive: async (ticket) => { roll(ticket); return keepAliveAnswer((await renew(ticket)).status); },
     // SIGNED_IN_ELSEWHERE_ADAPTATION: the dead ticket's renewal once more -- its 401's `reason`, the server's takeover,
     // a ban (OPS-A3, ACCOUNT_BANNED_LINE_ADAPTATION) or nothing.
     sessionEndedWhy: async (ticket) => {
@@ -1142,6 +1266,7 @@ export function fetchAccountService(base: string, fetchFn: typeof fetch = (...a)
         if (res.status !== 401) return null;
         const body: unknown = await res.json();
         const reason = typeof body === 'object' && body !== null ? (body as Record<string, unknown>)['reason'] : undefined;
+        if (reason === 'kicked') markKicked();                             // ROLLING-SIGN-IN part C: no load signs back in by itself
         return reason === 'taken-over' || reason === 'banned' || reason === 'kicked' ? reason : null;   // MODERATION-CORE: kicked
       } catch { return null; }
     },
@@ -1162,8 +1287,9 @@ export function fetchAccountService(base: string, fetchFn: typeof fetch = (...a)
  *   (`{ name, savePassword: true }`, step 2) -- whatever the strip says now: NO after YES logs in with the saved
  *   password, as the original's PLAYERPASSWORD still holds it, and the card's next write forgets it (the seat's word);
  * - a typed password under YES is the remembered login, 'include' (`{ name, password, savePassword: true }`, step 1);
- * - a typed password under NO goes 'omit' (`{ name, password, savePassword: false }`): the cookie is never shown, so a
- *   remembered console sign-in on the same account stays (the merge controller's ruling (a), product track).
+ * - a typed password under NO goes to the service without the option (`{ name, password, savePassword: false }`): a
+ *   remember cookie shown with it is not read, so a remembered console sign-in on the same account stays (the merge
+ *   controller's ruling (a), product track).
  * The strip is the `SecurePassword` valve at the press (`connectLobby` reads it). A transport adaptation (OT.R27): what
  * the game shows and does is the original's.
  */
@@ -1178,8 +1304,8 @@ export const SAVED_PASSWORD_BY_COOKIE_ADAPTATION = "a saved password logs in by 
  */
 export const SAVED_PASSWORD_REGISTER_REFUSED_ADAPTATION = 'a saved password never registers: the registration answers -994 with no request' as const;
 
-/** fetch's credentials mode of the game's remember service (`AccountRequestOptions`). */
-const REMEMBERED = 'include' as const;
+/** The game's remember service and ONLINE handoff may present the browser's cookies. */
+const WITH_COOKIES = 'include' as const;
 
 /** The SAVE PASSWORD strip each game login service reads (`connectLobby` sets it to the `SecurePassword` valve). */
 const SAVE_STRIPS = new WeakMap<LobbyService, { read: () => boolean }>();
@@ -1191,12 +1317,19 @@ const SAVE_STRIPS = new WeakMap<LobbyService, { read: () => boolean }>();
  * step 5: the token kept). The two share their absent-service and signed-in-elsewhere lines (`pageLoginService`), which
  * this service carries for `connectLobby`.
  */
-export function savedPasswordLogin(plain: LobbyService, remember: LobbyService): LobbyService {
+export function savedPasswordLogin(plain: LobbyService, remember: LobbyService, linked?: (id: number) => LobbyService): LobbyService {
   const strip = { read: (): boolean => false };
   const service: LobbyService = {
     ...plain,
     login: (q) => {
-      if (isSavedPasswordStandIn(q.password)) return remember.login({ name: q.name, password: '' });
+      if (isSavedPasswordStandIn(q.password)) {
+        const profile = launchProfile();
+        const via = profile && linked && profile.name === q.name ? linked(profile.id) : remember;
+        const stripped = { name: q.name, password: '' };
+        const receipt = heldMessages.get(q);
+        if (receipt) heldMessages.set(stripped, receipt);
+        return via.login(stripped);
+      }
       return strip.read() ? remember.login(q) : plain.login(q);
     },
     register: (q) => (isSavedPasswordStandIn(q.password) ? Promise.resolve({ status: MEDIUS_STATUS.RegistrationFailed }) : plain.register(q)),
@@ -1224,14 +1357,44 @@ export function pageLoginService(
   search: string, location: { protocol: string; host: string; origin?: string }, devBuild: boolean, fetchFn?: typeof fetch,
   absent: AccountServiceAbsentLine | null = typeof document === 'undefined' ? null : accountServiceAbsentLine(document),
   elsewhere: SignedInElsewhereLine | null = typeof document === 'undefined' ? null : signedInElsewhereLine(document),
-  /** MODERATION-CORE (LATER 1682): told a successful login's moderation messages (`AccountRequestOptions.modMessages`). */
-  modMessages?: (list: ModerationMessage[]) => void,
+  /** Only true confirms the whole batch reached the toast. Enqueuing alone does not count. */
+  modMessages?: (list: ModerationMessage[]) => boolean | Promise<boolean> | void,
+  online?: OnlineHandoff,
 ): LobbyService {
-  const told = modMessages ? { modMessages } : {};
-  return savedPasswordLogin(
+  const told = modMessages ? { modMessages, deferMessages: true } : {};
+  const service = savedPasswordLogin(
     pageAccountService(search, location, devBuild, fetchFn, absent, elsewhere, told),
-    pageAccountService(search, location, devBuild, fetchFn, absent, elsewhere, { credentials: REMEMBERED, ...told }),
+    pageAccountService(search, location, devBuild, fetchFn, absent, elsewhere, { credentials: WITH_COOKIES, byHand: true, ...told }),
+    (id) => pageAccountService(search, location, devBuild, fetchFn, absent, elsewhere, { linked: id, byHand: true, ...told }),
   );
+  if (online) {
+    const login = service.login.bind(service);
+    const base = accountServiceBase(search, location, devBuild);
+    const { name, linked } = online;
+    service.login = q => {
+      if (!online.pending()) return login(q);
+      if (q.name !== name || !isSavedPasswordStandIn(q.password)) {
+        online.cancel();
+        return Promise.resolve({ status: MEDIUS_STATUS.Fail });
+      }
+      // Only central can bind the ticket to the launcher's sign-in method (`./linkedWire` `handoff`).
+      return online.resume(async ticket => {
+        const confirm = (path: string, body: object) => (fetchFn ?? fetch)(base + path, {
+          method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${ticket}` },
+          body: JSON.stringify(body), mode: 'same-origin', credentials: WITH_COOKIES,
+          cache: 'no-store', redirect: 'error', signal: launchDeadline(),
+        });
+        const wire = linkedWire();
+        return wire ? wire.handoff(confirm, { name, linked }) : (await confirm('/account/online-handoff', { name })).status === 204;
+      }, (ticket, list) => {
+        const notify = () => deliverLoginMessages(told, base, ticket, list, fetchFn);
+        const receipt = heldMessages.get(q);
+        if (receipt) receipt.notify = notify;
+        else notify();
+      });
+    };
+  }
+  return service;
 }
 
 export interface ConnectHostOptions {
@@ -1352,7 +1515,20 @@ export function connectLobby(host: UiCommandHost, o: ConnectHostOptions): LobbyC
       else if (why === 'kicked') elsewhere.show(KICKED_LINE_ADAPTATION, 'ACCOUNT_KICKED_LINE_ADAPTATION');   // MODERATION-CORE
     }, () => { /* no answer: no line */ });
   };
-  const gone = (): void => { connection++; held?.line.clear(); elsewhere?.clear(); };
+  // A 204 only authorizes the transfer. LobbyClient may still drop the reply on disconnect.
+  // Hold each batch until settled() sees its exact ticket, including across the promise turn
+  // between the transport returning and the lobby accepting the reply.
+  const pending = new Map<string, () => void>();
+  const retire = async (ticket: string) => {
+    try { await o.service.logout?.(ticket); } catch { /* best effort, as on page close */ }
+  };
+  const gone = (): void => {
+    connection++;
+    for (const ticket of pending.keys()) void retire(ticket);
+    pending.clear();
+    held?.line.clear();
+    elsewhere?.clear();
+  };
   // SAVE-PASSWORD (the review's F1): at the answer, a success first keeps the typed YES password as its stand-in
   // (`savedAtSuccess`) -- only the record of the HOST and PORT logged into (`connectedTo()`, SAVED-AT-SUCCESS-HOST,
   // LATER 101); then the answer lets every typed password go (PASSWORD_DROPPED_AT_ANSWER_ADAPTATION).
@@ -1363,6 +1539,12 @@ export function connectLobby(host: UiCommandHost, o: ConnectHostOptions): LobbyC
   // NAME_TOO_CLOSE_LINE_ADAPTATION (LATER 2232 F1): the page's line for -999 after -998, unless one is handed in.
   const nameTakenLine = o.nameTakenLine === undefined ? (typeof document === 'undefined' ? null : nameTooCloseLine(document)) : o.nameTakenLine;
   const settled = (): void => {
+    const ticket = lobby.ticket();
+    if (ticket && lobby.loggedIn()) {
+      const notify = pending.get(ticket);
+      pending.delete(ticket);
+      notify?.();
+    }
     const db = o.db?.(), name = lobby.loginName();
     if (db && name !== null && lobby.loggedIn()) savedAtSuccess(db, lobby.connectedTo(), name);
     // LATER 332: a stand-in's registration refused -- the record lets it go and the page says why (the form's below).
@@ -1377,7 +1559,17 @@ export function connectLobby(host: UiCommandHost, o: ConnectHostOptions): LobbyC
   // LATER 2232 F1: each registration's answer too (`nameTaken`).
   const service: LobbyService = {
     ...o.service,
-    login: async (q) => { const r = await o.service.login(q); lobby.answered(r.status); return r; },
+    login: async (q) => {
+      const asked = connection, notify = holdLoginMessages(q);
+      const r = await o.service.login(q);
+      if (asked !== connection || !lobby.up) {
+        if (r.ticket) void retire(r.ticket);
+        return { status: MEDIUS_STATUS.Fail };
+      }
+      if (r.status === MEDIUS_STATUS.Success && r.ticket) pending.set(r.ticket, notify);
+      lobby.answered(r.status);
+      return r;
+    },
     register: async (q) => { const r = await o.service.register(q); lobby.registerAnswered(r.status); return r; },
   };
   const clearLines = (): void => { registerLine?.clear(); loginLine?.clear(); nameTakenLine?.clear(); };

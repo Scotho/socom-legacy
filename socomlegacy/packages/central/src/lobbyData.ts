@@ -1,4 +1,4 @@
-import { MAP_TABLE, mapDisplayName, mapVariantLabel } from '@s2u/archive/mapNames';
+import { MAP_TABLE, MAP_VARIANTS, mapDisplayName, mapVariantLabel } from '@s2u/archive/mapNames';
 import { playedGameType } from '@s2u/archive/respawnMaps';   // DGR A2 (OT.R137): a plain module, loadable natively (vite.config)
 /**
  * The public lobby's data and its page head (LINK-3..5; product track, OT.R53), apart from the lobby card's drawing
@@ -94,9 +94,12 @@ export function variantMapName(plainName: string, variant: string | null | undef
  * `respawn` the game's RulesSet respawn bit -- each map takes the type its room plays (`playedGameType`), so a respawn
  * Desert Glory game says SUPPRESSION (`DESERT_GLORY_RESPAWN_ADAPTATION`), never EXTRACTION; absent or false, the map's.
  */
-export function modeWord(level: number, playlist: readonly number[], respawn = false): string {
+export function modeWord(level: number, playlist: readonly number[], respawn = false, variants: readonly number[] = []): string {
   const levels = playlist.length > 0 ? playlist : (level > 0 ? [level] : []);
-  const types = levels.map((n) => playedGameType(respawn ? 'respawn' : 'classic', MAP_TYPES[n] ?? 0, `MP${n}`));
+  const types = levels.map((n, index) => {
+    const variant = variants.includes(index) ? MAP_VARIANTS.find((v) => v.level === n)?.variant : undefined;
+    return playedGameType(respawn ? 'respawn' : 'classic', MAP_TYPES[n] ?? 0, `MP${n}`, variant);
+  });
   if (types.length === 0) return 'UNKNOWN';
   if (types.some((t) => t !== types[0])) return 'MEDLEY';
   return TYPE_WORDS[types[0]!] ?? 'UNKNOWN';
@@ -129,6 +132,8 @@ export interface LobbyLinkSource {
   gameName: string;
   gameLevel: number;
   playlist: readonly number[];
+  /** Alternate playlist positions, including the Christmas respawn exception. */
+  variants?: readonly number[];
   securityLevel: number;
   worldStatus: number;
   players: number;
@@ -177,7 +182,7 @@ export function describeLobby(source: LobbyLinkSource | null): LobbyBody {
     name: isPrivate ? 'Private match' : capName(cutDrawn(source.gameName)),
     private: isPrivate,
     map: mapName(level),
-    mode: modeWord(level, source.playlist, source.respawn === true),   // DGR A2 (OT.R137)
+    mode: modeWord(level, source.playlist, source.respawn === true, source.variants),   // DGR A2 (OT.R137)
     players: Math.max(0, Math.trunc(source.players)),
     maxPlayers: Math.max(0, Math.trunc(source.maxPlayers)),
     ...(watching > 0 ? { watching } : {}),

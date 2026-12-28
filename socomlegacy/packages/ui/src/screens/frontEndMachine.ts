@@ -142,7 +142,7 @@ export interface FrontEndMachineOptions {
  * nor the card at a relaunch (OPT-02's, BOOT-05's): so it drops what no new process could hold -- every TEMP valve
  * (`FUN_00352500`'s teardown by type, D:L251228-251308), `StartMusic`, `AreYouSure` and the scripts' others among them
  * -- and keeps the PERM and PERSIST ones as they stand; the twelve of `global_valves.rdr` the online menu reads are
- * seeded again by its mount (`seedWorldOfSocomValves`). The console's relaunch also re-reads the card on
+ * seeded again by its mount (`seedWorldOfSocomValves`), and `mp_net_errno` is put back to its 0 there too. The console's relaunch also re-reads the card on
  * `dlgAfterErrorReboot` (its loading popup, #842); the page, with `memcard_have_loaded_config` kept at 1, does not.
  * [reading]
  */

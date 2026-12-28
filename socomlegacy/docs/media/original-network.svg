@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 580" role="img" aria-label="How SOCOM II connected on the PlayStation 2: every console logged in and browsed through the Medius online service, which held the universe list, the logins and the lobby. In a match a relay passed messages between the consoles, and, as we read the code, consoles could also talk to each other directly. No server ran the match. One player's console was the host and ran the round, the bomb and the hostages. The shooter's console decided a bullet's hit, and the console of the player who was hit took the damage.">
+  <style>
+    .bg { fill: #000e11; }
+    .box { fill: #002933; stroke-width: 1.5; }
+    .inner { fill: #032326; stroke-width: 1.2; }
+    .zone { fill: none; stroke-width: 1.5; stroke-dasharray: 6 5; }
+    .us { stroke: #dcb85c; } .node { stroke: #5fb3bf; } .player { stroke: #dfe4e5; }
+    text { font-family: "Oswald", "Arial Narrow", "Helvetica Neue", Arial, sans-serif; }
+    .lbl { font-size: 11px; font-weight: 600; letter-spacing: 0.14em; fill: #8a9a9c; }
+    .lbl.gold { fill: #dcb85c; } .lbl.cyan { fill: #5fb3bf; }
+    .ttl { font-size: 17px; font-weight: 500; fill: #dfe4e5; }
+    .sub { font-size: 13px; fill: #b4bfc1; }
+    .edge { fill: none; stroke-width: 1.7; }
+    .e-us { stroke: #dcb85c; } .e-node { stroke: #5fb3bf; }
+    .dash { stroke-dasharray: 5 4; }
+    .elbl { font-family: "JetBrains Mono", Menlo, Consolas, monospace; font-size: 10.5px; fill: #8a9a9c; }
+  </style>
+  <defs>
+    <marker id="b-us" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#dcb85c"/></marker>
+    <marker id="b-node" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5fb3bf"/></marker>
+    <radialGradient id="b-glow" cx="15%" cy="0%" r="80%"><stop offset="0" stop-color="#003a46"/><stop offset="0.6" stop-color="#000e11" stop-opacity="0"/></radialGradient>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1280" height="580" rx="6"/>
+  <rect x="0" y="0" width="1280" height="580" rx="6" fill="url(#b-glow)"/>
+
+  <!-- the host's console -->
+  <rect class="box player" x="24" y="40" width="330" height="430" rx="3"/>
+  <text class="lbl" x="44" y="70">PLAYER'S CONSOLE</text>
+  <text class="ttl" x="44" y="98">PlayStation 2, also the host</text>
+  <rect class="inner player" x="44" y="124" width="290" height="96" rx="3"/>
+  <text class="lbl" x="60" y="150">ITS OWN PLAYER</text>
+  <text class="ttl" x="60" y="176">Movement, shots, health</text>
+  <text class="sub" x="60" y="200">sent to all the others</text>
+  <rect class="inner node" x="44" y="240" width="290" height="96" rx="3"/>
+  <text class="lbl cyan" x="60" y="266">THE MATCH</text>
+  <text class="ttl" x="60" y="292">Round, bomb, hostages</text>
+  <text class="sub" x="60" y="316">run by this one console</text>
+  <text class="sub" x="44" y="370">If the host left, another player's</text>
+  <text class="sub" x="44" y="390">console took over.</text>
+
+  <!-- Medius -->
+  <rect class="zone us" x="490" y="40" width="300" height="270" rx="4"/>
+  <text class="lbl gold" x="510" y="66">ONLINE SERVICE · MEDIUS</text>
+  <rect class="inner us" x="510" y="80" width="260" height="60" rx="3"/>
+  <text class="lbl" x="524" y="100">UNIVERSES</text><text class="ttl" x="524" y="124">Where to log in</text>
+  <rect class="inner us" x="510" y="152" width="260" height="60" rx="3"/>
+  <text class="lbl" x="524" y="172">LOGIN</text><text class="ttl" x="524" y="196">Accounts</text>
+  <rect class="inner us" x="510" y="224" width="260" height="60" rx="3"/>
+  <text class="lbl" x="524" y="244">LOBBY</text><text class="ttl" x="524" y="268">Briefing rooms &amp; games</text>
+
+  <!-- the relay -->
+  <rect class="box node" x="490" y="350" width="300" height="100" rx="3"/>
+  <text class="lbl cyan" x="510" y="378">GAME RELAY · DME</text>
+  <text class="ttl" x="510" y="404">Passes messages on</text>
+  <text class="sub" x="510" y="430">runs no match, decides no hit</text>
+
+  <!-- the other consoles -->
+  <rect class="box player" x="926" y="40" width="330" height="430" rx="3"/>
+  <text class="lbl" x="946" y="70">THE OTHER CONSOLES</text>
+  <text class="ttl" x="946" y="98">One for each player</text>
+  <rect class="inner player" x="946" y="124" width="290" height="96" rx="3"/>
+  <text class="lbl" x="962" y="150">THE SHOOTER'S CONSOLE</text>
+  <text class="ttl" x="962" y="176">Decides a bullet's hit</text>
+  <text class="sub" x="962" y="200">and tells all the others</text>
+  <rect class="inner player" x="946" y="240" width="290" height="96" rx="3"/>
+  <text class="lbl" x="962" y="266">THE CONSOLE OF THE PLAYER HIT</text>
+  <text class="ttl" x="962" y="292">Takes the damage</text>
+  <text class="sub" x="962" y="316">and decides the death</text>
+  <text class="sub" x="946" y="370">This held for every player,</text>
+  <text class="sub" x="946" y="390">the host included.</text>
+
+  <!-- log in and browse -->
+  <path class="edge e-us" d="M354 180 H488" marker-end="url(#b-us)"/>
+  <text class="elbl" x="421" y="170" text-anchor="middle">log in, browse</text>
+  <path class="edge e-us" d="M926 180 H792" marker-end="url(#b-us)"/>
+  <text class="elbl" x="859" y="170" text-anchor="middle">log in, browse</text>
+
+  <!-- the match's messages -->
+  <path class="edge e-node" d="M356 400 H488" marker-start="url(#b-node)" marker-end="url(#b-node)"/>
+  <text class="elbl" x="422" y="390" text-anchor="middle">play</text>
+  <path class="edge e-node" d="M792 400 H924" marker-start="url(#b-node)" marker-end="url(#b-node)"/>
+  <text class="elbl" x="858" y="390" text-anchor="middle">play</text>
+  <path class="edge e-node dash" d="M189 472 V530 H1091 V472" marker-start="url(#b-node)" marker-end="url(#b-node)"/>
+  <text class="elbl" x="640" y="520" text-anchor="middle">as we read the code: also directly, console to console</text>
+</svg>

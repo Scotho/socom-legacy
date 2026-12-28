@@ -12,7 +12,7 @@ import { Zoom } from '../src/zoom';
 
 /**
  * Research 381: the scope's sway moves the view, so the scope's fixed cross stays on the round (Trello "Scoped: the
- * crosshair stays still but the shots sway"; the owner, Craig: "while scoped, the crosshair has zero sway, but
+ * crosshair stays still but the shots sway"; the owner, Scotho: "while scoped, the crosshair has zero sway, but
  * internally it is swaying, so you don't shoot where you're physically aiming"). A transcription test (reading, pending
  * review):
  *

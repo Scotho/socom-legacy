@@ -23,6 +23,8 @@ import { AMBIENCE_VOLUME_DEFAULT_ADAPTATION, AMBIENCE_VOLUME_VALUES, readAmbienc
 import { RANGE_READOUT_DEFAULT_ADAPTATION, RANGE_READOUT_VALUES, RANGE_READOUT_WORDS, readRangeReadout, saveRangeReadout } from '../../rangeReadout';
 import { PROFANITY_FILTER_DEFAULT_ADAPTATION, PROFANITY_FILTER_VALUES, PROFANITY_FILTER_WORDS, PROFANITY_LIST_ATTRIBUTION, readProfanityFilter, saveProfanityFilter } from '../../profanityFilter';
 import { JOIN_LEAVE_LINE_DEFAULT_ADAPTATION, JOIN_LEAVE_LINE_VALUES, JOIN_LEAVE_LINE_WORDS, readJoinLeaveLine, saveJoinLeaveLine } from '../../joinLeaveLine';
+import { HUD_SCALE_PERCENTS, hudSmoothing, readHudPreferences, resetHudPositions, writeHudPreferences, type HudPreferences } from '../../hudPreferences';
+import { readRoundScore, ROUND_SCORE_DEFAULT_ADAPTATION, ROUND_SCORE_VALUES, ROUND_SCORE_WORDS, saveRoundScore } from '../../roundScore';
 import { CROSSHAIR_COLOUR_DEFAULT_ADAPTATION, CROSSHAIR_COLOUR_VALUES, CROSSHAIR_COLOUR_WORDS, crosshairHexLabel, crosshairSwatch, parseCrosshairHex, readCrosshairColour, readCrosshairCustom, saveCrosshairColour, saveCrosshairCustom } from '../../crosshairColour';
 import { CEILING_DEVICE, isCustom, PRESET_VALUES, resolveAutomatic, VIDEO_SCHEMA, videoSettingsKeeperV2, type Preset, type Rows, type VideoRow, type VideoSettingsV2 } from '../../videoSettings';
 import { asksForWebGPU, GRAPHICS_BACKEND_APPLY_NOTE, GRAPHICS_BACKEND_KEY, graphicsBackendOverride, readGraphicsBackend, type GraphicsBackendPreference } from '../../graphicsBackend';
@@ -171,7 +173,7 @@ export const MATCH_ENGINE_ABOUT = 'Lightweight is a simpler match engine made fo
 export const MATCH_ENGINE_NOTE = 'Saved to this browser. Applies from the next match.';
 
 /**
- * CPS-4a (CPS.R7, a browser adaptation with no original; the owner, Craig, 2026-11-02: "Start building out new video
+ * CPS-4a (CPS.R7, a browser adaptation with no original; the owner, Scotho, 2026-11-02: "Start building out new video
  * settings with sensible defaults in the client itself"): Options > Display's Render scale, Shadows and Show FPS -- since
  * VS-2 three of the video schema's rows (`VIDEO_ROW_IDS`; Show FPS is the performance overlay, the native VIDEO OPTIONS'
  * SHOW FPS key, `../../matchFps` `FPS_SHOWN_KEY`), their ids kept.
@@ -268,7 +270,7 @@ export const DYNAMIC_RESOLUTION_ABOUT = 'A browser option, not part of the game.
 export const RENDERING_AT_REFRESH_MS_ADAPTATION = 1000;
 
 /**
- * SS-2 (H422 answered (a), the owner, Craig, 2026-11-07; product track, a browser adaptation with no original): Options >
+ * SS-2 (H422 answered (a), the owner, Scotho, 2026-11-07; product track, a browser adaptation with no original): Options >
  * Display's "Name tags" under "This browser", Original / Modern (Modern by default, `../../nameTags`
  * `NAME_TAGS_DEFAULT_ADAPTATION`): the look of the teammates' over-head tags -- the original's, or LATER 671's smaller ones
  * fading with distance (OT.R101). The card's Teammate names (`DISPLAY_MP_TEAM_NAMES`, the original's 0 / 1) turns them on
@@ -296,7 +298,7 @@ export const STREAMER_CHAT_IN_ROW = 'streamer-chat-in';
 export const STREAMER_MODE_ABOUT = 'A browser option, not part of the game, for playing on a stream. On, strangers’ voices and messages go quiet in the game lobby and briefing rooms while your friends and clan mates are still heard (not yet in the Forge’s custom match lobby), everyone in a match is heard as before, and your microphone is not opened outside a match (each of these is a row below). It also hides your room and account details: game and clan passwords show as asterisks, invite links are not drawn (Copy still copies them), your account name reads YOU and your clan’s name reads Hidden, and GAME DETAILS’ room (or server) and game lines read Hidden. The pages where you type your name or a new clan’s name show it as you type it. Your name can still show in a match’s kill and chat lines, the clan roster and the MVP line. It applies in this browser only and cannot tell whether OBS or another capture is running, so turn it on yourself (Ctrl+Shift+S; in a match, Ctrl also crouches). An invite link you open is taken out of the address bar, so a reload there no longer joins. Other players still see your name. Turning it off puts your earlier choices back.';
 
 /**
- * HUD-ALIVE C (OT.R117, the owner, Craig, 2026-11-09; product track, a browser adaptation with no original): Options >
+ * HUD-ALIVE C (OT.R117, the owner, Scotho, 2026-11-09; product track, a browser adaptation with no original): Options >
  * Display's "Range readout" under "This browser", Off / On (Off by default, `../../rangeReadout`
  * `RANGE_READOUT_DEFAULT_ADAPTATION`): the range finder's metres in the info box's spot, in the consoles' count's place
  * (`RANGE_READOUT_ADAPTATION`). Read at a match's mount, as Name tags is.
@@ -309,6 +311,16 @@ export const RANGE_READOUT_ROW = 'range-readout';
  * at a match's mount, as the Range readout is.
  */
 export const JOIN_LEAVE_LINE_ROW = 'join-leave-line';
+/**
+ * HUD-ROUND-SCORE (OT.R237 (3), the owner: "yes as a setting, on by default"; product track, a browser adaptation with no
+ * original): the HUD tab's "Round score", Off / On (On by default, `../../roundScore`): the rounds each side has won on the
+ * in-round HUD and beside the round screens' captions. Read at a match's mount, as Join/leave lines is.
+ */
+export const ROUND_SCORE_ROW = 'round-score';
+export const HUD_FONT_SMOOTHING_ROW = 'hud-font-smoothing';
+export const HUD_SCALE_ENABLED_ROW = 'hud-scale-enabled';
+export const HUD_SCALE_ROW = 'hud-scale';
+export const HUD_RESET_POSITIONS_ROW = 'hud-reset-positions';
 /**
  * CROSSHAIR-COLOUR (product track, a browser adaptation with no original; proposed for the owner's ruling): Options >
  * Display's "Crosshair color" under "This browser", after Join/leave lines -- Original first and by default
@@ -339,7 +351,7 @@ export const CROSSHAIR_CUSTOM_CAP = 7;
 /** LATER 1177(b): Audio's "Ambience volume" under "This browser" (`../../ambienceVolume`, a browser adaptation). */
 export const AMBIENCE_VOLUME_ROW = 'ambience-volume';
 /**
- * PSR-6 (R4P.R11, the owner, Craig, 2026-11-23; product track, a browser adaptation with no original): Communication's
+ * PSR-6 (R4P.R11, the owner, Scotho, 2026-11-23; product track, a browser adaptation with no original): Communication's
  * "Profanity filter" under "This browser", after Microphone, Off / Slurs only / All listed words (Slurs only by default
  * since the owner's 2026-12-02 words, Off before: `../../profanityFilter` `PROFANITY_FILTER_DEFAULT_ADAPTATION`): other
  * players' chat text masked word for word, never a name. Read at each line.
@@ -994,12 +1006,67 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
     get: () => JOIN_LEAVE_LINE_VALUES.indexOf(readJoinLeaveLine()), def: () => JOIN_LEAVE_LINE_VALUES.indexOf(JOIN_LEAVE_LINE_DEFAULT_ADAPTATION), lock: () => undefined,
     set: (i) => { const v = JOIN_LEAVE_LINE_VALUES[i]; if (!v) return false; saveJoinLeaveLine(v); return true; },
   };
+  // HUD-ROUND-SCORE (OT.R237 (3)): the rounds won on the HUD, this browser's key; off leaves them to the scoreboard, the game's own.
+  const roundScore: Spec = {
+    row: {
+      id: ROUND_SCORE_ROW, label: 'Round score',
+      about: 'Shows the rounds each side has won above your health bar, in games of more than one round, and beside the team names on the round-end screens. The game itself shows no score in these places.',
+      note: 'Saved to this browser. Applies from the next match.',
+    },
+    values: () => ROUND_SCORE_VALUES.map((v) => ROUND_SCORE_WORDS[v]),
+    get: () => ROUND_SCORE_VALUES.indexOf(readRoundScore()), def: () => ROUND_SCORE_VALUES.indexOf(ROUND_SCORE_DEFAULT_ADAPTATION), lock: () => undefined,
+    set: (i) => { const v = ROUND_SCORE_VALUES[i]; if (!v) return false; saveRoundScore(v); return true; },
+  };
+  // Browser adaptation. This is the same preference as the Alt panel, applied live to the active match.
+  const changeHud = (patch: Partial<Pick<HudPreferences, 'enabled' | 'percent' | 'smoothing'>>): boolean => {
+    if (!writeHudPreferences({ ...readHudPreferences(), ...patch })) toast = 'HUD changes apply for this visit only';
+    return true;
+  };
+  const hudLayoutRows: Spec[] = [
+    {
+      row: {
+        id: HUD_FONT_SMOOTHING_ROW, label: 'Font smoothing',
+        about: 'Smooths the edges of upscaled text and controller symbols in the menus, the lobby and the match HUD, including on round-end screens. The main menu\'s large words and the loading screen do not change. Turn it off to restore the original rendering.',
+        note: 'Saved to this browser. Applies now.',
+      },
+      values: () => ['Off', 'On'], get: () => Number(hudSmoothing(readHudPreferences())), def: () => 1, lock: () => undefined,
+      set: (i) => (i === 0 || i === 1) && changeHud({ smoothing: i === 1 }),
+    },
+    {
+      row: {
+        id: HUD_SCALE_ENABLED_ROW, label: 'Use custom HUD scale',
+        about: 'Turn this off to use 100% without losing your saved scale. Hold Alt during a match to move or resize individual panels.',
+        note: 'Saved to this browser. Applies now.',
+      },
+      values: () => ['Off', 'On'], get: () => Number(readHudPreferences().enabled), def: () => 0, lock: () => undefined,
+      set: (i) => (i === 0 || i === 1) && changeHud({ enabled: i === 1 }),
+    },
+    {
+      row: {
+        id: HUD_SCALE_ROW, label: 'HUD scale',
+        about: 'Scales all HUD panels together. Each panel keeps its own size adjustment.',
+        note: 'Saved to this browser. Applies now.',
+      },
+      values: () => HUD_SCALE_PERCENTS.map(p => p + '%'),
+      get: () => HUD_SCALE_PERCENTS.indexOf(readHudPreferences().percent), def: () => HUD_SCALE_PERCENTS.indexOf(100),
+      lock: () => readHudPreferences().enabled ? undefined : 'Off (100%)',
+      set: (i) => HUD_SCALE_PERCENTS[i] !== undefined && changeHud({ percent: HUD_SCALE_PERCENTS[i] }),
+    },
+    {
+      row: {
+        id: HUD_RESET_POSITIONS_ROW, label: 'Reset HUD positions', action: 'Reset',
+        about: 'Restore the original panel positions for playing and spectating. Individual sizes and your global HUD scale stay unchanged.',
+        note: 'Applies immediately.',
+      },
+      values: () => [], get: () => undefined, def: () => undefined, lock: () => undefined, set: () => false,
+    },
+  ];
   // CROSSHAIR-COLOUR (a browser adaptation, proposed for the owner's ruling): the reticle's resting colour, this browser's
   // key; Original draws the game's own. A running match hears the save (`../../crosshairColour` `observeCrosshairColour`).
   const crosshairColour = (): Spec => ({
     row: {
       id: CROSSHAIR_COLOUR_ROW, label: 'Crosshair color', swatch: crosshairSwatch(readCrosshairColour(), readCrosshairCustom()),   // the chosen colour's chip, read at each draw
-      about: 'The color of your crosshair while it rests on nothing: Original is the game\u2019s own yellow, and Custom is a color of your own, picked by eye or typed as a hex code on the rows below. Whichever you choose, it still turns green on a teammate and red on an enemy, grey when your shot is blocked and black when you have nothing left to fire, as the game draws it. A browser option, not part of the game.',
+      about: 'The color of your crosshair while it rests on nothing: Original is the game\u2019s own yellow, and Custom is a color of your own, picked by eye or typed as a hex code on the rows below. Whichever you choose, it still turns green on a teammate and red on an enemy, grey when your shot is blocked and dark grey when you have nothing left to fire, as the game draws it. A browser option, not part of the game.',
       note: 'Saved to this browser. Applies now.',
     },
     values: () => CROSSHAIR_COLOUR_VALUES.map((c) => CROSSHAIR_COLOUR_WORDS[c]),
@@ -1226,7 +1293,7 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
       ...(xboxPicked() ? [{
         row: {
           id: DEVICE_NOT_RIGHT_ROW, label: 'Not right?', action: 'Detect again', hint: 'Forget the Xbox choice', launcherOnly: true,
-          about: 'This browser was set up as an Xbox ("Request Game Files (XBOX)"). If it is not one, this forgets that choice: Automatic reads the device again and chooses for it.',
+          about: `This browser was set up as an Xbox${deps.share ? ' ("Request Game Files (XBOX)")' : ''}. If it is not one, this forgets that choice: Automatic reads the device again and chooses for it.`,
           note: `Saved to this browser. Applies now; the renderer: ${GRAPHICS_BACKEND_APPLY_NOTE.toLowerCase()}`,
         },
         ...none,
@@ -1269,7 +1336,7 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
   // SKIP-MENU (LR.R33; Finding 1, (a): "keep the toggle in Before you deploy AND add it to Settings > Launcher"): the launch
   // check's toggle, one key (`../skipMenu`), so the two places show one state. A browser adaptation.
   const skipMenuSpec: Spec = {
-    row: { id: SKIP_MENU_ROW, label: SKIP_MENU_LABEL, hint: SKIP_MENU_HINT, about: 'Deploy opens the game at its own LOGIN TO SOCOM II ONLINE screen, past the intro and the main menu. The same switch as the one in Before you deploy.', note: 'Saved to this browser. Applies at your next Deploy.' },
+    row: { id: SKIP_MENU_ROW, label: SKIP_MENU_LABEL, hint: SKIP_MENU_HINT, about: 'Deploy opens the online main menu with your signed-in profile. Signed out, you start at the original online login.', note: 'Saved to this browser. Applies at your next Deploy.' },
     values: () => OFF_ON, get: () => (skipMenuOn() ? 1 : 0), def: () => 0, lock: () => undefined,
     set: (i) => { setSkipMenu(i === 1); return true; },
   };
@@ -1376,10 +1443,10 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
     // VS-2: the video schema's rows (HD-4, PF.R60, CPS-4a, CPS-5 among them), the card's picture rows, the TEXTURES rows
     // (WM-PACKS-SETTING), Restore defaults last.
     { id: 'video', label: 'Video', icon: 'display', family: 'settings', specs: () => videoRows().video },
-    // SS-2, PSR-5, CROSSHAIR-COLOUR, HUD-ALIVE C, PRS-888: what is drawn over the game; the card's Teammate names first.
+    // SS-2, PSR-5, CROSSHAIR-COLOUR, HUD-ALIVE C, PRS-888, HUD-ROUND-SCORE: what is drawn over the game; the card's Teammate names first.
     { id: 'hud', label: 'HUD', icon: 'eye', family: 'settings', specs: () => [
       ...cardRows('DISPLAY_MP_TEAM_NAMES'), nameTags, clanTags, crosshairColour(), ...(readCrosshairColour() === 'custom' ? [crosshairPick(), crosshairCustom()] : []),
-      rangeReadout, joinLeaveLine, ...videoRows().overlay] },
+      rangeReadout, joinLeaveLine, roundScore, ...videoRows().overlay, ...hudLayoutRows] },
     // The card's sound rows, LATER 1177(b)'s ambience volume, then the launcher's own sounds (CX-52).
     { id: 'audio', label: 'Audio', icon: 'volume', family: 'settings', specs: () => [...cardRows('MUSIC_VOLUME', 'SOUND_VOLUME', 'DIALOG_VOLUME', 'STEREO_CONTROLLER'), ambienceVolume, ...launcherSounds()] },
     // The microphone, the card's headset volume and external whispers, PSR-6's profanity filter, STREAMER-P1 (its master row
@@ -1472,6 +1539,11 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
         // It opens under the Custom rows (the code row's foot; the pick row's where that is not drawn), not mid-screen.
         const opened = colourPicker.open(readCrosshairCustom(), (hex) => { if (saveCrosshairCustom(hex)) notify(); }, rowAnchor([CROSSHAIR_CUSTOM_ROW, CROSSHAIR_PICK_ROW]));
         return opened === 'opened' ? null : CROSSHAIR_PICK_NEEDS_CLICK;
+      }
+      if (id === HUD_RESET_POSITIONS_ROW) {
+        const kept = writeHudPreferences(resetHudPositions(readHudPreferences()));
+        notify();
+        return kept ? 'HUD positions reset' : 'HUD positions reset for this visit only';
       }
       if (id === VIDEO_RESTORE_ROW) { stagedPct = null; flushPct(); quiet(() => { v2.restoreDefaults(); }); notify(); return 'Video settings back to Automatic'; }   // VS-2
       if (id === DEVICE_NOT_RIGHT_ROW) {                        // VS-7 F5: the saved Xbox pick forgotten, only while it is saved

@@ -1,5 +1,14 @@
 import { prepareWorldFrustum } from './worldFrustum';
+import {
+  groupLodPool, groupLodPoolGapless, lodPoolCensus, lodPoolRule, lodPoolShape, makeLodPool, type LodPool, type LodPoolDraw, type LodPoolStats,
+} from './lodPool';
 import { HeldBandMesh, setHeldBandEye, type HeldBand } from './heldBand';
+import { tagHeldOrder } from './bodyNodeOrder';
+import { runMembersOf, setRunPieces, type RunPiece } from './runMembers';
+import {
+  HELD_SHADOW_TEXTURE, heldCanBlend, heldMergeKey, heldMergeOn, heldOrderExempt, heldRuns, heldTexSlots, mergeHeldParts, type HeldKeyFacts,
+} from './heldMerge';
+import { drawPlaces, mergePropRun, PROP_RUN_DRAW, PROP_RUN_MEMBER, propBindsPass, propRunKey, propRuns, worldMergeOn } from './worldMerge';
 import { pageDeviceClass, type DeviceClass } from './deviceClass';
 import {
   Box3, BufferAttribute, BufferGeometry, ClampToEdgeWrapping, CustomBlending, DataTexture, DoubleSide, DstColorFactor,
@@ -13,7 +22,7 @@ import {
   attribute, cameraPosition, cross, dFdx, dFdy, float, fract, fwidth, log2, mix, smoothstep, materialReference, modelViewMatrix, normalWorld, positionView, positionWorld,
   renderGroup, select, texture as textureNode, uniform, uv, varying, vec3, vec4, vertexColor,
 } from 'three/tsl';
-import { buildGrid, cellAt, lodDrawn, lodIsLast, lodOpacity, lodVisible, scaledRangeSq, type LodBand } from '@s2u/scene';
+import { buildGrid, cellAt, GameFrameAccumulator, lodDrawn, lodIsLast, lodOpacity, lodVisible, scaledRangeSq, type LodBand } from '@s2u/scene';
 import { centreOf, centroidsOf } from '@s2u/mesh';
 import { DEFAULT_RENDER_VIEW, type RenderView } from './zoom';
 import { extendFar, extendFog } from './fog';
@@ -24,16 +33,19 @@ import {
 import { alphaPassOrder, engineOrder, inAlphaPass } from './engineOrder';
 import { ALPHA_PASS_REST_ORDER, alphaDetailOrder, alphaEnvOrder, alphaItemOrder, type AlphaPassSource } from './alphaInterleave';
 import { under } from './mapMeta';
-import { indexNodePaths } from './nodePathIndex';
+import { sceneChainDrawn } from './regionCull';
+import { addNodePath, indexNodePaths, removeNodePath } from './nodePathIndex';
 import { facadeAlphaKey, FacadeRelight, turnFacade } from './facade';
 import { onShadowSoftChange, shadowFactor, shadowSoftTaps } from './charShadow';
+import { rootShadeOf } from './rootShade';
 import { experimentalAssets, onExperimentalAssetsChange } from './experimentalAssets';
 import {WorldTextureSampling, worldSamplingNames} from './experimentalWorldSampling';
 import { nightLit } from './nightVision';
+import { bandStep } from './sceneScroll';
 import { UV_GRID_EDGE_PX, uvGridImage } from './uvChecker';
 import { fadeMaterial, fadePhase } from './lodFade';
 import type { Rgba } from '@s2u/gs';
-import { applyLighting, applyUnbaked, brightenOf, EDITOR_LIGHT_DIRECTION, EDITOR_SHADE_FLOOR, UNBAKED_UNTEXTURED_GREY, colourSlotsOf, DEFAULT_LIGHTING, type Lightable, type Lighting } from './lighting';
+import { applyLighting, applyUnbaked, brightenOf, directionalShare, EDITOR_LIGHT_DIRECTION, EDITOR_SHADE_FLOOR, UNBAKED_UNTEXTURED_GREY, colourSlotsOf, DEFAULT_LIGHTING, type Lightable, type Lighting } from './lighting';
 import { interleaveWorldVertices, WORLD_COLOUR_OFFSET, WORLD_VERTEX_STRIDE } from './worldVertices';
 import type { LoadedMap, LoadedMesh } from './loadMap';
 import {TexturePackTarget} from './texturePackRuntime';
@@ -42,6 +54,7 @@ import { cloneMappedModel, hasMappedModel } from './modelPackHook';
 import { craneRides } from './cranes';
 import {hdTextures} from './hdTexturePack';
 import { releaseWorldInstancing, WorldMeshMaterial } from './worldInstancing';
+import { LOD_POOL_CAP, releasePoolBuffers } from './lodPoolExact';
 import { SKY_DOME_TEXTURE_ADAPTATION } from './forge/skyDome';
 
 /**
@@ -82,6 +95,19 @@ export interface WorldView {
   /** How many draws carry a detail pass (`setDetail`): what `tools/map-health.ts` lists per map. */
   detailDraws: number;
   /**
+   * XBOX-PERF piece 2, T1 (`./lodPool`, an instrument, a browser adaptation): what the level-of-detail pool holds now --
+   * the pools built (none with its switch off) and the members they draw -- beside every per-placement banded draw the
+   * world built and the pools each grouping rule would make of them. Reads; changes nothing.
+   */
+  lodPoolStats?(): LodPoolStats;
+  /**
+   * XBOX-PERF piece 2, T5 (`./lodPool`, a browser adaptation): the world's scene has been warmed -- from here the pools
+   * sync. Before it nothing is pooled, so the warm (which shows every object, not its layers) compiles every member's
+   * own draw. Called by the match's warm settle (`./matchMount`) and the dev page's warmed world (`./main`); with the
+   * pool's switch off there are no pools and it changes nothing.
+   */
+  startLodPool?(): void;
+  /**
    * A white wireframe drawn over every mesh, the materials themselves unchanged (a browser adaptation, the Forge's Draw
    * menu): the overlay is made the first time it is shown (`makeWireframeOverlays`), so a world never shown it builds none.
    */
@@ -108,6 +134,14 @@ export interface WorldView {
    * On by default; the game never turns it off.
    */
   setWorldShown(on: boolean): void;
+  /**
+   * The Forge's own [browser adaptation, FG.R2; the owner, 2026-12-19: "use blizzards sky and fog"]: the draws that pass
+   * `test` not drawn -- a world draw by its texture name (`model` null), a prop's by its texture and its entry's model
+   * name (the editor hides a disc map's own sky, world parts and props, while another map's dome stands in for it,
+   * `./forge/skyDome` `hideOwnSky`); null, every one drawn again. A state of the view, as `setWorldShown`; the game never
+   * sets it.
+   */
+  setWorldPartsHidden(test: ((textureName: string, model: string | null) => boolean) | null): void;
   /**
    * The sky's clouds at `k` times their own drift (the Forge's cloud speed, `LayoutSettings.cloudSpeed`): every scrolling
    * band of a sky or cloud texture (`SKY_DOME_TEXTURE_ADAPTATION`); 1 the map's own.
@@ -206,6 +240,19 @@ export interface WorldView {
    */
   setNodeCut(path: string, cut: boolean): number;
   /**
+   * SCENE-REGION-GATE (`./regionCull` `sceneChainDrawn`; research 436 s10; reading, pending review): the scene walk's
+   * region gate on the nodes a program holds at the camera (`MapMeta.motion.regionGated`,
+   * `SCENE_REGION_GATE_SCOPE_READING`) -- `mask` the camera's region mask as the page framed it this frame
+   * (`RegionCull.mask`: the word of the floor under the shown body, bit 0, the eye's floor's word), or null when it framed
+   * none (`SCENE_REGION_UNFRAMED_READING`: nothing gated). Every placement under a held node whose chain the mask refuses
+   * is not drawn -- a mesh of its own, a world chunk, one instance of a shared draw -- and drawn again when a mask lets
+   * it; a switch of its own beside the world's state's (`setNodeActive`) and the cut (`setNodeCut`). On the disc: MP81's
+   * sky, not drawn from the drydock hall's pit, ledges, hook-3 bay floor and terrorist spawn end (their floors' words
+   * lack its zone, 2), drawn from the roof, the two stair towers and the two ladder landings (0x1e, 0x16, 0x3e). Returns
+   * how many held nodes it switched; a map with no such node, 0 always.
+   */
+  setRegionMask(mask: number | null): number;
+  /**
    * Whether the GS `LINE_STRIP` geometry is drawn (SEMANTICS section 12). On by default: a strip is
    * drawn one pixel wide with the packet's texture running along it, which is what the hardware did.
    */
@@ -244,7 +291,7 @@ export interface WorldView {
    * does this. `CVisual::DrawLOD` scales a LOD copy's opacity by the camera's range across its fades,
    * so a pair crosses over rather than switching; so does this (`lodOpacity`, `./lodFade`). A
    * `TextureScroll_Object` band adds its `du, dv` to a node's uvs; so does
-   * this, at `SKY_SCROLL_TICKS_READING` steps a second (1: the step is per second, see the constant).
+   * this, a whole step a game frame (`SKY_SCROLL_TICKS_READING`: `du` is per second; `./sceneScroll` `bandStep`).
    *
    * `view` (ruling PF.R49, research 232 §1-§2; `RenderView` in `./zoom`, from `Zoom.renderView()`): every LOD range
    * squared is divided by `view.magnification` (`scaledRangeSq`, `LOD_SCALE_READING`: `FUN_00290aa0` D:L137045), so is
@@ -406,6 +453,15 @@ const LOD_SAME_SPOT_SQ = 5 * 5;
  */
 const REST_WALK_SCALE = 2 ** -24;
 
+/**
+ * XBOX-PERF piece 5 (the review of 6861b9ca87, D2; R2671): the drawn placement `object` stands for -- a merged run's
+ * member (`PROP_RUN_MEMBER`, hung at the identity under its run, `PROP_RUN_DRAW`) answers for its run, whose `Drawn`, fades,
+ * transform and switches it shares; any other object for itself. The test is `./effectLights` `memberRun`'s world half.
+ */
+function placementOf(object: Object3D): Object3D {
+  return object.userData[PROP_RUN_MEMBER] === true && object.parent?.userData[PROP_RUN_DRAW] === true ? object.parent : object;
+}
+
 /** A drawn object with the facts its visibility and its place in the draw order depend on. */
 interface Drawn {
   object: Object3D;
@@ -417,8 +473,14 @@ interface Drawn {
   off: boolean;
   /** LATER 165: not drawn by its node's opacity at 0 (`setNodeCut`); absent, drawn. */
   cut?: boolean;
+  /** SCENE-REGION-GATE: not drawn while the camera's region mask refuses its held node (`setRegionMask`); absent, drawn. */
+  zoned?: boolean;
   /** One of the world's own draws (`worldObjects`), not a prop's: `setWorldShown` reaches it. */
   world?: true;
+  /** Its texture's name (`setWorldPartsHidden` tests a world draw's). */
+  texture?: string | null;
+  /** A prop draw's entry's model name (`LoadedMap.props[].modelName`, by its `forgeBaseProp` tag): `setWorldPartsHidden` tests it. */
+  model?: string;
   shadow: boolean;
   /** The engine's alpha pass (`LoadedMesh.alphaPass`): drawn after the walk, far to near (`./engineOrder`). */
   alphaPass: boolean;
@@ -438,17 +500,22 @@ interface Drawn {
 /** MAP-02: an instance the world's state hides is drawn at this matrix: every vertex at the origin, nothing on screen. */
 const ZERO_MATRIX = new Matrix4().set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1);
 
-/** The textures that are drop shadows: `shadow.tif`, `shadow_square.tif`, `t_shadow*`, and their kin. */
-const SHADOW_TEXTURE = /shadow/i;
+/**
+ * The textures that are drop shadows: `shadow.tif`, `shadow_square.tif`, `t_shadow*`, and their kin. One regex with the
+ * held merge's refusal (`./heldMerge` `HELD_SHADOW_TEXTURE`), so the two cannot drift.
+ */
+const SHADOW_TEXTURE = HELD_SHADOW_TEXTURE;
 /**
  * The unit of a band's `du, dv` [reading]: texture widths a SECOND. It multiplies EVERY `TextureScroll_Object` band --
  * the skies, Frostfire's ocean, The Ruins' water -- and is a unit factor on seconds, not a tick count; the name is
  * DF-11's plan's (a better one, naming the texture scroll's unit, is the plan's call: research 82 §8).
- * `CScrollingTexture_band` holds a uv step and nothing about time; the engine adds `du, dv` times the scheduler's dT once a frame (`FUN_003c0120`
- * D:L313834-313853), and dT is in seconds -- the state tick's `param_1`, which the pad reader's flush passes as 1/30
- * for one frame (`FUN_001ebed0` D:L50795-50801; research 205 §5.2). So the multiplier is 1: Frostfire's ocean (0.04)
- * drifts a width every 25 s, Fish Hook's `whispy_scroller` (0.08) every 12.5 s. Not measured running: a frame pair of
- * Fish Hook's sky is the evidence owed (research 82 §8, DF-11; `skyScroll.test.ts`).
+ * `CScrollingTexture_band` holds a uv step and nothing about time; the engine moves it by `du, dv` times the scheduler's dT once a frame (`FUN_003c0120`
+ * D:L313834-313853; r0004 `FUN_003e2270` D4:339580-339598), and dT is in seconds -- the state tick's `param_1`, which the
+ * pad reader's flush passes as 1/30 for one frame (`FUN_001ebed0` D:L50795-50801; research 205 §5.2). So the multiplier
+ * is 1. What is drawn is slower than `du`: each frame's move is cut to whole 1/4096ths of a texture (C-4 #4, r0004
+ * `FUN_003e2030` D4:339514-339576; `./sceneScroll` `bandStep`), so Frostfire's ocean (0.04) drifts a width in 27.3 s, not
+ * 25, and Fish Hook's `whispy_scroller` (0.08) in 13.7 s, not 12.5. Not measured running: a frame pair of Fish Hook's
+ * sky is the evidence owed (research 82 §8, DF-11; `skyScroll.test.ts`).
  */
 const SKY_SCROLL_TICKS_READING = 1;
 
@@ -623,6 +690,9 @@ export class TextureStore {
   }
 }
 
+/** BODY-SHADE: the held models' vertex lane of their baked colour's directional share (`./lighting` `directionalShare`). */
+const CARRIED_SUN = 'carriedSun';
+
 export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): WorldView {
   /** A texture as the view makes it: the store's when it has one (`BuildWorldOptions.textureStore`). */
   const newTexture = (rgba: Rgba, spec: MaterialSpec, discMips?: readonly Rgba[]): DataTexture =>
@@ -669,6 +739,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
   let wireframeOn = false;
   let geometryOn = true;                 // `setGeometry`: the solid draws; the wireframe overlay follows `shownOf`, not this
   let worldShown = true;                 // `setWorldShown`: the world's own draws (`Drawn.world`), the props aside
+  let worldPartsHidden: ((textureName: string, model: string | null) => boolean) | null = null;   // `setWorldPartsHidden` (the Forge's; adaptation)
   let texturedOn = true;
   let uvCheckerOn = false;               // `setUvChecker`: the Forge's UV checker in place of the textures (editor views only)
   let unlitOn = false;
@@ -692,6 +763,10 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
    * first time the wireframe is shown (`makeWireframeOverlays`), never before -- a match's world, or any world never
    * switched to it, builds exactly as the game's does. An overlay shares its source's geometry (and an instanced one its
    * instance matrices): it is taken off the group at `dispose`, never disposed itself.
+   * XBOX-PERF piece 5 (the review of 6861b9ca87, D2; R2671): a merged run's sources are its MEMBERS, one a packet (`later`),
+   * each placed by its run (`placementOf`) and numbered after its own member (`syncWireframeOverlays`) -- the merge-off
+   * build's overlays, in either order. One overlay of the whole run at its first packet's number drew before the later
+   * packets the engine order draws, and held a band of 0.001 past the packets' own numbers in three's order.
    */
   const wireframeSources: Mesh[] = [];
   let wireframeMade = false;
@@ -713,7 +788,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
       overlay.name = `${object.name} wireframe`;
       overlay.frustumCulled = object.frustumCulled;
       overlay.matrixAutoUpdate = false;
-      overlay.matrix.copy(object.matrix);
+      overlay.matrix.copy(placementOf(object).matrix);
       overlay.raycast = () => undefined;
       wireframeOverlays.push({ source: object, overlay, instanced });
       group.add(overlay);
@@ -740,19 +815,23 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
   /** Where `frame` last saw the camera, in the group's frame, so switching the order on can order at once. */
   const lastCamera = { x: 0, y: 0, z: 0, seen: false };
   /** Whether a draw draws under the switches, Geometry aside (`setGeometry` hides it, never its wireframe overlay). */
-  const shownOf = (d: Drawn): boolean => (!d.off || alternateOn) && !d.cut && (worldShown || !d.world) && (!d.shadow || shadowsOn)
+  const shownOf = (d: Drawn): boolean => (!d.off || alternateOn) && !d.cut && !d.zoned && (worldShown || !d.world)
+    && (worldPartsHidden === null || !(d.world ? !!d.texture && worldPartsHidden(d.texture, null) : !!d.model && worldPartsHidden(d.texture ?? '', d.model)))
+    && (!d.shadow || shadowsOn)
     && (!d.line || (lineStripsOn && !lineStripsCut && !wireframeOn)) && (d.lod === null || d.lod.visible);
   const syncWireframeOverlays = (): void => {
     for (const { source, overlay, instanced } of wireframeOverlays) {
+      // A run's member is drawn, switched, placed and revealed as its run (`placementOf`); its number is its own.
+      const at = placementOf(source);
       // Whether its source would draw, Geometry aside (`shownOf`): Geometry off hides the source, never its overlay.
-      const d = drawnByObject.get(source);
+      const d = drawnByObject.get(at);
       const sourceShown = d ? shownOf(d) : source.visible;
-      overlay.visible = wireframeOn && sourceShown && source.parent !== null;   // a source not yet revealed: none
+      overlay.visible = wireframeOn && sourceShown && at.parent !== null;   // a source not yet revealed: none
       // LANE P L1 (the first reader's W1): a pathed mover is frozen and composed by `Movable.set` at each move, so its
       // overlay follows it here too
-      if (instanced || source.matrixAutoUpdate || movers.has(source)) {
-        if (source.matrixAutoUpdate) source.updateMatrix();
-        overlay.matrix.copy(source.matrix);
+      if (instanced || at.matrixAutoUpdate || movers.has(at)) {
+        if (at.matrixAutoUpdate) at.updateMatrix();
+        overlay.matrix.copy(at.matrix);
         overlay.matrixWorldNeedsUpdate = true;
       }
       overlay.renderOrder = source.renderOrder + 0.001;
@@ -769,6 +848,19 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
    */
   const switchable: { key: string; path: string; setOff: (off: boolean) => void; setCut: (cut: boolean) => void }[] = [];
   /**
+   * SCENE-REGION-GATE (`setRegionMask`): the held nodes the region gate can refuse (`MapMeta.motion.regionGated`), each
+   * with its chain's flag words, whether it is drawn now, and how to refuse or draw every placement under it. None on a
+   * map without such a node, and then nothing below registers anything.
+   */
+  const regionGates = (map.meta?.motion?.regionGated ?? []).map((g) => ({ path: g.path, flags: g.flags, drawn: true, sets: [] as ((refused: boolean) => void)[] }));
+  /** SCENE-REGION-GATE: files a placement at `path` under the deepest gated node it lies under (its chain holds the ones above). */
+  const gateOn = (path: string | undefined, set: (refused: boolean) => void): void => {
+    if (!path || regionGates.length === 0) return;
+    let deepest: (typeof regionGates)[number] | null = null;
+    for (const g of regionGates) if (under(path, g.path) && (!deepest || g.path.length > deepest.path.length)) deepest = g;
+    deepest?.sets.push(set);
+  };
+  /**
    * LIBRARY-MODEL-JOIN (the re-review's L1): each library part off at the start (`LoadedMap.libraryOff`) and its flag as
    * last drawn -- set by a switch of its own path or of an ancestor's (LATER 1805 F1: the world sends a node's own flag
    * (`FUN_0026b5e0` D:L115740-115750) by hiding each node still off under one turned on): a placement under one still off
@@ -783,11 +875,31 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
    * node's origin, whether it is the last copy at its spot, whether it is shown, and how to show or hide it (the zero
    * matrix, put again with its draw's next `instancePuts`).
    */
+  /**
+   * CFB H7 (`./lodPool`, behind its switch, off by default): the resting ramped placements of one material, one draw.
+   * Every per-placement banded draw is recorded whatever the switch (XBOX-PERF piece 2's census, `lodPoolStats`) -- in a
+   * development build only: the switch is read and the census is read only there, so the record is made under the same
+   * literal `import.meta.env.DEV`, which a release build folds away (LOD pool fold n1); the
+   * pools are built from the records only with the switch on, one part a pool and no pass-bearing member (`partBare`,
+   * the enablement plan's T4: findings (b) and (d); was `material`, one pool spanning many parts' orders).
+   */
+  const lodPoolDraws: LodPoolDraw[] = [];
+  const lodPools: LodPool[] = [];
+  let lodPoolStarted = false;                  // T5: set by `startLodPool`, after the scene's warm
+  const poolOrders: number[] = [];
+  /** Every walk draw's live `renderOrder` and 0, ascending: what a gapless pool's admission reads (`./lodPool` `holdsGapless`). */
+  const livePoolOrders = (): readonly number[] => {
+    poolOrders.length = 0;
+    poolOrders.push(0);
+    for (const d of drawn) if (!inAlphaPass(d)) poolOrders.push(d.object.renderOrder);
+    return poolOrders.sort((a, b) => a - b);
+  };
   const lodInstances: { band: LodBand; at: Vector3; last: boolean; visible: boolean; set: (visible: boolean) => void }[] = [];
   /** A band whose fade is a ramp at either end (its two ends differ): drawn a mesh per placement (research 439 s4a). */
   const lodRamped = (band: LodBand): boolean => band.nearFade[0] !== band.nearFade[1] || band.farFade[0] !== band.farFade[1];
-  /** The scrolling materials beside their offsets, advanced every frame. */
-  const scrolling: { offset: ReturnType<typeof vec2Uniform>; du: number; dv: number; sky: boolean }[] = [];
+  /** The scrolling materials beside their offsets and what each axis carries, moved once a game frame (`bandStep`). */
+  const scrolling: { offset: ReturnType<typeof vec2Uniform>; carry: [number, number]; du: number; dv: number; sky: boolean }[] = [];
+  const bandFrames = new GameFrameAccumulator();   // the game frames the page's have filled, for the bands alone
   let skyScrollScale = 1;                // `setSkyScrollScale`: the sky's bands' drift, times
   /** LATER 782 (`setNodeUvOffset`): each scrolled path's materials' offsets (`LoadedMesh.scrollPath`), by path. */
   const uvOffsets = new Map<string, ReturnType<typeof vec2Uniform>[]>();
@@ -810,6 +922,22 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     else applyLighting(part, lighting, slots.array, slots.stride, slots.offset);
     attribute.needsUpdate = true;
     if (store) bakedUnder.set(attribute, state);
+  };
+  /** BODY-SHADE: the held models' directional share beside the part it is of (`CARRIED_SUN`), re-baked with the colours. */
+  const carried: { part: Lightable; attribute: BufferAttribute }[] = [];
+  const bakeShare = ({ part, attribute }: (typeof carried)[number]): void => {
+    if (unlitOn) (attribute.array as Float32Array).fill(0);          // the editor's own light: nothing of the rig's to take off
+    else directionalShare(part, lighting, attribute.array as Float32Array);
+    attribute.needsUpdate = true;
+  };
+  /** A held model's geometry: a world draw's, with its directional share. */
+  const carriedGeometry = (part: LoadedMesh): BufferGeometry => {
+    const g = geometryOf(part, lighting, lit, unlitOn ? unbakedLevel() : null);
+    const entry = { part, attribute: new BufferAttribute(new Float32Array((part.colors.length / 4) * 3), 3) };
+    bakeShare(entry);
+    carried.push(entry);
+    g.setAttribute(CARRIED_SUN, entry.attribute);
+    return g;
   };
   /** Kept colour buffers taken from the store, baked again (if need be) under this view's light before its first frame. */
   const unsettled: { part: Lightable; attribute: BufferAttribute | InterleavedBufferAttribute }[] = [];
@@ -906,8 +1034,17 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     return g;
   };
   shadowGraphsOf(softShadow);
-  const SHADED_SELF: ColorNode = vec4(modulated.rgb.mul(brighten), modulated.a);
-  const SHADED_PLAIN_SELF: ColorNode = vec4(plain.rgb.mul(brighten), plain.a);
+  // BODY-SHADE (`./bodyShade` `BODY_SHADE_CARRIED_READING`): the held models' lane (`receive` false: a weapon's and a
+  // grenade's alone) -- the baked colour less the directional share (`carriedSun`, `carriedGeometry`) its body's shade takes
+  // off: `colour - sun * (1 - shade)`. The shade is the drawn object's root's (`./rootShade`), refreshed per object as
+  // `lodFadeOpacity` is, so bodies sharing the material hold their own. At 1 the colour is the baked one, bit for bit.
+  const carriedShade = uniform(1).setName('carriedShade').onObjectUpdate(({ object }) => rootShadeOf(object));
+  const carriedColour = vec4(vertexColor());
+  const carriedLane = nightLit(editorLit(
+    vec4(carriedColour.rgb.sub(attribute(CARRIED_SUN, 'vec3').mul(float(1).sub(carriedShade))), carriedColour.a)));
+  const carriedTexel = vec4(texel.mul(carriedLane)).clamp(0, 1), carriedPlain = vec4(carriedLane).clamp(0, 1);
+  const SHADED_SELF: ColorNode = vec4(carriedTexel.rgb.mul(brighten), carriedTexel.a);
+  const SHADED_PLAIN_SELF: ColorNode = vec4(carriedPlain.rgb.mul(brighten), carriedPlain.a);
   const CARRIER: ColorNode = vec4(modulated.a, modulated.a, modulated.a, modulated.a);
   const CARRIER_PLAIN: ColorNode = vec4(plain.a, plain.a, plain.a, plain.a);
   /** The colour an untextured mesh takes when the highlight is on: nothing in the game is this. */
@@ -926,7 +1063,13 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
   const lodOpacityOf = new WeakMap<Object3D, number>();
   // PB-9b (`setNodeOpacity`, BASE_PULSE_DRAW_READING): a scene node's own opacity, times the LOD's, through the same twin.
   const nodeOpacityOf = new WeakMap<Object3D, number>();
-  const opacityOf = (object: Object3D): number => (lodOpacityOf.get(object) ?? 1) * (nodeOpacityOf.get(object) ?? 1);
+  // XBOX-PERF piece 5 (the review of 6861b9ca87, D2; R2671): under the engine order a merged run's MEMBERS are drawn in its
+  // place (`drawRunsAsMembers`), and three hands this uniform the object it draws (`three/src/nodes/core/Node.js:266-268`,
+  // `nodes/core/NodeFrame.js:294`): a member reads its run's opacity, the LOD's and the node's, which are set on the run.
+  const opacityOf = (object: Object3D): number => {
+    const o = placementOf(object);
+    return (lodOpacityOf.get(o) ?? 1) * (nodeOpacityOf.get(o) ?? 1);
+  };
   const fadeOpacity = uniform(1).setName('lodFadeOpacity')
     .onObjectUpdate(({ object }) => (object ? opacityOf(object) : 1));
   const fades = new Map<Basic, MeshBasicNodeMaterial>();
@@ -1075,7 +1218,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
       if (scroll) {
         const offset = vec2Uniform(0, 0);
         at = at.add(offset);
-        scrolling.push({ offset, du: scroll[0], dv: scroll[1], sky: name !== null && SKY_DOME_TEXTURE_ADAPTATION.test(name) });
+        scrolling.push({ offset, carry: [0, 0], du: scroll[0], dv: scroll[1], sky: name !== null && SKY_DOME_TEXTURE_ADAPTATION.test(name) });
       }
       // LATER 782: a scrolled node's own offset (`setNodeUvOffset`), beside the band's: both add to the coordinates.
       // Its cost on MP71 (the dev-disc test `fishHookMotion.devdisc.test.ts`, the loader's case): +0 draws, +5 materials
@@ -1091,7 +1234,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
         const key = (mip && experimentalAssets.mipOn ? 1 : 0) + quality.key(texture!) * 2 + (receive && softShadow ? 8 : 0);
         let colour = variants.get(key);
         if (!colour) {
-          const moved = vec4(checkered(quality.sample(texture!, at) ?? gsTexel(texture!, at, mip), at).mul(nightLit(editorLit(vertexColor())))).clamp(0, 1);
+          const moved = vec4(checkered(quality.sample(texture!, at) ?? gsTexel(texture!, at, mip), at).mul(receive ? nightLit(editorLit(vertexColor())) : carriedLane)).clamp(0, 1);
           colour = vec4(moved.rgb.mul(brighten).mul(receive ? shadowGraphsOf(softShadow).unshadowed : float(1)), moved.a);
           variants.set(key, colour);
         }
@@ -1401,6 +1544,18 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
   /** Each drawn object's record, for the passes hung under it (`addDetail`, `addEnv`). */
   const drawnByObject = new WeakMap<Object3D, Drawn>();
   /**
+   * XBOX-PERF piece 5 (the review of 6861b9ca87, D2; R2671): each merged run's members in packet order, each with its own
+   * place in the walk (`LoadedMesh.order`) -- what the engine order draws in the run's place (`drawRunsAsMembers`) and
+   * numbers (`reorder`), and what the wireframe overlays cover (`later`). Filled by `hangRunMembers`.
+   */
+  const runMemberMeshes = new Map<Object3D, { mesh: Mesh; place: number }[]>();
+  /**
+   * A run member's `renderOrder` with the engine order off: its packet's own `restOrder` (place times 2^-24; a run is never
+   * in the alpha pass, `propMergeRefusal`). Its wireframe overlay reads it; the member is drawn at it while the wireframe
+   * is shown (`drawRunsAsMembers`, C99's finding 1).
+   */
+  const memberRestOrder = (place: number): number => place * REST_WALK_SCALE;
+  /**
    * Queues an object with its place in the scene walk and its grid cells, and grows the map's extent by it.
    * Its `renderOrder` is `restOrder`'s until the engine order numbers it (`reorder`).
    */
@@ -1410,18 +1565,34 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
   ): void => {
     object.updateWorldMatrix(false, false);
     // An alternate state is not part of the extent the camera frames: it sits where its twin sits.
-    if (!alternate) box.expandByObject(object);
+    // XBOX-PERF piece 5 task 2 (Codex on a006c208b7): a merged run grows the extent by its members ALONE, each the packet's
+    // own box through the run's matrix (`hangRunMembers`, before this call), as each packet's own mesh grew it unmerged --
+    // never by the run's combined box, which through a turned placement is larger (the far plane and the fallback fog).
+    if (!alternate) {
+      if (object.userData[PROP_RUN_DRAW] === true) { for (const m of object.children) if (m.userData[PROP_RUN_MEMBER] === true) box.expandByObject(m); }
+      else box.expandByObject(object);
+    }
     const shadow = texture !== null && SHADOW_TEXTURE.test(texture);
     const c = new Box3().setFromObject(object).getCenter(new Vector3());
     // LATER 593 (F3): the alpha pass keys by the visual's centroid where the caller has it (`Drawn.centre`).
     const centre: [number, number, number] = key ? [key[0]!, key[1]!, key[2]!] : [c.x, c.y, c.z];
-    const d: Drawn = { object, order, cells, alternate, off: alternate, shadow, alphaPass, centre, line, lod, ...(queue === revealProps ? {} : { world: true as const }) };
+    // A prop's draw carries its entry's model name, by the tag the prop loop puts on it before it comes here
+    // (`forgeBaseProp`): what `setWorldPartsHidden` tests a prop draw by.
+    const propTag = queue === revealProps ? (object.userData['forgeBaseProp'] as { prop: number } | undefined) : undefined;
+    const model = propTag ? map.props[propTag.prop]?.modelName : undefined;
+    const d: Drawn = { object, order, cells, alternate, off: alternate, shadow, alphaPass, centre, line, lod,
+      ...(queue === revealProps ? (model ? { model } : {}) : { world: true as const, texture }) };
     drawn.push(d);
     drawnByObject.set(object, d);
     object.renderOrder = restOrder(d);
     object.visible = geometryOn && shownOf(d);
+    // Its overlay made on demand; a merged run's are its members', one a packet (D2, above `makeWireframeOverlays`).
+    if (object instanceof Mesh && !(object instanceof LineSegments)) {
+      const members = runMemberMeshes.get(object);
+      if (members) for (const { mesh } of members) wireframeSources.push(mesh);
+      else wireframeSources.push(object);
+    }
     // CPS H13 (`./sceneMatrix`): flagged as it joins the frozen group -- `prepare` may have computed it parked off it.
-    if (object instanceof Mesh && !(object instanceof LineSegments)) wireframeSources.push(object);   // its overlay made on demand
     queue.push(() => { group.add(object); object.matrixWorldNeedsUpdate = true; });
     (queue === revealProps ? propObjects : worldObjects).push(object);
   };
@@ -1429,6 +1600,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
   /** MAP-02: a mesh of its own drawn for one placement at `path` (none: not switchable), switched by `Drawn.off`. */
   const switchMesh = (key: string | undefined, path: string | undefined, mesh: Object3D): void => {
     const d = drawnByObject.get(mesh);
+    if (d) gateOn(path, (refused) => { d.zoned = refused; });   // SCENE-REGION-GATE: a mesh of its own under a gated held node
     if (key === undefined || path === undefined || !d) return;
     switchable.push({ key, path, setOff: (off) => { d.off = off; }, setCut: (cut) => { d.cut = cut; } });
     // PB-9b (`setNodeOpacity`): a mesh of its own takes its node's opacity through its material's twin.
@@ -1456,6 +1628,8 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     mesh.userData.worldPart = part;
     later(revealWorld, mesh, part.order, part.cells ?? [], part.alternate, part.textureName, false, null, part.alphaPass === true, part.alphaPass ? part.centre ?? null : null);
     switchMesh(part.switchPath ? `w:${part.switchPath}` : undefined, part.switchPath, mesh);
+    // SCENE-REGION-GATE: a world chunk under a gated held node is refused with it (its `movePath`, the held node's own).
+    if (part.movePath) { const d = drawnByObject.get(mesh); if (d) gateOn(part.movePath, (refused) => { d.zoned = refused; }); }
     // OBF-22: the marks' clip files a mark on it under its switch path (`./markClip`, `lastNodePath`), so `setNodeActive`
     // at or above that path takes the mark (`holdOnNode`). Not `nodePath`: the world chunk is not a placement that moves --
     // but for a chunk under a sky held at the camera (`movePath`, below), which `movableMesh` gives a `nodePath`.
@@ -1486,6 +1660,14 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
    */
   interface Movable { path: string; base: Matrix4; delta: Matrix4; set: (m: Matrix4) => void; rider?: boolean }
   const movable: Movable[] = [];
+  /**
+   * `movable` by path (`./nodePathIndex`; a browser performance adaptation): `moveNode` runs once a moved node a tick, and
+   * the scan it replaces compared every movable draw of the map each time. Filled as the build fills
+   * `movable` (`addMovable`), so no move pays for it; a mark hung or let go (`attachToNode`) keeps it in step.
+   */
+  const movableAt = new Map<string, Movable[]>();
+  const addMovable = (m: Movable): void => { movable.push(m); addNodePath(movableAt, m); };
+  const moveScratch = new Matrix4(), moveDelta = new Matrix4();
   /** LATER 277: the marks held on a node, let go when it (or one above it) is switched off (`holdOnNode`). */
   const markHolds: { path: string; gone: () => void }[] = [];
   /** CPS H9 step 1: the objects whose own transform is written after the build, kept auto-updating (`freezeStatic`). */
@@ -1507,7 +1689,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     mesh.userData.nodePath = path;                        // the marks' clip reads it (`./markClip`, `lastNodePath`)
     const rest = base.clone();
     let model: Vector3 | null = null;                     // the rest key in the placement's model space, taken at the first move
-    movable.push({
+    addMovable({
       path, base: base.clone(), delta: new Matrix4(), set: (m) => {
         m.decompose(mesh.position, mesh.quaternion, mesh.scale);
         mesh.updateMatrix();
@@ -1579,6 +1761,71 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     }
     return { key: `${modelName.toLowerCase()}@${matrix[at + 12]},${matrix[at + 13]},${matrix[at + 14]}` };
   };
+  /** XBOX-PERF piece 5 task 2: every place in the walk a draw of the map holds (`drawPlaces`), made at the first run. */
+  let places: ReadonlyMap<number, number> | null = null;
+  /** XBOX-PERF piece 5 task 2: every run member's own geometry, freed by `dispose` (its buffers are its run's). */
+  const runMemberGeometries: BufferGeometry[] = [];
+  /**
+   * XBOX-PERF piece 5 task 2, the fresh review's F1 and F2 (product track): `run` is the CAMERAS' draw of `packets` and
+   * nothing else (`PROP_RUN_DRAW`). Under it hangs one MEMBER mesh a packet, in packet order (`PROP_RUN_MEMBER`): for the
+   * readers that find the world's meshes by `visible` -- the effect lights' receivers, the marks' clip, the mark colour's
+   * ray -- each answers as the packet's own draw did. A member is the packet alone over the run's SHARED buffers: the run's
+   * attribute objects (position, uv and colour: a re-light reaches it), its own index a view of the run's (the packet's
+   * triangles, the same memory: the clip and the ray read the index whole, never a draw range), its own box and sphere
+   * (as `geometryOf` computes the packet's), the run's material read through (the fading twin too), its name, path and
+   * place. On no camera layer: never drawn -- but under the engine order, where the members are drawn in the run's place
+   * (`drawRunsAsMembers`, the review of 6861b9ca87's D2). As the run's child at the identity it is switched, cut, banded and
+   * moved with it, and a stack walk meets the members where it met the packets' meshes (the run sits where the first one sat).
+   * Its `visible` reads its run's, and a write of what it reads changes nothing (the fourth fold: a renderer warm-up's
+   * save-and-restore under a hidden run left it hidden for good, below), so it is drawn wherever its packet's mesh was.
+   */
+  const hangRunMembers = (run: Mesh, packets: readonly LoadedMesh[]): void => {
+    run.userData[PROP_RUN_DRAW] = true;
+    const shared = run.geometry;
+    const index = shared.getIndex()!.array as Uint32Array;
+    const members: { mesh: Mesh; place: number }[] = [];
+    runMemberMeshes.set(run, members);
+    let from = 0;
+    for (const packet of packets) {
+      const g = new BufferGeometry();
+      for (const name of Object.keys(shared.attributes)) g.setAttribute(name, shared.getAttribute(name));
+      g.setIndex(new BufferAttribute(index.subarray(from, from + packet.indices.length), 1));
+      from += packet.indices.length;
+      const own = new BufferGeometry().setAttribute('position', new BufferAttribute(packet.positions, 3));
+      own.computeBoundingBox();
+      own.computeBoundingSphere();
+      g.boundingBox = own.boundingBox;
+      g.boundingSphere = own.boundingSphere;
+      runMemberGeometries.push(g);
+      const member = new Mesh(g, run.material);
+      Object.defineProperty(member, 'material', { get: () => run.material, set: () => {}, configurable: true });
+      // R1 (libraryModelJoin L1 with the merge on): a member is visible exactly when its run is (`./runMembers`' rule for
+      // the held runs), read through -- whatever switches the run (a node, a placement, a band, the alternate view), a
+      // walker that reads a mesh's own `visible` meets the packet's state, never a `true` under a run switched off. Its own
+      // flag stays settable (an instrument's fault, `e2e/worldMergeDiscScene.ts` `offerRunDraw`, hides a member alone).
+      // The world merge's fourth fold (XP-WORLDMERGE-PC4: MP81's sky undrawn at the roof spawn, the engine order on): a
+      // write that leaves what the flag reads unchanged changes nothing. The setter wrote the own flag whatever the run's
+      // state, so a member's `visible` written back as read -- `prepare`'s save-and-restore of each draw of its list
+      // (`./renderer` `compileOne`, `renderer.ts:580`, `:582`, `:595`; every draw a prop's traverse finds, a run's members
+      // too, `renderer.ts:899`, `:902`, and again on the glow tail, `:923`) -- turned it off for good when its run was
+      // hidden then (refused by the region gate, an alternate piece, a band out of range): the run shown again, its
+      // members stayed hidden, and the engine order, which draws the members in the run's place (`drawRunsAsMembers`),
+      // drew none of its packets. Now `false` lands only on a member that reads shown (its run shown: a hide of the member
+      // alone), and `true` always lands (the own flag's rest state), so any save-and-restore over which the run's state
+      // holds puts back exactly what it found (`test/worldMergeMembers.devdisc.test.ts`).
+      let shownOwn = true;
+      Object.defineProperty(member, 'visible', { get: () => shownOwn && run.visible, set: (v: boolean) => { if (v || run.visible) shownOwn = v; }, configurable: true });
+      member.name = run.name;
+      member.layers.disableAll();
+      member.frustumCulled = run.frustumCulled;
+      member.userData = { ...run.userData, [PROP_RUN_MEMBER]: true };
+      delete member.userData[PROP_RUN_DRAW];
+      delete member.userData['propPieces'];
+      member.renderOrder = memberRestOrder(packet.order);   // its packet's own number (D2): `reorder` numbers it on
+      members.push({ mesh: member, place: packet.order });
+      run.add(member);
+    }
+  };
   for (const [propIndex, prop] of map.props.entries()) {
     const count = prop.matrices.length / 16;
     /** A placement's cells; an instanced draw is filed under all of its placements' (`LoadedMesh.cells`). */
@@ -1605,10 +1852,35 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     // lit by the first one's: one `InstancedMesh` has one set of vertex colours, and splitting it into
     // a mesh per placement would cost 26 draws to fix a shading error of a few degrees.
     const rotation = new Matrix4().fromArray(prop.matrices, 0);
-    for (const part of prop.parts) {
+    // XBOX-PERF piece 5 task 2 (product track: a CPU-side browser adaptation, `./worldMerge`): a SINGLE placement's
+    // consecutive packets of one key (`propRunKey`, runs cut at a tied place: `propRuns`) merged as source data
+    // (`mergePropRun`) and drawn by the branch below that drew each of them -- the same triangles in the same order,
+    // through the same matrix, material, band, path, switch key and mover, at the first packet's place, where nothing
+    // else of the map is drawn between (`drawPlaces`). Not a packet that hangs a detail or environment pass
+    // (`propBindsPass`), not an editing view (its tools address packets), not a model-pack swap (above); with the
+    // switch off (`worldMergeOn`) no run is made. A merged mesh says how many packets it draws (`userData.propPieces`) and
+    // carries a member mesh a packet for the scene's other readers (`hangRunMembers`).
+    // Codex on 933d70cc14 (C99, finding 4): the run lookup (`pieces`) is made on that path alone and kept only where a run
+    // was merged; null otherwise -- the switch off, an entry the arm does not take, an entry with no run -- and never read.
+    let pieces: Map<LoadedMesh, readonly LoadedMesh[]> | null = null;
+    let drawnParts: readonly LoadedMesh[] = prop.parts;
+    if (count === 1 && prop.facade === 0 && !options.editorLight && worldMergeOn()) {
+      places ??= drawPlaces(map);
+      const runs = new Map<LoadedMesh, readonly LoadedMesh[]>();
+      drawnParts = propRuns(prop.parts, (p) => (propBindsPass(p, map.detail) ? null : propRunKey(p, prop, map.detail)), places).flatMap((run) => {
+        if (run.key === null || run.members.length < 2) return run.members;
+        const merged = mergePropRun(run.members, false);
+        if (!merged) return run.members;
+        runs.set(merged, run.members);
+        return [merged];
+      });
+      if (runs.size > 0) pieces = runs;
+    }
+    for (const part of drawnParts) {
       // Research 439: each visual has its own band (`LoadedMesh.lod`: `vparams` byte 5 into `LOD_Object`); an entry's
       // band, where a hand-built map gives one, bands every part.
       const band = part.lod ?? prop.lod;
+      const run = pieces === null ? undefined : pieces.get(part);   // XBOX-PERF piece 5 task 2: a merged run's packets
       if (prop.facade !== 0) {
         // A facade node -- a lamp flare, a star, the moon -- is turned to face the camera by the
         // engine every frame: left where it was modelled a flare is edge-on from most of the map and
@@ -1667,12 +1939,14 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
           const mesh = new Mesh(geometry, material);
           mesh.name = prop.modelName;
           mesh.userData['forgeBaseProp'] = { prop: propIndex, index: i };
+          if (run) mesh.userData['propPieces'] = run.length;
           if (scrollPaths[i] && (material as Basic).userData.uvOffset) mesh.userData.uvOffset = (material as Basic).userData.uvOffset;
           const m = new Matrix4().fromArray(prop.matrices, i * 16);
           mesh.applyMatrix4(m);
           movableMesh(prop.paths?.[i], mesh, m);
           if (craneRide(prop.paths?.[i])) mesh.frustumCulled = false;
           const lod = band ? { band, at: new Vector3().setFromMatrixPosition(m), visible: lodVisible(band, 0), last: false } : null;
+          if (run) hangRunMembers(mesh, run);
           later(revealProps, mesh, part.order, cellsOf(i), prop.alternate, part.textureName, false, lod, part.alphaPass === true, alphaKeyAt(part, m));
           switchMesh(`${propIndex}:${i}`, prop.paths?.[i], mesh);
           addDetail(mesh, part);
@@ -1694,16 +1968,30 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
           const mesh = new Mesh(geometry, material);
           mesh.name = `${prop.modelName} (lod)`;
           mesh.userData['forgeBaseProp'] = { prop: propIndex, index: i };
+          if (run) mesh.userData['propPieces'] = run.length;
           const m = new Matrix4().fromArray(prop.matrices, i * 16);
           mesh.applyMatrix4(m);
           movableMesh(prop.paths?.[i], mesh, m);
           if (craneRide(prop.paths?.[i])) mesh.frustumCulled = false;
           const at = new Vector3().setFromMatrixPosition(m);
+          if (run) hangRunMembers(mesh, run);
           later(revealProps, mesh, part.order, cellsOf(i), prop.alternate, part.textureName, false, { band, at, visible: lodVisible(band, 0), last: false }, part.alphaPass === true, alphaKeyAt(part, m));
           switchMesh(`${propIndex}:${i}`, prop.paths?.[i], mesh);
           if (rest) lodRest.set(mesh, rest);
           addDetail(mesh, part);
           addEnv(mesh, part);
+          // The census's record (a development build's alone: the literal folds away in a release build, LOD pool fold n1).
+          // XBOX-PERF piece 5 meets piece 2: a banded single placement's merged run is drawn here, its members hung under
+          // it (`hangRunMembers`, above) -- recorded, as every draw of this branch, but unshaped: pooled under no rule
+          // (`./lodPool` refuses it again by its flag). Its members are no pass: `pass` is a detail or environment pass.
+          if (import.meta.env.DEV) {
+            const shape = mesh.frustumCulled && mesh.userData[PROP_RUN_DRAW] !== true ? lodPoolShape(mesh) : null;   // a crane's rider moves: left as it is
+            const detail = mesh.children.some((c) => c.name.endsWith(' (detail)')), env = mesh.children.some((c) => c.name.endsWith(' (env)'));
+            lodPoolDraws.push({
+              mesh, material, shape, order: part.order, pass: detail || env, model: prop.modelName, texture: part.textureName,
+              placement: i, placements: count, detail, env, mirrored: m.determinant() <= 0, pathed: !!prop.paths?.[i],
+            });
+          }
         }
         triangles += (part.indices.length / 3) * count;
         continue;
@@ -1712,9 +2000,11 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
         const mesh = new Mesh(geometry, material);
         mesh.name = prop.modelName;
         mesh.userData['forgeBaseProp'] = { prop: propIndex, index: 0 };
+        if (run) mesh.userData['propPieces'] = run.length;
         mesh.applyMatrix4(new Matrix4().fromArray(prop.matrices, 0));
         movableMesh(prop.paths?.[0], mesh, new Matrix4().fromArray(prop.matrices, 0));
         if (craneRide(prop.paths?.[0])) mesh.frustumCulled = false;
+        if (run) hangRunMembers(mesh, run);
         later(revealProps, mesh, part.order, cellsOf(0), prop.alternate, part.textureName, false, null, part.alphaPass === true, alphaKeyAt(part, new Matrix4().fromArray(prop.matrices, 0)));
         switchMesh(`${propIndex}:0`, prop.paths?.[0], mesh);
         addDetail(mesh, part);
@@ -1730,7 +2020,9 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
         const cut: boolean[] = new Array(count).fill(false);           // LATER 165 (`setNodeCut`)
         // Research 439 s4a: an unramped banded part's instance outside its band, at the zero matrix as a hidden state is.
         const outOfBand: boolean[] = new Array(count).fill(band !== null && !lodVisible(band, 0));
-        const put = (i: number): void => { mesh.setMatrixAt(i, (hidden[i] && !alternateOn) || cut[i] || outOfBand[i] ? ZERO_MATRIX : now[i]!); centroidRefresh.get(mesh)?.(i); };
+        // SCENE-REGION-GATE: the members the region gate refuses (`setRegionMask`); null where none lies under a gated node.
+        const zoned: boolean[] | null = (prop.paths ?? []).some((p) => !!p && regionGates.some((g) => under(p, g.path))) ? new Array(count).fill(false) : null;
+        const put = (i: number): void => { mesh.setMatrixAt(i, (hidden[i] && !alternateOn) || cut[i] || outOfBand[i] || zoned?.[i] ? ZERO_MATRIX : now[i]!); centroidRefresh.get(mesh)?.(i); };
         const putAll = (): void => { for (let i = 0; i < count; i++) put(i); mesh.instanceMatrix.needsUpdate = true; mesh.boundingSphere = null; };
         putAll();
         // Put again (and uploaded) only when a member's hidden state or the show-everything view changed since the last
@@ -1751,13 +2043,14 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
         for (let i = 0; i < count; i++) {
           const path = prop.paths?.[i];
           // The detail and env passes share `instanceMatrix` (`addDetail`, `addEnv`): one write moves them too.
-          if (path) movable.push({ path, base: new Matrix4().fromArray(prop.matrices, i * 16), delta: new Matrix4(), set: (m) => { now[i]!.copy(m); put(i); mesh.instanceMatrix.needsUpdate = true; mesh.boundingSphere = null; } });
+          if (path) addMovable({ path, base: new Matrix4().fromArray(prop.matrices, i * 16), delta: new Matrix4(), set: (m) => { now[i]!.copy(m); put(i); mesh.instanceMatrix.needsUpdate = true; mesh.boundingSphere = null; } });
         }
         later(revealProps, mesh, part.order, allCells, prop.alternate, part.textureName, false, null, part.alphaPass === true);
         const drawnMesh = drawnByObject.get(mesh)!;
         for (let i = 0; i < count; i++) {
           const path = prop.paths?.[i];
           if (path) switchable.push({ key: `${propIndex}:${i}`, path, setOff: (off) => { if (hidden[i] !== off) dirty = true; hidden[i] = off; drawnMesh.off = hidden.every(Boolean); }, setCut: (c) => { if (cut[i] !== c) dirty = true; cut[i] = c; } });
+          if (zoned) gateOn(path, (refused) => { if (zoned[i] !== refused) dirty = true; zoned[i] = refused; drawnMesh.zoned = zoned.every(Boolean); });
         }
         addDetail(mesh, part);
         addEnv(mesh, part);
@@ -1871,6 +2164,29 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     o.matrixAutoUpdate = false;
   };
   for (const object of [...worldObjects, ...propObjects]) object.traverse(freezeStatic);
+  const poolRule = lodPoolRule();
+  if (poolRule === 'partBare') for (const members of groupLodPool(lodPoolDraws, 'partBare')) {
+    const { material } = members[0]!;
+    lodPools.push(makeLodPool(members.map((d) => d.mesh), material, group, `lod pool ${material.name || members[0]!.mesh.name}`));
+  } else if (poolRule === 'gapless') {
+    // The pool made exact (`./lodPoolExact`): the pools of the census's `gapless` rule, cut where another draw lies
+    // between (`groupLodPoolGapless`, from every other walk draw's order as `lodPoolStats` reads them), a pool a material
+    // can place by its members' matrices alone (`WorldMeshMaterial`, no `positionNode`), and no more members than a uniform
+    // block takes. The pools stand down under the engine order (`engineOn`: it numbers every draw itself).
+    const candidates = new Set<Object3D>(lodPoolDraws.map((d) => d.mesh));
+    const others = [0, ...drawn.filter((d) => !candidates.has(d.object) && !inAlphaPass(d)).map((d) => d.order)];
+    const fits = lodPoolDraws.filter((d) => d.material instanceof WorldMeshMaterial && d.material.positionNode === null);
+    const unfit = lodPoolDraws.filter((d) => !fits.includes(d)).map((d) => d.order);
+    for (const run of groupLodPoolGapless(fits, [...others, ...unfit]).pools) {
+      for (let at = 0; at < run.length; at += LOD_POOL_CAP) {
+        const members = run.slice(at, at + LOD_POOL_CAP);
+        if (members.length < 2) continue;
+        const { material } = members[0]!;
+        lodPools.push(makeLodPool(members.map((d) => d.mesh), material, group, `lod pool ${material.name || members[0]!.mesh.name}`,
+          { exact: true, gapless: true, standDown: () => engineOn }));
+      }
+    }
+  }
   group.updateMatrix();
   group.matrixAutoUpdate = false;
   group.updateMatrixWorld(true);
@@ -1880,6 +2196,95 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
   // and `./shot` moves it every frame. Its normals are lit in the weapon's own frame, not re-lit as it turns.
   // Every weapon as the rifle always was: the world's materials, no world shadow received (the hand's, as the grenade).
   const heldBuilt = new Map<string, Group | null>();
+  /**
+   * XBOX-PERF piece 1: a held packet's merge key on this world (`./heldMerge` `heldMergeKey`, with its built texture's
+   * sampler), or null when it stays its own draw. Also null when its material keeps a graph of its own (`Built.scrollNode`:
+   * a scrolled, mip-read or quality-sampled texture). A cutout keys by its texture too, so a cutout run never spans
+   * textures and keeps its one shared material: a pass reading a material's `alphaTest` sees what it saw.
+   */
+  const heldWorldKey = (part: LoadedMesh, held: HeldPartFacts): string | null => {
+    if (!held.built || held.built.scrollNode !== null) return null;
+    const key = heldMergeKey(part, held.facts);
+    if (key === null) return null;
+    const { flags } = held.facts;
+    const cutout = materialSpec(flags, part.fog, true, part.cull).alphaTest > 0 || materialSpec(flags, part.fog, false, part.cull).alphaTest > 0;
+    return cutout ? `${key}|${part.textureName}` : key;
+  };
+  /**
+   * A held packet's facts, read once a packet with the arm on and shared by `heldWorldKey` and the tag in `held`: its
+   * shared material's `Built` entry and the key's facts (its texture's flags, its built texture's sampler).
+   */
+  type HeldPartFacts = { built: Built | undefined; facts: HeldKeyFacts };
+  const heldFactsOf = (part: LoadedMesh): HeldPartFacts => {
+    const m = materialFor(part.textureName, part.fog, 'mesh', part.cull, null, false);
+    const t = m.map;
+    return {
+      built: built.find((x) => x.material === m),
+      facts: {
+        flags: part.textureName === null ? undefined : map.textureFlags[part.textureName],
+        sampler: t ? { minFilter: t.minFilter, magFilter: t.magFilter, wrapS: t.wrapS, wrapT: t.wrapT, colorSpace: t.colorSpace, flipY: t.flipY } : null,
+      },
+    };
+  };
+  /**
+   * XBOX-PERF piece 1: one material for a held run of several textures -- the held models' own graph (`SHADED_SELF`) with
+   * the texel picked by the vertex's `texSlot` (the landed body merge's select, `./bodyView` `mergedDraw`: the last slot
+   * unless an earlier one is named). `like` is the first member's: `apply` puts its spec on this material as on the
+   * members', so every toggle reaches both alike; `built` holds it for the toggles and `dispose`. One a (material, names).
+   */
+  const heldSlotMaterials = new Map<string, Basic>();
+  const heldSlotMaterial = (names: readonly string[], like: Built): Basic => {
+    const key = `${like.material.uuid}|${names.join('|')}`;
+    const cached = heldSlotMaterials.get(key);
+    if (cached) return cached;
+    const maps = names.map((name) => textures.get(name)!);
+    const slot = attribute('texSlot', 'float');
+    let picked = textureNode(maps[maps.length - 1]!, uv()) as unknown as Node<'vec4'>;
+    for (let i = maps.length - 2; i >= 0; i--) picked = select(slot.lessThan(i + 0.5), textureNode(maps[i]!, uv()), picked) as unknown as Node<'vec4'>;
+    const moved = vec4(checkered(picked, uv()).mul(carriedLane)).clamp(0, 1);
+    const material = new WorldMeshMaterial();
+    material.name = `held slots ${names.join(' ')}`;
+    material.map = maps[0]!;
+    material.vertexColors = false;
+    const entry: Built = { ...like, material, textured: true, scrollNode: vec4(moved.rgb.mul(brighten), moved.a) };
+    apply(entry);
+    built.push(entry);
+    heldSlotMaterials.set(key, material);
+    return material;
+  };
+  /** XBOX-PERF piece 1: every held run piece's own geometry, freed by `dispose` (its buffers are its run's). */
+  const heldMemberGeometries: BufferGeometry[] = [];
+  /**
+   * XBOX-PERF piece 1, the mend of the landed arm (product track: a CPU-side browser adaptation; `./runMembers`): `run` is
+   * the CAMERAS' draw of `pieces` and nothing else (`RUN_DRAW`). Each piece lives on as a MEMBER mesh in a list ON THE RUN
+   * (`runMembersOf`), in stored order, for the effect lights alone -- their receivers chose each piece by its own bounds, and
+   * a light's overlay re-drew the piece alone. A member is IN NO SCENE GRAPH (no parent: no walk, no projection, no matrix
+   * remade a frame). Its geometry is the piece alone over the run's SHARED buffers: the run's attribute objects (position,
+   * uv, colour, the carried sun, `texSlot`: a re-light reaches it), its own index a view of the run's (the piece's triangles,
+   * the same memory: bounds and readers ignore a draw range), its own box and sphere (as `geometryOf` computes the piece's).
+   * The members are made now, at the build; a copy's are made from the same piece geometries when first asked for.
+   */
+  const hangHeldMembers = (run: Mesh, pieces: readonly LoadedMesh[], name: string): void => {
+    const shared = run.geometry;
+    const index = shared.getIndex()!.array as Uint32Array;
+    let from = 0;
+    const list: RunPiece[] = [];
+    for (const part of pieces) {
+      const g = new BufferGeometry();
+      for (const attribute of Object.keys(shared.attributes)) g.setAttribute(attribute, shared.getAttribute(attribute));
+      g.setIndex(new BufferAttribute(index.subarray(from, from + part.indices.length), 1));
+      from += part.indices.length;
+      const own = new BufferGeometry().setAttribute('position', new BufferAttribute(part.positions, 3));
+      own.computeBoundingBox();
+      own.computeBoundingSphere();
+      g.boundingBox = own.boundingBox;
+      g.boundingSphere = own.boundingSphere;
+      heldMemberGeometries.push(g);
+      list.push({ geometry: g, name: `${name} (${part.textureName ?? 'untextured'})`, ...(part.node ? { node: part.node } : {}) });
+    }
+    setRunPieces(run, list);
+    runMembersOf(run);
+  };
   const held = (model: string): Group | null => {
     if (heldBuilt.has(model)) return heldBuilt.get(model)!;
     const data = map.weapons?.[model];
@@ -1890,15 +2295,59 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
       // The same pack as a prop (`hasMappedModel`). The weapon's points stay `data.points`; this is the drawn mesh.
       const swapped = cloneMappedModel(data.name) ?? (model !== data.name ? cloneMappedModel(model) : null);
       if (swapped) g.add(swapped);
-      else for (const part of data.parts) {
-        // R610 (`./heldBand`): a part with a LOD band (`LoadedMesh.lod`) is drawn only in its band's range, the world's rule.
-        const banded = part.lod && part.lodAt;
-        const geometry = geometryOf(part, lighting, lit, unlitOn ? unbakedLevel() : null), material = materialFor(part.textureName, part.fog, 'mesh', part.cull, null, false);
-        const mesh: Mesh = banded ? new HeldBandMesh(geometry, material) : new Mesh(geometry, material);
-        mesh.name = `${data.name} (${part.textureName ?? 'untextured'})`;
-        if (part.node) mesh.userData.node = part.node;   // the kit's scope swap finds it (`./sights` `showScopeNodes`)
-        if (banded) mesh.userData.heldBand = { band: part.lod!, at: part.lodAt!, last: part.lodLast ?? false } satisfies HeldBand;
-        g.add(mesh);
+      else {
+        // XBOX-PERF piece 1 (`./heldMerge` `heldMergeOn`, on by default): each piece tagged with its index in stored order
+        // (`./bodyNodeOrder` `tagHeldOrder`; research 459 sections 2.1-2.4, a reading: `FUN_003374c0` and `FUN_003389c0`
+        // draw a model's opaque visuals unsorted, in array order; R1184), sorting at this group's depth as its own model
+        // (`HELD_ORDER_OWN_MODEL_READING`); the thermal scope (R508 (2)) and the silencer (the controller's choice) untagged
+        // and unmerged (`heldOrderExempt`: three's order among themselves, mixed against the tagged rest -- read its note).
+        // And merged (product track, a CPU-side browser adaptation): each run of CONSECUTIVE same-key packets
+        // (`heldRuns`, `heldWorldKey`) one mesh -- the members' source data through this world's own geometry path
+        // (`carriedGeometry`: interleaved, lit, on the re-light lists), so its triangles keep their stored order and its
+        // lanes are the members' -- on the first member's shared material when the run has one texture, else on a slot
+        // material (`heldSlotMaterial`). `userData.heldPieces`: the packets a mesh draws. Off: no tag, no merge, today's path.
+        const arm = heldMergeOn();
+        const facts = arm ? data.parts.map(heldFactsOf) : [];
+        const one = (part: LoadedMesh, i: number): void => {
+          // R610 (`./heldBand`): a part with a LOD band (`LoadedMesh.lod`) is drawn only in its band's range, the world's rule.
+          const banded = part.lod && part.lodAt;
+          const geometry = carriedGeometry(part), material = materialFor(part.textureName, part.fog, 'mesh', part.cull, null, false);
+          const mesh: Mesh = banded ? new HeldBandMesh(geometry, material) : new Mesh(geometry, material);
+          mesh.name = `${data.name} (${part.textureName ?? 'untextured'})`;
+          if (part.node) mesh.userData.node = part.node;   // the kit's scope swap finds it (`./sights` `showScopeNodes`)
+          if (banded) mesh.userData.heldBand = { band: part.lod!, at: part.lodAt!, last: part.lodLast ?? false } satisfies HeldBand;
+          if (arm) {
+            mesh.userData.heldPieces = 1;
+            // A piece whose material can blend is not tagged either (`heldCanBlend`): a translucent visual goes to the alpha
+            // list, not stored order (research 459 section 2.2), and under the engine-order toggle a blended held piece enters
+            // the opaque list. A shadow-named texture is left as it is: its material is always in the transparent list.
+            if (!heldOrderExempt(part.node) && !heldCanBlend(part, facts[i]!.facts.flags)) tagHeldOrder(mesh, i);
+          }
+          g!.add(mesh);
+        };
+        if (!arm) data.parts.forEach(one);
+        else for (const run of heldRuns(data.parts, (part, i) => heldWorldKey(part, facts[i]!))) {
+          const merged = run.key !== null && run.members.length > 1 ? mergeHeldParts(run.members) : null;
+          if (!merged) { run.members.forEach((part, k) => one(part, run.first + k)); continue; }
+          const first = run.members[0]!;
+          const like = materialFor(first.textureName, first.fog, 'mesh', first.cull, null, false);
+          const geometry = carriedGeometry(merged);
+          let material: Basic = like;
+          if (run.textures.length > 1) {
+            geometry.setAttribute('texSlot', new BufferAttribute(heldTexSlots(run.members, run.textures), 1));
+            material = heldSlotMaterial(run.textures, built.find((b) => b.material === like)!);
+          }
+          // The key holds one band, one node origin and one last-ness for the whole run (`heldMergeKey`).
+          const banded = first.lod && first.lodAt;
+          const mesh: Mesh = banded ? new HeldBandMesh(geometry, material) : new Mesh(geometry, material);
+          mesh.name = `${data.name} (${run.members.length} pieces: ${run.textures.join(' ')})`;
+          if (first.node && run.members.every((p) => p.node === first.node)) mesh.userData.node = first.node;
+          if (banded) mesh.userData.heldBand = { band: first.lod!, at: first.lodAt!, last: first.lodLast ?? false } satisfies HeldBand;
+          mesh.userData.heldPieces = run.members.length;
+          tagHeldOrder(mesh, run.first);
+          hangHeldMembers(mesh, run.members, data.name);
+          g!.add(mesh);
+        }
       }
     }
     heldBuilt.set(model, g);
@@ -1914,7 +2363,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     g.name = model.name;
     if (swapped) g.add(swapped);
     else for (const part of model.parts) {
-      const mesh = new Mesh(geometryOf(part, lighting, lit, unlitOn ? unbakedLevel() : null), materialFor(part.textureName, part.fog, 'mesh', part.cull, null, false));
+      const mesh = new Mesh(carriedGeometry(part), materialFor(part.textureName, part.fog, 'mesh', part.cull, null, false));
       mesh.name = `${model.name} (${part.textureName ?? 'untextured'})`;
       g.add(mesh);
     }
@@ -1926,12 +2375,53 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
    * each detail pass half a step behind its base (`detailRenderOrder`). three's opaque list sorts by
    * `renderOrder` first, so this is the order the draws go out in.
    */
+  /** The packets a draw stands for: a merged run's (`userData.propPieces`), else 1. */
+  const drawnPieces = (d: Drawn): number => (d.object.userData['propPieces'] as number | undefined) ?? 1;
   const reorder = (x: number, z: number): void => {
     orderCell = cellAt(grid, x, z).index;
-    engineOrder(drawn, grid, x, z, lastCamera.y).forEach((d, i) => { d.object.renderOrder = i; });
+    // XBOX-PERF piece 5 task 2 (Codex on 598fba42d0, LATER 2525): a merged run takes its first packet's number and the
+    // count advances by its packets (`propPieces`), so every later draw keeps the number it had unmerged. The review of
+    // 6861b9ca87's D2 (R2671): its members, drawn in its place in this order (`drawRunsAsMembers`), take the packets' own
+    // numbers, rank + i in packet order (one placement's packets are contiguous in the walk, `engineOrder.ts:72`).
+    let rank = 0;
+    engineOrder(drawn, grid, x, z, lastCamera.y).forEach((d) => {
+      d.object.renderOrder = rank;
+      runMemberMeshes.get(d.object)?.forEach(({ mesh }, i) => { mesh.renderOrder = rank + i; });
+      rank += drawnPieces(d);
+    });
     for (const { mesh, base } of details) mesh.renderOrder = detailRenderOrder(base.renderOrder, true);
     for (const { mesh, base } of envPasses) mesh.renderOrder = detailRenderOrder(base.renderOrder, true) + 0.25;
   };
+  /**
+   * XBOX-PERF piece 5 (product track), the review of 6861b9ca87's D2 and the main controller's R2671 ("the identity bar
+   * holds in every mode a player can select, the toggle included"): with the engine order `on` NO RUN IS DRAWN. A run's
+   * numbers `rank .. rank + n - 1` held no draw of the map, but an object outside the walk whose `renderOrder` fell inside
+   * them (0 unset: the tracer, the bodies; 0.875 the walk decals; 0.9375 the particles; 10 the effect-light overlays) sorted
+   * against the whole run at `rank` where it had sorted against each later packet at its own number. So each run leaves the
+   * cameras' layer and its members -- the packets exactly: their own index ranges of its buffers, its material, their own
+   * bounds, at its transform -- join it, each at its packet's number (`reorder`); off, the reverse. The region gate and
+   * every switch still reach them through the run: three passes over an object not `visible` with everything under it,
+   * and walks an object's children whatever its own layers (`three/src/renderers/common/Renderer.js:3242-3246`,
+   * `:3390-3396`; `WebGLRenderer.js:1860-1864`, `:1968-1974`); a member's own `visible` reads its run's
+   * (`hangRunMembers`). Only layer 0 changes, the one the cameras draw: a run is built on it alone and a member on none.
+   * The fourth fold (XP-WORLDMERGE-PC4, MP81's sky undrawn at the roof spawn): the members are drawn here only while their
+   * own flag is on, so that flag must survive whatever writes it back as read -- the props' warm-up (`./renderer`
+   * `compileOne`, `renderer.ts:580-595`) turned it off for good under a run hidden at the time; `hangRunMembers`' setter
+   * now lets a write that changes nothing it reads change nothing (`test/worldMergeMembers.devdisc.test.ts`, every map).
+   * Codex on 933d70cc14 (C99, finding 1): the same while the wireframe is shown, the engine order off. Each overlay sits at
+   * its source's number plus 0.001 (`syncWireframeOverlays`), so the overlays fill a band the walk's own numbers share:
+   * the overlay of the draw at place 0 (0.001) sorts between places 16777 and 16778 (times 2^-24, `restOrder`), and a
+   * run of those two blended packets drew both before it, where the packets drew on either side. So `on` is the engine
+   * order OR the wireframe (`membersDrawn`): its members are drawn, each at its packet's `memberRestOrder`.
+   */
+  const drawRunsAsMembers = (on: boolean): void => {
+    for (const [run, members] of runMemberMeshes) {
+      if (on) run.layers.disable(0); else run.layers.enable(0);
+      for (const { mesh } of members) { if (on) mesh.layers.enable(0); else mesh.layers.disable(0); }
+    }
+  };
+  /** Whether the runs are drawn as their members (`drawRunsAsMembers`): the engine order on, or the wireframe shown. */
+  const membersDrawn = (): boolean => engineOn || wireframeOn;
   /**
    * The alpha pass's own order, every frame: the console re-sorts its list each frame by the range to the camera
    * (`FUN_003371b0`), where the ring walk above changes only with the camera's cell. The pass keeps the numbers after
@@ -1940,7 +2430,8 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
    * the order as it is, so the plain range is kept here.
    */
   const reorderAlphaPass = (x: number, y: number, z: number): void => {
-    const base = drawn.length - drawn.filter((d) => inAlphaPass(d)).length;
+    // The walk's draws counted a packet each (a run is never in the alpha pass: `propMergeRefusal`), as `reorder` numbers them.
+    const base = drawn.reduce((n, d) => n + (inAlphaPass(d) ? 0 : drawnPieces(d)), 0);
     alphaPassOrder(drawn.filter((d) => inAlphaPass(d)), x, y, z).forEach((d, i) => { d.object.renderOrder = base + i; });
     for (const { mesh, base: b } of details) if (inAlphaPass(drawnOf(b))) mesh.renderOrder = detailRenderOrder(b.renderOrder, true);
     for (const { mesh, base: b } of envPasses) if (inAlphaPass(drawnOf(b))) mesh.renderOrder = detailRenderOrder(b.renderOrder, true) + 0.25;
@@ -2041,12 +2532,23 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     box,
     untextured: untexturedDraws,
     shadowDraws: drawn.filter((d) => d.shadow).length,
-    alternateDraws: drawn.filter((d) => d.alternate).length,
+    // XBOX-PERF piece 5 task 2: a merged run counts the packets it draws (`userData.propPieces`), as they were counted.
+    alternateDraws: drawn.reduce((n, d) => n + (d.alternate ? (d.object.userData['propPieces'] as number | undefined) ?? 1 : 0), 0),
     detailDraws: details.length,
+    // The census's `gapless` reads every other draw's walk order (`Drawn.order`, which `restOrder` scales): every walk draw
+    // that is no candidate, shown or not (a switch can show it). Not the alpha pass (numbered at 1 and up, after the walk)
+    // nor a detail or env pass (+0.5 / +0.75: after every walk draw). And 0: the scene's untagged draws outside the world
+    // (a body's unmerged pieces, the effects) sort at renderOrder 0, tied with walk order 0.
+    lodPoolStats: () => {
+      const candidates = new Set<Object3D>(lodPoolDraws.map((d) => d.mesh));
+      return lodPoolCensus(lodPoolDraws, lodPools, [0, ...drawn.filter((d) => !candidates.has(d.object) && !inAlphaPass(d)).map((d) => d.order)]);
+    },
+    startLodPool: () => { lodPoolStarted = true; },
     setWireframe: (on) => {
       if (on === wireframeOn) return;                    // a split view's draw sets it again every view (Forge)
       if (on) makeWireframeOverlays();
       wireframeOn = on;
+      drawRunsAsMembers(membersDrawn());                 // C99's finding 1: no run is drawn while the wireframe is shown
       refreshVisibility();
       refreshDetail();
     },
@@ -2058,6 +2560,11 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     },
     setSkyScrollScale: (k) => { skyScrollScale = Math.max(0, k); },
     skyScrolls: () => scrolling.some((s) => s.sky && (s.du !== 0 || s.dv !== 0)),
+    setWorldPartsHidden: (test) => {
+      if (test === worldPartsHidden) return;
+      worldPartsHidden = test;
+      refreshVisibility();
+    },
     setWorldShown: (on) => {
       if (on === worldShown) return;
       worldShown = on;
@@ -2086,12 +2593,14 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     recolour: (parts) => {
       if (!parts.size) return;
       for (const { part, attribute } of lit) if (parts.has(part as LoadedMesh)) relight(part, attribute, true);   // its colours changed
+      for (const c of carried) if (parts.has(c.part as LoadedMesh)) bakeShare(c);
     },
     setUnlit: (on) => {
       if (on === unlitOn) return;
       unlitOn = on;
       if (unbakedShade) unbakedShade.value = on ? 1 : 0;                  // the editor light (`editorShade`) with the unbaked colours
       for (const { part, attribute } of lit) relight(part, attribute);
+      for (const c of carried) bakeShare(c);
       lightingStamp++;
     },
     setLighting: (next) => {
@@ -2103,6 +2612,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
       if (!rigChanged) return;
       lightingStamp++;   // LATER 114: what the facades' re-light reads changed (`FacadeRelight`)
       for (const { part, attribute } of lit) relight(part, attribute);
+      for (const c of carried) bakeShare(c);
     },
     frame: (camera, dt, view = DEFAULT_RENDER_VIEW) => {
       // Kept buffers baked under another view's light: baked under this one's before it draws (none written when the same).
@@ -2152,12 +2662,18 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
         if (visible !== e.visible) { e.visible = visible; e.set(visible); lodChanged = true; }
       }
       if (lodChanged) refreshVisibility();
-      for (const s of scrolling) {
-        const v = s.offset.value;
-        // Kept in 0..1: a uv offset of 3.04 samples the same texel as 0.04 and drifts in precision.
-        const k = s.sky ? skyScrollScale : 1;
-        v.x = (v.x + s.du * k * dt * SKY_SCROLL_TICKS_READING) % 1;
-        v.y = (v.y + s.dv * k * dt * SKY_SCROLL_TICKS_READING) % 1;
+      if (lodPoolStarted && lodPools.length > 0) {   // T5: nothing pooled before the scene's warm
+        // The exact pools check their members' orders against every walk draw's LIVE `renderOrder` (the alpha pass
+        // is numbered apart, after the walk; 0 is the scene's untagged draws): read once a frame, shared by the pools.
+        const orders = lodPoolRule() === 'gapless' ? livePoolOrders() : undefined;
+        for (const pool of lodPools) pool.sync(orders);
+      }
+      // C-4 #4: a whole step a game frame, whatever the page's own rate; the Forge's `k` before the step.
+      for (let n = bandFrames.advance(dt); n > 0; n--) {
+        for (const s of scrolling) {
+          const k = s.sky ? skyScrollScale : 1;
+          bandStep(s.offset.value, s.carry, s.du * k * SKY_SCROLL_TICKS_READING, s.dv * k * SKY_SCROLL_TICKS_READING);
+        }
       }
       syncWireframeOverlays();
     },
@@ -2179,13 +2695,11 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
       return { texture: line.name, min: [b.min.x, b.min.y, b.min.z], max: [b.max.x, b.max.y, b.max.z] };
     }),
     moveNode: (path, delta) => {
-      const d = new Matrix4().fromArray(Array.from(delta));
-      const underPath = (p: string): boolean => p === path || p.startsWith(`${path}/`) || p.startsWith(`${path}=`);
+      const d = moveDelta.fromArray(delta);
       let moved = 0;
-      for (const m of movable) {
-        if (!underPath(m.path)) continue;
+      for (const m of movableAt.get(path) ?? []) {
         m.delta.copy(d);
-        m.set(d.clone().multiply(m.base));
+        m.set(moveScratch.multiplyMatrices(d, m.base));             // every `set` copies what it keeps
         if (!m.rider) moved++;
       }
       return moved;
@@ -2213,8 +2727,13 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
         path, base: at.delta.clone().invert(), delta: at.delta.clone(), rider: true,
         set: (m) => { object.matrix.copy(m); object.matrixWorldNeedsUpdate = true; },
       };
-      movable.push(rider);
-      return () => { const i = movable.indexOf(rider); if (i >= 0) movable.splice(i, 1); };
+      addMovable(rider);
+      return () => {
+        const i = movable.indexOf(rider);
+        if (i < 0) return;
+        movable.splice(i, 1);
+        removeNodePath(movableAt, rider);
+      };
     },
     setBillboards: (on) => {
       billboardsOn = on;
@@ -2259,6 +2778,18 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
       }
       if (reached) refreshVisibility();
       return reached;
+    },
+    setRegionMask: (mask) => {
+      let switched = 0;
+      for (const g of regionGates) {
+        const drawnNow = sceneChainDrawn(g.flags, mask);
+        if (drawnNow === g.drawn) continue;
+        g.drawn = drawnNow;
+        for (const set of g.sets) set(!drawnNow);
+        switched++;
+      }
+      if (switched) refreshVisibility();
+      return switched;
     },
     setPlacementActive: (key, on) => {
       // Every switch under the key: a placement is drawn as one object per part (one per texture), each filed under
@@ -2320,12 +2851,14 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
       engineOn = on;
       for (const b of built) apply(b);
       for (const d of detailMaterials.values()) applyDetail(d);
+      drawRunsAsMembers(membersDrawn());                 // D2 (R2671): no run is drawn while the engine order is on (or the wireframe shown)
       orderCell = -1;
       if (on) {
         if (lastCamera.seen) reorder(lastCamera.x, lastCamera.z);   // else the next frame orders it
         return;
       }
       for (const d of drawn) d.object.renderOrder = restOrder(d);
+      for (const members of runMemberMeshes.values()) for (const m of members) m.mesh.renderOrder = memberRestOrder(m.place);
       for (const { mesh, base } of details) mesh.renderOrder = detailRenderOrder(base.renderOrder, true);
       for (const { mesh, base } of envPasses) mesh.renderOrder = envOrderOf(base);   // the next frame numbers the pass
     },
@@ -2346,9 +2879,16 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
         geometries.add(object.geometry as BufferGeometry);
         if (object instanceof InstancedMesh) object.dispose();
       }
+      // XBOX-PERF piece 5 task 2: each run member's own geometry once (its attributes are its run's, shared: three frees an
+      // attribute's GPU buffer at the first geometry that lets it go and passes over it after).
+      for (const geometry of runMemberGeometries) geometries.add(geometry);
+      for (const pool of lodPools) pool.dispose();
+      lodPools.length = 0;
+      lodPoolDraws.length = 0;                         // the census's records let go with the world
       for (const geometry of geometries) if (!options.geometryStore?.owns(geometry)) geometry.dispose();   // a store's its owner's
       group.clear();
       movable.length = 0;
+      movableAt.clear();
       for (const { material } of built) material.dispose();
       wireframeMaterial.dispose();
       for (const twin of fades.values()) twin.dispose();
@@ -2357,8 +2897,10 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
       for (const material of envMaterials.values()) material.dispose();
       for (const { mesh } of envPasses) if (mesh instanceof InstancedMesh) mesh.dispose();
       for (const g of heldBuilt.values()) for (const child of g?.children ?? []) if (child instanceof Mesh) child.geometry.dispose();
+      for (const g of heldMemberGeometries) g.dispose();                      // a held run's pieces: their own geometry objects, once
       for (const g of Object.values(grenades)) for (const child of g.children) if (child instanceof Mesh) child.geometry.dispose();
       for (const texture of textures.values()) if (!options.textureStore?.owns(texture)) texture.dispose();   // a store's its owner's
+      releasePoolBuffers();
       releaseWorldInstancing();                          // IP5: the shared instance buffers let this world's meshes go
     },
   };

@@ -77,9 +77,12 @@ describe('the reticle size (FUN_005c2670, FUN_005c3360)', () => {
     const a = new Accuracy(HELD_RIFLE);
     a.update(TICK, { ...still, airborne: true, ...feed });
     expect(a.state().target).toBe(26);
-    // A flight that is not a running jump (a walk-off, a knock, a traversal's fall): the mover's velocity stays the body's
-    // (AIR_BODY_VELOCITY_READING), the carried y CARRIED_FALL_Y_READING -- today's sum, unchanged.
-    expect(AIR_BODY_VELOCITY_READING).toBe('zero after a jump launch');
+    // A fall off a ledge: the body 0 as well (AIR_BODY_VELOCITY_READING), the carried y CARRIED_FALL_Y_READING, so 20 u/s
+    // aims at 400 / 65 = 6.15 (*was:* 20 and the fall under Mult too, 12.7). A knocked fall keeps the mover's velocity.
+    expect(AIR_BODY_VELOCITY_READING).toBe('zero after a jump launch and in a fall');
+    const ledge = airBloomFeed({ vx: 20, vy: -5, vz: 0 }, { x: 20, z: 0, runningJump: false, falling: true });
+    expect(ledge).toEqual({ velocity: [0, 0, 0], carried: [20, CARRIED_FALL_Y_READING, 0] });
+    expect(movementSize(sd.stand, { ...still, airborne: true, ...ledge })).toBeCloseTo(400 / 65, 9);
     expect(airBloomFeed({ vx: 20, vy: -5, vz: 0 }, { x: 20, z: 0, runningJump: false })).toEqual({ velocity: [20, -5, 0], carried: [20, CARRIED_FALL_Y_READING, 0] });
     // ATLAS's bloom double-check (2026-11-24, reading): the carry at ~30 u/s (a walking jump, past RUNNING_JUMP_SPEED 15)
     // is counted once, with no Mult: 900 / 65 = 13.85 on the SD's stand row. *Was:* the mover's (30, vy, 0) under Mult plus
@@ -266,7 +269,11 @@ describe('the stance the round and the exertion read (FUN_0058a720: (body, 1) th
     // stand in the crouched stop, else the posture; SWAPFIRE-CROUCH), never the raw stance.
     const main = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/matchFirearm.ts'), 'utf8');
     // LATER 1141: with the round's depth ratio (the climb's cap x f); AS-34 L77: and the camera scale (the cap x cam+0x474).
-    expect(main).toMatch(/const stance = walk\.stanceInUse\(\);\s*if \(accuracy\.round\(zoom\.state\(\), stance, undefined, depth, zoom\.magnification\(\)\)/);
+    // LITE-ROUND-DEPTH: one function for both pages' rounds (`./gunRound`), each handing it the depth ratio.
+    const src = (f: string): string => readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src', f), 'utf8');
+    expect(src('gunRound.ts')).toMatch(/magnification = zoom\.magnification\(\);[\s\S]*accuracy\.round\(view, gun\.walk\.stanceInUse\(\), undefined, depth, magnification\)/);
+    expect(main).toMatch(/gunRound\(\{ accuracy, zoom, walk \}, dir, depth\)/);
+    expect(src('xboxPrototype/combatRuntime.ts')).toMatch(/gunRound\(\{ accuracy, zoom, walk \}, direction, depth\)/);
     // TURRET-RETICLE (#283): mounted, the reticle's stance is the turret's named reading; on foot, the raw stance as before.
     expect(main).toMatch(/rawStance: turret \? TURRET_RETICLE_STANCE_READING : walk\.stance\(\)/);
   });

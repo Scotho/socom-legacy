@@ -236,15 +236,15 @@ describe('XBOX-DIAG: every report under the beacon\'s 1024-character message cap
 
   it("I-4: the input summary's id is vendor:product:family, and a renamed pad's name is in neither message kind", () => {
     const t = new InputTrack();
-    t.pads = 1; t.padId = "Craig's Wireless Controller (Vendor: 054c Product: 09cc)"; t.mapping = 'standard';
+    t.pads = 1; t.padId = "Scotho's Wireless Controller (Vendor: 054c Product: 09cc)"; t.mapping = 'standard';
     const input = inputSummary(t, {}, NO_SOURCES);
     expect(input['id']).toBe('054c:09cc:wireless controller');
     const ctx = contextDiagMessage('gpudevicelost', common, new DiagRing(), [], null, null, input);
     const inp = inputDiagMessage(common, 45, input);
     expect((JSON.parse(ctx) as { in: { id: string } }).in.id).toBe('054c:09cc:wireless controller');
     expect((JSON.parse(inp) as { in: { id: string } }).in.id).toBe('054c:09cc:wireless controller');
-    expect(ctx).not.toContain('Craig');
-    expect(inp).not.toContain('Craig');
+    expect(ctx).not.toContain('Scotho');
+    expect(inp).not.toContain('Scotho');
     const bare = new InputTrack(); bare.padId = 'Some Pad';
     expect(inputSummary(bare, {}, NO_SOURCES)['id']).toBe('-:-:generic');
     expect(inputSummary(new InputTrack(), {}, NO_SOURCES)['id']).toBeNull();

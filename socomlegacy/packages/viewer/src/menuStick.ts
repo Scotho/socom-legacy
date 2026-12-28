@@ -2,7 +2,7 @@ import { PAD_DEAD_ZONE, padRaw, type Input } from './gamepad';
 import { ExchangeStick } from './weaponExchange';
 
 /**
- * OT.R130 (the owner, Craig, 2026-11-14, seat redotcom-8f; MISSION OT.R130, the weekend plan's WM.R5 / WM-10): the left
+ * OT.R130 (the owner, Scotho, 2026-11-14, seat redotcom-8f; MISSION OT.R130, the weekend plan's WM.R5 / WM-10): the left
  * stick moves the selection wherever the d-pad does -- here the round's START menu (`./startMenu`), the Circle pop-up
  * (chat, taunts, votes, mute: `./matchTaunts` over `./tauntMenu`) and the quick select (`./inventoryMenu`) -- with a
  * movement guard on the last two. A BROWSER ADAPTATION: the original's three read the d-pad only (the START menu:

@@ -64,7 +64,7 @@ describe(`HX-5: the hostages on the compass${MP6 ? '' : ` (MP6: ${FIXTURES_ABSEN
     // FUN_00211510 D:L68125-68130): drawn in type 1's yellow at the pulse's alpha.
     const withBomb = model({ position: [0, 0], yaw: 0, extraMarks: [{ bitmap: 'ret_bomb.tif', x: 0, z: -100, pulse: true }] });
     const bomb = hudLayout(PS2, withBomb, SIZES, { fade: 1, stance: 0, pulse: 0, marks: 0.5 }).quads.find((q) => q.texture === 'ret_bomb.tif')!;
-    expect(bomb.rgba).toEqual([62 / 128, 62 / 128, 32 / 128, 0.5]);
+    expect(bomb.rgba).toEqual([62 / 128, 62 / 128, 32 / 128, expect.closeTo(0.45, 9)]);   // 100 units away: times 0.9 (COMPASS_MARK_NEAR_ALPHA_READING)
     // The pulse (DAT_0040c070, D:L68043-68050): 64..128 of 128 at 250 a second, up and down.
     expect(OBJECTIVE_MARK_PULSE_READING).toEqual({ min: 64, max: 128, rate: 250 });
     const hud = new Hud();

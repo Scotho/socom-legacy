@@ -10,6 +10,7 @@ import { CAM_BACK, CAM_MARGIN, lookHeight } from '../src/cameraRig';
 import { PlayerCamera } from '../src/playerCamera';
 import { STANCE } from '../src/mover';
 import type { NetPageDeps } from '../src/netPage';
+import { asKept, replayKeptEvents } from '../src/net/keptEvents';
 
 /**
  * ONE-WIRE (web research 222): the `NetPage` deps both pages' matches build -- written once (`./matchNet`), each page's
@@ -43,12 +44,12 @@ function parts(caps: MatchCapabilities = TESTROOM_CAPABILITIES) {
   };
   return { p, calls, records };
 }
-const throwables = { remoteGrenade: () => {}, ownProjectiles: () => true, staleThrow: () => {}, tagOwnProjectile: () => {}, detonateProjectile: () => {}, whiteOut: () => {}, sceneRound: () => {} };
+const throwables = { remoteGrenade: () => {}, ownProjectiles: () => true, staleThrow: () => {}, tagOwnProjectile: () => {}, detonateProjectile: () => {}, whiteOut: () => {}, sceneRound: () => {}, sceneProjectile: () => {}, sceneProjectiles: () => {} };
 /** PF-34 (research 234 s6): the world drops' deps -- the drops on the page, the live kit after a pickup. */
 const worldDrops = { drops: { place: () => {}, remove: () => {}, replaceAll: () => {} }, kitChanged: () => {} };
 /** Every part-owned dep `/testroom` hands (its switch has every part on): each owed. */
 /** The sound part's (MATCH-SOUND: both pages mount it). */
-const soundPart = { reloadSound: () => {}, deathVoice: () => {}, hurtVoice: () => {}, ring: () => {}, roundAudio: {} as never, objective: () => null, escorteeVoice: () => {} } satisfies Partial<NetPageDeps>;
+const soundPart = { reloadSound: () => {}, afterShotSound: () => {}, deathVoice: () => {}, hurtVoice: () => {}, ring: () => {}, roundAudio: {} as never, objective: () => null, escorteeVoice: () => {} } satisfies Partial<NetPageDeps>;
 /** HX-4a (research 239 s7.1): the hostages' part -- a hostage's state told to the orders' page (`./hostagePage`). */
 const hostagesPart = { hostageState: () => {} } satisfies Partial<NetPageDeps>;
 /** TAUNTS' (research 301: both pages mount it, `./matchTaunts`). */
@@ -189,7 +190,7 @@ describe('the capabilities decide the parts\' hooks (the front end\'s asymmetrie
     expect(d.staleThrow).toBe(throwables.staleThrow);
   });
   it("sprint 30 wave 4: PF-36's tagOwnProjectile and detonateProjectile are the throwables' (owed by both pages since MATCH-THROW), PF-34's drops and kitChanged the world drops' -- owed by /testroom and, since PAR-4, by the front end", () => {
-    expect(PART_DEPS.throwables).toEqual(['remoteGrenade', 'ownProjectiles', 'staleThrow', 'tagOwnProjectile', 'detonateProjectile', 'whiteOut', 'sceneRound']);   // P2: the room's white-out; research 386 §3.2: a scene FIRE_WEAPON's round
+    expect(PART_DEPS.throwables).toEqual(['remoteGrenade', 'ownProjectiles', 'staleThrow', 'tagOwnProjectile', 'detonateProjectile', 'whiteOut', 'sceneRound', 'sceneProjectile', 'sceneProjectiles']);   // P2: the room's white-out; research 386 §3.2: a scene FIRE_WEAPON's round; protocol 24: a flying one's phases and a join's set
     expect(PART_DEPS.worldDrops).toEqual(['drops', 'kitChanged']);
     for (const caps of [TESTROOM_CAPABILITIES, FRONT_END_CAPABILITIES]) {
       const d = matchNetDeps(parts(caps).p, { ...everyHook }, caps === TESTROOM_CAPABILITIES ? { ...everyPart } : { ...soundPart, ...throwables, ...tauntsPart, ...voicePart, ...hostagesPart, ...worldDrops, ...armoryDeps });
@@ -209,7 +210,7 @@ describe('the capabilities decide the parts\' hooks (the front end\'s asymmetrie
   it("the hostages part: hostageState is owed from both pages since ACT-5 (the front end's switch on); escorteeVoice is the sound part's", () => {
     expect(PART_DEPS.hostages).toEqual(['hostageState']);
     expect(PART_DEPS.voice).toEqual(['voiceFloor', 'voiceFrame']);   // SVC-20b-page: the voice client's, owed from both pages
-    expect(PART_DEPS.sound).toEqual(['reloadSound', 'deathVoice', 'hurtVoice', 'ring', 'roundAudio', 'objective', 'escorteeVoice']);
+    expect(PART_DEPS.sound).toEqual(['reloadSound', 'afterShotSound', 'deathVoice', 'hurtVoice', 'ring', 'roundAudio', 'objective', 'escorteeVoice']);
     const testroom = parts().p, front = parts(FRONT_END_CAPABILITIES).p;
     for (const [p, rest] of [[testroom, everyPart], [front, { ...soundPart, ...throwables, ...tauntsPart, ...voicePart, ...hostagesPart, ...worldDrops, ...armoryDeps }]] as const) {
       expect(matchNetDeps(p, { ...everyHook }, { ...rest }).hostageState).toBe(hostagesPart.hostageState);
@@ -346,7 +347,7 @@ describe('one deps builder: both pages build NetPage\'s deps with it', () => {
     }
     // LATER 503: a rocket's shot to the launcher first, the throwables' slot to the pouch. P4: a carrier's round's shot
     // to the firearm (`Fire.refundRound`), by the round's class.
-    expect(src('matchThrow.ts')).toMatch(/staleThrow: \(kind, slot, shot\) => \{\s+if \(shot !== undefined\) \{\s+const id = loadouts\.tables\(\)\?\.arsenal\.byName\.get\(kind\)\?\.id;\s+if \(id !== undefined && itemClass\(id\) === 'launcherRound'\) firearm\(\)\.fire\.refundRound\(shot\);\s+else rocket\.refund\(shot\);\s+return;\s+\}\s+slot === undefined \? grenade\.giveBack\(kind\) : grenade\.giveBack\(kind, slot\);\s+\},/);
+    expect(src('matchThrow.ts')).toMatch(/staleThrow: \(kind, slot, shot\) => \{\s+if \(shot !== undefined\) \{\s+const id = loadouts\.tables\(\)\?\.arsenal\.byName\.get\(kind\)\?\.id;\s+if \(id !== undefined && itemClass\(id\) === 'launcherRound'\) firearm\(\)\.fire\.refundRound\(shot\);\s+else \{ rocket\.refund\(shot\); rocketLock = 0; \}[^\n]*\s+return;\s+\}\s+slot === undefined \? grenade\.giveBack\(kind\) : grenade\.giveBack\(kind, slot\);\s+\},/);
   });
   it("sprint 30 wave 4: PF-36's two charge hooks from the throwables part (both pages); PF-34's drops and kit from both pages since PAR-4 (the front end's switch has the world drops on)", () => {
     expect(src('matchThrow.ts')).toMatch(/tagOwnProjectile: \(kind, from, pid\) => grenade\.tagOwn\(kind, from, pid\),/);
@@ -543,11 +544,33 @@ describe('THREAT-MARKS: another\'s throw at its release lights the page\'s marks
     expect(lit).toEqual([['M67', [1, 0, 0], 3]]);
   });
 
+  it('F2 (the review of 150cf52954; R2749): a throw KEPT from the load (a door replaying the lobby\'s events) lights nothing and still flies; the same throw live lights', () => {
+    const { d, lit, flown } = threatRig();
+    const kept = { type: 'grenade', kind: 'M67', pid: 40, age: 0 };
+    replayKeptEvents([kept], () => { d.remoteGrenade('M67', [1, 2, 3], [0, 0, -5], 7, 40, undefined, 600); });
+    asKept(kept, () => { d.remoteGrenade('M67', [1, 2, 3], [0, 0, -5], 7, 40, undefined, 600); });   // a follower handling it later
+    expect(lit).toEqual([]);
+    expect(flown).toHaveLength(2);
+    d.remoteGrenade('M67', [1, 2, 3], [0, 0, -5], 7, 41);
+    expect(lit).toEqual([['M67', [1, 2, 3], 7]]);
+  });
+
   it('a firearm with no threatThrow (a stand-in) leaves remoteGrenade as the page gave it', () => {
     const { p } = parts();
     const flown: unknown[][] = [];
     const remoteGrenade = (...a: unknown[]) => { flown.push(a); };
     const d = matchNetDeps(p, { ...everyHook }, { ...everyPart, remoteGrenade });
     expect(d.remoteGrenade).toBe(remoteGrenade);
+  });
+});
+
+describe('ROOM-BANS: the net page\'s bans reach the shared loadout', () => {
+  it('roomBans calls setRoomBans', () => {
+    const { p, calls } = parts();
+    const seen: unknown[] = [];
+    const d = matchNetDeps({ ...p, loadouts: { ...p.loadouts, setRoomBans: (b: unknown) => { seen.push(b); } } as never }, { ...everyHook }, { ...everyPart });
+    d.roomBans?.({ items: [54], grenades: 6 });
+    expect(seen).toEqual([{ items: [54], grenades: 6 }]);
+    expect(calls).toEqual([]);
   });
 });

@@ -135,7 +135,7 @@ describe("FX-5 validatePack reads a pack whose range admits any one of the versi
 describe("FX-5 the writers state the lowest range their content needs", () => {
   it("a map pack built by buildMapPack states ^0.2.0 and reads back, by validatePack and readMapPack", async () => {
     expect(MAP_PACK_CONTRACT).toBe("^0.2.0");
-    const b = await buildMapPack({ id: "craig.crate-yard", version: "1.0.0", name: "Crate Yard", layout: LAYOUT });
+    const b = await buildMapPack({ id: "scotho.crate-yard", version: "1.0.0", name: "Crate Yard", layout: LAYOUT });
     expect(b.diagnostics).toEqual([]);
     expect(b.ok).toBe(true);
     if (!b.ok) return;

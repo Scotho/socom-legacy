@@ -215,7 +215,7 @@ leaderAccountName: '', endOfList: true }] }`. While SVC-08 is parked no clan can
 invitation: this is the true answer, not a stand-in (OT.R8). The handler is its own file, mounted in `main.ts` by one
 line inside the `DATA_DIR` block beside SVC-05's texts (unset, nothing is mounted: the deployed surface unchanged, H32),
 with `textsHandler`'s Origin rule repeated (403 before the body, CORS for an allowed origin, a preflight, 405, 415,
-400) and one log line per request (`clan`, `invitations`, the HTTP status, the address). Horizon refuses the request
+400) and one log line per request (`clan`, `invitations`, the HTTP status). Horizon refuses the request
 without a logged-in session (`:1523-1529`); ours does not check it (`CLAN_INVITATIONS_SESSION_READING`).
 
 The block cites `MLS.cs:1930-2004`; in the same file those lines are the invite, respond and (the start of) revoke

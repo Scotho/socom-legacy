@@ -297,6 +297,38 @@ describe('the page\'s bomb (XR-05; research 214)', () => {
     expect(planted(undefined), "an older room's (none)").toEqual(['cue pickup']);
   });
 
+  // PLANT-CLOCK (research 214 s2; r0004 `FUN_00599e70` D4:L493676-493679): the page's plant by the room's clock test.
+  it('PLANT-CLOCK: no plant prompt and no hold bar once the round clock\'s whole seconds are 0; both at 1.1 s; the defuse has no clock test', () => {
+    const { emit, page, me, ground } = harness({}, { 3: 'terrorist' });
+    emit(welcome({ objective: { ...ground, state: 2, carrier: 2 } }));
+    me.feet = [310, 0, 300];
+    const hold = (ticks: number): void => { for (let i = 0; i < ticks; i++) { me.tick++; page.tick(true); } };
+    for (const left of [null, 1.1, 1]) {                                       // null: no clock heard, as before
+      me.left = left;
+      expect(page.prompt(), `${left} s`).toBe('bomb');
+      hold(30);
+      expect(page.holdBar(), `${left} s`).toBeCloseTo(0.1, 9);
+      page.tick(false);
+    }
+    me.left = 1.1;
+    hold(60);
+    expect(page.holdBar()).toBeCloseTo(0.2, 9);
+    me.left = 0.9;                                                            // the hold under way ends as the clock reads 0:00
+    hold(1);
+    expect(page.holdBar()).toBeNull();
+    for (const left of [0.9, 0]) {
+      me.left = left;
+      expect(page.prompt(), `${left} s`).toBeNull();
+      hold(30);
+      expect(page.holdBar(), `${left} s`).toBeNull();
+    }
+    emit({ type: 'bomb', ...ground, state: 3, pos: [310, 0, 300], planter: 3, plantingTeam: 'terrorist', detonateTick: 9000 });
+    me.left = 0.5;
+    expect(page.prompt()).toBe(DEFUSE_PROMPT_ICON_READING);
+    hold(30);
+    expect(page.holdBar()).toBeCloseTo(0.9, 9);
+  });
+
   it("LATER 145: the page's hold prediction and prompt run on through a decided hold (the room's bomb is live there); they stop at the round's end", () => {
     const { emit, page, me, ground } = harness();
     emit(welcome({ objective: { ...ground, state: 2, carrier: 2 } }));
@@ -461,6 +493,73 @@ describe('the page\'s bomb (XR-05; research 214)', () => {
     expect(marks.at(-1)).toEqual([{ bitmap: 'ret_bomb.tif', x: 50, z: 60, pulse: true }]);
   });
 
+  /**
+   * C-2 #10 (r0004, D4 lines; reading, pending review): the pickup makes the viewer's base mark (FUN_005c2a40,
+   * D4:515371-515383); a plant (FUN_005c2d90) calls FUN_005a3530 with 1 (D4:515406), which skips both the ground bomb's
+   * mark and the base mark's removal (D4:498530-498549, run only with 0). So from the plant on the base mark stands and
+   * the bomb has none.
+   */
+  it('C-2 #10: after a plant the base mark stands on both sides\' compasses, never the bomb\'s; a dropped bomb has its own mark only; a new round starts with none left over', () => {
+    const marks: CompassMark[][] = [];
+    const hud: BombHud = { setExtraMarks: (m) => { marks.push(m.map((x) => ({ ...x }))); }, setDefuseTimer: () => {}, setHoldBar: () => {}, postMessage: () => {} };
+    const { emit, page, me, ground } = harness({ hud }, { 3: 'terrorist', 4: 'seal' });
+    const now = () => { page.hudFrame(); return marks.at(-1); };
+    const base = (type: number, x = 300) => [{ bitmap: 'ret_base.tif', x, z: 300, type, pulse: true }];
+    const planted: BombWire = { ...ground, state: 3, pos: [-305, 0, 300], planter: 3, plantingTeam: 'terrorist', detonateTick: 5000 };
+    emit(welcome({ objective: ground }));
+    // A Terrorist carries and plants at seal_tent (-300, 300): the other side's mark, type 3, before and after.
+    emit({ type: 'bomb', ...ground, state: 2, carrier: 3 });
+    expect(now()).toEqual(base(3, -300));
+    emit({ type: 'bomb', ...planted });
+    expect(now()).toEqual(base(3, -300));
+    me.team = 'terrorist';
+    expect(now()).toEqual(base(2, -300));
+    // The bomb's wire comes again while planted (a defuse's hold begins): the mark stands.
+    emit({ type: 'bomb', ...planted, hold: { kind: 'defuse', by: 2, sinceTick: 1100 } } as unknown as ServerEvent);
+    expect(now()).toEqual(base(2, -300));
+    // A side-less viewer: none, as while carried (BASE_MARK_SPECTATOR_PLACEHOLDER).
+    me.team = null as unknown as Team;
+    expect(now()).toEqual([]);
+    me.team = 'seal';
+    // Decided, the next round, the bomb on the ground: its own mark, no base mark left over.
+    emit({ type: 'bomb', ...planted, state: 4, defuser: 2 });
+    expect(now()).toEqual([]);
+    emit({ type: 'roundStart', round: 2, seconds: 300, wins: { seal: 1, terrorist: 0 }, rounds: 11, epoch: 2, startTick: 3000 });
+    expect(now()).toEqual([]);
+    emit({ type: 'bomb', ...ground, state: 1, pos: [0, 0, 0] });
+    expect(now()).toEqual([{ bitmap: 'ret_bomb.tif', x: 0, z: 0, pulse: true }]);
+    // Carried and dropped: FUN_005a3530 with 0 makes the bomb's mark and takes the base mark away.
+    emit({ type: 'bomb', ...ground, state: 2, carrier: 4 });
+    expect(now()).toEqual(base(2));
+    emit({ type: 'bomb', ...ground, state: 1, pos: [50, 0, 60] });
+    expect(now()).toEqual([{ bitmap: 'ret_bomb.tif', x: 50, z: 60, pulse: true }]);
+  });
+
+  it('C-2 #10: the planter gone from the page before the plant is told: the planting side\'s base is marked', () => {
+    const marks: CompassMark[][] = [];
+    const hud: BombHud = { setExtraMarks: (m) => { marks.push(m.map((x) => ({ ...x }))); }, setDefuseTimer: () => {}, setHoldBar: () => {}, postMessage: () => {} };
+    const { emit, page, ground } = harness({ hud });                              // seat 9 is unknown to the page
+    emit(welcome({ objective: ground }));
+    emit({ type: 'bomb', ...ground, state: 2, carrier: 9 });
+    emit({ type: 'bomb', ...ground, state: 3, pos: [305, 0, 300], planter: 9, plantingTeam: 'seal', detonateTick: 5000 });
+    page.hudFrame();
+    expect(marks.at(-1)).toEqual([{ bitmap: 'ret_base.tif', x: 300, z: 300, type: 2, pulse: true }]);
+  });
+
+  it('C-2 #10: a page whose welcome already says planted has neither mark (state 3 alone reaches it: FUN_005a3530 with 1, D4:172700-172706)', () => {
+    const marks: CompassMark[][] = [];
+    const hud: BombHud = { setExtraMarks: (m) => { marks.push(m.map((x) => ({ ...x }))); }, setDefuseTimer: () => {}, setHoldBar: () => {}, postMessage: () => {} };
+    const { emit, page, ground } = harness({ hud }, { 4: 'seal' });
+    // First a page that saw the plant, so that a mark is there to be cleared by the welcome.
+    emit(welcome({ objective: { ...ground, state: 2, carrier: 4 } }));
+    emit({ type: 'bomb', ...ground, state: 3, pos: [305, 0, 300], planter: 4, plantingTeam: 'seal', detonateTick: 5000 });
+    page.hudFrame();
+    expect(marks.at(-1)).toEqual([{ bitmap: 'ret_base.tif', x: 300, z: 300, type: 2, pulse: true }]);
+    emit(welcome({ objective: { ...ground, state: 3, pos: [305, 0, 300], planter: 4, plantingTeam: 'seal', detonateTick: 5000 } }));
+    page.hudFrame();
+    expect(marks.at(-1)).toEqual([]);
+  });
+
   // BOMB-MARKS (research 87 s12, 214 s3 "The scoreboard's satchel"): the board's satchel is the row of the player who
   // holds item 0x9a (FUN_0022a290 D:L79026) -- the carrier, in the carried state only; every viewer sees it (OT.R109 as amended).
   it("BOMB-MARKS: hudFrame hands the scoreboard the carrier's id while carried, null otherwise", () => {
@@ -537,7 +636,12 @@ describe('the page\'s bomb (XR-05; research 214)', () => {
     log.length = 0;
     me.tick = 1000 + 10 * TICK_HZ;
     page.hudFrame();
-    expect(marks.at(-1)).toEqual([{ bitmap: 'ret_bomb.tif', x: 305, z: 300, pulse: true }]);
+    // C-2 #10: the pickup's base mark stands and the planted bomb gets none (FUN_005c2d90 calls FUN_005a3530 with 1, D4:515406).
+    expect(marks.at(-1)).toEqual([{ bitmap: 'ret_base.tif', x: 300, z: 300, type: 2, pulse: true }]);
+    me.team = 'terrorist';
+    page.hudFrame();
+    expect(marks.at(-1)).toEqual([{ bitmap: 'ret_base.tif', x: 300, z: 300, type: 3, pulse: true }]);
+    me.team = 'seal';
     expect(timers.at(-1)).toBeCloseTo(20, 9);
     // The fuse's end: base_explosion1 at the bomb, the bomb gone (FUN_002c1c30 hides its node), the detonation's cue.
     emit({ type: 'bomb', ...ground, state: 5, pos: [305, 0, 300], planter: 2, plantingTeam: 'seal', detonateTick: 1000 + 30 * TICK_HZ });
@@ -967,14 +1071,14 @@ function harness(view: BombPageView = {}, teams: Record<number, Team> = {}) {
   const client = { on: (l: (ev: ServerEvent) => void) => { listeners.add(l); return () => listeners.delete(l); } };
   const emit = (ev: ServerEvent): void => { for (const l of listeners) l(ev); };
   const me = {
-    team: 'seal' as Team, feet: [0, 0, 0] as [number, number, number], tick: 1000,
-    bodies: {} as Record<number, [number, number, number]>,
+    team: 'seal' as Team, feet: [0, 0, 0] as [number, number, number], tick: 1000, left: null as number | null,
+    bodies: {} as Record<number, [number, number, number]>, shut: false, alive: true, aimed: true,
   };
   const page = new BombPage(client, {
-    id: () => 2, team: () => me.team, alive: () => true, feet: () => me.feet,
+    id: () => 2, team: () => me.team, alive: () => me.alive, feet: () => me.feet,
     actions: () => [tent('terrorist_tent', [300, 0, 300]), tent('seal_tent', [-300, 0, 300])],
-    look: () => ({ forward: 0, right: 0, pitch: 0 }), serverTick: () => me.tick, pick: () => patchUnder(me.feet),
-    teamOf: (id) => (id === 2 ? me.team : teams[id] ?? null), bodyAt: (id) => me.bodies[id] ?? null,
+    look: () => ({ forward: 0, right: 0, pitch: 0 }), serverTick: () => me.tick, pick: () => (me.aimed ? patchUnder(me.feet) : null),
+    timeLeft: () => me.left, teamOf: (id) => (id === 2 ? me.team : teams[id] ?? null), bodyAt: (id) => me.bodies[id] ?? null, gateShut: () => me.shut,
   }, view);
   const ground: BombWire = { state: 1, pos: [0, 0, 0], carrier: null, planter: null, plantingTeam: null, defuser: null, detonateTick: null, pickupAfterTick: 0 };
   return { emit, page, me, ground };
@@ -1103,6 +1207,185 @@ describe.skipIf(!HAVE_BANKS)(`the pickup's sound in Crossroads' bank (PB-1)${HAV
     expect(bank.names.get(PICKUP_SOUND)).toBe(76);
     const script = soundScriptFromArchive(fixture('RUN/SOUNDRDR.ZAR')!);
     expect(soundParams(script, [bank.name], PICKUP_SOUND)).not.toBeNull();
+  });
+});
+
+/**
+ * BUG-B81 (the port's adaptation, no new value): the bar sometimes missing while the plant works. The room counts the
+ * hold (`match/src/bomb.ts` `command`/`step`) and publishes it (`BombWire.hold`); the page's own guess (`tick`) can
+ * disagree -- its pick off the tent for a command, its gate shut while the room's is open, its clock ahead -- so the bar
+ * draws the room's hold for this page's id once its event is in, the page's guess only before it, and nothing after it.
+ */
+describe("BUG-B81: the hold bar draws the room's own hold for this page's player", () => {
+  const fed = () => {
+    const bars: (number | null)[] = [];
+    const hud: BombHud = { setExtraMarks: () => {}, setDefuseTimer: () => {}, setHoldBar: (f) => { bars.push(f); }, postMessage: () => {} };
+    return { bars, hud };
+  };
+  /** The room's count at `tick` for a hold begun on `since`: its first tick counted, as `step` counts it. */
+  const roomShare = (tick: number, since: number): number => (tick - since + 1) / HOLD_TICKS;
+
+  it("(a) the page's gate shut (its guess reset) while the room counts the plant: the bar is the room's", () => {
+    const { bars, hud } = fed();
+    const { emit, page, me, ground } = harness({ hud });
+    const carried: BombWire = { ...ground, state: 2, carrier: 2 };
+    emit(welcome({ objective: carried }));
+    me.feet = [310, 0, 300];
+    me.shut = true;
+    for (let i = 0; i < 150; i++) { me.tick++; page.tick(true); }
+    expect(page.holdProgress(), "the page's guess: reset under its gate").toBeNull();
+    emit({ type: 'bomb', ...carried, hold: { by: 2, kind: 'plant', sinceTick: 1000 } });
+    page.hudFrame();
+    expect(bars.at(-1)).toBeCloseTo(roomShare(1150, 1000), 9);
+  });
+
+  it("(a') the defuse the same: the room's defuse hold for this page empties the bar under a shut page gate", () => {
+    const { bars, hud } = fed();
+    const { emit, page, me, ground } = harness({ hud });
+    const planted: BombWire = { ...ground, state: 3, pos: [-300, 0, 300], planter: 3, plantingTeam: 'terrorist', detonateTick: 9000 };
+    emit(welcome({ objective: planted }));
+    me.feet = [-305, 0, 300];
+    me.shut = true;
+    for (let i = 0; i < 60; i++) { me.tick++; page.tick(true); }
+    emit({ type: 'bomb', ...planted, hold: { by: 2, kind: 'defuse', sinceTick: 1000 } });
+    page.hudFrame();
+    expect(bars.at(-1)).toBeCloseTo(1 - roomShare(1060, 1000), 9);
+  });
+
+  it('(b) the page ahead of the room (its hold begun earlier on its clock): the bar follows the room, not cut early', () => {
+    const { bars, hud } = fed();
+    const { emit, page, me, ground } = harness({ hud });
+    const carried: BombWire = { ...ground, state: 2, carrier: 2 };
+    emit(welcome({ objective: carried }));
+    me.feet = [310, 0, 300];
+    page.tick(true);                                                             // the page's hold from 1000
+    for (let i = 0; i < 10; i++) { me.tick++; page.tick(true); }
+    emit({ type: 'bomb', ...carried, hold: { by: 2, kind: 'plant', sinceTick: 1010 } });   // the room's from 1010
+    page.hudFrame();
+    expect(bars.at(-1)).toBeCloseTo(roomShare(1010, 1010), 9);
+    while (me.tick < 1299) { me.tick++; page.tick(true); }                      // the page's 300th: its own commit
+    page.hudFrame();
+    expect(bars.at(-1)).toBeCloseTo(roomShare(1299, 1010), 9);
+    while (me.tick < 1309) { me.tick++; page.tick(true); }                      // the room's 300th: its commit
+    page.hudFrame();
+    expect(bars.at(-1)).toBeNull();
+  });
+
+  it("(c) another player's hold draws no bar on this page", () => {
+    const { bars, hud } = fed();
+    const { emit, page, me, ground } = harness({ hud });
+    const planted: BombWire = { ...ground, state: 3, pos: [-300, 0, 300], planter: 3, plantingTeam: 'terrorist', detonateTick: 9000 };
+    emit(welcome({ objective: planted }));
+    emit({ type: 'bomb', ...planted, hold: { by: 5, kind: 'defuse', sinceTick: 1000 } });
+    me.tick = 1100;
+    page.hudFrame();
+    expect(bars.at(-1)).toBeNull();
+    me.feet = [-305, 0, 300];
+    me.shut = true;
+    page.tick(true);
+    page.hudFrame();
+    expect(bars.at(-1)).toBeNull();
+  });
+
+  it("(e) review F2: this page's player dead while the room's hold for him is still on the wire: no bar that frame, as the guess", () => {
+    const { bars, hud } = fed();
+    const { emit, page, me, ground } = harness({ hud });
+    const carried: BombWire = { ...ground, state: 2, carrier: 2 };
+    emit(welcome({ objective: carried }));
+    me.feet = [310, 0, 300];
+    page.tick(true);
+    emit({ type: 'bomb', ...carried, hold: { by: 2, kind: 'plant', sinceTick: 1000 } });
+    for (let i = 0; i < 60; i++) { me.tick++; page.tick(true); }
+    page.hudFrame();
+    expect(bars.at(-1)).toBeCloseTo(roomShare(1060, 1000), 9);
+    me.alive = false;                                                            // killed: the room's end of the hold not in yet
+    page.hudFrame();
+    expect(bars.at(-1)).toBeNull();
+  });
+
+  it("(d) the room's hold ended -- the placement begun, the bomb planted -- leaves no stale bar", () => {
+    const { bars, hud } = fed();
+    const { emit, page, me, ground } = harness({ hud });
+    const carried: BombWire = { ...ground, state: 2, carrier: 2 };
+    emit(welcome({ objective: carried }));
+    me.feet = [310, 0, 300];
+    page.tick(true);
+    emit({ type: 'bomb', ...carried, hold: { by: 2, kind: 'plant', sinceTick: 1000 } });
+    for (let i = 0; i < 100; i++) { me.tick++; page.tick(true); }
+    page.hudFrame();
+    expect(bars.at(-1)).toBeCloseTo(roomShare(1100, 1000), 9);
+    emit({ type: 'bomb', ...carried });                                          // the room's hold ended, the page still holding
+    me.tick++; page.tick(true);
+    page.hudFrame();
+    expect(bars.at(-1), "the room's hold over: not the page's guess").toBeNull();
+    page.tick(false);                                                            // a release and a new press: the guess again
+    page.tick(true);
+    page.hudFrame();
+    expect(bars.at(-1)).toBeCloseTo(1 / 300, 9);
+    emit({ type: 'bomb', ...carried, hold: { by: 2, kind: 'place', sinceTick: me.tick } });   // the room's commit: placing
+    me.tick++; page.tick(true);
+    page.hudFrame();
+    expect(bars.at(-1)).toBeNull();
+    emit({ type: 'bomb', ...carried, state: 3, carrier: null, pos: [300, 0, 300], planter: 2, plantingTeam: 'seal', detonateTick: 9000 });
+    me.tick++; page.tick(true);
+    page.hudFrame();
+    expect(bars.at(-1)).toBeNull();
+  });
+
+  it("(f) the page's pick off the tent for one command, the room's hold unbroken: the bar goes on, not from empty", () => {
+    const { bars, hud } = fed();
+    const { emit, page, me, ground } = harness({ hud });
+    const carried: BombWire = { ...ground, state: 2, carrier: 2 };
+    emit(welcome({ objective: carried }));
+    me.feet = [310, 0, 300];
+    page.tick(true);
+    emit({ type: 'bomb', ...carried, hold: { by: 2, kind: 'plant', sinceTick: 1000 } });
+    while (me.tick < 1099) { me.tick++; page.tick(true); }
+    me.tick++; me.aimed = false; page.tick(true);                                // 1100: one command's pick misses the tent
+    page.hudFrame();
+    expect(bars.at(-1), 'the command that missed').toBeCloseTo(roomShare(1100, 1000), 9);
+    me.tick++; me.aimed = true; page.tick(true);
+    page.hudFrame();
+    expect(bars.at(-1), 'the pick back').toBeCloseTo(roomShare(1101, 1000), 9);
+  });
+
+  it("(g) Action let go: no bar from that command, though the room's hold is still on the wire (r0004 0x0059a6e0, D4:L494199-494202)", () => {
+    const { bars, hud } = fed();
+    const { emit, page, me, ground } = harness({ hud });
+    const carried: BombWire = { ...ground, state: 2, carrier: 2 };
+    emit(welcome({ objective: carried }));
+    me.feet = [310, 0, 300];
+    page.tick(true);
+    emit({ type: 'bomb', ...carried, hold: { by: 2, kind: 'plant', sinceTick: 1000 } });
+    for (let i = 0; i < 60; i++) { me.tick++; page.tick(true); }
+    page.hudFrame();
+    expect(bars.at(-1)).toBeCloseTo(roomShare(1060, 1000), 9);
+    me.tick++; page.tick(false);
+    page.hudFrame();
+    expect(bars.at(-1)).toBeNull();
+  });
+
+  it("(h) let go and pressed again before the room's end of the old hold is in: the bar from empty, never the old hold's, and no gap", () => {
+    const { bars, hud } = fed();
+    const { emit, page, me, ground } = harness({ hud });
+    const carried: BombWire = { ...ground, state: 2, carrier: 2 };
+    emit(welcome({ objective: carried }));
+    me.feet = [310, 0, 300];
+    page.tick(true);
+    emit({ type: 'bomb', ...carried, hold: { by: 2, kind: 'plant', sinceTick: 1000 } });
+    while (me.tick < 1200) { me.tick++; page.tick(true); }
+    me.tick++; page.tick(false);                                                 // 1201: let go
+    me.tick++; page.tick(true);                                                  // 1202: pressed again, the old hold on the wire
+    page.hudFrame();
+    expect(bars.at(-1), 'the new press').toBeCloseTo(1 / HOLD_TICKS, 9);
+    me.tick++; page.tick(true);
+    emit({ type: 'bomb', ...carried });                                          // the old hold's end comes in
+    page.hudFrame();
+    expect(bars.at(-1), "the old hold's end").toBeCloseTo(2 / HOLD_TICKS, 9);
+    emit({ type: 'bomb', ...carried, hold: { by: 2, kind: 'plant', sinceTick: 1203 } });   // the new one's begin
+    while (me.tick < 1210) { me.tick++; page.tick(true); }
+    page.hudFrame();
+    expect(bars.at(-1), "the room's new hold").toBeCloseTo(roomShare(1210, 1203), 9);
   });
 });
 

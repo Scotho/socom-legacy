@@ -828,7 +828,7 @@ when nothing in it is the owner's to decide.
 
 ## 6. Owner calls
 
-Matters of taste or scope only Craig can settle. None is added to `HUMAN_TASKS.md` by this review; the controller
+Matters of taste or scope only Scotho can settle. None is added to `HUMAN_TASKS.md` by this review; the controller
 files the rows he confirms. Each names the default followed meanwhile.
 
 - **Dock layout direction.** Keep the right dock a stacked column of collapsible panels (today's shape, FUI-1 adds

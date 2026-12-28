@@ -46,6 +46,41 @@
    in the empty implicit row at this one-row stage's bottom edge, 0 high, its world never drawn (e2e/replayPageStage) */
 :root[data-console][data-replay-public] .cx-rp-stage[data-world="viewer"] [data-cx-viewer] { position: absolute; inset: 0; grid-area: auto; }
 
+/* Arc takes the viewport only after the drawn viewer mounts. Preserve the page for loading, disc and errors.
+   The pad legend keeps its own row. The final match board stays out of the watching surface. */
+:root[data-console][data-replay-public] .cx-app:has(.cx-rp-stage [data-arc]) {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  height: 100dvh;
+  padding: 0;
+  gap: 0;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+:root[data-console][data-replay-public] .cx-app:has(.cx-rp-stage [data-arc]) > #header,
+:root[data-console][data-replay-public] .cx-rp:has([data-arc]) > .cx-screenhead,
+:root[data-console][data-replay-public] .cx-rp:has([data-arc]) [data-replay-board] { display: none; }
+:root[data-console][data-replay-public] .cx-app:has(.cx-rp-stage [data-arc]) > #legend { grid-row: 2; }
+:root[data-console][data-replay-public] #stage:has(.cx-rp-stage [data-arc]) {
+  grid-row: 1;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+:root[data-console][data-replay-public] .cx-screen.cx-rp:has([data-arc]),
+:root[data-console][data-replay-public] .cx-rp .cx-rp-body:has([data-arc]),
+:root[data-console][data-replay-public] .cx-rp-stage[data-world="viewer"]:has([data-arc]) {
+  position: absolute;
+  inset: 0;
+  max-height: none;
+  min-height: 0;
+  aspect-ratio: auto;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+}
+
 /* the disc prompt, centred: the eyebrow, the heading, the sentence, the reader's state, the two choosers as buttons */
 :root[data-console][data-replay-public] .cx-rp-prompt { display: flex; flex-direction: column; align-items: center; gap: var(--s2u-space-4); width: 100%; max-width: 46rem; min-width: 0; text-align: center; }
 :root[data-console][data-replay-public] .cx-rp-prompt .cx-eyebrow { margin: 0; justify-content: center; color: var(--s2u-lx-accent); }

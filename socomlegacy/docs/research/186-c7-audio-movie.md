@@ -278,7 +278,7 @@ already names.
 - **STRONG.** *Implementation:* play `SND_HST_*` as a stream (one at a time, queue order), not "never". Test first:
   a `headset` play reaches `music`/`stream`.
 
-**UI_GROUP_PICK_READING** (`uiSounds.ts:75`).
+**UI_GROUP_PICK_READING** (`uiSounds.ts:75`; built and retired 2026-12-22, research 122 §11).
 - `FUN_00347f00` (D:L244831) loads the group: `DYNAMIC_WEIGHTS` -> +0x54 (default 0), then each `ENTRIES` member's
   name (looked up with `FUN_00344f30`; a member not found is skipped) and its `WEIGHT` (default 0).
 - `FUN_00347d40` normalises: a sum of 0 gives 1/n each, otherwise each weight is divided by the sum.

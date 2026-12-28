@@ -435,6 +435,8 @@ export class PersonaCommands {
    * `FUN_00276af0` (D:L122548-122583): PLAYERPERSONALIST added TEMPORARY and set to one row a persona of HOST and PORT
    * -- its place (an int) and its NAME -- then `[-1, "<New Persona>"]` rows up to three. A fourth persona is listed
    * like the first three: the pad is the only 3 here.
+   * The list that draws it is the disc's: the LISTBOX `PersonaList` of `dlgNetPlayerName.rdr` (`RUN/UI/READERC.ZAR`;
+   * research 153 §1), the online form; the LAN form, `dlgLANPlayerName.rdr`, has none. [reading]
    */
   personaList(host: string, port: number): void {
     const db = this.o.db, rows: UiVarValue[] = [];

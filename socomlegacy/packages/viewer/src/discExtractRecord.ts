@@ -47,7 +47,39 @@ export async function storedExtraction(records: RecordStore = pageRecords()): Pr
  * version: made again). The cheap check only: sizes, no hash.
  */
 export async function extractionState(env: ExtractEnv = {}): Promise<ExtractionState> {
+  return (await checkKeptDisc(env)).state;
+}
+
+/** What a page finds of the disc kept in this browser: its record (null: none) and its state, one read of each. */
+export interface KeptDiscCheck {
+  readonly record: DiscExtractRecord | null;
+  readonly state: ExtractionState;
+}
+
+/** `checkKeptDisc`'s caller's parts. */
+export interface KeptCheckParts {
+  /**
+   * The record says the disc is whole, under this page's read set, and its files are about to be checked: the one thing
+   * worth telling the visitor before the answer. Never called with no record, or with one that cannot be whole.
+   */
+  whole?(record: DiscExtractRecord): void;
+  /** Stands in for the check of the files (a test's). */
+  state?(env: ExtractEnv): Promise<ExtractionState>;
+}
+
+/**
+ * KEPT-DISC-WAIT (LATER 3239), TESTROOM-KEPT-DISC (LATER 2469): the one check a page load makes of the kept disc, the
+ * launcher's (`./console/adapters/disc`) and the test room's (`./main`) -- the record first, quick and enough to tell a
+ * first visit from a return, then its files (`extractionState`'s answer).
+ */
+export async function checkKeptDisc(env: ExtractEnv = {}, parts: KeptCheckParts = {}): Promise<KeptDiscCheck> {
   const record = await storedExtraction(env.records ?? pageRecords());
+  if (record && record.readSet === READ_SET_VERSION && record.files.length > 0 && record.files.every((f) => f.done)) parts.whole?.(record);
+  return { record, state: await (parts.state ? parts.state(env) : stateOf(record, env)) };
+}
+
+/** The state of `record`: its files' stored sizes against it. */
+async function stateOf(record: DiscExtractRecord | null, env: ExtractEnv): Promise<ExtractionState> {
   if (!record) return 'none';
   // DX-1's review F1: an extraction of another read set (`READ_SET_VERSION`) is not this page's whole set -- `partial`, so
   // the start path asks for the disc and `extractDisc` makes it again (its `sameExtraction` refuses the old version).

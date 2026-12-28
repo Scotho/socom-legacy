@@ -69,13 +69,6 @@ export const SOUND_OFF_SWITCH_READING = false;
  */
 export const HEADSET_ROUTE_READING = 'streamed';
 
-/**
- * UI_GROUP_PICK_READING: a `GROUPS` group (`SND_HS_OPDV`, `SND_VO_OPDV`) resolves to an object, but which member it
- * plays (`FUN_00347f00`'s weights, the group's play at vtable 0x406b50 +0xc `FUN_00348710`) was not read: a play of one
- * is reported as `group` with its members and plays nothing here. [reading]
- */
-export const UI_GROUP_PICK_READING = 'no member chosen';
-
 /** `FUN_003435c0`'s class (+0x1d >> 5): 1 `TYPE_CONVERSATIONAL`, 2 `TYPE_SITREP`, 3 `TYPE_DEATH_DAMAGE`, else 0. */
 export type SoundClass = 0 | 1 | 2 | 3;
 
@@ -117,15 +110,22 @@ export interface SoundObject {
   class: SoundClass;
 }
 
-/** One `GROUPS` group's object (`FUN_00347f00`). */
+/**
+ * One `GROUPS` group's object (`FUN_00347f00` D:L244833-244924; reading, pending review). Its play picks a member by
+ * weight and runs that member's own play (`@s2u/ui` `SoundGroup`, `UiSoundCues.play`).
+ */
 export interface SoundGroupObject {
   kind: 'group';
   hash: number;
   /** The group block (`UI`). */
   block: string;
   name: string;
-  /** `ENTRIES`: the member names, in order. */
+  /** `ENTRIES`: the names of the members the table held at the load, in order; one its exact lookup misses is left out. */
   members: string[];
+  /** Each member's `WEIGHT` as the file gives it, 0 without one (normalised by `FUN_00347d40`, `SoundGroup`'s). */
+  weights: number[];
+  /** `DYNAMIC_WEIGHTS` (+0x54), 0 without one: what a picked member's weight is multiplied by. */
+  dynamicWeights: number;
 }
 
 export type SoundTableObject = SoundObject | SoundGroupObject;
@@ -207,7 +207,7 @@ export type UiSoundResolution =
   | { kind: 'stream'; name: string; object: SoundObject }
   /** An `ST` + `HS` entry while `DAT_0045a0c1` is 0: the headset queue (`HEADSET_ROUTE_READING`). */
   | { kind: 'headset'; name: string; object: SoundObject }
-  /** A `GROUPS` group (`UI_GROUP_PICK_READING`). */
+  /** A `GROUPS` group: the player picks its member (`SoundGroupObject`). */
   | { kind: 'group'; name: string; group: SoundGroupObject }
   /** The console's silence: no object (`no-entry`), the whole system off (`off`), or an object the guard refuses (`no-bank`). */
   | { kind: 'silent'; name: string; why: 'no-entry' | 'off' | 'no-bank'; object?: SoundObject };
@@ -293,8 +293,14 @@ export class UiSoundTable {
     for (const g of elements(soundRdrFind(soundRdrFind(script, 'GROUPS'), name))) {
       const gname = Array.isArray(g) && typeof g[0] === 'string' ? g[0] : null;
       if (gname === null || gname === '') continue;
-      const members = elements(soundRdrFind(g, 'ENTRIES')).flatMap((e) => (Array.isArray(e) && typeof e[0] === 'string' ? [e[0]] : []));
-      this.insert({ kind: 'group', hash: soundHash(gname), block: name, name: gname, members });
+      const members: string[] = [], weights: number[] = [];
+      for (const e of elements(soundRdrFind(g, 'ENTRIES'))) {
+        const m = Array.isArray(e) && typeof e[0] === 'string' ? e[0] : null;
+        if (m === null || !this.lookup(m)) continue;                      // the lookup's null: neither member nor weight kept
+        members.push(m);
+        weights.push(floats(e, 'WEIGHT', 1)?.[0] ?? 0);
+      }
+      this.insert({ kind: 'group', hash: soundHash(gname), block: name, name: gname, members, weights, dynamicWeights: floats(g, 'DYNAMIC_WEIGHTS', 1)?.[0] ?? 0 });
       n++;
     }
     return n;

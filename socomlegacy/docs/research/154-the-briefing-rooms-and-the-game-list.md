@@ -16,8 +16,8 @@ client's reading of the two lists) and `packages/central/src/lobbyHttp.ts` (the 
 `slice-Medius.log`). **No server was contacted** (R293). Every value here is **reading, pending review**: transcribed
 from the decompilation and Horizon's sources, not yet measured running (ONL-32's transcripts are the proven level).
 Revised 2026-10-04 by the review's fix round (its findings 1-12): the GAME row's rank icons, games that end with their
-host seated or not, the watcher's password and seats, OT.R16 through GameStats, the report checked as the create, a
-game made from a room only, the row's name cut at `$~`, the hardening before the mount, and what the next streams are
+host seated or not, the watcher's password and seats, OT.R16 through GameStats,  a
+game made from a room only, the row's name cut at `$~`,  and what the next streams are
 owed (§10).
 
 ## 0. Answers
@@ -37,9 +37,7 @@ owed (§10).
 
 `RoomService` (`lobby.ts`) holds the rooms, the games and each account's session state (its room, its game seat, its
 game-list filters), and answers the nine pairs below with the replies' fields by name. `lobbyHandler`
-(`lobbyHttp.ts`) puts them beside the WebSocket as `POST /lobby/<op>`, in the shape of SVC-05's `textsHandler`: the
-Origin checked before the body is read, JSON in and out, `no-store`, one log line per request (operation, HTTP status,
-address; never a field). A browser adaptation of the console's Medius requests: the transport is ours, the fields are
+(`lobbyHttp.ts`) puts them beside the WebSocket as `POST /lobby/<op>`. A browser adaptation of the console's Medius requests: the transport is ours, the fields are
 the original's.
 
 | path | operation | body (the request's fields) | answer |
@@ -59,13 +57,9 @@ the original's.
 An empty page of either list is one entry with status NoResult (1) ending the list, as Horizon answers
 (`MLS.cs:2526-2533`, `:3386-3395`); the client takes a non-zero status as "redraw what you have"
 (`FUN_002e2b00` D:L184330-184340), so the list shows empty. Pages are Horizon's: PageID from 1 (`MediusManager.cs:461-471`).
-The endpoint takes PageID and PageSize from 1 and PageSize at most `PAGE_SIZE_MAX_READING` (999, the most the client
-asks: the rooms `FUN_002e3aa0` D:L184891, AUTOPLAY's games D:L197581; the room's games ask 256, D:L184292), 400 past it.
+The most the client asks for in a page is 999 (`PAGE_SIZE_MAX_READING`: the rooms `FUN_002e3aa0` D:L184891, AUTOPLAY's games D:L197581); the room's games ask 256 (D:L184292).
 
-**The `identify` contract** (`lobbyHttp.ts`'s doc; held by `test/lobbyHttp.test.ts`): the mounting code names the
-account from a server-side session the request carries, never from the body (a body's `accountId` is not read); null
-is 401 with no body read; a throwing `identify` is 500 with no body, the log line naming the error's class only (no
-message, no stack), and the endpoint goes on serving.
+This part isn't published.
 
 ## 2. The pairs: what the client sends and what it reads
 
@@ -78,8 +72,8 @@ message, no stack), and the endpoint goes on serving.
 | SetGameListFilter0, Lobby 0x4e -> 0x4f | `FUN_00649960` D:L561320-561340, 0x34: field +0x28, operator +0x2c, baseline +0x30 (`MediusSetGameListFilterRequest0.cs`). `FUN_002efc80` D:L191655-191656, on entering a room: field 10, operator 0, baseline 0. `FUN_002f8e50` D:L197547-197550, AUTOPLAY: field 1, operator 3 (>=), baseline 1 | the AUTOPLAY reply goes on to the list (`FUN_002f8ed0`); the room's reply is not read (its callback, 0x2efe10, is a 16-byte routine before `FUN_002efe20` that the decompilation does not name) | Fail for a field the record does not answer (Horizon's `IsMatch` default, `GameListFilter.cs:38`) |
 | ClearGameListFilter0, Lobby 0x50 -> 0x51 | `FUN_00649a00` D:L561343-561363, 0x2c: FilterID +0x28 -- 1 from AUTOPLAY's end (`FUN_002f8fd0` D:L197617-197618, D:L197651-197652), also `FUN_002f83b0` | the callback `FUN_002f9210` | none: success, as Horizon (`MLS.cs:2759-2766`) |
 | GameList_ExtraInfo0, Lobby 0xea -> 0xeb | `FUN_0064b008` D:L561983-562002, 0x1a; `FUN_002e2920` D:L184258-184315: PageID 1, PageSize 256 (AUTOPLAY's `FUN_002f8ed0` 999) | `FUN_002e2b00` D:L184318-184388 copies each entry whole (`FUN_002e1d50` / `FUN_002e1e10` D:L183873-183970: status +0x18, id +0x1c, players +0x20, min +0x22, max +0x24, level +0x28, skill +0x2c, rules +0x30, GF1 +0x34, GF2 +0x38, GF3 +0x3c, security +0x40, world status +0x44, host type +0x48, the name +0x4c:64, GameStats +0x8c:256, EndOfList +0x18c) into the record matched by name; the GameStats into the 'D' record at +0x19a (`FUN_002f7d90`); EndOfList draws the rows (`FUN_002e2ce0`) | none |
-| CreateGame1, Lobby 0xf4 -> 0x1e | `FUN_006485b8` D:L560570-560595, 0xd0; `FUN_002edda0` D:L190492-190585 (`MediusCreateGameRequest1.cs`): app 0x28e8 +0x28, MinPlayers 2 +0x2c, MaxPlayers +0x30 (MaxPlayersValve, plus MaxSpectatorsValve when it is on), GameLevel 0 +0x34, the name +0x38:64 ("testgame" when none, S:0x3f48c0), PlayerGamePassword +0x78:32 when PasswordValve is on, SpectatorGamePassword +0x98:32 when spectators are on, skill 0 +0xb8, rules 0 +0xbc, GF1 the room +0xc0, GF2 65000 +0xc4, GF3 `FUN_002e99f0()` +0xc8, host type 0 +0xcc | cbCreateGame `FUN_002ee090` D:L190588-190645: status +0x18; success keeps the world id +0x1c (event 0xf: JoinGame, `FUN_002eda60`); -975 (`-0x3cf`) MP_GAME_NAME_EXISTS; other failures MP_MEDIUS_JOIN_GAME_FAILURE (with `mp_persistent` off) | Fail with no room or a GF1 other than the room's id (the client sends `DAT_0066a538`, kept from CreateChannel1's or FindWorldByName's reply, D:L190310, D:L190345); Fail for a field that does not fit (as Horizon's name filter, `MLS.cs:2816-2824`; MinPlayers and MaxPlayers 16-bit, as the list carries them); `MAP_NOT_OFFERED_STATUS_PLACEHOLDER` (OT.R16); GameNameExists -975 for a live game's name (`MediusManager.cs:256-268`); NumGameWorldsPerLobbyWorldExceeded -945 past `GAMES_PER_ROOM_PLACEHOLDER`; past every check the account's game before it ends (`GAMES_PER_HOST_PLACEHOLDER`) |
-| JoinGame, Lobby 0xf3 -> 0x24 | `FUN_006488f8` D:L560698-560743, 0xc4; `FUN_002eda60` D:L190355-190404: the game +0x28 (kept from the create or the list), join type +0x2c (1 when watching, `FUN_002f6d00`), the password +0x30:32 -- SpectatorGamePassword when watching, else PlayerGamePassword | `FUN_002edba0` D:L190407-190487: status +0x18; -978 (`-0x3d2`) MP_INVALID_PASSWORD; -972 (`-0x3cc`) MP_BANNED_FROM_GAME; other failures MP_MEDIUS_JOIN_GAME_FAILURE; success copies the connection info from +0x20 on (D:L190440-190482; GameHostType +0x1c, Horizon's field, is not read) | GameNotFound -977 (also a pending game asked by anyone but its host: it is not listed yet), PlayerBanned -972, InvalidPassword -978 (a watcher against `SPECTATOR_PASSWORD_READING`'s password), WorldIsFull -948 (every seat taken, or a watcher past the spectator slots of GameStats byte 4, the row's SPEC MAX) (`MediusManager.cs:318-342`) |
+| CreateGame1, Lobby 0xf4 -> 0x1e | `FUN_006485b8` D:L560570-560595, 0xd0; `FUN_002edda0` D:L190492-190585 (`MediusCreateGameRequest1.cs`): app 0x28e8 +0x28, MinPlayers 2 +0x2c, MaxPlayers +0x30 (MaxPlayersValve, plus MaxSpectatorsValve when it is on), GameLevel 0 +0x34, the name +0x38:64 ("testgame" when none, S:0x3f48c0), PlayerGamePassword +0x78:32 when PasswordValve is on, SpectatorGamePassword +0x98:32 when spectators are on, skill 0 +0xb8, rules 0 +0xbc, GF1 the room +0xc0, GF2 65000 +0xc4, GF3 `FUN_002e99f0()` +0xc8, host type 0 +0xcc | cbCreateGame `FUN_002ee090` D:L190588-190645: status +0x18; success keeps the world id +0x1c (event 0xf: JoinGame, `FUN_002eda60`); -975 (`-0x3cf`) MP_GAME_NAME_EXISTS; other failures MP_MEDIUS_JOIN_GAME_FAILURE (with `mp_persistent` off) | `MAP_NOT_OFFERED_STATUS_PLACEHOLDER` (OT.R16); GameNameExists -975 for a live game's name (`MediusManager.cs:256-268`) |
+| JoinGame, Lobby 0xf3 -> 0x24 | `FUN_006488f8` D:L560698-560743, 0xc4; `FUN_002eda60` D:L190355-190404: the game +0x28 (kept from the create or the list), join type +0x2c (1 when watching, `FUN_002f6d00`), the password +0x30:32 -- SpectatorGamePassword when watching, else PlayerGamePassword | `FUN_002edba0` D:L190407-190487: status +0x18; -978 (`-0x3d2`) MP_INVALID_PASSWORD; -972 (`-0x3cc`) MP_BANNED_FROM_GAME; other failures MP_MEDIUS_JOIN_GAME_FAILURE; success copies the connection info from +0x20 on (D:L190440-190482; GameHostType +0x1c, Horizon's field, is not read) | GameNotFound -977 , PlayerBanned -972, InvalidPassword -978 (a watcher against `SPECTATOR_PASSWORD_READING`'s password), WorldIsFull -948 (every seat taken, or a watcher past the spectator slots of GameStats byte 4, the row's SPEC MAX) (`MediusManager.cs:318-342`) |
 
 The ids are the slots' registration order (`tools/dump-medius-ids.ts --all`): `DAT_00686e38` Lobby 0xec,
 `DAT_00686bb0` LobbyExt 0x00, `DAT_00686c10` Lobby 0x37, `DAT_00686bc8` Lobby 0x25, `DAT_00686c8c` Lobby 0x4e,
@@ -123,17 +117,12 @@ Horizon's default 0; its low four bits are the icons the list draws; what each b
 ## 4. The transport, the identity, and how the next waves call it
 
 The transport is SVC-05's (R6's shape (c), mounted as `textsHandler` is): a handler for `MatchServer`'s `http` list.
-Every lobby operation is a logged-in player's -- Horizon throws each request without a session -- so
-`lobbyHandler(lobby, { allowedOrigins, log, trustProxy, identify })` takes `identify(req) => { accountId, name } |
-null` from the code that mounts it, and answers 401 when it names no one. **It is not mounted in `main.ts` by this
-task**: the server has no logged-in session to identify yet (SVC-03's `AccountService` is not mounted there, and its
-login ticket is the socket's, claimed once within 60 s). The session the lobby needs is ONL-07's connect and
-SVC-07a's identity on join.
+
 
 - **SVC-07a (the bridge)** constructs `new RoomService({ maps: allowlist.maps, livePlayers })` beside the texts in
   `main.ts` (the same `MAPS` allowlist the match server takes; empty offers every map, `main.ts`'s convention, so **the
   first release's deployment MUST set `MAPS=MP2,MP7,MP51,MP72`** (OT.R16; MP7 since OT.R45, 2026-10-12), the value `deploy/env.example` now documents),
-  mounts `lobbyHandler` with its session's `identify` (the contract of §1),
+  mounts `lobbyHandler`,
   and calls: `reportGame(hostAccountId, id, report)` with the host's world report (the record's name, players, level,
   rules, GF1-GF3, GameStats, world status; a game is listed once reported staging or active, as Horizon creates its
   games pending, `Game.cs:96`, and lists staging and active ones, `MediusManager.cs:235`); `livePlayers(id)` to give
@@ -172,7 +161,7 @@ gives one (`livePlayers`).
 - A room is refused when full (`ROOM_FULL_STATUS_READING`); Horizon joins any number.
 - A watcher's password is checked against the game's spectator password when it has one, else against the game's
   (`SPECTATOR_PASSWORD_READING`): the client sends SpectatorGamePassword when watching (D:L190376-190395) and an empty
-  one whenever spectators are off (D:L190545-190547), so an empty spectator password must not open a private game;
+  one whenever spectators are off (D:L190545-190547);
   Horizon checks every join against the game's password (`MediusManager.cs:327`). Watchers are bounded by the
   spectator slots of the host's GameStats (byte 4, the row's SPEC MAX, D:L184437): none before the report. *(2026-10-14,
   WATCH-JOIN W2: retired -- the services bound a watcher by MaxPlayers only, the players and the spectator slots
@@ -180,27 +169,18 @@ gives one (`livePlayers`).
   (`WATCH_SLOTS_HOST_REFUSAL_READING`, research 314 §3.2); a pending game is still not found to a watcher. The same
   task sets the security level's `SpectatorPassword` (4) for a game with a spectator password, which this list carried
   as `PlayerPassword` or `None` only (`SPECTATOR_PASSWORD_SECURITY_BIT_READING`, research 314 §2.2).)*
-- A pending game (created, not yet reported) is joined by its host only; Horizon finds any game by id
-  (`MediusManager.cs:318`), but the client only joins what the list shows.
-- A game is created from a room only, with GF1 the room's id, as the client always sends it (D:L190576); Horizon takes
-  the session's channel whatever GF1 says (`MediusManager.cs:288`).
-- One game per host account (`GAMES_PER_HOST_PLACEHOLDER`): a next create ends the one before; Horizon sets no limit.
-- A world report is checked as the create is (16-bit MinPlayers and MaxPlayers, the statuses the host sends, GF1 the
-  room, no rename onto another live game's name, the map by GameLevel or GameStats byte 8); Horizon copies it whole
-  (`Game.cs:368-403`).
+- This part isn't published.
 - One filter per field, the FilterID the field (`FILTER_ID_READING`); filters compared `field <op> baseline`
   (`FILTER_COMPARISON_READING`); a game listed when every filter keeps it (Horizon's list keeps a game when any does,
   `MediusManager.cs:236`); the lobby-world filter keeps the session's room's games (`LOBBY_WORLD_FILTER_READING`;
   Horizon compares the game's own id, `GameListFilter.cs:32`).
-- A world report is taken from the game's host only; Horizon takes every member's but keeps only the host's name
-  (`Game.cs:349-361`). The host's leaving ends the game. *(2026-10-04, S17-SERVER: replaced before the launch by
+- The host's leaving ends the game. *(2026-10-04, S17-SERVER: replaced before the launch by
   SVC-07b. The host's role passes to the next player by join order, and the game ends only when no player is left;
   research 159 §2, `HOST_SUCCESSOR_READING`.)*
 - Game names are unique among the live games, a closed world's name free again (Horizon: among games whose host is
   connected and whose world is not closed or inactive, `MediusManager.cs:257`).
 - The JoinGame and JoinChannel replies carry no connection info (§2): the page reaches the match room over the match
   server's own socket.
-- CreateGame1 has no text filter (Horizon's `TextFilterContext.GAME_NAME` is configuration, V24); only the field's fit.
 
 ## 7. The game list's columns and the GameStats record
 
@@ -211,8 +191,7 @@ is the oldest form, bytes 0, 1, 3, 4 and 5..0x24 made an 'A'. What the lists rea
 the game), byte 4 (the spectator slots), byte 7 (the rank bits), byte 8 (the map, copied to the record's GameLevel
 when the entry's is 0, `FUN_002e1d50` D:L183890-183891); GAME DETAILS reads more (`FUN_002e1f20`). The rest of the
 layout -- the play list, the round count and time that B_43's GAME DETAILS shows (VIGILANCE, MEDLEY, 11, 6) -- is
-written by the host's `FUN_002f7c40` into the world report (`FUN_002ef590` D:L191323-191413) and is SVC-07a's to read;
-the service stores the 256 bytes as reported and returns them.
+written by the host's `FUN_002f7c40` into the world report (`FUN_002ef590` D:L191323-191413) and is SVC-07a's to read.
 
 The s4 game (`slice-Medius.log` line 14: MaxPlayers 24, GameLevel 51, GenericField2 0xFDE8 = 65000, GF1 0 the room
 "Channel 1"'s id, GF3 0) with one player and eight spectator slots draws B_43's row: 1 16 / 0 8 / test / PING 3 (B_43's
@@ -223,7 +202,7 @@ through it (the test holds `test$~Channel 1` -> "test"). That the list's cell re
 call from the list widget (`FUN_00386460`, given the row by `FUN_002e2ce0` D:L184500) is through a table the
 decompilation does not resolve. The review's lead, D:L128300, is another `$~` test: `FUN_00281d40`'s console-command
 parser skipping an argument that opens with `$~`, not the row's name. Which code appends the suffix is not traced
-(§8); the service stores the name as sent, and its uniqueness is of the whole name.
+(§8).
 
 *GAME-PING (2026-11-01; product track, a browser adaptation):* the page now draws the PING cell from its own round trip
 to the room's host door, under the same <300 / <600 bounds (viewer `gamePing.ts`; research 343 §4.1); the entry, its
@@ -346,8 +325,7 @@ in both dialogs that show it. It is now `BriefingRoomCommands.GetGameInfo` (`pac
   8.. (§7.1); the rest is the host's writer, SVC-07a's.
 - The `$~<room>` suffix of a game's name in the world report: its writer is not traced; the row's cut is the text
   setter's (`FUN_00363830`, §7), the path from the list widget to it is not.
-- A request-rate limit on the endpoint: the server has no limiter to reuse (SVC-03's attempt limit is the login's own,
-  inside `AccountService`; SVC-05's texts have none) -- owed to SVC-23 (§10).
+- This part isn't published.
 - `FUN_002e99f0`, CreateGame1's GF3 (the clan value: clan games are parked, OT.R6) and the room's GenericField1 bits
   (SVC-14a).
 - CreateChannel1's last four bytes (+0x90, zero from `FUN_002ed740`'s memset) are not named.
@@ -365,10 +343,7 @@ in both dialogs that show it. It is now `BriefingRoomCommands.GetGameInfo` (`pac
 | `FILTER_COMPARISON_READING` (`lobby.ts`) | 'field-op-baseline' | the direction of a filter's comparison (Horizon: baseline op field) | ONL-32's AUTOPLAY transcript |
 | `LOBBY_WORLD_FILTER_READING` (`lobby.ts`) | 'session-room' | what the room's lobby-world filter (field 10, operator 0, baseline 0) keeps | ONL-32's transcript of two rooms' lists |
 | `MAP_NOT_OFFERED_STATUS_PLACEHOLDER` (`lobby.ts`) | -966 (Fail) | OT.R16's refusal of a map the release does not offer, which the original never makes; the client draws MP_MEDIUS_JOIN_GAME_FAILURE. *(2026-10-04, S17-SERVER:)* the allowed set is `FIRST_RELEASE_MAPS` (MP2, MP51, MP72; OT.R16, OT.R32), and it holds whatever `MAPS` says. `dlgCreateGame.rdr` binds MP_MEDIUS_JOIN_GAME_FAILURE to `create_game_failure`, which shows UIMnLOC #295 `_295_CreateGameFailed_MSG` "Create Game Failed!" and returns to the briefing room (`tools/dump-dialogs.ts --dialog dlgCreateGame.rdr`; #294, the name in use, is MP_GAME_NAME_EXISTS's). Fail is the nearest status that reaches it | the owner's word on the refusal's text, or the release's end |
-| `GAMES_PER_ROOM_PLACEHOLDER` (`lobby.ts`) | 256 | the games a room holds at once (the client's page size); refusal NumGameWorldsPerLobbyWorldExceeded -945 | SVC-23's abuse limits; the owner |
-| `GAMES_PER_HOST_PLACEHOLDER` (`lobby.ts`) | 1 | the games one account hosts at once, a next create ending the one before; Horizon sets none (`MediusManager.cs:241-314`), the client uses one (create, then its own JoinGame) | SVC-23's abuse limits; ONL-32's transcript of a second create |
 | `SPECTATOR_PASSWORD_READING` (`lobby.ts`) | 'spectator-else-game' | the password a watcher's JoinGame is checked against: the spectators' when set, else the game's (the client sends an empty spectator password whenever spectators are off, D:L190545-190547; Horizon checks the game's, `MediusManager.cs:327`) | ONL-32's transcript of WATCH GAME on a private game, spectators on and off |
-| `PAGE_SIZE_MAX_READING` (`lobby.ts`) | 999 | the largest PageSize the endpoint takes, the most the client asks (D:L184891, D:L197581) | SVC-23's abuse limits; the original servers' bound (unobservable) |
 
 ## 10. Owed to the next streams
 
@@ -376,10 +351,9 @@ What this task's endpoint and calls give the next streams is in §4; what it doe
 
 | owed to | what | where it stands |
 |---|---|---|
-| SVC-07a | mount `lobbyHandler` in `main.ts` with the session's `identify` (§1's contract); call `logoff` on the socket's close (it ends every game the account hosts, seated or not, `gamesHostedBy`); construct the service with the `MAPS` allowlist -- **set to `MP2,MP51,MP72` for the first release** (OT.R16; `deploy/env.example`) | the calls exist and are tested here; the mount is the bridge's. **Amended 2026-10-04 (SVC-07a, web research 159 §1):** the bridge does not call `logoff` on a socket's close, deliberately -- a close only frees the seat (`releaseSeat`) and ends an unstarted game its host's socket held (`gamesHostedBy`); `logoff` is called by the session's end (`AccountService`'s `onEnd`: LOGOFF, or the session idle with no socket), so a reload or a dropped socket does not log the account off the room service |
+| SVC-07a | mount `lobbyHandler` in `main.ts`; call `logoff` on the socket's close (it ends every game the account hosts, seated or not, `gamesHostedBy`); construct the service with the `MAPS` allowlist -- **set to `MP2,MP51,MP72` for the first release** (OT.R16; `deploy/env.example`) | the calls exist and are tested here; the mount is the bridge's.  |
 | SVC-07a / ONL-07 | Lobby 0x49 UpdateUserState (JoinedChatWorld on entering a room, KeepAlive) and Lobby 0x86 VersionServer (on entering a room and at login): the session's messages, neither answered by our Horizon's lobby (§2) | not built; the page need not post them to reach a game (no reply is read for either that gates the flow) |
 | SVC-07a | the world report's writer (`FUN_002f7c40`, GameStats past bytes 3, 4, 7, 8) and the `$~<room>` suffix's writer | §7, §8 |
-| SVC-23 | a request-rate limit on `/lobby/*` (no reusable limiter exists); the numbers of `GAMES_PER_ROOM_PLACEHOLDER`, `GAMES_PER_HOST_PLACEHOLDER`, `PAGE_SIZE_MAX_READING` | §8, §9 |
 | ONL-11 | the rooms list: `/lobby/channel-list`, `roomListRows`, the three posts into a room and the filter (§4), BACK as `/lobby/leave-channel` | the endpoint answers all of them |
 | ONL-12 | the room's games: `/lobby/game-list`, `gameListColumns` (the name cut, the icons by the whole of byte 7), the map by `gameEntryLevel` | the endpoint answers it |
 | ONL-13 | CREATE GAME: `/lobby/create-game` from the room (GF1 the room's id), then `/lobby/join-game`; WATCH GAME's join type 1; BACK as `/lobby/leave-game` | the endpoint answers all of them |

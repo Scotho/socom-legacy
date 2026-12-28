@@ -1,4 +1,5 @@
 import { InstancedMesh, Matrix4, Mesh, type Object3D } from 'three';
+import { PROP_RUN_MEMBER } from './worldMerge';
 
 /**
  * Chain Reaction as the disc check reads it (`window.__crane`). A browser adaptation: it reports the drawn hook,
@@ -49,6 +50,9 @@ function drawnByPath(group: Object3D): Map<string, Found> {
   };
   group.traverse((o) => {
     if (!(o instanceof Mesh)) return;
+    // XBOX-PERF piece 5: a merged run's members stay `visible` under a run switched off; the run stands for them, at the
+    // path, place and visibility every packet of it had (one key a path: the packets' entries were one entry).
+    if (o.userData[PROP_RUN_MEMBER] === true) return;
     if (o instanceof InstancedMesh) {
       const paths = o.userData['nodePaths'] as string[] | undefined;
       if (!paths) return;

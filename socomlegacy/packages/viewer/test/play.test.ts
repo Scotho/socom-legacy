@@ -289,6 +289,34 @@ describe.skipIf(MP2 === null)('the SEAL on the mover (Frostfire\'s fixture)', ()
   let map: LoadedMap;
   const loaded = async (): Promise<LoadedMap> => (map ??= await loadMap(new FsAssetSource(FIXTURES), 'RUN/MP2.ZDB'));
 
+  it('CAMERA-ROOT: hands the walk its camera root once for a body; a respawn over the same body keeps the walk\'s root (made at the respawn, stepped through its replay)', async () => {
+    // The walk makes a new root at its respawn and steps it through the replayed commands, as the room's was stepped
+    // (`WalkMode.respawn`); the drawn body's own respawn rebuilds its animator (`Play.respawn` -> `rebuild`) over the same
+    // skeleton, clips and anim set, so handing the walk a fresh factory then would throw that stepped root away for an
+    // unstepped one (the fresh review of agent/look-root, finding 4). A new body or new clips hand a new factory.
+    const map = await loaded();
+    const view = buildBody(map.body!, map, DEFAULT_LIGHTING);
+    let spawns = 0;
+    const handed: unknown[] = [];
+    const walk = { snapshot: () => null, view: () => 'third' as const, spawns: () => spawns, setCameraRoot: (make: unknown) => { handed.push(make); } };
+    const play = new Play();
+    play.setBody(view, map.body!);
+    play.setClips({ clips: [still('seal_stand', 10)], table: null });
+    const camera = new FlyCamera(canvas()).camera;
+    play.frame(1 / 60, walk, camera);
+    play.frame(1 / 60, walk, camera);
+    expect(handed).toHaveLength(1);
+    expect(handed[0]).not.toBeNull();
+    spawns++;                                                        // a respawn of the walk's: the drawn body rebuilds
+    play.frame(1 / 60, walk, camera);
+    play.frame(1 / 60, walk, camera);
+    expect(handed, 'a respawn over the same body hands nothing').toHaveLength(1);
+    play.setClips({ clips: [still('seal_stand', 10), still('seal_walk', 10)], table: null });
+    play.frame(1 / 60, walk, camera);
+    expect(handed, 'new clips: a new factory').toHaveLength(2);
+    view.dispose();
+  });
+
   it('builds the scene skeleton from the body\'s parts: the same 26 slots and bind pose the page\'s bones have', async () => {
     const body = (await loaded()).body!;
     const sk = bodySkeleton(body);

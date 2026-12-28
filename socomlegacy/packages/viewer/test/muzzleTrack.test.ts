@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Box3, Object3D, PerspectiveCamera, Vector3 } from 'three';
 import { FsAssetSource } from '@s2u/archive/node';
-import { NODE_CALLER, NODE_ROOT, type EffectProgram, type ObjectMotion } from '@s2u/scene';
+import { GAME_FRAME_DT, NODE_CALLER, NODE_ROOT, type EffectProgram, type ObjectMotion } from '@s2u/scene';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { effectsFromDisc, type EffectData } from '../src/effectData';
 import { Effects } from '../src/effects';
@@ -56,7 +56,7 @@ const THROW: ObjectMotion = {
   flags: 0x1 | 0x8, node: NODE_ROOT, frame: NODE_CALLER,
   launch: { azimuth: 0, zenith: 0, speed: 60, accel: 0 }, range: { azimuth: 0, zenith: 0, speed: 0, accel: 0 },
   direction: [0, 0, 1], gravityScale: 0, terminal: 0, callerVelocity: 0, bounce: 0, tolerance: 0, lifetime: 1, refSpeed: 0,
-  sound: null, tumble: null, angular: null, materials: [],
+  sound: null, tumble: null, angular: null, materials: [], fixedVelocity: [0, 0, 0], fixedAccel: [0, 0, 0], extra: null, sequence: null, euler: [0, 0, 0],
 };
 const SHELL: EffectProgram = {
   name: 'shell', root: 1, flags: 0, nodes: ['NA', 'shell_model'],
@@ -99,18 +99,19 @@ describe('the muzzle fire follows the gun (research 149; FUN_00263890 D:L111288-
       expect(f.visible).toBe(true);
       expect(f.getWorldPosition(new Vector3()).distanceTo(muzzleOf(g))).toBeLessThan(1e-3);
     };
-    fx.update(1 / 60, camera);
+    // stepped a game frame at a time (H494: fire_end's WAIT 4 counts the original's game frames, not the page's ticks)
+    fx.update(GAME_FRAME_DT, camera);
     drawnAtMuzzle();
     g.position.set(104, 12, -3);                 // a stride on, the jump's rise
     g.rotation.y = Math.PI / 2;                  // the body turned
-    fx.update(1 / 60, camera);
+    fx.update(GAME_FRAME_DT, camera);
     drawnAtMuzzle();
     g.position.set(108, 11, -6);
-    fx.update(1 / 60, camera);
+    fx.update(GAME_FRAME_DT, camera);
     drawnAtMuzzle();
     const f = flash()!;
     expect(f.quaternion.angleTo(g.quaternion)).toBeLessThan(1e-6);   // turned as the weapon (rotate, ref the caller)
-    fx.update(1 / 60, camera);                   // fire_end's fourth frame: fire_fix stopped, the flash hidden, the run over
+    fx.update(GAME_FRAME_DT, camera);            // fire_end's fourth frame: fire_fix stopped, the flash hidden, the run over
     expect(flash()).toBeUndefined();
   });
 

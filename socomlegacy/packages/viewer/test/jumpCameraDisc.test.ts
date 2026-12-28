@@ -10,10 +10,12 @@ import { groundGrid, groundPolygons, TICK, WalkMode, type Walker } from '../src/
 import { Traversal } from '../src/traversal';
 
 /**
- * JUMP-CAMERA-DIP on the disc (Craig's playtest, 2026-11-22, a release blocker; seat-movement's MP64 repro, kept): the
+ * JUMP-CAMERA-DIP on the disc (Scotho's playtest, 2026-11-22, a release blocker; seat-movement's MP64 repro, kept): the
  * drawn camera through a standing and a running jump in shallow water, on a ramp and on flat ground on Shadow Falls.
- * #842's overhead cap (e6c71d03df) put the drawn eye under the water (min 3.09 / 0.65 over the feet: 1.23 / 3.57 under
- * the surface) and 0.90 over the feet on the ramp's running jump; its parent 07f5c2c6b6 holds 25.71 in every case.
+ * What it holds now: the drawn eye does not drop in a jump. #842's overhead cap (e6c71d03df) once put the drawn eye under
+ * the water (min 3.09 / 0.65 over the feet: 1.23 / 3.57 under the surface) and 0.90 over the feet on the ramp's running
+ * jump; its parent 07f5c2c6b6 held 25.71 in every case. The cap was fixed, then removed on 2026-12-15 (research 90 s10.3):
+ * with no cap the drawn camera is the pass's, so nothing casts over the body's axis and this bound holds by the pass.
  * The bound: r0004 rides the camera on the actor rigidly through a jump, no clamp to floor or water, its largest
  * legitimate drop ~1 u (seat-kill's read, pilot/kill/keyjob-jumpcam-read.md: FUN_0029a950 D:L142412-142562; reading,
  * pending review), so no drop beyond 1.2 u below the eye before the press. The spots are PINNED, not rescanned, so a
@@ -26,7 +28,7 @@ const WATER = { x: 160, z: 1340, floor: 19.68, surface: 24.0 };
 const FLAT = { x: 100, z: 1150 };
 const RAMP = { x: 250, z: 1000 };
 /** Flat GRASS (material 4, FOOT_STEP_OFFSET -0.8, `climb.ts` footStepOffset): the feet sit 0.8 under the floor and the running
- * wind-up sinks them ~0.785 more, so the cast once started under the floor itself (seat-kill's job B; Craig's "usually
+ * wind-up sinks them ~0.785 more, so the cast once started under the floor itself (seat-kill's job B; Scotho's "usually
  * on flat ground"). The spots above are material 7 (offset 0). */
 const GRASS = { x: 100, z: 1350 };
 const STILL = { forward: 0, right: 0, boost: false };

@@ -3,7 +3,6 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { Rgba } from '@s2u/gs';
 import { MESSAGE_COLOURS } from '../src/matchMessages';
-import { SPECTATOR_RGB_READING } from '../src/scoreboard';
 import { HUD_LIBRARIES } from '../src/hudAssets';
 import {
   ROUND_CHAT_EYE_FRAME_BITMAP, ROUND_CHAT_NAME_COLOURS_ADAPTATION, ROUND_CHAT_SKULL_BITMAP, roundChatEyeIcon, roundChatIconsFrom,
@@ -59,9 +58,10 @@ describe('RC-4: the round line\'s icons and name colours', () => {
     expect(read('../src/main.ts')).toMatch(/hud\.setBitmaps\(map\.hud\);\r?\n\s+setRoundChatIcons\(hud, roundChatIconsFrom\(map\.hud\)\);/);
   });
 
-  it('the name colours: the Terrorists\' the original\'s message red, the spectators\' the scoreboard\'s reading, the SEALs\' a lighter blue', () => {
+  it('the name colours: the Terrorists\' the original\'s message red, the spectators\' a grey of the port\'s own, the SEALs\' a lighter blue', () => {
     expect(ROUND_CHAT_NAME_COLOURS_ADAPTATION.terrorist).toEqual(MESSAGE_COLOURS[5]);
-    expect(ROUND_CHAT_NAME_COLOURS_ADAPTATION.spectator).toEqual([...SPECTATOR_RGB_READING]);
+    // Apart from the scoreboard's since C-4 (its names are white, SPECTATOR_RGB_READING): the chat keeps the grey.
+    expect(ROUND_CHAT_NAME_COLOURS_ADAPTATION.spectator).toEqual([115, 115, 115]);
     const [r, g, b] = ROUND_CHAT_NAME_COLOURS_ADAPTATION.seal;
     expect(b).toBeGreaterThan(g); expect(g).toBeGreaterThan(r);  // blue
     expect(r + g + b).toBeGreaterThan(64 + 64 + 96);             // brighter than the message window's dark blue

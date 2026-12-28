@@ -49,3 +49,20 @@ describe('DDS bounds and alpha (review finding 5)',()=>{
     expect(decodeDds(raw(2,2,0x40,0)).data[3]).toBe(255);
   });
 });
+
+it('keeps the RGBA bytes across neighboring blocks and partial final rows and columns',()=>{
+  for(const kind of ['bc1','bc2','bc3','bc7']){
+    const cases=FIXTURE.filter(f=>f.kind===kind).slice(0,6);
+    const bytes=file(kind,cases.map(c=>hex(c.block)),9,7);
+    const input=bytes.slice();
+    const image=decodeDds(bytes);
+    const expected=new Uint8ClampedArray(9*7*4);
+    for(let y=0;y<7;y++)for(let x=0;x<9;x++){
+      const block=cases[Math.floor(y/4)*3+Math.floor(x/4)]!;
+      const k=((y%4)*4+x%4)*4;
+      expected.set(hex(block.rgba).subarray(k,k+4),(y*9+x)*4);
+    }
+    expect(image.data).toEqual(expected);
+    expect(bytes).toEqual(input);
+  }
+});

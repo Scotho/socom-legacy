@@ -627,6 +627,7 @@ export class DialogLoader {
     const controls = this.records(root, 'CONTROLS');
     const objects = this.records(root, 'OBJECTS');
     const scripts = (q.list(root, 'SCRIPT_LIBRARY') ?? []).filter((s): s is string => typeof s === 'string');
+    for (const s of scripts) if (s.toUpperCase() === WOS_SCRIPT) bindings.push(...WOS_JOIN_REFUSED_BINDINGS_READING.map((name) => WOS_REFUSED_BINDING(name)));
     const models: DialogModel[] = (q.list(root, 'MODELS') ?? []).map((m) => {
       const name = q.str(m, 'NAME'), model = q.str(m, 'MODEL');
       const azimuth = q.float(m, 'AZIMUTH') ?? 0, elev = q.float(m, 'ELEV') ?? 0, distance = q.float(m, 'DISTANCE') ?? 20;
@@ -638,6 +639,18 @@ export class DialogLoader {
     return { libraries, usesMemcard, font, fontLib, background, bindings, controls, objects, scripts, models, dropped: [...this.dropped] };
   }
 }
+
+/** r0004 0x425f10, "dlgWorldOfSocom.rdr", in upper case: the image's compare ignores case (`FUN_00198b80`, called at 0x3a00cc). */
+const WOS_SCRIPT = 'DLGWORLDOFSOCOM.RDR';
+/**
+ * [reading, pending review] r0004's design reader (`FUN_0039fa90`, the twin of `FUN_00381550`) adds three bindings to the
+ * dialog whose SCRIPT_LIBRARY names dlgWorldOfSocom.rdr: after the file's own, MP_INVALID_PASSWORD (0x425f30),
+ * MP_BANNED_FROM_GAME (0x425f70) and MP_EJECT_SPECTATOR (0x425f90), each to `OnRandomGameFailure` (0x425f50) -- the image's
+ * instructions 0x3a00c8-0x3a1f50. So AUTOPLAY's join refused for a password or a ban shows #803 instead of leaving
+ * its kept popup up. The disc's file has none of them (research 343 s3.4).
+ */
+export const WOS_JOIN_REFUSED_BINDINGS_READING = ['MP_INVALID_PASSWORD', 'MP_BANNED_FROM_GAME', 'MP_EJECT_SPECTATOR'] as const;
+const WOS_REFUSED_BINDING = (name: string): DialogBinding => ({ kind: 'event', name, code: DIALOG_EVENTS[name]!, state: 1, animation: 'OnRandomGameFailure', argument: null });
 
 /** A dialog's parsed root to its design (`FUN_00381550`). */
 export function loadDialog(root: RdrNode): DialogDesign {

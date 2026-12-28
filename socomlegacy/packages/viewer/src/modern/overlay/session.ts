@@ -41,7 +41,7 @@ export interface GameAccount {
    * MU2-10's review F1: the lobby the client is connected to (`LobbyClient.connectedTo`), or null -- non-null from the
    * game's `LobbyConnect` on, its online session begun. Absent (a reader with no lobby connection), never begun.
    */
-  connectedTo?(): unknown;
+  connectedTo?(): { host: string; port: number } | null;
 }
 
 export interface OverlaySession {
@@ -100,6 +100,7 @@ export function overlaySession(own: ModernSession, game: () => GameAccount | nul
     },
     signIn: (q) => (begun() ? Promise.resolve(BUSY) : own.signIn(q)),
     // OT.R61: the console tries no quick sign-in over a game page; held here as the own session's, the same gate.
+    linkedLogin: (name, id) => begun() || !own.linkedLogin ? Promise.resolve(BUSY) : own.linkedLogin(name, id),
     quickSignIn: (name) => (begun() || !own.quickSignIn ? Promise.resolve(BUSY) : own.quickSignIn(name)),
     create: (q) => (begun() ? Promise.resolve(BUSY) : own.create(q)),
     signOut: (o) => (held() ? Promise.resolve() : own.signOut(o)),

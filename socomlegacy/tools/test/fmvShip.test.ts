@@ -183,7 +183,7 @@ describe('shipMovieDecoder: the wasm, COPYING, the source offer, our part of the
 
 const dist = resolve(import.meta.dirname, '../../dist/viewer');
 describe.skipIf(!existsSync(resolve(dist, 'index.html')))('the built viewer (dist/viewer)', () => {
-  it("holds no movie but the owner's OT.R34 background video", () => {
+  it("holds no movie", () => {
     expect(movieFiles(dist)).toEqual([]);
   });
   it('ships COPYING, the source offer, the source and the tarball wherever it ships the wasm', () => {

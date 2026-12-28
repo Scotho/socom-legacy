@@ -139,12 +139,32 @@ const dataUriColoursOffTokens = (css: string, tokensText: string): string[] => {
 /* ---- the files ---- */
 
 describe('index.css', () => {
-  it('imports the four files in layer order', () => {
-    expect([...index.matchAll(/@import\s+'([^']+)'/g)].map((m) => m[1])).toEqual(['./tokens.css', './fonts.css', './base.css', './components.css']);
+  it('imports the foundation, components and briefing controls in layer order', () => {
+    expect([...index.matchAll(/@import\s+'([^']+)'/g)].map((m) => m[1])).toEqual(['./tokens.css', './fonts.css', './base.css', './components.css', './briefing.css']);
   });
 });
 
-describe.each([['base.css', base, 's2u.base'], ['components.css', componentsAF, 's2u.components'], ['fonts.css', fonts, 's2u.base']])('%s', (_n, css, layer) => {
+describe('Briefing controls', () => {
+  it('keeps the account sheet light along the top edge and off controls', () => {
+    const surface = read('briefing.css').match(/\.s2u-sheet\s*\{([^}]+)\}/)?.[1] ?? '';
+    expect(surface).toContain('radial-gradient(ellipse 58% 1rem at 65% 0%');
+    expect(surface).not.toContain('linear-gradient');
+  });
+
+  it('shares a straight selection edge with an independent keyboard ring', () => {
+    const css = read('briefing.css');
+    expect(css).toContain('.s2u-choice[aria-checked="true"]::before');
+    expect(css).not.toMatch(/clip-path|skew\(/);
+    expect(css).toContain('.s2u-choice[aria-current="true"]::before');
+    expect(css).toContain('background-size: 3px 100%');
+    expect(css).toContain('prefers-reduced-motion');
+    expect(css).toContain('.s2u-choice:focus-visible');
+    expect(css).toContain('.s2u-action:disabled');
+    expect(css).toContain('forced-colors: active');
+  });
+});
+
+describe.each([['base.css', base, 's2u.base'], ['components.css', componentsAF, 's2u.components'], ['briefing.css', read('briefing.css'), 's2u.components'], ['fonts.css', fonts, 's2u.base']])('%s', (_n, css, layer) => {
   it('is wrapped in its layer', () => {
     if (layer === null) return; // home.css: not wrapped in a layer, so it stays unlayered and wins every tie
     expect(strip(css).trimStart().startsWith(`@layer ${layer} {`)).toBe(true);

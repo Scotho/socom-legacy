@@ -1,7 +1,7 @@
 import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, Sphere, Vector3, type Camera, type Material, type Texture } from 'three';
 import {
-  frictionFactor, GAME_FRAME_DT, PARTICLE_A, PARTICLE_B, particleColour, particleFade, particleScale, particleTextureAt, sourceVelocity,
-  type EffectContext, type ParticleSource, type VelocityFrom,
+  frictionFactor, GAME_FRAME_DT, PARTICLE_A, PARTICLE_B, particleColourInto, particleFade, particleScale, particleTextureAt, sourceVelocity,
+  STILL_AIR, stepParticle, type EffectContext, type ParticleSource, type VelocityFrom,
 } from '@s2u/scene';
 import { particleBucketOrder, particleSlot, type AlphaPassSource } from './alphaInterleave';
 import type { EffectTexture } from './effectData';
@@ -19,7 +19,11 @@ import { particleTintInto } from './particleTint';
  *   an event of `perEvent` particles, spread over the frame, until the `events` allowed (-1: no end) are spent.
  * - **A particle** (`FUN_00327cd0`, `FUN_003282b0`): its size, lifetime and starting age drawn from their ranges; its
  *   velocity the base (in the node's frame) plus the world velocity plus the random box; each tick `pos += v dt`, then
- *   `v += a dt`, then the friction; it dies at its lifetime.
+ *   `v += a dt`, then the friction, which pulls the velocity toward the world's wind times the source's weight
+ *   (`@s2u/scene` `stepParticle`; PARTICLE-WIND, research 89 s25): it dies at its lifetime.
+ * - **The wind** is handed in (`setWind`) by the page's one wind a world (`./effects`); a system built alone -- every
+ *   particle test's, and the Xbox prototype's (`./xboxPrototype/walkingEffects`, not wired: its lane's) -- is in still
+ *   air, `STILL_AIR`, its friction the old decay to rest.
  * - **The draw** (`FUN_003251b0`): a camera-facing square `2 size scale(t)` across, the colour keys as the vertex colour
  *   (MODULATE: 1.0 leaves the texel), the alpha times the camera fade, back to front, no depth write, the texture's own
  *   blend (`./effectMaterials`).
@@ -226,6 +230,8 @@ export class ParticleGeometry<M extends ParticleMaterial> {
   private alphaPass: AlphaPassSource | null = null;
   /** Particles emitted so far, for the hook. */
   emitted = 0;
+  /** PARTICLE-WIND: the world's wind the friction stage pulls toward (`setWind`); still air until one is handed in. */
+  private readonly wind: [number, number, number] = [STILL_AIR[0], STILL_AIR[1], STILL_AIR[2]];
   /** PAGE-ALLOC-A: the draw's map of this frame's textures, each texture's list, and the entries (`draw`). */
   private readonly byTexture = new Map<string, DrawEntry[]>();
   private readonly lists = new Map<string, DrawEntry[]>();
@@ -297,6 +303,23 @@ export class ParticleGeometry<M extends ParticleMaterial> {
     if (id === undefined) return false;
     for (const p of this.particles) if (p.emitter.owner === id && (p.emitter.drains ?? p.emitter.active)) return true;
     return false;
+  }
+
+  /**
+   * PR 1103's review (`./effects` `stopUsingNode`): the run `ownerId`'s sources and every live particle they emitted gone
+   * at once -- the original's immediate stop removes a source's instances from the live list (`FUN_002707c0`
+   * D:L118879-118884 -> `FUN_00329aa0`) and its deletion unlinks the source (`FUN_0032a6b0` D:L227179). The others'
+   * particles keep their order. Nothing for an owner that never emitted.
+   */
+  drop(ownerId: object): void {
+    const id = ownerIds.get(ownerId);
+    if (id === undefined) return;
+    for (const [key, s] of this.sources) if (s.owner === id) this.sources.delete(key);
+    let kept = 0;
+    for (const p of this.particles) if (p.emitter.owner !== id) this.particles[kept++] = p;
+    if (kept === this.particles.length) return;
+    this.particles.length = kept;
+    this.clearDrawReferences();
   }
 
   /** Sources that are active and alive (the hook). */
@@ -372,6 +395,14 @@ export class ParticleGeometry<M extends ParticleMaterial> {
     for (const s of this.sources.values()) { s.acc = 0; s.started = false; s.last = [0, 0, 0]; s.events = s.config.events; }
   }
 
+  /**
+   * PARTICLE-WIND (research 89 s25): the world's wind (`@s2u/scene` `WorldWind.vector`) every particle's next steps pull
+   * toward, times its source's weight -- the page's, once a game frame (`./effects`); never called, still air.
+   */
+  setWind(wind: Readonly<[number, number, number]>): void {
+    this.wind[0] = wind[0]; this.wind[1] = wind[1]; this.wind[2] = wind[2];
+  }
+
   setProjectionAspect(aspect: number | null): void {
     this.projectionAspect = aspect !== null && aspect > 0 ? aspect : PRECIP_PROJECTION_ASPECT_DEFAULT_ADAPTATION;
   }
@@ -413,19 +444,16 @@ export class ParticleGeometry<M extends ParticleMaterial> {
       if (p.age >= p.life) continue;
       const c = p.source;
       p.moved = Math.min(GAME_FRAME_DT, p.moved + dt);     // STREAK_TICK_READING: the tail's reach back, a tick at most
-      p.position[0] += p.velocity[0] * dt; p.position[1] += p.velocity[1] * dt; p.position[2] += p.velocity[2] * dt;
-      p.velocity[0] += c.accel[0] * dt; p.velocity[1] += c.accel[1] * dt; p.velocity[2] += c.accel[2] * dt;
       if (p.spin !== 0 || p.spinAccel !== 0) {
-        // The angle by the spin, the spin by its acceleration -- stopped where it would change sign.
+        // The angle by the spin, the spin by its acceleration -- stopped where it would change sign (r0004
+        // `FUN_003458c0` D4:L246960-246973: before the place, as there).
         p.angle += p.spin * dt;
         const next = p.spin + p.spinAccel * dt;
         p.spin = next * p.spin < 0 ? 0 : next;
         if (p.spin === 0) p.spinAccel = 0;
       }
-      if (c.friction !== 0) {
-        const d = frictionFactor(c.friction, dt);
-        p.velocity[0] *= d; p.velocity[1] *= d; p.velocity[2] *= d;
-      }
+      // The place, the velocity by the acceleration, then with a friction its pull toward the wind (PARTICLE-WIND).
+      stepParticle(p.position, p.velocity, c, dt, this.wind);
       this.particles[alive++] = p;
     }
     this.particles.length = alive;
@@ -506,7 +534,7 @@ export class ParticleGeometry<M extends ParticleMaterial> {
     pos: Float32Array, uv: Float32Array, col: Float32Array, q: number,
   ): boolean {
     // PAGE-ALLOC-A: the module's scratch (`TRAVEL` .. `TAIL`), each set as the vector it stands for was made.
-    const prev = tickBackInto(p, PREV);
+    const prev = tickBackInto(p, PREV, this.wind);
     const d = TRAVEL.set(p.position[0] - prev[0], p.position[1] - prev[1], p.position[2] - prev[2]);
     const view = VIEW.set(p.position[0] - eye.x, p.position[1] - eye.y, p.position[2] - eye.z).normalize();
     d.addScaledVector(view, -d.dot(view));                // the travel as the screen sees it
@@ -640,7 +668,9 @@ export class ParticleGeometry<M extends ParticleMaterial> {
       if (fade <= 0.01) continue;
       // R4P-245: the keyed colour through `FUN_003b59a0` -- the lens fold and the wash (`./particleTint`), once for every
       // particle draw here, whichever path draws the buffer (three's `ParticleSystem`, the raw path's `RawParticles`).
-      const [r, gg, b, a] = particleTintInto(TINT, ...particleColour(c, t));
+      particleColourInto(TINT, c, t);
+      particleTintInto(TINT, TINT[0], TINT[1], TINT[2], TINT[3]);
+      const r = TINT[0], gg = TINT[1], b = TINT[2], a = TINT[3];
       const h = p.size * particleScale(c, t);
       if (c.type === 3 && this.streak(p, h, eye, r, gg, b, a * fade, pos, uv, col, q)) { q++; continue; }
       if (c.type === 1 || c.type === 2) {
@@ -666,7 +696,7 @@ export class ParticleGeometry<M extends ParticleMaterial> {
         continue;
       }
       for (let k = 0; k < 4; k++) {
-        const [sx, sy] = CORNERS[k]!;
+        const sx = CORNERS[k]![0], sy = CORNERS[k]![1];
         const v = q * 4 + k;
         pos[v * 3] = p.position[0] + (right.x * sx + up.x * sy) * h;
         pos[v * 3 + 1] = p.position[1] + (right.y * sx + up.y * sy) * h;
@@ -727,21 +757,25 @@ export function commandVelocities(config: ParticleSource, ctx: EffectContext): {
 
 /**
  * STREAK_TICK_READING: where a particle was one game tick ago -- its place now less the travel of one `GAME_FRAME_DT`
- * step of `update`'s integrator (`pos += v dt`, then `v += a dt`, then the friction), the step's velocity recovered from
- * the one now -- and no further back than the time it has moved since its spawn (`moved`: the spawn place, D:L225673).
+ * step of `update`'s integrator (`pos += v dt`, then `v += a dt`, then the friction's pull toward `wind` times the
+ * source's weight), the step's velocity recovered from the one now -- and no further back than the time it has moved
+ * since its spawn (`moved`: the spawn place, D:L225673). Still air by default: the step before PARTICLE-WIND's.
  */
-export function tickBack(p: Pick<Particle, 'position' | 'velocity' | 'moved' | 'source'>): Vec3 {
-  return tickBackInto(p, [0, 0, 0]);
+export function tickBack(p: Pick<Particle, 'position' | 'velocity' | 'moved' | 'source'>, wind: Readonly<Vec3> = STILL_AIR): Vec3 {
+  return tickBackInto(p, [0, 0, 0], wind);
 }
 
 /** `tickBack` written into `out` (PAGE-ALLOC-A: the draw's scratch), the same numbers. */
-function tickBackInto(p: Pick<Particle, 'position' | 'velocity' | 'moved' | 'source'>, out: Vec3): Vec3 {
+function tickBackInto(p: Pick<Particle, 'position' | 'velocity' | 'moved' | 'source'>, out: Vec3, wind: Readonly<Vec3>): Vec3 {
   const c = p.source, t = p.moved;
   if (t <= 0) { out[0] = p.position[0]; out[1] = p.position[1]; out[2] = p.position[2]; return out; }
   const d = c.friction !== 0 ? frictionFactor(c.friction, t) : 1;
-  out[0] = p.position[0] - (p.velocity[0] / d - c.accel[0] * t) * t;
-  out[1] = p.position[1] - (p.velocity[1] / d - c.accel[1] * t) * t;
-  out[2] = p.position[2] - (p.velocity[2] / d - c.accel[2] * t) * t;
+  // The pull undone: v = w + (v' - w) d, so v' = (v - w) / d + w, w the wind times the weight (none without a friction).
+  const k = c.friction !== 0 ? c.wind ?? 1 : 0;
+  const wx = wind[0] * k, wy = wind[1] * k, wz = wind[2] * k;
+  out[0] = p.position[0] - ((p.velocity[0] - wx) / d + wx - c.accel[0] * t) * t;
+  out[1] = p.position[1] - ((p.velocity[1] - wy) / d + wy - c.accel[1] * t) * t;
+  out[2] = p.position[2] - ((p.velocity[2] - wz) / d + wz - c.accel[2] * t) * t;
   return out;
 }
 

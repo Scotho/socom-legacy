@@ -18,8 +18,7 @@ The charge placement does the same in `FUN_005bc730` D:L474109-474126. The share
 models these entries; `EquipmentSlots` gives each throwable/charge slot its own ring.
 
 The death's pending hand-grenade drop also spends that selected ring, then launches at power zero:
-`FUN_005b8920` D:L471751-471789 and D:L471832-471870. The existing death-drop lifecycle remains in place;
-the room retains the validated slot beside its pending request so a duplicate cannot be charged instead.
+`FUN_005b8920` D:L471751-471789 and D:L471832-471870. The existing death-drop lifecycle remains in place.
 
 The existing repository reader `readKitTable` over `RUN/ZWEAPON.ZAR`'s `zweapon.rdr` reads these
 `Ammo_Capacity` / `NumMags` fields:
@@ -57,23 +56,25 @@ ordinary manual selection does not set it. C4's Action plant retains this separa
 Name-based selection in `FUN_005c8a20` D:L481350-481379 takes the first matching slot with ammunition, or retains
 the last matching empty slot if none has ammunition. Manual duplicate-slot selection bypasses that name search.
 
+**A new item in the slot in the hand (HS-127, 2026-12-22; r0004; reading, pending review -- source inspection by two
+readers, each alone).** The install `FUN_005c2fc0` (D4:L515502-515562) writes the slot's item and its rings and leaves the
+selected index `+0x824`. When the slot written is the one selected, a clip playing or not, it clears the controller's wind-up bit (0x40 of
+`+0x170`) and calls `FUN_00598570` (the power's reset), and it touches no clip and no pending throw. So after the last
+grenade of a slot is thrown and another item is walked over during the clip, the new item is in the hand at once, the clip
+plays on, and a trigger held through it winds up on the new item when the clip is done. That last holds on the page for a
+hand grenade only: with a claymore or a PMN there the original asks its fire at the clip's end (D4:L494427-494444,
+D4:L494576-494577), the page at the next press (`CLAYMORE_HELD_TRIGGER_READING`); open. `GrenadeCore.takeKit`
+(`handSlotChanged`) does the same; before, it asked for the rifle, which the clip refused, and the hand stayed on an item
+the kit no longer held. A launcher round written there is an item the hand cannot use (`FUN_005c47e0`
+D4:L516299-516360); a launcher it can use, once its round is there; C4's fire starts only with a target (`FUN_005c5550`
+D4:L517082-517178); what the original's hand then shows is not read, and the page raises the firearm at the clip's end
+(`KIT_CHANGE_ROUND_IN_HAND_PLACEHOLDER`, §6). Open, and older than this: a pickup into the remembered slot while an Action
+plant's clip runs gives the firearm at its end (`actionReturn` asks for the old item); the original returns to the slot,
+whatever it holds (`+0x828`). Tests: `viewer/test/handStates.test.ts`.
+
 ## 3. Browser transport and compatibility adaptations
 
-The room remains authoritative. Optional absolute kit-slot metadata on a throw or throw-start is checked against
-the trusted kit's item name and that slot's remaining ammunition. A pending death-drop retains the validated slot.
-Legacy requests without a slot consume the first matching eligible nonempty slot in kit order.
-
-An additive reconnect snapshot carries each equipment slot's kind, ten magazine counts and current index, while
-retaining the aggregate `pouch` field. Snapshot validation is atomic: slots are unique and limited to 2-4, each kind
-must match the kit, every count is a nonnegative integer within the record's capacity, magazines beyond its carried
-count are empty, the current index addresses a carried magazine, and the slot sums agree with the aggregate pouch.
-Missing/extra slots, contradictory totals or malformed counts do not mutate state.
-
-A legacy resume's aggregate cannot recover which duplicate was spent. Its deterministic compatibility rule fills
-the first matching slot and magazine, then the next, up to the supplied total and the trusted capacities. Missing or
-invalid totals supply zero. This reconstruction never creates ammunition beyond the supplied aggregate. A stale
-refusal refunds the exact predicted slot from the page's bounded sequence journal; a name-only legacy refusal
-refunds the first matching magazine with room, never beyond capacity.
+This part isn't published.
 
 The launcher pickup rule already reads each candidate slot's ring (`FUN_005bae60`, research 323 §1.6). Threading the
 same per-slot state into its existing shared predicate lets a spent duplicate qualify independently; it does not
@@ -81,7 +82,7 @@ change the existing five-slot launcher/round accommodation rule or any pickup re
 
 A walk-over's equipment take (R142, LATER 1129, 2026-11-18; reading, pending review) reaches the taker's page in the
 room's `kit`: each slot the take wrote, as `KitEquipmentWire` -- an installed slot (`FUN_005bc410` D:L473823-473829)
-whole, which the page sets as it stands (`EquipmentSlots.setSlot`, validated as a resume's slot is); a topped-up slot
+whole, which the page sets as it stands (`EquipmentSlots.setSlot`); a topped-up slot
 (`FUN_005ba3d0`) with `added`, the amount each magazine changed by, which the page adds to its own count, capped by the
 record (`EquipmentSlots.add`) -- the firearm transfer's `added` rule, so a throw the page spent ahead of the room is
 not given back. The kit's names are laid first (`GrenadeThrower.takeKit`: matching rings kept, a new slot empty), then
@@ -91,7 +92,7 @@ research 85 §9.7.1). A wire change: it shares the protocol bump of its patch (t
 ## 4. Verification and remaining evidence
 
 `viewer/test/equipmentSlots.test.ts` covers independent duplicate counts, selected-slot exhaustion, wind-up
-switching, refused use, exact refunds, spawn reset, exact and legacy resume, malformed snapshot rejection and the
+switching, refused use, exact refunds, spawn reset, exact and legacy resume and the
 disc reader fields. `viewer/test/matchThrow.test.ts` covers the quick-menu count, selection and shoulder binding.
 The task's final handoff and controller plan Log hold the exact RED/GREEN commands and complete check record.
 
@@ -156,8 +157,7 @@ decompilation (`socom2_game.elf.decomp.c`, re-read for this task) and §1's read
   answers (`FUN_005a7ab0` D:L462522-462523 through `FUN_005c2400`; research 251 §12.3), so R with a launcher up holds the rocket's trigger off for 1 s --
   visible, and unbuilt: `LAUNCHER_RELOAD_TIMER_READING`, [LATER 786](../LATER.md). A mode under 4 with the launcher
   up (no round mode, so the launcher's own slot) is not reached under the kit's rules read here [reading].
-- **The room.** The room's `reload` (`packages/match/src/room.ts`) has no hand test and never learns a grenade is up;
-  with the page sending no reload this is parity, a forged client aside (not changed here).
+- This part isn't published.
 
 ## 6. Readings (GRENADE-RELOAD)
 
@@ -167,4 +167,5 @@ decompilation (`socom2_game.elf.decomp.c`, re-read for this task) and §1's read
 | `ITEM_RELOAD_TIMER_READING` | read: the item's ReloadDelay is the parser's default 0.01 s (no throwable, charge or Detonator record carries the key, `readKitTable` over every record); it skips one `FUN_005c1970` frame (D:L476550-476566), a throw pressed in it at most one frame later -- invisible, left unbuilt (§5) | a capture of R then R1 with an M67 up (`kit+0x820` and the throw's start per frame) would measure it | *note only*; the value's test: viewer `fire.test.ts` |
 | `RELOAD_LAUNCHER_UP_READING` | `'nothing moves'`: R with the LAW or the RPG-7 up is refused -- redirected to the round's slot (`FUN_005bd7e0`, D:L477413-477444), one magazine, no clip (§5) | a capture of R with an RPG-7 up: the firearm's magazine and the body's clip | viewer `fire.ts` |
 | `LAUNCHER_RELOAD_TIMER_READING` | gap: R with a launcher up arms `kit+0x820` with the round's ReloadDelay, 1 s, holding the rocket's trigger off; not built (§5, LATER 786) | read (this note); a capture of R then R1 with an RPG-7 up would measure it | *note only* |
+| `KIT_CHANGE_ROUND_IN_HAND_PLACEHOLDER` | `'firearm'`: an item the page's hand does not take (a launcher round, a launcher, C4) installed into the slot in the hand puts the hand on the firearm, at the end of a throw's clip when one plays | a capture on r0004: a spent grenade slot in the hand, a LAW round, then C4, picked up: `+0x824` and the hand's model each frame | viewer `grenadeCore.ts` |
 | `RELOAD_DIRTY_BIT_READING` | read: kit byte 0 bit 2 (D:L477513) is the HUD weapon box's redraw flag (`FUN_005bc2c0` D:L473760-473769, from `FUN_001f7ff0` D:L56731-56743); redrawn from unchanged counts, nothing visible; not built (§5) | a capture of the HUD through R with an M67 up | *note only* |

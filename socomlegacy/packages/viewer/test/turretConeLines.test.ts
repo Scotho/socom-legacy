@@ -100,7 +100,7 @@ describe.skipIf(!READY)(`TURRET-CONE: the page's drawn turret round and the room
       }
     };
     await frame(120);
-    // Behind mp72_turret01 facing its way (`roomTurrets.test.ts` BEHIND), the page's mover and the room's at the same feet.
+    // Behind mp72_turret01 facing its way (another test BEHIND), the page's mover and the room's at the same feet.
     const t = sim.turrets!.find((p) => p.name === 'mp72_turret01')!;
     const at: V3 = [600.394, 50, 1608];
     expect(walk.respawn(at, 0)).toBe(true);

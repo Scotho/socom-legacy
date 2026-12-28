@@ -94,6 +94,93 @@ export const REGION_EYE_BODY_READING = 'the floor below (no body in the grid)' a
  */
 export const REGION_ROUND_RESET_READING = "the constructor's words at a round's start (unsourced; the original likely keeps them)" as const;
 
+/**
+ * SCENE-REGION-GATE (LATER 2538, HELD-SKY-CULL-INDOORS; research 436 s10; reading, pending review): the same gate on a
+ * scene node, as the walk's two plain sites make it. The scene walk draws a node whose flag word (`node+0x5c`; on the disc
+ * `tag_NODE_PARAMS`' word, `SceneNode.flags`) has the zone test's enable -- bit 31, `+0x5f` bit 7 -- only while
+ * `FUN_00290b80` (D:L137103-137118) finds `1 << zone` in the camera's mask `+0x2a8`, the zone index bits 13-17 of the
+ * same word; a node with the enable clear is drawn untested, and with `DAT_003de208` at 0 (`REGION_GATE_READING`) every
+ * node is. Two sites make this test, and between them every node the walk reaches but those of the third site below: the grid walk's, on each node atom
+ * (`FUN_0033b110` D:L237264-237269, called from `FUN_00339de0` D:L236868 and D:L236932), and the node walk's
+ * (`FUN_003389c0` D:L236069-236073), which then walks the node's children itself (D:L236209-236221) -- so a node the
+ * gate refuses takes its whole subtree with it (`sceneChainDrawn`). The walk's other tests are not these functions':
+ * the active bit (`+0x5c` bit 0), `+0x5e` bit 7, the opacity (`+0x9c` at least 1/128) and the frustum (D:L236164).
+ * `FUN_00290b80` takes a test word of 0 as 1 (D:L137108-137110); `1 << zone` is never 0.
+ *
+ * NOT the general form (the fresh review's F2): a node whose `+0x5f` has bit 0 (bit 24 of the word) is walked by
+ * `FUN_00338480`, which makes the zone test WITHOUT asking bit 31 when the node's first visual is a mesh
+ * (`FUN_00317f70` D:L216484-216498) and not at all otherwise (D:L235893-235899). No node on a held chain has bit 24, so
+ * nothing gated here meets it; a widening must take it (`SCENE_REGION_GATE_SCOPE_READING`). And the disc's flag word is
+ * taken for `node+0x5c` in bits 31 and 13-17 only on the strength of the two captured places: the loader's write of
+ * that word is unread (research 436 s10, F3).
+ *
+ * Measured against the original at two places only (GS dumps of the original running, MP81-SKY-DRAW-r0004, 2026-12-13):
+ * on Chain Reaction the sky hangs under `worldmodel/sky_follow`, zone 2; from the hook-3 bay (floor region word 0x1a, no
+ * bit 2) the original kicks no sky draw at three pitches, and from the roof spawn (0x1e) it does. Everywhere else -- the
+ * drydock pit, where the port's fault was -- it is a READING until a capture from there lands (research 436 s10).
+ *
+ * Not transcribed: the same node bit also picks the frustum test's plane set (`FUN_0033b110` D:L237270-237275 writes the
+ * camera's `+0x564`, the mask `FUN_00290c30` D:L137162-137164 lays over a box's clip outcode: every plane for a node
+ * with the bit, one left out for a node without) -- research 436 s10, a note only.
+ */
+/** A node's zone index: bits 13-17 of its flag word (`m_region_shift`; `@s2u/scene` `modelGate` reads the same field). */
+export function nodeZone(flags: number): number {
+  return (flags >>> 13) & 31;
+}
+
+/** Whether the scene walk tests a node's zone at all: bit 31 of its flag word (`node+0x5f` bit 7). */
+export function nodeZoneGated(flags: number): boolean {
+  return (flags >>> 31) === 1;
+}
+
+/**
+ * SCENE-REGION-GATE: whether the region gate lets the scene walk draw a node of flag word `flags` under the camera's
+ * mask `mask` (`RegionCull.mask`, `+0x2a8`), `gate` the switch `DAT_003de208`.
+ */
+export function sceneNodeDrawn(flags: number, mask: number, gate: number = REGION_GATE_READING): boolean {
+  if (!nodeZoneGated(flags) || gate === 0) return true;
+  return ((mask >>> 0) & ((1 << nodeZone(flags)) >>> 0)) !== 0;
+}
+
+/**
+ * SCENE-REGION-GATE: whether the walk reaches the last node of `chain` -- the flag words of the nodes on its way down,
+ * the topmost first: every one of them passes (`sceneNodeDrawn`). `mask` null: the page framed no camera mask this frame
+ * (`SCENE_REGION_UNFRAMED_READING`), and nothing is gated.
+ */
+export function sceneChainDrawn(chain: readonly number[], mask: number | null, gate: number = REGION_GATE_READING): boolean {
+  if (mask === null) return true;
+  for (const flags of chain) if (!sceneNodeDrawn(flags, mask, gate)) return false;
+  return true;
+}
+
+/**
+ * SCENE_REGION_GATE_SCOPE_READING (research 436 s10): the original makes this test on EVERY node its walk reaches; the
+ * port makes it on the nodes a program holds at the camera alone (`MapMeta.motion.regionGated`, the skies of LATER 951),
+ * each through its chain from the world's root. On the disc that is one node of one map: MP81's `skyplane`, under the
+ * instance node `sky_follow` of zone 2 (every other held node, and every node under one, is of zone 0: 34 maps, 32
+ * placements). Every other enabled node of a zone other than 0 -- 6,541 in the own graphs of 17 maps -- is still drawn
+ * from every floor.
+ * Settles the widening: the walk's node-to-draw mapping for merged world draws (a merged draw mixes nodes of several
+ * zones), the per-map picture compared against captures of the original from floors of different region words, and the
+ * draw counts it saves.
+ */
+export const SCENE_REGION_GATE_SCOPE_READING = 'the nodes a program holds at the camera' as const;
+
+/**
+ * SCENE_REGION_UNFRAMED_READING (research 436 s10): what the scene gate does on a frame whose page framed no camera mask
+ * -- nothing: every node is drawn, as under the every-bit word the original gives a spectator's eye (`RegionCull.eye`,
+ * `FUN_00295b00`). The pages frame the mask only for a live body walking in a match (`main.ts`, `matchMount.ts`:
+ * `net && walk.grid()`; Xbox Lite's adapter the same way, `xboxPrototype/walkingWorld`), the test room's offline
+ * loopback match included. Unframed, so ungated: the fly camera (no
+ * original), a spectator (the original's own word, where a floor lies at or below its eye), the Forge and the replay
+ * viewer (no `RegionCull`); and, DIFFERENT FROM THE ORIGINAL, a dead page watching a teammate
+ * (the original's shown body is the watched one: its floor's word should gate) and the `&nomatch` free walk (a body, but
+ * no framing: framing it would turn MP62's fog-zero, which reads the same floor word, live offline -- LATER 1669's; the
+ * main controller's ruling of 2026-12-14). Settles it: the watched body's floor framed for a dead watcher; a replay's
+ * and the free walk's framing decided with MP62's.
+ */
+export const SCENE_REGION_UNFRAMED_READING = 'every node drawn' as const;
+
 /** The highest set bit's index of a mask (`FUN_00550570`'s loop). */
 const topBit = (m: number): number => 31 - Math.clz32(m >>> 0);
 

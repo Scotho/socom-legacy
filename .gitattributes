@@ -40,3 +40,6 @@ socomlegacy/test-fixtures/replay/** binary -eol
 # FP-4's creator fixture (a zip): the same, never normalised.
 socomlegacy/test-fixtures/creator/** binary -eol
 *.s2r binary
+# OT.R251. The stored Forge mesh is hashed before decompression.
+socomlegacy/packages/viewer/src/variants/data/MP72-xmas/geometry.slge binary -eol
+socomlegacy/packages/viewer/src/variants/data/MP72-xmas/revisions/*/geometry.slge binary -eol

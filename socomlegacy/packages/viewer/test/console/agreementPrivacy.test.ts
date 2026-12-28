@@ -61,6 +61,7 @@ describe('R681: the privacy line on the agreement', () => {
     out.ctl.press('triangle'); out.ctl.press('cross'); out.ctl.press('r2');
     await flush();
     expect(out.ctl.S.overlay).toBe('agreement');
+    out.ctl.press('cross');                                // First notice → User agreement
     return out;
   }
 
@@ -93,7 +94,7 @@ describe('R681: the privacy line on the agreement', () => {
     expect(text('#overlay [data-agreement-text]')).toBe('PLAY FAIR.');
   });
 
-  it('a privacy text that never answers says so in the box, and the agreement is still there to accept', async () => {
+  it('a privacy text that never answers offers retry and never accepts the agreement', async () => {
     const { ctl } = boot({ '/account/login': [success()] }, { policy: async (q) => { if (q.type === 1) throw new Error('offline'); return AGREEMENT(q); } });
     ctl.press('triangle'); ctl.press('cross'); ctl.press('r2');
     await flush();
@@ -115,7 +116,10 @@ describe('R681 review: the privacy view accepts nothing and goes back only', () 
     out.ctl.press('triangle'); out.ctl.press('cross'); out.ctl.press('r2');
     await flush();
     expect(out.ctl.S.overlay).toBe('agreement');
-    out.ctl.press('triangle');
+    if (out.ctl.S.ag.notice === 'Continue') {
+      out.ctl.press('cross');
+      out.ctl.press('triangle');
+    }
     await flush();
     expect(out.ctl.S.ag.view).toBe('privacy');
     return out;
@@ -201,6 +205,7 @@ describe('R681 review: the privacy view accepts nothing and goes back only', () 
       const { ctl, modern } = boot({ '/account/login': [success()] }, policy);
       ctl.press('triangle'); ctl.press('cross'); ctl.press('r2');
       await flush();
+      ctl.press('cross');                                  // Continue
       expect(ctl.S.ag.row).toBe(0);                         // Accept is the agreement's row: Cross there would accept
       expect(key(privacyButton(), k)).toBe(true);           // the button's own activation, not Cross
       await flush();

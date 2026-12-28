@@ -1,114 +1,134 @@
-import type { TransportAction } from './transport';
+import { capturePointer } from '../../pointer';
+import type { ReplayStartScreen } from '../../replay/startScreen';
+import type { PadButton } from '../../gamepad';
 
-/**
- * LUI-17 (RB.R9; the launcher submenus plan, `docs/plans/2026-12-09-launcher-submenus.md`, "The replay pad map": "START
- * held, the replay menu (speed, Names, Share, Keys, Match report)"). A browser adaptation with no original -- SOCOM II
- * plays no recording back. The launcher's Watch opens it by START held (`../../console/grammar.ts`, through the handle,
- * `../../console/adapters/replays.ts`); while it is open the console's D-pad walks its items alone, Cross presses one,
- * Circle or START closes it, and the framed world reads nothing of the pad.
- *
- * Its items drive the viewer's own controls, found by their hooks in the viewer's box at each press (never copies of
- * them): the speed by the transport's own act (`act`, its `slower` / `faster`), Share and Include time by their buttons
- * (`data-share`, `data-share-time`), Keys by the keys list's opener (`data-keys-open`). An item is drawn only where its
- * control is (a viewer with no Share draws no Share). Not drawn, there being nothing to drive: Names (the viewer has no
- * names control) and Match report (the plan's LUI-19, not built). Share and Keys close the menu, so what they open is
- * seen; the speed keeps it open, its value said beside the two steps.
- */
-export interface ReplayMenu {
-  readonly el: HTMLElement;
-  isOpen(): boolean;
-  /** Opens it, its items drawn for the viewer as it is now; the focus on the first. */
-  open(): void;
-  /** Closes it (hidden: the walk and Tab pass it). */
-  close(): void;
-}
-
-export interface ReplayMenuHost {
-  /** The viewer's box now (`[data-viewer]`), or null. */
+/** Browser adaptation. START is drawn by the match HUD in the frame. Only the focus and pointer
+ * targets live in the parent, which owns the selected pad and keyboard on both Watch routes. */
+interface ReplayMenuHost {
   root(): HTMLElement | null;
-  /** A transport act, as its control runs it. */
-  act(a: TransportAction): void;
-  /** The focus to put on an item (the console's ring with it). */
+  screen(): ReplayStartScreen | null;
   focus(el: HTMLElement): void;
-  /** The menu closed (by an item, or by `close`): the host puts the focus back where it was before the menu. */
-  closed(): void;
+  closed(restore: boolean): void;
+  leave(): void;
 }
 
-/** One item: its hook, its words, and what its press does (true: the menu closes after it). */
-interface Item { id: string; words: string; press(): boolean }
-
-export function mountReplayMenu(doc: Document, host: ReplayMenuHost): ReplayMenu {
+export function mountReplayMenu(doc: Document, host: ReplayMenuHost) {
   const el = doc.createElement('div');
-  el.className = 'cx-replay-menu';
   el.dataset['replayMenu'] = '';
-  el.setAttribute('role', 'group');
-  el.setAttribute('aria-label', 'Replay menu');
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
   el.hidden = true;
-  const title = doc.createElement('p');
-  title.className = 'cx-replay-menu__title';
-  title.textContent = 'Replay menu';
-  const speed = doc.createElement('p');
-  speed.className = 'cx-replay-menu__speed';
-  speed.dataset['menuSpeed'] = '';
-  const list = doc.createElement('div');
-  list.className = 'cx-replay-menu__items';
-  el.append(title, speed, list);
-
-  const control = (sel: string): HTMLElement | null => host.root()?.querySelector<HTMLElement>(sel) ?? null;
-  const sayRate = (): void => {
-    const rate = control('[data-speed]')?.textContent ?? '';
-    speed.textContent = rate === '' ? '' : `Speed ${rate}`;
-  };
-  const items = (): Item[] => {
-    const out: Item[] = [
-      { id: 'slower', words: 'Slower', press: () => { host.act('slower'); sayRate(); return false; } },
-      { id: 'faster', words: 'Faster', press: () => { host.act('faster'); sayRate(); return false; } },
-    ];
-    const share = control('button[data-share]');
-    if (share) out.push({ id: 'share', words: 'Share', press: () => { share.click(); return true; } });
-    const time = control('button[data-share-time]');
-    if (time) {
-      const on = time.getAttribute('aria-pressed') === 'true';
-      out.push({ id: 'share-time', words: on ? 'Include time: on' : 'Include time: off', press: () => { time.click(); draw(); return false; } });
+  const win = doc.defaultView;
+  let screen: ReplayStartScreen | null = null;
+  let mode: ReturnType<ReplayStartScreen['mode']> = 'closed';
+  let frame = 0;
+  let observer: ResizeObserver | undefined;
+  function align(): void {
+    const stage = host.root()?.querySelector('.cx-replay__world > :first-child');
+    if (!stage || !el.parentElement) return;
+    const box = stage.getBoundingClientRect(), layer = el.parentElement.getBoundingClientRect();
+    Object.assign(el.style, {
+      left: `${box.left - layer.left}px`, top: `${box.top - layer.top}px`,
+      width: `${box.width}px`, height: `${box.height}px`,
+    });
+  }
+  function close(restore = true): void {
+    if (!screen) return;
+    win?.cancelAnimationFrame?.(frame);
+    observer?.disconnect();
+    observer = undefined;
+    screen.close();
+    screen = null;
+    mode = 'closed';
+    el.hidden = true;
+    el.replaceChildren();
+    host.closed(restore);
+  }
+  function editorPointer(event: PointerEvent | WheelEvent): void {
+    if (mode !== 'settings' || !screen) return;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    if ('pointerId' in event && event.type === 'pointerdown') {
+      event.preventDefault();
+      if (!capturePointer(el, event.pointerId)) return;
     }
-    const keys = control('button[data-keys-open]');
-    if (keys) out.push({ id: 'keys', words: 'Keys', press: () => { keys.click(); return true; } });
-    return out;
-  };
-  let open = false;
-  /** The items drawn for the viewer as it is now; the focus kept on the same item where it was on one. */
-  function draw(): void {
-    const at = (doc.activeElement as HTMLElement | null)?.dataset?.['menuItem'] ?? null;
-    list.replaceChildren(...items().map((it) => {
+    screen.pointer(event, (event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height);
+  }
+  for (const type of ['pointerdown', 'pointerup', 'pointermove', 'pointercancel', 'lostpointercapture', 'wheel'] as const) {
+    el.addEventListener(type, editorPointer, { passive: false });
+  }
+  function refresh(): void {
+    if (!screen) return;
+    mode = screen.mode();
+    if (mode === 'leave') { close(false); host.leave(); return; }
+    if (mode === 'closed') { close(); return; }
+    el.replaceChildren();
+    el.setAttribute('aria-label', mode === 'confirm' ? 'Leave replay?' : mode === 'settings' ? 'Settings' : 'Start menu');
+    if (mode === 'settings') {
+      const editor = doc.createElement('button');
+      editor.type = 'button';
+      editor.dataset['menuEditor'] = '';
+      editor.textContent = 'Settings';
+      editor.addEventListener('click', e => { if (!e.detail) screen?.accept(); });
+      el.append(editor);
+      host.focus(editor);
+      return;
+    }
+    // drawStartMenu centres its 640 x 448 frame, scaling by height even in widescreen.
+    let selected: HTMLButtonElement | undefined;
+    screen.targets().forEach(({ id, label, left, top, width, height, selected: active }, i) => {
       const b = doc.createElement('button');
       b.type = 'button';
-      b.className = 'cx-replay-menu__item';
-      b.dataset['menuItem'] = it.id;
-      b.textContent = it.words;
-      b.addEventListener('mousedown', (e) => { e.preventDefault(); });   // a mouse press leaves the focus where it was
-      b.addEventListener('click', () => { if (it.press()) close(); });
-      return b;
-    }));
-    sayRate();
-    const again = at === null ? null : list.querySelector<HTMLElement>(`[data-menu-item="${at}"]`);
-    if (again) host.focus(again);
+      b.dataset['menuItem'] = id;
+      b.textContent = label;
+      b.style.left = `calc(50% + ${100 * (left - 320) / 448}cqh)`;
+      b.style.top = `${100 * top / 448}%`;
+      b.style.width = `${100 * width / 448}cqh`;
+      b.style.height = `${100 * height / 448}%`;
+      b.addEventListener('focus', () => screen?.focus(i));
+      b.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && (e.movementX || e.movementY) && doc.activeElement !== b) host.focus(b); });
+      b.addEventListener('click', () => {
+        if (!screen || b.parentElement !== el) return;
+        screen.focus(i);
+        screen.accept();
+        refresh();
+      });
+      el.append(b);
+      if (active) selected = b;
+    });
+    if (selected) host.focus(selected);
   }
-  function close(): void {
-    if (!open) return;
-    open = false;
-    el.hidden = true;
-    host.closed();
+  function poll(): void {
+    if (!screen) return;
+    // A level rebuild or lock can take the frame away while START owns focus.
+    if (host.screen() !== screen) { close(); return; }
+    if (screen.mode() !== mode) refresh();
+    if (screen) frame = win?.requestAnimationFrame?.(poll) ?? 0;
   }
-  return {
-    el,
-    isOpen: () => open,
-    open(): void {
-      open = true;
-      el.hidden = false;
-      draw();
-      const first = list.querySelector<HTMLElement>('[data-menu-item]');
-      if (first) host.focus(first);
-    },
-    close,
-  };
+  function open(): boolean {
+    const current = host.screen();
+    if (!current?.open()) return false;
+    screen = current;
+    el.hidden = false;
+    const stage = host.root()?.querySelector('.cx-replay__world > :first-child');
+    if (stage && win?.ResizeObserver) {
+      observer = new win.ResizeObserver(align);
+      observer.observe(stage);
+      if (el.parentElement) observer.observe(el.parentElement);
+    }
+    align();
+    refresh();
+    poll();
+    return !!screen;
+  }
+  function back(): void {
+    screen?.back();
+    if (mode !== 'settings') refresh();
+  }
+  function key(button: PadButton): boolean {
+    if (mode !== 'settings') return false;
+    screen?.key(button);
+    return true;
+  }
+  return { el, isOpen: () => !!screen, settingsOpen: () => mode === 'settings', open, back, key, close };
 }

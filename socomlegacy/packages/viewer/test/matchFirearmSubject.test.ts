@@ -68,6 +68,10 @@ const hands = (over: Partial<FirearmHands> = {}): FirearmHands => ({
 });
 
 type Log = [string, unknown[]][];
+/** One write to the camera's fog colour: the zoom tick's own (the base), or a lens animation's 69 (the saved colour) or 28 (its own). */
+type FogWrite = 'base' | 'tint' | 'restore' | number[];
+/** `to_nvg_lens_fx`'s CAMERA (28) end colour, 0..1: seen in one forced capture of r0004, goggles on, 3 of 3 trials (Q-234). This rig's map holds no lens animation (`LENS_FOG_NO_SET_ADAPTATION`). */
+const GOGGLES_FOG = [0, 0.02, 0];
 
 /** `./matchFirearm.test.ts`'s `rig`, with the readers' writes recorded (`log`), a kit table and a spawn's kit. */
 function rig(o: { extra?: Partial<MatchFirearmDeps>; table?: KitTable | null; kit?: readonly number[] | null } = {}) {
@@ -86,9 +90,11 @@ function rig(o: { extra?: Partial<MatchFirearmDeps>; table?: KitTable | null; ki
   };
   const firearm = mountFirearm({
     scene, fly, walk, play, remote, hud, loadouts, view: () => null, map: () => null, body: () => null, net: () => null,
-    blocked: () => false, refreshFog: (lens) => { log.push(['refreshFog', [lens]]); }, sound, ...o.extra,
+    blocked: () => false, refreshFog: (lens) => { log.push(['refreshFog', [lens]]); fog.push(lens ? 'tint' : 'base'); }, sound, ...o.extra,
   });
   if (o.kit) firearm.spawnKit('seal', o.kit);
+  const fog: FogWrite[] = [];
+  firearm.effects.setCameraFog((c) => { fog.push('restore' in c ? 'restore' : [...c.rgb]); });
   const spy = (obj: object, name: string, label: string): void => {
     const target = obj as Record<string, (...a: unknown[]) => unknown>;
     const orig = target[name]!.bind(obj);
@@ -99,7 +105,7 @@ function rig(o: { extra?: Partial<MatchFirearmDeps>; table?: KitTable | null; ki
   const ret: Reticle = firearm.reticle;
   for (const m of ['setMode', 'setSet', 'setTube', 'setNight', 'setSize', 'setAimPoint', 'setScopeBitmaps', 'setVisible', 'setThreatGate',
     'setThreat', 'setPip', 'setColour', 'setTarget', 'setMeter'] as const) spy(ret, m, `reticle.${m}`);
-  return { scene, fly, walk, play, remote, hud, loadouts, firearm, log };
+  return { scene, fly, walk, play, remote, hud, loadouts, firearm, log, fog };
 }
 type Rig = ReturnType<typeof rig>;
 
@@ -212,8 +218,9 @@ const pictureOf = (r: Rig & { firearm: MatchFirearm }) => ({ ...picture(r), rend
 
 describe('PV-7b: nothing set -- every write as before, for a walking player, a dead one and a spectator over a scripted minute', () => {
   // The digests are the RED run's, taken on the firearm without PV-7b (its base, `agent/player-view` 25ddb9bdb8): the
-  // same calls with the same arguments in the same order.
-  const minute = (kind: 'walking' | 'dead' | 'spectator', nulls: boolean): string => {
+  // same calls with the same arguments in the same order. Since r0004 parity A11 the fog's writes are held apart, by what
+  // they are (`fog`), and the digest is over every other call: the recorded values did not change with it.
+  const minute = (kind: 'walking' | 'dead' | 'spectator', nulls: boolean): { digest: string; fog: FogWrite[] } => {
     const r = rig();
     r.fly.setPose({ x: EYE[0], y: EYE[1], z: EYE[2], yaw: 0, pitch: 0 });
     const walking = kind === 'walking';
@@ -235,15 +242,18 @@ describe('PV-7b: nothing set -- every write as before, for a walking player, a d
       r.firearm.showReticle(PS2, walking, false, false, true);
       r.firearm.feedHud(walking);
     }
-    return digest(r.log);
+    return { digest: digest(r.log.filter((e) => e[0] !== 'refreshFog')), fog: r.fog };
   };
   const BEFORE = { walking: '61232:1a87dd7f', dead: '28801:2a11ec9c', spectator: '28801:54b5528c' } as const;
+  // One base write at the first frame and at each view-state change (FUN_001f0750's own, r0004 D4:L57905): the walker's scope
+  // in at 60 and 300, out at 1500 and 2100. No goggles and no thermal, so no colour of an animation's.
+  const FOG = { walking: ['base', 'base', 'base', 'base', 'base'], dead: ['base'], spectator: ['base'] };
   for (const kind of ['walking', 'dead', 'spectator'] as const) {
     it(`${kind}: the minute's writes are the base's (digest ${BEFORE[kind]})`, () => {
-      expect(minute(kind, false)).toBe(BEFORE[kind]);
+      expect(minute(kind, false)).toEqual({ digest: BEFORE[kind], fog: FOG[kind] });
     });
     it(`${kind}: and the same with null handed every frame`, () => {
-      expect(minute(kind, true)).toBe(BEFORE[kind]);
+      expect(minute(kind, true)).toEqual({ digest: BEFORE[kind], fog: FOG[kind] });
     });
   }
 
@@ -254,7 +264,7 @@ describe('PV-7b: nothing set -- every write as before, for a walking player, a d
    * BASE firearm (25ddb9bdb8's `matchFirearm.ts` put in place, these legs run alone, the file restored).
    */
   const NIGHT = { night: { mission: true, lens: [0.2, 0.9, 0.3, 1] } } as unknown as LoadedMap;
-  const richMinute = (kind: 'walking' | 'dead' | 'spectator', nulls: boolean): string => {
+  const richMinute = (kind: 'walking' | 'dead' | 'spectator', nulls: boolean): { digest: string; fog: FogWrite[] } => {
     let itemOn = false;
     const r = rig({ extra: { map: () => NIGHT, hands: hands({ itemUp: () => itemOn, handItem: () => (itemOn ? 121 : null) }) } });
     sink.log = r.log;
@@ -295,15 +305,22 @@ describe('PV-7b: nothing set -- every write as before, for a walking player, a d
       for (const label of ['sound.goggles', 'setNightVision', 'setLensRows', 'refreshFog', 'effects.onRound']) expect(calls(r.log, label).length, label).toBeGreaterThan(0);
       expect(calls(r.log, 'reticle.render').some((a) => a[0] === false)).toBe(true);
     }
-    return digest(r.log);
+    return { digest: digest(r.log.filter((e) => e[0] !== 'refreshFog')), fog: r.fog };
   };
-  const BEFORE_RICH = { walking: '64859:5e646ea6', dead: '32410:4dfa6cc1', spectator: '32410:aa56f911' } as const;
+  // The walker's was 64859:5e646ea6 with the six fog writes of the goggles' steps in it; 64853:cf1bc88e is that same log
+  // without them, taken on the code before parity A11 and the same after it. The other two held no fog write.
+  const BEFORE_RICH = { walking: '64853:cf1bc88e', dead: '32410:4dfa6cc1', spectator: '32410:aa56f911' } as const;
+  // The base at each view-state change, then the goggles' own colour each time state 3 is entered (at 120, 600 and 900).
+  const FOG_RICH = {
+    walking: ['base', 'base', 'base', GOGGLES_FOG, 'base', 'base', GOGGLES_FOG, 'base', 'base', GOGGLES_FOG, 'base', 'base'],
+    dead: ['base'], spectator: ['base'],
+  };
   for (const kind of ['walking', 'dead', 'spectator'] as const) {
     it(`F3 ${kind}: the night map's minute with an item, a switch and the screens is the base's (digest ${BEFORE_RICH[kind]})`, () => {
-      expect(richMinute(kind, false)).toBe(BEFORE_RICH[kind]);
+      expect(richMinute(kind, false)).toEqual({ digest: BEFORE_RICH[kind], fog: FOG_RICH[kind] });
     });
     it(`F3 ${kind}: and the same with null handed every frame`, () => {
-      expect(richMinute(kind, true)).toBe(BEFORE_RICH[kind]);
+      expect(richMinute(kind, true)).toEqual({ digest: BEFORE_RICH[kind], fog: FOG_RICH[kind] });
     });
   }
 });
@@ -699,7 +716,7 @@ describe('PV-7b: on -> off -> on, and the goggles\' sound', () => {
     w.frame();
     expect(w.firearm.lens()).toBe('goggles');
     expect(calls(w.log, 'sound.goggles')).toEqual([]);
-    expect(calls(w.log, 'refreshFog').length).toBe(1);   // the fog follows the lens whoever's it is
+    expect(w.fog).toEqual(['base', 'base', GOGGLES_FOG]);   // the page's own first frame; then the subject's view 3: the base, its colour
     view = 1;
     w.frame();
     expect(calls(w.log, 'sound.goggles')).toEqual([[false]]);
@@ -710,7 +727,7 @@ describe('PV-7b: on -> off -> on, and the goggles\' sound', () => {
     w.frame();
     expect(w.firearm.lens()).toBeNull();
     expect(calls(w.log, 'sound.goggles')).toEqual([[false], [true]]);
-    expect(calls(w.log, 'refreshFog').length).toBe(4);
+    expect(w.fog.slice(3)).toEqual(['base', 'base', GOGGLES_FOG, 'base']);   // view 1; view 3 again; let go
     w.state.id = 9;                                       // another subject already in night vision: no sound
     w.state.drawn = true;
     w.frame();
@@ -795,7 +812,7 @@ function netPage(script: (k: number) => BodyState | null, life?: (k: number) => 
   } as unknown as MatchNetParts;
   const rest = {
     remoteGrenade: () => {}, ownProjectiles: () => true, staleThrow: () => {}, tagOwnProjectile: () => {}, detonateProjectile: () => {},
-    whiteOut: () => {}, sceneRound: () => {}, reloadSound: () => {}, deathVoice: () => {}, hurtVoice: () => {}, ring: () => {},
+    whiteOut: () => {}, sceneRound: () => {}, sceneProjectile: () => {}, sceneProjectiles: () => {}, reloadSound: () => {}, afterShotSound: () => {}, deathVoice: () => {}, hurtVoice: () => {}, ring: () => {},
     roundAudio: {} as never, objective: () => null, escorteeVoice: () => {}, taunt: () => {}, communication: () => {},
     voiceFloor: () => {}, voiceFrame: () => {}, drops: { place: () => {}, remove: () => {}, replaceAll: () => {} }, kitChanged: () => {},
     hostageState: () => {}, armory: true, armoryOpen: () => false, joined: () => {}, newRound: () => {}, abandoned: () => {}, client: null,

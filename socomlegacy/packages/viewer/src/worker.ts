@@ -1,7 +1,10 @@
+import './threeMeetingPlacesInstall';   // FIRST: three's meeting places closed before any three code runs (XBOX-PERF piece 3, a browser adaptation)
 import { HttpAssetSource, installMemberOverrides, type AssetSource, type MapInfo, type MemberOverrideBytes } from '@s2u/archive';
+import { CROSSROADS_XMAS, CROSSROADS_XMAS_REVISION } from '@s2u/archive/mapNames';
+import { isRetainedCrossroadsXmas } from './variants/crossroadsXmasRetained';
 import { requestLabel, sourceCache, type SourceRequest } from './discSource';
 import { installModOverrides, type ModOverrideBytes } from './mods/override';
-import { listDiscMaps, type IndexProblem } from './discIndex';
+import { listDiscMaps, listServedMaps, type IndexProblem } from './discIndex';
 import { loadMap, transferables, type LoadedMap, type LoadStage } from './loadMap';
 import { playFromDisc, playTransferables, type PlayData } from './motionTable';
 import {
@@ -46,6 +49,8 @@ export type ViewerRequest =
   }
   | {
     kind: 'load'; id: number; source: SourceRequest; path: string;
+    /** A first-class Christmas room or recording needs the complete authored geometry and placement set. */
+    crossroadsXmasRevision?: string;
     /**
      * Test-room model pack: level-piece ids to leave out of the merged world draw (`worldPieces`). Absent on every
      * other load, and the draw is then the one this worker has always posted.
@@ -96,7 +101,9 @@ export type ViewerResponse =
     /** The campaign mission archives the source holds (`RUN/M<NN>.ZDB`), only when the request asked (`campaign`). */
     campaign?: string[];
   }
-  | { kind: 'map'; id: number; map: LoadedMap }
+  | { kind: 'map'; id: number; map: LoadedMap; crossroadsXmasRevision?: string; borrowedEffects?: { path: string; names: string[] }[];
+    /** XMAS-FIRE-AUDIO: the layout's borrowed ambients' sounds (`./variants/crossroadsXmasMap` `christmasSounds`), for the sound request's `lend` and `emitters`. */
+    borrowedSounds?: { lend: { from: string; names: string[] }[]; emitters: SoundData['emitters'] } }
   /**
    * The original's loading screen for a `load` (INT-LOADING, `./loadingAssets`): read and posted before its map's load
    * begins (`loadWithScreen`), so the page shows it while the map decodes. Never an error: what will not read is in its `missing`.
@@ -150,7 +157,7 @@ ctx.addEventListener('message', (event: MessageEvent<ViewerInbound>) => {
         // `listMaps` names its maps -- by range, each archive's table of contents and `READERM.ZAR`, tens
         // of kilobytes apiece rather than the 224 MB of all 22 -- and says which archive would not name itself, and why.
         const source = sourceFor(request.source);
-        const { maps, problems } = source instanceof HttpAssetSource ? { maps: await source.maps(), problems: [] }
+        const { maps, problems } = source instanceof HttpAssetSource ? await listServedMaps(source)
           : await listDiscMaps(source);
         // EPH campaign stand: a disc's own listing, or the served tree's HEAD probe (the forge's, `./forge/servedPaths`).
         const campaign = !request.campaign ? undefined
@@ -206,10 +213,16 @@ ctx.addEventListener('message', (event: MessageEvent<ViewerInbound>) => {
         let last = -1;
         // The loading screen's few small reads come first and it is posted before the map's load begins (`loadWithScreen`).
         const source = sourceFor(request.source);
+        const revision = request.crossroadsXmasRevision;
+        // A retained revision is a recording's alone: a match asks for the current one, and its room refuses any other.
+        if (revision !== undefined && (!revision || (revision !== CROSSROADS_XMAS_REVISION && !isRetainedCrossroadsXmas(revision)))) {
+          throw new Error(`This client does not have the requested ${CROSSROADS_XMAS.title} revision.`);
+        }
+        const event = revision === undefined ? null : await import('./variants/crossroadsXmasMap');
         const map = await loadWithScreen(
           () => loadingFromDisc(source, request.path),
           (data) => ctx.postMessage({ kind: 'loading', id: request.id, data }, loadingTransferables(data)),
-          () => loadMap(source, request.path, (stage, done, total) => {
+          () => event ? event.loadCrossroadsXmasMap(source, request.path, revision!) : loadMap(source, request.path, (stage, done, total) => {
             const step = total > 0 ? Math.floor((done / total) * 50) : done;
             const mark = stage.charCodeAt(0) * 1000 + step;
             if (mark === last) return;
@@ -219,7 +232,9 @@ ctx.addEventListener('message', (event: MessageEvent<ViewerInbound>) => {
             ? { worldPieces: request.worldPieces, listWorldPieces: request.listWorldPieces === true }
             : undefined),
         );
-        ctx.postMessage({ kind: 'map', id: request.id, map }, transferables(map));
+        ctx.postMessage({ kind: 'map', id: request.id, map,
+          ...(event ? { crossroadsXmasRevision: revision, borrowedEffects: event.christmasEffects(map), borrowedSounds: await event.christmasSounds(source, map) } : {}),
+        }, transferables(map));
       }
     } catch (e) {
       const doing = request.kind === 'mods' || request.kind === 'mod-disc' ? 'installing mods'

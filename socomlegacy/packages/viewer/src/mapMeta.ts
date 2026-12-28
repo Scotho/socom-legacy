@@ -1,9 +1,10 @@
 import { parseRdr, rdrGet, Zar, zdbMember, type RdrNode, type ZdbEntry } from '@s2u/archive';
-import { decodeEffectProgram, flattenScene, missionNameOf, MOTION, NODE_ROOT, parseAnimSets, type EffectProgram, type SceneNode, type ZAnimArchive, type ZAnimNodeRef } from '@s2u/scene';
+import { decodeEffectProgram, flattenScene, missionNameOf, MOTION, NODE_CALLER, NODE_ROOT, parseAnimSets, type EffectProgram, type SceneNode, type ZAnimArchive, type ZAnimNodeRef } from '@s2u/scene';
 import { readMapActions, type MapAction } from './mapActions';
-import { sceneOf, type SceneMeta } from './sceneHealth';
+import { r0004NameEdits, sceneOf, type SceneMeta } from './sceneHealth';
 import type { ScriptSequence, ScriptStep } from '@s2u/creator-contracts';
 import { runsProfileStroke, runsScroll } from './sceneScroll';
+import { nodeZone, nodeZoneGated } from './regionCull';
 
 export { actionAtPick } from './mapActions';
 
@@ -121,6 +122,12 @@ export interface MapMeta {
    */
   fireNodes?: Map<string, readonly number[]>;
   /**
+   * Lane SJ R9 (carried from the closed #848's 69af599de6): `mission.rdr`'s `Tcm` `NODEACTION_ROOTNAME` (`tcmNameOf`) --
+   * a `tcm` action's caption and the command menu's NODEACTION root's label (`./mapActions`
+   * `MAP_ACTION_TCM_CAPTION_READING`). Absent: the file names none.
+   */
+  tcmName?: string;
+  /**
    * Every placement's world matrix (row-major, row vectors: `flattenScene`'s `world`), by path -- a path's first
    * placement, as `instanceByPath`: where a scene program's `SOUND` at a node plays (`WorldState`'s
    * `SCENE_SOUND_PLACE_READING`: `FUN_002659c0` carries the place through the node's matrices to the world,
@@ -142,9 +149,28 @@ export interface MapMeta {
    * (their prop draws take the offset, `./world`), MP53's and MP72's skies' library roots translated, the pavehawk's `rot`.
    */
   motion?: {
-    scrolled: string[]; translated?: string[]; frames: Map<string, { own: readonly number[]; world: readonly number[] }>;
+    /**
+     * Each framed node's own and world matrices, and (LATER 1952 batch 5) its disc box (`tag_NODE_PARAMS`: min xyz, max
+     * xyz) -- the height a flight's tick takes (`./worldState` `DEBRIS_BOX_READING`).
+     */
+    scrolled: string[]; translated?: string[]; frames: Map<string, { own: readonly number[]; world: readonly number[]; box?: readonly number[] }>;
     /** STEP 1b (LATER 1954): every path a launch-free command-21 spin names -- its world chunks kept apart and movable (`./loadMap` `movePath`). */
     spun?: string[];
+    /**
+     * SCENE-REGION-GATE (`./regionCull` `sceneChainDrawn`, `SCENE_REGION_GATE_SCOPE_READING`; research 436 s10): each
+     * `translated` path the scene walk's region gate can refuse -- one whose way down from the world's root holds a node
+     * with the zone test enabled and a zone other than 0 -- with the flag words (`SceneNode.flags`) of the nodes on that
+     * way, the root's first and its own last. On the disc: MP81's `skyplane` alone, under the instance node `sky_follow`
+     * of zone 2. Absent where there is none, so the view gates nothing there (`WorldView.setRegionMask`).
+     */
+    regionGated?: { path: string; flags: number[] }[];
+    /**
+     * LATER 1952 batch 5: every path a command-21 FLIGHT moves (its node, a part-fly's caller). Not read by `./loadMap`'s
+     * `movePath`: a flown world-geometry node's chunks are already apart and movable by their switch path (a destructible's
+     * parts are switched), measured on MP1 / MP6 / MP7 / MP9 / MP12 / MP61 / MP73 (no mesh more with it read) and held by
+     * `worldFlightDisc.test.ts` (MP12's `spinner_ant` drawn moving).
+     */
+    flown?: string[];
   };
 }
 
@@ -171,6 +197,20 @@ function rootOf(path: string): string {
  * search 0: each placement's own pane is saved; research 209 s4, research 210 s6].
  */
 export const NODE_REF_SCOPE_READING = { world: 0, underRoot: 1 } as const;
+
+/**
+ * NODE_REF_SEARCH_3_READING (lane SJ card R8, research 174 section 10.8; reading, pending review): a reference of search 3
+ * -- the air-strike radios' `radio_call_1/2` on MP61 and MP62, saved active -- is placed for the load's saved state as
+ * search 0's world lookup places it (`worldPaths`: beneath the root, else the world's first placement). The resolver
+ * (`FUN_0026f4e0` D:L118188-118222; the search is the reference's byte +2 bits 3-5) looks a parent-0 reference up beneath
+ * the run's root first, and on a miss, for any search but 1, asks `FUN_00269230` with the search (D:L118199-118218);
+ * there search 3 walks the world's tree and its other roots by name -- search 0's first stage -- and stops, where search
+ * 0 goes on to the global name table (`FUN_0031fd10`) and `DAT_0045c298` (D:L114368-114412: search 3 at D:L114379, the
+ * rest D:L114402-114411). For a node of the scene the two answer alike. The save reads the reference's resolved slot (`FUN_0026b5e0` D:L115740-115750; the slot +4 the
+ * resolver fills, D:L118230). Before this the load placed no search-3 reference, so a strike's `radio_call_N` off stayed
+ * off at the round's reset. Searches 2 and 4 stay unplaced (not read for a saved reference).
+ */
+export const NODE_REF_SEARCH_3_READING = { search: 3 } as const;
 
 /**
  * ZANIM_PARENT_SCOPE_READING (PAR-92, research 319 §1.2-§1.3, §4.1 B2): a node reference whose parent is not 0
@@ -251,6 +291,16 @@ const isInit = (r: ZAnimNodeRef): boolean =>
   r.init.deactivate || r.init.saveActive || r.init.saveTranslation || r.init.saveRotation || r.init.saveParent;
 
 /**
+ * LATER 1952 batch 5c: whether a node reference names the map's world root -- `FUN_00269e00` returns the root for its own
+ * name (D4:L120906-120912), the root named with the map it is loaded by (`FUN_00336340` D4:L238196, `FUN_0033d920`
+ * D4:L242415). MP12's `tower_part_fly` names it once r0004's load has renamed its `m17` (`./sceneHealth`
+ * `R0004_NAME_EDITS`). Reading, pending review.
+ */
+export function mapRootName(name: string | undefined, stem: string): boolean {
+  return !!name && !!stem && name.toLowerCase() === stem.toLowerCase();
+}
+
+/**
  * Reads a map's metadata. `models` is the archive's scene graph (the caller has it); `anims` its `MZANIM.ZAR`, read
  * here when not given. `joined` (LATER 1805): the graph with its asset libraries joined (`hullModels`) -- its nodes the
  * own walk does not hold are appended as instances past `libraryFrom`, so a reference, a program and the world's state
@@ -292,6 +342,8 @@ export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, mo
       diagnostics.push(`meta: MZANIM.ZAR: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
+  // r0004 parity A18 (research 376 §4): the archive as r0004's load leaves it, for every reader below.
+  if (archive) archive = r0004NameEdits(missionNameOf(stem), archive);
   // PAR-92: a parent past its table is kept unresolved by the reader (`ZANIM_PARENT_OUT_OF_TABLE_PLACEHOLDER`): said here.
   for (const anim of archive?.sets.flatMap((s) => s.anims) ?? []) for (const r of anim.nodeRefs) if (r.unresolved) diagnostics.push(`meta: ${r.unresolved}`);
   const byPath = new Map<string, MapInitial>();
@@ -342,14 +394,16 @@ export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, mo
         const parent = anim.nodeRefs[r.parent];
         return parent && !seen.has(parent) ? beneath(r.name, pathsOf(parent, new Set([...seen, r]))) : [];
       }
-      return r.search === NODE_REF_SCOPE_READING.world ? worldPaths(r.name)
+      // NODE_REF_SEARCH_3_READING: search 3 is search 0's world lookup without its global fallbacks.
+      return r.search === NODE_REF_SCOPE_READING.world || r.search === NODE_REF_SEARCH_3_READING.search ? worldPaths(r.name)
         : r.search === NODE_REF_SCOPE_READING.underRoot ? roots.map((root) => find(r.name, root)).filter((p): p is string => p !== null) : [];
     };
     const scopeOf = (r: ZAnimNodeRef): string => (r.parent === 0 ? `search ${r.search}` : `search ${r.search}, parent ${r.parent}`);
     const missing: string[] = [];
     for (const r of refs) {
       const paths = pathsOf(r);
-      if (paths.length === 0) missing.push(`${r.name} (${scopeOf(r)})`);
+      // The map's own name is its root (`FUN_00269e00` D4:L120906-120912): placed, though no instance carries it.
+      if (paths.length === 0 && !mapRootName(r.name, stem)) missing.push(`${r.name} (${scopeOf(r)})`);
       for (const path of paths) keep(path, r);
     }
     // MAP-02 fix round (AUTOSTART_INITIAL_READING): an animation started with its set turns its nodes off at once.
@@ -382,6 +436,12 @@ export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, mo
   const fired = new Set<string>();
   // LATER 782: the names the shore's motions scroll, and measure or move (`MapMeta.motion`).
   const scrolledNames = new Set<string>(), framedNames = new Set<string>(), translatedNames = new Set<string>(), spunNames = new Set<string>();
+  // LATER 1952 batch 5 (`./worldState` `flightBegin`): a command 21 FLIGHT's node and its +9 frame node are framed. A
+  // part-fly names its node as the caller (-6), so the programs whose flight does are kept by name, and the node each
+  // call of one passes as its caller (`CALL_ANIMATION` +9) is framed after the walk.
+  // Batch 5c (`./worldState` DEBRIS_SETUP_ROTATION_READING): a flying program's rotate (19, flags 0) reference is framed
+  // too, its world 3x3 the rotation the part flies with (`FUN_002642a0` D4:L117671-117677).
+  const callerFlown = new Set<string>(), calls: { anim: string; caller: string | null }[] = [], flownNames = new Set<string>();
   for (const anim of archive?.sets.flatMap((s) => s.anims) ?? []) {
     let program: EffectProgram;
     try { program = decodeEffectProgram(anim); } catch { continue; }
@@ -390,7 +450,14 @@ export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, mo
       const n = program.nodes[node === NODE_ROOT ? program.root : node > 0 ? node : -1];
       return n && n !== 'NA' ? n.toLowerCase() : null;
     };
+    const rotateRefs: string[] = [];
+    let flies = false;
     for (const seq of program.sequences) for (const op of seq.ops) {
+      if (op.op === 'rotate' && op.flags === 0 && op.ref > 0) {
+        const ref = named(op.ref);
+        if (ref && ref !== 'camera') rotateRefs.push(ref);
+      }
+      if (op.op === 'motion' && (op.motion.flags & (MOTION.FIXED_LAUNCH | MOTION.RANDOM_LAUNCH | MOTION.CALLER_VELOCITY)) !== 0) flies = true;
       if (op.op === 'scroll' && runsScroll(op)) {
         const scrolled = named(op.node), mover = named(op.mover);
         if (scrolled) scrolledNames.add(scrolled);
@@ -405,6 +472,14 @@ export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, mo
         const moved = named(op.motion.node);
         // `swingplate`: `./cranes` `CRANE_SWING_NODE_READING` (a literal: cranes imports this module).
         if (moved && moved !== 'camera_effects' && moved !== 'swingplate') { framedNames.add(moved); spunNames.add(moved); }
+      } else if (op.op === 'motion' && (op.motion.flags & (MOTION.FIXED_LAUNCH | MOTION.RANDOM_LAUNCH | MOTION.CALLER_VELOCITY)) !== 0) {
+        for (const node of [op.motion.node, op.motion.frame]) {
+          if (node === NODE_CALLER) { callerFlown.add(program.name.toLowerCase()); continue; }
+          const moved = node !== 0 ? named(node) : null;
+          if (moved && moved !== 'camera_effects') { framedNames.add(moved); if (node === op.motion.node) flownNames.add(moved); }
+        }
+      } else if (op.op === 'call' && op.caller !== undefined) {
+        calls.push({ anim: op.anim.toLowerCase(), caller: named(op.caller) });
       } else if (op.op === 'siScript') {
         // CMD26-MOTION (`./worldState` `SI_SCRIPT_MOTION_PLACEHOLDER`): each sub-record's node, whose own translation and
         // rotation the script writes -- its frames carry the move to the drawing (`WorldHooks.translate`).
@@ -415,11 +490,13 @@ export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, mo
         if (moved) { framedNames.add(moved); translatedNames.add(moved); }
       }
     }
+    if (flies) for (const ref of rotateRefs) framedNames.add(ref);
   }
+  for (const c of calls) if (c.caller && callerFlown.has(c.anim)) { framedNames.add(c.caller); flownNames.add(c.caller); }
   const fireNodes = new Map<string, readonly number[]>();
   for (const f of flat) if (fired.has(f.node.name.toLowerCase()) && !fireNodes.has(f.path)) fireNodes.set(f.path, Array.from(f.world));
-  const scrolled: string[] = [], translated: string[] = [], spun: string[] = [];
-  const frames = new Map<string, { own: readonly number[]; world: readonly number[] }>();
+  const scrolled: string[] = [], translated: string[] = [], spun: string[] = [], flown: string[] = [];
+  const frames = new Map<string, { own: readonly number[]; world: readonly number[]; box?: readonly number[] }>();
   // LATER 1903 (research 436 s4; reading, pending review): over the joined walk, own entries first and as before, then the
   // library parts' -- a program's motion command finds its node by name over the live world the library models are copied
   // into (r0004 `FUN_00261b20` D4:L116121-116123, `FUN_00264400` D4:L117724-117725 through `CZAnim::GetNode` `FUN_002703f0`,
@@ -430,13 +507,35 @@ export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, mo
     const name = f.node.name.toLowerCase();
     if (scrolledNames.has(name) && !scrolled.includes(f.path)) scrolled.push(f.path);
     if (translatedNames.has(name) && !translated.includes(f.path)) translated.push(f.path);
-    if (framedNames.has(name) && !frames.has(f.path)) frames.set(f.path, { own: Array.from(f.node.matrix), world: Array.from(f.world) });
+    if (framedNames.has(name) && !frames.has(f.path)) frames.set(f.path, { own: Array.from(f.node.matrix), world: Array.from(f.world), box: Array.from(f.node.bbox) });
     if (spunNames.has(name) && !spun.includes(f.path)) spun.push(f.path);
+    if (flownNames.has(name) && !flown.includes(f.path)) flown.push(f.path);
   }
+  // SCENE-REGION-GATE: the held nodes the region gate can refuse, each with its chain (`MapMeta.motion.regionGated`).
+  const flagsAt = new Map<string, number>();
+  for (const f of flat) if (!flagsAt.has(f.path)) flagsAt.set(f.path, f.node.flags >>> 0);
+  const regionGated = translated.map((path) => ({ path, flags: chainFlags(path, flagsAt) }))
+    .filter((g) => g.flags.some((flags) => nodeZoneGated(flags) && nodeZone(flags) !== 0));
+  const tcmName = tcmNameOf(bytes, toc);   // lane SJ R9: MAP_ACTION_TCM_CAPTION_READING
   return {
     stem, actions, instances, instanceByPath, libraryFrom, initial, diagnostics, ...(scene ? { scene } : {}), ...(autostart.length ? { autostart } : {}),
-    ...(fireNodes.size ? { fireNodes } : {}), ...(worlds.size ? { worlds } : {}), ...(scrolled.length || frames.size ? { motion: { scrolled, ...(translated.length ? { translated } : {}), frames, ...(spun.length ? { spun } : {}) } } : {}),
+    ...(fireNodes.size ? { fireNodes } : {}), ...(tcmName !== null ? { tcmName } : {}), ...(worlds.size ? { worlds } : {}), ...(scrolled.length || frames.size ? { motion: { scrolled, ...(translated.length ? { translated } : {}), frames, ...(spun.length ? { spun } : {}), ...(flown.length ? { flown } : {}), ...(regionGated.length ? { regionGated } : {}) } } : {}),
   };
+}
+
+/**
+ * SCENE-REGION-GATE: the flag words of the nodes on the way down to `path`, the topmost first and its own last -- each
+ * prefix of the path that ends at a `/` (a child) or a `=` (the realised prototype) and is a node of the walk. Two nodes
+ * of one path (the scene names both the same) give the first's word.
+ */
+export function chainFlags(path: string, flagsAt: ReadonlyMap<string, number>): number[] {
+  const out: number[] = [];
+  for (let end = 1; end <= path.length; end++) {
+    if (end < path.length && path[end] !== '/' && path[end] !== '=') continue;
+    const flags = flagsAt.get(path.slice(0, end));
+    if (flags !== undefined) out.push(flags);
+  }
+  return out;
 }
 
 /**
@@ -532,6 +631,28 @@ export function scenicViewsFromRdr(mission: RdrNode): ScenicView[] {
     out.push({ name: typeof desc === 'string' ? desc : '', at: [p[0]!, p[1]!, p[2]!], pitch: signedDegrees(r[0]!), yaw: r[1]!, roll: signedDegrees(r[2]!) });
   }
   return out;
+}
+
+/**
+ * A decoded `mission.rdr`'s `Tcm` `NODEACTION_ROOTNAME` (CALL AIRSTRIKE on the four radio maps), or null when the file
+ * names none or it is empty (`./mapActions` `MAP_ACTION_TCM_CAPTION_READING`; carried from the closed #848).
+ */
+export function tcmNameFromRdr(script: RdrNode): string | null {
+  const mission = Array.isArray(script) && Array.isArray(script[0]) && typeof script[0][0] === 'string' ? script[0] : script;
+  const tcm = rdrGet(mission as RdrNode[], 'Tcm');
+  if (!Array.isArray(tcm)) return null;
+  const name = rdrGet(tcm as RdrNode[], 'NODEACTION_ROOTNAME');
+  const text = typeof name === 'string' ? name : Array.isArray(name) && typeof name[0] === 'string' ? name[0] : '';
+  return text !== '' ? text : null;
+}
+
+/** The map archive's `tcm` root name (`tcmNameFromRdr`); null without the file or the key. Never throws. */
+export function tcmNameOf(bytes: Uint8Array, toc: ZdbEntry[]): string | null {
+  try {
+    const readerm = Zar.parse(zdbMember(bytes, toc, 'READERM.ZAR'));
+    const mission = readerm.root.children.find((k) => k.name.toLowerCase() === 'mission.rdr');
+    return mission ? tcmNameFromRdr(parseRdr(readerm.data(mission))) : null;
+  } catch { return null; }
 }
 
 /** The map's scenic views off its archive's `READERM.ZAR/mission.rdr` (read as `./loadMap`'s `missionName` reads `description`); none without the file. */

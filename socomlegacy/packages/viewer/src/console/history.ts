@@ -1,5 +1,6 @@
+import { linkedWire } from '../linkedWire';
 import { routeSegmentsOfPath } from '../menuRoutes';
-import { CATS, HOME_CATEGORY, type Adapters, type ConsoleState, type LoadoutSide, type Overlay, type Screen } from './state';
+import { OVERLAYS, CATS, HOME_CATEGORY, type Adapters, type ConsoleState, type LoadoutSide, type Overlay, type Screen } from './state';
 import {
   classifyLauncherPath, decodeLauncherPath, encodeLauncherPath, launcherPageKey, launcherParentKey, primeLauncherRoute,
 } from './routes';
@@ -60,6 +61,21 @@ export interface LauncherNavHooks {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
+/**
+ * A kept entry's dialog and page key, in this build's names. An entry outlives an update of the page: the linked sheet's
+ * older name reads as its new one, and a dialog this build does not have is left out, on the page under it -- else
+ * nothing would be drawn and every button would go to it.
+ */
+function dialogOf(saved: LauncherSnap): Pick<LauncherSnap, 'overlay' | 'page'> {
+  const { overlay, page } = saved;
+  if (!overlay) return { overlay, page };
+  const wire = linkedWire();
+  const name = (overlay as string) === wire?.sheetBefore ? 'linked' : overlay;
+  if (!OVERLAYS.includes(name) || (name === 'linked' && !wire)) return { overlay: null, page: saved.parent ?? 'home' };
+  const was = `ov:${overlay}:`;
+  return { overlay: name, page: page.startsWith(was) ? `ov:${name}:${page.slice(was.length)}` : page };
+}
+
 export function readLauncherSnap(state: unknown): LauncherSnap | null {
   if (!isRecord(state)) return null;
   const snap = state['s2uLauncher'];
@@ -70,7 +86,8 @@ export function readLauncherSnap(state: unknown): LauncherSnap | null {
   const catId = saved.catId ?? fromPath[saved.path?.split('/')[0] ?? ''] ?? oldIds[saved.cat] ?? 'home';
   const at = CATS.findIndex((c) => c.id === catId);
   return {
-    ...saved, catId, cat: at >= 0 ? at : HOME_CATEGORY,
+    ...saved, ...dialogOf(saved),
+    catId, cat: at >= 0 ? at : HOME_CATEGORY,
     item: CATS.map((c) => saved.itemByCat?.[c.id] ?? saved.item?.[oldIds.indexOf(c.id)] ?? 0),
   };
 }

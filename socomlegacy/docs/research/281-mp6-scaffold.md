@@ -433,8 +433,7 @@ the same function. The finding it closes: MP72's gray tent valance (one-sided, f
 inside by a standing SEAL's boom, pulled it 26.80 -> 0.75 in one tick and held it 1.5 s (the playtest
 PT-20261115-4a3a-1; the investigation's dev-disc simulation, `agent-mail/evidence/pt-tent-eave/camera/`). The hold, the
 let-out and the drawn camera's own two-sided adaptations (H309) are unchanged. The reading and what is unsettled:
-research 382 s8. Pinned: viewer `cameraPassFrontOnly.test.ts` (unit), `shotConeViewLine.test.ts` ("LATER 1057", the
-room's reproduction), `cameraPassTentDisc.test.ts` (the dev disc); the camera tests' synthetic walls re-wound to face
+research 382 s8. Pinned: viewer `cameraPassFrontOnly.test.ts` (unit), `cameraPassTentDisc.test.ts` (the dev disc); the camera tests' synthetic walls re-wound to face
 the boom they stop (research 382 s8).
 
 **The behind test.** `FUN_005b3890` D:L468985-468989: `FUN_00309200` (a subtract) of the actor's position `+0x1c` and
@@ -477,7 +476,7 @@ thousands of faces on every map: it is not built without a capture first (a body
 these, MP6's window quads the first), PAR-21's call (D16's owner) on the controller's word.
 
 *SEGMENT-BODY part 11, 2026-11-04 (proven, on one barrier): captured.* The capture this census asked for was made, on
-MP51's `access1` rather than MP6's windows: r0004 on PCSX2 against our local Horizon copy, Craig's word of 2026-11-04,
+MP51's `access1` rather than MP6's windows: r0004 on PCSX2 against our local Horizon copy, Scotho's word of 2026-11-04,
 ac (`agent-mail/evidence/eph-hunt-2026-11-01/segment-body/mp51-barricade/RESULTS.md`, two trials each way, a memory
 trace of every guest frame). Every wall of `access1=access1/good_parts/di_good` faces +z. Walked out of wc16 (+z,
 from (1493.1, 48, 1036.6)) into the intact planks, the original passes them at full speed (z 1046.4 -> 1050.7 at
@@ -518,6 +517,19 @@ PB-3 and PB-3b added no constant. PAR-21a (2026-10-17) adds one reading and one 
   controller's choice, kept for the existing pin pending a capture: HUMAN_TASKS H229 (walk, then run, into that outside
   corner; CLIMB offered or not). The faithful rule (the side records cast for the other hits) is PAR-21's, with C3.
 - `CORNER_DOT` (viewer `climb.ts`, 0.9) is the decompilation's literal (D:L413894), a reading, not a stand-in.
+- `GRAPHLESS_OWNER_SIDES_ADAPTATION` (scene `probe.ts`, read by `firstHit`; MP61-SLIDE-FALL, 2026-12-14; its retirement LATER 2594; a port
+  adaptation with no original, kept on the main controller's ruling of 2026-12-14: it reaches no collider of the
+  game's, and re-winding the port's floors the night before a release is risk with no parity gain): an owner the port
+  made without a node of a
+  scene graph (`CollisionOwner.flags` absent: `collisionRuns`' inferred owners, the Forge's blank floor, its authored
+  solids and copies, a content map's regions, a hand-built floor) is met by the down probe from either side, as
+  every owner was before s8's fix -- the original's two-sided collider mode (0x30), given to owners with no collider
+  byte. Why it exists: the port's hand-made floors are written in the corner order the original's convention reads as
+  face-down (the Forge's `floorGround`; most of the tests' synthetic floors). It reaches no collider of the game's:
+  every owner of the disc's 34 maps carries its node's flags and is one-sided (the census, s8, which asserts the
+  count: none without). What it costs: the Forge's floors and solids and a content map's regions are met from either
+  side, so a content map can still stand a body on the back of its own geometry. What would retire it: the port's own
+  floors re-wound to face up and the Forge's copies of disc pieces given their nodes' flags.
 
 The values pinned by the probe are readings of the disc through the repository's readers (s1) and the port's measured
 behaviour (s3); the original's offer is the reading of s2, pending review. s4.1 and s4.2 are built (PB-3b, reading,
@@ -547,3 +559,287 @@ no decompilation, so nothing here is a new reading of `FUN_005b3ce0`):
 
 No walker change follows. `deck_climbers` remains the class-4 hang of s2: a press from the +z side, feet on the ground
 until the press. What a capture still has to show is s5.
+
+## 8. The down probe is the same one-sided test, cast top-down (MP61-SLIDE-FALL, 2026-12-14; reading, pending review)
+
+Read for a live field bug (a player standing still at a ledge's
+north edge dies of a "fall"; the evidence and the real `Walker`'s run of it are with the main controller). Simulation
+track, guarded (movement and damage). Read by this section's first author in both exports and re-read at the source by
+its second (the lane's third builder, the paragraphs so marked); no reviewer outside the lane has re-read it. Since
+then a capture of the original at that ledge measures it there (below: proven on one face, a reading everywhere else).
+**Built 2026-12-14** (`scene/src/probe.ts` `firstHit`; the last paragraphs of this section): reading, pending review.
+
+**The down probe.** The body's floor is asked of the world as a column: `r0004:0x005bb370` (D4:L511083-511109; r0001
+`FUN_005b4f30`) hands the feet's (x, z) to `r0004:0x0033b4b0` (D4:L241094-241114; r0001 `FUN_0031dea0`,
+D:L220002-220024), which runs `r0004:0x002f18d0` (r0001 `FUN_002d49c0`). That function makes the column a SEGMENT from
+y +50000 to y -50000 at (x, z) (D4:L196304-196309; D:L175813-175818), sets the side word to 0x20 (D4:L196310;
+D:L175819) and walks the colliders with the segment loop §4.3 read (`r0004:0x002ef7a0`; r0001 `FUN_002d2890`), which
+sets the word again for each collider: 0x30 when its `+0x80` bit 1 is set, else 0x20 (D4:L195322-195327;
+D:L174831-174837). By §4.3's read of the polygon test, under 0x20 only a segment that STARTS in front of the polygon's
+own normal and ends behind it hits. The start is the top. **So the down probe takes a polygon as a floor candidate
+only when its own normal's y is positive** (a two-sided collider excepted); a face whose own normal tilts down, however
+little, is a back face from above and is never the floor.
+
+**Two column queries, both one-sided** (the third builder's re-read, 2026-12-14; reading, pending review; it corrects
+this section's r0001 lines for `FUN_002d49c0`, first written ten early). The chain above is the SLIDE's own look-ahead:
+the slide's frame (`FUN_0054edf0`) asks it for the floor under the place the slide is taking the body to
+(D:L417164-417180), and it takes the surfaces of the segment class (bit 1; `FUN_002d2890` D:L174845). The floor record
+the slide's TEST reads (the paragraph below) is the body's per-tick one, filled by `FUN_005b0420` (D:L467030; its pick
+`FUN_005b5d40` at D:L467055) from the actor's batched type-1 record, which `FUN_002d3030` walks -- research 23 s1.1's
+chain, `probe.ts`' own. Its type-1 branch builds the same segment, top first (y +50000, then y -50000:
+D:L175113-175123; r0004 `FUN_002eff40` D4:L195604-195614), sets the side word by the same rule (D:L175151-175158;
+D4:L195642-195649) and calls the same polygon test on the ground class (bit 0; D:L175326-175328; D4:L195817), stopping
+at the model's first hit. The polygon test is one routine for both: r0004's export decompiles it (`FUN_002fa140`,
+D4:L201417-201459; r0001's 0x2dd150 is not decompiled) -- program 0x10, then 0x20 for each edge, and no read of the
+record's type. Research 80 (L208, 2026-11-23) read the same routine instruction by instruction for the floor query and
+says the same: the line must enter the face from its front. The polygon class's other test, the altitude slot `+0x18`
+(`FUN_002dd8e0`, D:L181053-181120; not on the floor query's path, research 80), takes one winding too: it refuses a
+normal whose y is 0 (D:L181084) and any column for which one edge's ground-plane cross is at or under -1e-5
+(D:L181093-181098), which for a convex polygon is every column of a face whose own normal's y is negative.
+
+**The two-sided bit is on no ground collider** (read at the source by the third builder, 2026-12-14; reading, pending
+review). `+0x80` is written by code, never read off the disc: a node's parameters are 96 bytes (`+0x00..+0x5f`,
+`sceneGraph.ts` `NPARAMS_SIZE`) and the constructor sets bit 0 and clears bit 1 (r0001 `FUN_00316e30` D:L215827-215828;
+r0004 `FUN_003343d0` D4:L236898-236899). Bit 1 is set at three places in each export and nowhere else: a particle
+effect's node (`FUN_0032ad20` D:L227610-227611, named by the string at 0x3f6fe0; r0004 `FUN_00348330`
+D4:L248795-248796), the SEAL's own body (D:L419731; r0004 D4:L458523) and `FUN_001ff8a0`'s structure, not a node of the
+hull (D:L59846; D4:L65167). r0004's patch builds every node it adds with the constructor (MP61's D4:L187933-187936,
+MP1's D4:L186320-186323, MP83's D4:L183425-183428), copies the byte from one disc node to another (D4:L183837,
+D4:L183881, D4:L183913, D4:L183945, D4:L185495, D4:L185700) and clears bit 0 on five MP1 nodes (D4:L186515-186531,
+`CollisionOwner.stopAtFirstHit`); it sets bit 1 nowhere. The port's grid holds none of the three two-sided kinds, so
+**the fix needs no two-sided exception and `CollisionOwner` no new bit**. Still not settled, as §4.3 says: a placed
+instance's node, copied through a virtual call the decompilation does not resolve (the one instance captured read
+0x41, bit 1 clear).
+
+**The slide's ground.** The slide's test asks only the floor record the down probe left (`r0004:0x00554180`,
+D4:L455812-455872; r0001 `FUN_0054f330`): it slides when the record's normal's y is under cos `max_slope`, the
+polygon's kind is not 1 and, for a body not prone, the polygon's extent is 4.0 or more high. There is no lower bound:
+a floor record at n_y 0.02 slides. Each sliding frame adds `(1 - n_y) x g x dt` to the slide's speed with no cap and
+no test of progress (D4:L455754; r0001 D:L417156); the exit hands that speed to the landing (D4:L455699-455702; r0001
+D:L417102-417104), whose damage reads it.
+
+**The face.** r0004's map patch adds node 0x2e0b80 to MP61 (`scene/src/r0004MapPatchTable.ts`). Its first polygon, as
+the patch code writes it (D4:L187944-187954; the table's three points in the same order): (896.0, -29.804, 1866.571),
+(826.625, -29.804, 1866.571), (826.656, -48.725, 1866.223) -- flush with the ledge's top edge, leaning 1.06 degrees
+under it. Its own normal, by the polygon test's convention `(p2 - p1) x (p0 - p1)` (§4.3), is **(0, -0.0184,
++0.9998)**: its y is negative. The code that makes the node sets no two-sided bit (D4:L187932-187969: the polygons
+added, `+0x5d` bit 4 through `r0004:0x00330650`, D4:L234654-234674, the node linked). So in the original a top-down
+probe never meets it: a body off that edge has the ground 17 u lower as its floor and falls to it (the port's own run
+lands there at 94.1 u/s, under the hurt speed).
+
+**The port.** `scene/src/probe.ts` `firstHit` turns every polygon's normal up (`upNormal`) and takes either winding
+(`lineCrosses`; its note says the polygon test was not decoded far enough to say more -- §4.3 has decoded it since).
+So the port's column probe is two-sided: over a 0.13 u strip at that edge it returns the patch face as a floor at n_y
++0.0184, the mover slides on it (`viewer/src/mover.ts` `slideOrMove`), the body is held against the ledge while the
+speed grows by the original's own law, and back on the ledge's top the slide exits into a landing of 430-630 u/s: a
+death. **The root is the probe's side, not the slide's law.**
+
+**How wide.** Of the 230 polygons r0004's patch table adds, 18 are near-vertical with a down-tilted own normal (a
+static read of the table, by parent node: mp51 3, mp6 3, mp61 5, mp72 4, mp8 2, mp82 1), and 15 more face down more
+steeply. The disc's own hulls: the census below.
+
+**The capture (2026-12-14; proven on this ledge -- a memory trace of the original running, the rig's private record
+MP61-SLIDE-PC1; relayed by the main controller, not read by this section's authors).** r0004 on PCSX2, Sujo, three
+trials each. (a) Walked slowly to the ledge's north edge and left standing: 3 of 3 stood 10 s at z 1865.88 / 1866.11 /
+1866.11, the feet at y -30.60, the floor record's normal (0, 1, 0), no air bit, both speed words 0, health 1.0; a
+fourth trial coasted to z 1866.58 and fell as (b). (b) Stepped off at a walk, 3 of 3 alike: the feet leave at z 1865.88,
+y -30.60; **the floor record's normal goes from (0, 1, 0) to the slope's (-0.26, 0.949, 0.178) on that frame or the
+next and is never the face's on any frame**; a free fall of 12 frames, the fall speed (`+0x1340`) stepping 7.84 a frame
+to 86.25; the feet -30.60 -> -48.50, **17.9 down**, the landing at z 1871.47; the slide's speed (`+0x1344`) 0 on every
+frame of every trial; health 1.0 throughout. The geometry as the rig read it off the disc: the ledge's top at y -29.80
+(x 826.6-896, z 1796-1866.6); the patch face from z 1866.2 to 1866.6, y -48.73 to -29.80, its normal as wound (0,
+-0.0184, 0.9998); beyond it two slope triangles, normals (-0.260, 0.949, 0.178) and (-0.357, 0.933, 0.054). So the
+original never takes that face as its floor, never slides there and takes no damage: the reading above, measured on
+one face. It is not a measurement of every down-wound face of every map.
+
+**The census (2026-12-14; a measurement of the port's hulls, `viewer/test/downFaceCensus.devdisc.test.ts`; the dev
+disc's 34 maps through `loadSimMap`; its rows are asserted there).** Two rules written out beside each other
+(`viewer/test/helpers/downProbeRules.ts`): the port's (every normal turned up) and this reading's (the own normal's y
+over 0); `probeGround` agrees with the first at all 1,201,817 columns asked. Of 192,369 ground-class polygons that are
+not vertical, 3,574 have an own normal pointing down, and the port's probe returns 2,106 of them as a model's first hit
+somewhere; by the turned-up n_y, at or over cos `max_slope` / under it to 0.1 / under 0.1: 876 / 780 / 450 (the 22
+online maps: 30 / 106 / 96, of 116,403). Eleven online maps and four campaign ones have no down-wound ground polygon at
+all. **Not one of the 2,106 belongs to a map's own hull as the disc has it**: every one is a clutter instance's
+(`CLUTTER.ZAR`'s props, closed solids with undersides) or a face r0004's patch adds.
+- *Floors (at or over cos `max_slope`)*: 776 are the pick of a prone body with its feet at the face's height (594 of a
+  standing one). 765 are clutter undersides -- 747 on five campaign maps (`palmtree1`'s canopy, `m53_winecask`, `cart1`,
+  the benches, the light fittings, `m82_pipes2`), 18 online (MP61's eight `light_round_nosource` lamps, 10 u2 each,
+  17 to 87 over the floor; MP82's ten `military_phone`, 6 u2 each). 11 are faces of six nodes r0004's patch adds, wound
+  down and never two-sided (above) -- what a one-sided engine needs for a CEILING: MP1's 0x2dce0c (80 x 60 at y 122.72,
+  7.68 under the dredge's deck `floor4` and 8.28 over the floor of `tnt_dredge_group`); MP72's 0x2d7478 (1.46 over
+  `b2_wc06/di_roof_b2_wc06` at (1739.8, 1016.1), 27.66 over `b2_wc06` at (1720, 1024)), 0x2d78d4 (24.66 over
+  `tower/di_top`), 0x2d7f28 and 0x2d8a80; MP83's 0x2d52e0 under `c1` (two ramps and a platform, 35,128 u2, 3.0 under
+  `wc13/floor13` at (900, 1700), where `c1`'s own floor is 42 lower).
+- *Slide ground (under cos `max_slope`)*: 1,230 returned (online 202): tree trunks (`palmtree`, `palmtree2`,
+  `bananatree1` on MP5, 98; `palmtree01`, `palmtree02`, `tree_brazilian_nut2` on MP61, 77), barrels, lamps and a pole,
+  and r0004's near-vertical patch faces (MP61's four nodes, MP51's three, MP72's two, MP6, MP8, MP52 and MP82 one each).
+  Each is a face the port can take as slide ground today, as at the ledge.
+- *The disc's own evidence of where bodies are.* All 4,591 spawn and respawn slots of the 22 online maps find the same
+  polygon under both rules (the slot's own pick and a standing body's). Of the 946,155 AI cells of the online maps,
+  647,010 have a floor under a standing body and 21 picks move: 12 under MP1's patch face (cells of the floor at
+  114.44, their own height 114.36), 1 at MP72's lid (124.37, the roof's 124.52), 1 at an MP82 telephone, 4 beside MP5's
+  palm trunks and 3 at MP83's ceiling (one a cell of `c1`'s floor, 70.82; two stored at their sub-map's lowest height
+  over the stairs). **Where the two rules part, the cell's own height (`aiCellY`) is within 0.5 of this reading's pick
+  at 18 of the 21 and of the port's pick at none** (it is 8.36 off under MP1's face). Over the campaign maps whose
+  `AIMAPS.MPS` the reader parses (M61, M63, M71, M82; the other eight are said in the test's output, with no cell and no
+  slot asked): 88 more cells move, all at clutter; 58 have their height at this reading's pick (one of them at the
+  port's too); the other 30 stand at a prop on the floor (22 at M82's floor pipes, the cell mostly at the floor 0.6 to
+  0.7 under the pipe's underside and 5.7 to 5.8 under its top; 8 at M71's barrels, a cart and a chair), where neither
+  pick is the cell's height.
+- *No mirrored frame* (a scratch measure over the 34 maps, not committed): no node of any scene graph has a matrix of
+  negative determinant, and a clutter instance's is a turn and a positive scale (`clutter.ts`), so the winding the port
+  reads in world space is the winding the original tests in the collider's own space.
+
+**What the port does today at those ceilings (the real `Walker`, idle, a scratch run at bd3d3baf17; not committed).**
+On MP1 a body placed on `tnt_dredge_group`'s floor at (1400.9, 114.44, 1398.8) is stood on the patch ceiling at 122.72
+and, five ticks on, on the dredge's deck at 130.40: carried 15.96 up through the deck standing still, each face in turn
+the highest candidate within the standing probe's reach. On MP72 a body on the roof at (1739.8, 124.51, 1016.1) is
+stood on the lid at 125.97. Under this reading the original stands a body on neither. The same root as the ledge.
+
+**The clutter faces, seated (the census's `seat`; the main controller's question: is any a TOP a body is meant to
+stand on, wound down by a quirk of the data?).** Each of the 765 clutter faces above is placed among the other faces
+of its own prop at its column: 480 have a face of the prop over them (an underside or an inner face: the bed of
+`cart1` under its top 1.3 higher, `tabel1`'s top 0.6 over its underside, `m53_winecask`'s lower flanks, `stall1`'s
+canopy underside 2.2 under its top, `palmtree1`'s canopy), 275 are alone at their column (a sheet seen from below:
+the lamps' discs, `kitchen_no_light`'s and `ceiling_no_light`'s panels, `m82_pipes2`'s overhead sheet 35 over the
+silo's floor, which has no up-wound face at all, the benches' backrests, `fallen_tree`'s invisible leaning slab's
+bottom edge) and 10 are their prop's highest face there: two `m53_toilet` cistern bottoms, two chair slivers under
+1 u2 and six rim faces of two `palmtree1` canopies 59 over the ground. Every top a body would stand on -- a crate's, a
+table's, a cart's bed, a bench's seat, the sandbags' -- is wound up, and is a floor under both rules or becomes one.
+None is a floor lost.
+
+**The port's own floors are another matter (found building the fix, 2026-12-14).** A floor the PORT writes by hand,
+corner by corner in the natural order (x0 z0, x1 z0, x1 z1, x0 z1), is face-DOWN by the original's convention: the
+Forge's blank floor (`viewer/src/forge/ground.ts` `floorGround`), and most of the synthetic floors of the unit tests
+(of 55 test files with such a literal, the rule with no exception reds 29, and `viewer/test/walk.test.ts` loses 39
+tests and then loops without end). The Forge's floor, a content map's regions and most of those test floors are owners
+made without a node of a scene graph and carry no flag word (`CollisionOwner.flags` absent), which is how `modelGate`
+already tells them. *Was:* "These owners ... carry no flag word": not so for every test floor (below). They are kept
+two-sided, as before:
+`GRAPHLESS_OWNER_SIDES_ADAPTATION` (s6) -- a port adaptation with no original, **kept on the main controller's ruling
+(2026-12-14)**. It reaches no collider of the game's: the census counts every collider of the 34 maps by whose it is
+(16,583 hull nodes, 103 patch nodes, 2,353 clutter instances) and asserts that none lacks its node's flag word, and
+with the adaptation `probeGround` is the one-sided rule at all 1,201,817 columns. What it leaves as it was: the
+Forge's floor, its authored solids and its copies of disc pieces (their owners are built without flags), a content
+map's regions, a hand-built floor made without flags -- a content map can still stand a body on the back of its own
+geometry. One port-built hull does carry a node's flags and is one-sided: the hull the Forge's Build makes for a
+reshaped disc node takes that node's owner, flags included (`viewer/src/forge/geometry/world.ts` `reshapedHull`), its
+faces wound as the edit mesh draws them (not run; the review's F7, LATER 2606). `scene/test/probe.test.ts`'
+model-gate test (its `slab()` was face-down under flagged owners) has its slab wound up on the controller's word and
+keeps a face-down control that asserts no hit under a live node and a hit under an owner made without one. *Was:* "The
+one existing test it reddened" -- it was not the only one. The whole viewer suite at 94eaab4746 (a box) failed 204
+tests and 2 suites in 13 files, each re-run singly and read (lane-mp61-b, 2026-12-14): in twelve a hand-built floor
+or slope under an owner given a node's flag word (`flags: 0x1001` in `viewer/test/parity/world.ts` `scene`, a region
+shift in `probeLayerMask` and `cameraPassLayers`, a clutter prototype's in `forge/clutterPiece`) was wound face-down
+-- a stand-in for a disc floor, which is wound up -- and is now wound up, its first corner kept, no assertion changed
+(`parity/world.ts` keeps the face-down slab as `overhead()`: `parity/movement.test.ts`' headroom and jump rays are
+one-sided casts and meet a ceiling only from below). The thirteenth, `cameraWallClip.test.ts`' sweep of
+`RUN/MP72.ZDB` (a dev-disc measurement), counts 75 feet-axis rows, not 73: two-sided, the sweep's column topped out on
+r0004's face-down ceilings 0x2d78d4 (243.91) and 0x2d8a80 (120.97) -- it stood two starts on 0x2d78d4 at (1540, 1300)
+and (1540, 1340) and left out (1580, 1340), (1700, 1380) and (1700, 1420); one-sided they stand on `tower/di_top` at
+219.25 and `wc18/di_ext16_5` at 42.50, the original's floor (the camera's column, `FUN_0031dfd0` -> `FUN_002d49c0`,
+side 0x20, D:L220067, D:L175819), and the point (1580, 219.25, 1340) adds the two rows, yaw 225 and 315, pitch -20,
+past `tower/di_railing` from the feet's axis only (the check's own artefact), which the test now holds by name.
+
+**The fix (built 2026-12-14, `scene/src/probe.ts` `firstHit`; reading, pending review; simulation track, guarded).** A
+node's polygon is a floor candidate only when its own normal's y is over 0 (`turned`, kept as `upNormal` computes);
+one whose own normal points down is skipped before the footprint test, so it is never the model's first hit and hides
+no polygon after it. No node is excepted. What it changes, by the census: a body is no longer stood or slid on any of
+the 2,106 faces above -- r0004's ceilings (MP1, MP72, MP83), the props' undersides, the trunks' and the patch's
+near-walls -- and a prop's top that an underside earlier in its model's order hid becomes a floor (a body steps onto
+M82's floor pipes instead of walking at their underside; M71's cart beds, 1.3 higher; online only at one MP82
+`military_phone`, (896.0, 1445.0)). Nothing a player spawns on changes: all 4,591 spawn and respawn slots of the 22
+online maps keep their polygon and their loaded height. Of the 21 online AI cells whose standing pick moved, 20 moved
+LOWER (MP1's twelve, 8.28, off the ceiling to `tnt_dredge_group`'s floor; MP5's four, 2.85 to 11.37, off a palm trunk
+to the ground; MP72's, 1.46, off the lid to the roof; MP83's three, 8.12 and 41.1 and 41.6, off the lower level's
+ceiling) and one HIGHER (MP82's, 5.00, from a `military_phone`'s underside to its top, where the cell's own height
+is). Held by: `scene/test/probeSides.test.ts` (unit: the two side modes); another test
+(the ledge, to the capture's numbers: off at a walk of 13.0 u/s the port's body is last on the ledge at z 1866.07,
+falls 18.00 to (833.63, -48.61, 1871.92) on the slope whose normal is (-0.260, 0.949, 0.178), lands at 94.10 u/s --
+twelve of the capture's 7.84 steps -- and stands; the capture: z 1865.88, 17.9, z 1871.47, 86.25 on its last traced
+frame); `mp1DredgeCeiling.disc.test.ts` and `mp72RoofLid.disc.test.ts` (the two other symptoms);
+`r0004PatchBackFaces.devdisc.test.ts` (all 31 down-wound patch faces on ten maps, 267 columns: a body seeded over each
+is never on the ground where the one-sided rule offers no floor -- 143 fall past to a floor below, 116 stand on a
+floor over the face's plane that the pick reaches, 8 columns hold no other face); and the census, which holds
+`probeGround` to the one-sided rule and every slot to its floor on every map. Each was committed failing first.
+
+**The moved AI picks, read (the main controller's question: is a body standing there today in the wrong place?).**
+MP1's twelve: yes -- a body on `tnt_dredge_group`'s floor is stood on the invisible ceiling and carried through the
+deck; the cell's own height is the floor's. MP72's one: yes -- stood on the invisible lid 1.46 over the roof the cell
+is on. MP5's four: yes -- the cell's centre column falls in a palm trunk's near-vertical back face (own n_y -0.061),
+the ledge's family; the new pick is the ground at the cell's own height within 0.45 at three, and at the fourth the
+tree's own roots 6.3 over it. MP83's `Cats` cell: yes -- on the lower level's floor, lifted 8.12 onto its ceiling.
+MP82's one, the only pick that moves HIGHER: yes by the disc's own height -- today 4.85 under the cell's height at a
+`military_phone`'s underside, in the air 13 over the floor, now on the prop's top at the cell's height. MP83's two
+`base` cells want the second look: they are stored at their sub-map's lowest height (38.00) over the stair, where
+neither rule has a floor -- the pick was the stair's ceiling 2 to 8 over the cell, and is now the stair 33 to 39 under
+it; nothing stands there under either. The bots' graph takes every candidate of a cell's column that has headroom, not
+the pick; the graphs public rooms play on (MP2, MP51) come out byte for byte (`navigationGraphIdentity`).
+
+**The region words at the moved picks (the fix's review, F2; 2026-12-14; a measurement of the port's hulls, the
+census's `Words`, dev disc, every map through `loadSimMap`).** A region word is the first word of the stood-on
+polygon's params (`WorldPoly.region`); the walker's next record masks its layers with it (`regionMask`, LATER 1005) and
+the page's region cull writes it (`viewer/src/regionCull.ts`: the shown body's floor, 0 writing nothing; each body's
+zone). The census asks it at every pick that MOVES between the two rules -- to another polygon or to none -- at each
+stood down face's sample columns, prone and standing, every bucket, and at each AI cell's standing pick: 25,282 picks
+move on the 34 maps and 12,771 of them change word; online 2,248 and 841. The spawn and respawn slots' floors, and so
+their words, do not move (above); no online AI cell's pick changes its word.
+- *Online, two maps change a word a body stands on, each from word 0 (a patch face or a clutter face, which the
+  two-sided pick stood the body on) to the disc floor's own word under it, where the original's one-sided pick stands
+  it:* MP61, 813 of 1,178 moved picks, in 36 pairs of owners -- r0004's patch faces 0x2e0b80 (the ledge: 0 to `g1913`'s
+  0x78), 0x2df210, 0x2e3680 and 0x2e2d20, the `light_round_nosource` lamps, the `palmtree01`/`palmtree02` trunks and
+  four `barrel_open` -- to words 0xe, 0x1e, 0x78, 0x7c, 0x7e and 0xf8 (MP61's ground carries 8 words); MP52, 12 of 18,
+  patch face 0x2ea910 (a near-vertical wall of r0004's, x 3165.5-3196.8, z 2857.2-2888.8, y 91.0-115.4) to `g1065_21`'s
+  0x4da (MP52's ground carries 17 words). MP51's 12 (the crack's near-wall 0x2e8600) and MP72's 4 (0x2d78d4's west
+  corners) go from 0 to no floor, which the walker's mask and the cull take as they take 0. MP1 (21 moved), MP5 (563),
+  MP6 (29), MP8 (32), MP82 (210) and MP83 (68) stand their bodies on word 0 alone: no word moves; the other twelve
+  online maps have no moved pick.
+- *Campaign (measured, no action):* M53 1,102 of 1,667; M61 519 of 769; M71 1,430 of 3,974; M72 3,163 of 6,866; M73
+  4,589 of 7,501; M81 47 of 201; M82 1,080 of 2,038; M52 none of 18; M51, M62, M63 and M83 none moved. Seven are AI cells:
+  M61's one (a palm trunk's 0 to `wc26`'s 0x60), M71's four (`cafe01`'s 0x2 to a `table_wood_old` top's 0 at two
+  cells; a `garbagecan1`'s 0 to `g733`'s 0x20; `g24159/g25209`'s 0x10 to a `cart1` bed's 0), M82's two (an
+  `m82_curvypipe`'s 0 to a silo floor's 0xc00, at two cells).
+- *A gap, named:* whether the page draws other bodies and team tags differently for a player standing at those floors
+  depends on the floor it came from (word 0 kept the last floor's word in the camera's `+0x2a0`; the new word is
+  written). At MP61's ledge the floor a player comes from, the ledge top `g1913` at -29.80, carries 0x78 as the slope
+  under the face does, and at MP52 the floors about the wall (`g1065_21`, `g5808`) carry 0x4da, the barrel stack beside
+  it (`barrels_tons/g22`, 103.06) word 0 -- so no change is expected there, but none is measured. The eye's floor
+  (`cameraFloor`, the same probe) is not counted. What would settle it: a rendered round on a GPU machine with a
+  second body in view, the player standing at MP61's ledge top (850.0, -29.80, 1860.0) and stepping north off it onto
+  the slope (849.8, -42.44, 1866.5; the port's landing (833.6, -48.6, 1871.9)), and at MP52 on `g1065_21` at (3167.8,
+  90.46, 2881.5) beside the wall, coming from `g5808` (3167.8, 90.48, 2875.0) and dropping from the barrels (3175.0,
+  103.06, 2881.5): the bodies and tags drawn compared with the page before the fix. Asserted:
+  `downFaceCensus.devdisc.test.ts`'s `RECORDED_WORDS` per map and the totals.
+
+**The eight columns with no other face (`r0004PatchBackFaces.devdisc.test.ts`'s `refused`).** Six are on MP51, in a
+crack some 0.3 wide in the ground's own hull at (400.4, 849.3) and (402.8, 840.3), between the ground at 51 to 53 and
+a bank at 56 to 77, inside the play area (an AI cell of the ground covers each). The patch's near-wall 0x2e8600 was
+the one face in the crack and the port stood a body on it; now the crack is floorless, as it is to the original's
+probe, and the walk's own rule for a floorless crack carries the body over it or holds it: the test walks a standing
+body at each column from every floor 2 and 4 units about it, both ways (96 walks, the nearest passing 0.06 to 0.16
+from the column), and none ends in the air or goes more than 2 under the lowest floor there. Two are on MP72: the west
+corners of the ceiling 0x2d78d4, 24.66 over the level of the tower's top and outside its footprint, with no floor
+within 4. From the tower's height the pick there was already none before the fix (a face more than 20 over the feet is
+refused), so nothing changes for a body on the tower.
+
+**The callers (step 4).** `firstHit` serves `probeGround` alone; 92 call sites of `probeGround`, `probeFloor` and
+`selectFloor` in 35 source files are reached, the 5 of `probeWater` and the 2 of `upNormal` are not (its values are
+unchanged). The reached ones are the body's floor in every state (the mover's place, seed, ground and air ticks, the
+slide, the wedge push-out, the prone tilt; the traversal's ladder, climb settle and hand-off; a turret seat's height),
+what reads that floor (the footstep's surface, the footprint, the indoors test, the region under the feet, the uphill
+stick), the spawn slots' floors, a dropped weapon's rest, and the port's own readers (the bots' graph and walk tests,
+the hostage's shove, the Forge's and the creator's checks, the dev and e2e hooks). In the original each of the game's
+own is the one-sided column: the per-tick record (`FUN_005b0420` over `FUN_002d3030`'s type-1 walk) or the synchronous
+column (`FUN_002d49c0`: the slide's look-ahead through `FUN_0031dea0`; the camera's floor through `FUN_0031dfd0`, its
+call at D:L220067, asked at D:L140038; `FUN_0031df50` likewise, D:L220041). Two things seen on the way and NOT
+changed, each its own row: `probeWater` still takes either winding where the original's water candidates come off the
+same one-sided record (it parts from it nowhere on the disc: none of the 2,375 water-line polygons of the 34 maps is
+wound down, which the census asserts); and the synchronous column takes the SEGMENT class (bit 1, `FUN_002d2890`
+D:L174845) where the port's slide look-ahead and camera floor ask the ground class (bit 0). The segment queries
+(`gridCast`, `segmentHits`, `segmentHit`: rounds, grenades, the blast, the camera's pass, the walls) do not pass
+through the probe.
+
+Owed: the whole suites and the workspace typecheck (a box); the rendered round at MP61's ledge and MP52's wall (the
+region words, above); the ruling on the port's own floors (above); a capture of
+the original under MP1's patch face (a body on `tnt_dredge_group` at (1400.9, 114.44, 1398.8), standing still: its
+feet's y each frame -- 114.44 by this reading; queued on the rig); reviewers.

@@ -276,19 +276,7 @@ export function splitCranePlacements<T extends { path: string }>(
 }
 
 /**
- * CRANE_PRESS_SLACK_ADAPTATION (a network adaptation, no original: the original's press and hull are one console's):
- * how near the room's polygon a crane press may land, in units -- `CRANE_PRESS_BASE_SLACK` plus the fastest leg's
- * travel over the press's lag and `CRANE_PRESS_FRAME_SECONDS`. The page draws the hook at its newest snapshot plus one
- * frame (`./cranePage` `frame`); the room judges the press at its command's tick, so **the room is ahead** of what the
- * page saw, by about the round trip plus the snapshot's age (the #337 review's F1; was: "the page a frame ahead"). The
- * lag is the room's tick less the page's view clock (`Player.viewTick`, the page's claim), clamped to
- * `CRANE_PRESS_LAG_BOUND_ADAPTATION` (`MAX_REWIND_MS`, 200 ms): a forger gains at most that term (about 4 u on hook2).
- * Since NCW-2 B-bound the shots' rewind is a per-seat cap from 200 up to 400 ms (match `room.ts` `rewindCapMs`); the
- * press deliberately keeps the 200 ms floor (as `./net/protocol` `MAX_REWIND_MS` says), so a high-ping seat's press
- * counts less of its lag than its shots do. The view clock is the page's interpolation time, `INTERP_DELAY_MS` (100 ms) behind its server
- * tick (`./net/client`), older than the snapshot the hook is drawn from, so the lag overstates the hook's by up to that
- * delay -- toward acceptance, inside the same bound; and it is the newest batch's clock, not the press's own, which a
- * queued command understates by the queue's depth, under that 100 ms. LATER 325: the hook rewound to the view tick instead.
+ * CRANE_PRESS_SLACK_ADAPTATION (a network adaptation, no original: the original's press and hull are one console's): a server tolerance on a crane press, in units. LATER 325: the hook rewound to the view tick instead.
  */
 export const CRANE_PRESS_SLACK_ADAPTATION = 'CRANE_PRESS_BASE_SLACK + fastest leg speed x (press lag + CRANE_PRESS_FRAME_SECONDS)' as const;
 /** CRANE_PRESS_SLACK_ADAPTATION's base, in units: `C4_SURFACE_SLACK_PLACEHOLDER`'s value (`equipment.ts`), the line's own slack. */

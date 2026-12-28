@@ -74,16 +74,14 @@ Hold Fire, Fire At Will, Clear Area, Cover Me, Defuse Bomb, Protect, Point. Row
 labels come from each character's multiplayer command record, not a replacement
 voice. Help literals are at `0x3e5f40..0x3e6070`. `FUN_0022fa90` and jump table
 `0x3e5d30` allow Defuse (46) only in game types 1/2 and Protect (47) only in 3/4.
-Both menu and server enforce this. **Independently reread.** The rework read the help literals again in the ELF's
+ **Independently reread.** The rework read the help literals again in the ELF's
 strings (file offsets 0x1fef40..0x1ff070, virtual 0x3e5f40..0x3e6070) and MESSAGES' "Custom Team Message 1..5"
 (0x1ff490..0x1ff550, virtual 0x3e6490..0x3e6550): `matchChat.ts` `TACTICAL_HELP`, `MESSAGE_HELP`. On main a row the
 game type refuses, a row whose recording the disc lacks and an empty message do nothing (no send, no sound).
 
 `FUN_0022fc00`, especially `0022fc80..0022fca8`, chooses same-team delivery for
 tactical and message commands; taunts take the opposing-team branch. Local echo
-is a separate original call. Custom messages are IDs 49-53. Sender identity,
-team, character and location come from the server; clients cannot select a target
-or impersonate another sender. Sender eligibility preserves the living-player
+is a separate original call. Custom messages are IDs 49-53.  Sender eligibility preserves the living-player
 Chat gate. No instant equipment changes or round-rule changes are introduced.
 Recipients have no new alive filter. Recorded lines use the existing original
 stream/range mapping and spatial playback; custom text is never spoken.
@@ -91,9 +89,7 @@ stream/range mapping and spatial playback; custom text is never spoken.
 Native team-message HUD colour 3 is `[64,128,64,100]` at `FUN_002b7530`, table
 `0x440ca0`; taunts retain colour 5. Circle tap/hold separation, Triangle-release
 back, 0.2-second directional repeat, 0.3-second reopen delay and per-node five
-second send cooldown use research 301's original readings. Repeated request IDs,
-extra fields, invalid command IDs, invalid slots and oversized text are rejected
-as modern transport safeguards. These are distinct from the original cooldown.
+second send cooldown use research 301's original readings. 
 
 `dlgNetLogin.rdr` initializes `MPLOCALSOP1..5` from HudCLOC 60757-60761, longevity
 PERSISTENT. This precedes `dlgSetSOP.rdr`, whose old 549/550/552/553 UIMn references
@@ -145,8 +141,7 @@ original page script; a parked row's value it moves has no effect.
 | HDD | Enabled/Disabled; initial Disabled | Parked: PS2 HDD/download system dependency |
 | Main Return / save prompt | Original apply/save chain | `StoreOptions` applies the valves to the globals the match reads; the original virtual-card save path |
 
-All these options are local presentation/controller settings; none grants the
-client authority over server rules. `global_valves.rdr` supplies persistent
+All these options are local presentation/controller settings. `global_valves.rdr` supplies persistent
 defaults, `FUN_0038a7a0` initializes live system tuners. Sliders use the original
 widget's two-percent track step and held repeat. `FUN_0027b420` initializes
 option drafts; `FUN_0027b960` stores confirmed valves. Subpage Triangle invokes
@@ -295,8 +290,7 @@ no replacement recording or spelling repair was introduced.
   taken. The menus' music follows MUSIC VOLUME live (a mix matrix on its voice, `MenuMusic.refreshVolume`), as the
   slider's music must while the page is open.
 - **Server.** `room.ts`'s `communication` routing is additive (protocol 10): server-authoritative, the sender's team
-  only (its echo among it), dead or alive; the game type's DEFUSE and PROTECT; the per-node delay, rising request ids
-  and the shape checks (`packages/central/test/communications.test.ts`).
+  only (its echo among it), dead or alive; the game type's DEFUSE and PROTECT; the per-node delay (`packages/central/test/communications.test.ts`).
 - **Not taken onto main.** The test room's ORIGINAL OPTIONS and SETUP MESSAGING buttons; the tester tooling (held
   off main, HUMAN_TASKS H124); RADIO and TEAMMATES' inspectable submenus (parked). The branch's manager handoff and
   playtest pages are folded into this note (§7, §8).
@@ -312,7 +306,7 @@ SOCOM II's manual, printed page 30, describes Chat > Teammates > selected player
 The labels are VOTE REMOVE / VOTE RETAIN (`FUN_0022f440` D:L81375-81396; research 179 section 6), the standing flag
 toggles (`FUN_0022f3c0` D:L81363-81370), and a player may vote living or dead -- no life test on its path: the row under TEAMMATES > PLAYER n (`FUN_00232bc0` D:L83607-83631; TEAMMATES carries no enable, D:L83793), its enable `FUN_0022f440` D:L81384-81396 (a teammate selected), the toggle `FUN_0022f3c0` D:L81363-81370, the target's count `FUN_002ba040` D:L159762-159767; the send `FUN_0030cef0` between them untraced; `FUN_0022f810` (D:L81519-81527) enables for a living actor, else, online, for a spectator, and gates only the NODEACTION ROOT, TAUNTS and RADIO roots (D:L83757, D:L83774, D:L83787) *(2026-10-17, AD-10, research 227 §2.9)*. (Was: "only a living player may vote (`FUN_0022f810` D:L81511-81526)", the misread.)
 The roster retains its existing same-team filter, including dead teammates. The node's existing five-second
-menu delay remains; the server adds no separate vote expiry or cooldown (research 263 section 5.2).
+menu delay remains.
 
 `NetPage.toggleVote` is shared with the developer K list, checks the current connection/life/roster at activation,
 and keeps the flag used by the menu caption. Fresh welcomes clear flags; resumed welcomes retain only current
@@ -360,10 +354,9 @@ Report what differs from the original; a difference is recorded for the owner, n
 |---|---|---|
 | UI_VAR_MODULE_TUNERS_READING | The system tuners a card's `CUIVarManager` module is read back for: persistent once their slider's `LONGEVITY PERSISTENT` spec adds them (R104.7, R104.9) | in code (`packages/ui/src/uiVars.ts`); confirmed in the code (`FUN_003724f0` D:L269307, `FUN_003857c0` D:L279438-279440); read back as reals clamped to [0, 1], any other record of a tuner skipped alone; OPT-03's run is the proven level |
 | OPTION_GLOBALS_BEYOND_THREE | Which globals `UIStoreOptions` changes beyond the three the match applies (the stereo mode's lost arguments, `FUN_00389c60`) | note only; the others are stored by name and applied nowhere (their rows are parked) |
-| LOOK_RATE_MAX_ADAPTATION | The room's bound on the normal view's turn (CTL.R2): the look law at the fastest settable gain (1.0), 3.44 rad/s yaw (3.285 degrees a tick) and 1.462 pitch, +54% a tick over RECRUIT's; the law and the gain's range are the original's (§10), one bound for every player is the room's | an adaptation, in code (`viewer/src/net/lookGate.ts`); research 223's room tolerances |
-| RUMBLE_OUTPUT_ADAPTATION | The pad's two motor bytes (`FUN_005929a0`) to the Gamepad's `vibrationActuator` 'dual-rumble': the large motor's strength / 255 as the strong magnitude, the small motor's on as the weak one; played on a change, renewed every few frames while it holds, reset at 0; never while VIBRATION is OFF (the setters write nothing then). *2026-10-23, B137 (the owner's report):* either browser form -- Firefox's `hapticActuators[0].pulse(value, duration)`, one motor, takes the stronger magnitude for the same hold and a pulse of 0 for the stop; a connected pad offering neither is said once on the console (`padActuator`) | an adaptation, in code (`viewer/src/rumble.ts`, CTL-2, B137) |
+| RUMBLE_OUTPUT_ADAPTATION | The pad's two motor bytes (`FUN_005929a0`) to the Gamepad's `vibrationActuator` 'dual-rumble': the large motor's strength / 255 as the strong magnitude, the small motor's on as the weak one; played on a change, renewed every few frames while it holds, reset at 0; never while VIBRATION is OFF (the setters write nothing then). *2026-10-23, B137 (the owner's report):* either browser form -- Firefox's `hapticActuators[0].pulse(value, duration)`, one motor, takes the stronger magnitude for the same hold and a pulse of 0 for the stop; a connected pad offering neither is said once on the console (`padActuator`). *2026-12-22, B068 (three players' reports, no pad or browser recorded):* the motors go to the pad the game reads (`notePadInPlay`, from `setupPad.ts` `GamePad.poll`), as the original's pad tick sends them to the port it has just read, once that port has answered its vibration profile (r0004 `FUN_002f7920` D4:L200028-200040, r0001 `CPad::Tick`, the twin unchanged: a reading, pending review) -- before, the first listed pad with an actuator, so an idle pad took them. The rest has no original: an actuator counts as a motor only where `effects` (else `canPlayEffectType`) says it plays 'dual-rumble', one that answers it cannot (NotSupportedError, or Chromium's resolved 'not-supported') is asked no more, and both are said as a pad without a motor is, on the console and on the Settings row; on a touch device whose pad in play has no motor the phone's own `navigator.vibrate` is on for the hold and off at the stop, with no strength (LATER 968). *2026-12-24:* a pad read that has no motor hands the rumble to the first other connected pad with one, v0.4.45's rule again (`rumblePads`); only where none has one is it said, and only then does the phone vibrate. The reason: Chrome on Windows is taken to give a DualSense no motor, and Steam or DS4Windows to show a virtual pad beside it that has one (read in Chromium's source, not measured); the price is that another person's idle pad may buzz. Not shown on a real pad or phone (H370) | an adaptation, in code (`viewer/src/rumble.ts`, CTL-2, B137, B068) |
 | SCOPE_PULSE_TIMER_READING | The scope's pulse's timer and phase (the kit's `+0x4c` / `+0x48`): no reset of them read, so kept across scopes, deaths and respawns | open -- in code (`viewer/src/rumble.ts`); settles with the kit's constructor and the respawn's path |
-| RUMBLE_MENU_STOP_READING | Which screens stop the motors and the pulse: the START menu's open (`FUN_00204a40`), the tactical map, `FUN_00228ee0` (its screen not read); the port, the START menu alone | open -- in code (`viewer/src/rumble.ts`, `matchFirearm.ts`) |
+| RUMBLE_MENU_STOP_READING | Which screens stop the motors and the pulse: the START menu's open (`FUN_00204a40`), the tactical map's (`FUN_0020a780`), the mission camera `FUN_00228ee0` (its scenes not read); the port, the START menu and, since HS-074 (2026-12-22), the tactical map | open -- in code (`viewer/src/rumble.ts`, `matchFirearm.ts`) |
 | SCREEN_ORIGIN_Y_LINES_PLACEHOLDER | The frame lines one step of `ScreenOriginY` moves the picture: DY counts raster lines (D:L304791), whether a line of the 448 frame or of one field (interlaced) is not read; 1 meanwhile. Settles: the GS manual's DY definition for interlaced frame mode, or a capture of the original with the origin moved | open -- in code (`viewer/src/screenOrigin.ts`); ledger, research 101 §4 |
 | SCREEN_ORIGIN_ADAPTATION | SCREEN POSITION's origin (`ScreenOriginX` / `ScreenOriginY` less 128, `SetScreenOrigin` `FUN_0027bf10` D:L125261-125278 and every `StoreOptions` D:L125255-125256) as a move of the drawn 640 x 448 frame inside the front end's and the match's canvases: X one frame pixel a step (a reading: DX in VCK, `DAT_004a4500` 4 in mode 0, the 448-line NTSC mode, `FUN_003b14a0` D:L305384; four VCK a pixel at 640; D:L304788-304790), Y `SCREEN_ORIGIN_Y_LINES_PLACEHOLDER` lines a step, at the drawn scale; the canvas has no GS DISPLAY | an adaptation, in code (`viewer/src/screenOrigin.ts`, `styles.css`, `frontEnd.ts`); the merge controller's call, 2026-10-23 |
 | SOUND_MODE_ADAPTATION | AUDIO's SOUND strip (Mono / Stereo / Dolby: `STEREO_CONTROLLER` 0 / 1 / 2) as the page's output: the original's `UIStoreOptions` hands it to the IOP's sound driver as mode 1 / 2 / 0 (`FUN_00340480` -> `FUN_0033f8b0` command 0xb, D:L125157-125165; Stereo's argument read at 0x27bae8), its mixing the IOP's own; the page mixes its whole output to one channel under Mono, two under Stereo and Dolby (no Pro Logic matrix in a browser) | an adaptation, in code (`viewer/src/audio.ts` `setSoundMode`, `frontEnd.ts`); the merge controller's call, 2026-10-23 |
@@ -403,9 +396,7 @@ shows with none stored, and a store after a discard sets the vars back to the st
 `OptionsCommands.store` is that store (`StoreOptions`, and the boot's in `viewer/src/frontEnd.ts`; CTL-1's review F2).
 
 **What the look does with them:** the full-push turn is `turn_maxrate` x the gain x 1.72 (`FUN_005966a0`; research 83),
-2.236 rad/s at RECRUIT's 0.65, at most 3.44 at the gain's 1.0 (SEAL, or the slider's top), x 1.538; the pitch 0.950 to
-1.462. **The room's bound** (`LOOK_RATE_MAX_ADAPTATION`, the merge controller's CTL.R2): the fastest of those, never a
-player's own setting; its cost is +54% a tick for every player (CTL.R2's row).
+2.236 rad/s at RECRUIT's 0.65, at most 3.44 at the gain's 1.0 (SEAL, or the slider's top), x 1.538; the pitch 0.950 to 1.462.
 
 **Built** (CTL-1, `agent/ctl-options-build`): `@s2u/ui` `stickTuners.ts` and `OptionsCommands.SetStickPreset`; the
 PRESETS strip and the three sliders out of `OPTIONS_PARKED_ROWS` (`OPTIONS_BUILT_ROWS`); `viewer/src/look.ts`
@@ -503,8 +494,8 @@ card's on `/testroom` too (`PlayOptions.vibration`). CONTROLLER OPTIONS' VIBRATI
 (`OPTIONS_BUILT_ROWS`; its scripts write `VIBRATION_CONTROLLER`), and the START menu's row is (D:L61794-61822:
 `FUN_00592be0(!DAT_00650698)`, the valve only where `FUN_00351ef0` finds it). **Not yet:** the death camera's pulse
 (`FUN_002980d0`: 0.2 s at 180, x 0.9 a beat; waits on the port's death camera states lining up with the original's); the Detonator's fire step (its
-record is read by `rdrGet`, not `throwableRecord`: its rumble not read); the tactical map's and `FUN_00228ee0`'s stops
-(`RUMBLE_MENU_STOP_READING`).
+record is read by `rdrGet`, not `throwableRecord`: its rumble not read); `FUN_00228ee0`'s stop
+(`RUMBLE_MENU_STOP_READING`; the tactical map's is built, HS-074, research 81 s18).
 **Owed:** the death camera's pulse; the pad's `+0xb4` / `+0xb5`
 to libpad's actuators (the transport). The browser's
 `vibrationActuator` 'dual-rumble' is the adaptation the build will use (the strength / 255 the strong motor, the small one

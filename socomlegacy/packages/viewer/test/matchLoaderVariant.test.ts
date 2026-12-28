@@ -14,6 +14,12 @@ import { GRADE_SIZE, PS2_UNITY, type VariantProfile } from '../src/variants/prof
  * diagnostic line (DAY-4's review F2). A plain load is the worker's map, untouched.
  */
 
+// A synthetic pin keeps the sound request test independent of the private map files.
+vi.mock('@s2u/archive/mapNames', async (original) => ({
+  ...await original<typeof import('@s2u/archive/mapNames')>(),
+  CROSSROADS_XMAS_REVISION: 'a'.repeat(64),
+}));
+
 /** The page's registry, replaced: the profiles this test builds by hand, by `STEM variant`. */
 const profiles = new Map<string, VariantProfile>();
 const asked: string[] = [];
@@ -68,7 +74,7 @@ async function answer(w: { asked: ViewerRequest[]; say: (m: unknown) => void }, 
   const load = mine.find((r) => r.kind === 'load')!;
   const play = mine.find((r) => r.kind === 'play')!;
   const before = w.asked.length;
-  w.say({ kind: 'map', id: load.id, map });
+  w.say({ kind: 'map', id: load.id, map, crossroadsXmasRevision: load.crossroadsXmasRevision });
   w.say({ kind: 'play', id: play.id, data: null });
   await flush();
   const later = w.asked.slice(before);
@@ -84,6 +90,27 @@ const SOURCE = { kind: 'http', baseUrl: '/maps' } as never;
 const OPTIONS = { serialWorkerRequests: false, releaseWorkerAfterLoad: false, cancelSupersededLoads: false };
 
 afterEach(() => { profiles.clear(); asked.length = 0; vi.restoreAllMocks(); });
+
+it('requests snow floors for the decoded Christmas map and drops them on a return to regular MP72', async () => {
+  const { made, make } = fakeWorkers();
+  const loader = matchLoader(SOURCE, make, OPTIONS);
+  try {
+    const loading = loader.load('mp72', 'xmas');
+    const w = made[0]!;
+    await answer(w, { ...baseMap('MP72'), snowFootsteps: new Float32Array([0, 0, 0, 0, 0, 1, 1, 0, 0, 1]) });
+    await loading;
+    const sound = w.asked.find((r) => r.kind === 'sound');
+    expect(sound?.lend).toEqual([{ from: 'MP82', names: ['.STEP_SNOW', '.STEALTH_SNOW', '.CRAWL_SNOW', '.SNOW_JUMP'] }]);
+    expect(sound).not.toHaveProperty('surfaces');
+    const from = w.asked.length;
+    const plain = loader.load('mp72');
+    await answer(w, baseMap('MP72'), from);
+    await plain;
+    const regular = w.asked.slice(from).find((r) => r.kind === 'sound');
+    expect(regular).toBeDefined();
+    expect(regular).not.toHaveProperty('lend');
+  } finally { loader.dispose(); }
+});
 
 describe('DAY-8: the match loader applies the told variant (a browser adaptation)', () => {
   it("a 'day' load returns the variant's colours and the night off", async () => {

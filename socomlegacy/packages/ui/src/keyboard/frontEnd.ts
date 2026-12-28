@@ -8,7 +8,8 @@ import type { FrontEndMachine } from '../screens/frontEndMachine';
 import type { TextFace } from '../text/face';
 import type { UiCommandHandler, UiCommandHost } from '../uiCommands';
 import { UiVarManager } from '../uiVars';
-import type { WidgetPad } from '../widgets/pad';
+import { DIALOG_BUTTONS } from '../dialog';
+import { PAD, STICK, type WidgetPad } from '../widgets/pad';
 import { SKB_ARGUMENT_VAR, decodeTextInput } from './textInput';
 import { SoftKeyboard } from './softKeyboard';
 import type { SoftKeyboardParams } from './params';
@@ -48,9 +49,21 @@ const NO_PARAMS: SoftKeyboardParams = {
   layouts: [],
 };
 
+/** `SoftKeyboardFrontEnd.shelved`'s pad: CIRCLE (ENTER), TRIANGLE (cancel) and SQUARE (delete) as they are, every other button up, the stick centred. */
+const shelvedPad = (pad: WidgetPad): WidgetPad => {
+  const kept = [DIALOG_BUTTONS['CIRCLE'], DIALOG_BUTTONS['TRIANGLE'], DIALOG_BUTTONS['SQUARE']];
+  return { bytes: pad.bytes.map((b, code) => (kept.includes(code) ? b : PAD.UP)), stick: STICK.CENTRED };
+};
+
 export class SoftKeyboardFrontEnd implements MenuSoftKeyboard {
   readonly keyboard: SoftKeyboard;
   readonly uiVars: UiVarManager;
+  /**
+   * SKB_DEVICE_EDIT_ADAPTATION (a browser adaptation): the page types this text on the device's own keyboard, so the
+   * game's is up -- its text, caps, events and valves as ever -- but not drawn, and what would press its unseen keys (a
+   * tap, CROSS, the directions) does nothing. CIRCLE, TRIANGLE and SQUARE act as ever. The page sets it.
+   */
+  shelved = false;
   /** The page's USB queue (`FUN_002dbd90`); none until the page connects one. */
   usbKey: (() => UsbKey | null) | null = null;
 
@@ -98,7 +111,10 @@ export class SoftKeyboardFrontEnd implements MenuSoftKeyboard {
   };
 
   /** The dispatch's step 2 (`FUN_0038dc00`): true when a keyboard is up and took the pad. */
-  input = (pad: WidgetPad): boolean => this.keyboard.input(pad);
+  input = (pad: WidgetPad): boolean => this.keyboard.input(this.shelved ? shelvedPad(pad) : pad);
+
+  /** The title line as drawn (the purpose, or the mode's), its caption text looked up. */
+  get titleText(): string { return this.o.locText?.(this.keyboard.title) ?? this.keyboard.title; }
 
   /**
    * The screen showing (its built dialog's design, one object for as long as it shows) when it has an EVENT binding of
@@ -113,14 +129,14 @@ export class SoftKeyboardFrontEnd implements MenuSoftKeyboard {
   };
 
   /** A tap (`SKB_TOUCH_READING`). */
-  tap = (x: number, y: number): 'key' | 'lost' | 'none' => this.keyboard.tap(x, y);
+  tap = (x: number, y: number): 'key' | 'lost' | 'none' => this.shelved ? (this.keyboard.isOpen ? 'lost' : 'none') : this.keyboard.tap(x, y);
 
   /** A8 (`FUN_0038d8f0`). */
   tick = (step: number, popupHidden: boolean): void => { this.keyboard.tick(step, popupHidden); };
 
   /** The draw over a screen's list (`AllSkbsRoot` over the screen): wraps the machine's other `draw`. */
   drawOver(inner: (screen: UiScreen, items: UiDrawItem[]) => UiDrawItem[]): (screen: UiScreen, items: UiDrawItem[]) => UiDrawItem[] {
-    return (screen, items) => [...inner(screen, items), ...this.keyboard.draw()];
+    return (screen, items) => [...inner(screen, items), ...(this.shelved ? [] : this.keyboard.draw())];
   }
 
   /** Row 18 in PLAT-08's table and the menu input's step 2 and taps. */

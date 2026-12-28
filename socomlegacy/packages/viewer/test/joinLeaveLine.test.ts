@@ -329,3 +329,229 @@ describe('JOIN-LEAVE-LINE: a reconnect seated afresh under a new id is no leave 
     expect(posted).toEqual(['Machete has left the game.', 'Machete has joined the game.']);
   });
 });
+
+describe("JOIN-LINE-IN-GAME: a seat in the game's lobby, not loaded, is not in the game (the developer's report, 2026-12-08)", () => {
+  const marked = (id: number, name: string): JoinLeaveSeat => seat(id, name, { awaitingLoad: true });
+
+  it('a marked join posts nothing until a score lists the seat unmarked (its load); then its line, once', () => {
+    const { l, posted, run } = lines();
+    l.joined(marked(5, 'Vandal'), ON);
+    l.score([{ id: 5, awaitingLoad: true }], ON);
+    run(HOLD * 4);
+    expect(posted).toEqual([]);
+    l.score([{ id: 5 }], ON);
+    l.score([{ id: 5 }], ON);
+    expect(posted).toEqual(['Vandal has joined the game.']);
+  });
+
+  it('a marked join that leaves before its load: neither line', () => {
+    const { l, posted, run } = lines();
+    l.joined(marked(5, 'Vandal'), ON);
+    l.score([{ id: 5, awaitingLoad: true }], ON);
+    l.left(held(5, 'Vandal'));
+    run(HOLD * 4);
+    l.score([], ON);
+    expect(posted).toEqual([]);
+  });
+
+  it('a seat the welcome listed still marked (a score row alone): its leave posts nothing, its load no join', () => {
+    const { l, posted, run } = lines();
+    l.score([{ id: 5, awaitingLoad: true }, { id: 6, awaitingLoad: true }, { id: 7 }], ON);
+    l.left(held(5, 'Vandal'));
+    run(HOLD * 4);
+    l.score([{ id: 6 }, { id: 7 }], ON);
+    expect(posted).toEqual([]);
+    l.left(held(6, 'Sabre'));                                         // loaded since: in the game, his leave is named
+    run(HOLD * 2);
+    expect(posted).toEqual(['Sabre has left the game.']);
+  });
+
+  it('loaded once the match is over: no join line', () => {
+    const { l, posted } = lines();
+    l.joined(marked(5, 'Vandal'), ON);
+    l.score([{ id: 5 }], WAITING);
+    l.score([{ id: 5 }], ON);
+    expect(posted).toEqual([]);
+  });
+
+  it("an unmarked join (a watcher seated from the queue, already loaded; an older room) posts at once, as before", () => {
+    const { l, posted } = lines();
+    l.joined(seat(5, 'Vandal'), ON);
+    expect(posted).toEqual(['Vandal has joined the game.']);
+  });
+
+  it("a takeover (`from`) of a seat not in the game keeps it not in the game under the new id: the line at its load", () => {
+    const { l, posted } = lines();
+    l.joined(marked(5, 'Vandal'), ON);
+    l.left(held(5, 'Vandal'));
+    l.joined(marked(9, 'Vandal'), ON);
+    expect(posted).toEqual([]);
+    const t = lines();
+    t.l.joined(marked(5, 'Vandal'), ON);
+    t.l.joined(seat(9, 'Vandal', { from: 5 }), ON);
+    t.l.score([{ id: 9 }], ON);
+    expect(t.posted).toEqual(['Vandal has joined the game.']);
+  });
+});
+
+/**
+ * The review of #1057 (both readers, 2026-12-10; FIX BEFORE LANDING 1): a takeover while loading lost the join line for
+ * good. The room's takeover is `left` of the old id, then `joined` of the new one carrying `from` (net `src/net/lobby.ts`
+ * `Lobby.rekey`), and the `left` came first: it forgot the seat not in the game, so the `joined` `from` it had nothing to
+ * hand on and the load posted no line. The PR's own case left the `left` out.
+ */
+describe("JOIN-LINE-IN-GAME: a takeover while loading, as the room sends it (`left` of the old id first)", () => {
+  const marked = (id: number, name: string, over: Partial<JoinLeaveSeat> = {}): JoinLeaveSeat => seat(id, name, { awaitingLoad: true, ...over });
+
+  it('`left` of the old id, then `joined` `from` it: the seat is still not in the game under the new id -- the line at its load, once', () => {
+    const { l, posted, run } = lines();
+    l.joined(marked(5, 'Vandal'), ON);
+    l.left(held(5, 'Vandal'));
+    l.joined(marked(9, 'Vandal', { from: 5, seated: false }), ON);
+    run(HOLD * 4);
+    expect(posted).toEqual([]);
+    l.score([{ id: 9, awaitingLoad: true }], ON);
+    expect(posted).toEqual([]);
+    l.score([{ id: 9 }], ON);
+    l.score([{ id: 9 }], ON);
+    expect(posted).toEqual(['Vandal has joined the game.']);
+  });
+
+  it('the takeover\'s `joined` unmarked (an older room\'s): the seat handed on all the same, its line at the load', () => {
+    const { l, posted } = lines();
+    l.joined(marked(5, 'Vandal'), ON);
+    l.left(held(5, 'Vandal'));
+    l.joined(seat(9, 'Vandal', { from: 5 }), ON);
+    expect(posted).toEqual([]);
+    l.score([{ id: 9 }], ON);
+    expect(posted).toEqual(['Vandal has joined the game.']);
+  });
+
+  it('a seat not in the game that leaves and is not taken over inside the hold: neither line, and a later `from` it hands on nothing', () => {
+    const { l, posted, run } = lines();
+    l.joined(marked(5, 'Vandal'), ON);
+    l.left(held(5, 'Vandal'));
+    run(HOLD * 4);
+    l.joined(seat(9, 'Vandal', { from: 5 }), ON);
+    l.score([{ id: 9 }], ON);
+    run(HOLD * 4);
+    expect(posted).toEqual([]);
+  });
+
+  it('a new welcome drops a seat not in the game that has left: a `from` it after the welcome hands on nothing', () => {
+    const { l, posted } = lines();
+    l.joined(marked(5, 'Vandal'), ON);
+    l.left(held(5, 'Vandal'));
+    l.clear();
+    l.joined(seat(9, 'Vandal', { from: 5 }), ON);
+    l.score([{ id: 9 }], ON);
+    expect(posted).toEqual([]);
+  });
+
+  // The review of land-1057 (both readers, 2026-12-11; FIX BEFORE LANDING): the takeover may rename the seat (match
+  // `src/room.ts` `takeOver` -> `Lobby.renameIfFree`), and its `joined` carries the member's name after it
+  // (`broadcastChanges`): the line at the load is the incoming seat's name, not the old one.
+  it('a takeover under a NEW name while loading: one line at the load, under the new name', () => {
+    const { l, posted, run } = lines();
+    l.joined(marked(5, 'Vandal'), ON);
+    l.left(held(5, 'Vandal'));
+    l.joined(marked(9, 'Sabre', { from: 5 }), ON);
+    run(HOLD * 4);
+    expect(posted).toEqual([]);
+    l.score([{ id: 9 }], ON);
+    l.score([{ id: 9 }], ON);
+    expect(posted).toEqual(['Sabre has joined the game.']);
+  });
+
+  it("a replay of it: the takeover under the new name, the roster's unmarked repeat of the new seat, then the load -- the line once, new name", () => {
+    const { l, posted, run } = lines();
+    l.joined(marked(5, 'Vandal'), ON);
+    l.joined(held(5, 'Vandal'), ON);                                   // the roster record after the marked `joined`
+    l.left(held(5, 'Vandal'));
+    l.joined(marked(9, 'Sabre', { from: 5 }), ON);
+    l.left(seat(5, 'Vandal'));                                         // the next roster record: the old id gone (not held)
+    l.joined(held(9, 'Sabre'), ON);                                    // ... and the new seat, unmarked, held under its name
+    run(HOLD * 4);
+    expect(posted).toEqual([]);
+    l.score([{ id: 9 }], ON);
+    l.score([{ id: 9 }], ON);
+    expect(posted).toEqual(['Sabre has joined the game.']);
+  });
+});
+
+/**
+ * The review of land-1057 (both readers, 2026-12-11; FIX BEFORE LANDING): a seat still waiting for its load may be renamed
+ * (the room's `renamed`: a rename, or a takeover's `Lobby.renameIfFree`). The page tells the lines (`renamed`), so the
+ * line at the load carries the name the seat has then. A rename posts nothing by itself.
+ */
+describe("JOIN-LINE-IN-GAME: a seat waiting for its load, renamed, is named at the load by its new name", () => {
+  const marked = (id: number, name: string): JoinLeaveSeat => seat(id, name, { awaitingLoad: true });
+
+  it('a `renamed` of a seat not in the game: nothing then, and its line at the load under the new name, once', () => {
+    const { l, posted, run } = lines();
+    l.joined(marked(5, 'Vandal'), ON);
+    l.renamed(5, 'Sabre');
+    run(HOLD * 4);
+    expect(posted).toEqual([]);
+    l.score([{ id: 5 }], ON);
+    l.score([{ id: 5 }], ON);
+    expect(posted).toEqual(['Sabre has joined the game.']);
+  });
+
+  it('a `renamed` of a seat that is not waiting changes nothing: no line, no seat held for a load, a held leave as it was', () => {
+    const { l, posted, run } = lines();
+    l.joined(seat(2, 'Machete'), ON);                                  // in the game: named at once
+    l.renamed(2, 'Wardog');
+    l.renamed(6, 'Orion');                                             // a seat the lines never heard of
+    l.score([{ id: 2 }, { id: 6 }], ON);
+    run(HOLD * 4);
+    expect(posted).toEqual(['Machete has joined the game.']);
+    l.left(held(3, 'Kahuna'));
+    l.renamed(3, 'Orion');
+    run(HOLD * 2);
+    expect(posted).toEqual(['Machete has joined the game.', 'Kahuna has left the game.']);
+  });
+});
+
+/**
+ * The review of #1057 (both readers, 2026-12-10; FIX BEFORE LANDING 2): a replay dropped the held join line. A recording
+ * holds the room's marked `joined` and, after it, the roster record the room writes at the same change; the replay
+ * client tells the page that roster again as `joined` (`../src/replay/replayClient` `rosterTo`), with no mark. The page
+ * already holds the seat, under that name: the repeat is no load, and the line still waits for the score's.
+ */
+describe("JOIN-LINE-IN-GAME: a repeat of a seat not in the game, with no mark, is no load (a replay's roster record)", () => {
+  const marked = (id: number, name: string): JoinLeaveSeat => seat(id, name, { awaitingLoad: true });
+
+  it('the marked `joined`, then the same seat told again unmarked (held, the same name): the line at the load, once', () => {
+    const { l, posted, run } = lines();
+    l.joined(marked(5, 'Vandal'), ON);
+    l.joined(held(5, 'Vandal'), ON);
+    run(HOLD * 4);
+    l.score([{ id: 5, awaitingLoad: true }], ON);
+    expect(posted).toEqual([]);
+    l.score([{ id: 5 }], ON);
+    l.score([{ id: 5 }], ON);
+    expect(posted).toEqual(['Vandal has joined the game.']);
+  });
+
+  it('a seat moved while not in the game (`left`, then `joined` again with the mark) still waits for the load', () => {
+    const { l, posted, run } = lines();
+    l.joined(marked(5, 'Vandal'), ON);
+    l.left(held(5, 'Vandal'));
+    l.joined(marked(5, 'Vandal'), ON);
+    l.joined(held(5, 'Vandal'), ON);                                   // the replay's roster record, after the move
+    run(HOLD * 4);
+    expect(posted).toEqual([]);
+    l.score([{ id: 5 }], ON);
+    expect(posted).toEqual(['Vandal has joined the game.']);
+  });
+
+  it('a seat the page did not hold (not seated, or another name) told unmarked is a join, as before', () => {
+    const { l, posted } = lines();
+    l.joined(marked(5, 'Vandal'), ON);
+    l.joined(seat(5, 'Vandal'), ON);                                   // not held: the room's own unmarked join
+    expect(posted).toEqual(['Vandal has joined the game.']);
+    l.score([{ id: 5 }], ON);
+    expect(posted).toEqual(['Vandal has joined the game.']);
+  });
+});

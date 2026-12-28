@@ -18,7 +18,9 @@ describe('LATER 76: the round line and the DEV key path ask one ARMORY predicate
   });
 
   it('the round text line\'s menu asks it, not the ARMORY\'s open alone', () => {
-    const mount = main.split('\n').find((l) => l.startsWith('mountRoundTextLine({'))!;
+    const lines = main.split('\n').filter(l => l.startsWith('const typed = mountRoundTextLine({'));
+    expect(lines).toHaveLength(1);
+    const mount = lines[0]!;
     expect(mount).toMatch(/menu: \(\) => armoryTakesKeys\(\) \|\| exchange\.isOpen\(\)/);
     expect(mount).not.toMatch(/menu: \(\) => armory\.isOpen\(\)/);
   });

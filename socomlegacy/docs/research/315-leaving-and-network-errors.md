@@ -16,7 +16,7 @@
   node, no browser). Nothing here is measured on the original running -- ONL-32's captures are the proven level.
 - Stands on research [266](266-the-chat-panels.md) (§8.10 ABORT and `dlgNetAbort.rdr`, §8.10.5
   `MATCH_ABORT_OTHERS_READING`), [263](263-chat-the-ignore-list-and-moderation.md) (§5.2 the vote kick's point,
-  `VOTE_KICK_POINT_READING`), [264](264-the-results-path-and-the-ladders-guards.md) (§4.2 VOTE ALL, the spectators'
+  `VOTE_KICK_POINT_READING`), 264 (§4.2 VOTE ALL, the spectators'
   eject), [231](231-the-join-as-built.md) (§5 the abandon as built, PF-27), [166](166-the-loading-screen-from-the-lobby-to-the-match.md)
   (§4 the load state's way back, `MATCH_NET_ERROR_DIALOG_READING`), [165](165-the-game-lobby-to-the-launch.md) (§3 the
   game socket's closes, R165.8), [159](159-the-bridge-to-the-match-start.md) (§2 the host handed on, §8 the dialogs'
@@ -159,7 +159,8 @@ original as read:
   seated player's console, +0xcc clear, only refreshes the game's record
   (`FUN_002c00f0`, the master's). So the 266 §8.10.5 conflict leans to MATCH-02's reading: in a round, a leave that
   leaves two players shows **no** #528 on their consoles. What the round does then -- a side emptied, or two left -- is
-  not read (the mission's win test with an empty side; `CLASSIC_WAITING_PLACEHOLDER` is the room's stand-in).
+  not read (the mission's win test with an empty side; `CLASSIC_WAITING_PLACEHOLDER` is the room's stand-in). *2026-12-22: read
+  for a side emptied before and after the round's decision, §19.*
 - `FUN_002c4500`'s empty sides with spectators: only the session master switches (`DAT_0045a0c0`, D:L165674-165675);
   what the spectators then see (the master's leave, a migration to one of them, or `dlgNetAbandoned` by another path) is
   not read. The port abandons for everyone on a side emptied.
@@ -194,7 +195,7 @@ that would say (`NET_ERRNO_DISCONNECTED_READING`'s "writer not read" narrowed to
 
 **The port** writes 32 in one place: the GAME LOBBY's `seatEnded` for every close but 4007 (`gameLobbyCommands.ts`
 :985). In the load and the match nothing writes it (but `seatEnded` writes it as a PERM valve, `gameLobbyCommands.ts`
-:532-536, and whether REBOOT clears it is not read -- an earlier lobby close may leave 32 behind; E2 and E4's tests
+:532-536, and a relaunch clears it since 2026-12-22 (research 379 section 3) -- an earlier lobby close may leave 32 behind until then; E2 and E4's tests
 state the valve's starting value), so `dlgNetError.rdr` takes the not-32 branch -- "You have been
 disconnected from SOCOM II Online." and SOCOM II ONLINE -- while the page names that same end #365 (`GAME_SOCKET_CLOSED_DIALOG_READING`),
 which is the GAME LOBBY's `OnNetError` caption (P:L7796), not `dlgNetError.rdr`'s -- online the two branches show the
@@ -351,11 +352,14 @@ Proposed for ONL-22; none is in code yet, so each is *note only* until the build
 | `LATE_SCREENS_OPEN_READING` (viewer `lobbyMatch.ts`) | `'a late console\'s screens open at its own level start: the later of the room\'s open and the match shown'` | each screen's `TimeoutMonitor` from its ONSTART (P:L13474, P:L13936, P:L14371); a client opens the screens when its Mission tick finds the host's told +0x113 at 4 or 6 (`FUN_002aa490` D:L151127-151135, the exit state 0x4086c8; the task registered at D:L152101), so a late console still loading opens them at its level start; a load completing with the host at 6 opens none -- W6 leaves for `dlgNetAbandoned.rdr` (LATER 241, §15); one completing at 4 opens ROUND COMPLETE at its level start (its first Mission tick, D:L151127-151135), and the page draws it from there (LATER 74, §16) | ONL-32's capture of a late joiner loading in during the round screens (which screen it opens, when its `dlgNetError.rdr` comes) | in code (AD-12, 2026-10-17; §13; reading, pending review) |
 | `LATE_RETURN_RECORD_UPDATE_READING` (viewer `lobbyMatch.ts`) | `'any gameLobby view after the returned view is a record update: dlgNetAbandoned.rdr at the load\'s end; none, dlgNetError.rdr'` | which of W5 and W6 (§12.1) ends a late console's load when its host returned during it: the original decides at run time by whether a record update (`FUN_002c0850` D:L163415-163416, the master's +0x112 reset to 1 by `FUN_002aa490` D:L151123-151126) came before the load's end; the page counts the room's next `gameLobby` view (central `bridge.ts` `tell`, match `game.ts` `tell`; a refused request elsewhere re-sends it unchanged) as that update; a load ended before the return is W6 (the review's F1). Not read: the master's publishing cadence against the room's; a relaunch's view during the load (the told state 2..5), taken as an update; W6's operands +0xb0 at least 0 (D:L55732-55733, `LOAD_NET_HOLD_READING`) and the session's join (`FUN_002b83e0` D:L55718-55721) | ONL-32's capture of a late joiner loading at a game's end, with and without a lobby change during its load | in code (LATER 238, 2026-10-21; §14; reading, pending review) |
 | `ABANDON_LATE_JOINER_READING` (proposed: server `bridge.ts`, beside `ABANDON_BELOW_PLAYERS_READING`) | `'the below-three #528 is a late joiner\'s (+0xcc, late_joiner); a seated console refreshes the record'` | `FUN_002bc530` D:L161134-161141 under +0xcc, written by `FUN_002a7340` (D:L149273-149280); the load state's #528 (D:L55730-55745); #528's words; the round's outcome with a side emptied or two players left is unread | a read of the mission's win test with an empty side; ONL-32's capture B (owner list 5: a 2v1 with one leaving; players all leaving while spectators watch) | in code (NU-17, 2026-10-15: server `bridge.ts`, `GameBridge.leave` and the seat's `late` flag; §12; reading, pending review) -- was *note only* (proposed) |
+| `DECIDED_SIDE_EMPTIED_READING` (match `gameRules.ts`; LATER 3320, 2026-12-22) | `'the result stands'` | a side that empties after its round is decided, in the hold or on the result screens, does not abandon the match before the next round's start (§19) | a capture of two consoles: the last enemy killed, the losing one quits within 20 s, then the same with the host quitting | in code; reading, pending review |
 | `NETEND_DIAG_ADAPTATION` (viewer `net/netEndDiag.ts`; LATER 62, 2026-11-19) | `"a match's network-ended return told to the page's beacon as a netend diagnostic, fixed fields only"` | a browser adaptation, a release-build instrument with no original: `LobbyMatch`'s non-`match-over` return also beacons a `netend` diagnostic row (the return's `why`, the deciding call site, the socket's state and close code before the return closed it, the phase, the late flag, the time since the level showed) -- no seat id, name, account, ticket, URL or free text; never an error, so never in central's `/metrics`; changes nothing the game does | nothing in the original to settle: kept while LATER 62's cause is open | adaptation |
 | `NETEND_DIAGS_PER_LOAD_ADAPTATION` (viewer `net/netEndDiag.ts`; LATER 62) | `3` | the most `netend` rows a page load sends, inside the beacon's own diagnostic budget | as above | adaptation |
+| `EMPTY_SIDE_ENDS_AT_LOAD_CEILING_ADAPTATION` (match `room.ts`; the main controller's word, 2026-12-24) | `true`: a side whose only players are lost while the match loads is waited for until the load's own ceiling (`LOAD_BARRIER_TIMEOUT_PLACEHOLDER`, 90 s from the launch; from the return, for one who was back), then the match is abandoned; the 180 s of a running match untouched | ours, a product adaptation, no original for a held seat; match `emptySideLoadWait.test.ts` | -- | -- |
 | `LOAD_DIAG_ADAPTATION` (viewer `net/loadDiag.ts`; LATER 753, 2026-11-19) | `"a late seat's slow load told to the page's beacon as a loaddiag diagnostic, numbers and flags only"` | a browser adaptation, a release-build instrument with no original: a late seat's load of `LOAD_DIAG_LATE_MS_ADAPTATION` or longer is told once a page load as a `loaddiag` row (assets ms, load ms, the bound hit, failed, prepared; the beacon's context adds release, backend, adapter and map) -- no personal data; never an error, so never in central's `/metrics`; changes nothing the game does | nothing in the original to settle: kept while LATER 753's late-join load time is unmeasured | adaptation |
 | `LOAD_DIAG_LATE_MS_ADAPTATION` (viewer `net/loadDiag.ts`; LATER 753) | `30_000` | a late seat's load this long or longer (ms, its hand-off to the load's end) is told | as above | adaptation |
-| `LOBBY_PARK_MS_ADAPTATION` (match `room.ts`; LATER 752, the controller's ruling 2026-11-19, option A) | `30_000` | a labelled adaptation of our reconnect (NET-RES), no original (a lost console is a leave, `KEPT_RECONNECT_READING`): a GAME lobby's seat (`RoomOptions.lobbyPark`, set by the game lobbies, match `game.ts` and central `bridge.ts` -- a Forge lobby, the tools' rooms and the test room never park) whose socket closes unannounced before its launch is held 30 s from its last frame, so a member back across the launch is the takeover (place, side, row kept), not a seat in progress; a parked host keeps the role up to the bound (named for the owner, who may shorten it) | nothing in the original to settle; the owner's word on the bound | adaptation |
+| `LOBBY_PARK_MS_ADAPTATION` (match `room.ts`; LATER 752, the controller's ruling 2026-11-19, option A) | `30_000` | a labelled adaptation of our reconnect (NET-RES), no original (a lost console is a leave, `KEPT_RECONNECT_READING`): a GAME lobby's seat (`RoomOptions.lobbyPark`, set by the game lobbies, match `game.ts` and central `bridge.ts` -- a Forge lobby, the tools' rooms and the test room never park) whose socket closes unannounced before its launch is held 30 s from that close, so a member back across the launch is the takeover (place, side, row kept), not a seat in progress; a parked host keeps the role up to the bound (named for the owner, who may shorten it) | nothing in the original to settle; the owner's word on the bound | adaptation |
+| `HELD_SIDE_STARTS_NOTHING_ADAPTATION` (match `gameLobby.ts`; the main controller's word, 2026-12-24) | `true`: no match starts while a side has nobody but held seats: START is refused, a countdown that runs out is called off, everybody READY launches nothing until somebody of that side is back | ours, a product adaptation beside `FUN_002c3cf0`, whose seats are never held; match `heldSideStartsNothing.test.ts` | -- | -- |
 | `NET_ENDING_TEXTS_ADAPTATION` (viewer `net/netEnding.ts`; LATER 359b, NET-RES-3) | the eight endings' lines (lost, rate, replaced, seat-freed, removed, room-failed, server-update, idle), drafts (the net-resilience plan's Log) | **an intended divergence under OT.R77**, no original: the #365 popup's text (the lobby's `OnNetError`) and `dlgNetError.rdr`'s errno-32 'You' popup in a match name what ended the seat while an ending is set; #528, #539, #529 and the untouched popups the original's | the owner's wording (each a string) | adaptation, in code |
 | `DOOR_RELAY_PATH_ADAPTATION` (viewer `net/doorRoute.ts`; the door relay, the owner 2026-11-21, in place of v0.4.28's Cloudflare-twin suffix of PR #837) | `'/door'` | a browser adaptation with no original: a host's door is dialled by its direct name, and after a ping of it fails outright (a filter's block server refusing HTTPS) through the page's own hostname, `<page origin>/door/<host label>/<ping, g/<id> or r/MP<n>/classic>`, which the hostname's Worker (`deploy/pages/worker.js` `DOOR_RELAY_PREFIX`) passes to the same door; a relayed ping that fails or answers other than 204 flips back to direct; nothing the game does changes | nothing in the original; kept while players' filters block the hosts' names | adaptation |
 
@@ -373,7 +377,7 @@ The names this note leans on are each listed, retired or *note only*, where they
 - **Captions to dump** (`tools/dump-online-dialogs.ts --dialog dlgNetError.rdr`; `parseLocTable` over UIMNLOC): the
   reader's confirmation of §2's texts, #364's and #366's shared strings, `dlgNetError`'s three literals; who uses #548
   (`tools/dump-dialogs.ts --msg-users 548`).
-- **Not read here**: the network library's codes behind `mp_net_errno` (which is 32); `FUN_002a45f0`'s callers through
+- **Not read here**: the network library's codes behind `mp_net_errno` (which is 32; read since, §18); `FUN_002a45f0`'s callers through
   its hook; what a round does with a side emptied or two players left, and what spectators see after the master's
   `FUN_002c4500` switch (§3.3); `CheckTeamStatus`'s original test (`FUN_002772c0`); how long a buttonless popup shows
   before a switch.
@@ -914,3 +918,68 @@ late; during the match (a round's result included) and for an abandon mid-match 
 told 6 whose socket has already dropped has no client to keep and takes §15's exit unchanged. Pinned by unit tests
 (`lobbyMatch.test.ts` "OT.R122", `gameLobbyScreen.test.ts` "OT.R122", match `matchGame.test.ts` and central
 `bridge.test.ts` "OT.R122"); no capture, no browser run.
+
+## 18. What a dropped game writes in r0004 (2026-12-22): 12 or 35 by reading; 32 is a missing cipher
+
+Source inspection only; nothing was run. This answers §3.5's and §8's "which failure is 32 is not read".
+
+- **The writer** (reading, pending review). r0004's twin of `FUN_002f4090` is `FUN_003112c0` (D4:L214981-215037). A nonzero
+  code is stored in `mp_net_errno`; then MP_MEDIUS_ERROR is posted with text 1067, "Disconnected from Game", while the
+  lobby's state byte (`+0x60`) is 0x11, and 1068, "Disconnected from Network", in any other state. Outside states 0x11 and
+  0x0b it also closes the lobby.
+- **The codes** (reading, pending review). The code is what the network library's per-frame update returns
+  (`FUN_0032af30` D4:L231260-231325). A failed receive on a socket is the message library's 6 (`FUN_0063ff38`
+  D4:L592552), which its table at 0x663cf0 maps to **35**. A failed send is stored for its connection (`FUN_0061dbe0`
+  D4:L567227-567240) and read back as **12** (`FUN_00623470` D4:L570954). **32** comes only from the message library's
+  0x1b and 0x1c, a missing cipher state or key. The table's targets were decoded from the r0004 image for the atlas
+  (`docs/atlas/readings/r0004-login-disconnect-paths.md` section 7), not again here.
+- **The other callers** (reading, pending review). The code can also come from `FUN_0032aee0`'s own poll (D4:L231252), as a
+  fixed 0x14d (D4:L231150), as the library's stored error when its connection poll is negative (D4:L231284-231286), and
+  from `FUN_00311470`, which reboots at once after writing it (D4:L215049-215050). None was followed to a 32; that no other
+  path gives one is not proved.
+- **Not read.** Which of 12 and 35 a real drop gives: whichever fails first. The handler of state 0x11 is not in the
+  export; that it is the state of a joined game rests on research 165. A cable pull in a game lobby on the emulator,
+  with `mp_net_errno` read, would settle both.
+- **What the scripts test** (reading). Only whether the code is 32 (P:L7795, P:L7805, P:L12277). So in the original a drop
+  in the GAME LOBBY shows the message with the BRIEFING ROOM button and goes there, and a drop in a match shows a popup
+  with no button and goes to SOCOM II ONLINE.
+- **The port does not follow this.** The owner's answer of 2026-12-19 on r0004's link-loss handling, "Leave it out", given
+  in the main controller's seat (the ledger's row r0004:0x0030c620 is closed with it), leaves our own connection-lost
+  handling in place: every such close still writes 32 (`NET_ERRNO_DISCONNECTED_READING`,
+  `NET_ERRNO_BY_CLOSE_READING`), shows the reason and offers MAIN MENU.
+
+## 19. LATER 3320 (2026-12-22): a side that empties before, and after, the round is decided
+
+Reading, pending review: r0004's code and MP51's `objectives` script off the disc; the other maps' scripts were not opened
+for it, and no capture shows it.
+
+- **Before the decision a leave is an ordinary elimination.** The leaver is taken off his side and the living are counted
+  again (`FUN_0059f3b0` D4:L496545 -> `FUN_002b3db0` D4:L164155; online on the host alone, D4:L164171). The script tests
+  `aiteam_08 == 0` or `aiteam_00 == 0` from 15 s in (research 91 §2.1); it does not ask how the side emptied. The port
+  abandons there instead (`ABANDON_TRIGGER_READING`), unchanged: the owner's question (H542).
+- **After it, a leave changes nothing.** The branch of `start` that wins stops `mission_timer`, adds the win, sets
+  `mp_winner`, posts its lines, waits 2 s, calls `success` or `failure` (WAIT 20, `round_count`, `game_over`, WAIT 1) and
+  stops `start` itself. Nothing in these sequences reads the living again.
+- **The match's end is counted for the consoles still there.** The master waits 3.0 s after the script, copies the two
+  scores and sets the state to 6 when the match is over, else 4 (`FUN_002ab5d0` D4:L159196-159237), with no test of the
+  sides. Entering the result screens at state 6, RESPAWN off and not a LAN game, each console folds and sends its own
+  player's totals (`FUN_00223970` D4:L82200-82205 -> `FUN_002d19c0` D4:L181659, its only caller).
+- **As read, the exceptions**: both sides at 0 with a spectator left, the state 2 to 5 (`FUN_002c61d0`
+  D4:L174451-174454); a late joiner still loading (`FUN_002be170` D4:L169885).
+
+**The port**: `Room.abandonIfSideEmpty` ran in the phase `decided` too, so for the hold after the last kill a side's leave
+cancelled the match for everybody. `DECIDED_SIDE_EMPTIED_READING` (match `gameRules.ts`) leaves that phase out: the result,
+its screens, and in a last round the match's end. A side still empty at the next round's start abandons there, as before. **That abandon is the port's, not r0004's**: as
+read, r0004 has no such test, so it would play the next round and give it to the side still there after its 15 s (H542).
+Held by match `test/decidedSideEmpty.test.ts`.
+
+**The 15 (the ante), ours and not r0004's.** The owner's terms of 2026-12-05 give it back when an emptied match is
+**abandoned**, and at no other time. So whoever paid and was there when the side emptied has it back, whatever they do
+afterwards, **if the match ends there** (research 264 s1.3; `Room.thereAtEmpty`). If somebody fills the empty side and the
+next round starts, the match goes on: a winner who left meanwhile is an ordinary leaver and keeps his -15 (the main
+controller's word, 2026-12-22). *Until this change he was repaid* when the losers left in the hold after the last kill,
+because that leave itself abandoned the match; on the result screens it did not.
+Held by central `ratingAnteBetweenRounds.test.ts`.
+
+**What settles it**: two consoles, the last enemy killed and the losing console quit within 20 s, with `mp_winner`, the
+state (+0x117) and the upload traced; and the same with the host the one who leaves (not read).

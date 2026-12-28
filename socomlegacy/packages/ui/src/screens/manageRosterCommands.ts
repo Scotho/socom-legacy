@@ -5,6 +5,7 @@ import type { ZAnimUiCommand } from '../zanimRuntime';
 import { MEDIUS_CLAN_MESSAGES_VAR, NO_CLAN_MESSAGES } from './clanMessagesCommands';
 import { CLAN_DESCRIPTION_VAR, CLAN_NAME_VAR, playerNameAndTag, type ClanRosterMember, type LobbyClan } from './createClanCommands';
 import { ladderMedal, type LadderOnlineState } from './ladderLobbyCommands';
+import { LatestRequest, sameSession } from './latestRequest';
 
 /**
  * The clan client and the member's roster (`dlgManageRoster.rdr`, ONL-27, web sprint 18's clans' half; web research
@@ -32,7 +33,7 @@ import { ladderMedal, type LadderOnlineState } from './ladderLobbyCommands';
  *
  * The transport is ours (OT.R27): `ManageRosterService` is the page's `/clan/my-clans`, `/clan/roster` and
  * `/clan/remove` with the session's ticket as the bearer (`packages/viewer/src/manageRosterHost.ts`). A rejection is a
- * request never answered.
+ * request that failed (`REQUEST_FAILED_ADAPTATION`).
  *
  * Pure: no DOM, no viewer, no `tools/` (web sprint 6 package boundaries).
  */
@@ -168,7 +169,7 @@ export interface ClanRosterEntry {
   endOfList: boolean;
 }
 
-/** The page's half: each request sent, its replies back (a rejection is a request never answered). */
+/** The page's half: each request sent, its replies back (a rejection is a request that failed: `REQUEST_FAILED_ADAPTATION`, `./latestRequest`). */
 export interface ManageRosterService {
   /** GetMyClans (Lobby 0x7c, 0x30 bytes: the session key at +0x15, start +0x28, page +0x2c; `FUN_006463e0`). */
   myClans(q: { start: number; pageSize: number }): Promise<readonly MyClansReply[]>;
@@ -284,8 +285,8 @@ export class ManageRosterCommands {
   /** The ticket the clan rows last ran under (`CLAN_REQUEST_SESSION_ADAPTATION`); undefined before the first. */
   private sessionTicket: string | null | undefined = undefined;
   /** The latest GetMyClans and roster requests (`CLAN_REQUEST_SESSION_ADAPTATION`, `CLAN_ROSTER_TICKET_ADAPTATION`). */
-  private clanSeq = 0;
-  private rosterSeq = 0;
+  private readonly clanAsk = new LatestRequest();
+  private readonly rosterAsk = new LatestRequest();
   /** `DAT_0044f790`: in a clan at the request (`CLAN_DISBANDED_OWN_RECORD_READING`). */
   private wasInClan = false;
 
@@ -321,9 +322,7 @@ export class ManageRosterCommands {
 
   /** `CLAN_ROSTER_TICKET_ADAPTATION`: whether the session's ticket is still the one held now (absent the hook, always). */
   sameSession(): () => boolean {
-    if (this.o.ticket === undefined) return () => true;
-    const ticket = this.o.ticket();
-    return () => ticket !== null && this.o.ticket!() === ticket;
+    return sameSession(this.o.ticket);
   }
 
   /** A row's argument: INPUT_STRING replaced by the running animation's input string (`FUN_0026ed60`, `FUN_00198f18`, `FUN_00272480`). */
@@ -349,23 +348,26 @@ export class ManageRosterCommands {
    * state 11; by its state `DAT_0044f788`: 1 (asked, not answered) 0; 2 (answered) back to 0 and 1; else CLANNAMEVAR and
    * Clan_Description (the lobby's +0xf0 / +0xf4) emptied, `DAT_0044f790` the clan held (D:L187753, `CLAN_DISBANDED_OWN_RECORD_READING`),
    * GetMyClans sent (`MY_CLANS_QUERY`; `FUN_006463e0`, the callback `FUN_002e8bd0`), the state 1, and 0 -- a statement
-   * answering 0 holds its sequence and is asked again next tick.
+   * answering 0 holds its sequence and is asked again next tick. A request that failed (`REQUEST_FAILED_ADAPTATION`): the
+   * state 2, so the page goes on and the next visit asks again; the client's clan is as it was, and with one held the two
+   * texts emptied are put back. Not `myClansReply`'s failure, which says the clan is gone.
    */
   GetClan: UiCommandHandler = (cmd) => {
     this.session();
     if (!this.online()) return this.answer('GetClan', cmd, true);
     if (this.clanState === 1) return this.answer('GetClan', cmd, false);
     if (this.clanState === 2) { this.clanState = 0; return this.answer('GetClan', cmd, true); }
+    const before = [CLAN_NAME_VAR, CLAN_DESCRIPTION_VAR].map((name) => ({ name, value: this.o.uiVars.find(name)?.value }));
     this.setVar(CLAN_NAME_VAR, EMPTY);
     this.setVar(CLAN_DESCRIPTION_VAR, EMPTY);
     this.clanState = 1;
     this.wasInClan = this.o.clan.member;
-    const seq = ++this.clanSeq;
-    const held = this.sameSession();
-    this.o.service?.myClans({ ...MY_CLANS_QUERY }).then((rs) => {
-      if (seq !== this.clanSeq || !held()) return;                                  // CLAN_REQUEST_SESSION_ADAPTATION
+    this.clanAsk.send(this.sameSession(), () => this.o.service?.myClans({ ...MY_CLANS_QUERY }), (rs) => {   // CLAN_REQUEST_SESSION_ADAPTATION
       for (const r of rs) this.myClansReply(r);
-    }, () => { /* never answered: the state stays 1 */ });
+    }, () => {                                                                       // REQUEST_FAILED_ADAPTATION
+      if (this.o.clan.member) for (const { name, value } of before) if (value?.type === 'string') this.setVar(name, value.value);
+      this.clanState = 2;
+    });
     return this.answer('GetClan', cmd, false);
   };
 
@@ -443,12 +445,9 @@ export class ManageRosterCommands {
     const clan = this.o.clan;
     clan.roster.length = 0;
     this.drawRoster();
-    const seq = ++this.rosterSeq;
-    const held = this.sameSession();
-    this.o.service?.roster({ clanId: clan.clanId, ...CLAN_ROSTER_QUERY }).then((rs) => {
-      if (seq !== this.rosterSeq || !held()) return;                                // CLAN_ROSTER_TICKET_ADAPTATION
+    this.rosterAsk.send(this.sameSession(), () => this.o.service?.roster({ clanId: clan.clanId, ...CLAN_ROSTER_QUERY }), (rs) => {   // CLAN_ROSTER_TICKET_ADAPTATION
       for (const r of rs) this.rosterReply(r);
-    }, () => { /* never answered */ });
+    });
     return true;
   }
 
@@ -507,7 +506,7 @@ export class ManageRosterCommands {
     const clan = this.o.clan;
     if (this.up() && clan.self !== null) {
       const held = this.sameSession();
-      this.o.service?.remove({ playerAccountId: clan.self, clanId: clan.clanId }).then((s) => { if (held()) this.quitReply(s); }, () => { /* never answered */ });
+      this.o.service?.remove({ playerAccountId: clan.self, clanId: clan.clanId }).then((s) => { if (held()) this.quitReply(s); }, () => { /* failed: still in the clan */ });
     }
     return this.answer('QuitClan', cmd, true);
   };

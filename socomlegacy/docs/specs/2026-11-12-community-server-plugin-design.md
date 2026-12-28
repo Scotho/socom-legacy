@@ -16,7 +16,7 @@
 > **The kind itself:** `origin/agent/v0420` at `520347f87fb894081a90d8a095f1625b40631a40`, which ships as v0.4.20.
 > Those citations are marked **v0420**. On v0.4.19, `PACK_KINDS` has no `plugin`.
 > **Issue:** [#766](https://github.com/Scotho/redotcom/issues/766). Rows CM-13, CM-14, CM-15 in
-> [the community-mods spec](2026-11-09-community-mods-two-paths.md). Craig's answers of 2026-11-12 are folded
+> [the community-mods spec](2026-11-09-community-mods-two-paths.md). Scotho's answers of 2026-11-12 are folded
 > below (the Forge lane's review on this pull request). The owner's controller session merges, on his rules.
 > This document has his word. `main`, releases, deploys, live servers and player-side code stay his.
 > **Evidence: source inspection.** Nothing here was run.
@@ -69,7 +69,7 @@ shares the panel uid. Answer 8 of the container contract (`CONTAINER_CONTRACT.md
 path. The loader, when it is built, runs in the match child after `childEnv` (`games.ts:329`). It does not
 run in the supervisor or the startup script.
 
-**Both gates, Craig 2026-11-12.** Central is the authority. The modded class is its own tier at central,
+**Both gates, Scotho 2026-11-12.** Central is the authority. The modded class is its own tier at central,
 enrolled separately (CM-16, theirs to build). A plain community host, HyperNode's included, cannot declare
 or run a plugin, whatever its environment says. The flag on the image is the local switch on top of that
 tier. The loader refuses unless both hold, once the tier exists. Step 4 may develop on the flag alone on
@@ -80,7 +80,7 @@ outside `DATA_DIR` (`community.ts:14`) and outside `OUTBOX_DIR` (`community.ts:2
 bytes and no URL. The host enables the pack only when id, version and `packDigest`
 (`packages/creator-contracts/src/digest.ts:277`) match the list that server declared.
 
-**A bad pack refuses that match, not the host.** Craig confirmed this. A server that cannot load what it
+**A bad pack refuses that match, not the host.** Scotho confirmed this. A server that cannot load what it
 declared does not start that match, and does not run it as a retail round under a Modded label. The host
 process stays up for its other matches. Exit 2 stays a refused host start (section 6), not a bad plugin.
 
@@ -98,7 +98,7 @@ with no pack and no plugin does not become Modded here. `onlineCreatorLayoutRefu
 `legacy-manifest` (`packs.ts:161`). None of those is code. A plugin pack today can validate and be stored,
 with the `KIND_NOT_APPLIED` warning, and it has nowhere to put a module.
 
-**Approved by Craig, 2026-11-12, and not built yet.** The shape below is the format change. No new manifest field. One new role, `plugin`:
+**Approved by Scotho, 2026-11-12, and not built yet.** The shape below is the format change. No new manifest field. One new role, `plugin`:
 
 - Exactly one member, path `plugin/main.js`, role `plugin`, intent `new-behaviour`.
 - The file is an ES module. Its default export is the hook in section 4. The loader loads it with a dynamic
@@ -170,25 +170,13 @@ retail room matches a room without the host. The new role (section 3) is approve
 `DATA_DIR`, `OUTBOX_DIR` and the other `HOST_ONLY` names (`packages/host/src/games.ts:312`).
 `communitySecretsRefusal` (`community.ts:174`) and `lockedCentralUrl` (`community.ts:194`) stay on the
 supervisor. The startup script hands the tunnel token to cloudflared and unsets it
-(`deploy/host/community/s2u-community-host:81`). The strip is not a file sandbox. On this tier the match
-child shares the uid that can open `/var/lib/s2u` and `/var/lib/s2u-outbox` (`games.ts:136`).
+(`deploy/host/community/s2u-community-host:81`).
 
-**Stage 1, accepted for Fuse's own plugins on his own servers.** A host-owned worker in the match child.
-Its environment is empty of every `HOST_ONLY` name. The loader refuses an import of `node:fs`, `node:net`,
-`node:child_process`, `node:worker_threads`, and any specifier outside the one module. This protects the
-operator from a careless plugin. It does not protect anyone from a hostile plugin: the worker runs as the
-uid that holds the node key and the tunnel token. Node's `vm` module is not a security boundary and is not
-used as one.
+**Stage 1, accepted for Fuse's own plugins on his own servers.** Third-party plugins wait for stage 2.
 
-**What the loader slice scans.** The module is imported in the worker. The match child posts the JSON input and
-reads the JSON reply. A trip or three misses may `terminate()` that worker, and a new round starts a fresh one.
-Stage 1 is still a text scan, not a sandbox: the worker shares the match child's uid. Besides import specifiers it refuses
-the identifiers `process`, `getBuiltinModule`, `binding`, `dlopen`, `globalThis`, `require`,
-`module.createRequire`, `eval` and `Function(`. The known bypass class is `process.getBuiltinModule` (Node
-22+), and `process.binding`, `process.dlopen` and `globalThis.process` are the same class: no specifier, the
-match child's uid, so a plugin can read `/var/lib/s2u`. `S2U_COMMUNITY_PLUGINS=1` must not be turned on for
-any host that runs third-party plugins until stage 2 lands. Stage 2 is a separate process under Node's
-permission model, or an equivalent.
+**The scan is not a sandbox.** A plugin runs with the match server's own rights and can read that server's files.
+`S2U_COMMUNITY_PLUGINS=1` must not be turned on for any host that runs third-party plugins until stage 2 lands: a
+separate process under Node's permission model, or an equivalent. The rest of this part isn't published.
 
 **Stage 2, before a plugin is shared between operators or offered on a store.** The runtime moves to a
 separate plugin process, started with Node's permission model: no filesystem, no network, no child
@@ -246,7 +234,7 @@ plugin: an NPC strike event, and health, kind, speed and a live cap on a release
 **The growing wave count is vocabulary, not the first plugin.** A computed count (the test room's
 `4 + (wave - 1) * 3`, or a count taken from a variable) serves Forge Play as well as the server. Plugin
 code does not run in Forge Play, so a plugin-only count would split the local pack from the server pack.
-Step 4 asks for that primitive on #766. Craig has asked that the pack check, the Modded label, the modded
+Step 4 asks for that primitive on #766. Scotho has asked that the pack check, the Modded label, the modded
 tier at central, and this section's vocabulary be scoped into v0.4.21. Until the count exists, the pack's
 three explicit waves (4, 7, 10) are what both sides run.
 
@@ -256,13 +244,12 @@ shape of that later code. It is not how wave size is implemented.
 
 With every pack off, and with either gate off, a standard match is the retail room.
 
-## 9. Craig's answers, recorded
+## 9. Scotho's answers, recorded
 
 1. **Opt-in.** Both. Central's tier is the authority (CM-16). The image flag is the local switch. The
    loader refuses unless both hold, once the tier exists. Step 4 may use the flag alone on Fuse's server
    until then.
-2. **Same uid.** Accepted for his own plugins on his own servers. Stage 1 protects a careless plugin only.
-   Stage 2, before a plugin is shared or put on a store, is a permission-model process and the same messages.
+2. **Stage 2.** Before a plugin is shared or put on a store, it moves to a permission-model process and the same messages.
 3. **The kind.** Already in v0420. Nothing waits on a further format read for the kind. The role in
    section 3 is approved as written there.
 4. **A bad pack.** Refuse the match, not the host.

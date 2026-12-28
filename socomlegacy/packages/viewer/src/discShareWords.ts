@@ -9,7 +9,7 @@ import type { ReceiverPhase, SenderPhase } from './discShareView';
 
 /** The panel's row, the owner's label (DSH.R12), and its line at rest. */
 export const SHARE_ROW_LABEL = 'Request Game Files (XBOX)';
-export const SHARE_ROW_HINT = 'Copy from your PC or phone; enables Xbox graphics on this device';
+export const SHARE_ROW_HINT = 'Copy from your PC or phone';
 
 /** The expanded area's title (the panel's head while it is open). */
 export const SHARE_TITLE = SHARE_ROW_LABEL;

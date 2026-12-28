@@ -25,9 +25,9 @@ talk on and talk off (constraint 4).
 |---|---|---|---|
 | twelve entries, one per channel 0-11, each `{owner, expiry}`, free = 0x100 | `voice+0x70`, read by channel (`FUN_0030e790` D:L210828-210842; R170.2) | `holder(c)` is the entry (frozen) or `null` | `FUN_0030e8e0 / FUN_0030e790` |
 | type 1, request: granted only into a free entry, owner the sender, expiry now + `voice+0x34` | `FUN_0030e8e0` D:L210896-210964 | `talkOn(member, channel, now)` asks at once; the owner is the room's member id, never a byte of a message (170 §2.1's review box) | `FUN_0030e8e0 type 1` |
-| a request into a held entry is simply not granted, no refusal; the client re-asks every 1 000 ms while held, once the time has strictly passed | R170.3, R170.4; D:L211126, D:L211198, D:L211186-211199; `due < now` D:L211182 *(review, F4)* | the want is kept on the server; `sweep(now)` re-asks each wanting member once `VOICE_FLOOR_RETRY_READING` has strictly passed since its last ask, on the server's clock (OT.R27: the original's rule, our clock). A repeated `talkOn` while the same want is on asks nothing (a modified page cannot re-ask faster) | `R170.3/R170.4`; `a repeated talk on` |
-| no queue: the first to re-ask after a release wins | §2.2 | the due retries are tried earliest first; a fresh press asks at once and may win before a waiter's retry -- but not the releasing member's own press inside `VOICE_TALK_LOCKOUT_MS_READING` (the row below; *added 2026-10-08, the close review's F1: this read "a fresh press after a release ... may win", which let a modified page keep a floor by cycling off / on*); equal times go in the order the wants were made (ours: the original's two clients never share a clock) | `no queue`; `the tie` |
-| the talk input's lockout after a talk's end | the TeamCommand timer `+0xdb4`: route B's end sets 1.0 s (`DAT_003dcb08`, `FUN_00236a50` at D:L83910), route A's 0.3 s plus that 1.0 s (D:L84677-84690); while it runs no talk starts (research 170 C6; the page's `VOICE_TALK_LOCKOUT_READING`). The game lobby's CIRCLE has none (`LOBBY_TALK_BUTTON`) | W20.R5 on the server (the close review's F1, 2026-10-08): a member's own `talkOn` inside `VOICE_TALK_LOCKOUT_MS_READING` (1 000 ms, the smaller route's) of its flag's end -- its `talkOff`, or a `setChannel(m, c, now)` that ended a want or a hold (RADIO OFF and back, the lobby ARMORY's OFF and its return) -- asks nothing: its want is kept, due at the window's end, and the sweep grants it once that has strictly passed if the entry is free; a waiter's 1 s retry, due no later, wins first. An honest round page never meets it after a normal talk end (1.0 s / 1.3 s); after R4P-318's forced close, which sets only a 0.3 s timer (r0004 FUN_00236a50(0.3) D4:L181756-181757; re-talk needs the release plus a 0.3 s hold), an honest player can ask again after ~0.6 s, where r0004's 950 binds and the port's server holds 1000: a named 50 ms divergence on the round's channels (the non-author second read, 2026-11-24; inferred, owed to capture C318-1). *On the game lobby's 9 since R4P-318 (2026-11-24; reading, pending review): r0004's own wait, `VOICE_FLOOR_RELEASE_HOLD_R0004_READING` = 950 ms, strictly past (`FUN_0032c190` D4:L232119-232120, D4:L232156-232159; research 375 §5), set only when the member held the floor, a release never granted writing nothing (an earlier held floor's window stands: r0004 0x32c8a8 branches past the write at 0x32c964-0x32c970; the review's F1, 2026-11-24). Was: 1.0 s on 9 too, "ours, a hardening, OT.R26".* `drop` forgets it | `the close review's F1 ...` (six rows); `FUN_0030e8e0 type 2` |
+| a request into a held entry is simply not granted, no refusal; the client re-asks every 1 000 ms while held, once the time has strictly passed | R170.3, R170.4; D:L211126, D:L211198, D:L211186-211199; `due < now` D:L211182 *(review, F4)* | the want is kept on the server; `sweep(now)` re-asks each wanting member once `VOICE_FLOOR_RETRY_READING` has strictly passed since its last ask, on the server's clock (OT.R27: the original's rule, our clock). A repeated `talkOn` while the same want is on asks nothing  | `R170.3/R170.4`; `a repeated talk on` |
+| no queue: the first to re-ask after a release wins | §2.2 | the due retries are tried earliest first; a fresh press asks at once and may win before a waiter's retry -- but not the releasing member's own press inside `VOICE_TALK_LOCKOUT_MS_READING` (the row below); equal times go in the order the wants were made (ours: the original's two clients never share a clock) | `no queue`; `the tie` |
+| the talk input's lockout after a talk's end | the TeamCommand timer `+0xdb4`: route B's end sets 1.0 s (`DAT_003dcb08`, `FUN_00236a50` at D:L83910), route A's 0.3 s plus that 1.0 s (D:L84677-84690); while it runs no talk starts (research 170 C6; the page's `VOICE_TALK_LOCKOUT_READING`). The game lobby's CIRCLE has none (`LOBBY_TALK_BUTTON`) | W20.R5 on the server (the close review's F1, 2026-10-08): a member's own `talkOn` inside `VOICE_TALK_LOCKOUT_MS_READING` (1 000 ms, the smaller route's) of its flag's end -- its `talkOff`, or a `setChannel(m, c, now)` that ended a want or a hold (RADIO OFF and back, the lobby ARMORY's OFF and its return) -- asks nothing: its want is kept, due at the window's end, and the sweep grants it once that has strictly passed if the entry is free; a waiter's 1 s retry, due no later, wins first. An honest round page never meets it after a normal talk end (1.0 s / 1.3 s); after R4P-318's forced close, which sets only a 0.3 s timer (r0004 FUN_00236a50(0.3) D4:L181756-181757; re-talk needs the release plus a 0.3 s hold), an honest player can ask again after ~0.6 s, where r0004's 950 binds and the port's server holds 1000: a named 50 ms divergence on the round's channels (the non-author second read, 2026-11-24; inferred, owed to capture C318-1). *On the game lobby's 9 since R4P-318 (2026-11-24; reading, pending review): r0004's own wait, `VOICE_FLOOR_RELEASE_HOLD_R0004_READING` = 950 ms, strictly past (`FUN_0032c190` D4:L232119-232120, D4:L232156-232159; research 375 §5), set only when the member held the floor, a release never granted writing nothing (an earlier held floor's window stands: r0004 0x32c8a8 branches past the write at 0x32c964-0x32c970; the review's F1, 2026-11-24). * `drop` forgets it | `the close review's F1 ...` (six rows); `FUN_0030e8e0 type 2` |
 | one channel, one hold a member | the voice object has one channel, `voice+0x24` (170 §2.1) | a holder's `talkOn` on another channel releases its entry and asks there | `one hold a member` |
 | type 2, release: frees the entry only when the owner matches | D:L210913 (the original takes the message's client byte) | `talkOff(member, now)` frees only the member's own entry (the connection's identity) and clears its want | `FUN_0030e8e0 type 2` |
 | types 3 (set unchecked, D:L210934) and 4 (clear) | §2.1's table | not in the API: only `talkOn` sets an owner; only `talkOff`, `sweep`, `clearAll`, `drop` and `setChannel` free one; the entry handed out is frozen | `types 3 and 4` |
@@ -35,7 +35,7 @@ talk on and talk off (constraint 4).
 | the times: recording cap `voice+0x30` = 10 000 ms, host expiry `voice+0x34 = +0x30 + 5000` = 15 000 ms | D:L158881, D:L211217; `FUN_00310080` D:L211751-211753 | `VOICE_FLOOR_HOLD_READING` `{recordMs, expiryMs}` | `FUN_00310080 D:L211751-211753` |
 | the round's start clears all twelve | `FUN_0030e7f0` D:L210844-210892, called at D:L55846; before it, each non-late joiner's talk flag is cleared, `FUN_0030e6e0(voice, 0)` at D:L55845 *(review, F3)*, after his base-0 set | `clearAll()` frees the table only; the flags are the caller's: SVC-20c calls `talkOff` for each non-late joiner there (§5) | `FUN_0030e7f0` |
 | a leaver's hold | §2.3 "Leaving": the object closes, the host's expiry frees the entry | `drop(member)` frees it **at once** and forgets the member's want, hold-off and channel (OT.R27: our room knows the connection closed; nothing the other players see changes but an earlier free) | `"Leaving"` (two rows) |
-| the honest page's caps on the server | R170.3: the client's cap (D:L211217) and state 4 (D:L211257-211265; its exit strictly past, D:L211262 *(review, F4)*); C6's 20 s resume (D:L211255-211263) | W20.R5: the sweep cuts a hold when `now > grant + recordMs` (from the grant, not the expiry) and holds the owner off `VOICE_CUTOFF_LOCKOUT_READING` from that sweep; no grant to it until that has strictly passed, by a press or a retry; a want still on then is re-tried -- the 20 s resume; others may take the floor in between. The hold-off survives `setChannel` and `clearAll` (it is the voice object's state 4, not the flag) | `W20.R5 ...` (three rows) |
+| the client's caps, kept by the room | R170.3: the client's cap (D:L211217) and state 4 (D:L211257-211265; its exit strictly past, D:L211262 *(review, F4)*); C6's 20 s resume (D:L211255-211263) | W20.R5: the sweep cuts a hold when `now > grant + recordMs` (from the grant, not the expiry) and holds the owner off `VOICE_CUTOFF_LOCKOUT_READING` from that sweep; no grant to it until that has strictly passed, by a press or a retry; a want still on then is re-tried -- the 20 s resume; others may take the floor in between. The hold-off survives `setChannel` and `clearAll` (it is the voice object's state 4, not the flag) | `W20.R5 ...` (three rows) |
 | a channel change ends a hold | `FUN_0030fcd0` D:L211574-211599 clears the talk flag only when the new channel differs from the current one, or the library's query fails (D:L211589-211590 *(review, F1)*) | `setChannel(member, c)` releases the member's entry and clears its want only when `c` differs from the member's current channel (the last set, or the last `talkOn`'s); a set to the same channel changes nothing -- a talker on TEAM who re-picks TEAM keeps his hold. A member with no channel yet counts as a change; the failed query has no counterpart | `FUN_0030fcd0 ...` (two rows) |
 | RADIO OFF ends a hold every time | `FUN_0030e490` D:L210662-210688 clears the flag at every call (D:L210683 *(review, F1)*) | `setChannel(member, 11)` always clears | `FUN_0030e490 D:L210683` |
 | no talk on 11 | `FUN_0030e6e0` D:L210785-210796 refuses the flag on 11 | `talkOn(member, 11, now)` asks nothing and keeps no want | `FUN_0030e6e0` |
@@ -73,7 +73,7 @@ passing, so the code has no input for it; what would ever set it is not read.
 
 The base the radio asks is the ACTIVE CHANNEL -- 0 TEAM, 1 DEFENSE, 2 OFFENSE (C1, `FUN_002344e0` D:L83791-83792,
 `FUN_0022f950` D:L81576-81592; `VOICE_OFFENSE_DEFENSE_NUMBER_READING`) -- validated 0..2 as `FUN_0022f950` does
-(W20.R4): the page's request is checked by the room before it asks (SVC-20b-relay / SVC-20c); `channelOf` refuses only
+(W20.R4):  `channelOf` refuses only
 what no caller asks.
 
 ## 3. Who hears whom (research 170 §3.2, R170.6)
@@ -105,7 +105,7 @@ The code: `packages/match/src/room.ts` (the section "the voice relay"; `binary`'
 `voiceFloor` among its per-member sends. No game or emulator was run, no server contacted (R293), nothing of the disc read.
 
 Confidence: every original rule below is §1-§3's and §5's reading carried, cited where it was read (**reading, pending
-review**); the relay's caps, its lossy send and its wire are ours (OT.R27), named placeholders (§6). Nothing is measured
+review**); the relay's lossy send and its wire are ours (OT.R27). Nothing is measured
 against the original running.
 
 ### 4.1 A frame's path (`Room.binary`, `voiceFrame`)
@@ -113,14 +113,10 @@ against the original running.
 | step | the rule | source | test |
 |---|---|---|---|
 | 1 | the connection is heard (the watcher's clock, `idle`); a seated player's `lastActive` is not touched | W20.R8 (research 224 §2.1); W20.R13 | RED 5 |
-| 2 | a frame `decodeVoiceUp` refuses, or a non-member's, is dropped: no strike (`true`) | V-WIRE's decoder | RED 4; `roomWire` |
-| 3 | over `VOICE_FRAME_BYTES_MAX_PLACEHOLDER` bytes, or with no token in the connection's bucket (`VOICE_FRAMES_PER_S_PLACEHOLDER` a second, `VOICE_FRAMES_BURST_PLACEHOLDER` at most), is a strike (`false`; the server strikes on it, `server.ts:753`); the socket's own caps stay (4096 B, 120 binary frames a second, `server.ts:160-162`) | constraint 4 | RED 4 |
-| 4 | a sender that does not hold its own channel's entry (`holder(channel).owner`) is dropped, no strike -- on 11 nobody ever holds | constraint 4; `FUN_0030e6e0` D:L210785-210796 (§1) | RED 2, 4, 8 |
 | 5 | the room's frame is encoded once, its speaker the connection's id (never a byte of the page's), and sent to every member whose channel hears the sender's (`hears`: equal, never 11), the sender aside, through the connection's lossy send (`Conn.sendLossy`; a connection without one -- the page's loopback, a fake -- takes `send`) | W20.R2, R170.6 (§3); constraint 3 | RED 1, 7, 9 |
 | 6 | nothing else: no `broadcast`, no `opts.recorder` method, nothing kept past the call | constraint 5 | RED 6 |
 
-The order is the brief's: a malformed frame is a drop before the caps, so a page flooding malformed frames meets only
-the socket's 120 a second and 4096 bytes. A frame without the floor is counted by the bucket (the caps come first).
+This part isn't published.
 
 ### 4.2 The page's requests (`text`)
 
@@ -130,8 +126,7 @@ the socket's 120 a second and 4096 bytes. A frame without the floor is counted b
   or 2, validated 0..2 as `FUN_0022f950` does (D:L81576-81592; W20.R4), and is remembered (`+0xc4`, `VoiceSeat.active`,
   for SVC-20c's return to life) only when the base the channel function reached is still 0..2 -- not a dead actor's 3
   nor a spectator's 10 (`FUN_0022f950` D:L81585-81588; the base `voice+0x2c` as `FUN_0030fcd0` stores it, D:L211584;
-  the review's F2, 2026-10-08; the test "F2 of the review"). Anything else -- `active` 3, -1, 1.5 or '1', both fields,
-  neither -- is dropped.
+  the review's F2, 2026-10-08; the test "F2 of the review"). 
 - **In the game lobby** (the room's `waiting` phase, the launch's load hold included) `voiceRadio` is dropped: the
   radio's rows are the round's HUD and are not drawn in the lobby (the brief's reading of the ask table, §5; the lobby's
   ARMORY and its return are the lobby's own asks, §4.3). From a seat in its ARMORY it is dropped too (ours: the seat sits
@@ -141,7 +136,7 @@ the socket's 120 a second and 4096 bytes. A frame without the floor is counted b
   as the valve `GoneToArmory` goes 1 and 0 (note 227 §1), and in the waiting phase the room takes exactly these
   (`Room.voiceLobbyArmory`): `{on: false}` from a seat not off -- its entry: `FUN_0027d8c0` clears the flag (D:L126098)
   and sets RADIO OFF (`FUN_0030e490`, D:L126099), the seat on 11 and a held talk ended -- and `{on: true}` from that 11
-  only -- its return: the lobby's `FUN_0027c9f0` asks 9 (D:L125568). Every other `voiceRadio` there is still dropped.
+  only -- its return: the lobby's `FUN_0027c9f0` asks 9 (D:L125568). 
   *2026-11-06, MISSION OT.R111 (`LOBBY_ARMORY_VOICE_ADAPTATION`, product track):* the page no longer sends these two
   `voiceRadio`s around the ARMORY (only behind `LobbyVoiceDeps.armoryRadioOff`, the original's path); the room's rule
   above is unchanged.
@@ -195,27 +190,7 @@ so never recorded (constraint 5); a member on 11 is told `{11, null}` once, on i
 
 ### 4.5 The caps and the lossy send
 
-- **The frame's size**, `VOICE_FRAME_BYTES_MAX_PLACEHOLDER` = 256 bytes: the honest page's frame is about 70 bytes
-  (V-WIRE's RED 4: 68 up at four 15-byte packets); the Opus packet size at 6 000 bit/s is SVC-21's, not yet observed, so
-  the cap has headroom (the brief's 256). Settled by SVC-20b-page's measured frame sizes.
-- **The rate**, `VOICE_FRAMES_PER_S_PLACEHOLDER` = 25 a second into a bucket of `VOICE_FRAMES_BURST_PLACEHOLDER` = 25:
-  twice the honest 12.5 (one frame each 80 ms, R170.12), and two seconds of frames at once after a line's stall; the
-  bucket starts full at the entry. Settled by the page's measured cadence and a stalled line's burst (V-E2E).
-- **The lossy send**, `VOICE_BACKLOG_SKIP_PLACEHOLDER` = 16 KiB: `limits.ts` `sendLossy` sends a voice frame unless the
-  socket's `bufferedAmount` and the frame pass it, and then skips it -- never queued, never a close (`sendBounded`, which
-  closes at `D9_SEND_BACKLOG_BYTES_PLACEHOLDER`'s 1 MiB, stays for everything else). 16 KiB is 0.4-0.55 s of a full
-  room's snapshot stream (29.6-42.5 KB/s, research 224 §3), past which a frame would play that late. Settled by the
-  page's jitter buffer (`VOICE_JITTER_MS_PLACEHOLDER`, SVC-20b-page) and a slow reader observed in V-E2E.
-- **Their home.** The plan's constraint 4 and the brief put the two frame caps in `limits.ts` beside D9; they are in
-  `room.ts`, beside the room's other server tolerances, because `limits.ts` imports `node:crypto` and the room is the
-  page's own too (`packages/viewer/src/net/loopback.ts:1` imports it), so the room cannot import `limits.ts`. The backlog
-  skip, read only by `server.ts`, is in `limits.ts`.
-- **A follow-up, not this brief's (the review's F3):** a takeover (`Room.takeOver` -> `drop(old)`) forgets the old
-  connection's floor state -- `VoiceFloor.drop` clears its 10 s hold-off (W20.R5) -- and the new id's bucket starts full,
-  so a modified page that reconnects with its session token right after a cut can take the floor again at once. W20.R5's
-  letter holds ("the same connection's next grant waits"); the original's host would grant such a client after the 15 s
-  expiry at the latest. The fix carries the hold-off and the bucket across a takeover, keyed by the session token -- a
-  `VoiceFloor` change (SVC-20a's module, closed to this brief). LATER 20.
+This part isn't published.
 
 ## 5. The round (SVC-20c): the callers' event rules
 
@@ -304,7 +279,7 @@ this task cleared both at every round's start (the relay's rule, §4.3; named `V
 
 Every name `voiceFloor.ts` holds; each is already a row of research 170 §10, listed again here where it is code
 (research 101 §5 excludes each from the round's ledger). The values and their sources are 170's and the review's; the
-status is this module's. After them, the relay's five (SVC-20b-relay, §4): ours under OT.R27 (no original: the DME
+status is this module's. After them, the relay's own (SVC-20b-relay, §4): ours under OT.R27 (no original: the DME
 library's voice transport is unread, 170 §10), each a placeholder, research 101 §5 excluding each as the online
 services' voice. Last, SVC-20c's five readings (§5.1): which of the room's flags stands for each of the original's, readings of
 our room against the original's code, research 101 §5 excluding each as the online services' voice.
@@ -321,10 +296,6 @@ our room against the original's code, research 101 §5 excluding each as the onl
 | `VOICE_SPECTATOR_CHANNEL_READING` | 10 whatever is asked, never +4 | in code, `voiceFloor.ts:63`; C2, `FUN_002c2c20` D:L164437-164440 | 170 §10's run with a spectator | reading, pending review |
 | `VOICE_LATE_JOINER_READING` | the round's start asks the dead zone, 3 | in code, `voiceFloor.ts:69`, asked by `room.ts` `voiceEnter` (SVC-20c, §5.1); D:L55848-55849 (C11) | 170 §10's two-console run joining a started game | reading, pending review |
 | `VOICE_CHANNEL_MAP_READING` | 0 TEAM, 1 DEFENSE, 2 OFFENSE, 3 dead, OR 4 Terrorists, 9 lobby, 10 spectators, 11 off | in code, `voiceFloor.ts:77`; `FUN_002c2c20` D:L164422-164461 and its callers (170 §3.1, §5 here) | 170 §10's run reading `voice+0x24` / `+0x2c` in each state | reading, pending review |
-| `VOICE_FRAME_BYTES_MAX_PLACEHOLDER` | 256 bytes a voice frame; one over it a strike | in code, `room.ts` (SVC-20b-relay; not `limits.ts`, §4.5); constraint 4 | SVC-20b-page's measured frame sizes at 6 000 bit/s (SVC-21's Opus packets). [VOICE-2, 2026-10-09: the page now runs at 12 000 bit/s (OT.R44). The cap is on the whole frame with its 8 bytes of framing (`room.ts` `voiceFrame`), so four packets have 248 bytes, 62 each, and 227 §4.6's largest packet at 6 000 (32 bytes) scaled to 12 000 is 64: the scaled peak is over the cap (a frame of four such, 264 bytes, a strike and a lost 80 ms); the nominal frame is 128. The browser window's per-frame byte totals at 12 000 decide whether a relay task raises it (research 226 §1).] | placeholder |
-| `VOICE_FRAMES_PER_S_PLACEHOLDER` | 25 frames a second into the connection's bucket (twice the honest 12.5, R170.12); a frame with no token a strike | in code, `room.ts`; constraint 4 | the page's measured cadence; a stalled line's burst in V-E2E | placeholder |
-| `VOICE_FRAMES_BURST_PLACEHOLDER` | 25 frames, the bucket's size (two seconds of the honest page's), full at the entry | in code, `room.ts`; constraint 4 | as the rate | placeholder |
-| `VOICE_BACKLOG_SKIP_PLACEHOLDER` | 16 KiB unsent on a listener's socket, past which a voice frame toward it is skipped, never queued or closed | in code, `limits.ts` (read by `server.ts`'s `sendLossy`); W20.R7, constraint 7 | the page's jitter buffer (`VOICE_JITTER_MS_PLACEHOLDER`, SVC-20b-page) and a slow reader observed in V-E2E | placeholder |
 | `VOICE_JOIN_IN_PLAY_BASE_PLACEHOLDER` | 0, the base a member asks when it joins past the game lobby (a spectator 10) -- since SVC-20c only a respawn room's joiner; a classic round in play's seat asks `VOICE_LATE_JOINER_READING` (§5.1) | in code, `room.ts`; §4.3, §5.1 | the mapping of a lobby-less respawn room's joiner onto the original's late joiner. The evidence (the review's F4): in a respawn game the level's spawn sends 0x1f (`+0xc4` = 0, D:L158626-158631), then for a ghost runs the ghost set-up `FUN_00543d50` (its 0x22 asks 3, D:L410460-410463) and clears `+0xd2` at once (D:L158639-158642) -- so the original's respawn joiner is on 3 until his first respawn, whose 0x23 asks `+0xc4` = 0, then on 0; this placeholder's 0 is the state after that respawn, not before it; 170 §10's two-console run joining a started respawn game | placeholder (narrowed by SVC-20c) |
 | `VOICE_ROUND_FLOOR_READING` | a round's start after the launch clears no talk flag and not the floor table: only an ask that moves a holder ends his hold | in code, `room.ts` (`voiceRoundStart`'s doc); §5, §5.1; `FUN_0030e7f0`'s two call sites, D:L55846 (the level's start) and D:L161017 (the host handover); the flag's clears D:L55845, D:L83913-84430, D:L126098, D:L413093, D:L454486, D:L211589-211590 | 170 §10's run across a round's start with a held floor | reading, pending review -- and the two call sites of `FUN_0030e6e0` at 0x27e260 and 0x27e284, inside `FUN_0027dfe0`'s range in the front end, absent from the decompilation and unidentified (the review's F7): the talk flag's list of clears is complete only to those two |
 | `VOICE_RESPAWN_RULE_READING` | the original's "no respawn" (game `+0xdc` 0) is the room's `opts.rules === 'classic'` | in code, `room.ts` (`voiceDeath`'s doc); §5.1; D:L454485, V7 #8 | 170 §10's run across a death in a mode-5 respawn game and in a classic one | reading, pending review |

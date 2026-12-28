@@ -59,7 +59,7 @@ import { WorldDrops, type DropSeat } from '../src/worldDrops';
  * :40-70 (its victim holds an M67 in slot 2 but lends no equipment rings, so it stays green only while the new field is
  * optional); `roomPickups.test.ts` :147-168 (:157, exactly two firearm entries from a Terrorist whose slot 2 is the M67,
  * spawned full -- head A adds `{ ammo: 'M67 Ammo', item: 121, count: 3 }`), with :212-247, :384-436, :506-524 to re-check;
- * `refusalRepro.test.ts` :841-852; the viewer's `takeKit.test.ts`, `matchFirearm.test.ts` :466-493, `netPageRound.test.ts`
+ * another test; the viewer's `takeKit.test.ts`, `matchFirearm.test.ts` :466-493, `netPageRound.test.ts`
  * :397-401 and :439, `drops.test.ts`, `joinState.test.ts` :127, `equipmentSlots.test.ts` :103 (the scope read's list).
  */
 
@@ -443,5 +443,66 @@ describe('LATER 1129 (R142 head B, the room half): the page is told, and the Det
     expect([...taker.loadout]).toEqual([DEFAULT_RIFLE.id, HELD_SIDEARM.id, M67.id, CLAYMORE.id, EMPTY_ITEM]);
     expect(taker.detonator).toBe(true);
     expect(kitDetonator(lastKit(w, taker.id))).toBe(true);
+  });
+});
+
+describe('ROOM-BANS: a walk-over takes lethal grenades (M67, HE) only up to the room\'s limit', () => {
+  const limited = (limit: number) => {
+    const drops = new WorldDrops(
+      { broadcast: () => undefined, send: () => undefined, refused: () => undefined, swapRifle: () => undefined },
+      { table: () => TABLE, staleTicks: 6, lethalLimit: () => limit },
+    );
+    const die = (carrier: Seat): void => { drops.death(carrier); carrier.alive = false; };
+    const walk = (...seats: Seat[]): void => { drops.step(new Map(seats.map((s) => [s.id, s])), true); };
+    const bundle = (): BundleEntryWire[] => drops.wire().filter((d) => d.kind === 'ammo').flatMap((d) => d.entries ?? []);
+    return { die, walk, bundle };
+  };
+
+  it('at 6, a taker carrying 4 takes 2 of a body\'s 3 HE; the rest is lost, as what does not fit a slot is', () => {
+    const w = limited(6);
+    const carrier = carrierOf(HE.id, EMPTY_ITEM, EMPTY_ITEM), taker = takerOf(M67.id, M67.id, EMPTY_ITEM);
+    spend(taker, 3, 2);                                                  // M67 3 + M67 1: four
+    w.die(carrier);
+    w.walk(carrier, taker);
+    expect(equipment(taker)).toEqual({ 2: 'M67 3', 3: 'M67 1', 4: 'HE 2' });
+    expect(w.bundle()).toEqual([]);
+  });
+
+  it('at the limit nothing lethal is taken and the body keeps it; anything else is taken', () => {
+    const w = limited(6);
+    const carrier = carrierOf(HE.id, CLAYMORE.id, EMPTY_ITEM), taker = takerOf(M67.id, M67.id, EMPTY_ITEM);
+    w.die(carrier);
+    w.walk(carrier, taker);
+    expect(equipment(taker)).toEqual({ 2: 'M67 3', 3: 'M67 3', 4: 'Claymore 4' });
+    expect(w.bundle()).toEqual([HE_ENTRY(3)]);
+  });
+
+  it('once one is thrown, a walk over the same body takes one', () => {
+    const w = limited(6);
+    const carrier = carrierOf(HE.id, EMPTY_ITEM, EMPTY_ITEM), taker = takerOf(M67.id, M67.id, EMPTY_ITEM);
+    w.die(carrier);
+    w.walk(carrier, taker);
+    expect(equipment(taker)).toEqual({ 2: 'M67 3', 3: 'M67 3' });
+    expect(w.bundle()).toEqual([HE_ENTRY(3)]);
+    spend(taker, 2, 1);                                                  // five
+    w.walk(taker);
+    expect(equipment(taker)).toEqual({ 2: 'M67 2', 3: 'M67 3', 4: 'HE 1' });
+    expect(w.bundle()).toEqual([]);
+  });
+
+  it('at 3 the taker\'s own M67 slot is topped up to three in all, no further; with no limit (9) as before', () => {
+    const w = limited(3);
+    const carrier = carrierOf(M67.id, HE.id, EMPTY_ITEM), taker = takerOf(M67.id, EMPTY_ITEM, EMPTY_ITEM);
+    spend(taker, 2, 2);                                                  // one
+    w.die(carrier);
+    w.walk(carrier, taker);
+    expect(equipment(taker)).toEqual({ 2: 'M67 3' });
+    expect(w.bundle()).toEqual([HE_ENTRY(3)]);
+    const free = limited(9);
+    const c2 = carrierOf(M67.id, HE.id, EMPTY_ITEM), t2 = takerOf(M67.id, EMPTY_ITEM, EMPTY_ITEM);
+    spend(t2, 2, 2);
+    free.die(c2);
+    free.walk(c2, t2);
+    expect(equipment(t2)).toEqual({ 2: 'M67 3', 3: 'HE 3' });
   });
 });

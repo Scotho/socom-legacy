@@ -11,6 +11,7 @@ import { roundAdmits, roundPath, type ExtraSurface } from './round';
 import { MagazineRing, ringFor } from './magazines';
 import { afterShotLock, LOCK_EXEMPT, pelletsOf, reloadDelayOf, RELOAD_DELAY_DEFAULT } from './firearms';
 import { reloadFamily, RELOAD_SECONDS_PLACEHOLDER, type ReloadItem } from './reloadClip';
+import { TICK } from './mover';
 import { RELOAD_CUT_MARGIN_S, type ReloadCutNote } from './reloadLock';
 import { RifleKick, type KickStance, type KickStats } from './rifleKick';
 import { keyboardSite } from './keyboardTesting';
@@ -138,6 +139,19 @@ export const NET_REFILL_DRY_PULL_READING = 'at once, no round in the same frame'
  * in the air online. Was (LATER 48 to LATER 1147): 'each page frame', once a `Fire.update`.
  */
 export const DRY_CLICK_FRAME_READING = 'each kit step';
+
+/**
+ * KIT_DRY_BRANCH_LIVING_PLAYER_READING (A02, lead L51, LATER 1723; research 312 §11; reading, pending review): r0004's
+ * kit tick `FUN_005c7ce0` runs the dry branch -- the click, the reload, the count (`Fire.dryFrame`) -- only for a living
+ * body whose controller is a player's: past the two paths' test (D4:L518375) it asks the body's (kit `+0x830`) alive bit,
+ * `+0xe1` bit 0x10 (D4:L518376), then the controller's (body `+0xc0`) vtable `+0x2c`, IsPlayer (D4:L518377-518382);
+ * refused, the branch does nothing and the count is not raised. r0001, superseded by r0004 (OT.R97): `FUN_005c0fd0`
+ * D:L476616-476633 ran it for any body. The page's alive bit is `FireSource.alive` (`./matchFirearm`: `WalkMode.isDead`);
+ * IsPlayer holds by structure -- the page's fire core is its own SEAL's alone, no page steps another body's kit, and the
+ * room's bots (an adaptation, `match/src/bots`) reload by their own planner. 'any body' is r0001's. Settled by a capture
+ * of r0004 online: a body killed with an empty weapon and the trigger held -- no click, no reload while dead.
+ */
+export const KIT_DRY_BRANCH_LIVING_PLAYER_READING = 'living player' as 'living player' | 'any body';
 
 /**
  * RELOAD_PRESS_FRAME_READING (LATER 330, LATER 1743; research 84 s11; a reading, not proven -- no capture): which kit step
@@ -341,6 +355,8 @@ export interface FireSource {
    * `Fire.isReloading`. Absent: counted.
    */
   reloadCounted?(family: ReloadItem): boolean;
+  /** HS-059 part 1: the walk's last command run, which dates the kit's timer for `Fire.kitTimer`. Absent: by its time. */
+  command?(): number;
   /**
    * B-18 F1 (research 150 s5, "B-18"): true while a `dive_to_prone` is the body's top, under which `FUN_005b4340(actor, 3)`
    * refuses (D:L469334-469335) and the after-shot pushes no clip (`beginAfterShot`). Absent: never.
@@ -382,6 +398,11 @@ export interface FireSource {
    */
   inHand?(): boolean;
   /**
+   * A02 (`KIT_DRY_BRANCH_LIVING_PLAYER_READING`): whether the page's own body is alive -- r0004's kit tick asks the
+   * body's alive bit before the dry branch (`FUN_005c7ce0` D4:L518375-518376). Absent: alive (an instrument with no body).
+   */
+  alive?(): boolean;
+  /**
    * GRENADE-RELOAD (research 361 §5; `RELOAD_ITEM_UP_READING`): whether a throwable, a charge or the Detonator is the
    * item in the hand. R works on the hand's slot -- `FUN_00594cf0` D:L453459-453463 -> `FUN_005c32b0` takes the hand's
    * record (`FUN_005c3780` D:L477826-477833, `kit+0xe4[kit+0x824]`) -> `FUN_005c2a90` walks that slot's magazines
@@ -410,6 +431,12 @@ export interface FireSource {
    * (`FUN_005a2690` D:L460018-460025), asked by `FUN_005c2a90` (D:L477394-477407). A round is not refused (no `NoFire`).
    */
   flinching?(): boolean;
+  /**
+   * HS-064 part 2 (`./net/blast` KNOCK_COVER_RELOAD_READING): the knock's `Prone cover` plays on the page's own body. Asked
+   * only with no match: offline the knock's mark `+0x1060` 0x10 refuses the reload (`FUN_00583ad0` D4:L481621-481623,
+   * `FUN_005ba680` D4:L510832); a network game never writes it.
+   */
+  knockCovered?(): boolean;
   /**
    * NU-1b B5 (research 313 sections 5 and 8.1; `./traversal` `CLIMB_RELOAD_REFUSED_READING`): whether a climb's clip or the
    * hang holds the body (`./walk` `WalkMode.climbHolds`, `./traversal` `climbHoldsBody`): the reload refuses to begin then
@@ -514,8 +541,8 @@ export type FireEvent =
     /** M4: a shotgun's pull -- this ray's index and the pull's rays (`NumProjectilesFired`); one shell, one sound. */
     pellet?: number; pellets?: number;
     /**
-     * EFFECTS (research 89 §19): this round draws a tracer. `tracerKind` is ally for the page's own, the turret's for a
-     * turret weapon. Set on the pull's first ray only.
+     * EFFECTS (research 89 §19): this round draws a tracer. `tracerKind` is ally for the page's own, a mounted gun's
+     * too (`tracerKindFor`). Set on the pull's first ray only.
      */
     tracer?: boolean;
     tracerKind?: TracerKind;
@@ -644,8 +671,7 @@ export function ammoText(m: MagazineState): string {
  * step (LATER 338). Was (LATER 587): a press's round at the first command after it (LATER 347) beside a step's a tick
  * early could come inside the room's gap (the second review's F1: a tapped 9mm Sub 2 commands against a cycle of 2.6).
  * Held with the trigger still read held, the round goes on a later step; let go first, it is not fired at all. Never faster than
- * the original; slower by those (the second review's F3, `match/test/roomFireCadence.test.ts` `F3_COST`, whose count
- * includes the dropped rounds). Offline (no room, `roundSeq` null) it never binds. Was (the first fold): a floor on the page's own
+ * the original; slower by those. Offline (no room, `roundSeq` null) it never binds. Was (the first fold): a floor on the page's own
  * time from each round's moment, which did not see the naming (`PRESS_TICK_FLOOR_ADAPTATION`).
  */
 export const ROOM_GATE_MIRROR_ADAPTATION = 'online, no round the room rate gate refuses at the command the page names it at' as const;
@@ -709,6 +735,13 @@ export class FireCore {
   /** M4: the kit's lock after a bolt's or a pump's round (`kit+0x820` with the after-shot flag), seconds left; -1 none. */
   private afterShotPending = -1;
 
+  /**
+   * HS-059 part 1 (`kitTimer`): the walk's commands the kit's timer stood over -- after `from`, to `until` (null: still
+   * running), never fewer than `least`: a shot arms it after the frame's countdown (r0004 `FUN_005ca780` D4:L521393-521414,
+   * the countdown D4:L518305-518325), so the next frame's PreTick reads even the 870's 0.01 s.
+   */
+  private kitWindow: { from: number; until: number | null; least: 0 | 1 } | null = null;
+
   /** M4: the after-shot clip playing (a reload action: `FUN_005a7ab0` holds the fire), seconds left. */
   private afterShotLeft = 0;
 
@@ -735,6 +768,15 @@ export class FireCore {
 
   /** LATER 326: browser time not yet run down as whole game frames (`GAME_FRAME_DT`), the kit's frame clock. */
   private gameTime = 0;
+
+  /**
+   * LATER 1599 (PTW.R3 with `room.ts` `lockTicks` / `cutAt`; the port's own timing): the seconds into this page frame at
+   * which a reload's or an after-shot's lock ended in it, 0 when none did. A frame under 60 a second ends more than one
+   * kit step, and each step's round is named at its own command (LATER 338): a step before the lock's end takes none, as
+   * the console's kit asks `FUN_005a7ab0` in each of its frames. Was: the lock spent for every step of the frame it
+   * ended in, so a held round was named up to a frame before the room's `reloadUntil`, refused and spent.
+   */
+  private lockOpen = 0;
 
   /**
    * LATER 330 (reading, pending review): the kit's frame since the last step began with `+0x820` running (a reload's delay
@@ -1001,6 +1043,10 @@ export class FireCore {
    * on the first frame they pass (`DRY_CLICK_FRAME_READING`). With nothing to take the count rises (D:L476630-476631): one
    * click a press. No round on the unpressed path's frame (`NET_REFILL_DRY_PULL_READING`). Was: the press only, once
    * (`DRY_PULL_RETRY_READING`, PAR-93).
+   *
+   * A02 (`KIT_DRY_BRANCH_LIVING_PLAYER_READING`; r0004, OT.R97): past the two paths' test r0004 asks the body's alive bit
+   * and the controller's IsPlayer (`FUN_005c7ce0` D4:L518375-518382); refused, nothing -- no click, no reload, no count
+   * raised -- and asked again next frame. r0001, superseded by r0004 (OT.R97): any body (D:L476616).
    */
   private dryFrame(): void {
     if (this.rounds > 0 || this.reloadLeft > 0 || this.reloadPending >= 0 || this.afterShotPending >= 0) return;
@@ -1009,6 +1055,7 @@ export class FireCore {
     const limit = this.ring.canReload() ? (this.gun?.roundsPerPull() ?? Infinity) : 1;
     const pressed = padHeld(this.pad) && this.pulled < limit;
     if (!pressed && !unpressed) return;
+    if (KIT_DRY_BRANCH_LIVING_PLAYER_READING === 'living player' && this.source.alive?.() === false) return;
     if (this.pulled < 2) this.emit({ type: 'dry', weapon: this.weapon() });
     if ((pressed && this.ring.canReload()) || unpressed) { this.beginReload(); return; }
     this.pulled++;
@@ -1081,6 +1128,7 @@ export class FireCore {
   /** A round of the pull, if the fire mode has one left. */
   private pullRound(at?: number): Shot | null {
     if (this.gun && this.pulled >= this.gun.roundsPerPull()) return null;
+    if (at !== undefined && at < this.lockOpen - 1e-9) return null;   // LATER 1599: this step came before the lock's end
     // LATER 587's second fold (`ROOM_GATE_MIRROR_ADAPTATION`): online, the command the page will name this round at, and
     // the room's gate on it -- a firearm's round only (a launched round is the room's other path, `roundWaitUntil`).
     const named = this.roundMode_ === null ? this.namedAt(at) : null;
@@ -1274,6 +1322,32 @@ export class FireCore {
     }
   }
 
+  /**
+   * HS-205 (OT.R59 / NET-RES.R11 (b), a labelled adaptation: the original has no reconnect): a resumed seat's two rings
+   * as the room holds them -- every slot and the magazine in the weapon (`loaded`, `m_currentmag`), the named hand's
+   * firearm taken up. The room answers for all it ran and forgot the rest, so nothing the page logged on these rings may
+   * replay over them (`refundRound`, `restoreReload`, `undoReload`), a reload pressed and not yet begun is dropped with
+   * its swap, and the ring of a weapon no longer in the kit is forgotten. A reload's or an after-shot's clip under way
+   * keeps its lock (it swaps nothing more, and the room's lock runs too), as a round mode's own ring keeps its log.
+   */
+  layRings(
+    records: readonly [WeaponRecord, WeaponRecord], rounds: readonly [readonly number[], readonly number[]],
+    loaded: readonly [number, number], hand: 0 | 1,
+  ): void {
+    const old = new Set([this.mags, ...this.stowedMags.values()]);
+    this.journal = this.journal.filter((e) => !old.has(e.ring));
+    if (this.lastReload && old.has(this.lastReload.ring)) this.lastReload = null;
+    if (this.reloadPending >= 0) { this.reloadPending = -1; this.pressUntil = null; this.pressOf = null; }
+    if (this.takeKept?.carried?.kind === 'reload') this.takeKept = { ...this.takeKept, carried: null, pressOf: null };
+    const away = hand === 0 ? 1 : 0, held = records[hand], stowed = records[away];
+    this.setWeapon(held);
+    const ring = this.stowedMags.get(stowed.name) ?? MagazineRing.from(stowed, rounds[away]);
+    this.mags.restore({ slots: rounds[hand], current: loaded[hand] });
+    ring.restore({ slots: rounds[away], current: loaded[away] });
+    this.stowedMags.clear();
+    if (stowed.name !== held.name) this.stowedMags.set(stowed.name, ring);
+  }
+
   /** WEAPON: the record in the hand. */
   weaponRecord(): WeaponRecord {
     return this.rifle;
@@ -1388,6 +1462,7 @@ export class FireCore {
     this.reloadPending = -1;
     this.pressUntil = null;                        // LATER 72: the press's window with the pending reload
     this.afterShotPending = -1;                    // the kit's one timer (`kit+0x820`), either flag
+    this.closeKitWindow();
     this.afterShotLeft = 0;
     if (this.reloadLeft <= 0) return false;
     this.reloadLeft = 0;
@@ -1517,8 +1592,10 @@ export class FireCore {
         this.reloadPending = left;
         this.pressUntil = c.until;
         this.pressOf = p;
+        if (left > GAME_FRAME_DT) this.openKitWindow(0);
       } else {
         this.afterShotPending = left;
+        if (this.roundMode_ === null) this.openKitWindow(0);
       }
     }
     const clip = k.clip;
@@ -1660,6 +1737,8 @@ export class FireCore {
   private pressReload(): void {
     this.reloadPending = this.reloadDelay();
     this.pressOf = { weapon: this.rifle.name, ring: this.mags, delay: this.reloadPending };   // A1 fold 3: the room's `pressLock`
+    // HS-059 part 1: R's delay of a frame or less is spent in R's own frame (D4:L494403-494407 before D4:L518305-518325).
+    if (this.reloadPending > GAME_FRAME_DT) this.openKitWindow(0);
     this.emit({ type: 'reloadPress', weapon: this.weapon(), seconds: this.reloadPending });
     // LATER 330 / 1743: UNREACHABLE at the shipped 'next', and one frame SHORT if reached (it runs a frame down at the
     // press, before any read of R): kept only as the rejected reading's shape; see RELOAD_PRESS_FRAME_READING.
@@ -1700,6 +1779,25 @@ export class FireCore {
   }
 
   /**
+   * HS-059 part 1 (`./traversal` `PEEK_HOLD_CONTINUES_READING`; r0004; reading, pending review): whether the walk's command
+   * `cmd` starts with the kit's timer still above 0 (`FUN_005c98d0` D4:L519157-519163) and no clip pushed yet: a bolt's or a
+   * pump's lock from a covered shot, or a reload's delay longer than a game frame. NOT a launched round's lock
+   * (`launch`): left as it was, a reading not built (research 86 s7.2).
+   */
+  kitTimer(cmd: number): boolean {
+    const k = this.kitWindow;
+    if (k === null || cmd <= k.from) return false;
+    return k.until === null ? this.reloadPending >= 0 || this.afterShotPending >= 0 : cmd <= Math.max(k.until, k.from + k.least);
+  }
+  private openKitWindow(least: 0 | 1): void {
+    this.kitWindow = { from: this.source.command?.() ?? -Infinity, until: null, least };
+  }
+  private closeKitWindow(): void {
+    const k = this.kitWindow, at = this.source.command?.();
+    if (k?.until === null) { if (at === undefined) this.kitWindow = null; else k.until = at; }
+  }
+
+  /**
    * WEAPON (research 91 §4.3): a spawn's fresh kit -- a respawn and every round's start rebuild it at `Ammo_Capacity` x
    * `NumMags` (`FUN_00598b90` -> `FUN_00599b60` 455604-455700 -> `FUN_00599f00` 455760-455800), as the server's room
    * does: every weapon's magazines full again, the first in the weapon, a reload cut short. The marks stay (they are
@@ -1737,10 +1835,12 @@ export class FireCore {
    */
   private beginReload(): void {
     this.reloadPending = -1;
+    this.closeKitWindow();
     // FUN_005c2a90's gates (477392-477397, 477410): refused in the air (body +0x105e bit 5), while an action holds the
     // weapon (FUN_005a7ab0) or with the binoculars up (+0x200 == 4); the timer is spent either way (FUN_005c0fd0 476557-476559 clears it), so the ask is dropped.
     if (this.source.airborne?.() || (this.source.ready && !this.source.ready()) || this.source.reloadRefused?.()) return;
     if (this.source.flinching?.()) return;                       // PF-18: FUN_005b4340(actor, 3), D:L477394-477407
+    if (this.netRule === null && this.source.knockCovered?.()) return;   // HS-064 part 2: offline alone, D4:L510832
     if (CLIMB_RELOAD_REFUSED_READING === 'refused' && this.source.climbHolds?.()) return;   // NU-1b B5: D:L477404, D:L469517
     // The ring is the one the mode redirects to when the reload *lands*: `FUN_005c2a90` (L477408-477440) looks up the
     // slot's mode (`kit+0x6fc`) and the round slot then, not when it was asked -- a mode switched meanwhile takes it.
@@ -1770,6 +1870,7 @@ export class FireCore {
    */
   private beginAfterShot(): void {
     this.afterShotPending = -1;
+    this.closeKitWindow();
     const family = this.family(true);
     // B-18 F1: under a `dive_to_prone` top no clip is pushed (`FUN_005b4340` D:L469334-469335) and `FUN_005a7ab0` holds
     // the fire past the timer only while one is (D:L462522-462555): the lock ends here, at the timer (was: the clip's
@@ -1788,8 +1889,9 @@ export class FireCore {
    * on the frame it goes below 0, the reload (`FUN_005c2a90`) or the after-shot (`FUN_005c3000`) begun then
    * (`FUN_005c0fd0` D:L476550-476560; the count the room's bots take, `match/src/bots/roles.ts` `botFireFrames`). Was: run
    * down a browser frame at a time, so its end came up to a game frame early on a fast page. A clip begun here runs on the
-   * page's time (`FUN_005a7ab0`'s lock, the pose's clip) as before: a reload's counted from its page frame's start (the
-   * frame's `dt`, the command its `reloadStart` is named on, as the room counts its lock), an after-shot's from the next.
+   * page's time (`FUN_005a7ab0`'s lock, the pose's clip) as before: a reload's counted from the command its `reloadStart`
+   * is named on, the frame's last, as the room counts its lock (LATER 1599: at most a tick behind the frame's end; was the
+   * page frame's start), an after-shot's from the next.
    */
   private kitTimerStep(dt: number): void {
     const f = Math.fround, frame = f(GAME_FRAME_DT);
@@ -1798,7 +1900,10 @@ export class FireCore {
       if (!(this.reloadPending < 0)) return;
       this.beginReload();
       if (this.reloadLeft > 0) {
-        this.reloadLeft -= dt;
+        // LATER 1599: the reload is named at the frame's LAST command (`./net/firearmWire`), and the room counts its lock
+        // from there: at most that command's own tick is behind it. Was: the whole frame's `dt` -- the same at 60 a second
+        // and above; below, the lock counted from the frame's start and ended before the room's.
+        this.reloadLeft -= Math.min(dt, TICK);
         if (this.reloadLeft <= 1e-9) {
           this.reloadLeft = 0;
           this.emit({ type: 'reloadEnd', weapon: this.weapon(), completed: true, reason: 'complete' });
@@ -1818,24 +1923,30 @@ export class FireCore {
     this.takeKept = null;                                           // LATER 526's R3: the rifle updates only unmounted -- the take was accepted and is released; its wait ran in `mountWait`
     // LATER 330: the timer runs down at the game-frame steps below (`kitTimerStep`); one already spent (`mountUntake`'s
     // timer that ran out in the take's wait) begins at once, as before.
-    if (this.reloadPending >= 0 && this.reloadPending <= 1e-9) this.beginReload();
+    // Begun here, its reload is named at this frame's last command as `kitTimerStep`'s is, so no more of the frame is its.
+    let begun = false;
+    if (this.reloadPending >= 0 && this.reloadPending <= 1e-9) { this.beginReload(); begun = true; }
     if (this.afterShotPending >= 0 && this.afterShotPending <= 1e-9) this.beginAfterShot();
     // PF-18: the clip's cut (`FireSource.reloadCut`) ends the lock at the clip's life -- the pose's step ran before this
     // frame's update (`main.ts`), so the life left counts from this frame's end, past which the margin holds.
     const cut = this.reloadLeft > 0 || this.afterShotLeft > 0 ? this.source.reloadCut?.() ?? null : null;
+    this.lockOpen = 0;
     if (this.reloadLeft > 0) {
-      this.reloadLeft -= dt;
+      const held = this.reloadLeft;
+      this.reloadLeft -= begun ? Math.min(dt, TICK) : dt;
       if (cut && this.reloadLeft > 1e-9) this.reloadLeft = Math.min(this.reloadLeft, cut.left + RELOAD_CUT_MARGIN_S);
       if (this.reloadLeft <= 1e-9) {
         this.reloadLeft = 0;
+        this.lockOpen = held;                                       // LATER 1599
         this.emit({ type: 'reloadEnd', weapon: this.weapon(), completed: true, reason: 'complete' });
       }
     }
     // M4: the bolt's or the pump's clip after its lock (the lock is the kit's timer: `kitTimerStep`).
     if (this.afterShotLeft > 0) {
+      const held = this.afterShotLeft;
       this.afterShotLeft -= dt;
       if (cut && this.afterShotLeft > 1e-9) this.afterShotLeft = Math.min(this.afterShotLeft, cut.left + RELOAD_CUT_MARGIN_S);
-      if (this.afterShotLeft <= 1e-9) this.afterShotLeft = 0;
+      if (this.afterShotLeft <= 1e-9) { this.afterShotLeft = 0; this.lockOpen = held; }   // LATER 1599
     }
     this.presentationFrame();
     // LATER 326 (reading, pending review): the kit's frame (`FUN_005c0fd0`) runs once a game frame -- the gate
@@ -1927,6 +2038,7 @@ export class FireCore {
     this.pressUntil = null;                        // LATER 72
     this.reloadLeft = 0;
     this.afterShotPending = -1;
+    this.kitWindow = null;
     this.afterShotLeft = 0;
     this.wait = 0;
     this.held = false;
@@ -1998,7 +2110,7 @@ export class FireCore {
     } else {
       // M4: the bolt's or the pump's lock (`FUN_005c5340` L479321-479343, `./firearms` `afterShotLock`).
       const lock = afterShotLock(this.rifle.id, this.rifle, left, this.rifle.id);
-      if (lock !== null) this.afterShotPending = lock;
+      if (lock !== null) { this.afterShotPending = lock; this.openKitWindow(1); }   // HS-059 part 1: not `launch`'s
     }
     this.shots++;
     this.wait = this.gun ? this.gun.interval(this.rifle.fireWait) : this.rifle.fireWait;   // LATER 326: set (D:L475488), not added
@@ -2094,7 +2206,7 @@ export class FireCore {
       const seen = segmentHit(grid, aim.eye, eyeEnd, this.eyeStops());
       body = this.bodyAim(aim.eye, ray, reach, seen ? seen.t * reach : reach);
       const target: Vec3 = body ?? (seen ? [...seen.point] : eyeEnd);
-      // LATER 366 (OT.R80, Craig's option 1, 2026-10-23; an intended divergence by the owner's ruling): a muzzle the
+      // LATER 366 (OT.R80, Scotho's option 1, 2026-10-23; an intended divergence by the owner's ruling): a muzzle the
       // room's start lines meet a wall on (`./net/startLine`, `room.ts` `startRefused`) leaves its round from the kept
       // head toward the same point, so the room takes it and the round stops at the wall the barrel poked through. The
       // tracer is still drawn from the muzzle. The original's round past a poked barrel is retired.

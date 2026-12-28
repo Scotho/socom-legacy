@@ -63,7 +63,9 @@ export const CUE_HELPME = 0x49;
  * `0x190c48c6` (D:L506534: bits 1, 2, 6, 7, 11, 14, 18, 19, 24, 27, 28 -- V5's correction, research 199 s12.2: no 9,
  * no 0x11, no 0x17), 2 `0x3ffffffa` (D:L506489). The CanPushAiState slots (vtable +0x1c, read in disassembly by 189 s1
  * and 199 s1): CAiSHostage 0x601ec0 refuses 0x10 (PathRecover) and admits 0x13 (ShotAt) only in sub-states 5 and 6;
- * CAiSFollow, CAiSRescued and CAiSHold all `return 1` (0x555390). Reading (199 s1, s12.2; research 238 s2).
+ * CAiSFollow and CAiSHold `return 1` (0x555390); CAiSRescued refuses every push online at r0004
+ * (`RESCUED_PUSH_ONLINE_R0004_READING`; r0001's `return 1` superseded, OT.R97). Reading (199 s1, s12.2, s13;
+ * research 238 s2).
  */
 export const AI_STACK_MASKS_READING: Readonly<Record<HostageStateId, number>> = {
   [0x17]: 0x190f4bc0, [9]: 0x1ffffdfe, [0x11]: 0x190c48c6, [2]: 0x3ffffffa,
@@ -232,7 +234,8 @@ export const RESCUED_SIGNAL_READING = 'sub 2 at once';
  * Tick `FUN_006060c0` (D:L513892-514090): sub-state 0 sets the AI mode IDLE; sub-state 7 sets up one look and may pick a
  * stance after 2.5 s; with HOLD's online flags nothing ends it. In the hostage's life it lives one frame (199 s1's replay:
  * HOLD on a lone 0x11 replaces it by 2; the next rescue's Replace takes it), so the port's 2 writes the mode and nothing
- * else. Its signal 0's `FUN_0056dca0` and `FUN_005b3890` are unread.
+ * else. Its signal 0's `FUN_0056dca0` and `FUN_005b3890` are unread. That route is r0001's: at r0004 the lone 0x11
+ * refuses the Replace online (`RESCUED_PUSH_ONLINE_R0004_READING`, research 199 s13), so HOLD no longer reaches 2.
  */
 export const HOLD_STATE_TICK_READING = 'AI mode idle';
 
@@ -624,7 +627,9 @@ export class HostageAi {
    * HOLD's stack moves (OnCommand case 5, D:L450465-450540): ClearStack(0) (D:L450473); `FUN_00555900(ctrl, 2)`
    * (D:L450478) and the issuer recorded on 0x17 (`FUN_00601e50`, D:L450521); failing that, UnwindTo(6), failing that
    * Replace by CAiSHold (D:L450480-450482: 199 s1's replay on a lone 0x11). HX-4a adds the YES and the unit. The new
-   * top's id, or null when every move was refused.
+   * top's id, or null when every move was refused. At r0004 (D4:L491268-491313) the Replace on a lone 0x11 is refused
+   * online (`RESCUED_PUSH_ONLINE_R0004_READING`): 0x11 stays and null is returned; the YES and the unit still follow
+   * (D4:L491323-491339).
    */
   hold(issuer: number): HostageStateId | null {
     this.stack.clear(false);
@@ -1015,11 +1020,23 @@ export class HostageAi {
 }
 
 /**
+ * CAiSRescued's CanPushAiState online at r0004 (research 199 s13; reading, pending review). r0004 replaces the
+ * CAiSRescued vtable's slot +0x1c (r0001 vt 0x00669260, r0004 vt 0x00668be0; the atlas row
+ * `vtable:r0001:0x00669260`, `off4` 0x1c) with `FUN_0055e8a0` (D4:L461366-461371): yes only when the online byte
+ * `DAT_0045d481` is zero, so online -- the game this AI models -- no. The gate `FUN_005fd4b0` asks it last
+ * (D4:L548212), after its early yes for 0x12 (D4:L548165-548166), for the push `FUN_005fd3e0` (D4:L548096-548108) and
+ * the replace `FUN_005fd380` (D4:L548079-548091) alike. r0001's slot was `FUN_00555390`, `return 1` (199 s1, s12.2):
+ * r0001, superseded by r0004 (OT.R97).
+ */
+export const RESCUED_PUSH_ONLINE_R0004_READING = false;
+
+/**
  * The CanPushAiState slot of the top state (vtable +0x1c): CAiSHostage 0x601ec0 refuses 0x10 and admits 0x13 only in
- * sub-states 5 and 6 (research 189 s1, 199 s1, disassembly); CAiSFollow, CAiSRescued and CAiSHold `return 1`
- * (0x555390). Part of `AI_STACK_MASKS_READING`.
+ * sub-states 5 and 6 (research 189 s1, 199 s1, disassembly); CAiSRescued online `RESCUED_PUSH_ONLINE_R0004_READING`
+ * (r0004 `FUN_0055e8a0`); CAiSFollow and CAiSHold `return 1` (0x555390). Part of `AI_STACK_MASKS_READING`.
  */
 export function stateCanPush(top: AiState, id: number): boolean {
+  if (top.id === 0x11) return RESCUED_PUSH_ONLINE_R0004_READING;
   if (top.id !== 0x17) return true;
   if (id === 0x10) return false;
   if (id === 0x13) return top.sub === 5 || top.sub === 6;

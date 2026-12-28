@@ -1,5 +1,6 @@
 import {
-  ClanInvitationCommands, InvitedPlayersCommands, RespondToInvitesCommands,
+  CLAN_INVITE_LIMIT_WORDS, ClanInvitationCommands, InvitedPlayersCommands, RespondToInvitesCommands,
+  type ClanInviteLimit,
   type ClanInvitationReply, type ClanInvitationResponse, type ClanInvitationsQuery, type ClanInvitationsService, type InvitedPlayersService, type LobbyClan,
   type MyClanInvitations, type RespondToInvitesService, type SentInvitationReply, type UiCommandHost, type UiVarManager, type ZAnimUiCommand,
 } from '@s2u/ui';
@@ -11,7 +12,7 @@ import type { BriefingRoomTransport, ChatLinesReplyWithSays } from './briefingRo
  * `POST /clan/invitations` (`packages/central/src/clanInvitations.ts`, mounted beside SVC-05's texts when the server has
  * a data directory). ONL-09 wires it: `new ClanInvitationCommands({ list: new MyClanInvitations({ uiVars, event }),
  * service: fetchClanInvitationsService(universeServiceBase(search, location)) }).register(host)`. The transport is ours;
- * the request's words and the replies' fields are the original's. Any failure is a request never answered: the promise
+ * the request's words and the replies' fields are the original's. Any failure is a request that failed: the promise
  * rejects and the list stays empty, as the console's would with no reply.
  *
  * ONL-28 (web research 273 §5, below): that request carries no ticket. `connectClanInvitations` registers the two rows
@@ -89,7 +90,7 @@ export interface ClanMembershipTransport {
   /** CheckMyClanInvitations (SVC-09a's `/clan/invitations`) with the bearer: the caller's own list. */
   check(q: ClanInvitationsQuery, ticket: string): Promise<ClanInvitationReply[] | Lost>;
   invitationsSent(q: ClanInvitationsQuery, ticket: string): Promise<SentInvitationReply[] | Lost>;
-  invite(q: { playerAccountId: number; message: string }, ticket: string): Promise<{ status: number } | Lost>;
+  invite(q: { playerAccountId: number; message: string }, ticket: string): Promise<{ status: number; limit?: ClanInviteLimit } | Lost>;
   revoke(q: { playerAccountId: number }, ticket: string): Promise<{ status: number } | Lost>;
   respond(q: ClanInvitationResponse, ticket: string): Promise<{ status: number } | Lost>;
   /** AccountGetID (NU-14; `@s2u/ui`'s `invitedPlayersCommands`, research 273 §2.2): the services' `/lobby/account-id`. */
@@ -102,7 +103,7 @@ export interface ClanMembershipTransport {
  * The requests over the match server's `POST <base>/clan/<op>` and `/lobby/<op>`, `<base>` the page's own origin
  * (`accountServiceBase`, `ACCOUNT_SERVICE_OWN_ORIGIN_ADAPTATION`, `./connectHost`): the bearer never goes to a `server=`
  * host, as `fetchClanInvitationsService`'s ticketless request may. The answers read as the ignore list's: 2xx the
- * reply's fields, checked; 401 the session lost; anything else a request never answered.
+ * reply's fields, checked; 401 the session lost; anything else a request that failed (`REQUEST_FAILED_ADAPTATION`).
  */
 export function fetchClanMembershipService(base: string, fetchFn: typeof fetch = (...a) => fetch(...a)): ClanMembershipTransport {
   const send = async (path: string, body: unknown, ticket: string): Promise<Response | Lost> => {
@@ -119,10 +120,15 @@ export function fetchClanMembershipService(base: string, fetchFn: typeof fetch =
     return res === CLAN_INVITATIONS_SESSION_LOST ? res : read(await res.json());
   };
   const status = (r: unknown): { status: number } => ints(r, ['status'] as const);
+  /** An invite's: beside the status the limit that refused it, one the page has words for (`CLAN_INVITE_LIMIT_WORDS`); any other is left out. */
+  const invited = (r: unknown): { status: number; limit?: ClanInviteLimit } => {
+    const limit = record(r)['limit'];
+    return { ...status(r), ...(isStr(limit) && Object.hasOwn(CLAN_INVITE_LIMIT_WORDS, limit) ? { limit: limit as ClanInviteLimit } : {}) };
+  };
   return {
     check: (q, t) => post('/clan/invitations', { start: q.start, pageSize: q.pageSize }, t, clanInvitationsReplyOf),
     invitationsSent: (q, t) => post('/clan/invitations-sent', { start: q.start, pageSize: q.pageSize }, t, sentInvitationsOf),
-    invite: (q, t) => post('/clan/invite', { playerAccountId: q.playerAccountId, message: q.message }, t, status),
+    invite: (q, t) => post('/clan/invite', { playerAccountId: q.playerAccountId, message: q.message }, t, invited),
     revoke: (q, t) => post('/clan/revoke', { playerAccountId: q.playerAccountId }, t, status),
     respond: (q, t) => post('/clan/respond', { clanInvitationId: q.clanInvitationId, response: q.response, message: q.message }, t, status),
     // NU-14: AccountGetID (`packages/central/src/accountGetId.ts`): a logged-in account of the name, the two fields its reply
@@ -135,7 +141,7 @@ export function fetchClanMembershipService(base: string, fetchFn: typeof fetch =
   };
 }
 
-/** The clients' services over the transport: the session's ticket read at each request (none: no request), a 401 handed to `sessionLost`. */
+/** The clients' services over the transport: the session's ticket read at each request (none: no request), a 401 handed to `sessionLost`, an answer under a ticket no longer held a request that failed. */
 export function sessionClanMembership(t: ClanMembershipTransport, ticket: () => string | null, sessionLost: (ticket: string) => void): {
   invitations: ClanInvitationsService; invited: InvitedPlayersService; respond: RespondToInvitesService;
 } {
@@ -144,6 +150,7 @@ export function sessionClanMembership(t: ClanMembershipTransport, ticket: () => 
     if (held === null) throw new Error('clan invitations: no ticket');
     const r = await ask(held);
     if (r === CLAN_INVITATIONS_SESSION_LOST) { sessionLost(held); throw new Error('clan invitations: session lost'); }
+    if (ticket() !== held) throw new Error('clan invitations: another session');
     return r as T;
   };
   return {
@@ -171,6 +178,8 @@ export interface ClanInvitationsMount {
   sessionLost: (ticket: string) => void;
   /** The lobby's events into the built dialog (`lobbyEventInto`): MP_PLAYER_NOT_FOUND, MP_PLAYER_ALREADY_INVITED, MP_CLAN_FULL and the rest. */
   event: (kind: number, text: string | null) => void;
+  /** The page's own line to the player (`./pageLine`), for an invitation refused at a limit; absent, nothing is said. */
+  say?: (text: string) => void;
   /** The running animation's input string (the shell's): a row's name or invitation id. */
   inputString: (cmd: ZAnimUiCommand) => string | null;
   /** ONL-07's lobby: its +0x7d, its state and the account's name; absent, the readings (`WORLD_LOBBY_STATE_READING`, `ACCOUNT_NAME_READING`). */
@@ -198,7 +207,7 @@ export function connectClanInvitations(host: UiCommandHost, m: ClanInvitationsMo
   if (svc) new ClanInvitationCommands({ list: m.invitations, service: svc.invitations, log: (name) => { if (name === 'CheckMyInvites') pending = false; } }).register(host);
   const never: ClanInvitationsService = { check: () => Promise.reject(new Error('no service')) };
   const invited = new InvitedPlayersCommands({
-    uiVars: m.uiVars, clan: m.clan, service: svc?.invited, event: m.event, inputString: m.inputString, ticket: svc ? m.ticket : undefined,
+    uiVars: m.uiVars, clan: m.clan, service: svc?.invited, event: m.event, say: m.say, inputString: m.inputString, ticket: svc ? m.ticket : undefined,
     ...(lobby ? { lobbyUp: () => lobby.up, lobbyState: () => lobby.state(), accountName: () => lobby.account?.() ?? null } : {}),
   });
   invited.register(host);
@@ -210,13 +219,20 @@ export function connectClanInvitations(host: UiCommandHost, m: ClanInvitationsMo
   // only on SOCOM II ONLINE or RESPOND TO INVITES (CLAN_INVITE_LIVE_DIALOGS; the review's F2) -- elsewhere it stays pending
   // and SOCOM II ONLINE's own init_screen CheckMyInvites asks the list on entry; no transport, nothing (the world's
   // ticketless row is never asked by it); no ticket, the request is never sent
-  const live = (): void => {
+  // CLAN_INVITE_LIVE_TRIES: central marks a change once, so a request that failed is asked again, and after the last the
+  // mark is left pending for SOCOM II ONLINE's own ask
+  const ask = (tries: number): void => {
     if (!svc) return;
     const on = m.dialog ? m.dialog() : null;
     if (m.dialog && (on === null || !(CLAN_INVITE_LIVE_DIALOGS as readonly string[]).includes(on))) { pending = true; return; }
     pending = false;
-    m.invitations.refresh(svc.invitations);
+    const ticket = m.ticket();
+    void m.invitations.refresh(svc.invitations).then((answered) => {
+      if (answered || ticket === null || m.ticket() !== ticket) return;
+      if (tries > 1) ask(tries - 1); else pending = true;
+    });
   };
+  const live = (): void => { ask(CLAN_INVITE_LIVE_TRIES); };
   return { invited, respond, live, livePending: () => pending };
 }
 
@@ -229,6 +245,9 @@ export function connectClanInvitations(host: UiCommandHost, m: ClanInvitationsMo
  * `init_screen` CheckMyInvites on entry.
  */
 export const CLAN_INVITE_LIVE_DIALOGS = ['dlgWorldOfSOCOM.rdr', 'dlgRespondToInvites.rdr'] as const;
+
+/** CLAN_INVITE_LIVE_TRIES (`CLAN_INVITE_LIVE_ADAPTATION`; HS-214): how often one live mark asks the received list while the request fails. No original. */
+export const CLAN_INVITE_LIVE_TRIES = 3;
 
 /**
  * CLAN-INVITES (the owner's word, 2026-11-10: "ensure ... that clan invites come in live for a player that recieves

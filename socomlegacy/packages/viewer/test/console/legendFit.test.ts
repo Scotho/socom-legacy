@@ -377,10 +377,10 @@ describe('LUI-20 on HINT-BAR-FIT: the replay viewer bar ranks its hints, the lea
 
   it('the world focused: every world hint ranked and dropped from SELECT backwards; Cross and Back never', () => {
     const p = viewerLegend(VIEWER_STATES[2]![1]);
-    expect(p.map((x) => x.k)).toEqual(['cross', 'circle', 'dpad-h', 'dpad-v', 'triangle', 'square', 'SELECT']);
+    expect(p.map((x) => x.k)).toEqual(['cross', 'circle', 'START', 'dpad-h', 'dpad-v', 'triangle', 'square', 'SELECT']);
     expect(p.filter((x) => x.rank === PROMPT_RANK.keep).map((x) => x.k)).toEqual(['cross', 'circle']);
     expect(p.every((x) => x.rank !== undefined)).toBe(true);
-    expect(dropOrder(p).map((l) => p.find((x) => x.label === l)!.k)).toEqual(['SELECT', 'square', 'triangle', 'dpad-v', 'dpad-h']);
+    expect(dropOrder(p).map((l) => p.find((x) => x.label === l)!.k)).toEqual(['SELECT', 'square', 'triangle', 'dpad-v', 'dpad-h', 'START']);
   });
 
   it('the replay menu open: Cross and Back alone, both kept', () => {

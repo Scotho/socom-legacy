@@ -1,6 +1,8 @@
 import { type BufferAttribute, BufferGeometry, Float32BufferAttribute, InstancedMesh, InterleavedBufferAttribute, type Material, Mesh, type Object3D, Sphere, Uint16BufferAttribute, Vector3 } from 'three';
 import { MARK_DEPTH } from './surfaceShade';
 import { isWorldVertexBuffer } from './worldVertices';
+import { PROP_RUN_DRAW } from './worldMerge';
+import { LOD_POOL_DRAW } from './drawAlone';
 
 type Vec3 = [number, number, number];
 
@@ -219,6 +221,11 @@ function isClipDraw(obj: Object3D): obj is Mesh {
   const parent = obj.parent;
   if (parent instanceof Mesh && parent.geometry === obj.geometry) return false;
   if (obj.name.endsWith('(flare)')) return false;
+  // XBOX-PERF piece 5 (product track): a merged run is the cameras' draw; its members, one a packet, are read in its stead.
+  if (obj.userData[PROP_RUN_DRAW] === true) return false;
+  // XBOX-PERF piece 2 (product track): the level-of-detail pool's draw is a stand-in for its members, which are read
+  // themselves; read too, it was a node of its own with no path (`./drawAlone`).
+  if (obj.userData[LOD_POOL_DRAW] === true) return false;
   return obj.userData['effectLightPass'] !== true;
 }
 

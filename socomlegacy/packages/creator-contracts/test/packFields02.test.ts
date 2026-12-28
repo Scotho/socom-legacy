@@ -74,9 +74,9 @@ describe("FX-5 the 0.2 fields: the validator's key sets and bounds", () => {
 describe("FX-5 the 0.2 fields, read", () => {
   it("reads all four on a ^0.2.0 pack and keeps them on the manifest", async () => {
     const ext = { "org.example.tool": { mode: "fast", n: [1, 2] } };
-    const v = await passes(pack({ license: "CC0-1.0", authors: ["Craig", "Phil"], extensions: ext }, { provenance: { kind: "original" } }), "all four");
+    const v = await passes(pack({ license: "CC0-1.0", authors: ["Scotho", "Phil"], extensions: ext }, { provenance: { kind: "original" } }), "all four");
     expect(v.manifest.license).toBe("CC0-1.0");
-    expect(v.manifest.authors).toEqual(["Craig", "Phil"]);
+    expect(v.manifest.authors).toEqual(["Scotho", "Phil"]);
     expect(v.manifest.extensions).toEqual(ext);
     expect(v.manifest.files[0]!.provenance).toEqual({ kind: "original" });
   });
@@ -100,8 +100,8 @@ describe("FX-5 the 0.2 fields, read", () => {
       plain,
       (await passes(pack({ license: "CC0-1.0" }), "license a")).ref.hash,
       (await passes(pack({ license: "MIT" }), "license b")).ref.hash,
-      (await passes(pack({ authors: ["Craig"] }), "authors a")).ref.hash,
-      (await passes(pack({ authors: ["Phil", "Craig"] }), "authors b")).ref.hash,
+      (await passes(pack({ authors: ["Scotho"] }), "authors a")).ref.hash,
+      (await passes(pack({ authors: ["Phil", "Scotho"] }), "authors b")).ref.hash,
       (await passes(pack({ extensions: { "org.example.tool": 1 } }), "ext a")).ref.hash,
       (await passes(pack({ extensions: { "org.example.tool": 2 } }), "ext b")).ref.hash,
       (await passes(pack({}, { provenance: { kind: "original" } }), "prov a")).ref.hash,
@@ -124,7 +124,7 @@ describe("FX-5 the 0.2 fields need a 0.2 contract", () => {
   it("refuses each on a pack whose range admits an engine before 0.2.0, by name (CONTRACT_FIELD)", async () => {
     for (const contract of ["^0.1.1", ">=0.1.2", "*", "^0.1.1 || ^0.2.0"]) {
       expect(found(await validatePack(pack({ contract, license: "MIT" }), BUILD)), contract).toEqual([[PACK_CODES.contractField, "license"]]);
-      expect(found(await validatePack(pack({ contract, authors: ["Craig"] }), BUILD)), contract).toEqual([[PACK_CODES.contractField, "authors"]]);
+      expect(found(await validatePack(pack({ contract, authors: ["Scotho"] }), BUILD)), contract).toEqual([[PACK_CODES.contractField, "authors"]]);
       expect(found(await validatePack(pack({ contract, extensions: { "org.example.tool": 1 } }), BUILD)), contract).toEqual([[PACK_CODES.contractField, "extensions"]]);
       expect(found(await validatePack(pack({ contract }, { provenance: { kind: "original" } }), BUILD)), contract).toEqual([[PACK_CODES.contractField, "files[0].provenance"]]);
     }
@@ -145,12 +145,12 @@ describe("FX-5 the 0.2 fields, refused by shape", () => {
   it("refuses authors that are not 1-16 names of 1-48 printable characters, or that hold an e-mail", async () => {
     await passes(pack({ authors: Array.from({ length: PACK_AUTHORS_ADAPTATION }, (_, i) => `Author ${i}`) }), "16 authors");
     await passes(pack({ authors: ["N".repeat(PACK_AUTHOR_CHARS_ADAPTATION)] }), "48 characters");
-    const bad: unknown[] = [[], Array.from({ length: PACK_AUTHORS_ADAPTATION + 1 }, (_, i) => `A${i}`), [""], ["N".repeat(PACK_AUTHOR_CHARS_ADAPTATION + 1)], ["craig@example.invalid"], ["Craig\n"], "Craig", [5]];
+    const bad: unknown[] = [[], Array.from({ length: PACK_AUTHORS_ADAPTATION + 1 }, (_, i) => `A${i}`), [""], ["N".repeat(PACK_AUTHOR_CHARS_ADAPTATION + 1)], ["scotho@example.invalid"], ["Scotho\n"], "Scotho", [5]];
     for (const authors of bad) expect(found(await validatePack(pack({ authors }), BUILD)), JSON.stringify(authors)).toEqual([[PACK_CODES.fieldInvalid, "authors"]]);
   });
 
   it("refuses an author name that holds an address (EXTERNAL_URI, as anywhere in a manifest)", async () => {
-    expect(found(await validatePack(pack({ authors: ["https://example.invalid/craig"] }), BUILD))).toEqual([[PACK_CODES.externalUri, "authors[0]"]]);
+    expect(found(await validatePack(pack({ authors: ["https://example.invalid/scotho"] }), BUILD))).toEqual([[PACK_CODES.externalUri, "authors[0]"]]);
     expect(found(await validatePack(pack({ authors: ["ftp://x"] }), BUILD))).toEqual([[PACK_CODES.externalUri, "authors[0]"]]);
   });
 
@@ -187,10 +187,10 @@ describe("FX-5 the 0.2 fields, refused by shape", () => {
 
 describe("FX-5 the store README reads the manifest licence and authors", () => {
   it("writes the manifest's own licence and authors when the caller gives none, the caller's first when given", async () => {
-    const v = await passes(pack({ license: "CC0-1.0", authors: ["Craig", "Phil"] }), "readme");
+    const v = await passes(pack({ license: "CC0-1.0", authors: ["Scotho", "Phil"] }), "readme");
     const text = thunderstoreReadme({ manifest: v.manifest });
     expect(text).toContain("\n## Licence\n\nCC0-1.0\n");
-    expect(text).toContain("\n## Authors\n\n- Craig\n- Phil\n");
+    expect(text).toContain("\n## Authors\n\n- Scotho\n- Phil\n");
     const given = thunderstoreReadme({ manifest: v.manifest, license: "MIT", authors: ["Fuse"] });
     expect(given).toContain("\n## Licence\n\nMIT\n");
     expect(given).toContain("\n## Authors\n\n- Fuse\n");

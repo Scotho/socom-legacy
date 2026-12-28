@@ -1,5 +1,8 @@
+import type { OnlineLogin } from '../../loginPrivacy';
 import type { GameAccount } from './session';
-import type { UiSoundCues } from '@s2u/ui';
+import type { UiSoundCues, UniverseList } from '@s2u/ui';
+import type { UniverseHost } from '../../console/universe';
+import { universeServiceBase } from '../../universeHost';
 import { FORGE_MATCHING_CLASS, forgeMatchSounds } from '../../forge/matchState';
 import { readDisc } from '../discStore';
 import { startSource } from '../../source';
@@ -77,7 +80,15 @@ export const FORGE_MATCH_CLASS: string = FORGE_MATCHING_CLASS;
  * The front end's session as the overlay reads it: its LOGIN's lobby client, its match's phase and (OT.R60 (e)) its menus'
  * cues, the game's audio path for UI sounds (`../../frontEnd` `FrontEndSession.sounds`, null when the front end is silent).
  */
-interface FrontEndReads { lobby: GameAccount | null; match: { phase: string }; sounds?: UiSoundCues | null }
+interface FrontEndReads {
+  invite?: { covering(): boolean };
+  persona?: { onlinePicker?(): import('../../launchProfile').OnlinePicker | null };
+  lobby: GameAccount | null;
+  universes?: UniverseList;
+  loginPrivacy?: { pending(): OnlineLogin | null; setMissingNameHandler?(handler?: (name: string) => boolean): void };
+  match: { phase: string };
+  sounds?: UiSoundCues | null;
+}
 
 /**
  * The test room's page hook as the overlay reads it (`../../hook` `ViewerHook.net`, by its shape: `window.__viewer`,
@@ -88,6 +99,10 @@ interface TestRoomReads { __viewer?: { net?(): { waiting: boolean } | null } }
 
 /** What the overlay reads of a page (`overlayPageReads`). */
 export interface OverlayPageReads {
+  onlineLogin(): OnlineLogin | null;
+  onlineGuard?(): FrontEndReads['loginPrivacy'];
+  onlinePicker(): import('../../launchProfile').OnlinePicker | null;
+  onlineServer?(): UniverseHost | null;
   /** The game's own account on the page: the front end's lobby client once its session is made; null without one. */
   game(): GameAccount | null;
   /** Whether a round runs under the overlay (MU2-7's review F1: Replays' Watch and the loadout editor's disc read gated off). */
@@ -129,8 +144,9 @@ export interface OverlayPageReads {
  * The reads of `page`.
  * - **The game's account** (MU2-9's finding (a): one truth, the game's own signed-in persona): on the front end's pages,
  *   `FrontEndSession.lobby` (`../../frontEnd`: "the session's lobby -- its state, and the login's ticket (`lobby.ticket()`:
- *   the seam for the screens after the login)"), the `@s2u/ui` `LobbyClient` the original's LOGIN drives -- read, never
- *   driven. The test room and the launch settings sheet run no account session (`../../main` makes no login), so none.
+ *   the seam for the screens after the login)"), the `@s2u/ui` `LobbyClient` the original's LOGIN drives.
+ *   Dismissing the privacy dialog cancels its pending login. The test room and the launch settings sheet
+ *   run no account session (`../../main` makes no login), so none.
  * - **A round** on the front end's pages: its match (`FrontEndSession.match`, `../../lobbyMatch` `LobbyMatch.phase`)
  *   loading or playing. On the test room (the controller's answer, MU2-10's fold): while its room's round runs -- the
  *   page's hook (`win.__viewer.net()`, `TestRoomReads`) answers a room and it is not `waiting` (`../../netPage`
@@ -148,6 +164,7 @@ export function overlayPageReads(page: OverlayPage, win: Window | null = null): 
       .catch(() => { fe = null; });
   }
   const noDisc = (): boolean => { try { return !win?.document || readDisc(win.document).state === 'empty'; } catch { return true; } };
+  const ownUniverses = win?.location && universeServiceBase(win.location.search, win.location) === win.location.origin;
   let served = false;
   // Batch B's review F2 (the seat's frames F-B): every page that reads the served tree, whatever its kind -- the front end,
   // the test room and the launch settings sheet (`../../main`'s `startSource(SEARCH, MAPS)`), the forge -- not the front
@@ -159,6 +176,21 @@ export function overlayPageReads(page: OverlayPage, win: Window | null = null): 
     servedTree: () => served && noDisc(),
     frontEndRuns: () => fe !== null,
     game: () => fe?.lobby ?? null,
+    onlineLogin: () => fe?.loginPrivacy?.pending() ?? null,
+    onlineGuard: () => fe?.loginPrivacy,
+    // Linked profiles belong to this origin's first connectable universe, as in the launcher's readUniverseHost.
+    // Use the list the game already read. UniverseList.entry excludes non-success rows.
+    onlineServer: () => {
+      const list = fe?.universes;
+      if (!ownUniverses || !list) return null;
+      for (let i = 0; i < list.count; i++) {
+        const entry = list.find(list.name(i));
+        if (entry && entry.universeStatus !== 0) return { host: entry.dns, port: entry.port };
+      }
+      return null;
+    },
+    onlinePicker: () => fe?.lobby && !fe.invite?.covering() && !fe.lobby.loggedIn() && fe.match.phase === 'idle'
+      ? fe.persona?.onlinePicker?.() ?? null : null,
     sounds: () => (page.kind === 'forge' ? (forgeMatching() ? forgeMatchSounds() : null) : fe?.sounds ?? null),
     roundRunning: () => {
       if (page.kind === 'forge') return forgeMatching();

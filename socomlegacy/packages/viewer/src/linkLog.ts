@@ -45,6 +45,26 @@ export interface PipelineBackend {
   updateTexture?(texture: unknown, options: unknown): unknown;
 }
 
+/**
+ * FRAMES, the console test (an instrument, only under `?xboxdiag=1`): who hears of each link and upload BEFORE the backend's
+ * own call and after it, so a page that dies in one has already written its name (`./xboxProgramTrace`). None on any other page.
+ */
+export interface LinkWatcher {
+  begin(kind: 'link' | 'texture', name: string, material: string): void;
+  /** The call returned after `ms`; `later`: the driver still builds it, settled when it is done. */
+  end(ms: number, later?: Promise<unknown>): void;
+}
+let watcher: LinkWatcher | null = null;
+/** The pictures told of once: one uploaded again and again (night vision's grain) would push every program out of the record. */
+let told = new WeakSet<object>();
+export function setLinkWatcher(next: LinkWatcher | null): void { watcher = next; told = new WeakSet(); }
+function tellBegin(kind: 'link' | 'texture', name: () => string, material: string): void {
+  if (watcher) try { watcher.begin(kind, name(), material); } catch { /* an instrument never stops a draw */ }
+}
+function tellEnd(ms: number, later?: Promise<unknown>): void {
+  if (watcher) try { watcher.end(ms, later); } catch { /* an instrument never stops a draw */ }
+}
+
 /** How many records are kept (the oldest drop first). */
 const KEEP = 400;
 /** A texture upload shorter than this is not recorded (counted only). */
@@ -59,6 +79,8 @@ function describeObject(o: RenderObjectLike['object']): string {
   }
   return names.join(' < ');
 }
+
+const describeTexture = (t: TextureLike): string => `${t.name || 'texture'} ${t.image ? `${t.image.width ?? '?'}x${t.image.height ?? '?'}` : '?'}`;
 
 function describeTarget(r: RenderObjectLike): string {
   const t = r.context?.renderTarget;
@@ -84,9 +106,13 @@ export class LinkLog {
     const link = backend.createRenderPipeline.bind(backend);
     backend.createRenderPipeline = (renderObject, promises) => {
       const before = promises ? promises.length : 0;
+      const r = renderObject as RenderObjectLike;
+      if (watcher) tellBegin('link', () => describeObject(r.object), r.material?.name || r.material?.type || '?');
       const t = this.now();
       const result = link(renderObject, promises);
-      this.record(renderObject as RenderObjectLike, promises === null || promises === undefined, t, this.now() - t);
+      const ms = this.now() - t;
+      if (watcher) tellEnd(ms, promises && promises.length > before ? Promise.allSettled(promises.slice(before)) : undefined);
+      this.record(renderObject as RenderObjectLike, promises === null || promises === undefined, t, ms);
       if (promises) {
         for (let i = before; i < promises.length; i++) {
           this.inFlight++;
@@ -98,9 +124,13 @@ export class LinkLog {
     const upload = backend.updateTexture?.bind(backend);
     if (upload) {
       backend.updateTexture = (texture, options) => {
+        const first = watcher !== null && !told.has(texture as object);
+        if (first) { told.add(texture as object); tellBegin('texture', () => describeTexture(texture as TextureLike), 'texture'); }
         const t = this.now();
         const result = upload(texture, options);
-        this.recordTexture(texture as TextureLike, t, this.now() - t);
+        const ms = this.now() - t;
+        if (first) tellEnd(ms);
+        this.recordTexture(texture as TextureLike, t, ms);
         return result;
       };
     }
@@ -122,8 +152,7 @@ export class LinkLog {
     this.textures++;
     this.textureMs += ms;
     if (ms < SLOW_TEXTURE_MS) return;
-    const size = texture.image ? `${texture.image.width ?? '?'}x${texture.image.height ?? '?'}` : '?';
-    this.push({ kind: 'texture', t, ms, sync: true, object: `${texture.name || 'texture'} ${size}`, material: 'texture', target: '', pending: this.inFlight });
+    this.push({ kind: 'texture', t, ms, sync: true, object: describeTexture(texture), material: 'texture', target: '', pending: this.inFlight });
   }
 
   private push(r: LinkRecord): void {

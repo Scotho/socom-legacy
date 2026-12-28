@@ -16,6 +16,7 @@ import { CLAN_TAGS_CHOICES, CLAN_TAGS_DEFAULT_ADAPTATION, CLAN_TAGS_WORDS, saveC
 import { CROSSHAIR_COLOUR_WORDS, saveCrosshairColour, saveCrosshairCustom } from '../../src/crosshairColour';
 import { RANGE_READOUT_DEFAULT_ADAPTATION, RANGE_READOUT_VALUES, RANGE_READOUT_WORDS, saveRangeReadout } from '../../src/rangeReadout';
 import { JOIN_LEAVE_LINE_DEFAULT_ADAPTATION, JOIN_LEAVE_LINE_VALUES, JOIN_LEAVE_LINE_WORDS, saveJoinLeaveLine } from '../../src/joinLeaveLine';
+import { ROUND_SCORE_DEFAULT_ADAPTATION, ROUND_SCORE_VALUES, ROUND_SCORE_WORDS, saveRoundScore } from '../../src/roundScore';
 import { AMBIENCE_VOLUME_DEFAULT_ADAPTATION, AMBIENCE_VOLUME_VALUES, saveAmbienceVolume } from '../../src/ambienceVolume';
 import { PROFANITY_FILTER_DEFAULT_ADAPTATION, PROFANITY_FILTER_VALUES, PROFANITY_FILTER_WORDS, saveProfanityFilter } from '../../src/profanityFilter';
 import { DETAILS_CHOICES, DETAILS_WORDS, FROM_OTHERS_WORDS, MY_VOICE_CHOICES, MY_VOICE_WORDS, resetStreamerCache, saveStreamerRow, setStreamerMode, STREAMER_DEFAULTS_ADAPTATION, VOICE_IN_CHOICES } from '../../src/streamerMode';
@@ -66,7 +67,7 @@ const BEFORE: Readonly<Record<string, readonly string[]>> = {
     'BRIGHTNESS', 'picture-saturation', 'map-brightness-list', 'BOBBING_1ST_PERSON', 'DISPLAY_MP_TEAM_NAMES', 'ScreenOriginX', 'ScreenOriginY',
     'video-preset', 'render-scale', 'video-ceiling', 'dynamic-resolution', 'rendering-at', 'video-frame-cap', 'show-fps',
     'shadows', 'detail-distance', 'video-antialias', 'video-filtering', 'graphics-backend', 'video-power',
-    'video-picture', 'video-shape', 'clan-tags', 'name-tags', 'range-readout', 'join-leave-line', 'crosshair-colour', 'crosshair-pick', 'crosshair-custom', 'video-colour-filter',
+    'video-picture', 'video-shape', 'clan-tags', 'name-tags', 'range-readout', 'join-leave-line', 'round-score', 'crosshair-colour', 'crosshair-pick', 'crosshair-custom', 'video-colour-filter',
     'video-restore', 'device-memory', 'device-detected', 'perf-line', 'texture-pack', 'texture-pack-mods',
   ],
   app: ['install-app', 'disc-kept', 'settings-export', 'settings-import', 'skip-menu', 'version'],
@@ -131,6 +132,7 @@ function fixture() {
   expect(saveCrosshairCustom('#ff8800')).toBe(true);
   const range = other(RANGE_READOUT_VALUES, RANGE_READOUT_DEFAULT_ADAPTATION); saveRangeReadout(range);
   const joins = other(JOIN_LEAVE_LINE_VALUES, JOIN_LEAVE_LINE_DEFAULT_ADAPTATION); saveJoinLeaveLine(joins);
+  const rounds = other(ROUND_SCORE_VALUES, ROUND_SCORE_DEFAULT_ADAPTATION); saveRoundScore(rounds);
   const ambience = other(AMBIENCE_VOLUME_VALUES, AMBIENCE_VOLUME_DEFAULT_ADAPTATION); saveAmbienceVolume(ambience);
   const profanity = other(PROFANITY_FILTER_VALUES, PROFANITY_FILTER_DEFAULT_ADAPTATION); saveProfanityFilter(profanity);
   setStreamerMode(true);
@@ -180,6 +182,7 @@ function fixture() {
     ['hud', 'crosshair-colour', CROSSHAIR_COLOUR_WORDS.custom],
     ['hud', 'range-readout', RANGE_READOUT_WORDS[range]],
     ['hud', 'join-leave-line', JOIN_LEAVE_LINE_WORDS[joins]],
+    ['hud', 'round-score', ROUND_SCORE_WORDS[rounds]],
     ['audio', 'ambience-volume', `${ambience}%`],
     ['audio', 'sounds', 'Off'],
     ['audio', 'soundVolume', '30%'],
@@ -239,12 +242,12 @@ const wordOf = (options: LiveOptions, id: string): string | undefined => {
 };
 
 describe('LUI-2: every stored setting keeps its value through the rail', () => {
-  it('the set of rows is the one before the rail, each under its new tab', async () => {
+  it('keeps the original rail rows and adds the HUD layout controls', async () => {
     const f = fixture();
     const options = build(f.store);
     await flush();
     const after = options.categories().flatMap((c) => c.rows.map((r) => r.id)).sort();
-    expect(after).toEqual(Object.values(BEFORE).flat().sort());
+    expect(after).toEqual([...Object.values(BEFORE).flat(), 'hud-font-smoothing', 'hud-scale-enabled', 'hud-scale', 'hud-reset-positions'].sort());
     expect(new Set(after).size).toBe(after.length);   // no row on two tabs
   });
 

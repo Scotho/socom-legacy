@@ -1,5 +1,5 @@
 import { SEAL_TUNING } from '@s2u/scene';
-import { LOOK_GAIN, PITCH_RETURN, PRONE_AIM_LEAN_READING, proneAimLean, zoomScale } from '../look';
+import { LOOK_GAIN, PITCH_RETURN, PRONE_AIM_LEAN_READING, proneAimLean, zoomScale, type MountRates } from '../look';
 import { STICK_PRESETS, stickGainOfSensitivity } from '@s2u/ui';
 import { TICK, type Stance, type Walker } from '../mover';
 import { shortTurn, wrapYaw } from '../yaw';
@@ -45,8 +45,7 @@ import { Button, type Command } from './protocol';
  *   the room did not report buys nothing), so for an honest page -- its camera snapped to the spawn's yaw on hearing --
  *   both arm on the same command. The expiry can still fall on different commands at the two ends (the page counts the
  *   stale commands it replayed that the room never ran), which only a page that never faces its spawn reaches; a spawn, a
- *   turret's mount and its dismount inside one grace are not modelled (the mount's `allowSnap` ignores the count). Was: every command laid as
- *   given until one faced it (~0.5 s of free turn to a modified page; the body on the page's stale look for a round trip).
+ *   turret's mount and its dismount inside one grace are not modelled (the mount's `allowSnap` ignores the count). 
  */
 export const LOOK_SLACK_TICKS_PLACEHOLDER = 4;
 export const LOOK_SNAP_GRACE_PLACEHOLDER = 30;
@@ -112,6 +111,16 @@ export interface LookContext {
    * sets it (a source pin, `lookTuners.test.ts`).
    */
   rateMax?: { yaw: number; pitch: number };
+  /** A held turret's RATES PITCH (`../look` `MountRates`), times the pitch's bound; absent: 1, on foot. */
+  mountPitch?: number;
+}
+
+/**
+ * A context on a held turret: the pitch's bound times its RATES PITCH; none held, as given. The yaw's bound stands: every
+ * turret's 1.5 is under `turn_maxrate`'s 2, and a yaw rate over it would need its own bound.
+ */
+export function mountedLookContext(ctx: LookContext, rates: MountRates | null): LookContext {
+  return rates ? { ...ctx, mountPitch: rates.pitch } : ctx;
 }
 /** No weapon known: a scope narrows nothing and the pitch is not held (the page's own prediction). */
 export const OPEN_LOOK_CONTEXT: LookContext = { scopeScale: 1, kickRate: Infinity };
@@ -121,7 +130,8 @@ export function looserLookContext(a: LookContext, b: LookContext): LookContext {
   // An unset side means the default bound: the looser of the two is never stricter than either (the gameplay seat's fix).
   const ra = a.rateMax ?? LOOK_RATE_MAX_ADAPTATION, rb = b.rateMax ?? LOOK_RATE_MAX_ADAPTATION;
   const rateMax = a.rateMax || b.rateMax ? { yaw: Math.max(ra.yaw, rb.yaw), pitch: Math.max(ra.pitch, rb.pitch) } : undefined;
-  return { scopeScale: Math.max(a.scopeScale, b.scopeScale), kickRate: Math.max(a.kickRate, b.kickRate), ...(rateMax ? { rateMax } : {}) };
+  return { scopeScale: Math.max(a.scopeScale, b.scopeScale), kickRate: Math.max(a.kickRate, b.kickRate), ...(rateMax ? { rateMax } : {}),
+    ...(a.mountPitch !== undefined || b.mountPitch !== undefined ? { mountPitch: Math.max(a.mountPitch ?? 1, b.mountPitch ?? 1) } : {}) };
 }
 
 /** The weapon's scope scale and kick rate (`WeaponRecord`'s `zoomModes` and `rifleKick`). */
@@ -198,8 +208,7 @@ export function lookScaleOf(buttons: number, ctx: LookContext): number {
  * look): the fastest full-push turn and pitch, rad/s, an honest player can set on CONTROLLER OPTIONS -- the curve's
  * largest gain, the LOOK SPEED slider's top (`stickGainOfSensitivity(1)`, 1.0) or the fastest preset's (SEAL's 1.0),
  * through the same law (`turn_maxrate` / `pitch_rate` x gain x 1.72): 3.44 and 1.462, 1.538 times RECRUIT's 2.236 and
- * 0.950. Derived from the slider's range, never a player's own setting: a number the page sent would be what a forger
- * sends.
+ * 0.950. Derived from the slider's range, never a player's own setting.
  */
 const FASTEST_GAIN = Math.max(stickGainOfSensitivity(1), ...STICK_PRESETS.map((p) => p.gain));
 export const LOOK_RATE_MAX_ADAPTATION = {
@@ -220,9 +229,7 @@ export function kickingView(buttons: number): boolean {
 
 /**
  * The most one tick may turn and pitch (degrees) at a scale, the bank aside: at `LOOK_RATE_MAX_ADAPTATION`. `kicking`
- * (`kickingView`): the command's view is one the kick moves the aim in, and its rate rides on the pitch. Was (to P13,
- * AR-5): the kick's rate on every command, so a forged unscoped page had 0.5 rad/s of pitch over the fastest stick and
- * the return. `OPEN_LOOK_CONTEXT`'s infinite kick holds no pitch in any view (the page without the records).
+ * (`kickingView`): the command's view is one the kick moves the aim in, and its rate rides on the pitch. `OPEN_LOOK_CONTEXT`'s infinite kick holds no pitch in any view (the page without the records).
  */
 export function lookAllowance(scale: number, ctx: LookContext, kicking = false): { yaw: number; pitch: number } {
   const max = ctx.rateMax ?? LOOK_RATE_MAX_ADAPTATION;
@@ -230,7 +237,7 @@ export function lookAllowance(scale: number, ctx: LookContext, kicking = false):
   return {
     yaw: max.yaw * scale * TICK * DEG,
     // `stepPitch` adds the stick's step and the return's (a stance's narrower limits) in one frame, and the kick's on top.
-    pitch: (max.pitch * scale + PITCH_RETURN + kick) * TICK * DEG,
+    pitch: (max.pitch * scale * (ctx.mountPitch ?? 1) + PITCH_RETURN + kick) * TICK * DEG,
   };
 }
 
@@ -275,22 +282,16 @@ export type LookGateMode = 'law' | 'free';
 /**
  * D23 / LATER 1582, the controller's ruling on review F3 (2026-11-27; ADAPTATION, the port's own bound, not the
  * original's): a switch's re-pitch (`Command.repitch`) is laid as given at most once in this many ticks; a repeat inside
- * it keeps the law (nothing refused). The original computes that pitch itself; here the client names it, so a crafted
- * client toggling the view every command would aim by it. 6 ticks, 100 ms (the controller's ruling (i)): the original reads
- * a press once a 30 Hz game frame (`CGame::Tick` `FUN_001E7040`, `GAME_FRAME_DT`; `../mover` header), so an honest switch
- * can come every two ticks; one inside the bound is not refused -- its re-pitch reaches the body through the law over
- * ~1-5 ticks, no command dropped. A size check against the switch's camera change is LATER 1632 (after v0.4.33).
+ * it keeps the law (nothing refused). The original computes that pitch itself; here the client names it. The original reads
+ * a press once a 30 Hz game frame (`CGame::Tick` `FUN_001E7040`, `GAME_FRAME_DT`; `../mover` header). 
  */
 export const REPITCH_MIN_TICKS_ADAPTATION = 6;
 
 /**
  * LATER 1632 D23-REPITCH-SIZE-BOUND (the owner approved D23 "with the bound", 2026-11-28, via the main controller; the
- * controller's design ruling the same day; an ADAPTATION, an anti-cheat bound, not the original's): a switch's re-pitch is
+ * controller's design ruling the same day; an ADAPTATION, not the original's): a switch's re-pitch is
  * laid at once only up to this many degrees from the mover's pitch; past it the rest goes by the law (a clamp, not a
- * refusal, so an honest switch with its aim point near loses only a few ticks). It rests on three r0004 captures: the
- * largest honest switch measured is 16.27 deg (C7-OFFCLAMP-PC2, -9.17 -> +7.10 at d 21; REPITCH-BACK-PC2 13.45 and 12.98),
- * so it is revisited if a capture shows an honest switch over 17 at range. No lower bound (the open-field switch moved
- * 3.29). A crafted client's gain is at most 17 deg of free pitch per `REPITCH_MIN_TICKS_ADAPTATION` ticks. Counted:
+ * refusal, so an honest switch with its aim point near loses only a few ticks). (The rest of this note is not published.) Counted:
  * `LookGate.repitchRefusal`, the room's 'look: repitch size' / 'look: repitch rate'.
  */
 export const REPITCH_MAX_DEG_ADAPTATION = 17;
@@ -298,13 +299,7 @@ export const REPITCH_MAX_DEG_ADAPTATION = 17;
 /**
  * LATER 1808 THIN-OCCLUDER-REPITCH-SAMPLES (an ADAPTATION, the room's own check; the 1753 review's F1): the most degrees
  * between two of the pitches the gate samples the room's expectation at across the stick's reach either side of a
- * switch (`RepitchExpect.at`). Three points alone (the reach's ends and the middle) missed an occluder lying wholly
- * between two of them -- a 0.4 u bar 30 u ahead, met over 0.8 deg of pitch, refused an honest switch. At 0.25 deg an
- * occluder is seen once it spans a quarter of a degree from the eye of the view being left (0.4 u at about 90 u, 0.1 u
- * at about 23 u); a thinner or farther one can still fall between two samples -- the named residual. The count is
- * capped at `REPITCH_SAMPLES_MAX_ADAPTATION` (always odd, so at most 63; one tick takes 17), past which the step widens:
- * the 0.25 holds while the reach is at most 7.75 deg, about 4 ticks of the law's 1.874; a command covering 5 or more
- * ticks (a lagging seat) samples wider -- 0.30 deg at 5, 0.79 at 13 -- the second named residual (the review B F1).
+ * switch (`RepitchExpect.at`). The count is capped at `REPITCH_SAMPLES_MAX_ADAPTATION`. (The rest of this note is not published.)
  */
 export const REPITCH_SAMPLE_STEP_DEG_ADAPTATION = 0.25;
 
@@ -475,7 +470,7 @@ export class LookGate {
     // gate with no map: unit tests only; `repitchFallback`): the flat `REPITCH_MAX_DEG_ADAPTATION` clamp. LATER 1755: a
     // match's room passes null only on a new life's first command (its cone holds no frame yet), and that command is the
     // spawn grace's above -- laid as given, pitch included, whatever its bit -- so the room never reaches the fallback;
-    // match `roomRepitchBound.test.ts` pins it. A switch inside
+    // another test pins it. A switch inside
     // the tick floor keeps the law, counted 'rate'. The review's F2: when the law alone reaches the pitch, nothing is
     // judged (a flagged command never gets less than the same command without the word). F3: judged within the limits.
     let repitchTo = cmd.pitch, sized = false;

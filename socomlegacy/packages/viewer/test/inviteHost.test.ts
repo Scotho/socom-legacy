@@ -473,9 +473,9 @@ const game = (gameName: string, id: number): GameListEntry => ({
 const names = Object.fromEntries(Object.entries(DIALOG_EVENTS).map(([k, v]) => [v, k]));
 
 /** The session's surroundings, each a value the test sets: the dialog shown, the lobby, the universes, the rooms, the game held. */
-function session(o: { link?: InviteLink | null; universes?: { name: string; status: number }[]; direct?: { account: string } | null; list?: GameListEntry[] } = {}) {
+function session(o: { link?: InviteLink | null; universes?: { name: string; status: number }[]; direct?: InviteMount['direct']; list?: GameListEntry[] } = {}) {
   const state = { dialog: 'dlgNetLogin.rdr', lobbyState: 0, ticket: null as string | null, rooms: [] as { mediusWorldId: number; lobbyName: string }[], held: null as GameListEntry | null, socket: false, blocked: false, round: null as number | null,
-    popup: false, inputTimer: 0, enabled: new Set<string>(['login_btn', 'connect_btn', 'YesAccept']) };
+    popup: false, progress: false, account: o.direct?.account ?? null, inputTimer: 0, enabled: new Set<string>(['login_btn', 'connect_btn', 'YesAccept']) };
   const pressed: string[] = [];
   const started: string[] = [], events: { event: string; text: string | null }[] = [], joined: string[] = [], consumed: number[] = [], copies: string[] = [], nodes: string[] = [];
   const uiVars = new UiVarManager();
@@ -492,11 +492,12 @@ function session(o: { link?: InviteLink | null; universes?: { name: string; stat
   const gates: ((b: { dialog: string; animation: string }) => boolean)[] = [];
   const shell = { get currentName() { return state.dialog; }, switchState: -1, screen: null, get inputTimer() { return state.inputTimer; }, popups: { shown: () => state.popup } };
   const menu = {};
-  const lobby = { get up() { return state.lobbyState !== 0; }, state: () => state.lobbyState, ticket: () => state.ticket };
+  const lobby = { get up() { return state.lobbyState !== 0; }, state: () => state.lobbyState, ticket: () => state.ticket, account: () => state.account };
   const s = connectInvite({ setBindingGate: (_o: string, g: unknown) => { gates.push(g as never); } } as never, {
     mount, uiVars, valves: () => valves, event: (k, text) => { events.push({ event: names[k]!, text }); },
     machine: () => ({ states: { top: () => menu }, menu, queue: { count: 0 }, shell: () => shell }) as never,
-    parts: { current: { widgets: { specOf: (n: string) => n, enabled: (n: string) => state.enabled.has(n), input: (n: string, pad: { bytes: readonly number[] }) => { pressed.push(`${n}:${pad.bytes.join('')}`); return true; } },
+    parts: { current: { popup: () => ({ popup: { keep: state.progress, valve: null } }),
+      widgets: { specOf: (n: string) => n, enabled: (n: string) => state.enabled.has(n), input: (n: string, pad: { bytes: readonly number[] }) => { pressed.push(`${n}:${pad.bytes.join('')}`); return true; } },
       widgetHost: { animation: (n: string, a: string | null) => { started.push(a === null ? n : `${n}(${a})`); return true; } }, nodeCommand: (c: { node: string; loc: number; opcodeByte: number }) => { nodes.push(`${c.node} op${c.opcodeByte - 0xe8} #${c.loc}`); return { answer: true }; } }, o: { captions: null } } as never,
     universes: { entriesEnded: true, find: (n: string) => unis.find((u) => u.name === n) ? { universeStatus: unis.find((u) => u.name === n)!.status } : null } as never,
     lobby: () => lobby,
@@ -730,6 +731,58 @@ describe('LOBBY_LINK_DIRECT_ADAPTATION (OT.R121): the login path behind the cove
   const named = (t: ReturnType<typeof session>, name: string): void => { t.uiVars.add('PLAYERNAMEVAR', { type: 'string', value: name }, 1); };
   const direct = (list: GameListEntry[] = [live()], universes?: { name: string; status: number }[]) =>
     session({ link: LOBBY, direct: { account: 'Bravo' }, list, ...(universes ? { universes } : {}) });
+
+  const online = (universes?: { name: string; status: number }[]) =>
+    session({ link: null, direct: { account: 'Bravo', online: true }, ...(universes ? { universes } : {}) });
+
+  it('signed-in Skip menu advances as controls become ready and stops at ONLINE, with no invite, join or second attempt', () => {
+    const t = online([{ name: 'Down', status: 0 }, { name: 'Up', status: 1 }]);
+    named(t, 'Bravo');
+    expect(t.s.covering()).toBe(true);
+    t.state.inputTimer = 1; t.frames(1);
+    expect(t.pressed).toEqual([]);
+    t.state.inputTimer = 0; t.frames(1);
+    expect(t.pressed).toEqual([`login_btn:${CROSS}`]);
+    t.state.popup = t.state.progress = true; t.frames();
+    expect(t.s.covering()).toBe(true);
+    t.state.popup = false;
+    t.go('dlgNetAuthenticate.rdr'); t.go(SERVER_SELECT);
+    t.go('dlgNetPlayerName.rdr', 1);
+    expect(t.pressed.at(-1)).toBe(`connect_btn:${CROSS}`);
+    login(t, 'ok');
+    expect(t.pressed).toEqual([`login_btn:${CROSS}`, `connect_btn:${CROSS}`, `YesAccept:${CROSS}`]);
+    expect(t.s.covering()).toBe(true);
+    t.state.rooms = [{ mediusWorldId: 2, lobbyName: 'Bravo' }];
+    t.go(WORLD_OF_SOCOM, 1);
+    expect(t.s.covering()).toBe(false);
+    t.frames(); t.go('dlgNetLogin.rdr'); t.go(SERVER_SELECT); t.go('dlgNetPlayerName.rdr');
+    expect(t.started).toEqual(['select_server(Up)']);
+    expect([t.pressed.length, t.s.searchArmed(), t.joined, t.consumed]).toEqual([3, false, [], []]);
+  });
+
+  it('Skip menu reveals a closed universe, actionable popup or another name, and never accepts an unverified login', () => {
+    const down = online([{ name: 'Down', status: 0 }]);
+    down.go(SERVER_SELECT, 1);
+    expect([down.s.covering(), down.started]).toEqual([false, []]);
+    const other = online();
+    named(other, 'Different'); other.go('dlgNetPlayerName.rdr', 1);
+    expect([other.s.covering(), other.pressed]).toEqual([false, []]);
+    const denied = online();
+    denied.state.popup = true; denied.go('dlgNetConnect.rdr', 1);
+    expect(denied.s.covering()).toBe(false);
+    const expired = online();
+    named(expired, 'Bravo'); expired.go('dlgNetPlayerName.rdr'); expired.state.lobbyState = 11;
+    expired.go('dlgUsagePolicy.rdr');
+    expect([expired.s.covering(), expired.pressed]).toEqual([false, [`connect_btn:${CROSS}`]]);
+    const switched = online();
+    named(switched, 'Bravo'); switched.go('dlgNetPlayerName.rdr');
+    switched.state.account = 'Different';
+    login(switched, 'ok');
+    expect([switched.s.covering(), switched.pressed]).toEqual([false, [`connect_btn:${CROSS}`]]);
+    const manual = session({ link: null, direct: { account: 'Bravo' } });
+    manual.frames();
+    expect([manual.s.covering(), manual.pressed]).toEqual([false, []]);
+  });
 
   it('covered from the mount; LOGIN\'s CROSS, CONNECT and ACCEPT pressed behind it, once each; the join; revealed on the GAME LOBBY', async () => {
     const t = direct();

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MAP_STILLS, mapStill } from '../../src/forge/mapStills';
 
 /**
- * FP-15 (FP.R15; product track, a Forge start view -- the Forge has no original): the generated table of Craig's map
+ * FP-15 (FP.R15; product track, a Forge start view -- the Forge has no original): the generated table of Scotho's map
  * stills' cameras (2026-11-08, build c7c4cf31e), the camera a bare disc-map base opens at. The ids are the stills'
  * `manifest.json` `maps[].stem`, in its order; the two cameras below are `MP1-blizzard.json` and `MP72-crossroads.json`
  * `camera` as the files give them.

@@ -42,6 +42,18 @@ it('draws shared Play death poses and rebuilds a survivor on a counted spawn', (
   expect(spawned.world[0]![13]).toBeCloseTo(11); expect(remotes.targets.alive(2)).toBe(true);
   remotes.dispose(); expect(remotes.targets.node(2, 'head')).toBeNull();
 });
+it("LATER 810: another body's bolt or pump starts its clip and answers its feet; a dead or unknown one does neither", () => {
+  const { remotes, frame } = rig();
+  const start = vi.spyOn(Play.prototype, 'remoteAfterShot');
+  frame(true, 1);
+  expect(remotes.afterShot(2, 'pump', 1.2, 0.5)).toEqual([0, 0, -50]);
+  expect(start).toHaveBeenCalledWith('pump', 1.2, 0.5);
+  frame(false, 1);
+  expect(remotes.afterShot(2, 'pump', 1.2, 0.5)).toBeNull();
+  expect(remotes.afterShot(9, 'pump', 1.2, 0.5)).toBeNull();
+  expect(start).toHaveBeenCalledTimes(1);
+  start.mockRestore(); remotes.dispose();
+});
 it('hides never-spawned ghosts and excludes hostage ids instead of drawing them as players', () => {
   const { remotes, frame } = rig();
   expect(frame(false)[0]!.visible).toBe(false);

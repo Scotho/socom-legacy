@@ -14,8 +14,8 @@ import {
  * II ONLINE's top ten and PLAYER RANKING. The transport is ours (OT.R27); the fields and what the client does with them
  * are the original's. The answers read as `BRIEFING_ROOM_HTTP_ADAPTATION` (`./briefingRoomHost`) reads them: 2xx the
  * reply's fields, checked; 401 the session lost (handed to the lobby client's `sessionLost`: state 2, MP_MEDIUS_ERROR,
- * which PLAYER RANKING binds to `OnMultiplayerDisconnect`); anything else a request never answered; no ticket, no
- * request; an answer that lands once the ticket is no longer the one asked with is never answered (as SVC-15a's
+ * which PLAYER RANKING binds to `OnMultiplayerDisconnect`); anything else a request that failed; no ticket, no
+ * request; an answer that lands once the ticket is no longer the one asked with is one that failed too (as SVC-15a's
  * `sessionPlayerInfo`), so another account's ladder never reaches this session.
  *
  * My position (SVC-15, research 268 §3.6; `LADDER_POSITION_BY_NAME_ADAPTATION` retired): one `/lobby/ladder-position`
@@ -137,7 +137,7 @@ export function fetchLadderService(base: string, fetchFn: typeof fetch = (...a) 
 
 /**
  * The client's `LadderService` over the transport: the session's ticket read at each request (none: no request), a
- * 401 handed to `sessionLost`, an answer under a ticket no longer held a request never answered.
+ * 401 handed to `sessionLost`, an answer under a ticket no longer held a request that failed.
  */
 export function sessionLadder(t: LadderTransport, ticket: () => string | null, sessionLost: (ticket: string) => void): LadderService {
   const send = async <T>(ask: (held: string) => Promise<T | Lost>): Promise<T> => {

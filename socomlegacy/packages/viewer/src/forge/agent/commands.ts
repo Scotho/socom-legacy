@@ -1,10 +1,10 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { bombOfMarkerStates, bombRestOf, markersOfBomb } from '../bombMarkers';
-import { checkReport, PACK_AUTHORS_ADAPTATION, RULES_SCHEMA, RULES_VOCABULARY_VERSION, type InstalledRulesPack, type LayoutMarker, type PackRef, type LayoutSpawner, type LayoutZone, type RuleDecl, type RulesSpec, type RulesVariable } from '@s2u/creator-contracts';
+import { checkReport, PACK_AUTHORS_ADAPTATION, RULES_SCHEMA, RULES_VOCABULARY_VERSION, type InstalledRulesPack, type LayoutMarker, type PackRef, type LayoutSpawner, type LayoutZone, type RuleDecl, type RulesSpec, type RulesVariable, type ScriptStep, type ScriptSteps, type SwitchTarget } from '@s2u/creator-contracts';
 import { emptyLayout, newLayout, parseAssetId, parseSettings, serializeLayout, type Layout } from '../layout';
 import { checkRecord, layoutOfRecord, recordOfLayout, type LayoutRecord } from '../record';
 import {
-  checkForgeRules, FORGE_AUTHORING_SCHEMA, forgeLayoutModes, layoutOfAuthoring, parseForgeLayout, readForgeAuthoring, refusalWords, UNSEALED_HASH,
+  checkForgeRules, FORGE_AUTHORING_SCHEMA, forgeLayoutModes, layoutOfAuthoring, parseForgeLayout, readForgeAuthoring, refusalWords, UNSEALED_HASH, withFileZoneNames,
   type ForgeLayout, type ForgeRulesDraft,
 } from '../rulesAuthoring';
 import { ForgeAgentError, validateForgeAgentArguments } from './api';
@@ -56,7 +56,8 @@ function posedPieceMatrix(m: readonly number[], field: 'pitch' | 'roll' | 'scale
   const kept = snappedScale(scale);
   return new Matrix4().compose(at, turnQuaternion(snappedTurn(turn)), new Vector3(kept[0], kept[1], kept[2])).toArray();
 }
-export function importedLayout(raw: unknown): ForgeLayout {
+export function importedLayout(given: unknown): ForgeLayout {
+  const raw = withFileZoneNames(given);                        // LATER 3400 (a): what an older Download or read wrote
   // A record (v2, or v3 since FCW-07a: `schema`), FCW-32's authoring envelope (a record and its rules), or else a v1
   // layout file (its rules with it, `parseForgeLayout`).
   const obj = raw as { v?: unknown; schema?: unknown } | null;
@@ -70,6 +71,100 @@ export function importedLayout(raw: unknown): ForgeLayout {
   }
   return parseForgeLayout(JSON.stringify(raw));
 }
+/**
+ * A layout's links after an agent's delete (the Forge review of 2026-12-22, row 20; a browser adaptation, the editor's
+ * own -- no value of the game's). A layout names its rows by their PLACE in a list: a damage trigger's prop, a switch's
+ * prop and its gate, a program's targets (a piece, a gate, a barrier), the Outliner's tree and order. The delete took
+ * rows out of the lists and left every such number as it was, so each one after the hole named the NEXT object. Here
+ * every number after a removed row moves down with its row; a link to a removed row itself is dropped as the page's own
+ * delete drops it (`layoutNow`: a trigger or a switch linked to nothing, a step that showed, hid, faded or ran it gone,
+ * a sound's, an effect's or a blast's place left out). `refs`: the rows removed, by the agent's own references, as they
+ * were numbered BEFORE the delete. A rules entity is named by its authored id and has no place to renumber.
+ */
+function relinkAfterDelete(l: ForgeLayout, refs: readonly string[]): void {
+  const gone = new Map<string, number[]>();
+  for (const ref of refs) {
+    const cut = ref.lastIndexOf(':');
+    const kind = ref.slice(0, cut);
+    if (kind === 'zone' || kind === 'marker' || kind === 'spawner') continue;
+    // An extraction zone is `xzone:<place>` to the agent and `zone:<place>` in the tree and the order of a layout
+    // (the contracts' `TREE_REF`; the page writes that name since LATER 3400). Both names are renumbered.
+    for (const key of kind === 'xzone' ? ['xzone', 'zone'] : [kind]) gone.set(key, [...(gone.get(key) ?? []), Number(ref.slice(cut + 1))]);
+  }
+  if (gone.size === 0) return;
+  /** Old row `n` of a kind after the delete: its new number, or null when it is one of the rows removed. */
+  const after = (kind: string, n: number): number | null => {
+    const g = gone.get(kind);
+    if (!g) return n;
+    return g.includes(n) ? null : n - g.filter((x) => x < n).length;
+  };
+  const target = (t: SwitchTarget): SwitchTarget | null => {
+    if ('piece' in t) { const n = after('piece', t.piece); return n === null ? null : { piece: n }; }
+    if ('barrier' in t) { const n = after('barrier', t.barrier); return n === null ? null : { barrier: n }; }
+    if ('gate' in t) { const n = after('gate', t.gate); return n === null ? null : { gate: n }; }
+    return t;
+  };
+  const steps = (list: readonly ScriptStep[]): ScriptStep[] => list.flatMap((st): ScriptStep[] => {
+    if (st.do === 'run') {
+      if (!('barrier' in st)) return [st];
+      const n = after('barrier', st.barrier);
+      return n === null ? [] : [{ do: 'run', barrier: n }];
+    }
+    if (st.do === 'show' || st.do === 'hide' || st.do === 'fade') {
+      const t = target(st.target);
+      return t ? [{ ...st, target: t }] : [];
+    }
+    if ((st.do === 'sound' || st.do === 'effect' || st.do === 'blast') && st.at) {
+      const t = target(st.at);
+      if (t) return [{ ...st, at: t }];
+      const copy = { ...st };
+      delete copy.at;
+      return [copy];
+    }
+    return [st];
+  });
+  const script = (sc: ScriptSteps | undefined): void => {
+    if (!sc) return;
+    sc.steps = steps(sc.steps);
+    for (const q of sc.sequences ?? []) q.steps = steps(q.steps);
+  };
+  for (const t of l.triggers ?? []) {
+    if (t.piece !== undefined) { const n = after('piece', t.piece); if (n === null) delete t.piece; else t.piece = n; }
+    script(t.script);
+  }
+  for (const s of l.switches ?? []) {
+    if (s.piece !== undefined) { const n = after('piece', s.piece); if (n === null) delete s.piece; else s.piece = n; }
+    if (s.gate !== undefined) { const n = after('gate', s.gate); if (n === null) delete s.gate; else s.gate = n; }
+    script(s.script);
+  }
+  for (const o of l.objects ?? []) script(o.script);
+  script(l.mapScript);
+  // The Outliner's tree and order (`TREE_REF`: a kind, then its place; a bomb marker's kind holds a colon of its own).
+  const treeRef = (r: string): string | null => {
+    const cut = r.lastIndexOf(':');
+    const n = after(r.slice(0, cut), Number(r.slice(cut + 1)));
+    return n === null ? null : `${r.slice(0, cut)}:${n}`;
+  };
+  if (l.tree) {
+    // A pair whose child is gone goes with it. One whose parent is gone moves its child UP to the nearest parent that
+    // stays -- the deleted row's own parent, or that one's, as the page's own delete moves it (`removeRoot`) -- and to
+    // the top only where none stays: an agent that deleted a wall took the lamp under it out of its folder.
+    const parentOf = new Map(l.tree.map(([child, parent]) => [child, parent]));
+    const tree = l.tree.flatMap(([child, parent]): [string, string][] => {
+      const c = treeRef(child);
+      if (c === null) return [];
+      let up: string | undefined = parent;
+      for (let hops = 0; up !== undefined && treeRef(up) === null && hops <= l.tree!.length; hops++) up = parentOf.get(up);
+      const p = up === undefined ? null : treeRef(up);
+      return p !== null ? [[c, p]] : [];
+    });
+    if (tree.length) l.tree = tree; else delete l.tree;
+  }
+  if (l.order) {
+    const order = l.order.flatMap((r) => { const x = treeRef(r); return x === null ? [] : [x]; });
+    if (order.length) l.order = order; else delete l.order;
+  }
+}
 export function planForgeLayout(current: ForgeLayout, operation: string, args: Record<string, unknown>, selection: readonly string[], duplicateDelta: readonly number[] = [20, 0, 0],
   installed: readonly InstalledRulesPack[] = []): ForgeLayout {
   validateForgeAgentArguments(operation, args);
@@ -77,7 +172,7 @@ export function planForgeLayout(current: ForgeLayout, operation: string, args: R
     let planned = current;
     let reindexed = false;
     for (const edit of args['edits'] as { operation: string; args: Record<string, unknown> }[]) {
-      if (reindexed && 'refs' in edit.args) fail('INVALID_REFERENCE', 'A batch cannot reuse revision refs after deleting or replacing markers');
+      if (reindexed && ('refs' in edit.args || 'ref' in edit.args)) fail('INVALID_REFERENCE', 'A batch cannot reuse revision refs after deleting or replacing markers');
       planned = planForgeLayout(planned, edit.operation, edit.args, selection, duplicateDelta, installed);
       if (['piece.delete', 'bomb.place', 'objectives.set'].includes(edit.operation)) reindexed = true;
     }
@@ -327,7 +422,7 @@ export function planForgeLayout(current: ForgeLayout, operation: string, args: R
         r.turn(yaw); r.move(p.toArray());
       }); break;
     }
-    case 'piece.delete': targets.forEach((r) => r.remove()); break;
+    case 'piece.delete': targets.forEach((r) => r.remove()); relinkAfterDelete(l, refs); break;
     case 'piece.lock': case 'piece.unlock': targets.forEach((r) => r.lock(operation === 'piece.lock')); break;
     case 'piece.hide': l.hidden = [...new Set([...(l.hidden ?? []), ...args['keys'] as string[]])]; break;
     case 'piece.restore': l.hidden = (l.hidden ?? []).filter((k) => !(args['keys'] as string[]).includes(k)); break;

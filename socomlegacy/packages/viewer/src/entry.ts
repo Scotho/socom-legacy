@@ -1,3 +1,4 @@
+import './threeMeetingPlacesInstall';   // FIRST: three's meeting places closed before any three code runs (XBOX-PERF piece 3, a browser adaptation)
 import { bootFailure } from './bootFailure';
 import { installClientErrorBeacon, pageClientErrorBeacon } from './clientErrorBeacon';
 import { installInputSources } from './inputSources';

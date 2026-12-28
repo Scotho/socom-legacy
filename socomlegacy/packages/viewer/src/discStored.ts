@@ -23,7 +23,7 @@ import type { StoredRequest } from './discSource';
  * movie is not opened at all: `movieOpens` answers false for it, so the session's movie host skips it (`./frontEndMovies`).
  *
  * A **browser adaptation** (FI.R2, OT.R53, the product track): the stored files are the disc's own bytes, read by the
- * same paths, so nothing the game reads changes. Nothing leaves the player's machine (DA.R3).
+ * same paths, so nothing the game reads changes. No file of the disc leaves the player's machine (DA.R3).
  */
 
 /** A disc path the movie readers name: `RUN/MOVIES/<...>.PSS`, upper case. */

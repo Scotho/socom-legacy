@@ -795,6 +795,22 @@ describe('a traversal move\'s clip in place of the mover\'s play (web research 8
     anim.step(1 / 60, REST);
     expect(anim.stats().play).toBe('idle:stand');                    // the move over: the mover's own play again
   });
+
+  it('a looped move played backwards (down a ladder) fires each callback once a cycle, as up, the wrap past its start included', () => {
+    for (const way of [1, -1]) {
+      const { clips, table } = standingKit();
+      const rung = clip('seal_climbladder', 16, [{ name: 'skel_root', t: keys(16, (i) => [0, 15.6 + 0.625 * i, -7.6]), q: [Q_ID] }]);
+      table.set('seal_climbladder', entry({ looped: true, playback: 3, maxVelocity: 1.35, callbacks: [{ name: 'low', time: 0.1 }, { name: 'high', time: 0.6 }] }));
+      const anim = new Animator(skeleton(), [...clips, rung], table);
+      const heard: string[] = [];
+      anim.onEvent((e) => { if (e.kind === 'callback') heard.push(e.name); });
+      const frames = 16, start = 48 + 0.3 * frames;
+      for (let i = 0; i <= 120; i++) {                               // two whole cycles, 60 steps each
+        anim.step(1 / 60, { ...REST, traversal: { clip: 'seal_climbladder', frame: start + (way * i * frames) / 60, loop: true, rootY: 15.6 } });
+      }
+      expect(heard, way > 0 ? 'up' : 'down').toEqual(way > 0 ? ['high', 'low', 'high', 'low'] : ['low', 'high', 'low', 'high']);
+    }
+  });
 });
 
 describe('the translations the engine takes from a clip (FUN_005777d0) and the zeroed root (FUN_0057a330)', () => {

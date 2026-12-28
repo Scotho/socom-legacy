@@ -5,11 +5,11 @@ Planning only. [Delivery plan](../plans/2026-10-24-forge-creator-wishlist.md).
 
 ## Source and interpretation
 
-Craig asked in this seat to compare [his creator vision](https://legacy-forge-creator-vision-20261024.rightsquid20.chatgpt.site/#1)
+Scotho asked in this seat to compare [his creator vision](https://legacy-forge-creator-vision-20261024.rightsquid20.chatgpt.site/#1)
 with the implementation and plan the full wishlist. The signed-in presentation and its twenty-example capability
 appendix were read on October 24, 2026; Sites reported publication version 4. Its own source basis is draft PR #498
 at `b66145404ecc2eef74b702e0a1be36dc21148194`. The later documentation-only head is
-`7d6cf4eda5a8b0659c834bc446cbe331ad4c503f`. PR #498 is open and unmerged; Craig says Claude is reviewing it.
+`7d6cf4eda5a8b0659c834bc446cbe331ad4c503f`. PR #498 is open and unmerged; Scotho says Claude is reviewing it.
 That review's separate working tree has unpublished changes and is not treated here as shipped or accepted code.
 
 The first ten examples describe available draft building blocks, not ten completed acceptance demonstrations.
@@ -91,8 +91,7 @@ API building blocks exist, but suitable local data and an actual end-to-end run 
   that does not authorize an agent to control server-backed matches (H286).
 - Keep payloads and preferences local. No project hosting of texture-pack payloads, including original-authored
   textures; no project distribution of disc-derived payloads. Friends obtain/install their own required packs.
-  Central stores metadata; trusted simulation content on servers waits on H274. Hash claims are compatibility
-  evidence, not proof that a client is honest.
+  Central stores metadata; trusted simulation content on servers waits on H274.
 - Proposed custom campaign progression starts in device-local, versioned storage with explicit export/import.
   Cloud saves, retail campaign restoration and a public campaign marketplace are not implied.
 - Overnight jobs run on an explicitly configured, owner-provided local runner with durable records. They get fresh

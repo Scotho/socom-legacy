@@ -160,6 +160,11 @@ describe('the anim read (the hunt fix 3): the play, its dominant clip and phase,
     expect([f.animPlay, f.animClip, f.animPhase, f.rootHeight]).toEqual(['loco:stand', 'seal_run', 0.25, 10.25]);
   });
 
+  it('names a pushed one-shot without its push number, which differs between two equal runs (HS-111)', () => {
+    expect(ephFrameOf(true, source(), anim({ play: 'trav:seal_flinch_rarm#41' }))!.animPlay).toBe('trav:seal_flinch_rarm');
+    expect(ephFrameOf(true, source(), anim({ play: 'trav:seal_flinch_rarm' }))!.animPlay).toBe('trav:seal_flinch_rarm');
+  });
+
   it('null for each when there is no animator, no play yet, or an empty play', () => {
     expect(ephFrameOf(true, source())).toMatchObject({ animPlay: null, animClip: null, animPhase: null, rootHeight: null });
     expect(ephFrameOf(true, source(), anim(null, null))).toMatchObject({ animPlay: null, animClip: null, animPhase: null, rootHeight: null });

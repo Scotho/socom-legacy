@@ -8,7 +8,7 @@ import {
   ACTION_BOMB_CAPTION_IDS, ACTION_CAPTION_TEXT, ACTION_ICON_FADE, ACTION_ICONS, ACTION_PROMPT_COLOUR, ACTION_RECORD_CAPTIONS, AT_REST,
   actionCaptionOf, VICTORY_CAPTION_READING, DEFAULT_MODEL, DEFAULT_ROUND, FIRE_MODE_ROUNDS, HUD_LAYOUT, Hud, ammoLines, hudLayout, roundStartAt, timerText, capLines, messageAlpha,
   compassMarks, DEFUSE_TIMER_LAYOUT_READING, EXTRACT_CAPTION_READING, gameCaption, HOLD_BAR_FADE, HUD_COLOURS, hudPass,
-  BASE_MARK_TYPE_RGB_READING, OBJECTIVE_MARK_RGB_READING, OBJECTIVE_POST_OFFSET_READING, SPAWN_FADE, STANCE_FADE, type HudModel, type RoundInfo,
+  BASE_MARK_TYPE_RGB_READING, COMPASS_MARK_NEAR_ALPHA_READING, OBJECTIVE_MARK_RGB_READING, OBJECTIVE_POST_OFFSET_READING, SPAWN_FADE, STANCE_FADE, type HudModel, type RoundInfo,
   INFO_CLIENT_COUNT_READING, INFO_SESSION_MASTER_READING, infoNumberText, validClientCount,
 } from '../src/hud';
 import * as hudModule from '../src/hud';
@@ -49,8 +49,8 @@ const SIZES: Record<string, { width: number; height: number }> = {
 const model = (over: Partial<HudModel> = {}): HudModel => ({ ...DEFAULT_MODEL, ...over });
 
 // The area (c) review's finding 3 (BOTS-LAND): a hit does not tint the filled bar. `FUN_00241cc0` (D:L89935-90039) draws
-// on a decrease a third rect, the lost chunk, not a tint over what remains -- its own task, LATER 392. Until then every
-// player's bar is the HUD's health colour, hit or not.
+// on a decrease a third rect, the lost chunk (LATER 392; its tests are the info box's below), not a tint over what remains:
+// every player's bar is the HUD's health colour, hit or not.
 it('a hit leaves the health bar in the HUD\'s health colour (no tint over the remaining fill; LATER 392)', () => {
   const hud = new Hud();
   hud.setHealth(1);
@@ -156,6 +156,114 @@ describe('the info box, the stance word, the prompt and the banner', () => {
     expect(rects.timer).toBeDefined();
     expect(rects.range).toBeDefined();
     expect(hudLayout(PS2, model({ infoNumber: null }), SIZES).rects.range).toBeUndefined();
+  });
+
+  /**
+   * LATER 392 / 1096 (B182): the part of the bar just lost, `CHealthBar`'s third rect (`+0x130`; `FUN_00241cc0`,
+   * `FUN_00242050`, the same words in r0001 and r0004). The edges below are the transcribed rule's own, in float32 at
+   * 30 frames a second; its 19 full frames and the unrestarted hold are the capture's (L392-PC4, r0004).
+   */
+  describe('the lost part of the health bar waits, then shrinks (CHealthBar, FUN_00241cc0 / FUN_00242050)', () => {
+    const YELLOW = [128 / 255, 128 / 255, 64 / 255, 1];
+    const bars = (hud: Hud): HudQuad[] => hudLayout(PS2, hud.state().model, SIZES, hud.timing()).quads.filter((q) => q.element === 'bar');
+    /** One frame; the lost part's edges in PS2 pixels, null when the bar is its two pieces alone. */
+    const frame = (hud: Hud): { left: number; right: number } | null => {
+      hud.step(1 / 30);
+      const drawn = bars(hud), lost = drawn.filter((q) => q.rgba.every((c, i) => c === YELLOW[i]));
+      expect(lost.length).toBeLessThan(2);
+      if (lost.length === 0) return null;
+      expect(drawn[drawn.length - 1]).toBe(lost[0]);   // over the fill and the remainder
+      const q = lost[0]!, edge = (x: number): number => Math.round(x * 1e6) / 1e6;   // a quad's x is its centre
+      return { left: edge(q.x - q.w / 2), right: edge(q.x + q.w / 2) };
+    };
+    const full = (): Hud => { const hud = new Hud(); hud.setHealth(1); expect(frame(hud)).toBeNull(); return hud; };
+
+    it('one hit: the fill drops at once, the lost part stays 19 frames, then goes from its right end', () => {
+      const hud = full();
+      hud.setHealth(0.6);
+      const seen = Array.from({ length: 46 }, () => frame(hud));
+      expect(seen[0]!.left).toBeCloseTo(568.4, 9);
+      expect(seen.slice(0, 19).map((p) => p?.right)).toEqual(Array(19).fill(622));
+      expect([19, 20, 30, 40].map((i) => seen[i]?.right)).toEqual([619, 617, 593, 569]);
+      expect(seen.slice(42)).toEqual([null, null, null, null]);
+      expect(bars(hud).map((q) => q.rgba)).toEqual([HUD_COLOURS.health, HUD_COLOURS.healthLost]);
+    });
+
+    it('the fill is the new health on the frame of the hit, its colour unchanged', () => {
+      const hud = full();
+      hud.setHealth(0.6);
+      hud.step(1 / 30);
+      const drawn = bars(hud);
+      expect(drawn).toHaveLength(3);
+      expect(drawn[0]!.w).toBeCloseTo(80.4, 9);
+      expect(drawn.map((q) => q.rgba)).toEqual([HUD_COLOURS.health, HUD_COLOURS.healthLost, YELLOW]);
+    });
+
+    it('a second hit during the hold widens it to the left and does not start the hold again', () => {
+      const hud = full(), seen: ReturnType<typeof frame>[] = [];
+      for (let i = 0; i < 20; i++) {
+        if (i === 0) hud.setHealth(0.8);
+        if (i === 9) hud.setHealth(0.6);
+        seen.push(frame(hud));
+      }
+      expect(seen[8]!.left).toBeCloseTo(595.2, 9);
+      expect(seen[9]!.left).toBeCloseTo(568.4, 9);
+      expect(seen.slice(0, 19).map((p) => p?.right)).toEqual(Array(19).fill(622));
+      expect(seen[19]?.right).toBe(619);
+    });
+
+    it('a hit while it shrinks widens it to the left; it goes on shrinking', () => {
+      const hud = full(), seen: ReturnType<typeof frame>[] = [];
+      for (let i = 0; i < 23; i++) {
+        if (i === 0) hud.setHealth(0.8);
+        if (i === 22) hud.setHealth(0.6);
+        seen.push(frame(hud));
+      }
+      expect(seen[21]?.right).toBe(614);
+      expect(seen[22]?.right).toBe(612);
+      expect(seen[22]!.left).toBeCloseTo(568.4, 9);
+    });
+
+    it('health that rises (a spawn\'s too) takes it off at once; a lethal hit shows it to the bar\'s left end', () => {
+      const hud = full();
+      hud.setHealth(0.6);
+      expect(frame(hud)).not.toBeNull();
+      hud.setHealth(1);
+      expect(frame(hud)).toBeNull();
+      hud.setHealth(0.5);
+      frame(hud);
+      for (let i = 0; i < 60; i++) frame(hud);
+      expect(frame(hud)).toBeNull();
+      hud.setHealth(0);
+      expect(frame(hud)).toEqual({ left: 488, right: 555 });
+      hud.setHealth(1);
+      expect(frame(hud)).toBeNull();
+    });
+
+    it('another viewed body starts with none (+0x1c8); its own fall shows one; an unknown health is no fall', () => {
+      const hud = full();
+      const watch = (name: string, health: number | null): void => hud.setSpectator({ path: 'teammate', followed: { name, health }, stats: null });
+      watch('BRAVO', 0.5);
+      expect(frame(hud)).toBeNull();
+      watch('BRAVO', 0.3);
+      expect(frame(hud)?.right).toBe(555);
+      watch('DELTA', 0.1);
+      expect(frame(hud)).toBeNull();
+      watch('DELTA', null);
+      expect(frame(hud)).toBeNull();
+      watch('DELTA', 0.05);
+      expect(frame(hud)).toBeNull();
+      hud.setSpectator(null);
+      expect(frame(hud)).toBeNull();
+    });
+
+    it('a hold that ends on exactly zero seconds still shrinks (a browser clock\'s coarse steps can land there)', () => {
+      const hud = full();
+      hud.setHealth(0.6);
+      hud.step(1 / 30);
+      hud.step(0.6);   // the delay is 0 exactly
+      expect(frame(hud)!.right).toBeLessThan(622);
+    });
   });
 
   it('the stance word is right-aligned to x 480 and only while its alpha lasts', () => {
@@ -806,7 +914,32 @@ describe('the bomb on the HUD (XR-06; research 214 s3, 87 s1.7, 192 G27)', () =>
     });
     expect(compassMarks(at).map((m) => [m.bitmap, m.type])).toEqual([['ret_base.tif', 2], ['ret_base.tif', 3]]);
     const quads = hudLayout(PS2, at, MARKS, { ...AT_REST, marks: 0.5 }).quads.filter((q) => q.texture === 'ret_base.tif');
-    expect(quads.map((q) => q.rgba)).toEqual([[40 / 128, 62 / 128, 36 / 128, 0.5], [62 / 128, 37 / 128, 36 / 128, 0.5]]);
+    // At 100 units the pulse's alpha times 0.9 (C-3 #15, COMPASS_MARK_NEAR_ALPHA_READING): 0.45.
+    expect(quads.map((q) => q.rgba.slice(0, 3))).toEqual([[40 / 128, 62 / 128, 36 / 128], [62 / 128, 37 / 128, 36 / 128]]);
+    for (const q of quads) expect(q.rgba[3]).toBeCloseTo(0.45, 9);
+  });
+
+  // C-3 #15 (r0004 FUN_00211510, D4:73945-73966; reading, pending review): under 200 units the mark's own alpha is
+  // multiplied by (1 - distance x 0.005) + 0.4 (DAT_004076a0); at 200 and beyond no factor.
+  it('C-3 #15: a compass mark under 200 units brightens as the viewer nears it: 1.4 at 0, 1.15 at 50, 1 at 80, 0.9 at 100, 0.4 just inside 200, no factor from 200 on', () => {
+    const MARKS = { ...SIZES, 'ret_nav_01.tif': { width: 16, height: 16 }, 'ret_bomb.tif': { width: 16, height: 16 }, 'ret_triangle.tif': { width: 16, height: 16 } };
+    const alphaAt = (distance: number, over: Partial<HudModel>, texture: string, marks = 1): number => {
+      const quads = hudLayout(PS2, model({ yaw: 0, position: [0, 0], ...over }), MARKS, { ...AT_REST, marks }).quads.filter((q) => q.texture === texture);
+      expect(quads, `${texture} at ${distance}`).toHaveLength(1);
+      return quads[0]!.rgba[3];
+    };
+    const table: [number, number][] = [[0, 1.4], [50, 1.15], [80, 1], [100, 0.9], [199.999, 0.400005], [200, 1], [1500, 1]];
+    for (const [d, factor] of table) {
+      // A nav point (types 14 and up) at its steady alpha, and an objective mark of types 1-13 at the pulse's.
+      expect(alphaAt(d, { navPoints: [{ name: 'Charlie', x: 0, z: -d }] }, 'ret_nav_01.tif'), `nav ${d}`).toBeCloseTo(factor, 6);
+      expect(alphaAt(d, { navPoints: [], extraMarks: [{ bitmap: 'ret_bomb.tif', x: 0, z: -d, pulse: true }] }, 'ret_bomb.tif', 0.5), `bomb ${d}`).toBeCloseTo(0.5 * factor, 6);
+    }
+    // Its place, its size and its colour do not move with it, and the arrow of a far one keeps its own alpha.
+    const near = hudLayout(PS2, model({ yaw: 0, position: [0, 0], navPoints: [{ name: 'Charlie', x: 0, z: -50 }] }), MARKS).quads.find((q) => q.texture === 'ret_nav_01.tif')!;
+    expect([near.y, near.w]).toEqual([90 - 50 * 0.005 * 65, 16]);
+    expect(near.rgba.slice(0, 3)).toEqual([32 / 128, 62 / 128, 32 / 128]);
+    expect(alphaAt(400, { navPoints: [{ name: 'Charlie', x: 0, z: -400 }] }, 'ret_triangle.tif')).toBe(1);
+    expect(COMPASS_MARK_NEAR_ALPHA_READING).toBe(0.4);
   });
 
   it("every compass mark's bitmap is read out of HUD2 (research 87 s1.7: the marks are HUD2 16x16; 239 s5.1, s9) -- an unread one has no size and the draw skips it", () => {
@@ -964,9 +1097,10 @@ describe('the hostages on the HUD (HX-5; research 239 s5, 190 A1 and D)', () => 
     });
     const quads = hudLayout(PS2, at, sizes, { ...AT_REST, marks: 1 }).quads;
     const of = (t: string) => quads.find((q) => q.texture === t)!;
-    expect(of('ret_hostage.tif').rgba).toEqual([62 / 128, 49 / 128, 36 / 128, 1]);
-    expect(of('ret_extraction.tif').rgba).toEqual([36 / 128, 40 / 128, 62 / 128, 1]);
-    expect(of('ret_bomb.tif').rgba).toEqual([62 / 128, 62 / 128, 32 / 128, 1]);   // type 1's row (D:L68677-68679), was the nav marks' green
+    // The alphas by the distance (C-3 #15, COMPASS_MARK_NEAR_ALPHA_READING): 0.9 at 100 units, 1.15 at 50.
+    expect(of('ret_hostage.tif').rgba).toEqual([62 / 128, 49 / 128, 36 / 128, expect.closeTo(0.9, 9)]);
+    expect(of('ret_extraction.tif').rgba).toEqual([36 / 128, 40 / 128, 62 / 128, expect.closeTo(0.9, 9)]);
+    expect(of('ret_bomb.tif').rgba).toEqual([62 / 128, 62 / 128, 32 / 128, expect.closeTo(1.15, 9)]);   // type 1's row (D:L68677-68679), was the nav marks' green
     expect(of('ret_hostage.tif').y).toBeCloseTo(90 - 100 * 0.005 * 65, 6);   // straight ahead, 100 u
     expect(of('ret_extraction.tif').x).toBeCloseTo(565 + 100 * 0.005 * 65, 6);
     expect(compassMarks(at).map((m) => m.bitmap)).toEqual(['ret_bomb.tif', 'ret_hostage.tif', 'ret_extraction.tif']);
@@ -1014,6 +1148,14 @@ describe("the spectator's HUD (PAR-48, issue #138; research 282, 276 s7)", () =>
     expect(free.has('bar')).toBe(false);
     expect(free.has('name')).toBe(false);
     expect(free.has('timer')).toBe(true);
+  });
+
+  it('REPLAY-STATS (the replay viewer\'s switch only, a browser adaptation): `panel: false` draws no panel, its stats nor its name bar; the info box keeps the name and the bar', () => {
+    const off = elements(hudLayout(PS2, busy({ ...FOLLOW, stats: null, panel: false }), SPEC_SIZES, settled).quads);
+    expect(off.has('spectatorInfo')).toBe(false);
+    for (const e of ['timer', 'box', 'bar', 'name']) expect(off.has(e), e).toBe(true);
+    // absent (every match's view): the panel as before
+    expect(elements(hudLayout(PS2, busy(FOLLOW), SPEC_SIZES, settled).quads).has('spectatorInfo')).toBe(true);
   });
 
   it('the panel: the title bar (10, 410) 164x28 at alpha 72 over the stats (10, 326) 164x84 at alpha 64 (DAT_003dcf18..78, FUN_00242bb0 D:L90396-90414)', () => {

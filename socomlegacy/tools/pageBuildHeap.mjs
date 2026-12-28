@@ -77,7 +77,7 @@ export function buildKilledMessage(signal, heapMb, mem) {
   const heap = heapMb === null ? "Node's default heap or NODE_OPTIONS's" : `heap ${heapMb} MB`;
   const free = mem ? `; ${mem.availableMb} MB available and ${mem.swapFreeMb} MB swap free at the start` : '';
   return `page build: vite was killed by ${signal} (${heap}${free}) -- on Linux most likely out of memory (the kernel's OOM ` +
-    'killer). Build with a smaller heap (NODE_OPTIONS=--max-old-space-size=2048), add swap, or stop what runs beside it (LATER 1210).';
+    'killer). Build with a smaller heap (NODE_OPTIONS=--max-old-space-size=2048), add swap, or stop what runs beside it.';
 }
 
 /**

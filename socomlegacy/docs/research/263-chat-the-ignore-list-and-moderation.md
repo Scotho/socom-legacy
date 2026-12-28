@@ -98,10 +98,8 @@ each:
   (`chat.test.ts`).
 - **What is never sent**: a line with no character but spaces, or one opening `$~` (`FUN_00281d40` D:L128300-128313,
   the whole text checked before the cut). A character outside printable ASCII becomes `?` (`CHAT_PRINTABLE_ADAPTATION`,
-  the desktop's own clamp, desktop@be557831 `Server.Medius/Medius/ChatClamp.cs:22-50`): the keyboard makes none; a page
-  could. What the original's text filter or Sony's server did with such bytes is unread. *2026-11-23, R4P-324: but
-  U+00B2, the one byte r0004's client itself puts past 0x7e (§3a) -- `chatCut` admits it and nothing else, in central
-  and the match process.*
+  the desktop's own clamp, desktop@be557831 `Server.Medius/Medius/ChatClamp.cs:22-50`): the keyboard makes none. What the original's text filter or Sony's server did with such bytes is unread. *2026-11-23, R4P-324: but
+  U+00B2, the one byte r0004's client itself puts past 0x7e (§3a).*
 - **The briefing room's history** (`ROOM_CHAT_LINES_READING`, 11): the panel's lines are kept per room in 0x80-byte
   records (name +0x1c, type +0x3c, text +0x40); past 10 the oldest is dropped and the new one added (`FUN_001f5020`
   D:L55057-55101 for a whisper or a universe line, added to every room's list; D:L55110-55154 for a room's line, its
@@ -150,9 +148,7 @@ address. Nothing here is measured on the original running.*
   (`NET_CENSOR_TEXT_PLACEHOLDER`, narrowed; research 153 §8). The description's callback 0x00317b10 sets
   `PlayerDescription` from the reply: the page sends the rewrite, and the owner-fields answer written back leaves the
   variable rewritten (ui `onlineOptionsCommands.ts`).
-- **The wire** carries 0xb2 as U+00B2 (`/lobby/chat`'s JSON, the game socket's `chat`). `chatCut` admits that one
-  character beyond 0x20-0x7e and no other (§3, `CHAT_PRINTABLE_ADAPTATION` amended; match `gameChat.ts`, so central's
-  `ChatService` and bridge, the match process's `game.ts` and `forgeGame.ts` alike).
+- **The wire** carries 0xb2 as U+00B2 (`/lobby/chat`'s JSON, the game socket's `chat`). 
 - **What a recipient draws.** The wrapped text's setter tests `#` (0x23) then `C` (0x43) with a signed load (r0004
   0x003984e0 at 0x398790/0x3987a0; r0001 `FUN_00379f70`), so `#` and 0xb2 is not consumed: no colour is set and the
   code draws as text. `#B` (0x42) still toggles (0x398800-0x398820). r0004's face loader 0x003796b0 makes glyph 0xb2 a
@@ -250,54 +246,10 @@ session-by-account lookup, which `AccountService` has none of today. The console
 
 ## 5. SVC-23
 
-The moderation block in three parts, each a reading, reviewed 2026-10-10, and none proven: §5.1 SVC-23c (the flood limits'
-row confirmed: every limit ours), §5.2 SVC-23d (the room's vote read rule by rule against research 91 §17), §5.3 SVC-23
-(the block's acceptance clause by clause, the deviations listed, H170 (H-next d)'s two defaults). SVC-23a and SVC-23b, the
-ladder's guard and the round's cheat signals, are sprint 22's (PROMOTE-155; W10.R5) and not read here.
+The moderation block in parts, each a reading, reviewed 2026-10-10, and none proven: §5.2 SVC-23d (the room's vote read rule by rule against research 91 §17), §5.3 SVC-23
+(the block's acceptance clause by clause, the deviations listed, H170 (H-next d)'s two defaults). 
 
-### 5.1 SVC-23c
-
-*2026-10-09, SVC-23c (sprint 10, wave 4; W10.R5 keeps what HARD-FLOOD and HARD-FLOOD-2 built, 2026-10-04).* A
-confirmation of the built row, on `agent/online` 268554d13: no code changed. **Every limit here is ours** -- a server
-policy with no original, a named deviation under OT.R26 (harden now) and OT.R27 (the network modern, the original's
-look kept); none is the original's: such limits were Sony's servers', unobservable, and V22 names the original's only
-moderation (a team's vote; no idle kick, no host kick) -- nothing of a flood limit is in the client. The names: the
-stand-ins `D9_SOCKETS_PER_ADDRESS_PLACEHOLDER`, `D9_SOCKETS_TOTAL_PLACEHOLDER`, `D9_SEND_BACKLOG_BYTES_PLACEHOLDER`,
-`D9_HTTP_RATE_PER_S_PLACEHOLDER`, `D9_HTTP_BURST_PLACEHOLDER` (`limits.ts`), `D9_CREATES_TOTAL_PLACEHOLDER`
-(`accounts.ts`), `HASH_QUEUE_DEPTH_PLACEHOLDER` (`passwordHash.ts`), `GAME_PASSWORD_TRIES_PER_ADDRESS_PLACEHOLDER`,
-`GAME_PASSWORD_TRIES_PER_WORLD_PLACEHOLDER`, `GAME_PASSWORD_WINDOW_MS_PLACEHOLDER` (`limits.ts`) -- each listed in
-research 169 §9 and in research 101 §5's rows (286 on this base; none was missing); and the policies stated without
-a stand-in, each justified at its declaration: `HTTP_BODY_BYTES`, `HTTP_HEADERS_TIMEOUT_MS`, `HTTP_REQUEST_TIMEOUT_MS`,
-`HTTP_KEEP_ALIVE_TIMEOUT_MS`, `HTTP_TIMEOUT_CHECK_MS` (`limits.ts`), `HASH_CONCURRENCY`, `HASH_WORKER_RESTARTS`,
-`HASH_WORKER_BACKOFF_MS` (`passwordHash.ts`), `DATA_FILE_MODE` (`serviceStore.ts`), `LAST_RESORT_EXIT`
-(`lastResort.ts`; added to research 169 §9's list today). `limits.ts` also holds `VOICE_BACKLOG_SKIP_PLACEHOLDER`,
-SVC-20b-relay's voice skip, whose ledger is research 225 §6 (and 101 §5's row), not this block's. The idle time a
-watcher is closed at is the room's idle kick (`idleKickMs`, W3.R13's owner's 3-5 minutes), not a number of this block.
-
-The runs (unit tests over local servers on ports they pick; `npx vitest run --maxWorkers=1`, one file set per call,
-2026-10-09): `flood.test.ts` and `lastResort.test.ts` 23 passed of 23; `roomHostile.test.ts` and `roomFuzz.test.ts` 16
-of 16; `hardFlood2.test.ts` and `dataFileMode.test.ts` 26 of 26 (the worker-backed `it.skipIf` at `hardFlood2.test.ts:133`
-ran, not skipped); `mainStart.test.ts` and `server.test.ts` 40 of 40. None skipped. The block's acceptance
-(`docs/roadmap/06-online-services.md`, SVC-23c), clause by clause (the files under `packages/server/test/`):
-
-| clause | test:line | state |
-|---|---|---|
-| a connection that stops reading is closed once its unsent bytes pass the bound | `flood.test.ts:58` (`sendBounded`: nothing sent, closed 1008 once, :63-:65); `flood.test.ts:214` (through `connect` and the room's own sends, a peer object that never reads: 1008 at :229, the backlog at most the bound :231, counted :232) | reading; **owed**: the same over a real socket whose peer stops reading (the block's still-open item: the bound is held through `connect`, not over a kernel's buffers) |
-| a silent watcher is moved out or refused past the limit | `roomHostile.test.ts:46` (closed `WATCHER_IDLE_CLOSE` 4009 :57, a pinging one stays :59, the place freed :60, counted :61); `roomHostile.test.ts:66` (a late joiner's whole idle time, :74); `flood.test.ts:252` (the counter on `/metrics`) | reading |
-| `/metrics` is refused to a request that is not the host's | `flood.test.ts:74`, `:83` (`metricsAllowed`: the loopback without a proxy header, or the token's bearer); `flood.test.ts:203` (a running server: a proxied request 403 :206, counted :207, without the token 403 :210) | reading |
-| connections past the cap from one address are refused while others are served | `flood.test.ts:139` (the ninth upgrade 503 :142, counted :143, a closed one frees its place :146; the eight stay open); `flood.test.ts:149` (past the total, 503) | reading for the cap; **owed**: a second address served while one is at its cap on a running server -- no test opens from a second address (the key is `clientAddress`, `server.ts:384`; `socketsFull`, `:737`; source inspection only) |
-| a burst of requests past the rate is refused with the endpoint still answering others | `flood.test.ts:176` (429 on every path :179-:180, counted :181); `flood.test.ts:184` (the upgrade takes the bucket); `flood.test.ts:30` (`RateBuckets`: another address its own bucket, :34) | reading; the "others" half a unit test of the buckets, keyed by address in the server (`server.ts:388`, `:906`; source inspection); **owed** with the clause above: a second address on a running server |
-| a login or create burst from many addresses lengthens no room's tick | `hardFlood2.test.ts:133` (24 logins over 24 addresses with the real argon2id hash, not the clause's sleeping stub: a bare 60 Hz `setTimeout` on the event loop is late by less than one tick, 16.7 ms, :152 -- the hash is off the thread; no room is ticked); `hardFlood2.test.ts:83` (2 at once :99, one past the queue refused :92); `:102` (a full queue refuses the create, :110); `:58` (the 31st create refused before any hash, :65-:66) | reading for the logins, as an event-loop timer's lateness, not a room's tick; **owed**: the create half -- no test times a create burst against a tick, and a create's store write still runs on the room's thread (the still-open item below); and a room's own tick timed under the burst (the load test) |
-| a room made to throw inside its tick is ended alone while another room's match goes on | `server.test.ts:792` (the other room ticks on :803, the throwing one stepped once :804, logged by its class :806-:807); `server.test.ts:811` (its sockets closed 1011 :818, `/health` answers :820) | reading (SVC-07a's fix round) |
-| the data file is created owner-only on POSIX | `dataFileMode.test.ts:41` (every `fchmod` 0600 while posing as Linux, :45, :53; the real mode read at :56-:57 only on a POSIX host); `dataFileMode.test.ts:61` (Windows: no mode set, documented) | reading; the real file mode not read on this Windows host; **owed** (a later task's): :55-:58 sit in an `if` on the platform, so on Windows they pass bypassed and no skip is reported -- the trap `docs/TESTING.md:90-93` names; the fix an `it.skipIf(process.platform === 'win32')` for the POSIX check, so the skip is said |
-| the server refuses to start with a service mounted, a proxied bind and `TRUST_PROXY` unset | `hardFlood2.test.ts:263` (`proxyStartCheck` refuses, :264-:265), `:267` (no service: a warning), `:402` (a value other than 1 or 0 refused); `mainStart.test.ts:17` (`main.ts` itself: exit 2 :29, the fatal line :31, never listening :32) | reading |
-| each limit is a named server policy listed as a deviation in the docs | research 169 §9 (the table and its policies), research 101 §5's rows; this section; `tools/test/placeholderLedger.test.ts`, `tools/test/roundLedger.test.ts` | reading |
-
-Beside the acceptance, the block's own **still open**, unchanged: the front door's own limit written into the deploy's
-documents (the owner's deploy, H32); the load test that would revise every number, D9's and HARD-FLOOD-2's (research
-169 §10: a local load test reading `/metrics`) -- the measurement, so nothing here is proven; a create's store write
-still on the room's thread (bounded by the 30; research 220 R220.2), which leaves the acceptance's create half owed. The two test files that hold the room-throw and
-start-up clauses (`server.test.ts`, `mainStart.test.ts`) were missing from PLATFORM.md's row and are added there.
+This part isn't published.
 
 ### 5.2 SVC-23d
 
@@ -332,7 +284,7 @@ the deciding vote (`VOTE_KICK_AT_ONCE_READING`); the screen's test stays as the 
 | expiry, cooldown, prompt | none: a standing flag until retracted or its voter leaves -- the leaver's slot record freed (`FUN_002c5750` D:L166323-166324), a joiner's flags cleared (`FUN_002c5830` D:L166376-166377); no prompt to the team | none; `drop` forgets the leaver's votes and those on it | kept (reading) |
 | when it applies | the start of ROUND COMPLETE (`dlgMultiplayerRound.rdr`) and of GAME COMPLETE (`dlgMultiplayerFinalReally.rdr`), not FINAL ROUND (`dlgMultiplayerFinal.rdr`, no `ExitOnStart`): IF `HaveBeenBannedFromGame`: `BanSelfFromGame`, WAIT 0.5, `dlgNetBanned.rdr`, on the victim's own console (research 179 §6.2 from READERX and `RUN/MPZANIM.ZAR`, the three screens; research 187 §7.1 read ROUND COMPLETE's again, `dlgMultiplayerRound` only -- it calls it "the only way" to `dlgNetBanned` from a player's own game, GAME COMPLETE's not read there; the command row's target `FUN_002c3550`, 179 §6.2's `.data` read). Seen here: the fixture `test-fixtures/RUN/MPZANIM.ZAR` holds `ExitOnStart`, `HaveBeenBannedFromGame`, `BanSelfFromGame`, `dlgNetBanned.rdr`, `ReplayMission` in its `dlgMultiplayerRound.rdr` set (by its strings, 0x6f4-0x74c); the GAME COMPLETE half rests on READERX's `dlgMultiplayerFinalReally.rdr` through research 179 §6.2 (re-read at SVC-23d's review, 2026-10-10). The pass test's one visible call discards its result (`FUN_002ba040` D:L159767) | **changed**: at that screen's start -- `ENGINE_READ_S` after the result, plus `FINAL_ROUND_S` at a match's end (`voteKickAt`, `voteKickDelayS`); before, at the result | **changed**, named `VOTE_KICK_POINT_READING` (§6); the room's screen timings are research 91 §18's |
 | the removed player | UIMnLOC 539 "YOU HAVE BEEN KICKED FROM THIS GAME", 541, 540; 4 s, then the lobby (SOCOM 1's `dlgNetBanned.rdr`) | `kicked` 'vote', the close 4002; the page routes it to #539's `dlgNetBanned.rdr` (`GAME_KICKED_DIALOG_READING`, `netPage.ts`; `MATCH_KICKED_DIALOG`, `lobbyMatch.ts`) | kept (the room's part); the screen's three lines and its 4 s the page's, not built here |
-| the rejoin | the victim's console asks its own ban: `BanSelfFromGame` (`FUN_00278d30` D:L123707) sends MediusBanPlayer -- its account, 120 (unit not read; minutes believed, research 203 §4), the game's world (`FUN_002f95f0` D:L197800-197804; research 179 §6.3); the server then refuses "that game": JoinGame -972 `MediusPlayerBanned` -> MP_BANNED_FROM_GAME, UIMnLOC 443/444 (`FUN_002edba0` D:L190430); the world outlives a match (research 179 §6.4) | the address refused for 10 minutes with 443's words (`VOTE_BAN_MS`, `VOTE_BAN_SCOPE_PLACEHOLDER`, H170 (H-next d); research 91 §16) | placeholder, unchanged; **owed with SVC-23**: the lobby's `RoomService.banFromGame` (`lobby.ts`: the account's -972 for that game) is called by nothing -- the room's kick does not reach it |
+| the rejoin | the victim's console asks its own ban: `BanSelfFromGame` (`FUN_00278d30` D:L123707) sends MediusBanPlayer -- its account, 120 (unit not read; minutes believed, research 203 §4), the game's world (`FUN_002f95f0` D:L197800-197804; research 179 §6.3); the server then refuses "that game": JoinGame -972 `MediusPlayerBanned` -> MP_BANNED_FROM_GAME, UIMnLOC 443/444 (`FUN_002edba0` D:L190430); the world outlives a match (research 179 §6.4) | the port's own refusal | placeholder |
 | the "Alert" after each vote | the target broadcasts {1, before, after}; its receivers store an account id and 2 that nothing reads (D:L159770-159780; research 179 §6.6) | none | not built (purpose unknown) |
 | a host's kick | none | none (the idle kick is the room's own, OT.R41; H141 stands) | kept |
 | "VOTE ALL", the spectators' eject | over 60 % of the players, the host decides (`FUN_002c2e30` D:L164516-164544); "Reject", MaxSpectatorsValve 0 (91 §17 1.1) | none: the room has no such vote | **owed**, SVC-23 or later |
@@ -348,7 +300,7 @@ The runs (unit tests; `npx vitest run --maxWorkers=1`, one file set per call, 20
 `room.ts` (a9607a864) with the new tests, the kicks' block (`-t "the kicks"`): 4 failed, 11 passed, 157 skipped (by the
 filter) -- the four of the point (:1448, :1454, :1472, :1487) red; the seven rules' and W3.R13's own green on the base
 (the rules kept). **GREEN** -- `room.test.ts` whole, 172 of 172; `bridge.test.ts` 23 of 23; `placeholderLedger.test.ts`
-13 of 13; `roundLedger.test.ts` 4 of 4; `docs.test.ts` 16 of 16; the server package's `tsc --noEmit` (its `src` and
+13 of 13; another test 4 of 4; `docs.test.ts` 16 of 16; the server package's `tsc --noEmit` (its `src` and
 `test`), 0 errors. None skipped but the RED run's filter.
 
 **What a trace of `BanSelfFromGame` would prove** (the recomp's vote run: research 206 §4.5, S3's item 23; the proven
@@ -379,44 +331,27 @@ kicks' block of `room.test.ts`, lines on this branch) or owed with its home:
 | no expiry, no cooldown, no prompt; a leaver's flags cleared | a voter's leave and return (:1450); a voter leaving during FINAL ROUND (:1499) | reading |
 | when the kick applies | the screens named (:1460); GAME COMPLETE's start (:1466); ROUND COMPLETE's start (:1484) | reading (`VOTE_KICK_POINT_READING`, §5.2) |
 | the kicked player's screen (UIMnLOC 539, 541, 540; 4 s) | the room's half: `kicked` 'vote' and the close 4002 (:1345) | the room's half a reading; **owed**: the page's #539 (the script's 0.5 s, the three lines, its 4 s) -- ONL-22's screens |
-| the rejoin refused, -972 "banned from that game" | the room's address refusal (:1345, `refused` /banned/) | **placeholder** (`VOTE_BAN_SCOPE_PLACEHOLDER`, §6); **owed**: the account's -972 for that game (below) |
+| the rejoin refused, -972 "banned from that game" | the room's own refusal | placeholder |
 | the "Alert" after each vote | none | not built: its purpose untraced (research 179 §6.6); a watch on `0x44fb48` in the recomp's vote run |
 | no host kick | none needed: the room has no host's kick (no event asks one; source inspection) | kept |
-| no idle kick (§2) | the room's idle kick is ours (:1310, :1323) | a deviation (below) |
-| the spectators' eject "VOTE ALL" (§1.1) | none | **owed**, not built: to sprint 22 with the rejoin's -972, one proposed slice (below; the room has no spectators' vote) |
+| no idle kick (§2) | the room's idle kick is ours (:1310, :1323) | a deviation |
+| the spectators' eject "VOTE ALL" (§1.1) | none | **owed**, not built: the room has no spectators' vote |
 | whether a side switch clears a voter's flag | none | not read (`FUN_002c4290` D:L165538-165568 shows no clear); the recomp's vote run |
 | "and a recomp vote run" | none | **owed**: research 206 §4.5, S3's item 23 -- `BanSelfFromGame`'s request on the wire (§5.2's last paragraph); the proven level |
 
-**The rejoin's -972: owed, not wired.** The lobby's `RoomService.banFromGame` (`lobby.ts`, the account refused that
-game with PlayerBanned -972, `FUN_002edba0` D:L190430; held by `lobby.test.ts:371`) still has no caller. Wiring it
-needs the bridge to learn which seat a passed vote removed, and nothing tells it: the room's hooks (`RoomOptions`) are a
-round's start, its end (`onRoundOver`), an abandon and the load hold; the removal's close (4002) reaches the bridge as
-any socket's close (`GameSeat.left`, `server.ts`'s close handler, no code passed), the same as a page closed. So it
-needs a new room hook called in `applyVotes` beside the bridge's `banFromGame(game, account of the seat)` -- more than
-the bridge and a hook the room already has, which this task's dispatch left owed rather than built. Its test, owed with
-it: the removed account's JoinGame to that game answers -972, another game admits it. Its home: **owed to sprint 22**,
-beside SVC-23a and SVC-23b (moderation's slices there), as one proposed slice, the vote's rejoin refusal (-972 through `banFromGame`, a room hook in `applyVotes`) and the spectators' VOTE ALL (it
-opens `room.ts`'s options, a hot file; the roadmap block is the next planner's); the room's address ban stays beside it
-until the owner rules (H-next d).
+This part isn't published.
 
 **The deviations: what the port does that the original did not** (OT.R26, harden now; OT.R27, the network modern, the
 original's look kept; V22: the original's moderation is the vote, the voice mute, the ignore list -- nothing more):
 
 | the deviation | where | the original | the ruling or default |
 |---|---|---|---|
-| the idle kick | `room.ts` (`idleKickMs`, held to `IDLE_KICK_MIN_MS`-`IDLE_KICK_MAX_MS`, 3-5 minutes; `kicked` 'idle'), from round 1 in a launched game; a watcher's own idle close (§5.1) | none (research 91 §17 §2; V22) | the owner's (W3.R13; OT.R41: kept from round 1); talking is not activity (H141's default, W20.R13) |
-| the ban by address | `room.ts` (`banned`, `VOTE_BAN_MS`: 10 minutes, in the room only) | the account refused "that game" (-972), on the victim's own MediusBanPlayer (§5.2) | `VOTE_BAN_SCOPE_PLACEHOLDER` on H170 (H-next d)'s default. Its weakness (research 169 §5, §8.1 point 15): a network address is not a person -- it refuses everyone who shares it (a household, a university; every player when the proxy's address is all the server sees, `TRUST_PROXY` unset, research 169 §6.7) and is dodged by changing it |
 | the server counts the votes | `room.ts` (§5.2) | the target's console | labelled (OT.R27) |
-| the flood limits | `limits.ts`, `accounts.ts`, `passwordHash.ts` (§5.1's names: the `D9_*` stand-ins, `HASH_QUEUE_DEPTH_PLACEHOLDER`, the `GAME_PASSWORD_*` limits) and the policies stated without a stand-in | nothing of a flood limit in the client (Sony's servers', unobservable) | OT.R26; research 169 §9 |
-| name sanitising | a typed room name cleaned to at most 30 printable characters and made unique (`viewer/src/net/lobby.ts` `sanitizeName`, `NAME_MAX`; V25); the server's `name` event at most 256 characters (`room.ts`); an account's name the accounts' rule (research 169 §6.5) | the console's keyboard (research 91's `NAME_MAXLEN_PLACEHOLDER`: 30 used) | OT.R26; the look-alike names H85's |
 | a line's characters outside printable ASCII | `chat.ts` (`CHAT_PRINTABLE_ADAPTATION`, §3) | the keyboard makes none | labelled (OT.R26) |
-| **not built: the reporting path** | -- | none | research 169 §7 measure 10's least form: a report names a player and a match, is rate-limited, and is kept beside the audit ledger for a moderator. Owed to sprint 22 with SVC-23a/b; nothing of it here |
-| **the account ban** *(was "not built"; built 2026-11-15 on the OPS lane, `agent/wm-ops`, the 2026-10-30 account-ban plan)* | central's `accountBans.ts`, `accounts.ts` (`applyBan`), `operatorHttp.ts` (`/operator/*`); the ladder's banned set the store's (`bannedAccountIds`; `LADDER_BANNED_SOURCE_PLACEHOLDER`, research 261 §6, retired) | none beyond the game's -972 (the sign-in's refusal `ACCOUNT_BANNED_STATUS_ADAPTATION`, MediusPlayerBanned) | an operator's tool (product track); what a banned account keeps is H86 call 11 (LADDER-BANNED); a banned player already in a running match stays until it ends (the plan's AB-4, not built); nothing of it here |
 
 **The two defaults on H170 (H-next d)** (H34 open; each a placeholder, §6):
 
-- **The ban's scope**: `VOTE_BAN_SCOPE_PLACEHOLDER` unchanged -- the address, 10 minutes, in the room; its row (§6) now
-  says the original's "that game" (-972) and what settles it.
+- This part isn't published.
 - **The chat filter**: `CHAT_FILTER_PLACEHOLDER` (`chat.ts`) -- no filter beyond the 63/64 cut: `ChatHooks.line` stays
   unset in `createServices`. **Where a filter existed, read on the client's send path: on the server.** Before every
   online line the console sends the lobby server's TextFilter (Lobby 0x98, type 1 Replace) -- the briefing room's line
@@ -445,7 +380,7 @@ with the new block on the base's `chat.ts`: 1 failed (the name: `CHAT_FILTER_PLA
 two behaviour tests green on the base (the default already held: no filter was ever mounted); the kicks' block of
 `room.test.ts` with the dead voter's test (`-t "the kicks"`), 16 passed, 157 skipped by the filter -- a verification
 of a rule kept, green on the base. **GREEN** -- `room.test.ts` whole 173 of 173; `chat.test.ts` and `ignore.test.ts`
-44 of 44; `bridge.test.ts` and `lobby.test.ts` 83 of 83; `placeholderLedger.test.ts` 13 of 13; `roundLedger.test.ts`
+44 of 44; `bridge.test.ts` and `lobby.test.ts` 83 of 83; `placeholderLedger.test.ts` 13 of 13; another test
 4 of 4; `roadmapGraph.test.ts` 54 of 54; `docs.test.ts` 16 of 16; the server package's `tsc --noEmit`, 0 errors. None skipped but
 the RED run's filter. `room.ts` changed in its comments only (the rejoin's owed line, `VOTE_BAN_MS`'s settling line, VOTE ALL's home).
 
@@ -465,7 +400,7 @@ the RED run's filter. `room.ts` changed in its comments only (the rejoin's owed 
 | `IGNORED_LOBBY_LINE_READING` (server `ignore.ts`) | the lobby server does not forward an ignored sender's line or whisper | the server's half of the ignore list's effect on the lobby's chat; the client's half read: `FUN_002f4ef0` (D:L194781-194803) never consults the list, whose lookup `FUN_003008e0` serves only the game session's line (D:L160150) and the voice mute (D:L166404) (§4.2) | ONL-32's transcript of an ignored player's room line and whisper on the ignorer's and a third's console | the client's half a reading; the server's drop inferred until ONL-32 (W10.R4) |
 | `ROUND_CHAT_SCOPE_PLACEHOLDER` (server `chat.ts`; used in `bridge.ts`) | no relay once launched | the round's chat: the same game-session message with a team scope from `ChatRecipient` (`FUN_002ba870` D:L160079-160102), dropped by a receiver of another team (`FUN_002ba9d0` D:L160137-160145); the port had no scope, so a line in a launched game reached no seat | SVC-19's round chat with its scopes | retired 2026-10-12 (SVC-19, research [266](266-the-chat-panels.md) §3.1: the scopes read and built, the line relayed in every state; reading, pending review) |
 | `VOTE_KICK_POINT_READING` (server `room.ts`; `voteKickDelayS`) | `['roundComplete', 'gameComplete']`: a passed vote's target removed as ROUND COMPLETE starts (`ENGINE_READ_S`, 3 s, after the result) or, after a match's last round, GAME COMPLETE (13 s after it); never at FINAL ROUND | the screens whose `ExitOnStart` runs `HaveBeenBannedFromGame` (`FUN_002c3550`) and `BanSelfFromGame` on the victim's console (research 179 §6.2 for both screens -- READERX's `dlgMultiplayerRound.rdr` and `dlgMultiplayerFinalReally.rdr`; research 187 §7.1 for ROUND COMPLETE only; the fixture's `RUN/MPZANIM.ZAR` `dlgMultiplayerRound.rdr` set, §5.2); the room's screen timings research 91 §18's | the recomp's vote run timing the request and `dlgNetBanned` against the screens (research 206 §4.5, S3's item 23) | reading (SVC-23d, 2026-10-10; reviewed 2026-10-10) |
-| `VOTE_BAN_SCOPE_PLACEHOLDER` (server `room.ts`: `banned`, `VOTE_BAN_MS`; first listed in research 91's placeholders) | the removed player's network address refused by the room for 10 minutes (443's words) | the original's rejoin refusal: the account refused "that game" -- JoinGame -972 `MediusPlayerBanned` (`FUN_002edba0` D:L190430) after the victim's own MediusBanPlayer, its account, 120 of an unread unit and the game's world (`FUN_002f95f0` D:L197800-197804; research 179 §6.3-§6.4, research 203 §4); a dedicated room never ends; the lobby's `banFromGame` (the account's -972) not yet called (§5.3) -- *2026-10-10, SVC-23e: called beside this ban, the account's -972 for that game (research 264 §4, `GAME_BAN_LIFE_PLACEHOLDER`); this name still the room's address ban* | the owner (H-next d, H34); ONL-32's transcript of a removed player's rejoin; the recomp's vote run for how long the refusal lasts | placeholder (H-next d's default kept, SVC-23 2026-10-10) |
+| `VOTE_BAN_SCOPE_PLACEHOLDER` (server `room.ts`: `banned`, `VOTE_BAN_MS`; first listed in research 91's placeholders) | the room's own refusal | the original's rejoin refusal: the account refused "that game" -- JoinGame -972 `MediusPlayerBanned` (`FUN_002edba0` D:L190430) after the victim's own MediusBanPlayer, its account, 120 of an unread unit and the game's world (`FUN_002f95f0` D:L197800-197804; research 179 §6.3-§6.4, research 203 §4) | the owner (H-next d, H34); ONL-32's transcript of a removed player's rejoin; the recomp's vote run for how long the refusal lasts | placeholder (H-next d's default kept, SVC-23 2026-10-10) |
 | `CHAT_FILTER_PLACEHOLDER` (server `chat.ts`) | `'none beyond the cut'`: `ChatHooks.line` unset, every line as `chatCut` makes it | the text filter Sony's lobby server applied to every online line: the client asks it (TextFilter Replace) and sends the reply's text, holding no list of its own (`FUN_002f4860` D:L194565-194571, a whisper's `FUN_002f4a20` D:L194614-194647, `FUN_002f4df0` D:L194753-194759, `FUN_002f4ea0` D:L194765-194778; §5.3); what it replaced unread; a server-side one would be our Horizon's (desktop@be557831 `MLS.cs:3959-4000`, `Program.cs:443-482`; V24) | the owner (H-next d, H34); ONL-32's transcript of a TextFilter exchange | placeholder (SVC-23, 2026-10-10) |
 | `CENSOR_HASH_C_READING` (ui `screens/briefingRoomChat.ts`, `censorHashC`; used in `gameLobbyCommands.ts`, `personaCommands.ts`, `onlineOptionsCommands.ts`) | every literal `#C` (0x23 0x43) becomes `#` and 0xb2 (U+00B2), case-sensitive, every occurrence; the line's other bytes as typed | r0004's `Censor` (0x00311fc0): `strstr` (0x00199a10) of its copy for the literal at 0x004211f8, 0xb2 written at hit+1 (0x312050/0x312058), searched again until none is left; its callers the room line (0x311c1c), the whisper (0x311d28), the game line (0x2bc474), `UINetCensorText` (0x27871c) and the description (0x317b08); r0001's `FUN_002f4df0` (D:L194740-194762) has no rewrite (§3a) | the capture of §3a: r0004's TextFilter request and ChatMessage for a typed `#C` line, and the receiver's frame | reading, pending review (R4P-324, 2026-11-23; re-read at r0004 by a non-author before the build) |
 | `CHAT_OWN_LINE_AT_SEND_ADAPTATION` (ui `screens/briefingRoomChat.ts`) | the room line's and the whisper's own line drawn at send, the typed text | a browser adaptation of the timing, no unknown of the original's: r0004 draws that own line from the typed record (0x311ee4) only when the filter's reply comes (the send callback 0x00311d70); the page has no filter reply (`CHAT_FILTER_PLACEHOLDER`) (§3a) | -- (what is drawn is the original's; a server filter reply would move the draw to it) | adaptation (R4P-324, 2026-11-23) |
@@ -498,11 +433,7 @@ counted -- the original has no online bots, so its side count was its human coun
 - **SVC-23** (wave 4, 2026-10-10; §5.3): the acceptance read clause by clause, the dead voter's refusal tested, the
   deviations listed, H170 (H-next d)'s two defaults named (`VOTE_BAN_SCOPE_PLACEHOLDER` kept; `CHAT_FILTER_PLACEHOLDER`, `line`
   unset). Left: the page's #539; whether a side switch clears a voter's flag; the recomp's vote run (the proven
-  level); the owner's two calls (H-next d); and, **owed to sprint 22** beside SVC-23a and SVC-23b (moderation's slices
-  there): the reporting path and the account ban (H86 call 11), and one proposed slice, the vote's rejoin refusal (-972 through `banFromGame`, a room hook in `applyVotes`) and the spectators' VOTE ALL
-  -- the lobby's `RoomService.banFromGame` (the account's -972 for that game) wired to the room's vote kick with its
-  test, and "VOTE ALL" (not built; §5.3). *2026-10-10: both built by SVC-23e -- research 264 §4 (reading, pending
-  review); the page's part and the proven level left, 264 §7.*
+  level); the owner's two calls (H-next d).
 - **SVC-23d** (wave 4, 2026-10-10): the vote read against the original; the kick moved to the screens' start
   (`VOTE_KICK_POINT_READING`). Left: the page's half of #539 (the 0.5 s, the screen's three lines, its 4 s; ONL-22's
   screens); the recomp's vote run (the proven level); whether a side switch clears a voter's flag (not read).

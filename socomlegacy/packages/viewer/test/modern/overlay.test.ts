@@ -3,9 +3,20 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mountOverlay, overlayRamp, OVERLAY_TOGGLE_ADAPTATION, type Overlay } from '../../src/modern/overlay/index';
+import { MEDIUS_STATUS, type LobbyClient, type LobbyService } from '@s2u/ui';
+import { LoginPrivacy } from '../../src/loginPrivacy';
+import { LOBBY_LINK_COVER_ID } from '../../src/lobbyLinkCover';
+import { claimSettingsEditor } from '../../src/settingsEditorOwnership';
+import { mountPageOverlay, mountOverlay, overlayRamp, OVERLAY_TOGGLE_ADAPTATION, type Overlay } from '../../src/modern/overlay/index';
 import { CATS } from '../../src/console/state';
-import type { PadLike } from '../../src/gamepad';
+import { PRIVACY_SEEN_KEY, agreementDigest } from '../../src/console/adapters/session';
+import { ControllerInput } from '../../src/controllerInput';
+import type { PadLike, PadSource } from '../../src/gamepad';
+import { pressureDetector } from '../../src/pressureDetect';
+import { PRESSURE_PAD_ID } from '../../src/pressurePad';
+import { launchProfile, stageLaunchProfile, type OnlineProfile } from '../../src/launchProfile';
+import { resetStreamerCache, setStreamerMode } from '../../src/streamerMode';
+import { SETUP_KEY, defaultController, setControllerStanceMode } from '../../src/startupSettings';
 import { BASE, fakeFetch, fakeLauncher, fakeSession, settle, signedInRoutes } from './lobbies/fixtures';
 
 /**
@@ -51,6 +62,37 @@ describe('OV-2: the in-game overlay (brief 4.2; MU.R24 Q-C)', () => {
     nav = { getGamepads: original };
   });
   afterEach(() => { overlay?.dispose(); overlay = null; vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); document.body.innerHTML = ''; });
+
+  it('an unknown typed name goes on to the game\'s own registration question', async () => {
+    const server = { host: '', port: 0 };
+    const entries = [
+      { name: 'Closed', dns: 'offline.test', port: 10075, universeStatus: 0 },
+      { name: 'Primary', dns: '', port: 0, universeStatus: 1 },
+    ];
+    const universes = { count: entries.length, name: (i: number) => entries[i]!.name,
+      find: (name: string) => entries.find(e => e.name === name) };
+    let dialog = 'dlgnetplayername.rdr';
+    const pick: import('../../src/launchProfile').OnlinePicker = () => true;
+    const persona = { onlinePicker: () => dialog === 'dlgnetplayername.rdr' ? pick : null };
+    const lobby = { loggedIn: () => false, ticket: () => null, account: () => null, connectedTo: () => server,
+      onReset: vi.fn(), close: vi.fn(), connect: () => true };
+    const service: LobbyService = { login: async () => ({ status: MEDIUS_STATUS.AccountNotFound }), register: vi.fn() };
+    const loginPrivacy = new LoginPrivacy(lobby as unknown as LobbyClient, service, { unavailable: vi.fn(), handoff: () => false },
+      () => dialog, name => { dialog = name.toLowerCase(); }, vi.fn());
+    const session = Promise.resolve({ universes, lobby, persona, match: { phase: 'idle' }, loginPrivacy });
+    const o = overlay = mountPageOverlay(document, { kind: 'front-end', frontEnd: { session } }, { nav,
+      session: fakeSession('signed-out'), state: fakeLauncher('in-game'), frame: () => 0, cancelFrame: () => {}, motion: false })!;
+    await settle();
+    o.poll();
+    dialog = 'dlgnetconnect.rdr';
+    o.poll();
+    const reply = service.login({ name: 'NewPlayer', password: 'typed' });
+    loginPrivacy.pending()!.continue();
+    expect((await reply).status).toBe(MEDIUS_STATUS.AccountNotFound);
+    expect(lobby.close).not.toHaveBeenCalled();
+    o.poll();
+    expect(o.isOpen()).toBe(false);
+  });
 
   it('names its toggle as an adaptation: the standard mapping\'s button 16, never START (9), and a key that is not Escape', () => {
     expect(OVERLAY_TOGGLE_ADAPTATION.button).toBe(16);
@@ -144,6 +186,43 @@ describe('OV-2: the in-game overlay (brief 4.2; MU.R24 Q-C)', () => {
     expect(nav.getGamepads).toBe(original);                          // every held button let go: the pad is the game's again
     press(pad, CROSS);
     expect(downIn(gameRead(nav))).toEqual([CROSS, START]);
+  });
+
+  /**
+   * LATER 662: a pressure pad's `pressed` can go up while its pressure is still falling. The overlay lets a held-back button go by
+   * `pressed`, as every button; the game's reader takes that bit for the stance's press (`../../src/controllerInput` `poll`), so the
+   * rest of the pressure is no press of its own, and a worn button resting above 0 is not held back for good.
+   */
+  it.each([
+    ['COMBINED', 'pop', {}, 3], ['COMBINED, the stance moved to R1', 'pop', { bindings: defaultController().bindings.map((b, i) => (i === 3 ? 5 : i === 5 ? 3 : b)) }, 5],
+    ['SEPARATE, one button', 'separate', { prone: 3, crouch: 3 }, 3], ['SEPARATE, Prone on L1', 'separate', { prone: 4, crouch: 4 }, 4], ['SEPARATE, Prone not mapped', 'separate', {}, 3],
+  ] as const)('LATER 662: %s: a stance button let go after the close is no press while its pressure falls, and the next press counts', (_name, mode, c, stance) => {
+    for (const id of ['Test pad (STANDARD GAMEPAD)', PRESSURE_PAD_ID]) for (const rest of [0, 1 / 255]) {
+      localStorage.clear(); pressureDetector.clear();
+      pad = fakePad(); (pad as { id: string }).id = id; nav = { getGamepads: () => [pad] };
+      localStorage.setItem(`${SETUP_KEY}.pad.${JSON.stringify([id, pad.mapping, pad.buttons.length, pad.axes.length])}`, JSON.stringify({ ...defaultController(), ...c, nativePressure: true }));
+      setControllerStanceMode(mode);
+      const game = new ControllerInput();
+      game.waitForRest = false;
+      const read = (n = 1): (string | undefined)[] => Array.from({ length: n }, () => game.poll(nav as unknown as PadSource)?.stancePress).filter(Boolean);
+      const set = (b: number, value: number, pressed: boolean): void => { pad.buttons[b] = { pressed, value, touched: value > 0 }; };
+      set(0, 0.2, false); read(); set(0, 0, false); set(stance, rest, false); read(4);
+      overlay?.dispose(); overlay = mount()!;
+      press(pad, HOME); overlay.poll(); press(pad, HOME, false); overlay.poll(); read(2);
+      set(stance, 1, true); press(pad, 7); read(2);
+      press(pad, HOME); overlay.poll(); press(pad, HOME, false);
+      expect(overlay.isOpen()).toBe(false);
+      expect(read(3)).toEqual([]);
+      const got: (string | undefined)[] = [];
+      for (const v of [0.35, 0.2, 0.05, rest, rest, rest]) { set(stance, v, false); set(7, 0.01, false); got.push(...read()); }
+      expect(got, `${id}, rests at ${rest * 255}`).toEqual([]);
+      set(stance, 0.2, true); got.push(...read(2)); set(stance, rest, false); got.push(...read(4));
+      set(stance, 0.8, true); got.push(...read(2)); set(stance, rest, false); got.push(...read(2));
+      expect(got, `${id}, rests at ${rest * 255}`).toEqual(['light', 'full']);
+      press(pad, 7);                                                                  // R2, resting at 0.01 since: the game's again
+      expect(gameRead(nav).buttons[7]!.pressed).toBe(true);
+    }
+    setControllerStanceMode('pop'); localStorage.clear(); pressureDetector.clear();
   });
 
   // OVERLAY-CONSOLE (CX.R13, OT.R60): the console in its overlay mode, in place of the retired shell's sections.

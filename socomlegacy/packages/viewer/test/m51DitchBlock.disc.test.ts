@@ -11,7 +11,7 @@ import { loadSimMap } from '../src/simMap';
 /**
  * MV-PARITY (b2), the ditch block on M51 (a dev-disc test: `RUN/M51.ZDB` through `loadSimMap`; it skips without
  * `SOCOM_DISC`). The emulator parity harness's incline-prone replays (EPH runs 20261031T154035Z, 154148Z, 154254Z and
- * Craig's live run 014055Z, 17.6-23.4 s) put the original at the ditch's bottom (x 981-986, y about -150) pushed -x by
+ * Scotho's live run 014055Z, 17.6-23.4 s) put the original at the ditch's bottom (x 981-986, y about -150) pushed -x by
  * the full stick: it stays blocked by the far side's 7-unit step, slides -z along it (z 843 -> 834) and every jump
  * there (19051, 19213, 19349) leaves it where it was. The page slid +z, met the step where it is lower and climbed out.
  *

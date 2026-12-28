@@ -12,7 +12,7 @@ import { FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { FrontEndSession, type FrontEndDisc } from '../src/frontEnd';
 
 /**
- * SS-1 (the owner, Craig, 2026-11-07: "our in game video settings and game settings added to the launcher have drifted,
+ * SS-1 (the owner, Scotho, 2026-11-07: "our in game video settings and game settings added to the launcher have drifted,
  * we need to bring them back in sync"): the one description of the original's settings (`@s2u/ui` `optionsSchema.ts`,
  * which the launcher's Options draw from) held to the in-game OPTIONS screens as the disc draws and runs them. Dev-disc
  * tier on the fixtures (`test-fixtures/RUN/UI/READERC.ZAR`, `RUN/UIZANIM.ZAR`, as `nativeOptionsHost.test.ts` mounts

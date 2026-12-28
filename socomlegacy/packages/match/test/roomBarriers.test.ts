@@ -941,7 +941,7 @@ describe('LATER 305: the page eye on a switch press is only ever added', () => {
   it("pin 2, at the room: an honest page eye pulled in by a wall behind and pushed down by a ceiling is taken with its eye", () => {
     // The page eye is the room's own reproduction (as an honest page's, `reproducedEye`), its view line struck at the switch's
     // top. On this map today's swept rule (C4_LOOK_BOUND_PLACEHOLDER, 1.62 u) already takes such points too, so the case
-    // where only the page eye's line takes the point is pinned at the rule itself (`shotConeViewLine.test.ts`, C4's line);
+    // where only the page eye's line takes the point is pinned at the rule itself (another test, C4's line);
     // here the room is shown to take the honest eye's claim through `pageEye` end to end.
     const r = scene({ back: -80, ceiling: 22.6 }, -18);
     expect(r.eye[2]).toBeGreaterThan(-81.5);                                  // pulled in short of the back wall
@@ -982,7 +982,7 @@ describe('C4-GLASS: the room takes a plant through what the aim looks through (r
     expect(lastDrops).toBeNull();
   });
   // LATER 1139 (research 440 s8): one hip gate for every plant, through a face or not -- |point - hip|^2 < 396
-  // (FUN_005be9a0 D:L475400-475405; proven on r0004 by the capture agent-mail/evidence/later1139-c4reach, 2026-11-18). The
+  // (FUN_005be9a0 D:L475400-475405; proven on r0004 by a capture, 2026-11-18). The
   // same distances as the page's table (viewer/test/c4GlassPick.test.ts THROUGH_CASES); the gate's own table is
   // roomC4HipReach.test.ts.
   it.each([{ d: 19, kept: 3 }, { d: 21, kept: 4 }])('through a GLASS pane with the feet $d u off: C4 left $kept (21: c4 reach)', ({ d, kept }) => {

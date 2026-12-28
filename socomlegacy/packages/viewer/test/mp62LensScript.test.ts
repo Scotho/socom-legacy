@@ -179,7 +179,7 @@ describe('the goggles stop mp62\'s fog script and the other lens animations rest
 
   it('the readings', () => {
     expect(MP62_SCRIPT_UNDER_LENS_READING).toBe('the lens animations stop and restart it');
-    expect(LENS_ANIM_COMMANDS_READING).toBe('the start sequences\' unconditional stops, and calls of the map\'s self-starting animations');
+    expect(LENS_ANIM_COMMANDS_READING).toBe('the start sequences\' unconditional stops, calls of the map\'s self-starting animations, and the camera\'s fog colour');
     expect(LENS_ANIM_CALL_ONCE_PLACEHOLDER).toBe('none while a run of it is live');
   });
 });
@@ -189,7 +189,9 @@ describe('the page starts the view state\'s lens animation at a view-state chang
   it('one call, from the state, the thermal and the night, keyed by lensAnimStart (the view and its state); reset with the map\'s effects', () => {
     const calls = lines.filter((l) => /effects\.lensAnimation\(/.test(l));
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatch(/if \(lensAnimStart\(lensAnim, lensFrom, state, name\)\) effects\.lensAnimation\(name\);/);
+    const at = lines.indexOf(calls[0]!);   // the base write first, then the animation (r0004 parity A11, D4:L57905)
+    expect(lines[at - 2]).toMatch(/if \(lensAnimStart\(lensAnim, lensFrom, state, name\)\) \{/);
+    expect(lines[at - 1]).toMatch(/d\.refreshFog\(null\);/);
     expect(lines.filter((l) => /const name = lensAnimationOf\(state, /.test(l))).toHaveLength(1);
     expect(lines.filter((l) => /lensAnim = null;/.test(l)).length).toBeGreaterThanOrEqual(1);
   });

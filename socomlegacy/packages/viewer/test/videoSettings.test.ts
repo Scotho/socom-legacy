@@ -15,7 +15,7 @@ import { GRAPHICS_DEMOTED_KEY, readGraphicsDemoted } from '../src/graphicsDemoti
 import { exportSettings, importSettings } from '../src/settingsTransfer';
 
 /**
- * CPS-4a (CPS.R7, a browser adaptation; the owner, Craig, 2026-11-02: "Start building out new video settings with
+ * CPS-4a (CPS.R7, a browser adaptation; the owner, Scotho, 2026-11-02: "Start building out new video settings with
  * sensible defaults in the client itself"): the page's video settings -- Render scale (Performance / Balanced / Quality,
  * Balanced by default), Shadows (on by default) and Show FPS (the START menu's key, read through) -- one keeper, one key.
  * No original stands behind any of it: the console drew one 640 x 448 frame.

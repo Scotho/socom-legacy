@@ -9,7 +9,7 @@ import { CROUCH_WALK, hitPoseRoom, PAGE_CLIPS } from './helpers/hitPoseRoom';
  * PV-2p (the player's-view lane, the pose proof for PV-2; product track: a test, no claim about the original): the room
  * stores each seat's relayed `view`, `swayX`, `swayY` (`../src/room.ts`, the command intake beside `p.raised`) and puts
  * them in the body's tail (`Room.body`), which also feeds the hit poser (`Room.hitPose` -> `HitPoser.stepBody`). Nothing the
- * room simulates may read them: `roomViewWire.test.ts` proves it on rooms with no skeletons (no posers); this file proves
+ * room simulates may read them: another test proves it on rooms with no skeletons (no posers); this file proves
  * it with LIVE posers (`./helpers/hitPoseRoom`, the SEAL's skeleton with its motion; the fixture disc's MP2,
  * `MOTION_P.ZAR`, `READERC.ZAR`). Two rooms run the same script, one with both seats' tails forged on every command
  * from the first; every tick both seats' posed boxes, B's aim root and two rounds through the room's rewind are equal
@@ -30,7 +30,7 @@ type Rooms = { aimRootOf(p: unknown): number | null; body(p: unknown): { view?: 
 
 /** One script step: a tick's action. */
 type Op = { stick?: number; press?: 'stand' | 'crouch'; jump?: true };
-/** stand, crouch, crouch-walk, stand, run, then a crouched standing jump (`jumpAimRoot.test.ts`'s), `walk` B's crouch-walk stick. */
+/** stand, crouch, crouch-walk, stand, run, then a crouched standing jump (another test's), `walk` B's crouch-walk stick. */
 function script(walk: number): Op[] {
   const idle = (n: number): Op[] => Array.from({ length: n }, () => ({}));
   return [

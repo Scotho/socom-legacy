@@ -116,7 +116,7 @@ describe('WebAudioOut with a shot pool', () => {
     out.play(sound(5000, 0.5));
     const source = ctx.sources.at(-1)!;
     expect(source.buffer!.length).toBe(5793);
-    expect(source.started).toEqual([0, 0, 5000.5 / 48000]);
+    expect(source.started).toEqual([0, 0, 4999.999 / 48000]);
     expect(source.buffer!.channels[0]!.subarray(0, 5000).every(v => v === 0.5)).toBe(true);
     expect(source.buffer!.channels[1]!.subarray(0, 5000).every(v => v === -0.5)).toBe(true);
   });
@@ -131,8 +131,64 @@ describe('WebAudioOut with a shot pool', () => {
     expect(second.buffer).toBe(storage);
     expect(ctx.buffers).toBe(before);
     expect(storage.channels[0]![4999]).toBe(0.25);
-    expect([...storage.channels[0]!.subarray(5000, 5016)]).toEqual(new Array(16).fill(0));
-    expect(second.started).toEqual([0, 0, 5000.5 / 48000]);
+    expect([...storage.channels[0]!.subarray(5000, 5016)]).toEqual([0.25, ...new Array(15).fill(0)]);   // the last slope (none), then silence
+    expect(second.started).toEqual([0, 0, 4999.999 / 48000]);
+  });
+
+  it('writes the reverb pair of a reused four-channel buffer too, with silence after it', () => {
+    const { out, ctx } = output(1 << 24);
+    const one = Float32Array.of(1);
+    out.setReverb({ ll: one, lr: one, rl: one, rr: one, sampleRate: 48000 } as unknown as Parameters<WebAudioOut['setReverb']>[0]);
+    const wet = (frames: number, value: number): RenderedSound => ({ ...sound(frames, value),
+      sendLeft: new Float32Array(frames).fill(value / 2), sendRight: new Float32Array(frames).fill(-value / 2) });
+    out.play(wet(8000, 0.5));
+    const first = ctx.sources.at(-1)!, storage = first.buffer!;
+    expect(storage.numberOfChannels).toBe(4);
+    first.onended!();
+    out.play(wet(5000, 0.25));
+    expect(ctx.sources.at(-1)!.buffer).toBe(storage);
+    for (const [c, v] of [0.25, -0.25, 0.125, -0.125].entries()) {
+      expect(storage.channels[c]!.subarray(0, 5000).every(x => x === v)).toBe(true);
+      expect([...storage.channels[c]!.subarray(5000, 5016)]).toEqual([v, ...new Array(15).fill(0)]);
+    }
+  });
+
+  /**
+   * What Chrome's `AudioBufferSourceHandler::RenderFromBuffer` puts out of one channel (read 2026-12-23): between two frames,
+   * linear; past the buffer's last frame, the last slope carried on; a duration ends it at `ceil(duration frames / step)`
+   * (builds before 150: at the nearest frame). Chrome adds `step` up where this multiplies, so at 44,100 a fresh buffer whose
+   * length divides by 160 may play one sample more than here; the lengths below are none of those.
+   */
+  const chromePlays = (source: Node, channel: number, rate: number): number[] => {
+    const b = source.buffer!, d = b.channels[channel]!, step = b.sampleRate / rate, duration = source.started![2] as number | undefined;
+    const most = duration === undefined ? Infinity : Math.ceil(duration * b.sampleRate / step), out: number[] = [];
+    for (let k = 0; k < most && k * step < b.length; k++) {
+      const i = Math.floor(k * step), f = k * step - i, s = d[i]!;
+      out.push(i + 1 < b.length ? s * (1 - f) + d[i + 1]! * f : i > 0 ? s + (s - d[i - 1]!) * f : s);
+    }
+    return out;
+  };
+
+  it('plays as from storage of its own to the last output sample, at the sound\'s rate and at another', () => {
+    for (const rate of [48000, 44100, 96000]) for (const frames of [1, 2, 700, 4096, 5000, 5001, 5007]) {
+      const noise = (seed: number): Float32Array => Float32Array.from({ length: frames }, (_, i) => Math.sin(i * i * 0.7 + seed));   // loud to its end
+      const s: RenderedSound = { ...sound(frames, 0), left: noise(1), right: noise(2) };
+      const own = output(); own.out.play(s);
+      const fresh = own.ctx.sources.at(-1)!;
+      const { out, ctx } = output(1 << 24);
+      // Two earlier sounds' samples in the storage: one that fills its class (no room after it), one of the next.
+      out.play(sound(4096, 0.9)); const a = ctx.sources.at(-1)!;
+      out.play(sound(5793, 0.9)); const b = ctx.sources.at(-1)!, storage = [a.buffer, b.buffer];
+      a.onended!(); b.onended!();
+      out.play(s);
+      const reused = ctx.sources.at(-1)!;
+      expect(reused.buffer).toBe(storage[frames > 4096 ? 1 : 0]);
+      for (const c of [0, 1]) {
+        const want = chromePlays(fresh, c, rate), got = chromePlays(reused, c, rate);
+        expect(got.length, `${frames} frames at ${rate}`).toBe(want.length);
+        expect(Math.max(...got.map((v, i) => Math.abs(v - want[i]!))), `${frames} frames at ${rate}`).toBeLessThan(1e-6);
+      }
+    }
   });
 
   it('gives no storage to two voices at once; a stopped voice gives its own back only once its node ends', () => {
@@ -178,7 +234,7 @@ describe('WebAudioOut with a shot pool', () => {
       const source = ctx.sources.at(-1)!;
       // Off: a buffer of the sound's own length, started with no arguments; on: its class's pooled storage.
       expect(source.buffer!.length).toBe(on ? 5793 : 5000);
-      expect(source.started).toEqual(on ? [0, 0, 5000.5 / 48000] : []);
+      expect(source.started).toEqual(on ? [0, 0, 4999.999 / 48000] : []);
     }
   });
 });

@@ -614,7 +614,8 @@ const NCW_STALL = { firstMs: 1500, everyMs: 2000, minMs: 150, maxMs: 400 };
 const NCW_HITCH = { firstMs: 1500, everyMs: 3000 };
 
 /** A page's socket to the room behind a line each way; the room takes its frames through the server's loop. */
-function linePair(room: Room, id: number, loop: ServerLoop, up: Line, down: Line): (url: string) => WebSocketLike {
+/** `dropReports` (a test-only switch, lane-stance PART 2's proof): the room's own posture report never enters the down line. */
+function linePair(room: Room, id: number, loop: ServerLoop, up: Line, down: Line, dropReports = false): (url: string) => WebSocketLike {
   return () => {
     const inner: WebSocketLike = {
       binaryType: 'arraybuffer', readyState: 0, onopen: null, onclose: null, onmessage: null, onerror: null,
@@ -630,7 +631,10 @@ function linePair(room: Room, id: number, loop: ServerLoop, up: Line, down: Line
       close() { room.leave(id); },
     };
     const conn = {
-      send: (frame: Uint8Array | string) => inner.onmessage?.({ data: typeof frame === 'string' ? frame : frame.slice().buffer }),
+      send: (frame: Uint8Array | string) => {
+        if (dropReports && typeof frame === 'string' && (JSON.parse(frame) as { type?: string }).type === 'ownPosture') return;
+        inner.onmessage?.({ data: typeof frame === 'string' ? frame : frame.slice().buffer });
+      },
       close: () => inner.onclose?.({ code: 1000, reason: '' }),
     };
     setTimeout(() => { inner.readyState = 1; inner.onopen?.({}); }, 0);
@@ -638,7 +642,7 @@ function linePair(room: Room, id: number, loop: ServerLoop, up: Line, down: Line
   };
 }
 
-function measureCase(c: NcwCase): NcwRow & { signals: NcwSignals } {
+function measureCase(c: NcwCase, opts: { dropReports?: boolean } = {}): NcwRow & { signals: NcwSignals } {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
   let seed = 4242 + c.latency * 7 + c.hitch * 13 + (c.stall === 'up' ? 1 : c.stall === 'down' ? 2 : 0);
   const random = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -652,7 +656,7 @@ function measureCase(c: NcwCase): NcwRow & { signals: NcwSignals } {
   const tally = nudgeTally(page);
   const mover = new NetClient({
     url: 'mem', map: 'MP99', name: 'Mover',
-    socket: linePair(room, 1, loop, new Line(spec(c.stall === 'up'), random), new Line(spec(c.stall === 'down'), random)),
+    socket: linePair(room, 1, loop, new Line(spec(c.stall === 'up'), random), new Line(spec(c.stall === 'down'), random), opts.dropReports === true),
   }, page);
   const watcher = new NetClient({
     url: 'mem', map: 'MP99', name: 'Watch', watch: true,
@@ -683,6 +687,9 @@ function measureCase(c: NcwCase): NcwRow & { signals: NcwSignals } {
   }
   loop.stop();
   expect(mover.role).toBe('player');
+  // lane-stance (the review of record of 8eb8652866, finding 7): the page adopted no posture in this measure, so the four rows
+  // re-pinned for the room's report moved by its messages alone, never by an adoption re-running the mover.
+  expect(mover.postureCorrections.adopted, 'no posture adoption in the measure').toBe(0);
   // The run speed: the mover's own prediction's median step a tick (60 ticks a second), at full stick.
   steps.sort((a, b) => a - b);
   const runSpeed = steps[steps.length >> 1]! * 60;
@@ -751,6 +758,21 @@ const NCW_CASES: NcwCase[] = [
  * 4.47/83.3, 1.08/0.0, 1.07/0.0; hitch rows 1.06/0.0, 8.87/200.0, 16.09/416.7, 24.93/716.7; the corrections (count, max,
  * total) were 300 ms 6/0.94/3.04, 6/1.20/4.11, 5/1.83/4.12; 400 ms 6/3.00/7.14, 5/1.84/6.10, 5/2.56/6.10; no jitter
  * 10/2.24/6.46, 10/2.03/8.13.
+ * Re-pinned 2026-12-15 for lane-stance PART 2 (`ownPosture`, the room's own posture report to the seat's own connection,
+ * on change and every OWN_POSTURE_REPORT_TICKS_ADAPTATION ticks; the coordinator's word for these four rows and the case
+ * below only): a frame more down the mover's line every few ticks, each drawing the run's one seeded random, so the later
+ * draws move. These rows are the port's own output under a seeded test instrument, not measurements of the original. No
+ * netcode changed: the room's simulation is pinned byte for byte (`roomOwnPostureIdentity.test.ts`), and the same measure
+ * with the report dropped on the mover's line holds every earlier pin (`NCW_BASELINE_NO_REPORT`, the case after this
+ * suite). Four rows moved (dash/held/count/max/total): 150 ms stalls up 11.43/350.0/0/0/0 -> 10.47/283.3/0/0/0; 300 ms
+ * stalls none 4.04/50.0/3/0.16/0.21 -> 3.51/83.3/3/0.68/1.58; 300 ms stalls up 9.96/350.0/9/2.53/9.73 ->
+ * 11.89/350.0/4/3.38/5.44; 300 ms stalls down 3.54/50.0/4/2.30/4.47 -> 3.52/50.0/12/3.67/15.22. The other 23 held.
+ * RE-PINNED for the owner's two a second (`OWN_POSTURE_REPORTS_PER_SECOND_ADAPTATION`, 2026-12-15, "agreed on 2/s"; the
+ * room's repeat every 30 ticks, was 8): fewer report frames down the line, so the seeded draws move again; the proof case
+ * below still holds the pins as they stood before any report (the reports dropped). Three rows left their margins
+ * (dash/held/count/max/total): 300 ms stalls none 3.51/83.3/3/0.68/1.58 -> 4.51/50.0/3/0.68/1.58; 300 ms stalls up
+ * 11.89/350.0/4/3.38/5.44 -> 10.97/283.3/4/3.38/5.44; 300 ms stalls down 3.52/50.0/12/3.67/15.22 -> 3.55/50.0/9/3.51/15.23.
+ * The other 24 held within their margins.
  */
 const NCW_BASELINE: Record<string, NcwRow> = {
   '0 ms, stalls none': { dash: 1.08, held: 0.0, count: 0, max: 0, total: 0 },
@@ -763,14 +785,14 @@ const NCW_BASELINE: Record<string, NcwRow> = {
   '100 ms, stalls up': { dash: 10.97, held: 316.7, count: 0, max: 0, total: 0 },
   '100 ms, stalls down': { dash: 2.51, held: 16.7, count: 0, max: 0, total: 0 },
   '150 ms, stalls none': { dash: 2.53, held: 16.7, count: 0, max: 0, total: 0 },
-  '150 ms, stalls up': { dash: 11.43, held: 350.0, count: 0, max: 0, total: 0 },
+  '150 ms, stalls up': { dash: 10.47, held: 283.3, count: 0, max: 0, total: 0 },
   '150 ms, stalls down': { dash: 2.53, held: 16.7, count: 0, max: 0, total: 0 },
   '200 ms, stalls none': { dash: 3.49, held: 50.0, count: 0, max: 0, total: 0 },
   '200 ms, stalls up': { dash: 11.44, held: 350.0, count: 0, max: 0, total: 0 },
   '200 ms, stalls down': { dash: 3.03, held: 50.0, count: 0, max: 0, total: 0 },
-  '300 ms, stalls none': { dash: 4.04, held: 50.0, count: 3, max: 0.16, total: 0.21 },
-  '300 ms, stalls up': { dash: 9.96, held: 350.0, count: 9, max: 2.53, total: 9.73 },
-  '300 ms, stalls down': { dash: 3.54, held: 50.0, count: 4, max: 2.30, total: 4.47 },
+  '300 ms, stalls none': { dash: 4.51, held: 50.0, count: 3, max: 0.68, total: 1.58 },
+  '300 ms, stalls up': { dash: 10.97, held: 283.3, count: 4, max: 3.38, total: 5.44 },
+  '300 ms, stalls down': { dash: 3.55, held: 50.0, count: 9, max: 3.51, total: 15.23 },
   '400 ms, stalls none': { dash: 4.03, held: 83.3, count: 6, max: 2.66, total: 5.60 },
   '400 ms, stalls up': { dash: 11.87, held: 350.0, count: 1, max: 5.59, total: 5.59 },
   '400 ms, stalls down': { dash: 5.00, held: 83.3, count: 6, max: 3.03, total: 6.53 },
@@ -780,6 +802,17 @@ const NCW_BASELINE: Record<string, NcwRow> = {
   '128 ms steady, room hitch 260 ms': { dash: 8.36, held: 183.3, count: 0, max: 0, total: 0 },
   '128 ms steady, room hitch 500 ms': { dash: 16.09, held: 416.7, count: 0, max: 0, total: 0 },
   '128 ms steady, room hitch 800 ms': { dash: 24.93, held: 716.7, count: 0, max: 0, total: 0 },
+};
+/**
+ * lane-stance PART 2's proof (the re-pin above): the pins as they stood before the room's own posture report -- the four
+ * rows' earlier values, the other 23 as pinned -- which the measure holds with the report dropped on the mover's line.
+ */
+const NCW_BASELINE_NO_REPORT: Record<string, NcwRow> = {
+  ...NCW_BASELINE,
+  '150 ms, stalls up': { dash: 11.43, held: 350.0, count: 0, max: 0, total: 0 },
+  '300 ms, stalls none': { dash: 4.04, held: 50.0, count: 3, max: 0.16, total: 0.21 },
+  '300 ms, stalls up': { dash: 9.96, held: 350.0, count: 9, max: 2.53, total: 9.73 },
+  '300 ms, stalls down': { dash: 3.54, held: 50.0, count: 4, max: 2.30, total: 4.47 },
 };
 
 /** Within the margin: 15 % of the pin, or the absolute slack, whichever is wider. */
@@ -809,3 +842,16 @@ describe('NCW-3: Case A past 150 ms -- the watched dash, the hold and the own co
     expect(pinned(r.total, pin!.total, 2), `total ${r.total} against ${pin!.total}`).toBe(true);
   }, 120_000);
 });
+describe('NCW-3 with the room\'s own posture report dropped on the mover\'s line: every row holds the pins as they stood before the report (the shift is the message count alone)', () => {
+  it.each(NCW_CASES)('$label', (c) => {
+    const r = measureCase(c, { dropReports: true });
+    const pin = NCW_BASELINE_NO_REPORT[c.label]!;
+    expect(pinned(r.dash, pin.dash, 0.25), `dash ${r.dash} against ${pin.dash}`).toBe(true);
+    expect(pinned(r.held, pin.held, 2 * 1000 / 60), `held ${r.held} against ${pin.held}`).toBe(true);
+    if (pin.count === 0) expect(r.count, `count ${r.count} against 0`).toBe(0);
+    else expect(pinned(r.count, pin.count, 2), `count ${r.count} against ${pin.count}`).toBe(true);
+    expect(pinned(r.max, pin.max, 1), `largest ${r.max} against ${pin.max}`).toBe(true);
+    expect(pinned(r.total, pin.total, 2), `total ${r.total} against ${pin.total}`).toBe(true);
+  }, 120_000);
+});
+

@@ -182,7 +182,7 @@ test.describe('a phone, 390x844, no pad', () => {
   test('LATER 803: a bare disc map at its FP-15 still -- Walk from the menu, no mouse, stands on the map\'s own stand', async ({ page }) => {
     test.skip(!HAVE_MAPS, 'needs socomlegacy/public/maps/index.json and RUN/MP2.ZDB, the disc map opened bare (not committed)');
     await padStub(page, false);
-    // A bare `/forge` opens MP2 at Craig's still (FP-15, `./mapStills`): no floor under that camera, no cursor over the world
+    // A bare `/forge` opens MP2 at Scotho's still (FP-15, `./mapStills`): no floor under that camera, no cursor over the world
     // (a tap, no mouse), no layout spawn. Walk stands on the map's own stand (`../src/forge/playFromHere.ts` `walkFeet`,
     // `standOf` -- LATER 803, e57afa522) where before the fix it said "nowhere to stand: place a spawn on a floor".
     await page.goto('/forge?devmode');

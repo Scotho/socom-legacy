@@ -239,35 +239,59 @@ export function buildLightRigEditor(doc: Document, hooks: LightRigHooks): LightR
   row('Height fog', heightOn, fogBottom, '–', fogTop);
 
 
-  /** The environment the fields hold now. */
-  const read = (): Atmosphere => {
+  /**
+   * The environment after `changed` was set: what plays now (`hooks.get`), with the ONE part that control belongs to read
+   * from its fields (the Forge review of 2026-12-22, row 54). The fields show rounded numbers -- a heading to a tenth of a
+   * degree, an intensity to a hundredth -- and the whole environment used to be rebuilt from them at every change, so a
+   * first edit of the cloud speed, the fog or the sky also handed the page rounded lights and a rounded shadow
+   * direction; the page keeps every part that differs from what plays, and the layout then saved a rounded copy of the
+   * map's own lights (and lit borrowed props by it).
+   */
+  const read = (changed: EventTarget): Atmosphere => {
     const was = hooks.get();
     const n = (i: HTMLInputElement, min: number, max: number, at: number): number => {
       const v = Number(i.value);
       return Number.isFinite(v) && i.value.trim() !== '' ? Math.min(max, Math.max(min, v)) : at;
     };
-    const len = Math.hypot(...was.shadow) || 1;
-    const cast = directionOf(n(castHeading, 0, 360, 0), -n(castDown, 1, 90, 45));
-    return {
+    const next: Atmosphere = {
       rig: {
-        directions: lights.map((l, k) => directionOf(n(l.heading, 0, 360, 0), n(l.elevation, -90, 90, 45 - k * 10))) as LightRigSetting['directions'],
-        colours: lights.map((l) => rgbOf(l.colour.value, n(l.intensity, 0, 2, 1))) as LightRigSetting['colours'],
-        ambient: rgbOf(ambient.colour.value, n(ambient.intensity, 0, 2, 0.3)),
+        directions: was.rig.directions.map((d) => [...d]) as LightRigSetting['directions'],
+        colours: was.rig.colours.map((c) => [...c]) as LightRigSetting['colours'],
+        ambient: [...was.rig.ambient] as LightRigSetting['ambient'],
       },
-      sky: skySel.value,
-      clouds: n(cloudSpeed, 0, 400, was.clouds * 100) / 100,
-      fog: {
-        on: fogOn.checked, colour: bytesOf(fogColour.value),
-        near: n(fogNear, 0, 100000, was.fog.near), far: n(fogFar, 100, 100000, was.fog.far),
-        height: { on: heightOn.checked, bottom: n(fogBottom, -10000, 10000, was.fog.height.bottom), top: n(fogTop, -10000, 10000, was.fog.height.top) },
-      },
-      night: { mission: nightOn.checked, lens: [...lensOf(lensColour.value), n(lensAlpha, 0, 1, was.night.lens[3])] },
-      shadow: [cast[0] * len, cast[1] * len, cast[2] * len],
+      sky: was.sky,
+      clouds: was.clouds,
+      fog: { ...was.fog, colour: [...was.fog.colour] as Atmosphere['fog']['colour'], height: { ...was.fog.height } },
+      night: { mission: was.night.mission, lens: [...was.night.lens] as Atmosphere['night']['lens'] },
+      shadow: [...was.shadow] as Atmosphere['shadow'],
     };
+    lights.forEach((l, k) => {
+      if (changed === l.heading || changed === l.elevation) next.rig.directions[k] = directionOf(n(l.heading, 0, 360, 0), n(l.elevation, -90, 90, 45 - k * 10));
+      if (changed === l.colour || changed === l.intensity) next.rig.colours[k] = rgbOf(l.colour.value, n(l.intensity, 0, 2, 1));
+    });
+    if (changed === ambient.colour || changed === ambient.intensity) next.rig.ambient = rgbOf(ambient.colour.value, n(ambient.intensity, 0, 2, 0.3));
+    if (changed === skySel) next.sky = skySel.value;
+    if (changed === cloudSpeed) next.clouds = n(cloudSpeed, 0, 400, was.clouds * 100) / 100;
+    if (changed === fogOn) next.fog.on = fogOn.checked;
+    if (changed === fogColour) next.fog.colour = bytesOf(fogColour.value);
+    if (changed === fogNear) next.fog.near = n(fogNear, 0, 100000, was.fog.near);
+    if (changed === fogFar) next.fog.far = n(fogFar, 100, 100000, was.fog.far);
+    if (changed === heightOn) next.fog.height.on = heightOn.checked;
+    if (changed === fogBottom) next.fog.height.bottom = n(fogBottom, -10000, 10000, was.fog.height.bottom);
+    if (changed === fogTop) next.fog.height.top = n(fogTop, -10000, 10000, was.fog.height.top);
+    if (changed === nightOn) next.night.mission = nightOn.checked;
+    if (changed === lensColour || changed === lensAlpha) next.night.lens = [...lensOf(lensColour.value), n(lensAlpha, 0, 1, was.night.lens[3])];
+    if (changed === castHeading || changed === castDown) {
+      // The shadows' way from its two fields, their length kept.
+      const len = Math.hypot(...was.shadow) || 1;
+      const cast = directionOf(n(castHeading, 0, 360, 0), -n(castDown, 1, 90, 45));
+      next.shadow = [cast[0] * len, cast[1] * len, cast[2] * len];
+    }
+    return next;
   };
   for (const f of fields) {
-    f.addEventListener('input', () => hooks.preview(read()));
-    f.addEventListener('change', () => hooks.commit(read()));
+    f.addEventListener('input', () => hooks.preview(read(f)));
+    f.addEventListener('change', () => hooks.commit(read(f)));
   }
 
   return {

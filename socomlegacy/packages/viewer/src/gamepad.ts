@@ -79,6 +79,8 @@ export interface Input {
   pairedReload?: boolean;
   /** Native pressure, 0..1 including release; absent for the digital tap/hold adaptation. Research 373. */
   stancePressure?: number;
+  /** LATER 3598: the original's stance press decided on this frame (`./controllerInput` `StancePress`, `FUN_00594cf0` D:L453336-453425). */
+  stancePress?: 'light' | 'full';
   /**
    * LATER 1059 (`./stanceButton` `STANCE_TOUCH_EVENT_TIME_ADAPTATION`; a browser adaptation): the stance lane's press
    * length by its input events' own times (pointerdown to pointerup), seconds -- set by the touch pad once the lift is
@@ -329,6 +331,10 @@ export interface GamepadLike {
   readonly stanceCancelled?: boolean;
   /** OT.R107: the logical Triangle is Triangle's action only, never the stance (`Input.stanceOff`; `./controllerInput` `poll`). */
   readonly stanceOff?: boolean;
+  /** LATER 3598: the stance's button is read by its pressure (`./controllerInput` `poll`): its lane is no timed press. */
+  readonly stanceByPressure?: boolean;
+  /** LATER 3598: the original's press decided on this frame (`Input.stancePress`). */
+  readonly stancePress?: 'light' | 'full';
   /** Separate Prone supplies Triangle only for menu back, not a browser layout weapon binding. */
   readonly triangleFromProneOnly?: boolean;
   /** PZG: the browser dead zone the sticks were guarded with (`./controllerInput` `calibrateStick`); absent, the default. */
@@ -472,6 +478,8 @@ export function padMapInput(pad: GamepadLike | null | undefined, map: PadMap): I
     if (pad.triangleFromProneOnly) { out.stance = true; out.stanceOff = true; }
   }
   if (pad.stanceCancelled) out.stanceCancelled = true;
+  if (pad.stancePress) out.stancePress = pad.stancePress;
+  if (pad.stanceByPressure && out.stance) out.stanceOff = true;
   // OT.R107: the stance off only where Triangle alone holds it (a preset's other stance button is the stance as ever).
   if (pad.stanceOff && out.stance && (r.name === COD_MODERN_NAME || !map.lanes.some(([b, lane]) => lane === 'stance' && b !== 'Triangle' && held(b)))) out.stanceOff = true;
   if (pad.nativePressure) {
@@ -491,8 +499,7 @@ export function activePadMap(): PadMap {
 
 /**
  * Research 373: the stance button's pressure carried beside its press, 0..1, for a pad that gives it (`nativePressure`).
- * PS2P (2026-11-01): it does not decide the press -- `stance` stays the button's own (`held`, B193's), so COMBINED is the
- * same with or without it; SEPARATE's pressure split is the reader's (`./controllerInput` `StancePress`).
+ * It does not decide the press: the reader does, in both stance modes (`./controllerInput` `StancePress`, `Input.stancePress`).
  */
 function applyStancePressure(out: Input, value = 0): void {
   out.stancePressure = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
@@ -531,6 +538,8 @@ export function padInput(pad: GamepadLike | null | undefined, layout?: readonly 
     }
   }
   if (pad.stanceCancelled) out.stanceCancelled = true;
+  if (pad.stancePress) out.stancePress = pad.stancePress;
+  if (pad.stanceByPressure && out.stance) out.stanceOff = true;
   if (pad.stanceOff && out.stance && !layout.some((r) => r.action === 'stance' && r.control !== 'Triangle' && down(pad.buttons[PAD_BUTTON[r.control as PadButton]]))) out.stanceOff = true;   // OT.R107, as `padMapInput`
   if (pad.nativePressure) {
     const row = layout.find((r) => r.action === 'stance');
@@ -570,6 +579,7 @@ export function mergeInput(...inputs: readonly Input[]): Input {
     out.lookY = strongest(out.lookY, i.lookY);
     for (const f of PAD_FLAGS) out[f] ||= i[f];
     if (i.stanceCancelled) out.stanceCancelled = true;
+    if (i.stancePress) out.stancePress = i.stancePress;
     if (i.pairedReload && i.action && i.reload) out.pairedReload = true;
     if (i.stancePressure !== undefined) out.stancePressure = Math.max(out.stancePressure ?? 0, i.stancePressure);
   }

@@ -1,6 +1,9 @@
 // Shared HUD layout and state descriptions. Extracted unchanged from hud.ts; no GPU backend.
 
 import type { HudFrameStorage } from './hudFrameStorage';
+import { fitHudLines, groupLayout, groupTransforms, HUD_ELEMENT_GROUP, type HudSlots } from './hudGroups';
+import type { HudPreferences } from './hudPreferences';
+export type { HudRect } from './hudGroups';
 import { labelTag } from './clanTagOption';
 import {
   segmentHit, type Grid, type WorldPoly,
@@ -75,7 +78,7 @@ export type FireMode = 'single' | 'burst' | 'auto';
  */
 export type ActionPrompt =
   | 'climb' | 'ladder_slide' | 'door' | 'pickup' | 'bomb' | 'bomb_drop' | 'c4' | 'button' | 'lever' | 'turret_mount'
-  | 'turret_dismount' | 'knife' | 'restrain' | 'escortee' | 'victory' | 'action' | 'bomb_defuse' | 'pickup2';
+  | 'turret_dismount' | 'knife' | 'restrain' | 'escortee' | 'victory' | 'action' | 'bomb_defuse' | 'pickup2' | 'helo';
 /** The traversal workstream's getter (`climbPrompt()`): a ledge in reach, and how high. The icon is the same for all three. */
 export interface ClimbPrompt { visible: boolean; kind: 'low' | 'med' | 'high' }
 export type HudStance = 'stand' | 'crouch' | 'prone';
@@ -104,6 +107,9 @@ export const ACTION_ICONS: Record<ActionPrompt, string> = {
   // LkPaioX5 part 2 (b): the defuse is the bomb's record (type 7) beside a bomb node, which keeps its own icon
   // (`FUN_002209c0` D:L74585-74586; `action_MP_bomb.tif`, D:L73664). After `bomb`, so `promptOfBitmap` reads it as `bomb`.
   bomb_defuse: 'action_mp_bomb.tif',
+  // Lane SJ R9 (carried from the closed #848; LATER 936 G3): the air-strike radios' own icon, their `actions.rdr` `bitmap`
+  // (MP61, MP62, MP73, MP82) -- a map action's record takes its action's icon (`FUN_002209c0` D:L74562-74581).
+  helo: 'action_helo.tif',
 };
 
 /**
@@ -321,6 +327,40 @@ export const HUD_ALIVE_BOX_COLOURS_ADAPTATION = {
 } as const;
 
 /**
+ * HUD-ROUND-SCORE (**a browser adaptation**, no original; **the owner's departure**, OT.R237 (3): "yes as a setting, on
+ * by default"): the rounds each side has won, on the in-round HUD -- asked for by players (2026-12-08) so that a stream's
+ * viewer need not wait for the streamer to open the scoreboard. The original shows the wins only on the scoreboard's team bars
+ * ("SEALS : 3", `./scoreboard`, `FUN_00229d00`, research 87 §12); its in-round HUD has none.
+ *
+ * - **What**: the scoreboard's own numbers, `HudModel.scoreRows.wins` (`Hud.setScoreRows`, the room's `score` message),
+ *   drawn only while the page says so (`HudModel.roundScore`, `Hud.setRoundScore`): the setting on (`./roundScore`), a
+ *   match of more than one round, and not the offline room. The offline (single-SEAL) room is told rows and wins as any
+ *   room is, for its scoreboard; it draws no score because the page never says so there (`./netPage` `tellRoundScore`).
+ * - **Look**: the alive boxes' (HUD-ALIVE-BOXES): two 16 x 16 boxes, SEALs left in the scoreboard's SEAL bar colour and
+ *   Terrorists right in its TERRORIST bar colour (`HUD_ALIVE_BOX_COLOURS_ADAPTATION`), each number white at scale 0.8
+ *   on its box by the same rule (x = box x + 7, baseline = box y + 13). Over them "SCORE" at scale 0.6 in the HUD's
+ *   text colour (`HUD_COLOURS.text`) -- 27 wide, inside the pair's 34 -- so a viewer can tell this pair from the alive pair.
+ * - **Place**: the corner's one free space, above the health bar's left end: the pair from the bar's left edge (488;
+ *   `HUD_LAYOUT.info.bar`) with a 2 gap, its bottom on the voice icon's (393), 3 above the bar (396); the label on the
+ *   alive numbers' baseline (372). Clear of the talk icon (545-577), the speaker's line (baseline 352), the keyboard
+ *   line's box (to y 360) and the bomb's hold bar (585-635 x 345-360). It moves nothing of the original's.
+ * - **Every screen**: laid in the 640 x 448 frame and drawn on the right edge's anchor like the rest of the corner, so
+ *   its size follows the frame's height and its place the right edge, at any width. From 4:3 up it touches nothing
+ *   else (`test/roundScoreHud.test.ts`, 4:3 to 32:9 and phones held landscape); narrower than 4:3 the centred help
+ *   lines move toward the corner and meet the console's own info box first -- the score adds no overlap the bar does
+ *   not already have there.
+ * - **Hidden** with the info box (`SCOREBOARD_HIDES`, so also with SPECTATOR HUD off and on a round screen); kept under
+ *   START and while viewing another player, as the info box is.
+ */
+export const HUD_ROUND_SCORE_ADAPTATION = 'the rounds won, SEALs left, Terrorists right, above the health bar' as const;
+/** HUD-ROUND-SCORE (`HUD_ROUND_SCORE_ADAPTATION`): the label and the two boxes, in the 640 x 448 frame's units. */
+export const HUD_ROUND_SCORE_LAYOUT_ADAPTATION = {
+  label: { text: 'SCORE', x: 505, y: 372, scale: 0.6, align: 'centre' } as TextSpot & { text: string },
+  seal: { box: { x: 488, y: 377, w: 16, h: 16 }, count: { x: 495, y: 390, scale: 0.8, align: 'centre' } as TextSpot },
+  terrorist: { box: { x: 506, y: 377, w: 16, h: 16 }, count: { x: 513, y: 390, scale: 0.8, align: 'centre' } as TextSpot },
+} as const;
+
+/**
  * KEYBOARD-WHISPER (OT.R48; web research 266 §3.9): the HUD's text line 0x437540, the online round's USB-keyboard line
  * (`./roundTextLine`), as `FUN_002ca100` (D:L169289-169322) sets it up from `CHUD`'s init (`FUN_001fa360` D:L57429-57431):
  * - `box`: the line's untextured backing, `FUN_003646d0(DAT_003de7a8, DAT_003de7b0, DAT_003de7b8, DAT_003de7c0)` -- x0,
@@ -453,6 +493,8 @@ export const HUD_COLOURS = {
   health: [0, 128 / 255, 64 / 255, 80 / 128] as Rgba4,
   /** The missing part of the bar (128, 64, 64). */
   healthLost: [128 / 255, 64 / 255, 64 / 255, 80 / 128] as Rgba4,
+  /** The part just lost (128, 128, 64), `DAT_004412a0` (`FUN_0042c1c0` D4:L362787), at alpha 128 (`DAT_00408068`): `./healthBarLoss`. */
+  healthLoss: [128 / 255, 128 / 255, 64 / 255, 1] as Rgba4,
   /** MATCH-05: the voice number's box, untextured (0, 0, 0) at alpha 50 (`FUN_00238d00` D:L85750-85751). */
   voiceBox: [0, 0, 0, 50 / 128] as Rgba4,
   /** MATCH-05: the voice number, the HUD's string colour at alpha 128 (`+0x34` 128, D:L85759). */
@@ -506,14 +548,15 @@ export const ACTION_PROMPT_COLOUR: Record<ActionPrompt, Exclude<keyof typeof ACT
   escortee: 'green', victory: 'green', action: 'green',
   bomb_defuse: 'green',                                // LkPaioX5 part 2 (b): the bomb's record, type 7 (D:L73663)
   pickup2: 'green',                                    // LkPaioX5 part 2 (c): record 5 (D:L73643)
+  helo: 'green',                                       // lane SJ R9: a map action's record, type 13 (D:L73723)
 };
 /**
  * The prompts that are a map's action, the type-13 record: the only one `FUN_0021f210` greys, when the player's
  * `+200` word and the action's `+0x30` word share no bit (D:L73957-73959, the side icons' D:L74005-74007; its caption
- * then UNAVAILABLE, `FUN_00220350` D:L74402-74403). What the two words hold is not read; the port's
- * caller says it (`allowed`).
+ * then UNAVAILABLE, `FUN_00220350` D:L74402-74403). The port's caller says it (`allowed`): for a switch, the record's
+ * team mask against the player's word (`./mapActions` `ACTION_TEAM_GATE_READING`, lane SJ R9); `helo` the radios'.
  */
-export const MAP_ACTION_PROMPTS: ReadonlySet<ActionPrompt> = new Set<ActionPrompt>(['door', 'button', 'lever']);
+export const MAP_ACTION_PROMPTS: ReadonlySet<ActionPrompt> = new Set<ActionPrompt>(['door', 'button', 'lever', 'helo']);
 /**
  * LkPaioX5 part 2 (a) (research 87 §5, "The action list"; reading, pending review -- source inspection, nothing run or
  * captured): each record's sprite alpha, GS units (128 = 1), as `FUN_0021f210` steps it once a frame. Before each draw it
@@ -582,8 +625,9 @@ export const ACTION_BOMB_CAPTION_IDS = { bomb: 0xec41, bomb_defuse: 0xec40 } as 
  * drawn"): a map action's record (type 13) the player may use is captioned with the action's own text, which
  * `FUN_002209c0` sets in its `+0x90` (D:L74567-74582) and `FUN_00220350` draws (D:L74420) -- built for a DOOR and a
  * SWITCH (`./mapActions` `mapActionCaption`, carried on the entry by `./matchActions`). Still unported: the other types'
- * texts and UNKNOWN (`MAP_ACTION_CAPTION_OTHER_TYPES_READING`), and the `tcm` action's text at 0x436500 or PLEASE ADD TO
- * MISSION.RDR (D:L74405-74416; the key sets `+0x3f` bit 2, D:L157420-157423).
+ * texts and UNKNOWN (`MAP_ACTION_CAPTION_OTHER_TYPES_READING`), and the PLEASE ADD TO MISSION.RDR fallback of a `tcm`
+ * action (D:L74405-74416; the key sets `+0x3f` bit 2, D:L157420-157423), whose text at 0x436500 is the map's root name
+ * since lane SJ R9 (`MAP_ACTION_TCM_CAPTION_READING`).
  */
 /**
  * LkPaioX5 part 2 (b): ACTION_CAPTION_EMPTY_READING -- what the label shows once the list is empty: `FUN_0021f210` returns
@@ -789,6 +833,17 @@ export const OBJECTIVE_MARK_RGB_READING: Readonly<Record<CompassMark['bitmap'], 
 export const OBJECTIVE_MARK_PULSE_READING = { min: 64, max: 128, rate: 250 } as const;
 
 /**
+ * COMPASS_MARK_NEAR_ALPHA_READING (C-3 #15; r0004, `D4:` its export's lines; research 87 s10): the compass marks brighten
+ * as the viewer nears them. Under 200 units `FUN_00211510` multiplies the mark's own alpha -- the pulse's or 128, set
+ * afresh each frame -- by (1 - distance x 0.005) + this 0.4 (`DAT_004076a0`; D4:73945-73966): 1.4 at the mark, 1 at 80,
+ * 0.4 just inside 200. From 200 on (the pinned mark and its arrow) there is no factor, so a mark drops from its whole
+ * alpha to 0.4 of it as it comes inside. Every type alike: nav points, objectives, hostages, bases, the talk mark. How
+ * the console draws an alpha over 128 is not measured; the port clamps texel times colour at 1 (`./hud`), so nearer than
+ * 80 only the bitmap's soft edges gain. [reading]
+ */
+export const COMPASS_MARK_NEAR_ALPHA_READING = 0.4;
+
+/**
  * EXTRACT_CAPTION_READING (HX-5; research 190 A1, 87 s12): GAME DETAILS names the game type by `FUN_0022be20`'s switch on
  * game `+0x111` (D:L79744-79758): 1 BREACH (0x3e5828), 2 DEMOLITION (0x3e5830), 3 ESCORT (0x3e5840), 4 EXTRACT
  * (0x3e5848), 5 SUPPRESSION (0x3e5850), else "GAMETYPE ERROR02" -- so the four others are their mode's name upper-cased
@@ -873,7 +928,10 @@ export const SCOREBOARD_HIDES: ReadonlySet<HudElement> = new Set<HudElement>(
     // the same block; the decompilation's tree, `Apps/FTS/hud_main.cpp`), so its third group's timer bar goes.
     'timerBar',
     'bar', 'name', 'box', 'range', 'spectatorInfo', 'help',
-    'voice']);
+    'voice',
+    // HUD-ROUND-SCORE (`HUD_ROUND_SCORE_ADAPTATION`, no original): with the info box it stands beside; the board shows
+    // the same wins on its team bars.
+    'roundScore']);
 /**
  * What a round's end screen hides (research 91 §18 §2.4: it is its own screen, replacing the game): what the scoreboard
  * hides and the rest of the in-round HUD -- all but the fader. It replaces the scoreboard and the tactical map's layer.
@@ -931,6 +989,8 @@ export type HudElement =
   | 'weaponSelect' | 'chatMenu'
   /** MATCH-05: the round's voice element (`./hudVoice`). */
   | 'voice'
+  /** HUD-ROUND-SCORE (a browser adaptation, no original): the rounds each side has won (`HUD_ROUND_SCORE_ADAPTATION`). */
+  | 'roundScore'
   /** PB-8: the bomb's hold bar (`HUD_LAYOUT.holdBar`), the prompt's own widgets. */
   | 'holdBar' | 'c4FuseBar'
   /** ESCORT-TIMER-BAR: the HUD's timer bar (`HUD_LAYOUT.timerBar`), the reticle's third group. */
@@ -986,6 +1046,10 @@ export interface HudTri { layer: number; p: [number, number, number, number, num
 
 /** Everything the HUD shows; the page writes it through `Hud`'s setters. */
 export interface HudModel {
+  /** Browser adaptation, applied only to in-match HUD groups before bounding and batching. */
+  customHud?: HudPreferences;
+  /** Browser chat recall can show eight rows simultaneously, even after their live clocks expired. */
+  recalling?: boolean;
   rounds: number; capacity: number; spare: number; reloading: boolean;
   /**
    * NET-REFILL N4 (research 312 §4.2; `NET_REFILL_MAGS_HIDDEN_READING`, `./net/netRefill` `netMagsHidden`): online the
@@ -1035,6 +1099,11 @@ export interface HudModel {
   tag?: string;
   /** Health, 0..1: the bar's green share. */
   health: number;
+  /**
+   * The right edge, in the console's pixels, of the part of the info box's bar just lost (`./healthBarLoss`), stepped by
+   * `Hud.step` for the body the bar shows; its left is the fill's end. Absent or null: none.
+   */
+  healthLoss?: number | null;
   /** The round timer, seconds; static in the viewer (a round's six minutes). */
   timer: number;
   /**
@@ -1067,6 +1136,11 @@ export interface HudModel {
   game: { name: string; type: string };
   /** Every player's row, the spectators and the rounds won (`setScoreRows`); null rows are the single-SEAL layout. */
   scoreRows: { rows: ScoreRowInfo[] | null; spectators: string[]; wins?: { seal: number; terrorist: number } };
+  /**
+   * HUD-ROUND-SCORE (`HUD_ROUND_SCORE_ADAPTATION`, a browser adaptation): `scoreRows.wins` drawn on the in-round HUD too.
+   * Absent or false: the scoreboard only (the original).
+   */
+  roundScore?: boolean;
   /** BOMB-MARKS (`setBombCarrier`): the bomb carrier's id, his scoreboard row's satchel (`./scoreboard`); absent or null, none. */
   bombCarrier?: number | null;
   /**
@@ -1275,6 +1349,20 @@ export interface HudSpectatorView {
    * (SPECTATOR_HEADSHOTS_PLACEHOLDER).
    */
   stats: { kills: number; deaths: number; headshots: number | null; score: number } | null;
+  /**
+   * REPLAY-STATS (a browser adaptation with no original, the replay viewer's only: `./modern/replays/statsSwitch`
+   * `replayStatsView`): false draws no `CSpectatorInfo` panel on 'spectator' -- neither its stats nor its title bar with
+   * the viewed name, which the info box at the right already names. Absent everywhere else, so a match draws the panel as
+   * the original does.
+   */
+  panel?: false;
+  /**
+   * POV_HUD_ADAPTATION (a browser adaptation with no original, a replay's player's view alone: `./povHud`; LATER 3235): the
+   * walker's elements this view draws though its path hides them (`SPECTATOR_HIDES`) -- those the recording settles for the
+   * watched player. With it the `CSpectatorInfo` panel stands `POV_HUD_PANEL_LIFT_ADAPTATION` higher, clear of the weapon
+   * box and the zoom line. Absent (every other camera, live watching, the dead): the path's own hides, as the original.
+   */
+  shows?: ReadonlySet<HudElement>;
   /** The round timer, seconds, for a caller with no `setTimer` feed; absent: the HUD's own timer. */
   roundTimer?: number;
 }
@@ -1297,9 +1385,10 @@ export const SPECTATOR_HEADSHOTS_PLACEHOLDER = null;
  * which a console that does not own the body makes from its six part bytes -- the bytes the room's `health` event
  * carries to the seat's side and the spectators (NU-3c, `TEAM_HEALTH_RECIPIENTS_ADAPTATION`): the page's
  * `NetClient.healthOf`, read each frame (`spectatorHudView`). A spectator's follow shows any seat's, a dead player's
- * watched teammate his own side's; a body the room never sent (an enemy's) and a replay (no `health` in a `.s2r`:
- * `ReplayClient.healthOf`) show no bar. The bar's loss flash and its reset on a change of viewed actor (`FUN_00241cc0`
- * D:L89961-90035) are not drawn, as on the walker's own bar. [reading, pending review -- H242 (1), a capture of a spectator following a
+ * watched teammate his own side's; a body the room never sent (an enemy's) shows no bar. A replay shows the bytes its
+ * recording holds (REPLAY-HEALTH, 2026-12-09: the spectator's stream, recorded; `ReplayClient.healthOf`) -- none in a
+ * recording made before, so no bar there. The part just lost, and its reset on a change of viewed actor (`FUN_00241cc0`
+ * D:L89961-90035), are drawn as on the walker's own bar (`./healthBarLoss`). [reading, pending review -- H242 (1), a capture of a spectator following a
  * wounded player, settles it at proven] (Was a placeholder, null: no bar; research 282 §6.)
  */
 export const SPECTATOR_FOLLOWED_HEALTH_READING = "the viewed body's overall health from the room's six part bytes (healthOf)";
@@ -1683,6 +1772,13 @@ export const TEAMMATE_HIDES: ReadonlySet<HudElement> = new Set<HudElement>([...S
  */
 export const OWN_BODY_HIDES: ReadonlySet<HudElement> = new Set<HudElement>(['compass', 'marks', 'smallMessage']);
 
+/**
+ * POV_HUD_PANEL_LIFT_ADAPTATION (a browser adaptation, no original: a console's spectator never has both): how far the
+ * spectator's stats and title stand raised while the watched player's weapon box is drawn in their place, in the 640x448
+ * frame's units -- from the title's foot (438) to the box's top (364).
+ */
+export const POV_HUD_PANEL_LIFT_ADAPTATION = 74;
+
 /** What `spectatorHudView` reads of a page's `NetPage` (structural, so `./netPage` is not imported here). */
 export interface SpectatorHudSource {
   /**
@@ -1926,6 +2022,59 @@ export function hudTextCacheGlyphs(): { line: string; scale: number; special: bo
   return out;
 }
 
+// Browser editor targets. Backgrounds follow the HUD's own layout. For variable text, icons and rotating
+// markers use fixed selection areas around their pens or centres so an update cannot move a drag handle.
+const HUD_BASE = { width: PS2_W, height: PS2_H };
+function hudSlots(): HudSlots {
+  const L = HUD_LAYOUT, K = L.compass, P = L.action, R = HUD_ROUND_SCORE_LAYOUT_ADAPTATION;
+  const S = SPECTATOR_INFO_LAYOUT, H = SPECTATOR_HELP;
+  const halfPrompt = P.size * 1.5 + P.gap;
+  // The original right margin contains the pinned marks too (radius 64 + half a 16px mark at 1.2×).
+  // Use the same reach on all four sides so rotating the ring never changes the drag or snap target.
+  const reach = PS2_W - K.cx;
+  return {
+    ammo: { box: L.ammo.panel, ax: 0, ay: 1 },
+    compass: { box: { x: K.cx - reach, y: K.cy - reach, w: 2 * reach, h: 2 * reach }, ax: 1, ay: 0 },
+    health: { box: L.info.bar, ax: 1, ay: 1 },
+    timer: { box: L.info.box, ax: 1, ay: 1 },
+    score: { box: { x: R.seal.box.x, y: R.label.y - 12, w: R.terrorist.box.x + R.terrorist.box.w - R.seal.box.x, h: 33 }, ax: 1, ay: 1 },
+    voice: { box: { x: L.voice.talk.x, y: L.voice.name.y - 16, w: 85, h: 57 }, ax: 1, ay: 1 },
+    stance: { box: { x: L.stance.x - 77, y: L.stance.y - 16, w: 77, h: 21 }, ax: 1, ay: 1 },
+    prompt: { box: { x: P.cx - halfPrompt, y: P.y, w: halfPrompt * 2, h: VICTORY_CAPTION_READING.y + 6 - P.y }, ax: .5, ay: 1 },
+    progress: { box: L.holdBar.box, ax: 1, ay: 1 },
+    timerBar: { box: L.timerBar.box, ax: .5, ay: .5 },
+    zoom: { box: { x: L.zoom.x, y: L.zoom.y - 17, w: 114, h: 24 }, ax: 0, ay: 1 },
+    scopeRange: { box: { x: L.scopeRange.x, y: L.scopeRange.y - 17, w: 125, h: 24 }, ax: .5, ay: .5 },
+    pickup: { box: L.smallMessage.panel, ax: 0, ay: 0 },
+    feed: { box: L.message.panel, ax: .5, ay: 0 },
+    composer: { box: TEXT_LINE_LAYOUT.box, ax: .5, ay: 1 },
+    stats: { box: { x: S.stats.x, y: S.stats.y, w: S.stats.w, h: S.stats.h + S.title.h }, ax: 0, ay: 1 },
+    help: { box: { x: H.x - 180, y: H.y0 - 3 * H.pitch, w: 360, h: 6 * H.pitch + 8 }, ax: .5, ay: 1 },
+  };
+}
+const HUD_SLOTS = hudSlots();
+const BINOCULAR_SLOTS: HudSlots = {
+  ...HUD_SLOTS,
+  scopeRange: { box: { ...HUD_SLOTS.scopeRange.box, x: HUD_LAYOUT.binocularsRange.x, y: HUD_LAYOUT.binocularsRange.y - 17 }, ax: .5, ay: 0 },
+};
+
+/** Stable editor boxes in the same drawing-buffer pixels as the quads, even for temporarily hidden panels. */
+export function hudGroupRects(frame: { width: number; height: number }, prefs: HudPreferences, binoculars = false) {
+  return groupLayout(frame, HUD_BASE, binoculars ? BINOCULAR_SLOTS : HUD_SLOTS, prefs).rects;
+}
+
+/**
+ * Whose health the info box's bar shows, and the health: the viewed body's (`FUN_00238500` D:L85555-85556), null when the
+ * page does not know it; else the walker's own. `owner` tells one body from the next (`+0x1c8`, `./healthBarLoss`): the
+ * followed body's name, all the page's view carries of it; null with no health to show.
+ */
+export function infoBarOf(model: Pick<HudModel, 'health' | 'spectator'>): { owner: string | null; health: number | null } {
+  const view = model.spectator ?? null;
+  if (view === null || view.path === 'own') return { owner: 'own', health: model.health };
+  const body = view.followed ?? SPECTATOR_OWN_INFO_PLACEHOLDER;
+  return body === null || body.health === null ? { owner: null, health: null } : { owner: `body ${body.name}`, health: body.health };
+}
+
 /**
  * The HUD's quads on a frame of `frame` pixels: pure, for the tests and the pass. `sizes` gives each bitmap's texel
  * size; a bitmap missing from it is not drawn. `rects` is each element's bounding box on the frame.
@@ -1936,6 +2085,8 @@ export function hudLayout(
   timing: HudTiming = AT_REST, storage?: HudFrameStorage,
 ): { scale: number; quads: HudQuad[]; rects: Partial<Record<HudElement, Rect>> } {
   const s = frame.height / PS2_H;
+  const transforms = model.customHud && frame.width > 0 && frame.height > 0
+    ? groupTransforms(frame, HUD_BASE, model.binoculars ? BINOCULAR_SLOTS : HUD_SLOTS, model.customHud) : null;
   storage?.reset();
   const quads: HudQuad[] = [];
   // Anchors: the left edge, the right edge, the centre line.
@@ -1955,6 +2106,13 @@ export function hudLayout(
     element: HudElement, texture: string, x: number, y: number, w: number, h: number, rgba: Rgba4, turn: number,
     u0: number, v0: number, u1: number, v1: number, layer: number,
   ): void => {
+    if (transforms) {
+      const id = HUD_ELEMENT_GROUP[element], t = id && transforms[id];
+      if (t) {
+        x = x * t.scale + t.dx; y = y * t.scale + t.dy;
+        w *= t.scale; h *= t.scale;
+      }
+    }
     const q: HudQuad = storage
       ? storage.write(element, texture, x + w / 2, y + h / 2, w, h, rgba, turn, u0, v0, u1, v1, layer)
       : { element, texture, x: x + w / 2, y: y + h / 2, w, h, turn, u0, v0, u1, v1, rgba };
@@ -2049,10 +2207,12 @@ export function hudLayout(
   // XR-06: the objective marks (`extraMarks`) by the same rule, in their colour (OBJECTIVE_MARK_RGB_READING).
   // HX-5: each objective mark in its type's colour (OBJECTIVE_MARK_RGB_READING), a pulsing one at the marks' pulse.
   // BOMB-MARKS: a typed base mark in its type's colour (BASE_MARK_TYPE_RGB_READING).
+  // C-3 #15: within 200 the alpha by the distance (COMPASS_MARK_NEAR_ALPHA_READING).
   for (const m of compassMarks(model)) {
     const c = m.type ? BASE_MARK_TYPE_RGB_READING[m.type]
       : m.objective ? OBJECTIVE_MARK_RGB_READING[m.bitmap as CompassMark['bitmap']] ?? NAV_MARK.rgb : NAV_MARK.rgb;
-    const rgbNav: Rgba4 = [c[0] / 128, c[1] / 128, c[2] / 128, m.pulse ? timing.marks ?? 1 : 1];
+    const near = m.distance < 200 ? 1 - m.distance * 0.005 + COMPASS_MARK_NEAR_ALPHA_READING : 1;
+    const rgbNav: Rgba4 = [c[0] / 128, c[1] / 128, c[2] / 128, (m.pulse ? timing.marks ?? 1 : 1) * near];
     const size = sizes[m.bitmap];
     if (!size) continue;
     const at = (radius: number): [number, number] => [K.cx + radius * m.sin, K.cy - radius * m.cos];
@@ -2076,13 +2236,17 @@ export function hudLayout(
   const view = model.spectator ?? null, away = view !== null && view.path !== 'own';
   const body = away && view ? view.followed ?? SPECTATOR_OWN_INFO_PLACEHOLDER : null;
   const I = HUD_LAYOUT.info;
-  const shownHealth = away ? body?.health ?? null : model.health;
+  const shownHealth = infoBarOf(model).health;
   if (shownHealth !== null) {
     const health = Math.min(1, Math.max(0, shownHealth));
     if (health > 0) bitmap('bar', WHITE, R(I.bar.x), Y(I.bar.y), I.bar.w * health * s, I.bar.h * s, HUD_COLOURS.health);
     if (health < 1) {
       bitmap('bar', WHITE, R(I.bar.x + I.bar.w * health), Y(I.bar.y), I.bar.w * (1 - health) * s, I.bar.h * s, HUD_COLOURS.healthLost);
     }
+    // The part just lost, over both (`CHealthBar`'s third rect, `+0x130`): from the fill's end, whose two pieces keep their
+    // fractional edge here, to the original's whole pixel.
+    const from = I.bar.x + I.bar.w * health, to = model.healthLoss ?? from;
+    if (to > from) bitmap('bar', WHITE, R(from), Y(I.bar.y), (to - from) * s, I.bar.h * s, HUD_COLOURS.healthLoss);
   }
   // W4: "[tag] name", D:L85563-85567; NU-9 N1: the walker's own the same, his name and tag kept apart until here.
   const infoName = away ? (body ? taggedName(body.tag, body.name) : '') : model.name ? taggedName(model.tag, model.name) : '';
@@ -2116,9 +2280,26 @@ export function hudLayout(
       bitmap('voice', WHITE, R(A.countBox.x), Y(A.countBox.y), A.countBox.w * s, A.countBox.h * s, HUD_ALIVE_BOX_COLOURS_ADAPTATION.terrorist);
       text('voice', v.right, A.count, R, 1, [1, 1, 1], HUD_COLOURS.voiceCount[3]);
     }
-    if (v.name) text('voice', v.name, V.name, R);
+    if (v.name) {
+      const first = quads.length;
+      text('voice', v.name, V.name, R);
+      if (transforms?.voice) fitHudLines(quads, first, frame);
+    }
     if (v.icon) bitmap('voice', v.icon, R(V.icon.x), Y(V.icon.y), V.icon.w * s, V.icon.h * s, [1, 1, 1, iconA]);
     if (v.talk) bitmap('voice', v.talk, R(V.talk.x), Y(V.talk.y), V.talk.w * s, V.talk.h * s, [1, 1, 1, talkA]);
+  }
+
+  // HUD-ROUND-SCORE (`HUD_ROUND_SCORE_ADAPTATION`, a browser adaptation, no original): the scoreboard's wins above the
+  // bar's left end, while the page says so -- "SCORE", then SEALs left and Terrorists right on the alive boxes' look.
+  const wins = model.roundScore === true && model.scoreRows.rows ? model.scoreRows.wins : undefined;
+  if (wins) {
+    const RS = HUD_ROUND_SCORE_LAYOUT_ADAPTATION;
+    text('roundScore', RS.label.text, RS.label, R);
+    for (const side of ['seal', 'terrorist'] as const) {
+      const { box, count } = RS[side];
+      bitmap('roundScore', WHITE, R(box.x), Y(box.y), box.w * s, box.h * s, HUD_ALIVE_BOX_COLOURS_ADAPTATION[side]);
+      text('roundScore', String(wins[side]), count, R, 1, [1, 1, 1], HUD_COLOURS.voiceCount[3]);
+    }
   }
 
   // NU-9 (c) T3 (research 329 §1.3-§1.7): the teammates' over-head tags, laid on the frame's own width in its 448-high
@@ -2127,7 +2308,10 @@ export function hudLayout(
   // shadow at min(alpha, 96) (`FUN_003625e0`) -- none with TEAMMATE NAMES off (D:L77292-77301) or the Chat menu open
   // (D:L56617-56623). The talk arrow and icon over the holder's tag always (the HUD's own sprites, D:L77550, D:L77557),
   // each over its rectangle as `FUN_00364660` takes it -- the arrow's y0 under its y1, so drawn flipped.
-  if (model.teamTags) {
+  // POV_HUD_ADAPTATION: the watched player's elements (a replay's player's view alone names any) go with SPECTATOR HUD off and
+  // under the scoreboard, his teammates' names with them; a view on its own switch is the replay's Names tags, not his HUD.
+  const shows = model.scoreboard || model.spectatorHud === false ? undefined : view?.shows;
+  if (model.teamTags && !(view?.shows && !shows && model.teamTags.ownSwitch !== true)) {
     const laid = teamTagLayout(model.teamTags, s > 0 ? frame.width / s : PS2_W);
     // REPLAY-NAMES (a browser adaptation; the owner, 2026-12-08): a view on its own switch (`TeamTagsView.ownSwitch`, the
     // replay Names tags) is not gated by TEAMMATE NAMES, which stays as the card set it; the Chat menu hides it as any.
@@ -2217,19 +2401,21 @@ export function hudLayout(
 
   // PAR-48: a spectator's own (`FUN_001f9160` D:L56875-56895): the panel `CSpectatorInfo` -- the stats panel, then the
   // title bar, then their words (`SPECTATOR_INFO_LAYOUT`, `spectatorInfoText`). The help lines follow, every seat's.
-  if (view && (view.path ?? 'spectator') === 'spectator') {
+  if (view && (view.path ?? 'spectator') === 'spectator' && view.panel !== false) {   // REPLAY-STATS: a replay's switch alone says false
     const S = SPECTATOR_INFO_LAYOUT, words = spectatorInfoText(view), ink = SPECTATOR_INFO_TEXT_RGB_PLACEHOLDER;
-    const panelRgb = SPECTATOR_INFO_RGB_PLACEHOLDER;
+    const panelRgb = SPECTATOR_INFO_RGB_PLACEHOLDER, lift = view.shows ? POV_HUD_PANEL_LIFT_ADAPTATION : 0;
     if (words.rows) {
-      bitmap('spectatorInfo', 'newweapnbkrnd.tif', L(S.stats.x), Y(S.stats.y), S.stats.w * s, S.stats.h * s, [panelRgb[0], panelRgb[1], panelRgb[2], S.stats.alpha / 128]);
+      bitmap('spectatorInfo', 'newweapnbkrnd.tif', L(S.stats.x), Y(S.stats.y - lift), S.stats.w * s, S.stats.h * s, [panelRgb[0], panelRgb[1], panelRgb[2], S.stats.alpha / 128]);
     }
     const titleRgb = words.titleRgb ?? panelRgb;
-    bitmap('spectatorInfo', 'newweapnbkrnd.tif', L(S.title.x), Y(S.title.y), S.title.w * s, S.title.h * s, [titleRgb[0], titleRgb[1], titleRgb[2], S.title.alpha / 128]);
-    text('spectatorInfo', words.title, S.titleText, L, 1, ink, ink[3]);
+    bitmap('spectatorInfo', 'newweapnbkrnd.tif', L(S.title.x), Y(S.title.y - lift), S.title.w * s, S.title.h * s, [titleRgb[0], titleRgb[1], titleRgb[2], S.title.alpha / 128]);
+    const titleStart = quads.length;
+    text('spectatorInfo', words.title, lift ? { ...S.titleText, y: S.titleText.y - lift } : S.titleText, L, 1, ink, ink[3]);
+    if (transforms?.stats) fitHudLines(quads, titleStart, frame);
     words.rows?.forEach((row, i) => {
-      text('spectatorInfo', row.label, { x: S.labels.x, y: S.labels.y0 + i * S.labels.pitch, scale: S.labels.scale }, L, 1, ink, ink[3]);
+      text('spectatorInfo', row.label, { x: S.labels.x, y: S.labels.y0 + i * S.labels.pitch - lift, scale: S.labels.scale }, L, 1, ink, ink[3]);
       if (row.value) {
-        text('spectatorInfo', row.value, { x: S.values.x, y: S.values.y0 + i * S.values.pitch, scale: S.values.scale, align: S.values.align }, L, 1, ink, ink[3]);
+        text('spectatorInfo', row.value, { x: S.values.x, y: S.values.y0 + i * S.values.pitch - lift, scale: S.values.scale, align: S.values.align }, L, 1, ink, ink[3]);
       }
     });
   }
@@ -2297,6 +2483,7 @@ export function hudLayout(
   // The event banner: the panel while any message shows, the lines newest at the bottom (`HUD_LAYOUT.banner`).
   const messages = model.message ? [...model.banner, { lines: [{ text: model.message, scale: 1 }], alpha: 1 }] : model.banner;
   const shown = messages.filter((m) => m.alpha > 0);
+  let customBanner: HudQuad | undefined, longest = 0;
   if (shown.length > 0) {
     const M = HUD_LAYOUT.message, B = HUD_LAYOUT.banner;
     const panelAlpha = Math.max(...shown.map((m) => m.alpha));
@@ -2315,9 +2502,13 @@ export function hudLayout(
     };
     const lineWidth = (l: BannerLine): number => textWidth(l.text, l.scale) + (iconSlot(l, 0)?.advance ?? 0);
     // OT.R82 (`./hudMessagePanel`): wider, to its cap, for a line the default does not hold, clear of what stands beside it.
-    const P = messagePanelSpan({ x: C(M.panel.x), w: M.panel.w * s, y0: Y(M.panel.y), y1: Y(M.panel.y + M.panel.h) }, s,
-      Math.max(0, ...lines.map((l) => lineWidth(l))), [...quads, ...keepClearNeighbours(frame, model.keepClear ?? [])]);
+    longest = Math.max(0, ...lines.map((l) => lineWidth(l)));
+    const panel = { x: C(M.panel.x), w: M.panel.w * s, y0: Y(M.panel.y), y1: Y(M.panel.y + M.panel.h) };
+    const P = transforms ? panel : messagePanelSpan(panel, s, longest, [...quads, ...keepClearNeighbours(frame, model.keepClear ?? [])]);
+    const at = quads.length;
     bitmap('banner', 'newweapnbkrnd.tif', P.x, Y(M.panel.y), P.w, M.panel.h * s, alpha(HUD_COLOURS.panel, panelAlpha));
+    const background = quads[at], firstRow = quads.length;
+    if (transforms) customBanner = background;
     let y = 0;
     for (let i = lines.length - 1; i >= 0; i--) {
       const l = lines[i]!;
@@ -2346,6 +2537,7 @@ export function hudLayout(
         pen += widths[k]!;
       });
     }
+    if (model.recalling || transforms?.feed) fitHudLines(quads, firstRow, frame, model.recalling ? background : undefined);
   }
 
   // PICKUP-LINE (`SMALL_MESSAGES`, `SMALL_MESSAGE_LAYOUT_READING`): the small message window -- its panel while a line
@@ -2383,7 +2575,15 @@ export function hudLayout(
 
   // PAR-48: what the view's path does not draw (`SPECTATOR_HIDES`, `OWN_BODY_HIDES`); LATER 117: `TEAMMATE_HIDES`.
   const hides = !view ? null : view.path === 'teammate' ? TEAMMATE_HIDES : away ? SPECTATOR_HIDES : OWN_BODY_HIDES;
-  const kept = hides ? quads.filter((q) => !hides.has(q.element)) : quads;
+  const kept = hides ? quads.filter((q) => !hides.has(q.element) || shows?.has(q.element) === true) : quads;
+  if (transforms && customBanner) {
+    // A moved pickup or typing line can now stand beside the feed. Wait for all neighbours, in buffer pixels.
+    // Only the background grows. Keep the group's centre and the editor's selection box fixed.
+    const B = customBanner;
+    B.w = messagePanelSpan({ x: B.x - B.w / 2, w: B.w, y0: B.y - B.h / 2, y1: B.y + B.h / 2 },
+      s * (transforms.feed?.scale ?? 1), longest, [...kept, ...keepClearNeighbours(frame, model.keepClear ?? [])],
+      { width: frame.width, compassScale: s * (transforms.compass?.scale ?? 1) }).w;
+  }
   const rects: Partial<Record<HudElement, Rect>> = {};
   for (const q of kept) {
     const c = Math.abs(Math.cos(q.turn)), n = Math.abs(Math.sin(q.turn));

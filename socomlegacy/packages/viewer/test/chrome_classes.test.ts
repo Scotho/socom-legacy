@@ -8,6 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(resolve(here, '../setup/index.html'), 'utf-8');
 const css = readFileSync(resolve(here, '../src/styles.css'), 'utf-8');
 const startupCss = readFileSync(resolve(here, '../src/startup.css'), 'utf-8');
+const hudEditorCss = readFileSync(resolve(here, '../src/hudEditor.css'), 'utf-8');
 const ui = readFileSync(resolve(here, '../src/ui.ts'), 'utf-8');
 const doc = new JSDOM(html).window.document;
 /**
@@ -31,7 +32,12 @@ const OWN = ['row', 'checks', 'section', 'touch-lift', 'ps2-look', 'chrome-hidde
   'panel-info', 'panel-info-row', 'panel-info__tip',
   // the console lobby's "Live match stats" link (`./src/lobbyLiveLink.ts`, LCM-8): the hook it finds its own anchor by,
   // beside the system's s2u-action classes; no stylesheet rule
-  'project-live-link'];
+  'project-live-link',
+  // the CREATE GAME CUSTOM panel (`./src/createGameCustomPanel.ts`, CUSTOM_PANEL_ADAPTATION, research 463): a browser
+  // adaptation drawn in CREATE GAME's own look by its own injected stylesheet (`s2u-cgc-style`), not the viewer chrome,
+  // so the system's classes would change it; the classes the scan sees (its line and cell classes are set by templates)
+  's2u-cgc', 's2u-cgc__box', 's2u-cgc__bar', 's2u-cgc__title', 's2u-cgc__status', 's2u-cgc__note', 's2u-cgc__head',
+  's2u-cgc__keys'];
 /**
  * The public stats pages' modules (LCM-9/12): project-site pages, not the viewer chrome -- their entries
  * (`./src/match/main.ts`, `./src/player/main.ts`) load the project site's stylesheet, so a class those modules set may
@@ -180,7 +186,7 @@ describe('the viewer chrome uses the design system', () => {
     const bad: string[] = [];
     for (const { file, text } of tsSources()) {
       const page = PROJECT_PAGES.includes(file);
-      const sheets = DS_SELECTORS + startupCss + (page ? siteCss : '');
+      const sheets = DS_SELECTORS + startupCss + (page ? siteCss : '') + (file === 'hudEditorView.ts' ? hudEditorCss : '');
       const ok = (c: string): boolean => c.startsWith('is-') || OWN.includes(c) || (page && PROJECT_OWN.includes(c)) || declares(sheets, c);
       for (const m of text.matchAll(/classList\.(?:add|toggle|remove)\('([^']+)'/g)) if (!ok(m[1]!)) bad.push(`${file}: ${m[1]}`);
       for (const m of text.matchAll(/\.className\s*=\s*'([^']+)'/g)) for (const c of m[1]!.split(/\s+/)) if (!ok(c)) bad.push(`${file}: ${c}`);

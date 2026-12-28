@@ -75,8 +75,8 @@ export interface DropObject {
 }
 
 export interface WorldDropsDeps {
-  /** A weapon item's world model added to the scene (its `ModelName`, `./loadout` `slotModel`'s), or null when none is loaded. */
-  model(item: number): DropObject | null;
+  /** A weapon item's world model added to the scene (its `ModelName`, `./loadout` `slotModel`'s), or null when none is loaded. `own`: the page's own seat dropped it. */
+  model(item: number, own?: boolean): DropObject | null;
   /**
    * AS-26 L11 (`AMMO_BUNDLE_MODEL_READING`): an ammunition bundle's box added to the scene, or null when none is loaded.
    * Absent: a bundle is drawn as nothing.
@@ -105,15 +105,15 @@ export interface WorldDropsDeps {
  * (LATER 922, `./renderRelease`), so the own body's cached Group (`WorldView.held`) passed as it is would be released while drawn.
  */
 export function dropModels<O extends DropObject>(
-  scene: { add(o: O): unknown; remove(o: O): unknown }, table: () => KitTable | null, held: (model: string) => O | null,
+  scene: { add(o: O): unknown; remove(o: O): unknown }, table: () => KitTable | null, held: (model: string, item?: number, own?: boolean) => O | null,
   kit?: () => readonly PickupKitSlot[] | null, ownDropped?: (item: number) => void,
 ): WorldDropsDeps {
   return {
     ...(kit ? { kit } : {}),
     ...(ownDropped ? { ownDropped } : {}),
-    model: (item) => {
+    model: (item, own) => {
       const name = table()?.arsenal.items.get(item)?.model;
-      const o = name ? held(name) : null;
+      const o = name ? held(name, item, own) : null;
       if (o) scene.add(o);
       return o;
     },
@@ -162,7 +162,7 @@ export class WorldDrops {
     if (own && d.kind === 'weapon' && d.item !== undefined) this.deps.ownDropped?.(d.item);   // OBF-15: off the own body
     let object: DropObject | null = null;
     if (d.kind === 'weapon' && d.item !== undefined) {
-      object = this.deps.model(d.item);
+      object = this.deps.model(d.item, own);
       if (object) {
         object.position.set(d.at[0], d.at[1], d.at[2]);
         object.rotation.y = (d.yaw * Math.PI) / 180;               // the walker's yaw is in degrees (`./yaw`)

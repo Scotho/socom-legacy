@@ -7,7 +7,7 @@ import type { Adapters } from '../state';
  * `Startup.sync`'s blocked line; that page's layout went in CX-9b, CX.R8). Home's readout says which input counts.
  *
  * OT.R29 (the owner, 2026-10-04) made the keyboard a development build's stand-in for the pad, release and demo
- * excluded, so this gate counted a key only while `import.meta.env.DEV`. Amended 2026-10-20 by Craig: the launcher is
+ * excluded, so this gate counted a key only while `import.meta.env.DEV`. Amended 2026-10-20 by Scotho: the launcher is
  * excluded: a keyboard or a mouse could press the launcher's START on every build. LR-31 (below) ended that: the keys
  * and clicks still press START, but only a controller or a touch screen makes it ready. The keymap and the game stay
  * a development build's. A browser adaptation with no original (OT.R28).

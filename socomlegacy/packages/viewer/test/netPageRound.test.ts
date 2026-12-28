@@ -618,6 +618,27 @@ describe('the hostages\' lines and cues (HX-5; research 239 s6)', () => {
     expect(silent.posted).toEqual(expect.arrayContaining(eliminationLines('seal').map((l) => l.text)));
   });
 
+  it("a hostage kill's second line is still posted at its wait when the round is decided first; a new round clears it", () => {
+    const LINE = 'ONE MINUTE HAS BEEN DEDUCTED FROM THE MISSION TIMER';
+    for (const reason of ['hostageKills', 'rescue', undefined]) {
+      const { server, posted, at } = hostagePage();
+      at(10);
+      server({ type: 'kill', killer: 2, victim: 241, weapon: 'M4A1', how: 'weapon', clip: null, cause: 5, voiced: true, victimKind: 'hostage' });
+      server({ type: 'eliminated', winner: reason === 'hostageKills' ? 'terrorist' : 'seal', ...(reason ? { reason } : {}) });
+      at(11.5);
+      expect(posted, String(reason)).not.toContain(LINE);
+      at(12);
+      expect(posted.filter((t) => t === LINE), String(reason)).toHaveLength(1);
+    }
+    const { server, posted, at } = hostagePage();
+    at(10);
+    server({ type: 'kill', killer: 2, victim: 241, weapon: 'M4A1', how: 'weapon', clip: null, cause: 5, voiced: true, victimKind: 'hostage' });
+    server({ type: 'eliminated', winner: 'terrorist', reason: 'hostageKills' });
+    server({ type: 'roundStart', round: 2, seconds: 360, wins: { seal: 0, terrorist: 1 }, rounds: 11, epoch: 1, startTick: 0 });
+    at(13);
+    expect(posted).not.toContain(LINE);
+  });
+
   // LATER 125 (research 175 §4): an escort map's cues, synthetic, shaped as MP52's `roundCues` reads them -- `decided`
   // with escort's three outcomes, `elimination` the SEALs' win alone.
   const msg = (message: string, scale = 0.7) => ({ message, locId: null, scale });

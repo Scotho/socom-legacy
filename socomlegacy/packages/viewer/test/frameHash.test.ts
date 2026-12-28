@@ -300,7 +300,7 @@ describe('cps-frame-hash-3: the bodies in the hashed frame', () => {
   });
   it('main.ts hashes with the camera the frame draws with (fly.camera, which the spectator\'s follow stands), and hangs both under the dev gate', () => {
     const main = src('main.ts');
-    expect(main).toMatch(/remote\.applyZoneGate\([^\n]*\n[^\n]*\n {6}render\(scene, fly\.camera\);/);   // the frame's world render
+    expect(main).toMatch(/remote\.applyZoneGate\([^\n]*\n {6}view\?\.setRegionMask\([^\n]*\n[^\n]*\n {6}render\(scene, fly\.camera\);/);   // the frame's world render, after the zone gate and the region gate's line (research 436 s10)
     expect(main).toMatch(/hashFrame\(created\.renderer as unknown as FrameHashRenderer, scene, fly\.camera, size, options\)/);
     expect(src('matchNet.ts')).toMatch(/spectate: \(pose\) => \{ resetFollow\(\); if \(pose\) p\.fly\.setPose\(pose\); \},/);
     expect(main).toMatch(/\n {2}if \(import\.meta\.en[v]\.DEV && devToolsEnabled\(SEARCH\)\) window\.__viewer\.followSeat = \(n\) => \(net \? followSeat\(net\.spectator, n\) : null\);/);

@@ -21,7 +21,7 @@ export interface CentralVersion {
 }
 
 /** One read: central's version (or release name), or null. Never throws. */
-export async function readCentralVersion(base: string, fetchFn: Fetch = (url) => fetch(url, { cache: 'no-store' })): Promise<CentralVersion | null> {
+export async function readCentralVersion(base: string, fetchFn: Fetch = (url) => fetch(url, { cache: 'no-store', credentials: 'omit' })): Promise<CentralVersion | null> {
   try {
     const r = await fetchFn(`${base}/health`);
     if (!r.ok) return null;

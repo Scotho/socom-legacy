@@ -8,7 +8,8 @@ import { wantsTouchControls } from './touch';
  * device, so no original value stands behind a class, a signal or a threshold; none changes what the game does -- the
  * class picks only how the same picture is drawn (`./autoQuality`'s start rows).
  *
- * - **xbox**: the saved "Request Game Files (XBOX)" pick (`./graphicsBackend` `selectXboxGraphics`), or -- **VS.R1**
+ * - **xbox**: the saved Xbox pick (`./graphicsBackend` `selectXboxGraphics`; "Request Game Files (XBOX)" writes it where
+ *   the browser names no graphics part, and `./xboxSetup` asks about one on another device), or -- **VS.R1**
  *   (2026-11-07, the owner's word: "when certain") -- the user agent's `/\bXbox\b/` token **and** a Direct3D11 WebGL
  *   renderer string, both (the Series X reads ANGLE D3D11). The token with a string that is not D3D11, or D3D11 alone,
  *   is not an Xbox (and since XBOX-TOKEN-NOSTRING, below, the token with no string at all is one).
@@ -28,7 +29,7 @@ import { wantsTouchControls } from './touch';
  * - **touch**: `./touch` `wantsTouchControls`.
  * - **lowMemory**: `navigator.deviceMemory` known and under `LOW_MEMORY_GB_ADAPTATION`.
  * - **high**: the renderer string names a discrete desktop part (`DISCRETE_GPU_HINTS_ADAPTATION`) and the device memory is
- *   at least `HIGH_MEMORY_GB_ADAPTATION`.
+ *   at least `HIGH_MEMORY_GB_ADAPTATION`; or it names a Mac's own Apple chip (MAC-SHARP, `APPLE_MAC_CHIP_ADAPTATION`).
  * - **standard**: everything else.
  */
 export type DeviceClass = 'xbox' | 'software' | 'touch' | 'lowMemory' | 'standard' | 'high';
@@ -54,9 +55,10 @@ export const XBOX_RENDERER_TOKEN_ADAPTATION = /Direct3D11/i;
 /**
  * XBOX-SRAKMD's driver signal (a browser adaptation): the console's kernel graphics driver as ANGLE names it ("SraKmd_arden",
  * the Series X's GPU, seen on central's beacons; the Series S's under the same driver name is assumed, not seen). A word
- * with its underscore: no PC, Mac or phone part is named so.
+ * with its underscore, or (2026-12-23, seen in the perf reports) with no chip and its device number after it: no PC, Mac or
+ * phone part is named so.
  */
-export const XBOX_DRIVER_TOKEN_ADAPTATION = /\bSraKmd_/i;
+export const XBOX_DRIVER_TOKEN_ADAPTATION = /\bSraKmd(?:_| \(0x)/i;
 /** The device memory under which a browser is low-memory, GB (a browser adaptation; `./lobbyPrepare`'s 4 GB likewise). */
 export const LOW_MEMORY_GB_ADAPTATION = 4;
 /** The device memory at or above which a discrete part is the high class, GB (a browser adaptation). */
@@ -67,6 +69,17 @@ export const HIGH_MEMORY_GB_ADAPTATION = 8;
  * wraps the name in its own.
  */
 export const DISCRETE_GPU_HINTS_ADAPTATION: readonly RegExp[] = [/NVIDIA GeForce (?:RTX|GTX)/i, /AMD Radeon RX/i, /Intel\(R\) Arc|Intel Arc/i];
+
+/**
+ * MAC-SHARP (the owner, 2026-12-23: "Let Macs with Apple chips start at full sharpness <-- approved"; a browser
+ * adaptation, no original): a Mac's own Apple chip as the renderer string names it -- Chrome's and Edge's "Apple M2 Pro",
+ * Firefox's "Apple M1, or similar". On the standard start such a Mac drew half its screen's pixels each way, and on a
+ * 60 Hz screen the first-match probe (raised only under 10 ms a frame) could never lift it. The device memory is not
+ * asked: Firefox does not tell it, and no Mac with these chips has under `HIGH_MEMORY_GB_ADAPTATION`. Not matched: Safari's "Apple GPU" (an
+ * Intel Mac's string too), a phone's "Apple A17 Pro GPU", a virtual machine's part; a tablet is the touch class first.
+ * Only Automatic's start: the probe and the dynamic scale still take a slow one down (`./autoQuality`, `./matchViewport`).
+ */
+export const APPLE_MAC_CHIP_ADAPTATION = /\bApple M\d+\b/;
 
 /** The class (pure): the first of xbox, software, touch, lowMemory, high that holds, else standard. */
 export function detectDeviceClass(s: DeviceSignals): DeviceClass {
@@ -80,6 +93,7 @@ export function detectDeviceClass(s: DeviceSignals): DeviceClass {
   if (memory !== null && memory < LOW_MEMORY_GB_ADAPTATION) return 'lowMemory';
   const discrete = s.renderer !== null && DISCRETE_GPU_HINTS_ADAPTATION.some((re) => re.test(s.renderer!));
   if (discrete && memory !== null && memory >= HIGH_MEMORY_GB_ADAPTATION) return 'high';
+  if (s.renderer !== null && APPLE_MAC_CHIP_ADAPTATION.test(s.renderer)) return 'high';   // MAC-SHARP
   return 'standard';
 }
 

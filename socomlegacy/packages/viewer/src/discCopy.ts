@@ -20,8 +20,8 @@ import { DISC_COPY_SLOT, pageOriginStorage, pageRecords, type RecordStore } from
  * source; `deleteStoredCopy` frees it.
  *
  * A **browser adaptation** (DA.R2, DA.R3) with no original: the original reads its own disc. The copy is the disc's
- * own bytes, read back by the same readers by the same paths, so nothing the game reads changes. **Nothing leaves the
- * player's machine**: no network, no upload; the bytes go from the player's disc to the player's own browser storage.
+ * own bytes, read back by the same readers by the same paths, so nothing the game reads changes. **No file of the disc
+ * leaves the player's machine**: no network, no upload; the bytes go from the player's disc to the player's own browser storage.
  * This module has no control of its own: "Keep a copy in this browser", its progress and cancel, and "Delete the stored
  * copy" are the console launcher's (row CX-10); the words of what is kept are DA-9's.
  */

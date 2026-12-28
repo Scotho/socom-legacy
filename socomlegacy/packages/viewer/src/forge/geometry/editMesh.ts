@@ -86,6 +86,15 @@ export interface Face {
    * so the probe's one polygon an owner (`probeGround`'s first hit) reads as the disc's. Absent on a face made since.
    */
   owner?: number;
+  /**
+   * A collision face that is a PIECE of a read one (a cut's new part, a subdivided or clipped face's pieces, a bent
+   * face's triangles, an inset's rim): the owner the face it was cut from was read under. Build never reads it -- a
+   * piece is filed as any face made since, under an owner of its own, because the probe takes one polygon an owner and
+   * two pieces under one owner would let a player through one of them. Only the delete of a map section reads it, to
+   * tell a prop's or another section's cut faces from faces made by hand (`./hullGeometry` `deleteWholeObject`; rows 28
+   * and 31 of the Forge review of 2026-12-22). Absent on a read face (it has `owner`) and on one really new.
+   */
+  origin?: number;
 }
 
 export interface EditMesh {
@@ -186,6 +195,21 @@ export const faceCentre = (m: EditMesh, f: number): Vec3 => {
  * Winding follows the ring (CCW about its normal, MeshData's front face). A ring ear clipping cannot finish falls back to a fan.
  */
 export function triangulate(points: readonly (readonly number[])[]): [number, number, number][] {
+  return earClip(points, null)!;
+}
+
+/**
+ * The work `triangulate` does on `points`, counted in ring points looked at, not timed: the same number on every machine
+ * (product track, a browser adaptation, never a game value). `meter.max` passed, the count stops and answers false, and the
+ * caller refuses the geometry in words; a triangle or a quad costs nothing worth counting.
+ */
+export function cutWork(points: readonly (readonly number[])[], meter: { work: number; max: number }): boolean {
+  if (points.length < 5) return true;
+  return earClip(points, meter) !== null;
+}
+
+/** `triangulate`, its scans counted into `meter` when given (null: `meter.max` was passed, and the cut was left). */
+function earClip(points: readonly (readonly number[])[], meter: { work: number; max: number } | null): [number, number, number][] | null {
   const n = points.length;
   if (n < 3) return [];
   if (n === 3) return [[0, 1, 2]];
@@ -194,29 +218,48 @@ export function triangulate(points: readonly (readonly number[])[]): [number, nu
   const ax = Math.abs(nrm[0]), ay = Math.abs(nrm[1]), az = Math.abs(nrm[2]);
   const [i0, i1] = ax >= ay && ax >= az ? [1, 2] : ay >= az ? [2, 0] : [0, 1];
   const sign = (ax >= ay && ax >= az ? nrm[0] : ay >= az ? nrm[1] : nrm[2]) >= 0 ? 1 : -1;
-  const p2 = points.map((p) => [p[i0]!, p[i1]!] as const);
+  const px = Float64Array.from(points, (p) => p[i0]!), py = Float64Array.from(points, (p) => p[i1]!);
+  // Twice the area of a, b, c, positive when it turns as the ring does.
   const area2 = (a: number, b: number, c: number): number =>
-    sign * ((p2[b]![0] - p2[a]![0]) * (p2[c]![1] - p2[a]![1]) - (p2[b]![1] - p2[a]![1]) * (p2[c]![0] - p2[a]![0]));
-  const inside = (p: number, a: number, b: number, c: number): boolean => area2(a, b, p) >= 0 && area2(b, c, p) >= 0 && area2(c, a, p) >= 0;
-  const ring = Array.from({ length: n }, (_, i) => i);
+    sign * ((px[b]! - px[a]!) * (py[c]! - py[a]!) - (py[b]! - py[a]!) * (px[c]! - px[a]!));
+  // The ring's corners still uncut, `size` of them from the start: plain numbers in one block, for the scan below is the
+  // whole cost of a face of thousands of corners.
+  const ring = Int32Array.from({ length: n }, (_, i) => i);
+  let size = n;
+  /**
+   * Whether a corner of the ring lies in the ear `a`, `b`, `c`, on its sides counted: `area2` of all three sides, each side
+   * worked out once. The side `c`, `a` is asked first: on a round face every other corner lies past it.
+   */
+  const blocked = (a: number, b: number, c: number): boolean => {
+    const ax = px[a]!, ay = py[a]!, bx = px[b]!, by = py[b]!, cx = px[c]!, cy = py[c]!;
+    const abx = sign * (bx - ax), aby = sign * (by - ay), bcx = sign * (cx - bx), bcy = sign * (cy - by), cax = sign * (ax - cx), cay = sign * (ay - cy);
+    for (let i = 0; i < size; i++) {
+      const p = ring[i]!, x = px[p]!, y = py[p]!;
+      if (cax * (y - cy) - cay * (x - cx) >= 0 && abx * (y - ay) - aby * (x - ax) >= 0 && bcx * (y - by) - bcy * (x - bx) >= 0
+        && p !== a && p !== b && p !== c) return true;
+    }
+    return false;
+  };
   const out: [number, number, number][] = [];
   let guard = n * n;
-  while (ring.length > 3 && guard-- > 0) {
+  while (size > 3 && guard-- > 0) {
     let clipped = false;
-    for (let k = 0; k < ring.length; k++) {
-      const a = ring[(k + ring.length - 1) % ring.length]!, b = ring[k]!, c = ring[(k + 1) % ring.length]!;
+    for (let k = 0; k < size; k++) {
+      const a = ring[k === 0 ? size - 1 : k - 1]!, b = ring[k]!, c = ring[k + 1 === size ? 0 : k + 1]!;
       if (area2(a, b, c) <= 0) continue;
-      if (ring.some((p) => p !== a && p !== b && p !== c && inside(p, a, b, c))) continue;
+      // The ring scanned for a point inside the ear: the work that is counted.
+      if (meter) { meter.work += size; if (meter.work > meter.max) return null; }
+      if (blocked(a, b, c)) continue;
       out.push([a, b, c]);
-      ring.splice(k, 1);
+      ring.copyWithin(k, k + 1, size--);
       clipped = true;
       break;
     }
     if (!clipped) break;
   }
-  if (ring.length === 3) { out.push([ring[0]!, ring[1]!, ring[2]!]); return out; }
+  if (size === 3) { out.push([ring[0]!, ring[1]!, ring[2]!]); return out; }
   // Degenerate or self-crossing: a fan over what is left.
-  for (let k = 1; k + 1 < ring.length; k++) out.push([ring[0]!, ring[k]!, ring[k + 1]!]);
+  for (let k = 1; k + 1 < size; k++) out.push([ring[0]!, ring[k]!, ring[k + 1]!]);
   return out;
 }
 

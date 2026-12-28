@@ -1,13 +1,14 @@
 import { Euler, Group, LineSegments, Matrix4, Mesh, PlaneGeometry, Quaternion, Vector3, type Camera, type Material, type Object3D } from 'three';
 import type { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu';
 import {
-  gridCast, launchGrenade, stepGrenade, materialAnim, launchMotion, launchTracer, NODE_CALLER, NODE_ROOT, probeFloor, segmentHit, stepMotion, stepTracer, tracerHead,
-  GAME_FRAME_DT, TRACER_ANIM, TRACER_POOL,
-  type DecalEntry, type EffectCondition, type EffectContext, type EffectOp, type EffectProgram, type Grenade, type Grid, type MotionState,
+  gridCast, launchGrenade, stepGrenade, materialAnim, launchMotion, launchTracer, motionWritesRotation, NODE_CALLER, NODE_ROOT, probeFloor, stepMotion, stepTracer, tracerHead,
+  GAME_FRAME_DT, TRACER_ANIM, TRACER_POOL, applyWindCommand, createWorldWind, GameFrameAccumulator, NewlibRand, STILL_AIR, tickWind,
+  type WorldWind, type DecalEntry, type CameraFogCommand, type EffectCondition, type EffectContext, type EffectOp, type EffectProgram, type Grenade, type Grid, type MotionState,
   type MotionWorld, type ObjectMotion, type TracerFlight, type TracerKind,
 } from '@s2u/scene';
 import type { Rgba } from '@s2u/gs';
 import { EffectRun, indoorsOperand, type EffectHost, type OpTick } from './effectRunner';
+import { motionWorldOf } from './motionWorld';
 import { buildEffectModel, effectBrighten, markMaterial } from './effectMaterials';
 import { ParticleSystem, seededRandom } from './particles';
 import type { AlphaPassSource } from './alphaInterleave';
@@ -79,7 +80,24 @@ export interface EffectPlace extends EffectContext {
    * D:L118164-118168, D:L119952-119970), or a world matrix the caller moves in place (the ripples' node), or none.
    */
   node?: CallerNode | null;
+  /**
+   * The animation's root node (the engine's type-2 argument; research 91 section 23.2): `FUN_00272c30` hands it to
+   * `FUN_00270460` (D:L120442-120465), which puts it in the animation's root slot (D:L118724), and `FUN_0026f4e0` then
+   * finds a named node of the animation under the root first (D:L118191-118197), the world after only where the
+   * reference's search allows (D:L118199-118217; `SearchedProgram`) -- a body's clip callback starts its zAnim so
+   * (`./clipEffects`), and the program's `head` is that body's head. A root that goes takes its runs (`stopUsingNode`).
+   */
+  root?: Object3D | null;
 }
+
+/**
+ * A program as `./effectData` reads it off the disc (research 91 section 23.2, PR 1103's review): the scene's decode with
+ * each node reference's search mode by index -- `ZAnimNodeRef.search`, the record's bits 19-21, what `FUN_0026f4e0` reads
+ * as `(byte 2 & 0x3f) >> 3` (D:L118201, D:L118216) -- so a run with a root (`EffectPlace.root`) looks for a reference the
+ * root does not hold in the world only where the original does. Absent on a program built by hand (a test's): unread,
+ * the world after as before.
+ */
+export type SearchedProgram = EffectProgram & { readonly nodeSearch?: readonly number[] };
 
 /** A caller's node (the engine's type-3 parameter): the `Object3D` itself, or a `Matrix4` its owner moves in place. */
 export type CallerNode = Object3D | Matrix4;
@@ -111,7 +129,10 @@ export interface EffectHandle {
   alive(): boolean;
   /** Ended (`!alive()`): the traversal's ripple keeper reads it. */
   readonly finished: boolean;
+  /** The emission ends; the puffs in the air run out. */
   stop(): void;
+  /** Ended as a node's going ends it (`stopUsingNode`): the run and all it called stopped, their sources and puffs gone at once. */
+  cut?(): void;
 }
 
 /** `FUN_0058a820`'s speed class, 0-based: still (|v|² < 0.25), moving, running (|v|² >= 400). */
@@ -230,13 +251,27 @@ export const TRACER_RETIRED_ANIM_READING = 'runs out' as const;
  * -- every lens animation's 46 / 45 of mp62's script sits there (`test/mp62FogScriptDisc.devdisc.test.ts`); a stop stops
  * every run of the name, as the runner's own 46 does; a call starts only one of the map's self-starting animations
  * (`EffectData.ambient`). Whether a call starts one while a run of it is live is `LENS_ANIM_CALL_ONCE_PLACEHOLDER`, not
- * this reading. Not run: the rest of the animation (its colour rows are `./lensFx`'s, the goggles' the page's), a 46 / 45
+ * this reading. Run too (r0004 parity A11, 2026-12-22): the camera's fog colour, CAMERA_PARAMS (69) with its restore bit and
+ * CAMERA (28) with its end colour (`@s2u/scene` `CameraFogCommand`), handed to the page's store in the file's order
+ * (`setCameraFog`). The goggles' 69 and 28 sit in one sequence; the thermal's sit in two, which tick in file order
+ * (r0004 `FUN_00271130`). Both real 28s take 0.001 s, so the end colour is handed at once: a
+ * longer one has no case in the set and its ramp is not built. Not run: the rest of the animation (its colour rows are `./lensFx`'s, the goggles' the page's), a 46 / 45
  * under a condition or in another sequence, a call of anything else. Unread: whether a 66 already waiting in the script's
  * WAIT writes once more before the stop lands (the zanim tick's place in the frame: research 456 s3, the design read's
  * D6, a note-only row). Settles it: a trace of the zanim list across a goggles toggle on mp62, and a capture of
  * +0xd0 outdoors on mp62 with the goggles on.
  */
-export const LENS_ANIM_COMMANDS_READING = "the start sequences' unconditional stops, and calls of the map's self-starting animations" as const;
+export const LENS_ANIM_COMMANDS_READING = "the start sequences' unconditional stops, calls of the map's self-starting animations, and the camera's fog colour" as const;
+
+/**
+ * LENS_FOG_NO_SET_ADAPTATION (a PRODUCT-TRACK ADAPTATION, no original: an authored map whose data holds no lens
+ * animation): the goggles and the thermal put the same fog colours on it as the 22 multiplayer maps' own animations do
+ * (0..1; `to_nvg_lens_fx`'s and `to_thermal_lens_fx`'s CAMERA end colours, `test/lensFogCommandsDisc.devdisc.test.ts`).
+ * Never used where the set holds the animation or its `to_no_lens_fx`.
+ */
+export const LENS_FOG_NO_SET_ADAPTATION: Readonly<Record<string, readonly [number, number, number]>> = {
+  to_nvg_lens_fx: [0, 0.02, 0], to_thermal_lens_fx: [0, 0, 0.01],
+};
 
 /**
  * LENS_ANIM_CALL_ONCE_PLACEHOLDER (MP62-LENS-FOG's carry, split out by the fresh review's S1; research 456 s3, s5;
@@ -309,11 +344,33 @@ export interface EffectStats {
   /** Travelling tracers in the pool now (research 89 §19): each one's place and speed. */
   tracers: { kind: TracerKind; head: Vec3; speed: number }[];
   bounces: number;
+  /** Bounce events that named a sequence the page did not start (LATER 1952: `MOTION_BOUNCE_SEQUENCE_PLACEHOLDER`). */
+  unstartedSequences: number;
   sounds: string[];
 }
 
 
 const unit = (v: Vec3): Vec3 => { const l = Math.hypot(v[0], v[1], v[2]); return l > 0 ? [v[0] / l, v[1] / l, v[2] / l] : [0, 0, 0]; };
+
+/**
+ * PARTICLE-WIND (`@s2u/scene` `WIND_RAND_PLACEHOLDER`): a page's own stream for its wind's draws -- newlib's `rand()`
+ * (`NewlibRand`, the game's own generator) seeded from `seed`, by default `pageWindSeed`'s, so each page's gusts are its
+ * own, as each console's were.
+ */
+export function windStreamForPage(seed: number = pageWindSeed()): () => number {
+  const r = new NewlibRand(seed);
+  return () => r.next();
+}
+
+/**
+ * A page's wind seed: one word of `crypto.getRandomValues` -- the page's own (a wind a page), and NOT a draw of the
+ * page's `Math.random`, so the page's other draws keep their count and order (the review's finding 6: a spec that seeds
+ * `Math.random`, `e2e/zz-frame-identity.spec.ts`, sees the base's draws). A held clock (dt 0) never ticks the wind, so
+ * such a spec's frames stand in still air whatever this seed; `reseed` (devmode) seeds the wind from its own seed.
+ */
+function pageWindSeed(): number {
+  return globalThis.crypto.getRandomValues(new Uint32Array(1))[0]!;
+}
 
 export class Effects {
   readonly object = new Group();
@@ -349,6 +406,8 @@ export class Effects {
   private readonly played: Record<string, number> = {};
   private grid: () => Grid | null = () => null;
   private bounces = 0;
+  /** Bounce events whose sequence the page did not start (`MOTION_BOUNCE_SEQUENCE_PLACEHOLDER`). */
+  private unstartedSequences = 0;
   private lastShell: EffectStats['lastShell'] = null;
   private readonly sounds: string[] = [];
   private camera: Camera | null = null;
@@ -371,10 +430,24 @@ export class Effects {
   private stepping = false;
   /** Retiring (`makeRoom`, `retireRounds`): a stopped run's cleanup sounds nothing (MAX_EFFECT_RUNS_ADAPTATION). */
   private hush = 0;
+  /**
+   * PARTICLE-WIND (LATER 2517; research 89 s25.4): the world's wind (`@s2u/scene` `./wind`), one a world on the page --
+   * made with the effects and again at a new map (`reset`), ticked once a game frame (`windFrames`), handed to the
+   * particles before each of their steps (`update`).
+   */
+  private wind: WorldWind = createWorldWind();
+  /** The wind's own game-frame clock: its offsets wander once a game frame, never at the display's rate. */
+  private readonly windFrames = new GameFrameAccumulator();
 
+  /**
+   * `windRand`: the wind's `rand()` stream (`WIND_RAND_PLACEHOLDER`) -- by default the page's own (`windStreamForPage`);
+   * null, the still-air seam: the wind never ticks and every particle is in still air, as before the wind (a test's, or
+   * a spec's that pictures smoke and wants it to stand).
+   */
   constructor(
     private random: () => number = Math.random,
     private readonly sound: (name: string, at: Vec3, volume: number) => void = () => {},
+    private windRand: (() => number) | null = windStreamForPage(),
   ) {
     this.object.name = 'effects';
     this.particles = new ParticleSystem(random);
@@ -435,6 +508,12 @@ export class Effects {
     this.cameraIndoorsGate = gate;
     this.cameraIndoorsWrite = write;
   }
+  /**
+   * The page's camera fog store, handed what a lens animation's CAMERA (28) and CAMERA_PARAMS (69) write to it
+   * (`lensAnimation`; `@s2u/scene` `CameraFogCommand`; research 456 s5; reading, pending review). Null: no store.
+   */
+  setCameraFog(hook: ((c: CameraFogCommand) => void) | null): void { this.cameraFogHook = hook; }
+  private cameraFogHook: ((c: CameraFogCommand) => void) | null = null;
   private cameraIndoorsWrite: ((indoors: boolean) => void) | null = null;
   private cameraIndoorsGate: (() => boolean) | null = null;
 
@@ -501,6 +580,16 @@ export class Effects {
   reseed(seed: number): void {
     this.random = seededRandom(seed);
     this.particles.reseed((seed ^ 0x9e3779b9) | 0);
+    // PARTICLE-WIND: the wind from its making, on a stream seeded from the seed (the still-air seam kept): the same drift.
+    this.wind = createWorldWind();
+    this.windFrames.reset();
+    if (this.windRand) this.windRand = windStreamForPage((seed ^ 0x2545f491) >>> 0);
+  }
+
+  /** PARTICLE-WIND: the world's wind now (`@s2u/scene` `WorldWind.vector`), still air on the seam; a copy. */
+  windVector(): [number, number, number] {
+    const v = this.windRand ? this.wind.vector : STILL_AIR;
+    return [v[0], v[1], v[2]];
   }
 
   /** LATER 1190 (a browser adaptation): the map's projection aspect, tan(hfov) / tan(vfov); null, the default. */
@@ -552,12 +641,17 @@ export class Effects {
    * (D:L52952-52960; D4:L57918-57926), not two starts -- of it only what `LENS_ANIM_COMMANDS_READING` names: its
    * STOP_ANIMATION (46) and CALL_ANIMATION (45) on the map's self-starting animations, a call none while a run of it is
    * live (`LENS_ANIM_CALL_ONCE_PLACEHOLDER`). On mp62 that is `fog_color_indoors_mp62`: `to_nvg_lens_fx` and `to_thermal_lens_fx` stop it, the others
-   * call it (`MZANIM.ZAR`; `test/mp62FogScriptDisc.devdisc.test.ts`). The lens's colour rows are `./lensFx`'s and the
+   * call it (`MZANIM.ZAR`; `test/mp62FogScriptDisc.devdisc.test.ts`). Any lens animation's CAMERA (28) and CAMERA_PARAMS (69) go to
+   * the page's fog store (`setCameraFog`). The lens's colour rows are `./lensFx`'s and the
    * goggles' the page's; the rest of the animation is not run. Answers whether a run stopped or started.
    */
   lensAnimation(name: string): boolean {
     const program = this.programs.get(name.toLowerCase()) ?? this.programs.get(NO_LENS_ANIM);
-    if (!program) return false;
+    if (!program) {
+      const rgb = LENS_FOG_NO_SET_ADAPTATION[name.toLowerCase()];   // an authored map, or a map whose effect data has not arrived yet: every multiplayer map holds the set
+      if (rgb) this.cameraFogHook?.({ rgb: [...rgb], seconds: 0 });
+      return false;
+    }
     const selfStart = new Set((this.data?.ambient ?? []).map((n) => n.toLowerCase()));
     let changed = false;
     for (const s of program.sequences) {
@@ -578,7 +672,7 @@ export class Effects {
           if (this.ambientRuns.some((r) => r.program.name.toLowerCase() === target)) continue;   // LENS_ANIM_CALL_ONCE_PLACEHOLDER
           this.ambientRuns.push(this.start(callee, { node: null }, true));
           changed = true;
-        }
+        } else if (o.op === 'other' && o.cameraFog) this.cameraFogHook?.(o.cameraFog);   // 28 and 69, in the file's order
       }
     }
     return changed;
@@ -655,7 +749,9 @@ export class Effects {
 
   /** Runs the animation `name` of the map's zAnim archives at `place`; false when the map has none of that name. */
   play(name: string, place: EffectPlace): boolean {
-    return this.run(name, place) !== null;
+    const program = this.programs.get(name.toLowerCase());
+    if (program) this.start(program, place);
+    return program !== undefined;
   }
 
   /**
@@ -694,9 +790,67 @@ export class Effects {
   run(name: string, place: EffectPlace): EffectHandle | null {
     const program = this.programs.get(name.toLowerCase());
     if (!program) return null;
+    const held = this.held.get(place) ?? [];
+    this.held.set(place, held);
     const r = this.start(program, place);
-    return { name: program.name, place, alive: () => !r.finished, get finished() { return r.finished; }, stop: () => this.stopCalled(r) };
+    return { name: program.name, place, alive: () => !r.finished, get finished() { return r.finished; }, stop: () => this.stopCalled(r), cut: () => this.cutRuns(held) };
   }
+
+  /**
+   * The runs of a place `run` handed a handle on, and what they called (they share it), for its `cut`: a finished run leaves
+   * `runs` while its puffs live, and the original's walk takes it still (a source going, D4:L125370-125393).
+   */
+  private readonly held = new WeakMap<EffectPlace, EffectRun[]>();
+
+  /**
+   * A node going away (PR 1103's review; research 91 section 23.2): every run that uses it -- rooted on it
+   * (`EffectPlace.root`) or given it as its caller's node, and what such a run called (they share its place) -- that runs
+   * or still has a source draining (`EFFECT_PARTICLE_DRAIN_READING`) stopped, its particle sources and every particle
+   * they emitted gone at once. The original's `CleanupAnimsForNode` (`FUN_0026ada0` D:L115429-115445, through each set
+   * `FUN_0026c240` D:L116114-116139) hands the node to `FUN_00270570` (D:L118735-118826), which for an animation running
+   * or with a source still going (D:L118749-118772) that references the node or holds it as its node argument
+   * (D:L118774-118788) stops it with the immediate flag -- its sources' live particles removed (`FUN_002707c0`
+   * D:L118879-118884) -- and deletes its sources (D:L118807-118817; `FUN_0032a6b0` D:L227179). A recycled entity's node
+   * is handed so (`FUN_002b2310` D:L155553-155557): the others' bodies' (`./remotePlayers` `setClipCallbacks`' `gone`).
+   */
+  stopUsingNode(node: Object3D): void {
+    this.stopWhere((place) => place.root === node || place.node === node);
+    this.rootedRuns = this.rootedRuns.filter((run) => (run.context as RunContext).place.root !== node);
+    this.rootNodes.delete(node);
+  }
+
+  /**
+   * The hub review of 6bb85cf4fe, F2 (a browser adaptation: the original has no replay): every run rooted on a body
+   * (`EffectPlace.root` -- a clip callback's, `./clipEffects`) stopped as `stopUsingNode` stops one, its particles gone
+   * at once. A replay's seek calls it (`MatchFirearm.stopBodyEffects`, `./matchActions`' seek listener): the seek lays
+   * the target's state, and a squirt from the old playhead must not ride a body drawn alive there.
+   */
+  stopRooted(): void {
+    this.stopWhere((place) => !!place.root);
+    this.rootedRuns = [];
+  }
+
+  /** The runs whose place `which` names, and what they called (they share it), stopped if running or draining; their particles dropped. */
+  private stopWhere(which: (place: EffectPlace) => boolean): void {
+    this.cutRuns([...new Set([...this.runs, ...this.rootedRuns])].filter((run) => which((run.context as RunContext).place)));
+  }
+
+  /** Each of `runs` stopped if running or draining, its particles dropped. */
+  private cutRuns(runs: readonly EffectRun[]): void {
+    for (const run of runs) {
+      if (run.finished && !this.particles.holds(run)) continue;    // neither running nor a source going (D:L118749-118772)
+      if (!run.finished) run.stop();
+      this.fresh.delete(run);
+      this.particles.drop(run);
+    }
+    if (!this.stepping) this.sweepRuns();
+  }
+  /**
+   * The runs started with a root (`EffectPlace.root`) whose particles may outlive their place in `runs` (a finished run
+   * leaves the list at the sweep while its drained sources' particles live): what `stopUsingNode` walks beside `runs`.
+   * Each start of one drops those done (finished, nothing drained).
+   */
+  private rootedRuns: EffectRun[] = [];
 
   /** `root` stopped, and every run it called, or a run it called called, still in the list (PAR-45). */
   private stopCalled(root: EffectRun): void {
@@ -831,6 +985,15 @@ export class Effects {
       this.fresh.add(run);
     }
     this.played[program.name] = (this.played[program.name] ?? 0) + 1;
+    if (place.root) {                                              // PR 1103's review: what `stopUsingNode` walks
+      this.rootedRuns = this.rootedRuns.filter((r) => !r.finished || this.particles.holds(r));
+      this.rootedRuns.push(run);
+    }
+    const held = this.held.get(place);
+    if (held) {                                                    // an endless run's calls: those done go
+      if (held.length >= 16) held.splice(0, held.length, ...held.filter((r) => !r.finished || this.particles.holds(r)));
+      held.push(run);
+    }
     if (program.name.toLowerCase() === FALL_IN_WATER_ANIM) this.water.splashes++;
     if (this.runs.length >= MAX_EFFECT_RUNS_ADAPTATION) this.makeRoom();
     this.runs.push(run);
@@ -1030,7 +1193,15 @@ export class Effects {
     this.poseTracers();
     this.sweepRuns();
     this.fresh.clear();                                                     // R4P-255: the frame's update has run
+    // PARTICLE-WIND (research 89 s25.4): the particles step in the wind as it stands, then the wind ticks once each
+    // whole game frame -- L1248-PC2's trace: a particle's step reads the wind the frame before wrote. Handed only to a
+    // step that moves them (C115-2): a redraw that moves nothing (paused, a held clock) keeps the wind their last step
+    // read, which a streak's tail is rebuilt with (`tickBack`) -- the original saves a streak's place before its move
+    // (r0004 `FUN_003458c0` D4:L246972-246976), so its tail is the last step's motion and no later wind moves it.
+    if (dt > 0) this.particles.setWind(this.windRand ? this.wind.vector : STILL_AIR);
     this.particles.update(dt, camera, drawFrame);
+    const frames = this.windFrames.advance(dt);
+    if (this.windRand) for (let i = 0; i < frames; i++) tickWind(this.wind, GAME_FRAME_DT, this.windRand);
     this.lights.update(dt);
   }
 
@@ -1127,6 +1298,8 @@ export class Effects {
 
   /** Everything playing stops (a new map). */
   reset(): void {
+    this.wind = createWorldWind();                 // PARTICLE-WIND: a new map's world makes its wind afresh
+    this.windFrames.reset();
     for (const t of [...this.tracers]) this.retireTracer(t);
     this.tracerTime = 0;
     this.scriptRounds = [];
@@ -1137,6 +1310,7 @@ export class Effects {
       if (ctx.instance) this.release(ctx.instance);
     }
     this.runs = [];
+    this.rootedRuns = [];
     this.ambientRuns = [];
     this.instances.clear();
     this.fresh.clear();
@@ -1166,7 +1340,7 @@ export class Effects {
       missing: this.data?.missing.slice(0, 16) ?? [],
       runs: this.runs.length, played: { ...this.played }, refused: { ...this.refused }, shells: this.shellsLive(), particles: this.particles.count(),
       sources: this.particles.activeSources(), emitted: this.particles.emitted,
-      lastShell: this.lastShell, bounces: this.bounces, sounds: this.sounds.slice(-16), lights: this.lights.stats(),
+      lastShell: this.lastShell, bounces: this.bounces, unstartedSequences: this.unstartedSequences, sounds: this.sounds.slice(-16), lights: this.lights.stats(),
       ambient: this.ambientRuns.filter((r) => !r.finished).map((r) => r.program.name),
       water: { ...this.water, ripples: this.runs.filter((r) => !r.finished && RIPPLE_NAMES.has(r.program.name.toLowerCase())).map((r) => r.program.name).join(',') },
       shown: [
@@ -1271,10 +1445,42 @@ export class Effects {
     return o.matrixWorld;
   }
 
-  /** A command's node as a world matrix: the caller's, the run's instance's, a named one, or null. */
+  /**
+   * A command's node under the run's root (`EffectPlace.root`, the engine's type 2): the root itself for the program's
+   * root slot, and for the instance byte while the run has no instance of its own (`FUN_0026f4e0` D:L118170-118179);
+   * else the node of that name under the root (D:L118191-118197), kept by name as the engine keeps the pointer in its
+   * node table. Where the root holds none of that name the world is looked in only when the original would
+   * (D:L118199-118203): the reference's search mode is not 1 (`SearchedProgram.nodeSearch`), or the program has no root
+   * reference -- else null, no node at all. Undefined: no root, or the world next.
+   * [reading, pending review: a reference with a parent byte is looked for under the whole root, where the original
+   * looks under that parent's node (D:L118220-118227), and a reference whose bit 22 is set and bit 30 clear is looked
+   * for at all (the original looks for none, D:L118188-118190); neither drawn program carries either; and a program whose
+   * root byte is 0 is looked for under the root given, where the original stores no type-2 node then (`FUN_00270460`
+   * D:L118700-118701) and looks in the world -- both drawn programs' root byte is 1 (research 91 s23.2)]
+   */
+  private rootedNode(run: EffectRun, node: number, name: string | undefined): Object3D | null | undefined {
+    const context = run.context as RunContext, root = context.place.root;
+    if (!root) return undefined;
+    if (node === NODE_ROOT) return context.instance ? undefined : root;
+    if (node === run.program.root) return root;
+    if (!name) return undefined;
+    let known = this.rootNodes.get(root);
+    if (!known) this.rootNodes.set(root, known = new Map());
+    let found = known.get(name);
+    if (!found) { found = root.getObjectByName(name); if (found) known.set(name, found); }
+    if (found) return found;
+    return run.program.root !== 0 && (run.program as SearchedProgram).nodeSearch?.[node] === 1 ? null : undefined;
+  }
+  /** `rootedNode`'s names found, by root: a body's bones are made once (`./bodyView` `buildBody`); forgotten as it goes. */
+  private readonly rootNodes = new WeakMap<Object3D, Map<string, Object3D>>();
+
+  /** A command's node as a world matrix: the caller's, one under the run's root, the run's instance's, a named one, or null. */
   private nodeMatrix(run: EffectRun, node: number): Matrix4 | null {
     if (node === NODE_CALLER) return this.callerMatrix(run);
     if (node === 0) return null;
+    const rooted = this.rootedNode(run, node, node === NODE_ROOT ? undefined : run.program.nodes[node]);
+    if (rooted === null) return null;                             // search 1: under the root only (D:L118199-118203)
+    if (rooted) { rooted.updateWorldMatrix(true, false); return rooted.matrixWorld; }
     // A node the map's scene holds (a mission's flame at `r_tower_flames`), and the camera (the snow and the rain
     // fall about it): the engine's node search finds them in the world (`_zanim_node_ref`'s search scope).
     const name = node === NODE_ROOT ? run.program.nodes[run.program.root] : run.program.nodes[node];
@@ -1311,25 +1517,7 @@ export class Effects {
 
   private world(): MotionWorld | null {
     const grid = this.grid();
-    if (!grid) return null;
-    const fallback = this.data?.defaultMaterial ?? 0;
-    const soil = (byte: number): number => (byte === 0 ? fallback : byte);
-    // Newell's normal points either way: the one facing where the probe came from.
-    const facing = (n: readonly number[], a: Vec3, b: Vec3): Vec3 => {
-      const d = (b[0] - a[0]) * n[0]! + (b[1] - a[1]) * n[1]! + (b[2] - a[2]) * n[2]!;
-      return d > 0 ? [-n[0]!, -n[1]!, -n[2]!] : [n[0]!, n[1]!, n[2]!];
-    };
-    return {
-      segment: (a: Vec3, b: Vec3) => {
-        const h = segmentHit(grid, a, b);
-        return h ? { point: [...h.point], normal: facing(h.normal, a, b), material: soil(h.poly.material) } : null;
-      },
-      floor: (from: Vec3, depth: number) => {
-        const to: Vec3 = [from[0], from[1] - depth, from[2]];
-        const h = segmentHit(grid, from, to);
-        return h ? { point: [...h.point], normal: facing(h.normal, from, to), material: soil(h.poly.material) } : null;
-      },
-    };
+    return grid ? motionWorldOf(grid, this.data?.defaultMaterial ?? 0) : null;
   }
 
   private readonly host: EffectHost = {
@@ -1375,6 +1563,10 @@ export class Effects {
   private begin(op: EffectOp, run: EffectRun): OpTick | void {
     const ctx = run.context as RunContext;
     switch (op.op) {
+      case 'wind':
+        // PARTICLE-WIND (research 89 s25.3): `WIND` (75) sets the world's goals, ranges and rates; done at once.
+        applyWindCommand(this.wind, op.wind);
+        return;
       case 'fireWeapon': {
         const record = this.data?.scriptWeapons?.find(w => w.name === op.weapon && w.ammo === op.ammo);
         if (!record || record.muzzleVelocity !== 0 || record.model !== 'NONE') return;
@@ -1517,12 +1709,14 @@ export class Effects {
     const inst = (run.context as RunContext).instance;
     const height = inst ? this.modelHeights.get(inst.model) ?? heightOf(inst.object) : 0.14;
     const place = (run.context as RunContext).place;
-    const state: MotionState = launchMotion(m, node.position.toArray() as Vec3, frame ? rowsOf(frame) : null, this.random, ZANIM_GRAVITY, height, place.velocity ?? [0, 0, 0]);
+    const state: MotionState = launchMotion(m, node.position.toArray() as Vec3, frame ? rowsOf(frame) : null, this.random, ZANIM_GRAVITY, height,
+      place.velocity ?? [0, 0, 0], nodeEulerOf(node.quaternion));
     const isShell = inst?.model.startsWith('bullet_shell') ?? false;
     const world = this.world();
     const apply = (): void => {
       node.position.set(state.position[0], state.position[1], state.position[2]);
-      node.quaternion.setFromEuler(new Euler(state.euler[0], state.euler[1], state.euler[2], 'YXZ'));
+      const q = motionQuaternion(m, state);
+      if (q) node.quaternion.copy(q);
       if (isShell) this.lastShell = { position: [...state.position], velocity: [...state.velocity] };
     };
     apply();
@@ -1530,6 +1724,9 @@ export class Effects {
       const bounces = stepMotion(m, state, dt, world);
       for (const b of bounces) {
         this.bounces++;
+        // `b.sequence` (the entry's, else +0x0a) is started by the original whether or not 0x20 is set (D4:L116747-116756);
+        // the page does not start it yet: MOTION_BOUNCE_SEQUENCE_PLACEHOLDER (LATER 1952 batch 5).
+        if (b.sequence !== null && MOTION_BOUNCE_SEQUENCE_PLACEHOLDER === 'not started') this.unstartedSequences++;
         if ((m.flags & 0x20) === 0) continue;
         const sound = b.entry?.sound ?? m.sound;
         const ref = b.entry?.refSpeed ?? m.refSpeed;
@@ -1541,10 +1738,48 @@ export class Effects {
   }
 }
 
-/** A matrix's rotation rows, row-vector convention (`v * M`): three's column-major basis vectors, unit length. */
+/**
+ * 0x100's seed of command 21's euler: the node's rotation as YXZ angles (`FUN_00332c40` -> `FUN_003253c0`, D4:L227664,
+ * three's YXZ inverse; LATER 1952 M9). The original reads the node's raw 3x3, the page its unit quaternion: on a scaled
+ * node the two may differ (batch 4's review, finding 4; low).
+ */
+export function nodeEulerOf(q: Quaternion): Vec3 {
+  const e = new Euler().setFromQuaternion(q, 'YXZ');
+  return [e.x, e.y, e.z];
+}
+
+/**
+ * The rotation command 21's tick writes to its node: only under roll or tumble (`FUN_00332d00` -> `FUN_00325760`,
+ * D4:L116819, L116831, L227825-227857, three's YXZ); null for a plain flight, which keeps the node's rotation (LATER 1952 M9).
+ * Its 0x100 spin is not turned on an effect run: EFFECT_RUN_SPIN_PLACEHOLDER.
+ */
+export function motionQuaternion(m: ObjectMotion, s: MotionState): Quaternion | null {
+  if (!motionWritesRotation(m.flags)) return null;
+  return new Quaternion().setFromEuler(new Euler(s.euler[0], s.euler[1], s.euler[2], 'YXZ'));
+}
+
+/**
+ * LATER 1952 batch 4's review, finding 2 (pre-existing): command 21's 0x100 spin (D4:L116798-116812: the node's 3x3
+ * times the step's turn, then w += accel*dt) is not run inside an effect run's flight (`Effects.motion`); the world's
+ * runs turn it (`worldState` `spinBegin`, R364). Under 0x200 / 0x400 the original's euler write overwrites the spin each
+ * tick, so the page agrees there; a spin alone on an effect run does not turn. No pinned motion carries 0x100
+ * (effectsFrostfire.json). Settled by running the spin in `Effects.motion` as `spinBegin` does.
+ */
+export const EFFECT_RUN_SPIN_PLACEHOLDER = 'notTurned' as const;
+
+/**
+ * LATER 1952 batch 3's review B1 (research 89 s2, s16; research 101 DEBRIS-2A): a command 21 bounce event names a
+ * sequence (its material entry's, else the command's +0x0a), which r0004 `FUN_00261ee0` starts with or without 0x20
+ * (D4:L116747-116756); the page does not start it yet and counts it (`stats().unstartedSequences`). No pinned casing
+ * names one (effectsFrostfire.json). Settled by batch 5, which starts it as the program's sequence by name.
+ */
+export const MOTION_BOUNCE_SEQUENCE_PLACEHOLDER = 'not started' as const;
+
+/** A matrix's rotation rows, row-vector convention (`v * M`), scale kept: the frame node's 3x3 as it stands, scale and all: `FUN_00269d40` turns by the scaled world matrix and then normalises
+ * (D4:L120877-120889; `launchMotion` normalises, LATER 1952 M2). */
 function rowsOf(m: Matrix4): Vec3[] {
   const e = m.elements;
-  return [unit([e[0]!, e[1]!, e[2]!]), unit([e[4]!, e[5]!, e[6]!]), unit([e[8]!, e[9]!, e[10]!])];
+  return [[e[0]!, e[1]!, e[2]!], [e[4]!, e[5]!, e[6]!], [e[8]!, e[9]!, e[10]!]];
 }
 
 /** An object's height in its own frame (the casing's box: 0.14). */

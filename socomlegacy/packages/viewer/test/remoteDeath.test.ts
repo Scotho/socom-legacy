@@ -29,7 +29,7 @@ vi.mock('../src/bodyView', () => ({ buildBody: () => ({ group: new Group(), disp
 vi.mock('../src/play', () => ({ Play: class {
   // These stand-ins never start a victory; stopping its empty state is inert (Play.stopVictory).
   stopVictory() {}
-  setBody() {} setFlyToggle() {} setClips() {} setWeaponInput() {} setItem() {} setMounts() {} setAnimSet() {}
+  setBody() {} setShadeMap() {} setFlyToggle() {} setClips() {} setWeaponInput() {} setItem() {} setMounts() {} setAnimSet() {}
   // NU-4 B1: the weapons the body hangs (`RemotePlayers.hang`), so a test reads what the corpse draws in its hands.
   setWeapon(o: { visible: boolean } | null) { if (o) output.held.push(o); }
   setSidearm(o: { visible: boolean } | null) { if (o) output.held.push(o); }
@@ -405,6 +405,37 @@ describe('LATER 939: a dead copy rebuilt keeps the room\'s clip at its age (remo
     expect(end.rebuilt?.traversal?.clip).toBe(clip);
     expect(end.rebuilt!.traversal!.frame, `${path}: held on the last key`).toBe(59);
     expect(end.twin!.traversal!.frame).toBe(59);
+  });
+
+  // The gap LATER 939 named: a kill reaches the page about INTERP_DELAY_MS before its body is drawn dead. A copy rebuilt in
+  // between was alive when it was taken away, so nothing was kept and the new copy stood in its idle once dead.
+  it.each(PATHS)('%s: a kill heard, the copy rebuilt before it is drawn dead -- it lies in the room\'s clip as the twin never rebuilt', (path) => {
+    output.snapshots.length = 0;
+    const twin = make(), copy = make();
+    for (const r of [twin, copy]) { r.setTeam(2, 'seal'); step(r, [at(true)]); r.died(2, clip); step(r, [at(true)]); }
+    rebuild(copy, path);
+    let a: PlaySnapshot | null = null, b: PlaySnapshot | null = null;
+    for (let i = 0; i < 4; i++) {                                 // still inside the delay: older snapshots, alive
+      a = step(twin, [at(true)]);
+      b = step(copy, path === 'a frame without the body' && i < 2 ? [] : [at(true)]);
+      expect(b?.traversal ?? null, `${path}: no death clip on a body still alive`).toBeNull();
+    }
+    for (let i = 0; i < 40; i++) { a = step(twin, [at(false)]); b = step(copy, [at(false)]); }
+    expect(b?.traversal?.clip, `${path}: the room's clip`).toBe(clip);
+    expect(drawn(b), path).toEqual(drawn(a));
+    expect(b!.traversal!.frame, `${path}: the clip at the death's age`).toBeCloseTo(a!.traversal!.frame, 6);
+    expect(step(copy, [at(true)])?.traversal ?? null, `${path}: back alive`).toBeNull();
+    expect(step(copy, [at(false)])?.traversal ?? null, `${path}: dead again with no kill heard: not replayed`).toBeNull();
+  });
+
+  it('a seat that leaves between its kill and its drawn death takes the clip with it: a new seat of its id is not drawn on it', () => {
+    output.snapshots.length = 0;
+    const r = make();
+    r.setTeam(2, 'seal'); step(r, [at(true)]); r.died(2, clip);
+    r.forget(2);
+    r.setTeam(2, 'seal');
+    step(r, [at(true)]);
+    expect(step(r, [at(false)])?.traversal ?? null).toBeNull();
   });
 
   it('a clip with root travel: the corpse rebuilt while dead lies where the twin never rebuilt lies, in the same pose', () => {

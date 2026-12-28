@@ -8,6 +8,7 @@ import {
 import type { Adapters, ConsoleState } from '../../src/console/state';
 import { PRESSURE_CONNECT_ABOUT, PRESSURE_CONNECT_NOTE, PRESSURE_SILENT_STEPS, PRESSURE_SILENT_WINDOWS, PRESSURE_SXS_FIX, PRESSURE_SXS_UNREADABLE_STEPS } from '../../src/console/render/remap';
 import { STANCE_FULL_PRESS_READING } from '../../src/stanceButton';
+import { setControllerStanceMode } from '../../src/startupSettings';
 
 /**
  * DS3-SXS (product track; a browser adaptation, OT.R28 -- nothing of the game): the "Pressure controller setup"
@@ -154,8 +155,8 @@ describe('6. Mode check', () => {
     expect(step(env({ status: 'reports', mode: 'sxs', ordered: true }), 'mode').check).toBe('ok');
     expect(step(env({ status: 'pressure', mode: 'native', windows: false, ordered: true }), 'mode').check).toBe('ok');
   });
-  // LATER 2013 (ii): until a Triangle or R1 press settles the button order the reader gives an all-zero neutral pad
-  // (`../../src/pressurePad` `read`): connected, but no button does anything. The Mode check neither ticks nor says the
+  // LATER 2013 (ii): until a Triangle or R1 press settles the button order the reader gives no pressure (B251: the normal
+  // pad is read meanwhile, `../../src/controllerInput` `connectedPads`). The Mode check neither ticks nor says the
   // page can read it then, and the screen says what finishes it.
   it('LATER 2013 (ii): reports with the button order not yet known: no tick, no "can read", and "press Triangle once to finish"', () => {
     for (const mode of ['sxs', 'native'] as const) {
@@ -167,7 +168,9 @@ describe('6. Mode check', () => {
       expect(dom(pressureSetupHtml(e, 5)).querySelector('[data-step="mode"] .cx-pss__line')?.textContent).toContain(PRESSURE_SETUP_ORDER_PENDING);
     }
     expect(PRESSURE_SETUP_ORDER_PENDING).toMatch(/press Triangle firmly once to finish/i);   // LATER 2018: firmly, never lightly
-    expect(PRESSURE_SETUP_ORDER_PENDING).toMatch(/no button (works|does anything)/i);
+    // B251: the normal pad is read until then, so the words no longer say that no button works.
+    expect(PRESSURE_SETUP_ORDER_PENDING).not.toMatch(/no button/i);
+    expect(PRESSURE_SETUP_ORDER_PENDING).toMatch(/pressure is not on yet/i);
   });
   // LATER 2018: the order already known (the SXS preset, or a saved order restored) -- the Mode step and the Connect step's
   // "Now:" line ask for no press at all; the one remaining press is the Mode step's, only while the order is unknown.
@@ -249,12 +252,12 @@ describe('7. Test: Triangle and R1 meters, light and firm marked', () => {
 });
 
 describe('8. Stance mode', () => {
-  it('COMBINED: why SEPARATE is needed and where to set it', () => {
-    const s = step(env({ stance: 'pop' }), 'stance');
-    expect(s.check).toBe('warn');
-    expect(s.warn).toMatch(/SEPARATE/);
-    expect(s.warn).toMatch(/light = crouch, firm = prone/);
-    expect(s.warn).toMatch(/Button mapping/);
+  it('COMBINED: fine as it is, with pressure and without (LATER 3598; was a warning to set SEPARATE)', () => {
+    const s = step(env({ stance: 'pop', pressureCapable: true }), 'stance'), t = step(env({ stance: 'pop', pressureCapable: false }), 'stance');
+    expect([s.check, t.check]).toEqual(['ok', 'ok']);
+    expect([s.warn, t.warn].filter(Boolean)).toEqual([]);
+    expect(s.line).toMatch(/COMBINED reads the pressure of your stance button \(Triangle unless you moved it\): light = crouch, firm = prone\. Start, Select and the stick clicks give none/);
+    expect(t.line).toMatch(/tap your stance button \(Triangle unless you moved it\) = crouch, hold = prone/);
   });
   it('SEPARATE: ok', () => { expect(step(env({ stance: 'separate' }), 'stance').check).toBe('ok'); });
   // LATER 2013 DS3-SXS-ROWS, R507 (3): the words say what the pad does in each state (`../../src/controllerInput`: the
@@ -266,14 +269,14 @@ describe('8. Stance mode', () => {
     expect(s.check).toBe('ok');
     expect(s.line).toMatch(/Prone's button/);
     expect(s.line).toMatch(/light = crouch, firm = prone/);
-    expect(s.line).not.toMatch(/tap|hold/);
+    expect(s.line.split('. ')[0]).not.toMatch(/tap|hold/);   // the button's own rule; the exceptions follow
   });
-  it("SEPARATE, Prone bound, a pad not read by pressure: hold Prone's button = prone, never light / firm", () => {
+  it("SEPARATE, Prone bound, a pad not read by pressure: pressing Prone's button = prone, never light / firm", () => {
     for (const e of [env({ stance: 'separate', proneBound: true, pressureCapable: false, status: 'pressure' }), env({ stance: 'separate', proneBound: true, status: 'none' })]) {
       const s = step(e, 'stance');
       expect(s.check).toBe('ok');
       expect(s.line).toMatch(/Prone's button/);
-      expect(s.line).toMatch(/hold it = prone/);
+      expect(s.line).toMatch(/pressing it = prone at once/);
       expect(s.line).not.toMatch(/light|firm/);
     }
   });
@@ -281,8 +284,9 @@ describe('8. Stance mode', () => {
     expect(step(env({ stance: 'separate', proneBound: true, status: 'pressure' }), 'stance').line).toMatch(/light = crouch, firm = prone/);
     expect(step(env({ stance: 'separate', proneBound: true, status: 'reports' }), 'stance').line).not.toMatch(/light|firm/);
   });
-  it("SEPARATE, Prone unbound: Triangle's tap and hold, never light / firm", () => {
-    for (const pressureCapable of [true, false, null]) {
+  it("SEPARATE, Prone unbound: Triangle's tap and hold where the pad gives no pressure, never light / firm there", () => {
+    expect(step(env({ stance: 'separate', proneBound: false, pressureCapable: true }), 'stance').line).toMatch(/pressure of your stance button \(Triangle unless you moved it\): light = crouch, firm = prone\. Start, Select and the stick clicks give none: there, tap = crouch, hold = prone/);
+    for (const pressureCapable of [false, null]) {
       const s = step(env({ stance: 'separate', proneBound: false, pressureCapable }), 'stance');
       expect(s.check).toBe('ok');
       expect(s.line).toMatch(/Triangle/);
@@ -293,12 +297,11 @@ describe('8. Stance mode', () => {
   it("SEPARATE, no pad read (Prone unknown), the reader at 'pressure': both states said", () => {
     const s = step(env({ stance: 'separate', proneBound: null, status: 'pressure' }), 'stance');
     expect(s.check).toBe('ok');
-    expect(s.line).toMatch(/light press = crouch, firm = prone/);
-    expect(s.line).toMatch(/tap = crouch, hold = prone/);
+    expect(s.line).toMatch(/Prone's button, or of your stance button with Prone unmapped: light = crouch, firm = prone/);
   });
   it('SEPARATE, no pad read (Prone unknown), no pressure read: both states, the plain one for a mapped Prone', () => {
     const s = step(env({ stance: 'separate', proneBound: null, status: 'none' }), 'stance');
-    expect(s.line).toMatch(/with Prone mapped, hold its button = prone/);
+    expect(s.line).toMatch(/with Prone mapped, pressing its button = prone at once/);
     expect(s.line).toMatch(/tap = crouch, hold = prone/);
     expect(s.line).not.toMatch(/light|firm/);
   });
@@ -306,11 +309,15 @@ describe('8. Stance mode', () => {
     const s = { ps: { row: 7 } } as ConsoleState;
     const a = (prone: number | null, capable = true) => ({ remap: { current: () => (prone === null ? null : { prone: () => prone, pressureCapable: () => capable }) } }) as unknown as Adapters;
     const words = (html: string) => dom(html).textContent ?? '';
-    expect(words(pressureSetupScreenHtml(s, a(3)))).toMatch(/light = crouch, firm = prone/);
-    expect(words(pressureSetupScreenHtml(s, a(3, false)))).toMatch(/Prone's button[^.]*hold it = prone/);
-    expect(words(pressureSetupScreenHtml(s, a(3, false)))).not.toMatch(/reads the pressure of Prone's button/);   // (the COMBINED warning keeps its own words: finding 3, left)
-    expect(words(pressureSetupScreenHtml(s, a(-1)))).toMatch(/Prone is not mapped, so Triangle keeps its tap and hold/);
+    expect(words(pressureSetupScreenHtml(s, a(3)))).toMatch(/COMBINED reads the pressure of your stance button/);   // LATER 3598: the default mode
+    setControllerStanceMode('separate');
+    expect(words(pressureSetupScreenHtml(s, a(3)))).toMatch(/reads the pressure of Prone's button: light = crouch, firm = prone\. Start, Select and the stick clicks give none: with Prone on one of them, pressing it = prone at once; with Crouch on it too, tap = crouch, hold = prone/);
+    expect(words(pressureSetupScreenHtml(s, a(3, false)))).toMatch(/Prone's button[^.]*pressing it = prone at once\. With Crouch on the same button, tap = crouch, hold = prone/);
+    expect(words(pressureSetupScreenHtml(s, a(3, false)))).not.toMatch(/reads the pressure of Prone's button/);
+    expect(words(pressureSetupScreenHtml(s, a(-1, false)))).toMatch(/Prone is not mapped, so your stance button \(Triangle unless you moved it\) keeps its tap and hold/);
+    expect(words(pressureSetupScreenHtml(s, a(-1)))).toMatch(/reads the pressure of your stance button/);   // LATER 3598
     expect(words(pressureSetupScreenHtml(s, a(null)))).toMatch(/with Prone mapped/);
+    setControllerStanceMode('pop');
     const reader = { status: () => 'none' as const, mode: () => null, peek: () => null };
     expect(pressureSetupEnv({ nav: {}, pads: [], reader, stance: 'separate', proneBound: false }).proneBound).toBe(false);
     expect(pressureSetupEnv({ nav: {}, pads: [], reader, stance: 'separate', pressureCapable: true }).pressureCapable).toBe(true);

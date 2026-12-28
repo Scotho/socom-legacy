@@ -65,7 +65,7 @@ export function serverPage(data: GeneratedData = siteData, getStatus: () => Prom
   const main = shell.querySelector('main')!;
 
   main.append(sectionHeading('What it is', 'Modern infrastructure behind the original’s screens'));
-  main.append(element('p', '', 'The game server is one program: the central server the online path of the browser port connects to (the project’s ruling OT.R2). The original’s servers are gone, so this one stands in for them. Its network, storage and security are modern and are the project’s own; only what the player sees and does is kept as the original had it (OT.R27). It is not part of the original game and it changes nothing of the game’s own rules.'));
+  main.append(element('p', '', 'The game server is one program: the central server the online path of the browser port connects to. The original’s servers are gone, so this one stands in for them. Its network, storage and security are modern and are the project’s own; only what the player sees and does is kept as the original had it. It is not part of the original game and it changes nothing of the game’s own rules.'));
 
   main.append(sectionHeading('What it serves'));
   const serves = element('ul', 'project-topics');

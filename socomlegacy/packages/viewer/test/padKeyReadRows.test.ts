@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FEATURE_BINDS_KEY, FEATURE_DEFAULT_BINDS, KEY_READ_FEATURES, PAGE_FEATURES, featureBindsRecord, parseFeatureBinds, type PageFeature } from '../src/padExtras';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FEATURE_BINDS_KEY, FEATURE_DEFAULT_BINDS, KEY_READ_FEATURES, PAGE_FEATURES, featureBindsRecord, parseFeatureBinds, saveFeatureRow, START_MENU_BINDS_KEY, storedFeatureBinds, type PageFeature } from '../src/padExtras';
+import { startMenuKey } from '../src/startMenuKeys';
 import { FEATURE_BIND_BASE, KEY_READ_PAD_REFUSED_WORDS, keyReadSwapRefusedWords, PadBinding, type BindingEvent } from '../src/padBinding';
 import { FEATURE_ABOUT } from '../src/console/render/remap';
 
 /**
  * The fresh review of the pad batch (e8dcf57e84), SF-3 (product track; a browser adaptation, OT.R28 / OT.R169; MISSION
- * OT.R192): the four rows read by their own key listeners (`KEY_READ_FEATURES`: Show scoreboard, Open text chat, Open team
+ * OT.R192): the key-read rows read by their own key listeners (`KEY_READ_FEATURES`: Show scoreboard, Open text chat, Open team
  * chat, Damage report) take a KEY only. A controller button pressed in their listen is refused with words
  * (`KEY_READ_PAD_REFUSED_WORDS`) and never stored, the listen kept; a key still binds; every other page feature's row
- * still takes a pad button; a pad trigger stored on one of the four (this branch's earlier builds) reads unbound; and the
+ * still takes a pad button; a pad trigger stored on a key-read row (this branch's earlier builds) reads unbound; and the
  * rows' about text says they are keyboard keys.
  */
 const pad = () => ({
@@ -37,9 +38,81 @@ const keyDown = (code: string): void => { document.dispatchEvent(new KeyboardEve
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { localStorage.clear(); });
 
-describe('SF-3: the four key-read rows take a key only', () => {
-  it('the four are scoreboard, chatAll, chatTeam and damageReport', () => {
-    expect([...KEY_READ].sort()).toEqual(['chatAll', 'chatTeam', 'damageReport', 'scoreboard']);
+describe('BXR-2: START survives a rollback to the pre-START feature writer', () => {
+  const key = (code: string) => ({ kind: 'key', code });
+  const menu = rowOf('startMenu');
+  // The older page rewrites only the rows it knows, retaining its other explicit binds.
+  function oldSave(): void {
+    const slots = JSON.parse(localStorage.getItem(FEATURE_BINDS_KEY) ?? '{"slots":{}}').slots;
+    delete slots.startMenu;
+    slots.mic = [key('KeyM'), null];
+    localStorage.setItem(FEATURE_BINDS_KEY, JSON.stringify({ version: 1, slots }));
+  }
+  it('keeps both keys and an explicit clear through an older save, then allows Escape again', () => {
+    oldSave();
+    const r = rig();
+    expect(storedFeatureBinds().startMenu).toEqual(FEATURE_DEFAULT_BINDS.startMenu);
+    r.b.listen(menu, 0); r.step(); keyDown('KeyP');
+    r.b.listen(menu, 1); r.step(); keyDown('F7');
+    expect(JSON.parse(localStorage.getItem(FEATURE_BINDS_KEY)!).slots).toEqual({ mic: [key('KeyM'), null] });
+    r.b.restoreDefaults(); // The selected controller's reset leaves browser-wide feature keys intact.
+    oldSave();
+    expect(storedFeatureBinds().startMenu).toEqual([key('KeyP'), key('F7')]);
+    expect(startMenuKey(new KeyboardEvent('keydown', { code: 'KeyP' }))).toBe(true);
+    expect(r.b.features().mic).toEqual([key('KeyM'), null]);
+    r.b.clearSlot(menu, 0);
+    r.b.clearSlot(menu, 1);
+    oldSave();
+    expect(r.b.features().startMenu).toEqual([null, null]);
+    expect(startMenuKey(new KeyboardEvent('keydown', { code: 'Escape' }))).toBe(false);
+    r.b.listen(menu, 0); r.step(); keyDown('Escape');
+    oldSave();
+    expect(storedFeatureBinds().startMenu).toEqual(FEATURE_DEFAULT_BINDS.startMenu);
+  });
+  it('does not resurrect a key after Replace assigns it to a different row', () => {
+    const r = rig();
+    r.b.listen(menu, 0); r.step(); keyDown('KeyP');
+    r.b.listen(rowOf('scoreboard'), 0); r.step(); keyDown('KeyP');
+    r.b.answer('replace');
+    oldSave();
+    expect(storedFeatureBinds()).toMatchObject({ startMenu: [null, null], scoreboard: [key('KeyP'), null] });
+    localStorage.clear();
+    expect(storedFeatureBinds().startMenu).toEqual(FEATURE_DEFAULT_BINDS.startMenu);
+  });
+  it('retries a refused inline migration at the next binding edit without writing on every frame', () => {
+    const row = [key('KeyU'), null];
+    localStorage.setItem(FEATURE_BINDS_KEY, JSON.stringify({ version: 1, slots: { startMenu: row } }));
+    const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('full'); });
+    try {
+      expect(storedFeatureBinds().startMenu).toEqual(row);
+      expect(storedFeatureBinds().startMenu).toEqual(row);
+      expect(storage).toHaveBeenCalledTimes(1);
+    } finally { storage.mockRestore(); }
+    expect(localStorage.getItem(START_MENU_BINDS_KEY)).toBeNull();
+    saveFeatureRow('chatAll', [null, null]);
+    oldSave();
+    expect(storedFeatureBinds().startMenu).toEqual(row);
+  });
+  for (const row of [[null, key('KeyD')], [null, null]]) {
+    it('migrates a previously inline START row on first read: ' + JSON.stringify(row), () => {
+      const raw = JSON.stringify({ version: 1, slots: { startMenu: row, chatAll: [key('KeyP'), null] } });
+      localStorage.setItem(FEATURE_BINDS_KEY, raw);
+      const r = rig();
+      expect(r.b.features().startMenu).toEqual(row);
+      oldSave();
+      expect(storedFeatureBinds([])).toMatchObject({
+        startMenu: row, mic: [key('KeyM'), null], chatAll: [key('KeyP'), null],
+        damageReport: row[1] ? [null, null] : FEATURE_DEFAULT_BINDS.damageReport,
+      });
+      r.b.clearSlot(menu, 1);
+      expect(storedFeatureBinds([]).damageReport).toEqual(FEATURE_DEFAULT_BINDS.damageReport);
+    });
+  }
+});
+
+describe('SF-3: the key-read rows take a key only', () => {
+  it('key-read features include the menu', () => {
+    expect([...KEY_READ].sort()).toEqual(['chatAll', 'chatTeam', 'damageReport', 'scoreboard', 'startMenu']);
     expect(KEY_READ_PAD_REFUSED_WORDS).toBe('This one takes a key.');
   });
 
@@ -87,13 +160,14 @@ describe('SF-3: the four key-read rows take a key only', () => {
     }
   });
 
-  it('a pad trigger stored on one of the four reads unbound; a key there and a pad trigger elsewhere are kept', () => {
+  it('a pad trigger stored on a key-read row reads unbound; a key there and a pad trigger elsewhere are kept', () => {
     const rec = featureBindsRecord({
       ...FEATURE_DEFAULT_BINDS,
       scoreboard: [{ kind: 'key', code: 'Tab' }, { kind: 'button', button: 8 }],
       chatAll: [{ kind: 'combo', modifier: 4, button: 0 }, null],
       chatTeam: [{ kind: 'button', button: 3 }, { kind: 'key', code: 'Slash' }],
       damageReport: [{ kind: 'button', button: 5 }, null],
+      startMenu: [{ kind: 'button', button: 9 }, null],
       mic: [{ kind: 'button', button: 9 }, null],
     });
     const f = parseFeatureBinds(rec);
@@ -101,10 +175,11 @@ describe('SF-3: the four key-read rows take a key only', () => {
     expect(f.chatAll).toEqual([null, null]);
     expect(f.chatTeam).toEqual([null, { kind: 'key', code: 'Slash' }]);
     expect(f.damageReport).toEqual([null, null]);
+    expect(f.startMenu).toEqual([null, null]);
     expect(f.mic).toEqual([{ kind: 'button', button: 9 }, null]);
   });
 
-  it('the four rows\' about text says they are keyboard keys', () => {
+  it('the key-read rows\' about text says they are keyboard keys', () => {
     for (const id of KEY_READ) expect(FEATURE_ABOUT[id], id).toMatch(/keyboard key/i);
   });
 });
@@ -121,6 +196,19 @@ describe('R538 (1): a swap never moves a pad trigger into a key-read row', () =>
     localStorage.setItem(FEATURE_BINDS_KEY, featureBindsRecord({ ...FEATURE_DEFAULT_BINDS, ...rows } as never));
   };
   const kinds = (events: BindingEvent[]): string[] => events.map((e) => e.kind);
+
+  it('BXR-2: swapping a menu key cannot move Escape to another row', () => {
+    const r = rig();
+    expect(r.b.listen(rowOf('startMenu'), 0)).toBe(true);
+    r.step();
+    keyDown('Tab');
+    expect(kinds(r.events)).toContain('conflict');
+    r.b.answer('swap');
+    expect(kinds(r.events)).toContain('refused');
+    expect(r.b.features().scoreboard[0]).toEqual({ kind: 'key', code: 'Tab' });
+    expect(r.b.features().startMenu[0]).toEqual({ kind: 'key', code: 'Escape' });
+    r.b.cancel();
+  });
 
   it("Streamer mode on a pad button, given Tab (Show scoreboard's): refused with the words, no swap offered, nothing lost", () => {
     seed({ streamer: [{ kind: 'key', code: 'KeyS', ctrl: true, shift: true }, { kind: 'button', button: SQUARE }] });

@@ -8,7 +8,8 @@ import {
   uiSet, weaponLibrary, type Loadout,
 } from '@s2u/scene';
 import { armoryModels, armoryNodes, modelPartStates } from '../src/armoryLayout';
-import { cloneHeld, kitNodeVisible, showScopeNodes, SILENCER_NODE } from '../src/sights';
+import { dropModels, WorldDrops } from '../src/drops';
+import { cloneHeld, dropCopy, kitNodeVisible, showScopeNodes, SILENCER_NODE } from '../src/sights';
 import { UiRunner } from '../src/uiScript';
 
 /**
@@ -63,6 +64,36 @@ describe('the 552\'s suppressor on the held model (FUN_005c0250, FUN_003c5ac0)',
     expect(shown(shared)).toEqual(['commando_high']);
     showScopeNodes(shared, kit(67, 6, 121), 67);                     // the page's 552SD; a remote's 552
     expect(shown(cloneHeld(shared, kit(57, 6, 121), 57))).toEqual(['commando_high']);
+  });
+
+  it('a weapon on the ground shows its own parts, whatever the page\'s kit holds or never held', () => {
+    const table = { arsenal: { items: new Map([[57, { model: 'sig_commando' }], [67, { model: 'sig_commando' }], [102, { model: 'sniper' }]]) } } as never;
+    const pages: [string, (g: Object3D) => void][] = [
+      ['never held', () => undefined], ['the page holds the 552', (g) => showScopeNodes(g, kit(57, 6, 121), 57)],
+      ['the page holds the 552SD', (g) => showScopeNodes(g, kit(67, 6, 121), 67)], ['the page\'s sniper has the thermal scope', (g) => showScopeNodes(g, kit(102, 15, 195), 102)],
+    ];
+    for (const [who, set] of pages) {
+      const models = new Map([['sig_commando', gun('commando_high', SILENCER_NODE)], ['sniper', gun('scope', 'thermal_scope')]]);
+      for (const g of models.values()) set(g);
+      const deps = dropModels({ add: () => undefined, remove: () => undefined }, () => table, (m, item) => dropCopy(models.get(m) ?? null, item));
+      const drawn = (item: number): string[] => shown(deps.model(item) as unknown as never);
+      expect([drawn(57), drawn(67), drawn(102)], who).toEqual([['commando_high'], ['commando_high', SILENCER_NODE], ['scope']]);
+    }
+  });
+
+  it('the page\'s own dropped sniper rifle keeps its thermal scope; an own 552 still goes by its item, whatever primary is held by then', () => {
+    const table = { arsenal: { items: new Map([[57, { model: 'sig_commando' }], [102, { model: 'sniper' }]]) } } as never;
+    const models = new Map([['sig_commando', gun('commando_high', SILENCER_NODE)], ['sniper', gun('scope', 'thermal_scope')]]);
+    const added: Object3D[] = [];
+    const drops = new WorldDrops(dropModels({ add: (o: Object3D) => added.push(o), remove: () => undefined }, () => table,
+      (m, item, own) => dropCopy(models.get(m) ?? null, item, own ? kit(67, 15, 195) : null)));
+    const lay = (did: number, item: number, own: boolean): string[] => {
+      drops.place({ did, kind: 'weapon', item, at: [0, 0, 0], yaw: 0 } as never, own);
+      return shown(added.at(-1) as never);
+    };
+    expect(lay(1, 102, true)).toEqual(['thermal_scope']);
+    expect(lay(2, 102, false)).toEqual(['scope']);
+    expect(lay(3, 57, true)).toEqual(['commando_high']);
   });
 });
 

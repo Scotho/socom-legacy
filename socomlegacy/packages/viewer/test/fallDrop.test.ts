@@ -15,20 +15,20 @@ import { applyFall, fallDamageFraction, freshHealth, MP_HEALTH, PARTS } from '..
  * (`../src/net/damage` `fallDamageFraction`, `applyFall`, `FALL_SPEEDS`): (v - light) / (death - light) on the
  * landing's contact speed.
  *
- * WHAT THE DIFFERENCE IS, AS FAR AS IT IS READ (source inspection, 2026-11-15, pending review): the port's order is the
- * original's -- each game frame adds g dt to the fall speed, moves the height by the new speed, tests the floor, and
- * hands the landing the speed with that frame's g dt in it (`FUN_0059b440` D:L456496-456516, `FUN_005af930`
- * D:L466790-466910; `../src/mover` the air step and `land`) -- so a body at rest h over a floor lands on the first
- * frame k with h <= g dt^2 k (k + 1) / 2, carrying k g dt, in both. The capture's losses are the curve's at ONE FRAME
- * MORE than that (k + 1) at 62, 75, 90 and 120 u. Two readings fit, neither established: the placed body's true drop
- * was 4.2 to 4.44 u more than the stated height (fits all six rows, the 56 u one too), or the original's fall starts
- * one g dt on (misses 56 u). So this red may be the PLACEMENT's, not the port's.
+ * THE FRAME ORDER (research 151 s10.1, re-read 2026-12-15, pending review): each game frame adds g dt to the fall speed
+ * and moves the height (`FUN_0059b440` D:L456496-456498); without the flag it tests the floor and lands on the first
+ * frame k with h <= g dt^2 k (k + 1) / 2, carrying k g dt. A placed living body is pushed its fall WITH the flag
+ * (`FUN_005af930` D:L466956-466970, `FUN_0057e050` D:L440726-440728): the clamp lifts it on frame k and clears the flag
+ * (D:L456314-456323), and it lands on k + 1 at (k + 1) g dt -- the capture's 62, 75, 90 and 120 u rows exactly.
  *
- * A RED KEPT ON THE BRANCH (R145): this test is expected to fail at some heights, and no cure is opened -- the read of
- * where the original detects the landing and which speed it hands `FUN_005ac1f0` (`FUN_0059b440`, `FUN_005af930`,
- * `FUN_005af590`) and a walk-off drop from a real ledge on the rig come first. Evidence kind: unit test over synthetic
- * geometry (one flat floor); no disc data. The harness is `test/knock.test.ts`'s `flat()` and its drop (`state.y`,
- * `setAirborne(true)`, idle ticks).
+ * AS BUILT (`FALL_FLAG_PLACED_READING` 'flagged'; LATER 1240 / 2652, [c] on agent/fall-landing-frame): the 62-120 u rows
+ * pass. THE 56 u ROW, SETTLED by PC 1's placed drops (r0004 PINE PCSX2, MP8 land01, standing, 2026-12-15; research 151
+ * s10.9): on steady frames (two vsyncs a game frame) a 56 u placed drop reaches the floor at 164.667 and loses 0.0270 --
+ * the flagged fall's k + 1. R145's "56 u: no loss" is best read as what PC 1's h56-t1 shows: a game frame of ONE vsync
+ * mid-fall (half its dt) put that contact at 160.754 and the loss at 0 -- pacing, not the height (R145's own pacing is
+ * unrecorded, and an error in its stated height is not ruled out). So the 56 u case below
+ * is PC 1's steady row; R145's stays in MEASURED as recorded. Evidence kind: unit test over synthetic geometry (one flat
+ * floor); no disc data. The harness is `test/knock.test.ts`'s `flat()` and its drop (`state.y`, `setAirborne(true)`, idle ticks).
  */
 
 const FLOOR: WorldPoly = {
@@ -79,41 +79,43 @@ describe('a drop from rest against the rig\'s fall-damage capture (MP12, by plac
     for (let i = 0; i < PARTS; i++) expect(d.hp[i], `part ${i}`).toBeCloseTo(MP_HEALTH[i]! * (1 - 0), 1);
   });
 
-  it('56 u: THE OPEN ONE -- no loss measured (0, a capture of the original by placement, pending review)', () => {
-    // THE OPEN ONE: nothing was measured here and the port gives nothing (21 frames). It decides between the header's
-    // two readings: one g dt more would give about 0.03 here (not measured); a true drop 4.196 to 4.439 u more than
-    // stated still lands on frame 21. Kept as an assertion like the others, not skipped.
+  // FALL_FLAG_PLACED_READING 'flagged': 56 u reaches the floor on frame 21 (164.67) and lands on 22 at 172.5 u/s, a loss
+  // of 0.027. SETTLED by PC 1's steady placed drop (h56-t3: contact 164.667, loss 0.0270, the health read to 4 places);
+  // R145's "no loss" (MEASURED below) is best read as PC 1's h56-t1 shows it: a one-vsync frame mid-fall put that
+  // contact at 160.754 and the loss at 0 (research 151 s10.9; R145's pacing unrecorded, its stated height not ruled out). *Was* an it.fails held on R145's row.
+  it('56 u: PC 1\'s steady placed drop loses 0.0270 (contact 164.667); R145\'s no loss fits a one-vsync frame mid-fall (as PC 1\'s h56-t1, 160.754)', () => {
     const d = drop(56);
-    expect(d.loss).toBeLessThanOrEqual(0 + 0.01);
+    expect(d.speed - G_DT).toBeCloseTo(164.667, 1);
+    expect(Math.abs(d.loss - 0.0270), `loss ${d.loss}`).toBeLessThanOrEqual(0.0005);
   });
 
-  // LATER 1240 (the fall-leave-edge plan's open row 1): a placed drop's flag is unread (FALL_FLAG_PLACED_READING), so
-  // this row stays red on FLE-1 and FLE-2 alike -- an expected failure until the write-watch of a placed drop.
-  it.fails('62 u: every health x 0.857 (measured loss 0.143 -- a capture of the original by placement, pending review)', () => {
+  // FALL_FLAG_PLACED_READING 'flagged' (LATER 2652 / 1240; research 151 s10.4): the placed drop falls under the flag
+  // and lands a game frame after its contact frame, so the loss is the curve's at k + 1 frames -- the measured row.
+  it('62 u: every health x 0.857 (measured loss 0.143 -- a capture of the original by placement, pending review)', () => {
     const d = drop(62);
     expect(Math.abs(d.loss - 0.143), `loss ${d.loss}`).toBeLessThanOrEqual(0.01);
     expect(d.dead).toBe(false);
   });
 
-  // LATER 1240 (the fall-leave-edge plan's open row 1): a placed drop's flag is unread (FALL_FLAG_PLACED_READING), so
-  // this row stays red on FLE-1 and FLE-2 alike -- an expected failure until the write-watch of a placed drop.
-  it.fails('75 u: every health x 0.619 (measured loss 0.381 -- a capture of the original by placement, pending review)', () => {
+  // FALL_FLAG_PLACED_READING 'flagged' (LATER 2652 / 1240; research 151 s10.4): the placed drop falls under the flag
+  // and lands a game frame after its contact frame, so the loss is the curve's at k + 1 frames -- the measured row.
+  it('75 u: every health x 0.619 (measured loss 0.381 -- a capture of the original by placement, pending review)', () => {
     const d = drop(75);
     expect(Math.abs(d.loss - 0.381), `loss ${d.loss}`).toBeLessThanOrEqual(0.01);
     expect(d.dead).toBe(false);
   });
 
-  // LATER 1240 (the fall-leave-edge plan's open row 1): a placed drop's flag is unread (FALL_FLAG_PLACED_READING), so
-  // this row stays red on FLE-1 and FLE-2 alike -- an expected failure until the write-watch of a placed drop.
-  it.fails('90 u: every health x 0.386 (measured loss 0.614 -- a capture of the original by placement, pending review)', () => {
+  // FALL_FLAG_PLACED_READING 'flagged' (LATER 2652 / 1240; research 151 s10.4): the placed drop falls under the flag
+  // and lands a game frame after its contact frame, so the loss is the curve's at k + 1 frames -- the measured row.
+  it('90 u: every health x 0.386 (measured loss 0.614 -- a capture of the original by placement, pending review)', () => {
     const d = drop(90);
     expect(Math.abs(d.loss - 0.614), `loss ${d.loss}`).toBeLessThanOrEqual(0.01);
     expect(d.dead).toBe(false);
   });
 
-  // LATER 1240 (the fall-leave-edge plan's open row 1): a placed drop's flag is unread (FALL_FLAG_PLACED_READING), so
-  // this row stays red on FLE-1 and FLE-2 alike -- an expected failure until the write-watch of a placed drop.
-  it.fails('120 u: dead, all six healths 0 (measured -- a capture of the original by placement, pending review)', () => {
+  // FALL_FLAG_PLACED_READING 'flagged' (LATER 2652 / 1240; research 151 s10.4): the placed drop falls under the flag
+  // and lands a game frame after its contact frame, so the loss is the curve's at k + 1 frames -- the measured row.
+  it('120 u: dead, all six healths 0 (measured -- a capture of the original by placement, pending review)', () => {
     const d = drop(120);
     expect(d.dead).toBe(true);
     expect(d.hp).toEqual([0, 0, 0, 0, 0, 0]);

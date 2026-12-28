@@ -225,3 +225,13 @@ describe('GX-1d: a second map end to end (the owner: "assets only seemed to work
   expect(packTargetFor({texturePack:new TexturePackTarget(()=>new Map(),new Map(),'MP81')})).not.toBeNull();expect(packTargetFor({})).toBeNull();
  });
 });
+
+it('hashes exactly the requested byte range and snapshots the input before returning',async()=>{
+  const bytes=new Uint8Array([97,98,99]);
+  const part=new Uint8Array([0,97,98,99,0]).subarray(1,4);
+  const result=sha256(bytes);
+  bytes.fill(0);
+  const abc='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+  expect(await result).toBe(abc);
+  expect(await sha256(part)).toBe(abc);
+});

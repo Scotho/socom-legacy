@@ -1,5 +1,6 @@
 import { Box3, InstancedMesh, Matrix4, Mesh, type BufferAttribute, type Object3D } from 'three';
 import type { TurretPlacement } from '@s2u/scene';
+import { PROP_RUN_DRAW, PROP_RUN_MEMBER } from './worldMerge';
 
 /**
  * The manual turrets as the debug hook shows them (W0-gate, web sprint 31; `e2e/turretSky.spec.ts`,
@@ -35,12 +36,21 @@ export function drawnTurretParts(group: Object3D | null, roots: readonly string[
   if (!group || roots.length === 0) return [];
   group.updateMatrixWorld(true);
   const out: DrawnTurretPart[] = [];
-  const add = (path: string, model: string, position: BufferAttribute, matrix: Matrix4): void => {
-    const local = new Box3().setFromBufferAttribute(position);
+  const addBox = (path: string, model: string, local: Box3, matrix: Matrix4): void => {
     out.push({ path, model, local: six(local), world: six(local.clone().applyMatrix4(matrix)), matrix: Array.from(matrix.elements) });
   };
+  const add = (path: string, model: string, position: BufferAttribute, matrix: Matrix4): void => addBox(path, model, new Box3().setFromBufferAttribute(position), matrix);
   group.traverse((o) => {
     if (!(o instanceof Mesh)) return;
+    // XBOX-PERF piece 5: a merged run is listed as its packets were -- by its members (one a packet, the run's matrix),
+    // each by its own packet's box; never the run itself, whose position attribute is every packet's.
+    if (o.userData[PROP_RUN_DRAW] === true) return;
+    if (o.userData[PROP_RUN_MEMBER] === true) {
+      const path = o.userData['nodePath'] as string | undefined;
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      if (path !== undefined && roots.some((r) => under(path, r))) addBox(path, o.name, o.geometry.boundingBox!, o.matrixWorld.clone());
+      return;
+    }
     const position = o.geometry.getAttribute('position') as BufferAttribute | undefined;
     if (!position) return;
     if (o instanceof InstancedMesh) {

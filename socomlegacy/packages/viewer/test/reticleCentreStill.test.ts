@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { aimTerm, pipCentre, reticleLayout } from '../src/reticle';
 
 /**
- * Craig's playtest (2026-11-22, agent/next 45e1576b28, a release blocker): "my reticle centerpoint is never still
+ * Scotho's playtest (2026-11-22, agent/next 45e1576b28, a release blocker): "my reticle centerpoint is never still
  * anymore. it's constantly rapidly shifting multiple pixels and never resets properly in the center", and "jitters
  * completely still". The aim the page hands the reticle is a fresh projection each frame (`matchFirearm`
  * `aimPoint(camera, target)` less the screen's shift), so it carries a frame-to-frame wobble far under a pixel. B-77's

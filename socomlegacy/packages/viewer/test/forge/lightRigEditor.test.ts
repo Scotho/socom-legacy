@@ -174,3 +174,90 @@ describe('the light rig editor (lightRigEditor)', () => {
     expect(hooks.preset).toHaveBeenCalledWith('lighting');
   });
 });
+
+/**
+ * The Forge review of 2026-12-22, row 54 (product track, the editor's own panel). Every change of one control rebuilt the
+ * WHOLE environment from what the fields show, and the fields show rounded numbers (a heading to a tenth of a degree,
+ * an intensity to a hundredth). The page keeps every part that differs from what plays now, so after the first change to
+ * the cloud speed, the fog or the sky, the lights and the shadows' direction counted as changed too: the layout saved a
+ * rounded copy of the disc's lights, and props borrowed from other maps were lit by that copy. A change writes the part
+ * its control belongs to, and nothing else.
+ */
+describe('row 54: a change to one control leaves every other part of the environment as it was', () => {
+  // An environment whose numbers no field shows exactly: a third of a degree, a seventh of a colour.
+  const EXACT: Atmosphere = {
+    rig: {
+      directions: [directionOf(100 / 3, 100 / 7), directionOf(200 / 3, 200 / 7), directionOf(700 / 3, 50 / 7)],
+      colours: [[1 / 3, 1 / 7, 1 / 9], [2 / 3, 2 / 7, 2 / 9], [1 / 11, 1 / 13, 1 / 17]],
+      ambient: [1 / 7, 1 / 6, 1 / 5],
+    },
+    sky: 'MP6',
+    clouds: 1,
+    fog: { on: true, colour: [10, 20, 30], near: 100 / 3, far: 5000 / 3, height: { on: false, top: 50 / 3, bottom: 1 / 3 } },
+    night: { mission: true, lens: [1 / 3, 1 / 7, 1 / 9, 1 / 6] },
+    shadow: [1 / 3, -2 / 3, 1 / 7],
+  };
+  const mounted = () => {
+    let now = structuredClone(EXACT);
+    const commit = vi.fn((a: Atmosphere) => { now = a; });
+    const preview = vi.fn();
+    const made = editor({ get: () => now, commit, preview });
+    made.e.draw(true);
+    const set = (label: string, value: string, type: 'input' | 'change' = 'change'): Atmosphere => {
+      const f = made.field(label);
+      f.value = value;
+      f.dispatchEvent(new Event(type, { bubbles: true }));
+      return (type === 'change' ? commit : preview).mock.calls.at(-1)![0] as Atmosphere;
+    };
+    return { ...made, set, commit };
+  };
+  const but = (a: Atmosphere, part: keyof Atmosphere): Partial<Atmosphere> => { const { [part]: _left, ...rest } = a; return rest; };
+
+  it('a cloud speed edit changes the clouds alone: the lights, the shadows, the fog and the night are bit for bit what they were', () => {
+    const { set } = mounted();
+    const after = set('Cloud speed (%)', '150');
+    expect(after.clouds).toBe(1.5);
+    expect(but(after, 'clouds')).toEqual(but(EXACT, 'clouds'));
+    // The same while it is still being dragged (the preview).
+    const live = mounted().set('Cloud speed (%)', '200', 'input');
+    expect(live.clouds).toBe(2);
+    expect(but(live, 'clouds')).toEqual(but(EXACT, 'clouds'));
+  });
+
+  it('a fog edit changes that one fog value alone, and a sky choice the sky alone', () => {
+    const fog = mounted().set('Fog far (u)', '4000');
+    expect(fog.fog).toEqual({ ...EXACT.fog, far: 4000 });
+    expect(but(fog, 'fog')).toEqual(but(EXACT, 'fog'));
+    const m = mounted();
+    const sel = m.field('Sky') as unknown as HTMLSelectElement;
+    sel.value = 'MP51';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    const sky = m.commit.mock.calls.at(-1)![0] as Atmosphere;
+    expect(sky.sky).toBe('MP51');
+    expect(but(sky, 'sky')).toEqual(but(EXACT, 'sky'));
+  });
+
+  it('a light\'s heading changes that light\'s direction alone: its colour, the other lights, the ambient and the shadows stay', () => {
+    const after = mounted().set('Light 2 heading (°)', '90');
+    expect(after.rig.directions[0]).toEqual(EXACT.rig.directions[0]);
+    expect(after.rig.directions[2]).toEqual(EXACT.rig.directions[2]);
+    expect(after.rig.directions[1]).not.toEqual(EXACT.rig.directions[1]);
+    expect(headingOf(after.rig.directions[1]!).heading).toBeCloseTo(90, 6);
+    expect(after.rig.colours).toEqual(EXACT.rig.colours);
+    expect(after.rig.ambient).toEqual(EXACT.rig.ambient);
+    expect(but(after, 'rig')).toEqual(but(EXACT, 'rig'));
+  });
+
+  it('a light\'s intensity changes that light\'s colour alone, and the shadows\' steepness the shadows alone, their length kept', () => {
+    const lit = mounted().set('Light 1 intensity', '0.5');
+    expect(lit.rig.colours[1]).toEqual(EXACT.rig.colours[1]);
+    expect(lit.rig.colours[2]).toEqual(EXACT.rig.colours[2]);
+    expect(lit.rig.colours[0]).not.toEqual(EXACT.rig.colours[0]);
+    expect(lit.rig.directions).toEqual(EXACT.rig.directions);
+    expect(but(lit, 'rig')).toEqual(but(EXACT, 'rig'));
+    const cast = mounted().set('Shadows fall this steeply (° down)', '60');
+    expect(Math.hypot(...cast.shadow)).toBeCloseTo(Math.hypot(...EXACT.shadow), 9);
+    expect(cast.shadow).not.toEqual(EXACT.shadow);
+    expect(but(cast, 'shadow')).toEqual(but(EXACT, 'shadow'));
+  });
+});

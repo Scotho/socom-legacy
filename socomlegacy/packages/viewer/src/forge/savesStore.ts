@@ -1,5 +1,5 @@
-import { FORGE_LAYOUT_KEY } from '../pageStore';
-import { FORGE_AUTOSAVE_ASIDE_KEY, FORGE_SAVES_ASIDE_KEY, FORGE_SAVES_KEY, type Store } from './saves';
+import { FORGE_LAYOUT_KEY, FORGE_LAYOUT_ON_HIDE_KEY } from '../pageStore';
+import { FORGE_AUTOSAVE_ASIDE_KEY, FORGE_SAVES_ASIDE_KEY, FORGE_SAVES_KEY, setAsideAutosave, type Store } from './saves';
 
 /**
  * FORGE (FCW-07a): the one saves writer, a browser adaptation with no original. The forge's lists -- the named saves
@@ -43,11 +43,24 @@ const isHidden = (v: unknown): v is HiddenRow =>
   typeof v === 'object' && v !== null && Number.isSafeInteger((v as HiddenRow).expected) && (v as HiddenRow).expected >= 0 && typeof (v as HiddenRow).text === 'string'
   && ((v as HiddenRow).own === undefined || (Array.isArray((v as HiddenRow).own) && (v as HiddenRow).own!.every((t) => typeof t === 'string')))
   && ((v as HiddenRow).by === undefined || typeof (v as HiddenRow).by === 'string');
+/**
+ * #1083: the autosave's hand-off in localStorage too. Chromium drops a closing page's IndexedDB transaction even after its
+ * `commit()` (3 of 7 reloads that closed on an open write, 2026-12-22); localStorage holds the row before the call returns.
+ * `v`: the row's version; a later build's is left alone.
+ */
+const LOCAL_HIDDEN_VERSION = 1;
+/** The local row given to `settleHidden`. `doubt`: never applied, unless the database has its twin or its text. `fate`, once the transaction committed: in its list, or refused. */
+interface HandedRow { row: HiddenRow; doubt: boolean; fate?: 'taken' | 'refused' }
+/** Whether a layout's text reads and the geometry it names is in this browser: the page's to say. */
+export type LayoutWhole = (text: string) => Promise<boolean>;
 /** LATER 488: a fresh token for one hand-off put (a browser adaptation's bookkeeping; unique enough between a host's tabs). */
 let putCount = 0;
 const handOffToken = (): string => `${Date.now().toString(36)}-${(++putCount).toString(36)}-${Math.random().toString(36).slice(2)}`;
-/** R6: what became of a list's hand-off at the open: written as its next generation, or dropped (another writer moved it). */
-export type SavesHidden = 'applied' | 'dropped';
+/**
+ * R6: what became of a list's hand-off at the open: written as its next generation, or dropped (another writer moved it).
+ * #1083, the local row alone: `aside`, put with the autosaves set aside; `held`, not even that, so it stays where it is.
+ */
+export type SavesHidden = 'applied' | 'dropped' | 'aside' | 'held';
 
 /** Each list's key in the page's settings store (`../pageStore` `pageSettings`) before FCW-07a (`./saves`). */
 export const LOCAL_KEYS: Readonly<Record<SavesStoreName, string>> = Object.freeze({
@@ -127,6 +140,34 @@ export class SavesStore {
   }
 
   /**
+   * The full text of everything the lists hold now, for a reader that deletes what they do not name (`geometryStore`'s
+   * sweep): each list's and each closing page's hand-off (`putOnHide`), in one transaction. Null when any of it was not
+   * truly read -- no open database, a transaction that failed, a row that is not a list's, a text cut off -- where `read`
+   * answers as for a list never written.
+   */
+  async everyText(): Promise<string[] | null> {
+    const db = this.db;
+    if (!db) return null;
+    let tx: IDBTransaction;
+    try { tx = db.transaction([...SAVES_STORES, SAVES_META_STORE], 'readonly'); } catch { return null; }
+    const lists: IDBRequest<unknown[]>[] = [];
+    let meta: IDBRequest<unknown[]> | null = null;
+    const read = await run<true>(tx, (done) => {
+      for (const s of SAVES_STORES) lists.push(tx.objectStore(s).getAll());
+      meta = tx.objectStore(SAVES_META_STORE).getAll();
+      meta.onsuccess = () => done(true);
+    });
+    if (read === null || meta === null) return null;
+    const texts = [JSON.stringify((meta as IDBRequest<unknown[]>).result)];
+    for (const row of lists.flatMap((l) => l.result)) {
+      if (!isRow(row)) return null;
+      if (row.text !== '') { try { JSON.parse(row.text); } catch { return null; } }
+      texts.push(row.text);
+    }
+    return texts;
+  }
+
+  /**
    * Writes `text` as the list's next generation when its generation is still `expectedGeneration` (one readwrite
    * transaction: read, compare, put). `conflict` when another writer moved it first (nothing written); `refused` when
    * the store is closed, the list is not one of `SAVES_STORES`, the arguments are not a text and a generation, or the
@@ -151,7 +192,7 @@ export class SavesStore {
   }
 
   /**
-   * R6 (the Forge's rendered pass, R3; the UI seat's ruling of 2026-10-25 17:44Z: no localStorage journal): a write a
+   * R6 (the Forge's rendered pass, R3; the UI seat's ruling of 2026-10-25 17:44Z: its "no localStorage journal" overturned by #1083, `ForgeSaves.writeLocal`): a write a
    * closing page cannot await. The text is put SYNCHRONOUSLY, on a fresh readwrite transaction committed at once
    * (`IDBTransaction.commit`), into the list's hand-off row in `meta` with the generation the page held -- never over the
    * list itself, which only `settleHidden` writes, by compare-and-swap, at the next open. False when no database is open,
@@ -211,35 +252,52 @@ export class SavesStore {
    * decided only at its turn), past `own.length` writes, or with `own` empty, is not decidable from the record --
    * another tab's write reads the same -- so it is dropped, never written over.
    */
-  async settleHidden(): Promise<Partial<Record<SavesStoreName, SavesHidden>>> {
+  async settleHidden(handed: HandedRow | null = null): Promise<Partial<Record<SavesStoreName, SavesHidden>>> {
     const db = this.db;
     const out: Partial<Record<SavesStoreName, SavesHidden>> = {};
     if (!db) return out;
     for (const s of SAVES_STORES) {
       let tx: IDBTransaction;
       try { tx = db.transaction([s, SAVES_META_STORE], 'readwrite'); } catch { return out; }
+      const local = s === 'autosave' ? handed : null;
+      let fate: HandedRow['fate'];
       const got = await run<SavesHidden | 'none'>(tx, (done) => {
         const meta = tx.objectStore(SAVES_META_STORE);
         const hidden = meta.get(hiddenKey(s));
         hidden.onsuccess = () => {
-          const row: unknown = hidden.result;
-          if (row === undefined) { done('none'); return; }
-          meta.delete(hiddenKey(s));
-          if (!isHidden(row)) { done('dropped'); return; }
+          const kept: unknown = hidden.result;
+          if (kept !== undefined) meta.delete(hiddenKey(s));
+          // One close puts both rows: they are one, the database's. Two closes have no order between them: the database's
+          // is taken in as if there were no local row, which then finds a newer save and goes aside.
+          const twin = local !== null && isHidden(kept) && kept.by !== undefined && kept.by === local.row.by;
+          if (kept === undefined && !local) { done('none'); return; }
+          if (kept !== undefined && !isHidden(kept) && !local) { done('dropped'); return; }
           const list = tx.objectStore(s);
           const current = list.get(RECORD_KEY);
           current.onsuccess = () => {
-            const now = isRow(current.result) ? current.result : null;
-            const at = now?.generation ?? 0;
-            if (now?.text === row.text) { done('none'); return; }
-            const own = row.own ?? [];
-            const byOwn = at > row.expected && at - row.expected <= own.length && now !== null && own.includes(now.text);
-            if (at !== row.expected && !byOwn) { done('dropped'); return; }
-            list.put({ generation: at + 1, text: row.text } satisfies Row, RECORD_KEY);
-            done('applied');
+            let now = isRow(current.result) ? current.result : null;
+            const takeIn = (row: HiddenRow): SavesHidden | 'none' => {
+              const at = now?.generation ?? 0;
+              if (now?.text === row.text) return 'none';
+              const own = row.own ?? [];
+              const byOwn = at > row.expected && at - row.expected <= own.length && now !== null && own.includes(now.text);
+              if (at !== row.expected && !byOwn) return 'dropped';
+              now = { generation: at + 1, text: row.text };
+              list.put(now, RECORD_KEY);
+              return 'applied';
+            };
+            const first = kept === undefined ? 'none' : isHidden(kept) ? takeIn(kept) : 'dropped';
+            let second: SavesHidden | 'none' = 'none';
+            if (local) {
+              const saved = now?.text === local.row.text;       // by the page's own write, or its hand-off just now
+              if (!saved && !twin && !local.doubt) second = takeIn(local.row);
+              fate = saved || second === 'applied' ? 'taken' : 'refused';
+            }
+            done(first === 'none' ? second : first);          // a refused local row: `ForgeSaves.open` says where it went
           };
         };
       });
+      if (local && got !== null) local.fate = fate;
       if (got && got !== 'none') out[s] = got;
     }
     return out;
@@ -381,7 +439,13 @@ export class ForgeSaves {
   /** LATER 488: each list's hand-off row this page put last (`writeOnHide`), by the put's token, for `takeBackHidden`. */
   private putRows = new Map<SavesStoreName, string>();
 
-  constructor(private readonly store: SavesStore, private readonly legacy: LegacyStore) {}
+  /** #1083: a local row this page may not touch (a later build's, one that could not be set aside): it writes none. */
+  private localOff = false;
+  /** #1083: the local row this page wrote last. */
+  private localRow: string | null = null;
+
+  constructor(private readonly store: SavesStore, private readonly legacy: LegacyStore,
+    private readonly whole: LayoutWhole = async () => true) {}
 
   get state(): SavesState { return this.opened; }
 
@@ -394,9 +458,18 @@ export class ForgeSaves {
     try { await this.store.open(); } catch { this.opened = 'unavailable'; return { state: this.opened, migration: null, hidden: {} }; }
     const migration = await this.store.migrateFromLocal(this.legacy);
     this.opened = migration === 'refused' ? 'unmigrated' : 'ready';
-    const hidden = this.opened === 'ready' ? await this.store.settleHidden() : {};
+    const local = this.opened === 'ready' ? await this.readLocal() : null;
+    const hidden = this.opened === 'ready' ? await this.store.settleHidden(local?.handed ?? null) : {};
     await this.reread();
     for (const s of SAVES_STORES) this.take(s);
+    // Let go only now: its list has it (the transaction committed), or the copies set aside do.
+    if (local?.handed.fate === 'taken') this.dropLocal(local.raw);
+    else if (local?.handed.fate === 'refused') {
+      const { value, outcome } = await this.update((copy) => setAsideAutosave(copy, local.handed.row.text));
+      const kept = value && (outcome === 'written' || outcome === 'unchanged');
+      if (kept) this.dropLocal(local.raw); else this.localOff = true;
+      hidden.autosave = kept ? 'aside' : 'held';
+    } else if (local) this.localOff = true;
     return { state: this.opened, migration, hidden };
   }
 
@@ -407,10 +480,43 @@ export class ForgeSaves {
    */
   writeOnHide(list: SavesStoreName, text: string): boolean {
     if (this.opened !== 'ready') return false;
-    const by = handOffToken();
-    const put = this.store.putOnHide(list, text, this.held.get(list) ?? 0, this.inFlight.get(list) ?? [], by);
+    const by = handOffToken(), expected = this.held.get(list) ?? 0, own = this.inFlight.get(list) ?? [];
+    const local = list === 'autosave' && this.writeLocal({ expected, text, own, by });
+    const put = this.store.putOnHide(list, text, expected, own, by) || local;
     if (put) this.putRows.set(list, by);
     return put;
+  }
+
+  /** #1083: the local row, in place of this page's own last one; none over another close's, or past the quota. */
+  private writeLocal(row: HiddenRow): boolean {
+    if (this.localOff) return false;
+    try {
+      const now = this.legacy.get(FORGE_LAYOUT_ON_HIDE_KEY);
+      if (now && now !== this.localRow) return false;           // another close's, not taken in yet: left for the next open
+      this.dropLocal();
+      const raw = JSON.stringify({ v: LOCAL_HIDDEN_VERSION, ...row });
+      this.localRow = raw;
+      this.legacy.set(FORGE_LAYOUT_ON_HIDE_KEY, raw);
+      return this.legacy.get(FORGE_LAYOUT_ON_HIDE_KEY) === raw;
+    } catch { return false; }
+  }
+
+  private async readLocal(): Promise<{ raw: string; handed: HandedRow } | null> {
+    const raw = this.legacy.get(FORGE_LAYOUT_ON_HIDE_KEY);
+    if (!raw) return null;
+    let row: unknown = null;
+    try { row = JSON.parse(raw); } catch { /* let go below */ }
+    const v = typeof row === 'object' && row !== null ? (row as { v?: unknown }).v : undefined;
+    if (typeof v === 'number' && v > LOCAL_HIDDEN_VERSION) { this.localOff = true; return null; }
+    if (v !== LOCAL_HIDDEN_VERSION || !isHidden(row)) { this.dropLocal(raw); return null; }   // no layout in it
+    return { raw, handed: { row, doubt: !(await this.whole(row.text).catch(() => false)) } };
+  }
+
+  /** The local row removed; with `raw`, only while it is still that one (another tab may have closed since). */
+  private dropLocal(raw?: string): void {
+    const now = this.legacy.get(FORGE_LAYOUT_ON_HIDE_KEY);
+    if (now === null || (raw !== undefined && now !== raw)) return;
+    if (this.legacy.remove) this.legacy.remove(FORGE_LAYOUT_ON_HIDE_KEY); else this.legacy.set(FORGE_LAYOUT_ON_HIDE_KEY, '');
   }
 
   /**
@@ -426,7 +532,14 @@ export class ForgeSaves {
   async takeBackHidden(): Promise<SavesStoreName[]> {
     const rows = [...this.putRows];
     this.putRows.clear();
-    const asked = rows.map(([list, by]) => this.store.withdrawHidden(list, by).then((gone) => (gone ? list : null)));
+    const raw = this.legacy.get(FORGE_LAYOUT_ON_HIDE_KEY);
+    let localBy: unknown = null;
+    try { localBy = raw ? (JSON.parse(raw) as { by?: unknown } | null)?.by : null; } catch { /* not this page's */ }
+    const asked = rows.map(([list, by]) => {
+      const mine = list === 'autosave' && localBy === by;
+      if (mine) this.dropLocal(raw!);
+      return this.store.withdrawHidden(list, by).then((gone) => (gone || mine ? list : null));
+    });
     return (await Promise.all(asked)).filter((l): l is SavesStoreName => l !== null);
   }
 
@@ -454,16 +567,24 @@ export class ForgeSaves {
   /** The list as last read is now the page's (`held`): what it shows, or what it was told of. */
   take(list: SavesStoreName): void { this.held.set(list, this.generation(list)); }
 
-  /** Every list read again; true when any changed since the last read. */
+  /** Every list read again; true when any changed since the last read. One that cannot be read stays as last read. */
   async reread(): Promise<boolean> {
     let changed = false;
     for (const s of SAVES_STORES) {
-      const now = await this.store.read(s);
+      let now: Awaited<ReturnType<SavesStore['read']>>;
+      try { now = await this.store.read(s); } catch { continue; }   // the browser closed the database: the write's `refused` still answers
       const was = this.lists.get(s);
       if (!was || was.generation !== now.generation || was.text !== now.text) changed = true;
       this.lists.set(s, now);
     }
     return changed;
+  }
+
+  /** Everything the lists hold in the store now (`SavesStore.everyText`); null when any was not truly read, or the lists are not open for writing. */
+  async everyText(): Promise<string[] | null> {
+    const local = this.legacy.get(FORGE_LAYOUT_ON_HIDE_KEY);   // read first: taken in meanwhile, its list names it
+    const texts = this.opened === 'ready' ? await this.store.everyText() : null;
+    return texts && local ? [...texts, local] : texts;
   }
 
   /** The lists as last read, keyed by their settings keys, for the pure readers of `./saves`. Its `set` is refused. */

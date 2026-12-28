@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { EffectCondition, EffectOp, EffectProgram } from '@s2u/scene';
+import { GAME_FRAME_DT, type EffectCondition, type EffectOp, type EffectProgram } from '@s2u/scene';
 import { EffectRun, isForgeScriptProgram, type EffectHost } from '../src/effectRunner';
 
 /** The zAnim sequencer the effects run on (socomlegacy/docs/research/89 §1): control flow, waits, loops, timed commands. */
@@ -196,13 +196,21 @@ describe('the effect sequencer', () => {
     expect(run.finished).toBe(true);
   });
 
-  it('WAIT n frames resumes n ticks later', () => {
+  it('WAIT n frames resumes n game frames later (H494: the original\'s frame, not the runner\'s tick)', () => {
     const h = host();
     const run = new EffectRun(program({ ops: [{ op: 'wait', seconds: 0, range: 0, frames: 1 }, mark(1)] }), h);
     run.update(0);
     expect(h.log).toEqual([]);
-    run.update(1 / 60);
+    run.update(GAME_FRAME_DT);
     expect(h.log).toEqual(['m1']);
+    // at 60 Hz one game frame (0.0334 s) is reached on the third tick after the begin's (2/60 s falls short)
+    const h60 = host();
+    const at60 = new EffectRun(program({ ops: [{ op: 'wait', seconds: 0, range: 0, frames: 1 }, mark(1)] }), h60);
+    at60.update(0);
+    at60.update(1 / 60); at60.update(1 / 60);
+    expect(h60.log).toEqual([]);
+    at60.update(1 / 60);
+    expect(h60.log).toEqual(['m1']);
   });
 
   it('a LOOP forever repeats its sequence once a tick until another sequence stops it', () => {
@@ -389,6 +397,32 @@ describe('the effect sequencer', () => {
     run.paused = false;
     run.update(1.1);
     expect(h.log).toEqual(['m1']);
+  });
+
+  it('CALL_SEQUENCE on the sequence that makes the call does nothing (it is already running): it goes on, and ends', () => {
+    const h = host();
+    const run = new EffectRun({
+      name: 'run', root: 0, flags: 0, nodes: ['NA'],
+      sequences: [{ name: 'run', activation: 1, ops: [{ op: 'wait', seconds: 1, range: 0, frames: null }, mark(1), { op: 'callSequence', sequence: 'run' }, mark(2)] }],
+    }, h);
+    for (let i = 0; i < 40; i++) run.update(0.1);
+    expect(h.log).toEqual(['m1', 'm2']);
+    expect(run.finished).toBe(true);
+  });
+
+  it('two sequences of one name: the caller goes on, the other starts from its top', () => {
+    const h = host();
+    const run = new EffectRun({
+      name: 'pair', root: 0, flags: 0, nodes: ['NA'],
+      sequences: [
+        { name: 'a', activation: 1, ops: [{ op: 'callSequence', sequence: 'a' }, mark(1)] },
+        { name: 'a', activation: 2, ops: [mark(2)] },
+      ],
+    }, h);
+    run.update(0.1);
+    run.update(0.1);
+    expect(h.log).toEqual(['m1', 'm2']);
+    expect(run.finished).toBe(true);
   });
 
   describe('research 448: an activation-2 sequence runs only when started by name (FUN_00269b00)', () => {

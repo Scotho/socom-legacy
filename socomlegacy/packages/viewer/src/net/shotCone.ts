@@ -1,10 +1,11 @@
-import { GAME_FRAME_DT, SEAL_TUNING, segmentHit, surfaceMaterial, UNITS_PER_METRE, type Grid, type SurfaceMaterial, type WeaponRecord, type WeaponStance, type WeaponStanceName } from '@s2u/scene';
+import { GAME_FRAME_DT, segmentHit, surfaceMaterial, UNITS_PER_METRE, type Grid, type SurfaceMaterial, type WeaponRecord, type WeaponStance, type WeaponStanceName } from '@s2u/scene';
 import { Accuracy, depthRatio, lookRates, tangentPerPixel, type AccuracyInput, type AccuracySave, type Cone, type ItemReticle } from '../accuracy';
 import { aimHitKept, aimQueryAdmits } from './aimQuery';
 import {
-  CAM_BACK, CAM_FAR, CAM_MARGIN, cameraPass, isPeekCameraSurface, LEAD_DOWN, LEAD_PROBE, localCamera, lookHeight, newPassState, proneEyeTerms, scopeEye, toWorld,
+  CAM_BACK, CAM_FAR, CAM_HOLD, CAM_MARGIN, cameraPass, isPeekCameraSurface, LEAD_DOWN, LEAD_PROBE, localCamera, lookHeight, newPassState, proneEyeTerms, scopeEye, toWorld,
+  type PassState,
 } from '../cameraRig';
-import { pitchStickOf } from '../look';
+import { pitchStickOf, turnStickOf, type MountRates } from '../look';
 import { repitchToward } from '../headRepitch';
 import type { RepitchExpect } from './lookGate';
 import { ACTION_SECONDS, isCameraClassSurface, rootY, SCOPED_STICK, type Stance } from '../mover';
@@ -33,8 +34,7 @@ import { shortTurn, wrapYaw } from '../yaw';
  *    In the scope's view it is the head (`headPoint`: `scopeEye`, `FUN_0029ae50`).
  * 2. **The aim is inside the cone.** The look is the line from that eye to `FUN_00297410`'s far point, `CAM_FAR` along
  *    the pitched look from the target (the scope's: straight ahead); the aim's tangents about it (`coneCoords`, the
- *    inverse of `perturb`) must fall inside the cone -- the knock's offset plus or minus the bloom's radius, or, scoped,
- *    anywhere inside the sway's limits (not the sway's point: `CONE_SWAY_BOX_ADAPTATION`).
+ *    inverse of `perturb`) must fall inside the cone -- the knock's offset plus or minus the bloom's radius, or, scoped as `CONE_SWAY_BOX_ADAPTATION` says.
  * 3. **The round goes where the eye aimed.** The round's segment passes through the eye's ray ahead of both (the page
  *    aims the muzzle at the point the eye's ray meets: `./fire` `tryFire`).
  *
@@ -42,7 +42,7 @@ import { shortTurn, wrapYaw } from '../yaw';
  * look. The cone is then the original's at the firepoint (`FUN_005aa6e0`, `FUN_00592260`: the round's `dir` about the line
  * `from` -> `at`, the offsets x 1 / f, `FUN_005bd100`), f the depth ratio from the claim (`claimDepth`), which the room's
  * kit also caps the climb by (`round`). What the room checks of `at` -- on the look within `AT_SLACK_ADAPTATION`, no
- * farther than its own first hit along it, the look itself bare -- is a BROWSER ADAPTATION (our wire, our anti-cheat), in
+ * farther than its own first hit along it, the look itself bare -- is a BROWSER ADAPTATION, in
  * place of 2's aim cone and of 3 for such a round. A round without `at` (the eye's own) is judged by 1-3 as before.
  *
  * The tolerances, each named: the page draws between two ticks and its mouse look runs a frame ahead of the command
@@ -68,21 +68,15 @@ export const CONE_SLACK_PX_PLACEHOLDER = 2;
  * The cone's slack in reticle pixels for a stance record: `CONE_SLACK_PX_PLACEHOLDER` plus one game frame of the
  * knock's return, `ReticuleKnockReturn x GAME_FRAME_DT` (`FUN_005c2670`: research 84 section 4, research 181 X1). The
  * page's `Accuracy` runs on its frames and the room's on 60 Hz commands, both continuously since MISSION R8 (they
- * stepped in separate `GameFrameAccumulator`s under PF-02). A round leaves after the page's `gunFrame`, tagged with
- * the last command `walk.frame` sent, so the page stands at most its part-tick (under 1/60 s) past the room: the
- * per-second laws put at most a tick between them (1.17 px of the M4A1's knock return; measured at most 0.39 px at
- * 144 Hz page frames, 0 at 30 Hz, research 208 section 9). The slack is kept unchanged (PF.R9) as the bound; the
- * honest-rounds test (`shotCone.test.ts`, "the page's own frames at 144 and 30 Hz ...") refuses none. The M4A1
- * standing is 2 + 2.34 = 4.34. Under PF-02's per-frame kits it was the smallest simple bound over every honest case
- * found (worst 3.18 px, at a round every 2 commands; at most 1.40 px at cadences the fire rate allows): the size's own
- * frame step is not added, for the room's strictness (research 169; the controller's ruling on the PF-02 review).
+ * stepped in separate `GameFrameAccumulator`s under PF-02). (The rest of this note is not published.)
  */
 export function coneSlackPx(s: Pick<WeaponStance, 'knockReturn'>): number {
   return CONE_SLACK_PX_PLACEHOLDER + s.knockReturn * GAME_FRAME_DT;
 }
 /**
  * Units the body's posed root (the clips', which the page's camera stands on: `PlayerCamera`'s header) may stand off the
- * stance's measured root the server has (`./mover` `rootY`): the standing jump lifts it 3.6 (10.5 to 15.1).
+ * root the server's frame has. A server tolerance, no original.
+ *
  */
 export const ROOT_POSE_SLACK_PLACEHOLDER = 4;
 /**
@@ -95,35 +89,88 @@ export const ROOT_POSE_SLACK_PLACEHOLDER = 4;
  * the controller's ruling, 2026-11-11) whenever the posed root stands above the crouch root, so the ease back to the
  * crouch idle after the clip is covered (shadow's capture of the original, r0004, 3/3: the root eases 11.258 -> 5.504
  * over frames 30-44 with the stance kept; research 80 s7); its reach: the crouch walk's root (5.50-9.33) and a stance
- * change into the crouch too, as the page's camera stands on them. The standing body keeps the stance's measured root,
- * which `ROOT_POSE_SLACK_PLACEHOLDER` was sized to cover (10.51..15.08 within 11.484 +- 4), so its verdicts are today's.
- * 'every' would carry the posed root on the standing jump too (the page's camera does, but the slack already holds it).
- * Settles with the room's root slack re-sized against the posed root on every body (the slack is the page's own
- * tolerance, no original).
+ * change into the crouch too, as the page's camera stands on them. The standing body kept the stance's measured root,
+ * which `ROOT_POSE_SLACK_PLACEHOLDER` was sized to cover (10.51..15.08 within 11.484 +- 4), until STAND-AIM-ROOT
+ * (2026-12-19, `STAND_AIM_ROOT_READING`): a standing body now stands on its posed root whatever it plays, the standing
+ * jump with it, so this constant speaks for the crouch alone ('every' is spent: it named the standing jump).
+ * 
  */
 export const JUMP_AIM_ROOT_BODIES_READING: 'crouched' | 'every' = 'crouched';
 
 /**
+ * STAND-AIM-ROOT (lane EYE, 2026-12-19; reading, pending review; an unpublished note): a STANDING body's aim frame stands
+ * on its posed skeleton root whatever it plays (`aimRoot`), as a prone body's does since LATER 661 -- the room's
+ * `HitPoser`'s (`Room.aimRootOf`), the page's own animator's (`WalkMode.startBody`). The original's camera reads the
+ * posed root in every stance (`FUN_0029a950` D:L142448-142487 through `FUN_002869d0` on the actor's root node), and the
+ * page's camera rides its animator's (`../play` `setPosedRoot`, `../walk` `cameraTick`). 'stance' was the rule to
+ * v0.4.44: the stance's measured 11.484 with `ROOT_POSE_SLACK_PLACEHOLDER`'s 4 u, sized for the standing jump alone
+ * (10.51..15.08). A standing body's other clips pose the root past it -- a hard landing, a flinch over a get-up, a quick stance chain's blend -- and the rounds of those ticks were refused. The slack stays: it
+ * now covers only the page's animator against the room's poser (the page's steps once a drawn frame, the room's once a
+ * tick, `JUMP_AIM_ROOT_CLOCK_READING`). A standing body with no poser (no motion) keeps the stance's root, as before.
+ * `JUMP_AIM_ROOT_BODIES_READING`'s 'crouched' now speaks for the crouch alone: the standing jump is inside this rule.
+ * A still crouch was kept on its measured root by the controller's ruling of 2026-11-11 (a matter of that task's
+ * scope: its idles pose at or under it, inside the slack); the main controller's ruling of 2026-12-19 took the exception
+ * out (`aimRoot`), once the page's camera and the room's frame pose one idle (`../locomotion` `CROUCH_IDLE_DRAW_ADAPTATION`).
+ * Its readers are the CAMERA's, which carry a slack: `rigOf`, `headPoint`, `eyeFits`, `reproducedEye`, `heldEye` and
+ * `track` here, and the hostage order's eye (`room.ts` `orderPickTrusted`: the room's own head, no page twin); a bot's
+ * claim is built from the room's own frame and still agrees with it. The START BODY does not move with it:
+ * `START_BODY_STAND_ROOT_READING`.
+ */
+export const STAND_AIM_ROOT_READING: 'posed' | 'stance' = 'posed';
+
+/**
+ * STAND-AIM-ROOT, the second reader's F1 (the main controller's ruling, 2026-12-19; reading, pending review; an unpublished note): the root a STANDING body's START BODY stands on -- 'stance', the stance's measured root, as to v0.4.44,
+ * on the page (`../walk` `WalkMode.startBody`) and in the room (`room.ts` `startBody`, and each frame's `startRoot`)
+ * alike. The start body's readers are strict, with no slack: the start lines (`./startLine` `startLines`,
+ * `startRefused`'s wall test), the C4 reach's hip (`hipPoint`: `C4_HIP_REACH_SQ`, strict), the switch press's head, a
+ * placing's and a throw's start. On the posed root the page would read its own animator's and the room its poser's, a
+ * tick older: a standing body stopping from a run, planting at the reach's edge, got the page's prompt and the room's
+ * refusal. On the stance's root both ends read one constant. 'posed' waits for the page's camera and start body to
+ * stand on a tick-clocked pose of its own body (the same number as the room's by construction), and moves then for
+ * both ends at once. A prone body's start body and a crouched jumper's are as before (LATER 661, JUMP-AIM-ROOT).
+ */
+export const START_BODY_STAND_ROOT_READING: 'stance' | 'posed' = 'stance';
+
+/**
  * JUMP-AIM-ROOT: the root a command's aim frame stands its camera on (`AimMover.moveRoot`; the room's `Room.aimRootOf`,
- * the page's `WalkMode.startBody`): a traversal move's own (`Traversal.rootY`) first, as before; else, for a body
+ * the page's `WalkMode.startBody`): for the START BODY a traversal move's own (`Traversal.rootY`) first, as before,
+ * and for the CAMERA's frame the posed root first with the move's own behind it (2026-12-19); else, for a body
  * `JUMP_AIM_ROOT_BODIES_READING` names, the posed root `posed` gives -- the room's `HitPoser` (the page's `Animator` on the
  * room's snapshot of the body, HIT-POSE's A = B), the page's own `Play` animator (`setPosedRoot`) -- for a crouched body
- * in the jump action, or whose posed root stands above the crouch root (`rootY('crouch')`; the crouch idles pose at or
- * under it: 5.5039, 5.0313, 4.7070, so a still crouch is today's). The root is the clips' own, so the eye rises only as
+ * whatever it plays (the main controller's ruling, 2026-12-19; reading, pending review): the jump, the crouch walk, and
+ * a still crouch on its idle's own root (5.5039, 5.0313 or 4.7070: the three idles of `../locomotion` `CROUCH_IDLES`,
+ * one idle on both ends by `CROUCH_IDLE_DRAW_ADAPTATION`). To 2026-12-19 a crouched body took it only in the jump or
+ * above the crouch root (`rootY('crouch')`), a still crouch standing on the stance's measured 5.504 with the slack --
+ * JUMP-AIM-ROOT's scope of 2026-11-11, not a measured value. The root is the clips' own, so the eye rises only as
  * far as their root plus the slack (`seal_jump`'s 15.08 at most). A PRONE body (LATER 661, 2026-11-18; reading, pending
  * review) takes the posed root whatever it plays: `FUN_0029a950` (D:L142448-142487) reads the skeleton root's posed height
  * (`FUN_002869d0` on the actor's root node) for every stance, so the crawl's 2.289 and the strafes' 1.602 / 1.863 stand
  * the eye where the page's camera stands it (`WalkMode.setPosedRoot`), not on `PRONE_ROOT` 2.168 (up to 0.566 u off).
+ * A STANDING body (`STAND_AIM_ROOT_READING` 'posed', 2026-12-19) takes the posed root the same way -- for the CAMERA's
+ * frame. `stand` 'stance' is the START BODY's rule (`START_BODY_STAND_ROOT_READING`): a standing body on the stance's
+ * root, as to v0.4.44, and a still crouch on the stance's too (its start body did not move with the camera's frame on
+ * 2026-12-19: the start lines, the C4 reach's hip and a throw's start read it strictly, and they move for a standing
+ * and a crouched body together, when that reading does).
  * Else null (the stance's measured root stands in); `posed` null or not finite (no motion, no poser): null.
  */
-export function aimRoot(moveRoot: number | null, body: { action: string | null; posture: Stance }, posed: () => number | null): number | null {
-  if (moveRoot !== null) return moveRoot;
-  if (body.posture === 'prone') {                                // LATER 661: FUN_0029a950 stands the eye on the posed root
+export function aimRoot(moveRoot: number | null, body: { action: string | null; posture: Stance }, posed: () => number | null,
+  stand: 'posed' | 'stance' = STAND_AIM_ROOT_READING): number | null {
+  // The CAMERA's frame (2026-12-19; the main controller's choice between readings; reading, pending review): the posed
+  // root first, whatever the body plays or climbs -- `FUN_0029a950` reads the posed root (D:L142448-142487 through
+  // `FUN_002869d0`), and the page's camera stands in this order (`../walk` `cameraTick`: posed, else the move's, else
+  // the stance's). A move's own root only with no pose on hand. Measured on a ladder (match
+  // `test/hitPoseClimbRewind.test.ts`): the move's own root 0.066 u off the posed one in the mount, 0.035 u on the
+  // rungs, 0.336 u in the top-out. The START BODY (`stand` 'stance') keeps a move's own root first, as to v0.4.44.
+  if (stand === 'posed') {
     const r = posed();
-    return r !== null && Number.isFinite(r) ? r : null;
+    return r !== null && Number.isFinite(r) ? r : moveRoot;
   }
+  // The START BODY's rule from here (`stand` 'stance'), as to v0.4.44: a move's own root first; a prone body's posed
+  // root (LATER 661); a standing body on the stance's (null); a crouched body's posed root in the jump or above the
+  // crouch's root, a still crouch on the stance's (null).
+  if (moveRoot !== null) return moveRoot;
   const crouched = body.posture === 'crouch';
-  if (!crouched && !(JUMP_AIM_ROOT_BODIES_READING === 'every' && body.action === 'jump')) return null;
+  if (body.posture !== 'prone' && !crouched && !(JUMP_AIM_ROOT_BODIES_READING === 'every' && body.action === 'jump')) return null;
   const r = posed();
   if (r === null || !Number.isFinite(r)) return null;
   return !crouched || body.action === 'jump' || r > rootY('crouch') ? r : null;
@@ -150,23 +197,21 @@ export function stanceChangeTicks(from: Stance, to: Stance): number {
  * is a mover reading, not a measurement).
  */
 export const STANCE_REVERSE_TICKS_READING = 'same as forward';
+/**
+ * STANCE-CHAIN: the longest of the three transitions, in ticks (stand <-> prone's 57): how long a posture left is kept
+ * (`ShotCone.changes`). A function, not a constant: the lengths are `../mover`'s, read when asked.
+ */
+export function stanceChangeTicksMax(): number {
+  return Math.max(stanceChangeTicks('stand', 'crouch'), stanceChangeTicks('crouch', 'prone'), stanceChangeTicks('stand', 'prone'));
+}
 /** How near the round's segment must pass the eye's ray: numeric only (both are sent as JSON doubles). */
 export const BIND_EPSILON = 0.01;
 /**
- * HX-OBEY (`ORDER_EYE_TRUST_READING`; `ShotCone.eyeFitsOrder`): how far an order's eye may stand off the camera's real
- * locus -- the pass's four side probes push the eye at most `CAM_MARGIN` across and up (`CAM_MARGIN` x sqrt 2 on the
- * diagonal) and the locus is swept in 1 u steps (half a step more), plus `BIND_EPSILON`: 1.57 u. A bound that much
- * wider than the camera's locus, never the locus itself.
+ * HX-OBEY (`ORDER_EYE_BOUND_READING`; `ShotCone.eyeFitsOrder`): a server tolerance for an order's eye, no original.
  */
 export const ORDER_EYE_BOUND = CAM_MARGIN * Math.SQRT2 + 0.5 + BIND_EPSILON;
 /**
- * LATER 139: what an honest aim line of THE PAGE may stand off a swept look line beyond the eye's own bound. The page's
- * pass shifts the eye (`FUN_0029bf70`'s side probes, at most `CAM_MARGIN` x sqrt 2), and the page casts from that eye
- * toward `FUN_00297410`'s far point, `CAM_FAR` (1000) along the pitched look from the target (`walk.ts` `fireAim`,
- * `matchThrow.ts`) -- seen along the look, the far point lands on the target, so every point of the page's line lies
- * between the shifted eye and the target: within the shift of the swept segment, with no angular term; and the wire's
- * look quantisation (a yaw half-step of 0.00275 deg, a pitch half-step of 0.005 deg) moves a point 40 u out by under
- * 0.004 u. 0.05 holds that with room. NOT the original's: it aims from the eye toward the moved target
+ * LATER 139: a server tolerance beside the original's own line, no game value. NOT the original's: it aims from the eye toward the moved target
  * (`FUN_0029bc90` D:L143105, `FUN_005aa6e0` D:L464110-464123), so after a side shift s its line parts from the look by
  * s/d (d the eye-to-target distance, at least 0.75). LATER 305 took the page's aim to parity and, rather than an s x/d
  * term here, added the original's own line beside this rule: a page eye the room reproduces, through the moved target
@@ -174,40 +219,21 @@ export const ORDER_EYE_BOUND = CAM_MARGIN * Math.SQRT2 + 0.5 + BIND_EPSILON;
  */
 export const C4_LOOK_EPSILON = 0.05;
 /**
- * LATER 139 (research 210's ledger): how far across the look a named C4 or SWITCH point may lie from the camera's swept
- * locus at a command and still be the camera's aim (`lookFitsPoint`): the eye's bound (`ORDER_EYE_BOUND`) and
- * `C4_LOOK_EPSILON`. A reading of the rig; what settles it is honest page picks measured against the room's swept lines
- * over a drifting clip, the lead probe, the posed root and a peek.
+ * LATER 139 (research 210's ledger): a server tolerance for a named C4 or SWITCH point (`lookFitsPoint`); open.
  */
 export const C4_LOOK_BOUND_PLACEHOLDER = ORDER_EYE_BOUND + C4_LOOK_EPSILON;
 /**
- * LATER 305 (research 210 §9.1's ledger): how far a named C4 or SWITCH point may lie across the original's line -- the
- * page's validated eye through the frame's moved target (`lookFitsPoint` with an eye) -- and still be its aim: 0.05 u,
- * `C4_LOOK_EPSILON`'s room for the wire's look quantisation (under 0.004 u at 40 u) and the struck point's float
- * rounding. What settles it: honest page picks at a side-shifted, pulled-in eye measured against the room's swept rays.
+ * LATER 305 (research 210 §9.1's ledger): a server tolerance on the original's own line (`lookFitsPoint` with an eye); open.
  */
 export const C4_VIEW_LINE_PLACEHOLDER = C4_LOOK_EPSILON;
 /**
- * LATER 305 (research 84 §19's ledger): how far a claimed eye may stand from the eye the room reproduces for a cell of the
- * target's uncertainty -- the original's pass (`cameraPass`, `FUN_0029bf70`, the very function the page runs, at its
- * defaults) from that cell's goal eye toward its moved target -- beyond the cell's own spread (its half-diagonal, added
- * where it is used), and still be that camera's eye: 0.1 u, float residue between the page's and the room's arithmetic.
- * The residual steer it leaves a forger (the gameplay seat's read): the look turns at most atan((0.1 + half) / the eye's
- * distance to the moved target) -- about 1.6 degrees at 28 u with a 1 u cell, more on a close pull-in -- against LATER
- * 305's probe's 5-60 degrees before. What settles it: honest page eyes over a drifting clip, a peek and the posed root,
- * measured against the room's -- and the pass is not continuous across a cell (a wall's pull-in starting inside one can
- * put an honest eye at its edge past this of the eye reproduced at its middle: that claim gets the floor's verdict, so
- * honest view-line acceptances lost there are the cost to measure).
+ * LATER 305 (research 84 §19's ledger): a server tolerance on the original's pass (`cameraPass`, `FUN_0029bf70`); open.
+ * (The rest of this note is not published.)
  */
 export const VIEW_EYE_REPRO_PLACEHOLDER = 0.1;
 /**
  * LATER 305 (`VIEW_PASS_CAP_ADAPTATION`; a server budget, no original: the console reproduces nothing): the most passes
- * (`cameraPass`) one claim's view-line rule runs, the cells taken nearest the nominal state first; past it the claim has
- * the far-point rule's verdict alone. Measured (a scratch probe, 2026-10-22): uncapped, a flood of near-miss claims that
- * pass the cheap bound at -70, prone just after a stance change (rootSlack 13.3, the lead on), cost 0.63 ms a claim --
- * 25 ms of the room's time a second for one connection at the text rate's cap (40 a second); capped at 24 (with the sweep
- * stopping once the budget is spent), 0.13-0.15 ms a claim -- about 6 ms a second per connection at that cap; an honest
- * claim 0.005-0.012 ms, against main's far-point check's 0.007.
+ * (`cameraPass`) one claim's view-line rule runs, the cells taken nearest the nominal state first. (The rest of this note is not published.)
  */
 export const VIEW_PASS_CAP_ADAPTATION = 24;
 /**
@@ -221,12 +247,7 @@ const DEG = Math.PI / 180;
 
 /**
  * CONE_SCOPE_LEVEL_READING (LATER 476's review, F1): the room's cone takes the look scale `lookScaleOf` gives the command
- * -- the scope bit and the binoculars bit, never the scope's level: the command carries no view state past 5, so a
- * scoped command is taken at the scope's LEAST magnification (`ZoomMode[1]`). On the M40A1's [1.5, 6, 12] at state 6
- * the page inverts 1/12 and the room 1/6: RECRUIT's full pitch push is 0.65 on the page, 0.325 in the room's cone.
- * Settled by the level on the wire, or the room tracking the zoom steps from the scope's own presses. P13 (the sweep's
- * AR-8): no verdict reads it while `CONE_SWAY_BOX_ADAPTATION` stands -- a scoped command's exertion feeds no check; it
- * goes live with that box's build (LATER 640), which settles it in the same change.
+ * -- the scope bit and the binoculars bit, never the scope's level: the command carries no view state past 5. 
  */
 export const CONE_SCOPE_LEVEL_READING = "the scope's least magnification: the command carries no level" as const;
 
@@ -235,14 +256,8 @@ export const CONE_SCOPE_LEVEL_READING = "the scope's least magnification: the co
  * server): the camera scale the room's cone caps a scoped command's round by. The page's `Accuracy.round` caps the knock at
  * `ReticuleKnockMax` x the running magnification (`cam+0x474`, `FUN_005c3360` D:L477762-477795;
  * `SCOPED_SECOND_ROUND_CAP_SCALE_READING`), at most the scope's level; the command carries the scope bit, not the level or
- * the running factor (`CONE_SCOPE_LEVEL_READING`), so the room takes the weapon's greatest `ZoomMode` -- never under the
- * page's cap on the dropping round, and its box spans the offset to 0, so the page's knock stays inside. Unscoped commands
- * keep 1. The real bounds (the re-review's N2, N3): the round after the drop carries no Scope bit (scale 1) while the
- * page's magnification still runs out (about 1.99 at the M4A1 SD's next round), so the room's cap can be the tighter
- * there -- about 0.5 px on the SD standing, inside the cone's slack (other scoped automatics not computed); and a forged
- * page that keeps the Scope bit set gets every round from the second at view 5 under the wide cap (the SD's offset toward
- * -135, about -128 by 30 rounds, against -45), the first unscoped frame's box spanning that offset for one round. Scaling
- * only the dropping round is the same rule (every scoped round from the second drops). Research 84 s11.
+ * the running factor (`CONE_SCOPE_LEVEL_READING`): a server tolerance. Unscoped commands
+ * keep 1. Research 84 s11.
  */
 export const ROOM_SCOPED_ROUND_CAP_ADAPTATION = "the scope's greatest magnification" as const;
 
@@ -252,21 +267,13 @@ function roomRoundScale(weapon: WeaponRecord, zoom: number): number {
 }
 
 /**
- * CONE_SWAY_BOX_ADAPTATION (P13, the online-parity sweep's AR-1; an adaptation -- the room's trust, no original: the game
- * has no server, research 91 §15): a scoped round's claim is checked against the whole box of the sway's limits, never the
- * sway's point. The page's scoped round leaves at the point (`FUN_005bd100` D:L474217-474226: radius 0, the offsets
- * `(-sway x, -sway y)`; research 84 §8), swinging inside +-`SniperDistLimit` x (0.8 x the exertion + 0.2, `Accuracy.swayLimit`) and divided by
- * the magnification (research 84 §17); the room's frame takes +-`SniperDistLimit` at the most exertion (`AimMover.sway`,
- * the exertion 1) at magnification 1 (`coneBox`), so a forged page may place a scoped round anywhere in that box -- at
- * least three times an honest round's reach at a 3x scope, and up to about eight at a low exertion (3 / 0.36: the sway
- * steps only while the exertion is over 0.2, `FUN_005b9280` D:L472139, so its limits never close below 0.36 of the
- * box). Honest play is untouched. Dead weight under it: the room's exertion, its
- * `enterView` at the scope's edge and the set-change raise move nothing the scoped check reads. The build (LATER 640):
- * the scoped claim against the sway's point over the window, plus or minus a named slack divided by `lookScaleOf`, bound
- * by honest rounds at 30, 60 and 144 page frames a second; with it the set-change raise and `enterRaises`, and
- * `CONE_SCOPE_LEVEL_READING` (the scope's level) goes live (AR-8). Research 91 §16.
+ * CONE_SWAY_BOX_ADAPTATION (P13, the online-parity sweep's AR-1; an adaptation, no original: the game has no server,
+ * research 91 §15): a scoped round's frame in the room (`coneBox`). The original's scoped round leaves at the sway's
+ * point (`FUN_005bd100` D:L474217-474226: radius 0, the offsets `(-sway x, -sway y)`; research 84 §8), swinging inside
+ * +-`SniperDistLimit` x (0.8 x the exertion + 0.2, `Accuracy.swayLimit`; it steps only while the exertion is over 0.2,
+ * `FUN_005b9280` D:L472139) and divided by the magnification (research 84 §17). LATER 640; research 91 §16.
  */
-export const CONE_SWAY_BOX_ADAPTATION = 'the scoped claim inside the full sway limits at the most exertion, never the sway point' as const;
+export const CONE_SWAY_BOX_ADAPTATION = "a scoped round's frame in the room (`coneBox`)" as const;
 
 /** What the server's mover says about the body at a command (after it ran). */
 export interface AimMover {
@@ -288,6 +295,8 @@ export interface AimMover {
   stance?: Stance;
   /** The move's root (`Traversal.rootY`), or null: the stance's measured root stands in. */
   moveRoot: number | null;
+  /** `START_BODY_STAND_ROOT_READING`: the START BODY's root at this command (`aimRoot` with the start body's rule); absent, `moveRoot`. */
+  startRoot?: number | null;
   /** The peek value (`Traversal.peek`, -1 left .. 1 right). */
   peek: number;
   /**
@@ -335,12 +344,31 @@ export interface AimMover {
   /** LATER 220: the walker's terms of the prompts' common gate after the command (`Walker.gateTop`). Absent: none. */
   gate?: GateTop | null;
   /**
+   * R4-LADDER (research 389 s4): the body on a ladder after the command (`../traversal` `onLadder`, r4 0x554630's phases):
+   * r0004's door ask is refused there (`FUN_00599b40` D4:L493575-493576; match `room.ts`). Absent: off.
+   */
+  ladder?: boolean;
+  /**
+   * R4-LADDER head 2: a ladder request waiting after the command (`../traversal` `Traversal.climbAsked`, `+0x1334` at 1 or
+   * more): r0004's door ask is refused then, online (`FUN_00599b40` D4:L493577; match `room.ts`). Absent: none.
+   */
+  climbAsked?: boolean;
+  /**
    * LATER 476: the command's look scale (`./lookGate` `lookScaleOf`: the binoculars' 0.133, a scope's 1 / its least zoom,
    * else 1), which the exertion's pitch throttle inverts as the page's does (`../look` `pitchStickInView`; `FUN_005be660`
    * D:L453807-453812, the 0.2 at D:L453813-453816). Absent: 1. The room's is the command's (`CONE_SCOPE_LEVEL_READING`).
    */
   lookScale?: number;
+  /** The held turret's rates, which the exertion's turn and pitch throttles are taken back by (`../look` `MountRates`). Absent: on foot. */
+  mountRates?: MountRates;
 }
+
+/**
+ * LATER 3163 (the room's TRADE_BODY_STEP_ADAPTATION, `room.ts` `tradeBlend`): a traded round's own blend for `check` and
+ * `eyeLocus` -- its command's frame (`cur`: the stored frame `check` is asked at, with that command's look and the body the
+ * room's copy stepped there) and the frames of the commands either side, in order, `cur` among them (`near`).
+ */
+export interface TradeBlend { cur: AimFrame; near: readonly AimFrame[] }
 
 /** One command as the cone saw it. */
 export interface AimFrame {
@@ -357,6 +385,12 @@ export interface AimFrame {
   airborne: boolean;
   posture: Stance;
   moveRoot: number | null;
+  /**
+   * `START_BODY_STAND_ROOT_READING`: the root the START BODY stands on at this command (`AimMover.startRoot`) -- what the
+   * room's start checks read of a frame (`room.ts` `startRefused`), where the camera's readers take `moveRoot`. Absent:
+   * `moveRoot`.
+   */
+  startRoot?: number | null;
   peek: number;
   /** LATER 1178 (ii): the held lean at the command (`Traversal.peeking`); 0 when not given. */
   peeking: number;
@@ -391,6 +425,10 @@ export interface AimFrame {
   turret?: number | null;
   /** LATER 220: the walker's terms of the prompts' common gate after this command (`AimMover.gate`), or null. */
   gate?: GateTop | null;
+  /** R4-LADDER: on a ladder after this command (`AimMover.ladder`); absent: off. */
+  ladder?: boolean;
+  /** R4-LADDER head 2: a ladder request waiting after this command (`AimMover.climbAsked`); absent: none. */
+  climbAsked?: boolean;
   /** `Button.Aim`: the scope's view -- the eye is the head. */
   lens: boolean;
   /** `Button.Scope`: view state 4 and up -- the cone is the sway's point (`Accuracy.cone`). */
@@ -411,6 +449,13 @@ export interface AimFrame {
   sway: [number, number];
   /** The root's uncertainty at this command (units). */
   rootSlack: number;
+  /**
+   * HELD-BOOM-LOOK: the distance the room's own pass stands at after this command (`ShotCone.tick`: `cameraPass`'s
+   * `PassState.dist`, stepped a command at a time on the room's hull as the page steps its own a logic tick at a time) --
+   * the distance this frame's held eye is laid at (`heldFloor`, `viewLineFits`), the claim's own never. Absent: no hull
+   * at the command, so no held eye is reproduced for it.
+   */
+  boom?: number;
 }
 
 /**
@@ -422,49 +467,43 @@ export interface ShotClaim { eye: readonly number[]; aim: readonly number[]; fro
 
 /** `'at'` (LATER 1141): the claim's aim point is off its look, behind the eye, or past the room's first hit along it. */
 export type ShotVerdict = null | 'stale' | 'eye' | 'cone' | 'bind' | 'at';
+/**
+ * REFUSAL-CONE-BOX (LATER 3141; an ADAPTATION, the refusal log's instrument -- no original, decides nothing): the cone a
+ * claim was judged by, as `ShotCone.coneReading` reads it again (tangents throughout).
+ */
+export interface ConeReading {
+  line: 'at' | 'look';
+  k: number; f: number | null;
+  box: [number, number, number, number]; slack: number;
+  cone: [number, number, number];
+  ab: [number, number] | null; abSlack: number;
+  out: [number, number] | null;
+  bare: boolean | null;
+}
 
 /**
- * LATER 1141 (protocol 19; a BROWSER ADAPTATION -- our wire and our anti-cheat, no original): units the claimed aim point
+ * LATER 1141 (protocol 19; a BROWSER ADAPTATION, no original): units the claimed aim point
  * `at` may stand off the claimed look's line, and short of the room's first kept hit along it, and still be the page's.
- * Basis (research 441, "the room's checks"): the page puts `at` ON its look -- `eye + look x t`, t the eye ray's hit, a
- * body's distance or its reach (`../fire` `ray`) -- and sends `eye`, `aim` and `at` as JSON doubles, so the two stand
- * apart by rounding alone (~1e-12 at these sizes); the room's first hit is the page's own query (`aimQueryAdmits` 'eye'
- * with `aimHitKept`, the map's materials) on the same hull, met at the same point to rounding. A twentieth of a unit
- * is far above both and far below anything a moved aim point gains.
  */
 export const AT_SLACK_ADAPTATION = 0.05;
 
 /**
- * LATER 1141, the main controller's ruling on the review's F2 (a product-track call, logged for the owner; a BROWSER
- * ADAPTATION -- our anti-cheat, no original): units a body's capsule (another player's or a targetable hostage's, as it
+ * LATER 1141, the main controller's ruling on the review's F2 (a BROWSER ADAPTATION, no original): units a body's capsule (another player's or a targetable hostage's, as it
  * stood at the round's rewound tick: `room.ts`, the full review's M1; the hit test's volumes, S-1 (a): `bodyPointDistance`) may stand from a claimed `at`
- * that lies nearer than the room's own hull along the look, and still vouch for it as a body under the reticle. 12 u:
- * the main controller's ruling on the full review's S1 (2026-11-18, logged for the owner; was 30 u, 65 u/s over the 400 ms
- * rewind ceiling plus the slack, before the bodies were rewound). Basis (research 441 s7): the root's pose slack
- * (`ROOT_POSE_SLACK_PLACEHOLDER`, 4) + about 1 u of the history's tick quantisation + about 7 u of drift for a view up to
- * about 100 ms past the seat's rewind cap at the standing run's 65 u/s (W2.R2, the clips' `maxVelocity` 65); a seat lagging
- * further already loses the rewind's fidelity. An `at` no body vouches for is clamped to the hull (`ShotCone.aimPoint`).
+ * that lies nearer than the room's own hull along the look, and still vouch for it as a body under the reticle. (The rest of this note is not published.) An `at` no body vouches for is clamped to the hull (`ShotCone.aimPoint`).
  */
 export const AT_BODY_REACH_ADAPTATION = ROOT_POSE_SLACK_PLACEHOLDER + 1 + 7;
 
 /**
  * LATER 1141, the re-review of F2 (finding 1; a browser adaptation): the nearest the page's eye ray can end with nothing
  * on it -- its reach is `min(max(range, 600), MID + the view state's extension)` (`FUN_005aa6e0` D:L464097-464114,
- * `../fire` `aimReach`, `cameraAimCap`), and the smallest MID on the disc is 550 (MP5, MP82; research 232 s8). The room has
- * no map camera, so an `at` at or past this along the look -- or past the hull's hit, if that is nearer -- is the page's
- * own reach and stands without a body (`ShotCone.aimPoint`); its f is then at least (550 - d_fire) / 550 (0.93 at the
- * port's 39.4), so a forged `at` there widens nothing worth having.
+ * `../fire` `aimReach`, `cameraAimCap`).
  */
 export const AT_OPEN_REACH_ADAPTATION = 550;
 
 /**
  * LATER 1632, the computed bound (an ADAPTATION, the room's own check): degrees a switch's named re-pitch may stand from
- * the room's computation of the original's (`ShotCone.expectRepitch`) and be laid as named. The room's reproduced eye,
- * its reach cap (550 against the page's ~600) and the wire's 0.01 pitch step sit well inside it at range. LATER 1754: the
- * reach's part is bounded, not aligned (the room has no map camera): every disc record reaches at least the page's 600
- * floor, so the page's reach is never under 550, and against any longer one -- an endless reach the worst -- the room's
- * value stands at most 0.78 deg off over every pitch and stance, under half this tolerance (viewer
- * `repitchExpect.test.ts`, `repitchReachRecords.test.ts`).
+ * the room's computation of the original's (`ShotCone.expectRepitch`) and be laid as named. 
  */
 export const REPITCH_TOLERANCE_DEG_ADAPTATION = 2;
 
@@ -594,7 +633,7 @@ function acrossLook(p: readonly number[], a: readonly number[], b: readonly numb
  * raw page value -- the line is the original's: from that eye through the frame's moved target (`viewLineFits`, the
  * round's sweep), and the point counts within `C4_VIEW_LINE_PLACEHOLDER` of it. Without an eye (a page before LATER 305,
  * the 99 s fallback's start) the swept-segment rule above, unchanged. The eye counts only where the room reproduces it
- * (`viewLineFits`: the original's pass on `grid`), so a forged eye beside the target steers nothing.
+ * (`viewLineFits`: the original's pass on `grid`).
  */
 export function lookFitsPoint(blend: readonly AimFrame[], point: readonly number[], eye?: readonly number[], grid?: Grid | null): boolean {
   if (eye) {
@@ -603,7 +642,12 @@ export function lookFitsPoint(blend: readonly AimFrame[], point: readonly number
     if (!(d > 0) || !grid) return false;
     // A distance across the ray at the point, in the tangents `coneCoords` gives (its axes cos(pitch) long).
     const tol = C4_VIEW_LINE_PLACEHOLDER / (d * Math.max(flat, 0.05));
-    return viewLineFits(blend, eye, ray, [-tol, tol, -tol, tol], grid);
+    // HELD-BOOM-LOOK (the review's F2): the fresh rule alone (`held` off). The held try was written for the round's cone
+    // on live rooms' refused rounds; no record shows a C4 plant or a SWITCH press refused for a held camera, and the
+    // room's own eye is asked first for both -- the switch's where the point lies within `C4_LOOK_BOUND_PLACEHOLDER` of
+    // the camera's swept boom (target to past the goal eye, any distance along it: `lookAt`), the plant's re-pick along
+    // the command's look (`room.ts` `plantAimSees`). So these named-point checks keep the verdict they had before it.
+    return viewLineFits(blend, eye, ray, [-tol, tol, -tol, tol], grid, VIEW_PASS_CAP_ADAPTATION, false);
   }
   const pairs = blend.length === 1 ? [[blend[0]!, blend[0]!]] : blend.slice(1).map((b, i) => [blend[i]!, b]);
   for (const [a, b] of pairs as [AimFrame, AimFrame][]) {
@@ -660,22 +704,14 @@ export function coneCoords(look: readonly number[], ray: readonly number[]): [nu
 }
 
 /**
- * SEC-F1 (OT.R98 step 1; product track: a detection statistic with no original -- it decides nothing and changes no
- * game value): a round's offset from its cone's centre as a fraction of the cone's half side -- the Chebyshev distance
- * of its tangents `ab` (`coneCoords`) from the cone's offset, over the radius, held at 1 past the edge: 0 the centre, 1
- * the square's edge (`ShotCone.check`'s box is that square). Null for no cone to measure in (the scope's radius 0).
- * The page's sample is `perturb`'s (`FUN_005bd100` / `FUN_00592260` as `../accuracy` transcribes them): each axis
- * `offset + radius x u|u|`, `u` uniform in [-1, 1), so this reads max(|u1|, |u2|)^2 -- its mean 1/2
- * (`HONEST_CENTRING_MEAN`), a tenth of it under 0.1 -- where a page that sends the centre reads 0.
+ * An instrument of the server's, no original; it changes nothing the game does. (The rest of this note is not published.)
  */
 export function centringOf(ab: readonly [number, number], cone: Cone): number | null {
   if (!(cone.radius > 0)) return null;
   return Math.min(1, Math.max(Math.abs(ab[0] - cone.offsetX), Math.abs(ab[1] - cone.offsetY)) / cone.radius);
 }
 /**
- * SEC-F1: the mean of `centringOf` over the page's own sample: with M = max(|u1|, |u2|), P(M <= m) = m^2, so
- * E[M^2] = integral of m^2 x 2m dm over [0, 1] = 1/2 (its standard deviation sqrt(1/3 - 1/4) = 0.289). Arithmetic on the
- * transcription, not a measurement of pages running (`ShotCone.centring` says how the room's cone stands off the page's).
+ * The mean of `centringOf` over the page's own sample.
  */
 export const HONEST_CENTRING_MEAN = 0.5;
 
@@ -742,10 +778,25 @@ export class ShotCone {
   /** LATER 178: the commands as the cone ran them, beside `frames` (the same seqs, the same length). */
   private readonly runs: ConeRun[] = [];
   private last: { yaw: number; pitch: number } | null = null;
+  /**
+   * HELD-BOOM-LOOK: the room's own pass state for this body -- `FUN_0029bf70`'s kept distance and hold (`cameraPass`'s
+   * `PassState`), stepped once a command in `tick` and begun fresh with the cone (`newPassState`): a new life's cone
+   * (`reset`, the room's new cone at a spawn) is the respawn's new camera, the reset `FUN_00299150` as `../deathCamera`
+   * and `../povCamera` cite it, where the page's `WalkMode.restart` forgets its own (`PlayerCamera.reset`).
+   */
+  private pass: PassState = newPassState();
   private trigger = false;
   private scoped = false;
   private posture: Stance | null = null;
-  private changed = { at: -Infinity, span: 0, ticks: 0 };
+  /**
+   * STANCE-CHAIN (lane EYE, 2026-12-19; the room's own tolerance, no original): the postures this body left and the
+   * command count each was left at, newest last, kept while any transition from one could still be playing
+   * (`stanceChangeTicksMax`). A frame's root slack (`changeSpan`) is the farthest root among those whose own
+   * transition to the posture NOW is still inside its ticks, so two changes inside one clip's time (prone -> crouch ->
+   * a crouch run, whose posture reads stand) keep the span to the first. Was one record, the last change alone
+   * (`changed`): that chain was credited crouch <-> stand's 5.98 u with the page's posed root still 9.3 u down.
+   */
+  private readonly changes: { at: number; from: Stance }[] = [];
   /** LATER 305: the map's hull the room reproduces a claimed eye on (`aimFits`); null, the far-point rule alone. */
   private grid: Grid | null = null;
   /** LATER 1141 (F2): the bodies that may vouch, the hit test's volumes at the round's rewound tick (`setBodies`), for `aimPoint`. */
@@ -753,7 +804,7 @@ export class ShotCone {
   /**
    * LATER 1141: the map's default material for the aim point's hull test (`aimHitKept` over `surfaceMaterial`); null,
    * every material kept. Held as the value, not a function: a cone is state two rooms on the same commands must hold
-   * equal (roomViewWire.test.ts's hostile-view test, PV.R4), and a closure made at each round is never equal to another.
+   * equal (another test, PV.R4), and a closure made at each round is never equal to another.
    */
   private defaultMaterial: string | null = null;
 
@@ -818,7 +869,8 @@ export class ShotCone {
     this.trigger = false;
     this.scoped = false;
     this.posture = null;
-    this.changed = { at: -Infinity, span: 0, ticks: 0 };
+    this.changes.length = 0;
+    this.pass = newPassState();
   }
 
   /**
@@ -856,29 +908,61 @@ export class ShotCone {
     const row = m.coneStance ?? m.stanceInUse ?? m.posture;                         // TURRET-CONE: mounted, the turret record's row
     const input: AccuracyInput = {
       stance: row, rawStance: m.coneStance ?? m.stance ?? m.posture, airborne: m.airborne, yawRate, pitchRate, zoomState: scoped ? 5 : 0,
-      velocity: m.rise ? [m.velocity[0], m.velocity[1] + m.rise, m.velocity[2]] : m.velocity,   // AS-34: the page's `airBloomFeed`; in a jump's flight the body term is kept (a deliberate slack, wider than the page's zeroed one: `room.ts`'s cone frame)
+      velocity: m.rise ? [m.velocity[0], m.velocity[1] + m.rise, m.velocity[2]] : m.velocity,   // AS-34: the page's `airBloomFeed`; in a jump's flight the body term is kept
       sticks: {
         forward: cmd.forward * slow, right: cmd.right * slow,
-        turn: yawRate / SEAL_TUNING.turnMaxRate, pitch: pitchStickOf(pitchRate, 1 / (m.lookScale ?? 1)),   // LATER 351, 476
+        turn: turnStickOf(yawRate, m.mountRates), pitch: pitchStickOf(pitchRate, 1 / (m.lookScale ?? 1), m.mountRates),   // LATER 351, 476
       },
     };
     this.acc.setItem(this.item);                                   // ROOM-HAND: the command's item, before its tick
     this.acc.update(COMMAND_DT, input);
-    if (this.posture !== null && m.posture !== this.posture) {
-      this.changed = { at: count, span: Math.abs(rootY(m.posture) - rootY(this.posture)), ticks: stanceChangeTicks(this.posture, m.posture) };
-    }
+    if (this.posture !== null && m.posture !== this.posture) this.changes.push({ at: count, from: this.posture });   // STANCE-CHAIN
     this.posture = m.posture;
     const t = tangentPerPixel();
     const limit = this.weapon.stances[row];
     this.frames.push({
       seq: cmd.seq, count, yaw: cmd.yaw, pitch: cmd.pitch, feet: [...m.feet], velocity: [...m.velocity], airborne: m.airborne, posture: m.posture, ...(m.stanceInUse !== undefined ? { stanceInUse: m.stanceInUse } : {}),
-      moveRoot: m.moveRoot, peek: m.peek, peeking: m.peeking ?? 0, groundNormalY: m.groundNormalY ?? 1, ...(m.aimProne !== undefined ? { aimProne: m.aimProne } : {}), weapon: m.weapon, swapping: m.swapping ?? false, motion: m.motion ?? null, fire: m.fire ?? true, coneStance: row, item: this.item, turret: m.turret ?? null, gate: m.gate ?? null,
+      moveRoot: m.moveRoot, ...(m.startRoot !== undefined ? { startRoot: m.startRoot } : {}), peek: m.peek, peeking: m.peeking ?? 0, groundNormalY: m.groundNormalY ?? 1, ...(m.aimProne !== undefined ? { aimProne: m.aimProne } : {}), weapon: m.weapon, swapping: m.swapping ?? false, motion: m.motion ?? null, fire: m.fire ?? true, coneStance: row, item: this.item, turret: m.turret ?? null, gate: m.gate ?? null, ...(m.ladder === true ? { ladder: true } : {}), ...(m.climbAsked === true ? { climbAsked: true } : {}),
       lens, scoped, binoculars: (b & Button.Binoculars) !== 0, cone: this.acc.cone(scoped ? 5 : 0, 1), sway: [limit.swayLimitX * t.x, limit.swayLimitY * t.y],
-      rootSlack: ROOT_POSE_SLACK_PLACEHOLDER + (count - this.changed.at <= this.changed.ticks ? this.changed.span : 0),
+      rootSlack: ROOT_POSE_SLACK_PLACEHOLDER + this.changeSpan(m.posture, count),
     });
+    this.track(this.frames[this.frames.length - 1]!);
     if (this.frames.length > RING) this.frames.shift();
     this.runs.push({ seq: cmd.seq, weapon: this.weapon, trigger: edge, scope, input, after: this.acc.save(), rounds: [], dropped: false, item: this.item });
     if (this.runs.length > RING) this.runs.shift();
+  }
+
+  /**
+   * STANCE-CHAIN: how far the posed root may still stand off `posture`'s at command `count` for the changes behind it --
+   * the farthest stance root among the postures left (`changes`) whose transition to `posture` is still inside its own
+   * ticks, counted from the command that left it (`stanceChangeTicks`); 0 with none. A single change is its own span for
+   * its own ticks, as before.
+   */
+  private changeSpan(posture: Stance, count: number): number {
+    const keep = stanceChangeTicksMax();
+    while (this.changes.length && count - this.changes[0]!.at > keep) this.changes.shift();
+    let span = 0;
+    for (const c of this.changes) {
+      if (count - c.at <= stanceChangeTicks(c.from, posture)) span = Math.max(span, Math.abs(rootY(posture) - rootY(c.from)));
+    }
+    return span;
+  }
+
+  /**
+   * HELD-BOOM-LOOK (the network's check, no original): one command of the room's own pass for this body, on the frame just
+   * laid -- the frame's nominal rig (`rigOf`: the root and the lead as the room has them), the target moved onto the goal
+   * eye's line as `reproducedEye` moves it, the peek's surfaces when peeking, `COMMAND_DT` of the pass. The page steps its
+   * own the same way: once a logic tick, after the command, at the tick's length (`WalkMode.cameraTick` ->
+   * `PlayerCamera.tick` -> `cameraPass`), so the two keep the same distance wherever their inputs agree (they can part by
+   * the posed root, the lead's probe, the camera's region mask on the side probes, a mispredicted place). The distance it
+   * leaves is the frame's `boom`. No hull: no pass, and the state starts over.
+   */
+  private track(f: AimFrame): void {
+    if (!this.grid) { this.pass = newPassState(); return; }
+    const rig = rigOf(f);
+    const moved = add(rig.eye, scale(unit(sub(rig.far, rig.eye)), len(sub(rig.eye, rig.target))));
+    cameraPass(this.grid, moved, rig.eye, this.pass, COMMAND_DT, f.peek !== 0 ? isPeekCameraSurface : isCameraClassSurface);
+    f.boom = this.pass.dist;
   }
 
   /** LATER 135: the newest frame in the history -- the body the room last ran -- or undefined (a pickup at a dropped command). */
@@ -961,7 +1045,7 @@ export class ShotCone {
    * Its cost (the merge controller's condition 2): at most the commands still held after the round's (`RING` - 1); since
    * LATER 248 every round with a command run since its own -- the room's rounds, decided once the command after has run,
    * so one command in the ordinary case, a few behind a late page's -- and none for a round on the newest command
-   * (`shotConeReplay.test.ts`). LATER 233: the round's own command marked
+   * (another test). LATER 233: the round's own command marked
    * `dropped` when one of its rounds drops the scope, and a leave on the command after a dropped one taken back (recorded
    * as none, as `tick` records it).
    */
@@ -1021,16 +1105,24 @@ export class ShotCone {
    * cone the pull's rays before it bloomed (`AimFrame.bloomed`, LATER 934); any other round, never. `look` (LATER 1650,
    * the room's TRADE_LOOK_STEP_ADAPTATION): a traded round's own command's gated look, laid on the frame judged and its
    * blend in place of their stored look -- the dead body's commands lay no frame of their own; absent, every other round
-   * (the living, the bots), unchanged.
+   * (the living, the bots), unchanged. `over` (LATER 3163, the room's TRADE_BODY_STEP_ADAPTATION): a traded round's own
+   * blend in place of the stored one -- its command's frame (`cur`, the frame at `seq` with that command's look and the
+   * body the room's copy stepped there) and the commands either side (`near`, in order, `cur` among them) -- read in
+   * place of `look`'s; the cone's window still the frames held up to `seq` (`coneBox` reads `cur.seq`, `seq`'s).
    */
-  check(seq: number, claim: ShotClaim, laterRay = false, look?: { yaw: number; pitch: number }): ShotVerdict {
+  check(seq: number, claim: ShotClaim, laterRay = false, look?: { yaw: number; pitch: number }, over?: TradeBlend): ShotVerdict {
     const at = this.frames.findIndex((f) => f.seq === seq);
     if (at < 0) return 'stale';
     const stored = this.frames[at]!;
     // The page draws between the tick before and this one, and its look may run up to the next tick.
     const near = this.frames.slice(Math.max(0, at - 1), at + 2);
-    const cur = look ? { ...stored, yaw: look.yaw, pitch: look.pitch } : stored;
-    const blend = look ? near.map((f) => ({ ...f, yaw: look.yaw, pitch: look.pitch })) : near;
+    const cur = over ? over.cur : look ? { ...stored, yaw: look.yaw, pitch: look.pitch } : stored;
+    // HELD-BOOM-LOOK (the review's F1, the traded look): each frame keeps its own `boom` (`heldFloor`). A traded round's
+    // look is a command's AFTER every frame here (the dead body's commands lay none), so it is laid on distances the
+    // page's pass had already stood at before it turned -- held across the turn, or let out since (a farther eye, which
+    // the held try takes up to the fresh pass's), or pulled in on the way (a nearer eye: refused, today's verdict) --
+    // never on a later command's.
+    const blend = over ? [...over.near] : look ? near.map((f) => ({ ...f, yaw: look.yaw, pitch: look.pitch })) : near;
     if (!this.eyeFits(blend, claim.eye)) return 'eye';
     if (claim.at) {
       // LATER 1141 (protocol 19; the checks a browser adaptation, the cone the original's): the aim point on the look
@@ -1052,6 +1144,52 @@ export class ShotCone {
   }
 
   /**
+   * REFUSAL-CONE-BOX (LATER 3141; product track -- an ADAPTATION with no original, `room.ts`'s refusal LOG line only):
+   * the cone `check` judged a claim by, read again for the log, deciding nothing and changing no frame, cone or state
+   * (`coneBox`, `aimPoint`, `claimDepth`, `aimFits` and `coords` read only). Same arguments as `check`. The line judged
+   * (`line`): with `at`, from -> the room's aim point (`aimPoint`), f its depth (`claimDepth`, null when none) and k = 1 / f
+   * as `check` takes them; without, the judged frame's look from the claimed eye (`coords`), k 1 and f null. `box`: the
+   * window's widest cone about that line ([loX, hiX, loY, hiY], tangents, before the slack) and `slack` its slack, as
+   * `coneFits` takes them; `cone`: the judged frame's own cone ([offsetX, offsetY, radius], the room's bloom there, before
+   * k). `ab`: the claim's tangents about the line (`coneCoords`; null when not ahead of it), `abSlack` the line's own
+   * slack (0 with `at`), and `out` by how much each axis lies outside box + slack + abSlack (signed: + past hi, - past
+   * lo, 0 inside; null with no `ab`) -- for the judged frame alone: `check` also tries the blends with the frames either
+   * side, so a non-zero `out` on a 'cone' line is the judged frame's miss, not the blend's. `bare` (with `at` only, else
+   * null): whether the bare look fitted (`aimFits` bare) -- false, and the 'cone' was the look's, not the round's line.
+   * `over` (LATER 3163's fold): a traded round's own blend, as `check` takes it -- the judged frame is then `over.cur`, on
+   * the body the room's copy stepped, so `ab`, `out` and `bare` describe that verdict. Null when the command is no longer held.
+   */
+  coneReading(seq: number, claim: ShotClaim, laterRay = false, look?: { yaw: number; pitch: number }, over?: TradeBlend): ConeReading | null {
+    const i = this.frames.findIndex((f) => f.seq === seq);
+    if (i < 0) return null;
+    const stored = this.frames[i]!;
+    const near = this.frames.slice(Math.max(0, i - 1), i + 2);
+    const cur = over ? over.cur : look ? { ...stored, yaw: look.yaw, pitch: look.pitch } : stored;
+    const blend = over ? [...over.near] : look ? near.map((f) => ({ ...f, yaw: look.yaw, pitch: look.pitch })) : near;
+    let k = 1, f: number | null = null, ab: [number, number] | null, abSlack = 0, bare: boolean | null = null;
+    if (claim.at) {
+      const at = this.aimPoint(claim.eye, claim.aim, claim.at);
+      const d = claimDepth({ ...claim, at });
+      f = d ?? null;
+      k = d === null ? 1 : 1 / (d ?? 1);
+      ab = coneCoords(sub(at, claim.from), claim.dir);
+      bare = this.aimFits(blend, cur, claim, laterRay, true);
+    } else {
+      const c = this.coords(cur, claim);
+      ab = c ? c.ab : null;
+      abSlack = c ? c.slack : 0;
+    }
+    const { loX, hiX, loY, hiY, slack } = this.coneBox(cur, false, laterRay, k, false);
+    const tol = slack + abSlack;
+    const outOf = (v: number, lo: number, hi: number): number => (v < lo - tol ? v - (lo - tol) : v > hi + tol ? v - (hi + tol) : 0);
+    return {
+      line: claim.at ? 'at' : 'look', k, f, box: [loX, hiX, loY, hiY], slack,
+      cone: [stored.cone.offsetX, stored.cone.offsetY, stored.cone.radius],
+      ab, abSlack, out: ab ? [outOf(ab[0], loX, hiX), outOf(ab[1], loY, hiY)] : null, bare,
+    };
+  }
+
+  /**
    * LATER 1141: a claim's depth ratio, from the aim point the room takes (`aimPoint`), for the room's bloom of the round
    * it takes (`round`) -- the same f `check` judges by.
    */
@@ -1065,22 +1203,14 @@ export class ShotCone {
    * ADAPTATION, the room's own check): the room's own computation of the original's re-pitch for a view switch, from the
    * frame of the view being left (the last one held; `room.ts` asks it before the switch's command runs) -- the
    * transcription the page lays (`../headRepitch` `repitchToward`; `../walk` `repitchOnSwitch`). The point: the eye
-   * query's nearest kept hit along the view being left (`aimQueryAdmits` 'eye', `aimHitKept`; the hull alone -- r0004 keeps
-   * the nearest hull OR body, LATER 1583, so a switch toward a body nearer than the wall differs on the page and the room
-   * alike), from that view's eye (third person: the reproduced camera, `reproducedEye`; first: the head eye), within the
+   * query's nearest kept hit along the view being left (`aimQueryAdmits` 'eye', `aimHitKept`), from that view's eye (third person: the reproduced camera, `reproducedEye`; first: the head eye), within the
    * weapon's reach capped at `AT_OPEN_REACH_ADAPTATION`. The vertex: the head eye entering first person, the tether's target
    * leaving it. Tolerance `REPITCH_TOLERANCE_DEG_ADAPTATION` + the angle `REPITCH_EYE_SLACK_ADAPTATION` subtends at the
    * point (the room's reproduced eye may stand off the page's by a fraction of a unit, which at d 4 is several degrees).
    * `grid` is the room's map (never absent in a match); null when the cone holds no frame yet (a new life's first command,
    * the spawn grace's: LATER 1755). LATER 1753 (the D23 review F3): at a silhouette edge the first kept hit switches from
    * a near surface to a far one between two close pitches, so the value JUMPS (~7.8 deg for a 15 u wall 30 u ahead of a
-   * far one) -- the original's own rule, the point being the nearest hit. The gate's range (its samples at the stick's
-   * reach either side) spans both surfaces whenever the edge lies within that reach; past it only the surface the look is
-   * on counts (viewer `repitchExpect.test.ts`). A NAMED LIMIT (the 1753 review's F1): that holds for one edge; a thin
-   * occluder lying wholly between two of the gate's three samples is seen by none of them, so an honest switch the
-   * page's camera made against it (a 0.4 u bar 30 u ahead of a far wall: 3.6-5.1 deg; a 0.3 u bar at 12 u leaving first
-   * person: 18.6 deg) falls outside the range and is laid at the room's value, counted 'size' -- the three-sample rule's
-   * own, filed as its own LATER row.
+   * far one) -- the original's own rule, the point being the nearest hit. 
    */
   expectRepitch(toFirst: boolean, grid: Grid, defaultMaterial: string): Exclude<RepitchExpect, 'trust'> | null {
     const prev = this.frames[this.frames.length - 1];
@@ -1093,14 +1223,11 @@ export class ShotCone {
   /**
    * LATER 1141, the main controller's ruling on the review's F2 (a browser adaptation): the aim point the room takes for a
    * claim's `at` (already on the look, `atFits`). Where the room's reference stands along the look -- its first kept hit,
-   * or with none the weapon's range, and never farther than `AT_OPEN_REACH_ADAPTATION` (the smallest page reach) -- an `at` nearer than it by more than
-   * `AT_SLACK_ADAPTATION` stands only where a body (`setBodies`) has a volume -- a bone box, or without a skeleton a
-   * capsule (`bodyPointDistance`) -- within `AT_BODY_REACH_ADAPTATION` of it: a body under the reticle. Otherwise the room clamps it to the hull's point: a forged `at` in open air (f small, the
-   * cone x 1 / f) buys nothing, while an honest small f -- a wall the hull sees, a body the room knows roughly -- stands.
+   * or with none the weapon's range, and never farther than `AT_OPEN_REACH_ADAPTATION` -- a nearer `at` stands with a body under the reticle.
    */
   aimPoint(eye: readonly number[], aim: readonly number[], at: readonly number[]): V3 {
     const u = unit(aim), t = dot(sub(at, eye), u);
-    // The first kept hit, or with none the weapon's range; then no farther than the smallest page reach (below).
+    // The first kept hit, or with none the weapon's range.
     const reach = this.weapon.maximumRange * UNITS_PER_METRE;
     let ref = reach;
     if (this.grid) {
@@ -1109,7 +1236,7 @@ export class ShotCone {
       if (hit) ref = hit.t * reach;
     }
     // The re-review's F2-1: no nearer than the page's own reach can end (`AT_OPEN_REACH_ADAPTATION`): a capped page's
-    // `at` in open air, or short of a wall past its cap, is its eyeEnd, not a forgery.
+    // `at` in open air, or short of a wall past its cap, is its eyeEnd.
     ref = Math.min(ref, AT_OPEN_REACH_ADAPTATION);
     if (!(t < ref - AT_SLACK_ADAPTATION)) return v3(at);
     for (const b of this.bodies) if (bodyPointDistance(at, b) <= AT_BODY_REACH_ADAPTATION) return v3(at);
@@ -1134,15 +1261,7 @@ export class ShotCone {
   }
 
   /**
-   * SEC-F1 (OT.R98 step 1; product track, a statistic -- decides nothing): the claimed aim's offset from the centre of
-   * the cone the room ran at command `seq` (`centringOf`), its tangents about that command's own look from the claimed
-   * eye (`check`'s floor rule, `coords`) and against that command's own cone, before the round's bloom (`round` runs
-   * after it). Null when the command is no longer held, the frame is scoped (no radius) or the aim is not ahead of the
-   * look. Not the page's exact cone: the page's look may blend into the next tick's, its bloom runs on its frames and a
-   * zoom divides its knock (`Accuracy.cone`'s `magnification`, the room's 1). A centre that stands off the page's moves
-   * a centring page off 0 and, for a sample symmetric about its centre, raises an honest page's mean (the mean of a
-   * convex, even function of the offset is least at none); a radius that stands off the page's scales the readings by
-   * their ratio (the room's frame is the command's, a part-tick behind the page's at most: `coneSlackPx`).
+   * An instrument of the server's; it decides nothing. (The rest of this note is not published.)
    */
   centring(seq: number, claim: ShotClaim): number | null {
     const f = this.frame(seq);
@@ -1182,7 +1301,7 @@ export class ShotCone {
   }
 
   /**
-   * HX-OBEY (research 239 s9.3, `ORDER_EYE_TRUST_READING`): whether `eye` is one the page's camera could have had at command
+   * HX-OBEY (research 239 s9.3, `ORDER_EYE_BOUND_READING`): whether `eye` is one the page's camera could have had at command
    * `seq` -- the eye rule every round's claim passes (`check`'s `'eye'`): the frames before, at and after it, the scope's
    * head eye or the third-person line from the look-at target to the goal eye, with the pass's and the root's slack.
    * False for a command no longer in the history.
@@ -1207,11 +1326,15 @@ export class ShotCone {
    * else the third-person line from the look-at target to `CAM_MARGIN` past the goal eye -- without `eyeFits`'
    * tolerances (the root's slack, the pass's push, the lead). Null when the history no longer holds the command. A
    * `fire: cone: *` refusal's replay record reads it (`room.ts` `noteRefusal`).
+   * REFUSAL-FIELDS (the same instrument; product track): `look`, a traded round's own gated look, laid on every frame of
+   * the blend as `check` lays it -- the locus the traded verdict judged on, for the refusal's log line only. Absent: the
+   * stored frames, as before. `over` (LATER 3163): a traded round's own blend, as `check` takes it, in place of `look`'s.
    */
-  eyeLocus(seq: number, eye: readonly number[]): { locus: V3; distance: number; lens: boolean } | null {
+  eyeLocus(seq: number, eye: readonly number[], look?: { yaw: number; pitch: number }, over?: TradeBlend): { locus: V3; distance: number; lens: boolean } | null {
     const at = this.frames.findIndex((f) => f.seq === seq);
     if (at < 0) return null;
-    const blend = this.frames.slice(Math.max(0, at - 1), at + 2);
+    const near = this.frames.slice(Math.max(0, at - 1), at + 2);
+    const blend = over ? [...over.near] : look ? near.map((f) => ({ ...f, yaw: look.yaw, pitch: look.pitch })) : near;
     const pairs = blend.length === 1 ? [[blend[0]!, blend[0]!]] : blend.slice(1).map((b, i) => [blend[i]!, b]);
     let best: { locus: V3; distance: number; lens: boolean } | null = null;
     for (const [a, b] of pairs as [AimFrame, AimFrame][]) {
@@ -1234,9 +1357,7 @@ export class ShotCone {
   }
 
   /**
-   * The order's eye against the camera's real locus (`ORDER_EYE_TRUST_READING`; the review of f96db3ce: the round's
-   * rule `eyeFits` spreads the root's 4 u and the lead's 0-8 u in every direction, 5-13 u wide, where the camera moves
-   * only up with the root and only along its line with the lead). Either view counts (the head's eye is a camera of the
+   * The order's eye against the camera's real locus (`ORDER_EYE_BOUND_READING`). Either view counts (the head's eye is a camera of the
    * body's with or without the scope: `walk.ts` `follow`). Third person: for each blend of two neighbouring frames, the
    * locus is the segment from the look-at target to `CAM_MARGIN` past the goal eye (the pass pulls the eye in along it),
    * swept by the root over +-`rootSlack` (both ends up by what the look-at height moves: `lookHeight`, whose ramp
@@ -1315,11 +1436,12 @@ export class ShotCone {
    * runs from its eye through the moved look-at target (`FUN_005aa6e0` along the post-pass matrix, D:L142028; `walk.ts`
    * `follow`, `playerCamera.ts` `viewFar`), so a round the floor refuses still passes when it lies down that line from an
    * eye the room reproduces (`viewLineFits`: the original's pass on the hull, `cameraPass`, from each cell's goal eye) --
-   * a union, never in place of the floor, so nothing today's rule takes is refused. The look's direction is the eye's
-   * place (the eye toward the target): a merely bounded eye would let a forged one beside the target steer the round any
-   * way (LATER 305's own probe: 5 to 60 degrees off the look, accepted, before this); a reproduced one is the camera's.
-   * A page in the pass's hold or regrow (its eye not yet where the walls put it) gets the floor's verdict; no hull, the
-   * floor alone. A turret's round is not this: `checkLine` casts along the gun's line.
+   * a union, never in place of the floor, so nothing today's rule takes is refused.
+   * A page in the pass's hold or regrow (its eye not yet where a fresh pass puts it) is reproduced with the pass laid at
+   * the distance the room's own pass for the body stands at, each frame its own (HELD-BOOM-LOOK, `heldEye`, `heldFloor`;
+   * was the floor's verdict, which refused the view a side probe turned -- a live room's records, 2026-12-15); one on a
+   * hull moved since gets the floor's verdict; no hull, the floor alone. A turret's round is not this: `checkLine` casts
+   * along the gun's line.
    */
   private aimFits(blend: AimFrame[], cur: AimFrame, claim: ShotClaim, laterRay = false, bare = false): boolean {
     if (this.coneFits(blend, cur, (f) => this.coords(f, claim), false, laterRay, 1, bare)) return true;
@@ -1401,17 +1523,33 @@ export class ShotCone {
  * eye the room reproduces for that cell in either frame (`viewCells`: the original's pass on `grid`). The cells: the
  * nominal state's own (the root and the lead as the room has them, a point) and the 1 u cells of the root's slack and
  * the lead's run, tried nominal first and then nearest it, until `cap` passes (`VIEW_PASS_CAP_ADAPTATION`) are spent.
+ *
+ * HELD-BOOM-LOOK (`held`, on by default; off, the fresh rule alone -- its pins', and the named-point checks',
+ * `lookFitsPoint`): a cell whose fresh pass does not take the claim is tried once more with the pass holding the
+ * distance the room's own pass for this body stood at after that frame's command (`heldEye` at `heldFloor`,
+ * `AimFrame.boom`, `ShotCone.tick`) -- that one distance, never the claim's and never another frame's, so the page
+ * chooses nothing: the eye within the same tolerance of that held eye in either frame, and the aim between the two
+ * frames' own held views. Only ever an addition: the fresh rule is asked first and spends its own budget as before.
  */
-export function viewLineFits(blend: readonly AimFrame[], eye: readonly number[], aim: readonly number[], box: readonly [number, number, number, number], grid: Grid, cap = VIEW_PASS_CAP_ADAPTATION): boolean {
+export function viewLineFits(blend: readonly AimFrame[], eye: readonly number[], aim: readonly number[], box: readonly [number, number, number, number], grid: Grid, cap = VIEW_PASS_CAP_ADAPTATION, held = true): boolean {
   const meets = (pts: [number, number][]): boolean => hullMeetsBox(pts, box[0], box[1], box[2], box[3]);
   const pairs = blend.length === 1 ? [[blend[0]!, blend[0]!]] : blend.slice(1).map((b, i) => [blend[i]!, b]);
   const budget = { passes: cap };
-  const swept = (pairs as [AimFrame, AimFrame][]).map(([a, b]) => ({ a, b, cellA: viewCells(a, eye, aim, grid, budget), cellB: viewCells(b, eye, aim, grid, budget) }));
+  // HELD-BOOM-LOOK: the held passes spend a budget of their own, the same size -- the fresh rule's verdicts are main's,
+  // pass for pass, and the sweep still ends where the fresh budget is spent.
+  const heldBudget = { passes: cap };
+  const swept = (pairs as [AimFrame, AimFrame][]).map(([a, b]) => ({ a, b, cellA: viewCells(a, eye, aim, grid, budget, heldBudget), cellB: viewCells(b, eye, aim, grid, budget, heldBudget) }));
   const tries = (cellA: ViewCells, cellB: ViewCells, r0: number, r1: number, s0: number, s1: number): boolean => {
     const ca = cellA(r0, r1, s0, s1), cb = cellB(r0, r1, s0, s1);
-    if (!ca.eyeFits() && !cb.eyeFits()) return false;
-    const pa = ca.ab(), pb = cb.ab();
-    return pa !== null && pb !== null && meets([...pa, ...pb]);
+    if (ca.eyeFits() || cb.eyeFits()) {
+      const pa = ca.ab(), pb = cb.ab();
+      if (pa !== null && pb !== null && meets([...pa, ...pb])) return true;
+    }
+    // HELD-BOOM-LOOK: else the pass holding the room's own distance for each frame (`heldEye` at `heldFloor`) -- the eye
+    // fits either frame's, and the aim lies between the two frames' own held views (the room's lines, not the claim's).
+    if (!held) return false;
+    const ha = ca.held(), hb = cb.held();
+    return (ha.fits || hb.fits) && ha.ab !== null && hb.ab !== null && meets([ha.ab, hb.ab]);
   };
   // The nominal cell of every blend first (the gameplay seat's cheap path: it is the sweep's own first cell, so it
   // changes no verdict), then each blend's cells nearest it first, until the cap (`VIEW_PASS_CAP_ADAPTATION`).
@@ -1444,8 +1582,58 @@ export function reproducedEye(f: AimFrame, grid: Grid, offset: readonly number[]
   return cameraPass(grid, add(moved, offset), add(rig.eye, offset), newPassState(), undefined, f.peek !== 0 ? isPeekCameraSurface : isCameraClassSurface);
 }
 
-/** A frame's cells (`viewCells`): for the root over r0..r1 and the lead over s0..s1, the eye's fit and the corners' tangents. */
-type ViewCells = (r0: number, r1: number, s0: number, s1: number) => { eyeFits(): boolean; ab(): [number, number][] | null };
+/**
+ * HELD-BOOM-LOOK (the network's check, no original -- the console judges no claim; the pass itself is the original's):
+ * the eye the pass gives frame `f`, its target moved by `offset`, while it HOLDS its distance at `dist`. `FUN_0029bf70`
+ * keeps the distance between frames (`cameraPass`'s `PassState`: pulled in at once by a hit, held `CAM_HOLD` seconds -- a
+ * side probe's hit renews the hold, a main probe's hit lets it out even so -- then let out `CAM_REGROW` of the gap a game
+ * frame), so a page's eye may stand nearer its body than a pass begun fresh puts it (`reproducedEye`), and the four side
+ * probes are cast from there: beside a wall they stand the eye off the boom's line, and the view from it to the moved
+ * target turns by about the shift over the boom's length. The same function, the distance given it and no time run
+ * (`dt` 0: nothing let out, the eye laid AT the distance -- stepped a tick, a main probe's hit would let it out past the
+ * claim's): a hit nearer than `dist` still pulls the eye in to it, and a `dist` past the fresh pass's is the fresh
+ * pass's eye -- so no boom longer than the hull allows is ever reproduced. The distance asked is `viewLineFits`'s:
+ * the room's own pass's, each frame its own (`heldFloor`).
+ * Evidence: live rooms' refusal records, 2026-12-15, rebuilt still on their hulls (research 84 section 19; one is held by
+ * another test).
+ */
+export function heldEye(f: AimFrame, grid: Grid, dist: number, offset: readonly number[] = [0, 0, 0]): V3 {
+  const rig = rigOf(f);
+  const target = add(add(rig.eye, scale(unit(sub(rig.far, rig.eye)), len(sub(rig.eye, rig.target)))), offset);
+  return cameraPass(grid, target, add(rig.eye, offset), { dist: Math.max(CAM_MARGIN, dist), hold: CAM_HOLD }, 0, f.peek !== 0 ? isPeekCameraSurface : isCameraClassSurface);
+}
+
+/**
+ * HELD-BOOM-LOOK (the review's F1, the second reading's F1; the network's check, no original): the distance frame `f`'s
+ * held eye is laid at -- exactly the one the room's own pass for the body stands at after THIS frame's command
+ * (`AimFrame.boom`), never the claim's; Infinity for a frame its pass did not run on (no held eye). Each frame by its
+ * own, never the least over the frames about a claim: a later
+ * command's pass pulled in by a turn toward a wall, laid under an earlier frame's look, is a camera neither the room's
+ * pass nor the page's ever had.
+ * Why not the command before's either, though the page can lag the room by a tick: the page steps its pass once a logic
+ * tick, after that tick's command (`walk.ts` `tap` then `cameraTick`), as the room steps its own once a command
+ * (`ShotCone.track`), so a round named at a command carries that tick's own camera (a step's round, `walk.ts`
+ * `noteTick`) or the drawn frame's, which lies between the cameras of that tick and the tick before (`PlayerCamera.view`
+ * blends the last two ticks, `walk.ts` `fireAim`) -- never the next tick's, which it has not stepped. Both ends of that
+ * blend are a frame's own look at its own distance, and the frame before is in every claim's blend (`check`,
+ * `framesAround`): the lag is reproduced by that frame at its own distance, the aim between the two frames' held views. A
+ * frame's look at the command before's distance would be one more pairing of a look with another command's camera
+ * (the page's honest round between two ticks while its pass lets out along a wall is taken without it:
+ * another test).
+ */
+export function heldFloor(f: AimFrame): number {
+  return f.boom ?? Infinity;
+}
+
+/** A cell's held try (`ViewCells`): whether the claimed eye is the held pass's, and the aim's tangents about the room's own held view. */
+type HeldView = { fits: boolean; ab: [number, number] | null };
+const NO_HELD: HeldView = { fits: false, ab: null };
+
+/**
+ * A frame's cells (`viewCells`): for the root over r0..r1 and the lead over s0..s1, the eye's fit and the corners' tangents;
+ * `held` (HELD-BOOM-LOOK), the same cell's try with the pass holding its distance.
+ */
+type ViewCells = (r0: number, r1: number, s0: number, s1: number) => { eyeFits(): boolean; ab(): [number, number][] | null; held(): HeldView };
 
 /**
  * LATER 305: one frame's cells of the target's uncertainty (`viewLineFits`): for a cell (the root over r0..r1 -- its
@@ -1457,17 +1645,21 @@ type ViewCells = (r0: number, r1: number, s0: number, s1: number) => { eyeFits()
  * cell's target (null when a corner's look is not ahead of the ray), asked only for a cell kept. A head-view frame is its
  * one look in every cell.
  */
-function viewCells(f: AimFrame, eye: readonly number[], aim: readonly number[], grid: Grid, budget: { passes: number }): ViewCells {
+function viewCells(f: AimFrame, eye: readonly number[], aim: readonly number[], grid: Grid, budget: { passes: number }, heldBudget: { passes: number }): ViewCells {
   if (f.lens) {
     const c = coneCoords(aheadOf(f.yaw, f.pitch), aim);
-    return () => ({ eyeFits: () => true, ab: () => (c ? [c] : null) });
+    return () => ({ eyeFits: () => true, ab: () => (c ? [c] : null), held: () => NO_HELD });
   }
   const rig = rigOf(f);
+  const floor = heldFloor(f);                                             // HELD-BOOM-LOOK: this frame's own, never another's
   // The look-at target the view passes through is the MOVED one: `FUN_00296f10` lays it on the goal eye's line to the
   // far point, `dist` (the goal eye's distance from the goal target) from the eye (`playerCamera.ts` `tick`); the pass
   // then moves only the eye. The root and the lead carry the goal eye, the target and the far point alike, so it too.
   const moved = add(rig.eye, scale(unit(sub(rig.far, rig.eye)), len(sub(rig.eye, rig.target))));
   const past = add(rig.eye, scale(unit(sub(rig.eye, rig.target)), CAM_MARGIN));
+  // LEAN-WALL: the line the boom runs on, the moved target to the goal eye and the margin past it -- the held try's cheap
+  // bound. Upright it is `rig.target` to `past`; leaning, the moved target stands up to 2.7 u beside the goal's.
+  const behind = add(rig.eye, scale(unit(sub(rig.eye, moved)), CAM_MARGIN));
   const root = f.moveRoot ?? rootY(f.posture), base = lookHeight(root);
   const back = unit(toWorld([0, 0, 0], f.yaw, [0, 0, 1]));
   const at = (dy: number, s: number): V3 => [back[0] * s, dy, back[2] * s];
@@ -1490,6 +1682,21 @@ function viewCells(f: AimFrame, eye: readonly number[], aim: readonly number[], 
         if (budget.passes <= 0) return false;                               // the claim's passes spent
         budget.passes--;
         return len(sub(eye, reproducedEye(f, grid, mid))) <= VIEW_EYE_REPRO_PLACEHOLDER + half;
+      },
+      // HELD-BOOM-LOOK (research 84 s19): the eye against the held pass's, and the aim about the view from the eye the ROOM
+      // reproduces to the cell's moved target -- one line a frame: the root and the lead carry the eye and the target alike.
+      held: () => {
+        // LEAN-WALL (an unpublished note): the cheap bound about the boom's own line, from the moved target back past the goal
+        // eye.
+        if (pointSegment(eye, add(moved, mid), add(behind, mid)) > ORDER_EYE_BOUND + half) return NO_HELD;
+        // The room's own distance for this frame (`heldFloor`: its pass after this frame's command), never the claim's:
+        // one distance a frame (research 84 s19).
+        if (floor === Infinity) return NO_HELD;
+        const dist = floor;
+        if (heldBudget.passes <= 0) return NO_HELD;                         // the claim's held passes spent
+        heldBudget.passes--;
+        const p = heldEye(f, grid, dist, mid);
+        return { fits: len(sub(eye, p)) <= VIEW_EYE_REPRO_PLACEHOLDER + half, ab: coneCoords(sub(add(moved, mid), p), aim) };
       },
       ab: () => {
         const out: [number, number][] = [];
@@ -1550,7 +1757,7 @@ function convexHull(pts: readonly (readonly [number, number])[]): (readonly [num
  * 4.9 ahead) on the move's root or the stance's, shifted across by the peek -- the page's view from the head (`./walk`
  * `follow`, which stands it on the posed root: `ROOT_POSE_SLACK_PLACEHOLDER` covers the difference), the eye the cone
  * checks a scoped round's against, and the point the room measures every start from (SVC-23b: `room.ts`
- * `START_REACH_PLACEHOLDER`, research 169 §7 measure 5 (b)). LATER 597: `aimProne` false (the dive's word 6) takes the
+ * `START_REACH_PLACEHOLDER`, an unpublished note). LATER 597: `aimProne` false (the dive's word 6) takes the
  * standing branch on a prone body (`FUN_0029ae50` D:L142591); absent, the posture's.
  */
 export function headPoint(b: Pick<AimFrame, 'feet' | 'yaw' | 'posture' | 'moveRoot' | 'peek' | 'groundNormalY' | 'aimProne'> & { pitch?: number }): V3 {
@@ -1558,6 +1765,46 @@ export function headPoint(b: Pick<AimFrame, 'feet' | 'yaw' | 'posture' | 'moveRo
   const eyeStance = b.posture === 'prone' && b.aimProne === false ? 'stand' : b.posture;
   // PRONE_EYE_LOOK: the aim pick leaves from the raised eye (r0004 0x29b14c, D:L142025-142028): the body's pitch; absent, level.
   return toWorld(b.feet, b.yaw, scopeEye(eyeStance, b.moveRoot ?? rootY(b.posture), b.peek, proneEyeTerms(b.groundNormalY ?? 1, b.pitch ?? 0)));
+}
+
+/**
+ * RADIO_ROW_LOOK_ADAPTATION (research 174 section 12.2; a network adaptation, no original: there the player's own reticle
+ * makes the pick): a menu row past the radio's reach asks that the player looks at the plate (`looksToward`; `room.ts`
+ * `useAction`). The look is the command's (a peek moves the eye and the target across and leaves the aim along it: `localCamera`
+ * `ahead`).
+ */
+export const RADIO_ROW_LOOK_ADAPTATION = 'past its reach, the plate within the camera\'s reckoned angle of the look' as const;
+
+/** The look's sent half steps together, degrees (`RADIO_ROW_LOOK_ADAPTATION`). */
+const LOOK_HALF_STEP = Math.hypot(0.00275, 0.005);
+/** How finely `looksToward` sweeps a turn, degrees; half of it is added to the angle. */
+const LOOK_SWEEP = 0.5;
+
+/** RADIO_ROW_LOOK_ADAPTATION: whether the player of `blend` (a command's `ShotCone.framesAround`) looks at `point`. */
+export function looksToward(blend: readonly AimFrame[], point: readonly number[], seq?: number): boolean {
+  if (blend.length === 0) return false;
+  const boom = Math.max(CAM_MARGIN, Math.min(...blend.map((f) => f.boom ?? CAM_BACK)));
+  const spare = Math.atan2(CAM_MARGIN * Math.SQRT2, boom) + ((LOOK_HALF_STEP + LOOK_SWEEP / 2) * Math.PI) / 180;
+  const fits = (f: AimFrame): boolean => {
+    const head = headPoint(f), rig = rigOf(f), ray = sub(point, head), d = len(ray);
+    const led = add(rig.target, toWorld([0, 0, 0], f.yaw, [0, 0, rig.lead]));
+    const moved = add(rig.eye, scale(unit(sub(rig.far, rig.eye)), len(sub(rig.target, rig.eye))));      // the same but in a peek
+    const beside = Math.max(...[rig.target, led, moved, add(moved, sub(led, rig.target))].map((p) => len(sub(p, head)))) + f.rootSlack;
+    if (d <= beside) return true;
+    const off = Math.acos(Math.max(-1, Math.min(1, dot(scale(ray, 1 / d), unit(sub(rig.far, rig.target))))));
+    return off <= spare + Math.asin(beside / d);
+  };
+  if (blend.length === 1) return fits(blend[0]!);
+  for (let i = 1; i < blend.length; i++) {
+    const a = blend[i - 1]!, b = blend[i]!, yaw = shortTurn(a.yaw, b.yaw), pitch = b.pitch - a.pitch;
+    const on = i === blend.length - 1 && (seq === undefined || b.seq <= seq) ? 2 : 1;       // the next command not run yet
+    const n = Math.max(1, Math.ceil(Math.hypot(yaw, pitch) / LOOK_SWEEP));
+    for (let k = 0; k <= n * on; k++) {
+      const t = k / n;
+      if (fits({ ...(t < 0.5 ? a : b), feet: lerp(a.feet, b.feet, t), peek: a.peek + (b.peek - a.peek) * Math.min(1, t), yaw: a.yaw + yaw * t, pitch: a.pitch + pitch * t })) return true;
+    }
+  }
+  return false;
 }
 
 /**

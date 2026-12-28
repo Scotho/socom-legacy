@@ -484,6 +484,34 @@ describe('SaveConfig (FUN_0027b000: the scratch deleted, the file saved, the dum
     expect(r.ok && r.value.data).toEqual({ CAcctDB: { AcctInfo: [] } });
   });
 
+  it('HS-213: the browser\'s store refuses the larger record: the file saved before stays whole, the card as it was, and MEMCARD_ERROR tells the player; the next save goes through (CARD_SAVE_STORED_ONCE_ADAPTATION)', () => {
+    let data: unknown = { profiles: ['one'] };
+    const s = setup({ config: { contents: () => ({ size: 5_000, data }), restore: () => true } });
+    s.ensureDirs();
+    const before = [...s.storage.data];
+    s.events.length = 0;
+    data = { profiles: ['one', 'two', 'three'] };
+    const real = s.storage.setItem.bind(s.storage);
+    let writes = 0;
+    s.storage.setItem = (key, value) => {
+      writes++;
+      if (value.length > (s.storage.getItem(key) ?? '').length) throw new DOMException('full', 'QuotaExceededError');
+      real(key, value);
+    };
+    expect(s.answer('SaveConfig', FOLDER)).toBe(true);
+    const file = s.slot1.readFile(`${FOLDER}/${FOLDER}`);
+    expect(file.ok && [file.value.size, file.value.data]).toEqual([5_000, { profiles: ['one'] }]);
+    expect([...s.storage.data]).toEqual(before);
+    expect(s.events.filter((k) => k === DIALOG_EVENTS.MEMCARD_ERROR)).toHaveLength(1);
+    expect(writes).toBe(1);
+    s.storage.setItem = real;                                                   // room again: the card is no changed card, the save goes through
+    s.events.length = 0;
+    s.answer('SaveConfig', FOLDER);
+    const after = s.slot1.readFile(`${FOLDER}/${FOLDER}`);
+    expect(after.ok && after.value.data).toEqual({ profiles: ['one', 'two', 'three'] });
+    expect(s.events).not.toContain(DIALOG_EVENTS.MEMCARD_ERROR);
+  });
+
   it('a full card: the save\'s Write FullDevice posts nothing (FUN_0033dff0 answers 1 whatever the card did)', () => {
     const s = setup();
     s.answer('MC_MkDir', FOLDER);

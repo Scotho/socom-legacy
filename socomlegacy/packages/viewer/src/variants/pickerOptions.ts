@@ -1,4 +1,5 @@
-import { MAP_VARIANTS, mapVariant, variantName, type MapInfo, type MapVariant } from '@s2u/archive';
+import { CROSSROADS_XMAS_REVISION, eventAvailable } from '@s2u/archive/mapNames';
+import { MAP_VARIANTS, isMapVariant, mapVariant, variantName, type MapInfo, type MapVariant } from '@s2u/archive';
 
 /**
  * DAY-PICK (VARIANT_TESTROOM_ADAPTATION, `./testroomSwitch`; product track, a browser adaptation): the test room's map
@@ -7,6 +8,20 @@ import { MAP_VARIANTS, mapVariant, variantName, type MapInfo, type MapVariant } 
  * through the existing `?variant=` switch (`variantSearch`), and a plain pick clears it. Read off the table, never a stem
  * named here; the original has no time-of-day variants.
  */
+
+/** Browser adaptation. The testroom never sends an authored hull into the MP72 standing room.
+ * A recorded world keeps its own revision, regardless of whether new games can be created. */
+export function christmasTestroomLoad(
+  asked: boolean, online: boolean, replay: { readonly crossroadsXmasRevision?: string } | null,
+  active: string | null = eventAvailable() ? CROSSROADS_XMAS_REVISION ?? null : null,
+): { revision?: string } | { refuse: string } {
+  if (replay?.crossroadsXmasRevision) return { revision: replay.crossroadsXmasRevision };
+  if (!asked) return {};
+  if (replay) return { refuse: 'The recording has no Frostroads revision.' };
+  if (!active) return { refuse: 'Frostroads is unavailable in this build.' };
+  if (online) return { refuse: 'Switch the testroom to Offline to preview Frostroads.' };
+  return { revision: active };
+}
 
 /** One picker option: the archive's map, and the variant it is shown as (none for the plain map). */
 export interface PickerEntry {
@@ -40,7 +55,7 @@ export function pickedVariant(value: string): { path: string; stem: string | nul
   if (hash < 0) return { path: value, stem: null, variant: null };
   const path = value.slice(0, hash);
   const [stem, word] = value.slice(hash + 1).split(':');
-  const row = stem && (word === 'day' || word === 'night') ? mapVariant(stem, word) : undefined;
+  const row = stem && isMapVariant(word) ? mapVariant(stem, word) : undefined;
   return row?.accepted ? { path, stem: row.stem, variant: row.variant } : { path, stem: null, variant: null };
 }
 
@@ -54,7 +69,7 @@ export function variantSearch(search: string, variant: MapVariant | null): strin
 
 /** The option to show selected for a map drawn as `variant` (a word, the switch's mark or `?variant=`): its own, if accepted. */
 export function shownPickValue(path: string, stem: string, variant: string | null | undefined): string {
-  if (variant !== 'day' && variant !== 'night') return path;
+  if (!isMapVariant(variant)) return path;
   return mapVariant(stem, variant)?.accepted ? variantPickValue(path, stem, variant) : path;
 }
 

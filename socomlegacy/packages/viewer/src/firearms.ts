@@ -121,6 +121,11 @@ export class KitRounds {
     return any;
   }
 
+  /** C62 F1 (match `pickups.ts` `RoundRings`): the round ring of kit slot `slot` itself, null for a slot that is no round's. */
+  slotRing(slot: number): MagazineRing | null {
+    return this.rings[slot] ?? null;
+  }
+
   /** The round's projectile and fire keys (`KitTable.rounds`), null without the tables. */
   round(id: number): KitRound | null {
     return this.table?.rounds.get(id) ?? null;

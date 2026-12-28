@@ -24,6 +24,13 @@ export interface FlagUse { who: string; k: number; write: boolean; go(): void; k
 export interface LegendFlag { name: string; here: boolean; uses: readonly FlagUse[] }
 
 export interface ScriptGraphModel {
+  /**
+   * WHICH script it is, by its owner's own lasting identity (the Forge review of 2026-12-22, row 17): two objects may
+   * share a name, an event and their steps' kinds (two plain switches, a switch and its duplicate), and the node view
+   * told its programs apart by those alone -- so the second kept the first's input boxes, which wrote to the first.
+   * Never an index: one is given again after a delete. Absent (an original map's program): told by its words.
+   */
+  id?: string;
   /** Whose script: the selection's name. */
   owner: string;
   /** When it runs: its event node's words. */
@@ -130,7 +137,7 @@ export interface ScriptGraph {
    * shown (`at`, null Main), and what a press does -- show one, add one, rename one (a double click), remove one. Null:
    * none shown (an original map's, which has its own picker).
    */
-  setSequences(s: { names: readonly string[]; at: number | null; locked: boolean } | null, hooks: SequenceHooks): void;
+  setSequences(s: { names: readonly string[]; at: number | null; locked: boolean; id?: string } | null, hooks: SequenceHooks): void;
   draw(model: ScriptGraphModel | null, hooks: ScriptGraphHooks, emptyWords: string, emptyAction?: { label: string; run(): void }): void;
   /** The legend drawn (only when it changed). */
   legend(l: ScriptLegend): void;
@@ -276,7 +283,9 @@ export function buildScriptGraph(doc: Document): ScriptGraph {
       name.type = 'button';
       name.title = "The program's first sequence, run: its own commands, from its start";
       name.append(forgeEl(doc, 'span', 'fx-sg-flag-name', 'run'), forgeEl(doc, 'span', 'fx-sg-seq-who', 'this program'));
-      name.addEventListener('click', () => cur.hooks.pick(null));
+      // The hooks of the program shown NOW, asked at the press (row 18): the list is not redrawn where the next
+      // program's sequence names are the same, and its buttons kept the hooks of the program they were drawn for.
+      name.addEventListener('click', () => seqNow?.hooks.pick(null));
       top.append(forgeEl(doc, 'span', 'fx-sg-seq-caret'), name, forgeEl(doc, 'span', 'fx-sg-flag-meta', 'from the start'));
       row.append(top);
       items.push(row);
@@ -314,7 +323,7 @@ export function buildScriptGraph(doc: Document): ScriptGraph {
             if (done) return;
             done = true;
             const v = input.value.trim();
-            if (keep && v && v !== q.name) cur.hooks.rename(own, v); else drawLegend();
+            if (keep && v && v !== q.name && seqNow) seqNow.hooks.rename(own, v); else drawLegend();
           };
           input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); finish(false); } });
           input.addEventListener('blur', () => finish(true));
@@ -326,7 +335,7 @@ export function buildScriptGraph(doc: Document): ScriptGraph {
         x.type = 'button';
         x.title = 'Remove this sequence (its Call and Stop commands go with it)';
         x.setAttribute('aria-label', `Remove ${q.name}`);
-        x.addEventListener('click', () => cur.hooks.remove(own));
+        x.addEventListener('click', () => seqNow?.hooks.remove(own));
         top.append(x);
       }
       row.append(top);
@@ -349,7 +358,7 @@ export function buildScriptGraph(doc: Document): ScriptGraph {
       const add = forgeEl(doc, 'button', 'fx-tool fx-sg-seq-add', '+ Sequence') as HTMLButtonElement;
       add.type = 'button';
       add.title = "A new sequence in the program shown: it waits until a Call sequence command calls it, then runs beside the rest";
-      add.addEventListener('click', () => cur.hooks.add());
+      add.addEventListener('click', () => seqNow?.hooks.add());
       items.push(add);
     }
     items.push(head('Game valves', null));
@@ -593,7 +602,7 @@ export function buildScriptGraph(doc: Document): ScriptGraph {
     draw(model, hooks, emptyWords, emptyAction) {
       hooksNow = hooks;
       // Drawn anew when its shape changes (its steps' kinds, its lock, its owner); a value changed redraws the rows alone.
-      const nextSig = model ? JSON.stringify([model.owner, model.event, model.steps.map((s) => s.do), model.locked, model.addKinds.length])
+      const nextSig = model ? JSON.stringify([model.id ?? null, model.owner, model.event, model.steps.map((s) => s.do), model.locked, model.addKinds.length])
         : `none:${emptyWords}:${emptyAction?.label ?? ''}`;
       modelNow = model;
       if (nextSig !== sig) {

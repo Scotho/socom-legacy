@@ -140,9 +140,9 @@ function page(char = 0, l = lobby(char), events: readonly ServerEvent[] = [l.wel
     menuOpen: () => ex.isOpen(),
   };
   const deps: NetPageDeps = matchNetDeps(parts, { ...ex.netHooks(), respawned: () => { ex.reset(); } }, {
-    remoteGrenade: () => {}, ownProjectiles: () => false, staleThrow: () => {}, tagOwnProjectile: () => {}, detonateProjectile: () => {}, whiteOut: () => {}, sceneRound: () => {},
+    remoteGrenade: () => {}, ownProjectiles: () => false, staleThrow: () => {}, tagOwnProjectile: () => {}, detonateProjectile: () => {}, whiteOut: () => {}, sceneRound: () => {}, sceneProjectile: () => {}, sceneProjectiles: () => {},
     voiceFloor: () => {}, voiceFrame: () => {},
-    reloadSound: () => {}, deathVoice: () => {}, hurtVoice: () => {}, ring: () => {}, roundAudio: { roundStart: () => {}, eliminated: () => {}, timeExpired: () => {}, roundOver: () => {}, reset: () => {}, frame: () => {} } as never, objective: () => null, escorteeVoice: () => {},
+    reloadSound: () => {}, afterShotSound: () => {}, deathVoice: () => {}, hurtVoice: () => {}, ring: () => {}, roundAudio: { roundStart: () => {}, eliminated: () => {}, timeExpired: () => {}, roundOver: () => {}, reset: () => {}, frame: () => {} } as never, objective: () => null, escorteeVoice: () => {},
     taunt: () => {}, communication: () => {}, hostageState: () => {},
     drops: { place: () => {}, remove: () => {}, replaceAll: () => {} }, kitChanged: () => {},
     armory: true, armoryOpen: () => false, joined: () => {}, newRound: () => {}, abandoned: () => {},

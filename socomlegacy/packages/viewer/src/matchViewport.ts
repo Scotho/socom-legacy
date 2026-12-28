@@ -28,6 +28,12 @@ export const FRAME_MS_SMOOTHING_ADAPTATION = 0.08;
 /** How often the smoothed time is read and the ratio checked (`main.ts`'s readout: "redrawing text every frame is itself a cost"). */
 export const RATIO_TICK_MS_ADAPTATION = 200;
 /**
+ * LATER 917 (a browser adaptation, product track; no original): the most an upward move that follows a raised cap may
+ * multiply the pixels by at once -- twice, so the ratio by its square root. Such moves are `ADAPT_EVERY_MS_ADAPTATION`
+ * or more apart. A cap raised 0.75 -> 1.5 was met in one change, four times the pixels.
+ */
+export const RAISED_CAP_PIXELS_ADAPTATION = 2;
+/**
  * AQ-17 (a browser adaptation, no original): the longest frame `AdaptiveRatio`'s SIDE TEST reads, ms. The class is
  * handed the frame's REAL time -- not the camera's step, which the pages clamp at 0.1 s and which made every page
  * slower than 10 fps read as 10 fps at its floor and at its cap alike -- and the side test's median bounds it here: a
@@ -336,6 +342,15 @@ const GRID_EPSILON = 1e-9;
  * `PROBE_TRIAL_MS_ADAPTATION` steps back at once and doubles the climb's wait (the existing back-off, to 64 s); one that
  * holds is kept, and the next may follow after the 2 s gap and the wait. The estimate is frozen while a probe is on
  * trial. The step down, the panic, the side test and the return hold are unchanged and come first.
+ *
+ * LATER 917 (a browser adaptation, no original): **a raised cap is followed, not jumped to**. A ratio at the old cap goes
+ * up by at most `RAISED_CAP_PIXELS_ADAPTATION` times the pixels, then again each 2 s until it is at the new cap; a
+ * smoothed frame over the step down's edge meanwhile (never at or under the new floor, where no step down could judge
+ * it), or any step, ends it and the ordinary trade goes on from there. That ratio is what a descent leaves
+ * (`descentFrom`), so its step down is judged by the side test and returns to it. Found 'not-pixels' there, the rise the
+ * slow frames ended goes on by the same bounded moves, each new size read against the same floor's frame time: a page
+ * slow for another reason gets the whole cap, and the first size that costs frames is 'pixels' and trades down. A climb
+ * from under the raised cap's floor is under the same bound. A held page and the switch Off meet the cap in one change.
  */
 export class AdaptiveRatio {
   private readonly opts: Readonly<AdaptiveOptions>;
@@ -364,6 +379,11 @@ export class AdaptiveRatio {
   private bouncedFrom: number | null = null;
   /** The cap before a `setCap` the next tick has not met yet (null: none pending). */
   private capWas: number | null = null;
+  /** LATER 917: the ratio is on its way up to a raised cap, and when the last such move was (null: none). */
+  private following = false;
+  private followedAt: number | null = null;
+  /** LATER 917: slow frames or a step ended that rise short of the cap: a 'not-pixels' at the ratio takes it up again (`side`). */
+  private unmet = false;
   /** AQ-8: the last `RECENT_FRAMES` frame times, ms (a ring: no allocation a frame), and how many are in it. */
   private readonly recent = new Float64Array(RECENT_FRAMES);
   private recentAt = 0;
@@ -436,8 +456,8 @@ export class AdaptiveRatio {
 
   /**
    * CPS-4a: a new ceiling, met at the next 200 ms tick, held page or not (it is a ceiling, not a trade): a ratio above
-   * it comes down to it; a ratio standing at the old cap (the frames had not lowered it) follows a raised one up, as
-   * `start` puts it there; one the frames had lowered climbs back by the steps. Not a positive number: ignored.
+   * it comes down to it; a ratio standing at the old cap (the frames had not lowered it) follows a raised one up
+   * (LATER 917: by bounded moves, `meetCap`); one the frames had lowered climbs back by the steps. Not a positive number: ignored.
    */
   setCap(cap: number): void {
     if (!(cap > 0) || cap === this.cap) return;
@@ -529,6 +549,9 @@ export class AdaptiveRatio {
   /** The renderer at the cap (`main.ts`: `created.setPixelRatio(RATIO_CAP)` once the renderer is up). */
   start(target: RatioTarget): void {
     this.capWas = null;
+    this.following = false;
+    this.followedAt = null;
+    this.unmet = false;
     this.restart();
     this.sideReset();
     this.descentFrom = null;
@@ -603,7 +626,7 @@ export class AdaptiveRatio {
     if (now - this.lastTick <= RATIO_TICK_MS_ADAPTATION) return false;
     this.lastTick = now;
     if (!held && this.probeFrom === null) this.interval = this.displayEstimate();   // RENDER-SCALE-CLIMB: frozen on a trial
-    if (target && !this.meetCap(now, target)) this.adapt(now, target, held);
+    if (target && !this.meetCap(now, target, hold, back)) this.adapt(now, target, held);
     return true;
   }
 
@@ -688,16 +711,43 @@ export class AdaptiveRatio {
     this.restart();
   }
 
-  /** CPS-4a: the ratio put under a moved cap (`setCap`); true when it changed it (the trade waits its 2 s from here). */
-  private meetCap(now: number, target: RatioTarget): boolean {
-    const was = this.capWas, ratio = target.pixelRatio();
+  /**
+   * CPS-4a: the ratio put under a moved cap (`setCap`); true when it changed it (the trade waits its 2 s from here).
+   * LATER 917: down at once; up by bounded moves -- the first at once, one within 2 s of the last or after it only while
+   * the frames keep under the step down's edge or the ratio is not over the floor, a return hold (`back`) waited out.
+   * The page's `hold` and Off: in one.
+   */
+  private meetCap(now: number, target: RatioTarget, hold: boolean, back: boolean): boolean {
+    const was = this.capWas, ratio = target.pixelRatio(), begun = this.following;
     this.capWas = null;
-    if (!(ratio > this.cap) && !(was !== null && ratio < this.cap && ratio >= was)) return false;
-    this.chose(target, ratio, this.cap, 'cap', now);
+    if (was !== null && (ratio >= was || this.unmet)) this.following = true;
+    if (!(ratio < this.cap)) { this.following = false; this.unmet = false; }
+    if (!(ratio > this.cap) && !this.following) return false;
+    let to = this.cap;
+    if (this.following && !hold && this.dynamic) {
+      const early = this.followedAt !== null && now - this.followedAt < ADAPT_EVERY_MS_ADAPTATION;
+      if (begun || early) {
+        const slow = this.smoothed > this.target * this.opts.downShare;
+        if (!back && slow && ratio > this.cap * this.opts.floorShare + GRID_EPSILON) { this.following = false; this.unmet = true; }
+        if (!this.following || early || back) return false;
+      }
+      to = this.raised(ratio, to);
+    }
+    if (this.following) { this.followedAt = now; this.descentFrom = to; }   // a step down from here is a descent the floor judges
+    else this.followedAt = null;                       // down to a lowered cap: a raise after it begins its own follow
+    this.following = this.following && to < this.cap;
+    this.unmet = false;
+    this.chose(target, ratio, to, 'cap', now);
     this.lastChange = now;
     this.probeFrom = null;                             // RENDER-SCALE-CLIMB: a moved cap ends a trial
     this.restart();
     return true;
+  }
+
+  /** LATER 917: `to`, or as far toward it from `ratio` as `RAISED_CAP_PIXELS_ADAPTATION` lets one change go. */
+  private raised(ratio: number, to: number): number {
+    const most = ratio * Math.sqrt(RAISED_CAP_PIXELS_ADAPTATION);
+    return to > most + GRID_EPSILON ? most : to;
   }
 
   private adapt(now: number, target: RatioTarget, hold: boolean): void {
@@ -705,6 +755,7 @@ export class AdaptiveRatio {
     if (!this.dynamic) {                               // RENDER-SCALE-CLIMB, C: the switch Off -- the cap held, no trade
       const ratio = target.pixelRatio();
       if (Math.abs(ratio - this.cap) > GRID_EPSILON) { this.chose(target, ratio, this.cap, 'cap', now); this.lastChange = now; this.restart(); }
+      this.unmet = false;                              // LATER 917: met
       return;
     }
     if (this.lastClimb !== null && now - this.lastClimb >= o.holdResetMs) {
@@ -752,6 +803,18 @@ export class AdaptiveRatio {
         this.pixelsDwell = 0;
         this.pixelsSeen = null;
         this.pixelsLevel = this.cap * o.floorShare;
+        this.unmet = false;
+      } else if (this.unmet) {                         // LATER 917: the pixels cost nothing here -- on toward the raised cap
+        const ratio = target.pixelRatio(), to = this.raised(ratio, this.cap);
+        this.unmet = to < this.cap;
+        if (!(to > ratio + GRID_EPSILON)) return false;
+        this.msAtFloor = floorMs;                      // the new size is read against the same floor
+        this.descentFrom = to;
+        this.followedAt = now;
+        this.chose(target, ratio, to, 'cap', now);
+        this.lastChange = now;
+        this.restart();
+        return true;
       }
       return false;
     }
@@ -835,6 +898,9 @@ export class AdaptiveRatio {
     let next = cap - Math.max(0, k) * size;
     if (next < floor + GRID_EPSILON) next = floor;
     if (next > cap - GRID_EPSILON) next = cap;
+    if (steps > 0) next = this.raised(ratio, next);                        // LATER 917: from under a raised cap's floor
+    if (this.following) { this.following = false; this.unmet = true; }     // LATER 917: any step ends the follow of a raised cap
+    if (next >= cap) this.unmet = false;
     this.chose(target, ratio, next, cause, now);
     this.probeFrom = null;                             // RENDER-SCALE-CLIMB: any change ends a trial (a probe sets its own after)
     this.probeLapse = null;

@@ -35,6 +35,8 @@ export interface ReplayExtraState {
 export interface ReplayExtra {
   /** The control's name: the radio group's label, the cycle button's and their title's. */
   label: string;
+  /** Optional short caption on the compact replay bar. */
+  shortLabel?: string;
   /** Its icon: the inner markup of a 24-unit outline icon, as the console's (`../../console/icons`). */
   icon: string;
   /** Its key: the code the viewer takes (`KeyboardEvent.code`) and the cap the keys list and the title show. */
@@ -44,7 +46,9 @@ export interface ReplayExtra {
   does: string;
   /** Its states in the key's cycle order; the first is the off state (no side named). */
   states: readonly ReplayExtraState[];
-  /** The state as this browser keeps it (the first when nothing valid is kept); its change, kept. */
+  /** Optional camera-dependent display state. Never persist a resolved choice in place of its mode. */
+  resolve?(state: string, watched: Team | null): string;
+  /** The state as this browser keeps it, including the extra's own default. */
   read(store?: CameraChoiceStore): string;
   keep(state: string, store?: CameraChoiceStore): void;
 }

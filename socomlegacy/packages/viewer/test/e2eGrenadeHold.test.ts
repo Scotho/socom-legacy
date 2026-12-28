@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GAME_FRAME_DT, stepHeldThrowPower, THROW_PARAMS, THROW_POWER_DEAD_FRAMES_READING } from '@s2u/scene';
+import { GAME_FRAME_DT, stepHeldThrowPower, THROW_PARAMS, THROW_POWER_DEAD_FRAMES_READING, throwAnim } from '@s2u/scene';
 import { FAST_FRAME_MS, measureHold, mustSeparate, mustToss, shorterHold, THROW_POWER_STEP_MAX_S, type HoldFrame } from '../e2e/grenadeHold';
 import { THROW_POWER_STEP_MAX_S as GAME_STEP_MAX_S } from '../src/grenade';
 
@@ -119,6 +119,41 @@ describe('the grenade-flow spec measures each hold as the game counted it', () =
     expect(mustSeparate(measureHold(simulate(Array(10).fill(16), 20, 30).frames, 0))).toBe(false);
   });
 
+  it('#1086: a stall in the frame before the first counted frame is the hold\'s, and waives the separation', () => {
+    // The box red (box-place8 0369a354c1 run 10: counted 5, heldHighS 0.667, stepCapS 0.1, longestFrameMs 44.6; box-place7
+    // 1c3f64ca90 run 1: counted 4, heldHighS 0.650, longestFrameMs 27.5): a 550 ms stall inside a frame's work, after its
+    // clock read and before the probe's sample, on a frame whose own credit was still dead time. The next frame -- the
+    // first counted -- is credited the stall (`now_i - now_(i-1)`), and its own probe interval `t_i - t_(i-1)` is short:
+    // the stall lies in `t_(i-1) - t_(i-2)`, inside the high bracket and outside every counted frame's own interval.
+    const stalledAt = (press: number, stallFrame: number) => {
+      const realMs = Array(40).fill(1000 / 60), work = Array(40).fill(5);
+      work[stallFrame] = 550; realMs[stallFrame + 1] = 1000 / 60 + 550;
+      return measureHold(...pair(simulate(realMs, press, stallFrame + 5, { work })));
+    };
+    // The full hold as the boxes held it (about 0.85: 39 counted frames, heldLowS 0.62).
+    const full = measureHold(...pair(simulate(Array(80).fill(1000 / 60), 5, 46)));
+    expect(full.heldLowS).toBeGreaterThan(0.55);
+    expect(full.heldLowS).toBeLessThan(0.65);
+    // The press frame's own work stalls (its credit all dead time), and the frame before the press (the press frame then
+    // credited the stall from the previous clock read): the same trace either way.
+    for (const [press, stall] of [[5, 5], [6, 5]] as const) {
+      const h = stalledAt(press, stall);
+      expect(h.matches, `press ${press}`).toBe(true);
+      expect(h.counted, `press ${press}`).toBeLessThanOrEqual(5);
+      expect(h.heldHighS, `press ${press}`).toBeGreaterThan(0.55);       // the bracket holds the stall
+      expect(h.thrownPower, `press ${press}`).toBeGreaterThan(0.7);       // a "short" hold thrown long, as on the boxes
+      expect(shorterHold(h, full), `press ${press}`).toBe(false);         // so the pair cannot be told apart...
+      expect(h.longestFrameMs, `press ${press}`).toBeGreaterThanOrEqual(550);   // ...and the stall measure sees why
+      expect(mustSeparate(h), `press ${press}`).toBe(false);
+    }
+    // A stall before the hold's bracket is not the hold's: the separation is still demanded.
+    const realMs = Array(40).fill(1000 / 60), work = Array(40).fill(5);
+    work[1] = 450; realMs[2] = 1000 / 60 + 450;
+    const early = measureHold(...pair(simulate(realMs, 5, 12, { work })));
+    expect(early.longestFrameMs).toBeLessThan(FAST_FRAME_MS);
+    expect(mustSeparate(early)).toBe(true);
+  });
+
   it('compares two holds only when one was measurably the shorter', () => {
     const short = measureHold(...pair(simulate(Array(60).fill(1000 / 60), 5, 15)));
     const full = measureHold(...pair(simulate(Array(80).fill(1000 / 60), 5, 50)));
@@ -131,9 +166,17 @@ describe('the grenade-flow spec measures each hold as the game counted it', () =
   it('demands a toss only where the counted time cannot reach the toss threshold', () => {
     const short = measureHold(...pair(simulate(Array(60).fill(1000 / 60), 5, 15)));
     expect(short.powerHigh).toBeLessThan(THROW_PARAMS.tossPowerThreshold);
-    expect(mustToss(short)).toBe(true);
+    expect(mustToss(short, 'stand')).toBe(true);
     const slow = measureHold(...pair(simulate([16, 16, 16, 300, 300, 300, 16], 2, 6)));
-    expect(mustToss(slow)).toBe(false);
+    expect(mustToss(slow, 'stand')).toBe(false);
+  });
+
+  it('demands a toss only from a stance the game has a toss clip for: never crouched', () => {
+    const short = measureHold(...pair(simulate(Array(60).fill(1000 / 60), 5, 15)));
+    // The game's own chooser (`GetThrowAnim`): a crouched thrower standing still has one clip, whatever the power.
+    expect(throwAnim(short.thrownPower, 0, 'crouch').clip).toBe('seal_crouch_throwgrenade');
+    expect({ stand: mustToss(short, 'stand'), crouch: mustToss(short, 'crouch'), prone: mustToss(short, 'prone') })
+      .toEqual({ stand: true, crouch: false, prone: true });
   });
 });
 

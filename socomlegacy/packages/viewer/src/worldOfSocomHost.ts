@@ -160,10 +160,10 @@ export function sessionRoomList(t: RoomListTransport, ticket: () => string | nul
 /**
  * LATER 527, a browser adaptation: the original has no client-side ping (its game list draws a 0-3 icon from a host value
  * fixed at 65000, `FUN_002e2ce0` D:L184438-184452, `FUN_002ef590` D:L191395), so this count is ours, not the original's
- * (Craig's word, 04's ruling under OT.R27): the samples a door needs before its PING is drawn.
+ * (Scotho's word, 04's ruling under OT.R27): the samples a door needs before its PING is drawn.
  */
 export const ROOM_LIST_PING_SAMPLES_ADAPTATION = 3;
-/** LATER 527, a browser adaptation (the original has no client ping; Craig's word, 04's ruling): the samples the drawn mean runs over. */
+/** LATER 527, a browser adaptation (the original has no client ping; Scotho's word, 04's ruling): the samples the drawn mean runs over. */
 export const ROOM_LIST_PING_WINDOW_ADAPTATION = 5;
 
 /**

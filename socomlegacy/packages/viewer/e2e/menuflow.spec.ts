@@ -31,6 +31,8 @@ const MAIN = /\/src\/main\.ts(\?|$)/;
 async function frontEndAlone(page: Page, address: string): Promise<void> {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  // MENU-FONT-SMOOTHING: a throw in the menus' text layer is caught and the menu goes on, so its one line is the failure here.
+  page.on('console', (m) => { if (m.text().includes('[menu text]')) errors.push(m.text()); });
   // Online = Local remembered (as the owner's preview had it): the viewer would poll Local's /rooms at once.
   await page.addInitScript(() => { localStorage.setItem('s2u.viewer.panelOpen', '1'); localStorage.setItem('s2u.viewer.online', 'local'); });
   let rooms = 0;
@@ -58,7 +60,8 @@ async function frontEndAlone(page: Page, address: string): Promise<void> {
   const page_ = await page.evaluate(() => ({
     view: document.getElementById('view'),
     hook: typeof (window as unknown as { __viewer?: unknown }).__viewer,
-    children: [...document.body.children].filter((e) => e.id !== 'front-end-gpu')
+    // MENU-FONT-SMOOTHING: `#front-end-text`, the menus' smoothed text over both canvases, is the front end's own too.
+    children: [...document.body.children].filter((e) => e.id !== 'front-end-gpu' && e.id !== 'front-end-text')
       .map((e) => (e.classList.contains('mu-touch-menu') ? 'button.mu-touch-menu' : `${e.tagName.toLowerCase()}#${e.id}`)),
     touch: matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0,
     black: document.body.classList.contains('ps2-look') && getComputedStyle(document.body).backgroundColor,

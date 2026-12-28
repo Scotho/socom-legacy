@@ -26,7 +26,7 @@ html { touch-action: manipulation; }
  * SCREEN POSITION (`./screenOrigin.ts` SCREEN_ORIGIN_ADAPTATION, a browser adaptation): the origin the card's valves hold
  * moves the drawn frame -- `translate`, which composes with the PS2 picture's own `transform` below.
  */
-#view, #front-end, #front-end-gpu, canvas.s2u-match { translate: var(--s2u-origin-x, 0px) var(--s2u-origin-y, 0px); }
+#view, #front-end, #front-end-gpu, #front-end-text, canvas.s2u-match { translate: var(--s2u-origin-x, 0px) var(--s2u-origin-y, 0px); }
 /*
  * GM-12b (`./uiGpuFront.ts` UI_GPU_STANDBY_CLASS, a browser adaptation): the front end's GPU canvas while the software's
  * frame shows on `#front-end` beneath it -- out of sight and out of the pointer's way, its box kept laid out (SCREEN
@@ -605,7 +605,7 @@ body.is-walking #fullscreen { right: auto; bottom: auto; left: calc(8px + env(sa
 canvas.is-taunt-editor { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: contain; z-index: 1001; }
 
 /* The same native 640x448 Options plane over either match. START keeps its shade underneath. */
-canvas[data-native-settings], canvas[data-native-settings-gpu] {
+canvas[data-native-settings], canvas[data-native-settings-gpu], canvas[data-native-settings-text] {
   position: fixed; inset: 0; margin: auto;
   width: min(100vw, calc(100vh * 640 / 448)); height: min(100vh, calc(100vw * 448 / 640)); z-index: 1001;
 }

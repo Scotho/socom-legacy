@@ -2,7 +2,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { FsAssetSource } from '@s2u/archive/node';
-import { ROOM_START_TIE_RENDER_GRID_ADAPTATION, actorToWorldDir, actorToWorldPoint, maxThrowDistance, throwAnim, throwAnimKey, throwVelocity, type SpawnSlot } from '@s2u/scene';
+import { POSED_RELEASE_HAND_READING, actorToWorldDir, actorToWorldPoint, maxThrowDistance, throwAnim, throwAnimKey, throwVelocity, type SpawnSlot } from '@s2u/scene';
 import { FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { groundGrid, type SimMap } from '../../viewer/src/sim';
 import { loadMap } from '../../viewer/src/loadMap';
@@ -12,9 +12,7 @@ import { MP6_ZDB, stage } from './throwRoomLeniencySweep';
 /**
  * DG-JAIL-DOORWAY in the room (viewer `net/startLine.ts` `throwStartWalled`, `DG_JAIL_DOORWAY_OWNERS_ADAPTATION`; an
  * intentional divergence approved by the owner, OT.R170; research 256 section 5.5): a hand throw whose start has one of
- * Desert Glory's jail-doorway walls between it and the body is refused `hand through wall`, where the room took it --
- * the release clearance and the start-tie both pass a hand already inside a hollow wall (research 256 section 5.2-5.3),
- * and the grenade flew out the far face. The room's own `Room` on the MP6 fixture's polygons, staged as the leniency
+ * Desert Glory's jail-doorway walls between it and the body is refused `hand through wall`. The room's own `Room` on the MP6 fixture's polygons, staged as the leniency
  * sweep stages it (`throwRoomLeniencySweep.ts` `stage`); the throws are the ones the page's own checks let go.
  */
 
@@ -42,7 +40,7 @@ describe.skipIf(!MP6_ZDB)(`DG-JAIL-DOORWAY: the room refuses a hand throw starte
     expect(throwClear(w.grid, snap as never, TOSS_POWER, AIM_SIN) && handOpenClear(w.grid, snap as never, TOSS_POWER, AIM_SIN), "the page's own checks let it go").toBe(true);
     const anim = throwAnim(TOSS_POWER, AIM_SIN, 'stand', 0);
     expect(anim.clip).toBe('seal_tossgrenade');
-    const posed = ROOM_START_TIE_RENDER_GRID_ADAPTATION[throwAnimKey(anim)!]![1];
+    const posed = POSED_RELEASE_HAND_READING[throwAnimKey(anim)!]![1];
     return ([['table', anim.offset], ['posed', posed]] as const).map(([hand, h]) => ({
       hand, from: actorToWorldPoint(at, yaw, h), velocity: actorToWorldDir(yaw, throwVelocity(TOSS_POWER, AIM_SIN, h as V3, maxThrowDistance('stand')).velocity),
     }));

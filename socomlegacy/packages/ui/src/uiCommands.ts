@@ -558,6 +558,13 @@ export type UiBindingGate = (b: UiBindingStart) => boolean;
  */
 export type UiControlGate = (c: { dialog: string; control: string }) => boolean;
 
+/**
+ * **A browser adaptation, no row of the table**: a rewrite a node command passes through on its way to the node (the
+ * host's `node`), in the order the rewrites were set; one that leaves the command alone returns it. CREATE GAME's
+ * CUSTOM (`./screens/createGameCustom`) is the one.
+ */
+export type UiNodeRewrite = (cmd: ZAnimUiCommand) => ZAnimUiCommand;
+
 /** `FUN_002745a0`, as the zAnim runtime's host (PLAT-07's `ZAnimHost`, filled). */
 export class UiCommandHost implements ZAnimHost {
   readonly sound?: (cmd: ZAnimSoundCommand) => void;
@@ -565,6 +572,7 @@ export class UiCommandHost implements ZAnimHost {
   private readonly handlers = new Map<number, UiCommandHandler>();
   private readonly gates = new Map<string, UiBindingGate>();
   private readonly controlGates = new Map<string, UiControlGate>();
+  private readonly rewrites = new Map<string, UiNodeRewrite>();
   private readonly node?: UiNodeCommandHandler;
   private readonly log?: (o: UiCommandOutcome) => void;
 
@@ -582,6 +590,12 @@ export class UiCommandHost implements ZAnimHost {
     const r = BY_NAME.get(name);
     if (!r) throw new Error(`UiCommandHost: no row of the table at 0x3dd4d0 is named '${name}' (the table's own spelling)`);
     this.handlers.set(r.id, h);
+  }
+
+  /** `ZAnimHost.killPopUp`: the table's KillPopUp body, run for r0004's `abort_join` (`ABORT_JOIN_KILLS_POPUP_READING`); the row unfilled, nothing. */
+  killPopUp(): void {
+    const row = BY_NAME.get('KillPopUp')!;
+    this.handlers.get(row.id)?.({ anim: 'join_game', sequence: 'abort_join', nodeIndex: 0, node: null, opcodeByte: 0, fn: row.name, arg: 'NA', loc: 0, bytes: new Uint8Array(0x10) }, row, undefined);
   }
 
   /** A binding gate set (or, with null, removed) under its owner's name (`UiBindingGate`; PLAT-28's `DESKTOP_SCREEN_GATE`). */
@@ -602,6 +616,12 @@ export class UiCommandHost implements ZAnimHost {
     else this.controlGates.delete(owner);
   }
 
+  /** A node rewrite set (or, with null, removed) under its owner's name (`UiNodeRewrite`). */
+  setNodeRewrite(owner: string, rewrite: UiNodeRewrite | null): void {
+    if (rewrite) this.rewrites.set(owner, rewrite);
+    else this.rewrites.delete(owner);
+  }
+
   /** Whether a gate parks the focused control (none set: false, the original's path). */
   controlParked(c: { dialog: string; control: string }): boolean {
     for (const gate of this.controlGates.values()) if (gate(c)) return true;
@@ -611,6 +631,7 @@ export class UiCommandHost implements ZAnimHost {
   /** The dispatch, with what it did; `time` is the dispatcher's second argument (`UiCommandTime`). */
   dispatch(cmd: ZAnimUiCommand, time?: UiCommandTime): UiCommandOutcome {
     if (cmd.nodeIndex !== 0 && this.node) {                                       // D:L121370-121385
+      for (const rewrite of this.rewrites.values()) cmd = rewrite(cmd);          // none set: the original's path
       const taken = this.node(cmd, time);
       if (taken) return { kind: 'node', answer: taken.answer };
     }

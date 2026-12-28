@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  isLocalHost, LOCAL_SERVER, LOCAL_START, NO_ROOMS_ROUTE, NO_SHARED_ROOM, NO_SUCH_MAP, roomRetryStatus, STACK_START, ONLINE_KEY, LOCAL_STACK_SERVER, onlineChoice, onlineChoices, onlineLine, onlineToast, pageIsLocal, readOnline, resolveOnline, sharedServer, withRefusalMap, writeOnline,
+  isLocalHost, LOCAL_SERVER, LOCAL_START, ONLINE_CHOICES, NO_ROOMS_ROUTE, NO_SHARED_ROOM, NO_SUCH_MAP, roomRetryStatus, STACK_START, ONLINE_KEY, LOCAL_STACK_SERVER, onlineChoice, onlineChoices, onlineLine, onlineToast, pageIsLocal, readOnline, resolveOnline, sharedServer, withRefusalMap, writeOnline,
 } from '../src/online';
 import { LOCAL_RETRY_MS, retryDelayMs, retryDueAt } from '../src/netPage';
 
 /** The panel's Online setting (owner, 2026-09-29): Off, Shared or Local; the URL's `&mp` / `&server=` over it. */
 const HTTP = { protocol: 'http:', host: 'localhost:5173' };
 const HTTPS = { protocol: 'https:', host: 'socomunzipped.com' };
+/** Whether this edition's switch offers Shared: the public one has Off and Local. */
+const SHARED = ONLINE_CHOICES.includes('shared');
+const switchOf = (...choices: string[]): string[] => choices.filter((c) => SHARED || c !== 'shared');
 
 describe('the Online setting: the servers', () => {
   it('Shared is this site\'s own service (TRS-1: a deployed page\'s origin, a local page\'s local stack) and Local the static server on this machine', () => {
@@ -16,8 +19,8 @@ describe('the Online setting: the servers', () => {
     expect(LOCAL_SERVER).toBe('ws://localhost:8787/ws');
   });
 
-  it('reads a stored value back as one of the three, Off for anything else', () => {
-    expect(onlineChoice('shared')).toBe('shared');
+  it('reads a stored value back as one of the choices, Off for anything else', () => {
+    expect(onlineChoice('shared')).toBe(SHARED ? 'shared' : 'off');
     expect(onlineChoice('local')).toBe('local');
     for (const v of [null, '', 'off', 'on', 'SHARED', '1']) expect(onlineChoice(v), String(v)).toBe('off');
   });
@@ -39,8 +42,8 @@ describe('the Local option: a local page only', () => {
   });
 
   it('offers Off / Shared / Local locally and Off / Shared elsewhere', () => {
-    expect(onlineChoices(true)).toEqual(['off', 'shared', 'local']);
-    expect(onlineChoices(false)).toEqual(['off', 'shared']);
+    expect(onlineChoices(true)).toEqual(switchOf('off', 'shared', 'local'));
+    expect(onlineChoices(false)).toEqual(switchOf('off', 'shared'));
     expect(pageIsLocal(HTTP)).toBe(true);
     expect(pageIsLocal(HTTPS)).toBe(false);
     expect(pageIsLocal({ host: '[::1]:5173' })).toBe(true);
@@ -48,7 +51,7 @@ describe('the Local option: a local page only', () => {
 
   it('reads a stored Local as Off where Local is not offered', () => {
     expect(onlineChoice('local', false)).toBe('off');
-    expect(onlineChoice('shared', false)).toBe('shared');
+    expect(onlineChoice('shared', false)).toBe(SHARED ? 'shared' : 'off');
     expect(onlineChoice('local', true)).toBe('local');
   });
 });
@@ -57,14 +60,14 @@ describe('resolveOnline: the URL first, then the stored choice', () => {
   it('with nothing in the URL takes the stored choice: Off (no server), Shared, Local', () => {
     expect(resolveOnline('', null, HTTP)).toEqual({ choice: 'off', url: null, fromUrl: false });
     expect(resolveOnline('?map=MP2&mode=play', 'off', HTTP)).toEqual({ choice: 'off', url: null, fromUrl: false });
-    expect(resolveOnline('', 'shared', HTTP)).toEqual({ choice: 'shared', url: LOCAL_STACK_SERVER, fromUrl: false });
+    expect(resolveOnline('', 'shared', HTTP)).toEqual(SHARED ? { choice: 'shared', url: LOCAL_STACK_SERVER, fromUrl: false } : { choice: 'off', url: null, fromUrl: false });
     expect(resolveOnline('?map=MP2', 'local', HTTP)).toEqual({ choice: 'local', url: LOCAL_SERVER, fromUrl: false });
   });
 
   it('a remembered or linked Local on a page that is not local falls back to Off (a page that is not local has no Local)', () => {
     expect(resolveOnline('?map=MP2', 'local', HTTPS)).toEqual({ choice: 'off', url: null, fromUrl: false });
     expect(resolveOnline('?lag=50', 'local', HTTPS).simulate).toBeUndefined();
-    expect(resolveOnline('', 'shared', HTTPS)).toMatchObject({ choice: 'shared', url: 'wss://socomunzipped.com/ws' });
+    expect(resolveOnline('', 'shared', HTTPS)).toMatchObject(SHARED ? { choice: 'shared', url: 'wss://socomunzipped.com/ws' } : { choice: 'off', url: null });
   });
 
   it('&mp overrides it with this page own host, ws or wss by the page protocol -- on a deployed page that is its Shared service (TRS-1)', () => {

@@ -8,7 +8,7 @@
 
 ## 1. What was asked, and how it is read
 
-The owner (Craig), 2026-09-29, verbatim in substance:
+The owner (Scotho), 2026-09-29, verbatim in substance:
 
 - **Full multiplayer** in the viewer's walk mode, **hosted on an AWS Lightsail box as a central server**, using
   whichever technology gives **the fastest and cleanest multiplayer experience**, with **hit mechanics** and a
@@ -42,8 +42,7 @@ Read against the repository's standing rules (`socomlegacy/README.md`, the sprin
   quickest way to a working round). WebTransport is **not** the default: its browser and Node server support is
   still uneven; the agent may revisit it with evidence.
 - **W3.R4 — hits are lag-compensated on the server.** A round is the client's `fire.ts` shot re-run on the server
-  against the other players' **hit volumes rewound to the shooter's view time** (the shooter's interpolation delay +
-  its measured latency, capped at 200 ms), then the game's damage rule. Penetration, the accuracy cone, the M4A1 SD /
+  against the other players' **hit volumes rewound to the shooter's view time**, then the game's damage rule. Penetration, the accuracy cone, the M4A1 SD /
   Mark 23 records and grenades all stay the merged code's; the server owns every result.
 - **W3.R5 — no accounts, no persistence beyond the round.** A guest name is `GUEST####` style (the exact form is
   the agent's, within the game's name limit and character set) and lives in the browser's `localStorage`; the
@@ -139,8 +138,7 @@ rows leaving as players do; the message window prints the game's kill lines.
 
 ## 5. What is not in this sprint
 
-Other game modes (Demolition, Extraction, Breach, Escort — their objects are future work), voice chat, anti-cheat
-beyond server authority and rate limits, accounts, persistence across rounds, matchmaking across servers, bots in
+Other game modes (Demolition, Extraction, Breach, Escort — their objects are future work), voice chat, accounts, persistence across rounds, matchmaking across servers, bots in
 live rounds (bots exist only as test clients), mobile-specific netcode tuning beyond what the touch layout already
 gives.
 
@@ -208,6 +206,5 @@ W3.R1-R7 above. New rulings are `W3.R8` onward, dated, with the reason; the owne
   (0x3f26c0, `FUN_002ba040` L159747); it passes on **more votes than half the target's team, the target counted**
   (`FUN_002c3550` L164913: 5 of 8, 3 of 4, never in a team of 2) and takes effect at the round's end [inferred from
   SOCOM 1's round-end script]; the kicked player sees UIMnLOC 539 "YOU HAVE BEEN KICKED FROM THIS GAME" and is refused a
-  rejoin to that match with UIMnLOC 443 "You have been banned from that game. Please choose another." (by address,
-  for 10 minutes: `VOTE_BAN_SCOPE_PLACEHOLDER`, a dedicated room never closes as the original's game did). A unanimous vote was the first reading of "full team"; the
+  rejoin to that match with UIMnLOC 443 "You have been banned from that game. Please choose another.". A unanimous vote was the first reading of "full team"; the
   original's majority is what "pairing the original" asks, and the owner can overturn this by number.

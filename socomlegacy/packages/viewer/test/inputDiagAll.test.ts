@@ -83,9 +83,9 @@ describe('I-4: a page not Xbox-marked carries the whole compact report', () => {
 describe('I-4 (a): the pad id with nothing that names a machine', () => {
   // Review fold: the pad is vendor, product (four hex digits) and a family from a fixed list -- never the id's own text.
   it('a renamed pad (Chrome form): the ids and the family, nothing of the name', () => {
-    const m = padModel("Craig's Wireless Controller (Vendor: 054c Product: 09cc)");
+    const m = padModel("Scotho's Wireless Controller (Vendor: 054c Product: 09cc)");
     expect(m).toEqual({ v: '054c', p: '09cc', f: 'wireless controller' });
-    expect(JSON.stringify(m)).not.toContain('Craig');
+    expect(JSON.stringify(m)).not.toContain('Scotho');
   });
   it('Chrome\'s Xbox id, Firefox\'s leading ids, an id with neither and an unknown name', () => {
     expect(padModel('Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)')).toEqual({ v: '045e', p: '0b13', f: 'xbox' });

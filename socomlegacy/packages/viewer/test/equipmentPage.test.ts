@@ -5,6 +5,7 @@ import {
 import { aimPick } from '../src/equipment';
 import { GrenadeThrower, type GrenadeSource } from '../src/grenade';
 import { THROW_AIM_ORIGIN_LATCH_READING } from '../src/throwAim';
+import { launcherRaiseSeconds } from '../src/equipment';
 import { RocketLauncher, type RocketSource } from '../src/rocket';
 import { KitRounds } from '../src/firearms';
 import type { PlaySnapshot } from '../src/walk';
@@ -358,10 +359,9 @@ describe('the LAW (AT-4) and the RPG-7 on the page (research 94 §C4.1-§C4.4, R
     expect(rpg.launches).toHaveLength(1);
     rpg.r.lower();
     expect(rpg.r.selectSlot(1)).toBe(true);                         // picked again: the raise's wait
-    const raise = rpg.r.stats().wait;
-    expect(raise).toBeGreaterThan(0);
+    expect(rpg.r.stats().wait).toBeGreaterThan(0);
     expect(rpg.r.refund(rs[0]!)).toBe(true);
-    expect(rpg.r.stats().wait, "the raise's wait kept").toBe(raise);   // today: 0, the launch's pre-launch wait
+    expect(rpg.r.stats().wait, "the raise's own wait stands, the refused round's gone").toBeCloseTo(launcherRaiseSeconds(0), 6);
   });
 
   it('the LAW: its slot raises it (the round\'s slot is not taken up), fire launches the LAW HEAT straight at 200 u/s, the backblast behind; one shot', () => {

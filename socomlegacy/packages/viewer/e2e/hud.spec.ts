@@ -120,6 +120,11 @@ test('walk mode on Frostfire draws the console\'s HUD at the console frame\'s pi
     }
   });
 
+  // HQOL.R5 (a browser adaptation): HUD text is smoothed by default. This test scores the console's sampling, so the
+  // page loads with the HUD preference's Off switch stored (`../src/hudPreferences`; version 1, the original layout).
+  await page.addInitScript(() => {
+    localStorage.setItem('s2u.viewer.hudLayout.v1', JSON.stringify({ version: 1, enabled: false, percent: 100, groups: {}, smoothing: false }));
+  });
   // The console frame's kit: the M4A1 and the Mark 23 with three magazines ("2 MAGS"), by the developer's `&kit=`
   // (README; research 84 section 18: the frame's kit is not known to be `mp_seal1`'s, whose 2X would show 5).
   await page.goto(`${TEST_ROOM}?mode=play&fly&devmode&kit=54,15,121,126,255`);   // walk mode is behind the play flag (`./features`)

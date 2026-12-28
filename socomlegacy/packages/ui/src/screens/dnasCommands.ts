@@ -192,6 +192,8 @@ export interface DnasCommandsOptions {
   dmeInit?: () => number;
   /** `FUN_00300840()` in `MediusInit`: its low byte is the result; absent, `MEDIUS_INIT_RESULT_READING`. */
   mediusInit?: () => number;
+  /** What stands for the current boot: a worker held from another one is dropped, as the console's program starts without. */
+  boot?: () => unknown;
   /** A row called, as it happens (the sequence tests and the page's log). */
   log?: (name: DnasCommandName, arg: string, answer: boolean) => void;
   /** OT.R20's hold on `DNASAuthenticate`, in seconds; absent, `DNAS_HOLD_SECONDS_PLACEHOLDER`; 0, done on the first tick. */
@@ -199,7 +201,7 @@ export interface DnasCommandsOptions {
 }
 
 /** A worker in flight: the object, and the valve it writes (`+0x38`). */
-interface Pending { job: NetJob; valve: string }
+interface Pending { job: NetJob; valve: string; boot: unknown }
 
 export class DnasCommands {
   /** `DAT_00414eb8`: InitNetwork's worker, null when none is in flight. */
@@ -238,7 +240,8 @@ export class DnasCommands {
    * and asked (`FUN_003a5c30`, `FUN_003a5c10`); not ended, 0; ended -- the valve written, the worker freed, 1.
    */
   private worker(cmd: ZAnimUiCommand, pending: Pending | null, make: () => NetJob): { pending: Pending | null; answer: boolean } {
-    if (!pending) return { pending: { job: make(), valve: this.valve(cmd) }, answer: false };
+    const boot = this.o.boot?.();
+    if (!pending || pending.boot !== boot) return { pending: { job: make(), valve: this.valve(cmd), boot }, answer: false };
     if (!pending.job.poll()) return { pending, answer: false };
     this.write(pending.valve, pending.job.result);
     return { pending: null, answer: true };

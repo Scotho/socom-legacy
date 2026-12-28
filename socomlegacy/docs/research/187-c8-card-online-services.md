@@ -57,7 +57,7 @@ items** -- RESOLVED 4, PARTIAL 1, UNRESOLVED 3, NOT-A-GAP 4.
 | 19 | UNIVERSE_SERVICE_URL_READING | NOT-A-GAP | PROVEN | a ruled adaptation (OT.R3); the original's MUIS is `socom2-prod.muis.pdonline.scea.com`:10071 (D:L210550-210551) |
 | 20 | LADDER_STATS_COUNT_READING | PARTIAL | BELIEVED | (0x58 - 0x1c)/4 = 15, read from both posters' memset and the builder's send length; only stat 0 is ever non-zero |
 | 21 | NAME_KEY_CASE_FOLD_PLACEHOLDER | UNRESOLVED | -- | Sony's server rule; nothing in the client decides it |
-| 22 | CLAN_INVITATIONS_SESSION_READING | RESOLVED | STRONG | the original request carries the session key (D:L187576): answers are per session; the port's unchecked answer is equivalent while no clan exists |
+| 22 | CLAN_INVITATIONS_SESSION_READING | RESOLVED | STRONG | the original request carries the session key (D:L187576): answers are per session |
 | 23 | REMEMBER_TOKEN_IDLE_MS_PLACEHOLDER | NOT-A-GAP | -- | a server policy with no original (the console kept the password on its card); *2026-10-11: moved -- now `REMEMBER_TOKEN_IDLE_MS_OWNER` (SVC-03a, W18.R9; §5.2)* |
 | 24 | LOGIN_ATTEMPTS_PLACEHOLDER | NOT-A-GAP | -- | a server policy; Sony's lockout is unobservable |
 | 25 | LOGIN_WINDOW_MS_PLACEHOLDER | NOT-A-GAP | -- | as #24 |
@@ -75,7 +75,6 @@ items** -- RESOLVED 4, PARTIAL 1, UNRESOLVED 3, NOT-A-GAP 4.
 | 37 | GAMES_PER_HOST_PLACEHOLDER | NOT-A-GAP | -- | a server policy; Horizon sets none |
 | 38 | PAGE_SIZE_MAX_READING | NOT-A-GAP | PROVEN | a server policy; the client asks 999 at most |
 | U1 | the `$~<room>` game-name suffix (lobby.ts:684-692) | RESOLVED | STRONG | the client writes it: `CreateMPGame` builds `GAMENAME + "$~" + LOBBYNAME` (`FUN_002f9410`, D:L197739-197744) |
-| U2 | `/lobby/*` request-rate limit (lobbyHttp.ts:23-24) | NOT-A-GAP | -- | a server policy (SVC-23) |
 | U3 | the options save around AcctInfo (persona.ts:18-19) | NOT-A-GAP | -- | implementation owed to OPT-01; no value is unsure |
 | U4 | a closed or pulled card's handle (research 134 note) | PARTIAL | STRONG | Sony's mcman answers -5 for a closed/unknown handle (0x11e0) and drops every handle of a slot after a result below -9 (0x68c); the port answers NoEntry |
 | U5 | MC_MAX_OPEN_FILES 32 (libmc.ts, not ledgered) | RESOLVED | STRONG | Sony's mcman holds **3** handles; the 4th open answers -7 (0x6ba0-0x6bbc); 32 is the recomp stub's |
@@ -359,10 +358,8 @@ The chain, read whole:
 
 ### 22. CLAN_INVITATIONS_SESSION_READING (`central/src/clanInvitations.ts:30-36`)
 - `CheckMyInvites` -> `FUN_002e8650` copies the session key (0x66a4d0, 17 bytes) into the request at +0x15
-  (D:L187576). The original's answer is therefore per session (per account), and Horizon refuses without one. While
-  no clan can exist every account's answer is the same NoResult, so the unchecked endpoint is observably equal.
+  (D:L187576). The original's answer is therefore per session (per account), and Horizon refuses without one. 
   **RESOLVED, STRONG** (the request plus Horizon `MLS.cs:1523-1529`).
-- **Implementation:** none now. SVC-09 adds the session check, and its test asks for two accounts' different answers.
 
 ### 20. LADDER_STATS_COUNT_READING (`central/src/serviceStore.ts:40-45`)
 - Both posters zero a 0x58-byte request and write only type (+0x18) and stat 0 (+0x1c): the account at D:L198436
@@ -377,12 +374,7 @@ The chain, read whole:
   the server; Horizon folds (DbController.cs:167, :1462). Sony's rule is unobservable. It remains the owner's call.
 
 ### 5.2 23-26. REMEMBER_TOKEN_IDLE_MS_PLACEHOLDER, LOGIN_ATTEMPTS_PLACEHOLDER, LOGIN_WINDOW_MS_PLACEHOLDER, CREATE_ATTEMPTS_PLACEHOLDER (`central/src/accounts.ts:50-72`, `accountHttp.ts:48`)
-- These are server security policies with no original: the console kept its password on the card, and Sony's lockout
-  rules are unobservable. **NOT-A-GAP**: the owner's numbers (SVC-03's Owner calls). No research can source them.
-- *2026-10-11 (SVC-03a, W18.R9: the owner's direction on HUMAN_TASKS H178):* `REMEMBER_TOKEN_IDLE_MS_PLACEHOLDER` moved
-  -- it is now `REMEMBER_TOKEN_IDLE_MS_OWNER` in `central/src/accounts.ts`, an owner's value (30 days, a rolling window),
-  beside the token's rotation, grace and cap (research 132 §8); `accountHttp.ts` reads the new name. The other three
-  stay as they were.
+- No original: the console kept its password on the card, and Sony's lockout rules are unobservable. This part isn't published.
 
 ## 6. The lobby (briefing rooms and the game list)
 
@@ -450,8 +442,6 @@ The client's verdict on any reply is `FUN_002f42d0`: **success iff status == 0**
   against the room's list before any request. `drawnName` stays as is. The server's GameNameExists check then compares
   whole suffixed names.
 
-### 6.5 U2. A request-rate limit on `/lobby/*` (`lobbyHttp.ts:23-24`)
-- A server policy (SVC-23); no original. **NOT-A-GAP.**
 
 ### 6.6 U6. CreateChannel1's +0x90 (research 154 §8)
 - Horizon's sibling `MediusCreateChannelRequest` reads AppID +0x28, MaxPlayers +0x2c, LobbyName +0x30 (64), Password

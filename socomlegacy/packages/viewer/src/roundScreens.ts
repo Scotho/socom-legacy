@@ -50,6 +50,8 @@ export type RoundScreen = {
   winner: 'seal' | 'terrorist' | null;
   /** Rounds won (`mp_score00` / `mp_score08`): GAME COMPLETE's WINNER and its round counters. */
   wins: { seal: number; terrorist: number };
+  /** ROUND-SCREEN-SCORE (`ROUND_SCREEN_SCORE_ADAPTATION`): `wins` beside the captions too; absent or false, not (the original). */
+  roundScore?: boolean;
   /** Every player's row: the round lists; on GAME COMPLETE the totals and the MVP. A `clan` is drawn `"[%s]"`. */
   rows: (ScoreRowInfo & { clan?: string })[];
   /** The MVP's name: absent is `pickMvp`'s; null is none. */
@@ -66,7 +68,9 @@ type Row = RoundScreen['rows'][number];
 /** What a string is, for the tests and the page's inspection. */
 export type RoundTextRole =
   | 'title' | 'next' | 'countdown' | 'team' | 'result' | 'header' | 'row' | 'totalsLabel' | 'totals' | 'mvpLabel' | 'mvp'
-  | 'yourStatsLabel' | 'yourStats' | 'rounds' | 'counter' | 'time' | 'lobby';
+  | 'yourStatsLabel' | 'yourStats' | 'rounds' | 'counter' | 'time' | 'lobby'
+  /** ROUND-SCREEN-SCORE (`ROUND_SCREEN_SCORE_ADAPTATION`, a browser adaptation, no original): a side's rounds won. */
+  | 'roundScore';
 
 /** One string of a screen, in the 640x448 frame's pixels: pen x (or the x it is right-aligned to / centred on), baseline. */
 export interface RoundText {
@@ -538,6 +542,18 @@ const HEADERS: Record<(typeof ROUND_LIST_COLUMNS_ADAPTATION)[number], string> = 
   score: ROUND_STRINGS.score, kills: ROUND_STRINGS.kills, assists: ROUND_ASSISTS_HEADER_ADAPTATION, deaths: ROUND_STRINGS.deaths,
 };
 
+/**
+ * ROUND-SCREEN-SCORE (a browser adaptation, no original; the owner's departure with HUD-ROUND-SCORE, OT.R237 (3), its
+ * setting the same `./roundScore`, so drawn only where `RoundScreen.roundScore` says so): the rounds each side has won (`RoundScreen.wins`, the room's count with
+ * the round just ended) on ROUND COMPLETE and FINAL ROUND, which in the original show only the round's WINNER /
+ * LOSER / DRAW -- the running score was on the scoreboard's team bars and, at the match's end, GAME COMPLETE's round
+ * counters (which stay as they are). Each side's number on its caption's line (SEALS 70, TERRORISTS 270), white as the
+ * caption, at the caption's scale, left-aligned `gap` after the caption's end in the font (SEALS x 73, TERRORISTS
+ * x 115), so the row reads "SEALS 3 ... WINNER"; two digits still end well before the result words at x 200. Up from
+ * the screen's open, not revealed with the lists. Nothing of the dialog's moves.
+ */
+export const ROUND_SCREEN_SCORE_ADAPTATION = { gap: 10, scale: 1 } as const;
+
 /** The screen's strings, in the 640x448 frame. */
 function screenTexts(screen: RoundScreen): RoundText[] {
   const S = ROUND_STRINGS, K = ROUND_COLOURS;
@@ -560,10 +576,17 @@ function screenTexts(screen: RoundScreen): RoundText[] {
     put('countdown', countdownText(screen.kind, screen.secondsLeft)!, L.next.x + L.countdown.dx, L.next.y, L.countdown.scale, K.white);
     const shown = revealedRows(screen.elapsed);
     for (const t of L.teams) {
-      put('team', t.team === 'seal' ? S.seals : S.terrorists, t.caption[0], t.caption[1], C.captionScale, K.white);
+      const caption = t.team === 'seal' ? S.seals : S.terrorists;
+      put('team', caption, t.caption[0], t.caption[1], C.captionScale, K.white);
       // `CallRoundATie`: a draw (99 or a time-out) DRAW on both; else WINNER / LOSER (91 s18 s2.4; 179 s10 s11).
       const word = screen.winner === null ? S.draw : screen.winner === t.team ? S.winner : S.loser;
       put('result', word, t.result[0], t.result[1], L.resultScale, K.gold);
+      // ROUND-SCREEN-SCORE (`ROUND_SCREEN_SCORE_ADAPTATION`, no original): the side's rounds won just after its caption.
+      if (screen.roundScore === true) {
+        const A = ROUND_SCREEN_SCORE_ADAPTATION;
+        const x = t.caption[0] + textWidth(caption, C.captionScale) + A.gap;
+        put('roundScore', String(screen.wins[t.team]), x, t.caption[1], A.scale, K.white);
+      }
       // WM-DATA (ROUND_COLUMNS_SQUEEZE_ADAPTATION): the four headers and figures in the squeezed columns.
       const headX = squeezed(C.headers), numX = squeezed([0, 1, 2].map((i) => t.list.x + t.list.columns[i]!) as [number, number, number]);
       ROUND_LIST_COLUMNS_ADAPTATION.forEach((c, i) => put('header', HEADERS[c], headX[i]!, t.headerY, C.headerScale, K.white, 'centre'));

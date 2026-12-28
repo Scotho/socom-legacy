@@ -60,6 +60,36 @@ const sessionTextures = (s: FrontEndSession): UiTextures => (s as unknown as { t
 /** GM-13's rewrite pin: each frame as it is made, with the lookup it is drawn with (before the next frame runs). */
 export type CorpusFrameHook = (items: readonly UiDrawItem[], textures: UiTextures) => void;
 
+/**
+ * One macrotask (a test adaptation, LATER 2394, 2129, 1127): a long synchronous walk starves the worker's message port, and
+ * vitest's RPC ('Timeout calling "onTaskUpdate"', 60 s) reds a run whose every test passed; an `await` on a resolved
+ * promise yields only to microtasks, which do not deliver the port's messages. It calls the real `setImmediate`, taken
+ * when this module is evaluated (a static import, before any test body can call `vi.useFakeTimers()`), so fake timers
+ * cannot leave the yield unresolved.
+ */
+// Taken at import, so a later `vi.useFakeTimers()` cannot capture it (LATER 2394).
+const realSetImmediate = globalThis.setImmediate;
+export const yieldToEventLoop = (): Promise<void> => new Promise<void>((r) => { realSetImmediate(r); });
+
+/** How often a long compare returns to the event loop (LATER 2394): well inside vitest's 60 s RPC timeout. */
+export const CORPUS_YIELD_MS = 2000;
+/**
+ * A compare's yields (LATER 2394): `breathe(false)` inside its frame loop yields once `CORPUS_YIELD_MS` of work have
+ * passed since the last yield, `breathe(true)` at an entry's end always; `yields` counts them, for the test's guard.
+ * Under fake timers a frozen `performance.now()` only skips the timed yield; the entry's end still yields.
+ */
+export function corpusBreather(): { breathe(force: boolean): Promise<void>; readonly yields: number } {
+  let last = performance.now(), yields = 0;
+  return {
+    async breathe(force) {
+      if (!force && performance.now() - last < CORPUS_YIELD_MS) return;
+      await yieldToEventLoop();
+      yields++; last = performance.now();
+    },
+    get yields() { return yields; },
+  };
+}
+
 function runSession(s: FrontEndSession, n: number, frame?: CorpusFrameHook): UiDrawItem[][] {
   const out: UiDrawItem[][] = [];
   let now = 0;
@@ -72,10 +102,13 @@ function runSession(s: FrontEndSession, n: number, frame?: CorpusFrameHook): UiD
  * The corpus, entry by entry, handed to `each` as it is made (an entry's frames are dropped by the caller once used:
  * the whole corpus at once would hold every frame's list). Resolves when the last entry is handed over. `frame`
  * (GM-13's rewrite pin): each frame the moment it is made, with its lookup -- the Settings overlay's excepted, which the
- * caller's `record` sees at the drawer's call.
+ * caller's `record` sees at the drawer's call. `each` may be async: it is awaited, and after each entry the walk yields a
+ * macrotask (`yieldToEventLoop`), so no test that walks the corpus holds its worker for the whole walk (LATER 2394).
  */
-export async function walkMenuCorpus(record: DrawRecorder, each: (e: CorpusEntry) => void, frame?: CorpusFrameHook): Promise<void> {
+export async function walkMenuCorpus(record: DrawRecorder, each: (e: CorpusEntry) => void | Promise<void>, frame?: CorpusFrameHook): Promise<void> {
   const src = new FsAssetSource(DISC);
+  /** Hands an entry over, awaits it, then lets the worker answer vitest (LATER 2394, 2129, 1127). */
+  const hand = async (e: CorpusEntry): Promise<void> => { await each(e); await yieldToEventLoop(); };
 
   // The 114 dialogs, each a deep link run 60 frames, drawn with the page's lookups.
   const base = await readFrontEndDisc(src);
@@ -90,13 +123,13 @@ export async function walkMenuCorpus(record: DrawRecorder, each: (e: CorpusEntry
   await banks.ready;
   for (const name of names.filter((n, i) => names.indexOf(n) === i)) {
     const s = new FrontEndSession({ disc, source: new BlackPictureSource(), startDialog: name, textures: banks.textures });
-    each({ name, frames: runSession(s, 60, frame), textures: sessionTextures(s), transparent: false });
+    await hand({ name, frames: runSession(s, 60, frame), textures: sessionTextures(s), transparent: false });
   }
 
   // dlgMenu with MENULOOP: 300 frames from the build (the fades, the roller's turn, the movie's pictures).
   {
     const s = new FrontEndSession({ disc, source: new BlackPictureSource(), startDialog: 'dlgMenu.rdr', loader: false, textures: banks.textures });
-    each({ name: 'dlgMenu + MENULOOP (300 frames)', frames: runSession(s, 300, frame), textures: sessionTextures(s), transparent: false });
+    await hand({ name: 'dlgMenu + MENULOOP (300 frames)', frames: runSession(s, 300, frame), textures: sessionTextures(s), transparent: false });
   }
 
   // CREATE GAME: the rig's PLAY LIST, each of its four maps focused.
@@ -115,7 +148,7 @@ export async function walkMenuCorpus(record: DrawRecorder, each: (e: CorpusEntry
       if (k > 0) r.press('DOWN', 3);
       for (let i = 0; i < 30; i++) { r.run(1); const items = r.last().slice(); frame?.(items, banks.textures); frames.push(items); }
     }
-    each({ name: 'CREATE GAME (PLAY LIST, four maps)', frames, textures: banks.textures, transparent: false });
+    await hand({ name: 'CREATE GAME (PLAY LIST, four maps)', frames, textures: banks.textures, transparent: false });
   }
 
   // The shared ARMORY on MP51, each side, as the lobby opens it (`LobbyArmory.open`): 60 frames, then into the kit.
@@ -144,7 +177,7 @@ export async function walkMenuCorpus(record: DrawRecorder, each: (e: CorpusEntry
     for (let i = 0; i < 60; i++) step([]);
     // Cross takes the first row (its weapon's model shows); Right through its choices, Down to the next rows.
     for (const key of ['Cross', 'Right', 'Right', 'Down', 'Right', 'Down', 'Right', 'Down', 'Right', 'Circle']) { step([key]); for (let i = 0; i < 20; i++) step([]); }
-    each({ name: `ARMORY (MP51, ${side})`, frames, textures, transparent: false });
+    await hand({ name: `ARMORY (MP51, ${side})`, frames, textures, transparent: false });
   }
 
   // The Settings overlay over a match: its first page 40 frames, then down its rows and into each.
@@ -172,7 +205,7 @@ export async function walkMenuCorpus(record: DrawRecorder, each: (e: CorpusEntry
     // One lookup and one frame mode over the overlay's frames (the editor's assets; `transparent: true` at
     // `nativeSettings.ts`'s drawer call): a frame that differs would be drawn here with the wrong ones.
     expect(got.every((f) => f.textures === got[0]!.textures && f.transparent === got[0]!.transparent), 'the overlay draws with one lookup and one mode').toBe(true);
-    each({ name: 'Settings overlay (in match)', frames: got.map((r) => r.items), textures: got[0]!.textures, transparent: got[0]!.transparent });
+    await hand({ name: 'Settings overlay (in match)', frames: got.map((r) => r.items), textures: got[0]!.textures, transparent: got[0]!.transparent });
   }
 
   // The loader screens: the whole sequence at the page's 30 Hz.
@@ -183,6 +216,6 @@ export async function walkMenuCorpus(record: DrawRecorder, each: (e: CorpusEntry
     const frames: UiDrawItem[][] = [];
     const textures = loaderTextures(images);
     for (let t = 0; t <= l.duration; t += UI_TICK_SECONDS) { const items = composeLoaderFrame(l.frame(t)); frame?.(items, textures); frames.push(items); }
-    each({ name: 'Loader screens (the sequence)', frames, textures, transparent: false });
+    await hand({ name: 'Loader screens (the sequence)', frames, textures, transparent: false });
   }
 }

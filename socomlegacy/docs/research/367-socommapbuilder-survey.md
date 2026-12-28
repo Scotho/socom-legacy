@@ -107,3 +107,73 @@ plumbing details of their `POST /api/command` worth MC-3's brief. The command vo
 A layout-to-package bridge (their `moveInstance` / `duplicateInstance` ops describe the same thing as a v2 piece) and
 the reverse check (their edited package opened by our loader); their cheat-code loader (`lib_models`, `place_lib`,
 `free_guard`) as prior art on what the retail client can load at runtime, beside the extensibility plan.
+
+## 7. The original's `.CDB` map package, as r0004 reads it (2026-12-22, R4B-21)
+
+**Reading, pending review.** From a disassembly of r0004's image and the bytes of the three downloadable packages;
+nothing was measured running. Our reader is `packages/archive/src/cdb.ts`.
+
+- **Opening** (r0004 `FUN_003c8c80`): `RUN/<name>.ZDB` first, refused when its word 0 is 0x110; then `RUN/<name>.CDB`,
+  a 0x110-byte read, then the table to 0x110 + (count - 1) * 0x70. The disc's own form has word 0 = 0xFC and 0x5C-byte
+  entries.
+- **Header**: word 0 = 0x110; the member count at +0x98; the entry size, 0x70, at +0x9C; the table at +0xA0. The
+  mission record is the 0x27 bytes at +0x14: the map's number at +0x16, multiplayer at +0x19, type at +0x1A
+  (1 Breach, 3 Escort, 5 Suppression) and title from +0x1B.
+- **Entry**: +0x00 its own size, +0x04 the path (64 bytes), +0x44 offset, +0x48 size, +0x4C packed size, +0x54 flags
+  (bit 0: zlib), +0x58 the SHA-1 of the packed bytes.
+- **Reading a member** (r0004 `FUN_003c7aa0`): inflated 0x4000 bytes at a time, then the packed bytes' SHA-1 compared
+  with the entry's; a mismatch opens the network-error dialog.
+- **The signature** (r0004 `FUN_002ca4c0`): the last 64 bytes, RSA-512 with exponent 17, over the SHA-1 of the header
+  and table. The hard disk's lister checks it and leaves a failing file out; opening a package does not check it.
+- **Measured on the three packages**: 70, 56 and 62 members, all compressed, packed one after another with no gap and
+  the signature straight after the last. Every member's SHA-1 agrees.
+
+**What our reader does with the signature: nothing.** It counts the 64 bytes in the package's length and does not check
+them. They were checked once, offline, on the copy the pins were measured from (2026-11-01). The page compares the whole
+package, those bytes included, with the pinned SHA-256 (`packages/archive/src/dlcMaps.ts`), which only that copy passes.
+The length is compared with the pin before a package is read, and no member is inflated before the hash agrees.
+
+## 8. The three packages' modes and round-end waits (2026-12-22, R4B-22's first step)
+
+**Reading, pending review.** Read off the owner's packages with the repository's readers; nothing measured running.
+
+- **The mode.** The hard disk's lister hands the header's 0x27-byte record (section 7) to the mission list, r0001's
+  `FUN_002c91a0` (D:L168716-168789): a mission already listed under that number is kept; otherwise one is added with the
+  number at +2, multiplayer at +5 and the type at +6. The packages give 63 and type 5 (Suppression), 74 and 3 (Escort),
+  54 and 1 (Breach), the same as `packages/archive/src/mapNames.ts`. None of the disc's 22 map archives has the record.
+- **The waits.** `MZANIM.ZAR`, animation `objectives`, sequence `start`: after the 10 s guard, MP63 waits 2 in each of
+  its six elimination branches (@920, @1132, @1344, @1556, @1768, @1980); MP74 (@716 to @2688) and MP54 (@516 to @1712)
+  have no wait there. `success` and `failure` are WAIT 20, WAIT 1 on all three. So the hold is 23 s on MP63 and 21 s on
+  MP54 and MP74, with two exceptions. **MP74, the Terrorists eliminated:** `start` calls no `success`; it goes through
+  `escort_success` (WAIT 2, WAIT 5), so 28 s, as on every ESCORT map (`ESCORT_ELIMINATION_HOLD_READING`; the room takes it
+  by the mode). **MP54, the Terrorists' win:** 21 s is a SEAL host's; a Terrorist's or a spectator's console passes
+  `breach_success` (WAIT 2) as well. The port plays the SEAL host's, as on MP61.
+- **r0004, read 2026-12-22.** Its twin of `FUN_002c91a0` is `FUN_002cb100` (D4:L177629-177712). It was rewritten: the list
+  holds its 0x20-byte rows themselves, not pointers to them. The rule is the same: it looks for the number at +2 and
+  multiplayer at +5, keeps a listed mission, and otherwise adds one with the type at +6 (D4:L177650-177674). Its one
+  caller is the hard disk's lister (`FUN_00279950`, D4:L130426-130437), which reads each package's 0x27-byte record and
+  then sets the row's byte +0x1C.
+- **Not read here:** the maps' objectives, which are the audits' (MAP-12).
+
+## 9. The three packages' sounds (2026-12-22, R4B-22)
+
+**Reading, pending review.** Read off the decompilation, the packages and the disc; nothing measured running.
+
+- **The line.** Each package's `READERM.ZAR/mission.rdr` has `LoadSoundsForMission`: MP63 names `mp52`, MP74 `mp72`,
+  MP54 `mp53`. No other map has it: all 34 map archives on the disc, campaign and multiplayer, were read.
+- **The order: the line is read before the banks load.** Choosing a map opens its archive and reads the mission script
+  (r0001 `FUN_002acc10`), which hands it to `FUN_003418d0` (call at D:L152526; body D:L241422-241435): the name is
+  copied to 0x48DEB8 and the flag 0x48DEC8 set, or cleared without the line. The world opens later (`FUN_001ea720`
+  D:L49730, `FUN_002ac410`) and loads the banks with `FUN_00344450` (D:L152105) and the sound groups with
+  `FUN_00344910` (D:L152106). Both take the stored name over the map's own while the flag is set (D:L242792,
+  D:L242946).
+- **r0004**: `FUN_003418d0`, `FUN_00344450` and `FUN_00344910` have unchanged twins at 0x35ee60, 0x361a20 and 0x361ee0
+  (`docs/atlas/data/r0004/labels/`). The order was read there too, 2026-12-22, and is the same. Choosing a map
+  (`FUN_0027fe60` D4:L133921-133922, `FUN_0027a480` D4:L130817) runs `FUN_002ae5e0`, which stores the line (D4:L161080;
+  `FUN_0035ee60` D4:L262623-262634). The world opens later (`FUN_002d4c20`, D4:L183402) through `FUN_002addd0`, which
+  loads the banks and then the groups (D4:L160654-160655). Only those two read the stored name (D4:L264029, D4:L264183).
+- **The page**: `packages/viewer/src/soundData.ts` `soundMapOf`. The banks, the sound script's blocks and the streams
+  come from the named map; the round's lines, the strings and the emitters stay the map's own.
+- **Still missing** over the owner's packages and the disc: `.SG_SHELL_GRAVL` in no bank (MP63, MP74), and one stream
+  each that the named map's blocks do not hold, `^PT_0242` (MP63) and `^M72_091` (MP74). The page names them and plays
+  nothing. A surface sound the named map's banks lack is borrowed from another map's, the page's existing rule.

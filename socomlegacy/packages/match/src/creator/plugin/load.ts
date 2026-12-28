@@ -5,14 +5,9 @@
  * A declared pack that fails `validatePack` or `packDigest` refuses that match: the caller exits 0 after
  * `bootFailed`, not 2, not 75, and this module does not write `last-exit.json`.
  *
- * Stage 1 is a text scan, not a sandbox. It refuses import specifiers and the identifiers `process`,
- * `getBuiltinModule`, `binding`, `dlopen`, `globalThis`, `require`, `module.createRequire`, `eval` and
- * `Function(`. It does not refuse `global` (Node's alias of `globalThis`) or `(function(){}).constructor(...)`.
- * Those are the same bypass class. The known bypass class is `process.getBuiltinModule` (Node 22+): no specifier
- * at all, and the same forms `process.binding`, `process.dlopen` and `globalThis.process`. The plugin runs as the
- * match child's uid, so a form the scan misses can read `/var/lib/s2u`. `S2U_COMMUNITY_PLUGINS=1` must not be
- * turned on for any host that runs third-party plugins until stage 2 lands: a separate process under Node's
- * permission model, or an equivalent. It does not use `vm`.
+ * Stage 1 is a text scan, not a sandbox. A plugin runs with the match server's own rights and
+ * can read that server's files. `S2U_COMMUNITY_PLUGINS=1` must not be turned on for any host that runs third-party
+ * plugins until stage 2 lands: a separate process under Node's permission model, or an equivalent. It does not use `vm`.
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

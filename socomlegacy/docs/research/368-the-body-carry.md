@@ -7,6 +7,9 @@ run, nothing captured. No port.** Sources: `socom2_game.elf.decomp.c` (cited `D:
 agent briefed from this seat; the seat re-read at the source the points that correct earlier text (§0.1) and the gates the
 row turns on (D:L438367-438371, D:L463119, D:L452342, D:L445224-445229). Where a field's meaning is a guess it says so.
 
+*(2026-12-22:) whoever builds the pickup uses r0004's crouch step: a crouch from a state other than stand, prone or hang
+sets stand first (`r0004:0x00586d80`, research 391 §2.1). In r0001 that crouch answered no record.*
+
 ## 0. Vocabulary
 
 - **The pair link, actor `+0xeac`** (also `[0x3ab]` on an `int*`). It is **not body-only**: the same field links the two

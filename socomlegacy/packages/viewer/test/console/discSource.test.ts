@@ -15,8 +15,8 @@ import { openedDiscRequest, openFrontEndDisc } from '../../src/discPrompt';
 import type { FrontEndMount } from '../../src/frontEnd';
 import { openedDiscImage, publishDiscImage } from '../../src/modern/discImage';
 import { publishDisc, readDisc } from '../../src/modern/discStore';
-import type { ModernSession } from '../../src/modern/session';
 import type { SourceRequest } from '../../src/worker';
+import { fakeSession } from '../modern/lobbies/fixtures';
 import { mountShell } from './shell';
 
 /**
@@ -306,7 +306,7 @@ describe('CX-16: the hand-over -- only the active source\'s disc launches', () =
   const rig = () => {
     window.history.replaceState(null, '', '/console?menuflow=x');
     const mount = vi.fn((): FrontEndMount => ({ canvas: document.createElement('canvas'), status: '', session: Promise.resolve(null), stop: () => {} }));
-    const session = { signOut: async () => {}, end: () => {} } as unknown as ModernSession;
+    const session = fakeSession();
     const launch = liveLaunch(document, { session, mount: mount as never, base: '/', sheets: [], loadSheet: async () => {} });
     live({}, { launch });
     return mount;

@@ -27,8 +27,8 @@ import { Sha256 } from './discExtractHash';
  * is `./discStreamWrite` `openStreamedFile`.
  *
  * Which backend an extraction uses is `./discExtract`'s choice (`chooseExtractBackend`) and is kept in its record. A
- * **browser adaptation** (FI.R2, DA.R3): the original reads its own disc; nothing here is the game's, and nothing
- * leaves the player's machine.
+ * **browser adaptation** (FI.R2, DA.R3): the original reads its own disc; nothing here is the game's, and no file
+ * of the disc leaves the player's machine.
  */
 
 /** The OPFS directory holding the extraction: one directory below it per disc identity. Ours (beside DA-8's `s2u.disc.copy`). */

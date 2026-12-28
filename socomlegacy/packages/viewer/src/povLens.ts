@@ -261,8 +261,8 @@ export class PovLens {
   /** The vertical FOV for a base FOV (`Zoom.fov`). */
   fov(baseDegrees: number): number { return this.zoom ? this.zoom.fov(baseDegrees) : baseDegrees; }
 
-  /** The magnification and the state's far range (`Zoom.renderView`, `viewRangeExtra`). */
-  renderView(): RenderView { return this.zoom?.renderView() ?? { magnification: 1, farExtra: 0 }; }
+  /** The magnification and the state's far range (`Zoom.renderView`, `viewRangeExtra`), none added in his thermal scope. */
+  renderView(): RenderView { return this.zoom?.renderView(this.last?.thermal ?? false) ?? { magnification: 1, farExtra: 0 }; }
 
   /** What the HUD's "ZOOM: x" shows (`Zoom.hudZoom`): the state's value, not the run's. */
   hudZoom(): number { return this.zoom?.hudZoom() ?? 0; }

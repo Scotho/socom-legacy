@@ -25,6 +25,8 @@ export interface MenuCommandsHostOptions {
   card?: CardSlots | null;
   /** Where libmc's `[mc]` lines go (the console by default: the FAILED line is always written, research 134 R238). */
   log?: (line: string) => void;
+  /** Whether a friend request to me is held (`@s2u/ui`'s `FRIEND_INVITATION_TEST_READING`, r0004's TestUIVar); absent, none. */
+  friendInvitationsPending?: () => boolean;
 }
 
 /**
@@ -41,6 +43,7 @@ export function connectMenuCommands(host: UiCommandHost, o: MenuCommandsHostOpti
     inputString: (cmd: ZAnimUiCommand) => o.machine().shell()?.inputString(cmd.anim) ?? null,
     event: (kind) => { o.machine().shell()?.event(kind); },
     card: libmc ?? undefined,
+    ...(o.friendInvitationsPending ? { friendInvitationsPending: o.friendInvitationsPending } : {}),
   });
   commands.register(host);
   const desktop = new DesktopScreen({ machine: o.machine });

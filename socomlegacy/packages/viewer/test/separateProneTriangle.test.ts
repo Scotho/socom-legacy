@@ -148,7 +148,8 @@ describe('OT.R107: in SEPARATE the Prone bind\'s button serves Triangle\'s actio
     m.frame();
     const t = m.frame({ [TRIANGLE]: 1 });
     expect(t.down.has('Triangle')).toBe(true);
-    expect(stanceLane(t.pad)).toBe(true);
+    // The stance's: held as its lane, or on a pad known to give pressure its press (LATER 3598).
+    expect(stanceLane(t.pad) || t.pad.stancePress === 'full').toBe(true);
   });
 
   // The fold's review F1 (the controller b6's call): in the front end a Prone button with its own logical action keeps

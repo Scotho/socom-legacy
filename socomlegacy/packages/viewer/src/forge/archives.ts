@@ -38,7 +38,8 @@ export class Archives {
   private next = 0;
   private readonly waiting = new Map<number, { resolve: (r: ForgeResponse) => void; reject: (e: Error) => void; stem?: string }>();
   private loaded = new Map<string, Promise<LoadedMap>>();
-  private clipsAsked: Promise<PlayClips | null> | null = null;
+  /** The play clips asked, by the list of names asked for (sorted, each once): a list is asked once (`clips`). */
+  private clipsAsked = new Map<string, Promise<PlayClips | null>>();
   /** Each archive's census (`census`), asked once; the asks one at a time, so the worker holds one map at once. */
   private counted = new Map<string, Promise<MapCopies | null>>();
   /** The guns' sounds (`weaponSounds`), asked once. */
@@ -80,7 +81,7 @@ export class Archives {
     this.source = source;
     this.loaded = new Map();
     this.paths = new Map();
-    this.clipsAsked = null;
+    this.clipsAsked = new Map();
     this.counted = new Map();
     this.named = new Map();
     this.guns = null;
@@ -205,12 +206,20 @@ export class Archives {
   }
 
   /**
-   * The play mode's clips (`RUN/MOTION_P.ZAR`'s named clips and `motion.rdr`'s entries), asked once, as the test room
-   * asks; null when the source has none -- the body then stands in its bind pose.
+   * The play mode's clips (`RUN/MOTION_P.ZAR`'s named clips and `motion.rdr`'s entries), as the test room asks; null
+   * when the source has none -- the body then stands in its bind pose. Each LIST of names is asked once (row 1 of the
+   * Forge review of 2026-12-22): one answer was kept for the whole visit and `names` ignored on every later call, so the
+   * first caller decided -- an NPC marker's walking clips stood in for the full list Play asks, and the match ran with
+   * no throw, death, flinch, climb, door, binocular or turret clips. The same names again, in any order, share the answer.
    */
   clips(names: readonly string[]): Promise<PlayClips | null> {
-    this.clipsAsked ??= this.ask((id) => ({ kind: 'play', id, source: this.source, clips: [...names] }))
-      .then((r) => (r.kind === 'play' ? r.data : null), () => null);
-    return this.clipsAsked;
+    const key = [...new Set(names)].sort().join('\n');
+    let asked = this.clipsAsked.get(key);
+    if (!asked) {
+      asked = this.ask((id) => ({ kind: 'play', id, source: this.source, clips: [...names] }))
+        .then((r) => (r.kind === 'play' ? r.data : null), () => null);
+      this.clipsAsked.set(key, asked);
+    }
+    return asked;
   }
 }

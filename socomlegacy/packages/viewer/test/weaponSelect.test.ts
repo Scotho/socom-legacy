@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RdrNode } from '@s2u/archive';
-import { arsenalOf, EMPTY_ITEM, FULL_SLOT, ITEM, type Loadout } from '@s2u/scene';
+import { arsenalOf, EMPTY_ITEM, FULL_SLOT, GAME_FRAME_DT, ITEM, type Loadout } from '@s2u/scene';
 import { parseZdb } from '@s2u/archive';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { readHud } from '../src/hudAssets';
@@ -9,7 +9,7 @@ import { closedMenu, step, type MenuContext, type MenuInput, type MenuState } fr
 import {
   ARROW_HIGH, ARROW_LOW, ARROW_ORIENT, CARD_TEXT_OFFSET, deadHelpLines, DRAW_ORDER, drawWeaponSelect, EMPTY_SLOT_NAME_READING, EXCHANGE_NARROW_FRAME_ADAPTATION, exchangeFrameNarrow,
   INVENTORY_GLYPH, menuFade, menuInputOfKey, menuInputOfPad,
-  MenuPulses, promptLines, pulse, PULSE_HIGH, PULSE_LOW, PULSE_PHASE_READING, weaponSelectLayout, WEAPON_SELECT_KEY_READING,
+  MenuPulses, promptLines, pulse, PULSE_HIGH, PULSE_LAW_READING, PULSE_LOW, PULSE_PHASE_READING, stepPulse, weaponSelectLayout, WEAPON_SELECT_KEY_READING,
   WEAPON_SELECT_MENU_KEYS_READING, type Rgb, type WeaponSelectItem, type WsSprite, type WsText,
 } from '../src/weaponSelect';
 import { WeaponExchange } from '../src/weaponExchange';
@@ -70,14 +70,38 @@ describe('weaponSelectLayout: S2, the slot list (research 94 §B4, §B5)', () =>
       ['M4A1 CARBINE', 'MK23 MOD 0', 'M67 FRAG', '<NONE>', '<NONE>']);
   });
 
-  it('puts the highlight bar on the current row (146 + 20 i, 18 high) and pulses it (80,120,120) <-> (160,250,250) at 4/s', () => {
+  // The pulse steps once a game frame (GAME_FRAME_DT, 525/15734 s) by dt x 4, clamped at 1 and at 0 where it turns
+  // (PULSE_LAW_READING; r0004 0x00240910 D4:L95811-95826, r0001 FUN_00240600 D:L89401-89416). Was the port's
+  // continuous 0.5 s triangle (peak at 0.125 s, foot at 0.25 s), which carried the overshoot: neither build has it.
+  it('puts the highlight bar on the current row (146 + 20 i, 18 high) and pulses it (80,120,120) <-> (160,250,250) at 4/s, a frame at a time', () => {
     const down = drive(list, 'down', 'down');
-    const at = (t: number): WsSprite => one(sprites(weaponSelectLayout(down, seal, t).items, 'bar'));
-    expect(at(OPEN)).toMatchObject({ x: -10, y: 186, w: 170, h: 18 });
-    expect(at(0.5).rgb).toEqual([80, 120, 120]);                 // the triangle's foot: a period is 0.5 s
-    expect(at(0.625).rgb).toEqual([120, 185, 185]);              // half-way up
-    expect(at(0.75).rgb).toEqual([160, 250, 250]);               // the peak
-    expect(at(0.875).rgb).toEqual([120, 185, 185]);              // on the way down
+    const at = (frame: number): WsSprite => one(sprites(weaponSelectLayout(down, seal, (frame + 0.5) * GAME_FRAME_DT).items, 'bar'));
+    expect(one(sprites(weaponSelectLayout(down, seal, OPEN).items, 'bar'))).toMatchObject({ x: -10, y: 186, w: 170, h: 18 });
+    const s = 4 * GAME_FRAME_DT;                                 // 0.1335 a frame: 7 frames reach 0.934, the 8th passes 1
+    expect(at(0).rgb).toEqual([80, 120, 120]);
+    at(4).rgb.forEach((c, i) => expect(c).toBeCloseTo([80, 120, 120][i]! + [80, 130, 130][i]! * 4 * s, 4));
+    expect(at(8).rgb).toEqual([160, 250, 250]);                  // clamped to the peak, the overshoot dropped
+    at(9).rgb.forEach((c, i) => expect(c).toBeCloseTo([80, 120, 120][i]! + [80, 130, 130][i]! * (1 - s), 4));
+    expect(at(16).rgb).toEqual([80, 120, 120]);                  // clamped to the foot: a period is 16 frames, 0.534 s
+    at(20).rgb.forEach((c, i) => expect(c).toBeCloseTo([80, 120, 120][i]! + [80, 130, 130][i]! * 4 * s, 4));
+  });
+
+  it('PULSE_LAW_READING: a step past a bound is clamped to it and turns, the overshoot dropped (r0004 0x0023d860 D4:L94450-94458, 0x00240910 D4:L95811-95826)', () => {
+    expect(PULSE_LAW_READING).toBe('clamp-and-reverse');
+    const p = { v: 0.95, dir: 1 as 1 | -1 };
+    stepPulse(p, 0.05, 4);                                       // 0.95 + 0.2 = 1.15
+    expect(p).toEqual({ v: 1, dir: -1 });                        // not 0.85 (a reflection), not 1.15 (no clamp)
+    stepPulse(p, 0.05, 4);
+    expect(p.v).toBeCloseTo(0.8, 6);
+    expect(p.dir).toBe(-1);
+    const q = { v: 0.1, dir: -1 as 1 | -1 };
+    stepPulse(q, 0.05, 4);                                       // 0.1 - 0.2 = -0.1
+    expect(q).toEqual({ v: 0, dir: 1 });
+    const r = { v: 0.8, dir: 1 as 1 | -1 };
+    stepPulse(r, 0.05, 4);                                       // reaching 1 exactly does not turn (the test is 1 < v)
+    expect(r.dir).toBe(1);
+    expect(pulse(8.5 * GAME_FRAME_DT, 4)).toBe(1);
+    expect(pulse(16.5 * GAME_FRAME_DT, 4)).toBe(0);
   });
 
   it('previews the picker for the highlighted slot: its category, three cards, grey arrows, no card highlight', () => {
@@ -117,11 +141,13 @@ describe('weaponSelectLayout: S3, the picker', () => {
     expect(sprites(items, 'cardIcon').map((n) => n.index)).toEqual([1]);
   });
 
+  // The card highlight's law is the bar's (r0004 0x0023d860 D4:L94450-94458; r0001 FUN_00240600 D:L89468-89483): a
+  // frame at a time, clamped at the bounds. Was the 0.5 s triangle at 1.125 s and 1.25 s (the port's, neither build's).
   it('shows the middle-card highlight (170..340, 226..290) pulsing at 4/s and holds the slot bar at (160, 250, 250)', () => {
     const at = (t: number): WeaponSelectItem[] => weaponSelectLayout(picker, seal, t).items;
     expect(one(sprites(at(OPEN), 'cardHighlight'))).toMatchObject({ texture: 'newweapnbkrnd.tif', x: 170, y: 226, w: 170, h: 64 });
-    expect(one(sprites(at(1.125), 'cardHighlight')).rgb).toEqual([120, 185, 185]);
-    expect(one(sprites(at(1.25), 'cardHighlight')).rgb).toEqual([160, 250, 250]);
+    expect(one(sprites(at(40.5 * GAME_FRAME_DT), 'cardHighlight')).rgb).toEqual([160, 250, 250]);   // 40 = 2 x 16 + 8: the peak
+    expect(one(sprites(at(48.5 * GAME_FRAME_DT), 'cardHighlight')).rgb).toEqual([80, 120, 120]);    // 48 = 3 x 16: the foot
     expect(one(sprites(at(1.125), 'bar')).rgb).toEqual([160, 250, 250]);
   });
 
@@ -210,7 +236,8 @@ describe('the empty rows and the pulses across openings (PF-32; research 233 §4
     expect(at).toEqual({ bar: 0.3, highlight: 0.75, arrows: 0.2 });
     const list = drive(closedMenu(kit(54, 15, 121, 126, 194)), 'inventory');
     const bar = one(sprites(weaponSelectLayout(list, seal, OPEN, { pulses: at }).items, 'bar'));
-    near(bar.rgb, mixed(PULSE_LOW, PULSE_HIGH, 0.8));                             // 0.3 s x 4/s = 1.2: on the way down, 0.8
+    // 0.3 s = 8.99 frames: 8 frames, the 8th clamped to 1 (PULSE_LAW_READING); the 0.5 s triangle gave 0.8.
+    near(bar.rgb, mixed(PULSE_LOW, PULSE_HIGH, 1));
     expect(p.clocks(10.1).bar).toBeCloseTo(0.4, 12);
     p.change('picker', 10.1);
     const picker = drive(list, 'action');

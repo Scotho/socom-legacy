@@ -69,14 +69,12 @@ kit, fire record and outgoing mover commands and the room's mover/held weapon/co
 
 ## 3. Authority and browser transport
 
-The existing central/host placement field `weaponRestriction` remains the trusted GameStats value. Both the local
+The central/host placement field `weaponRestriction` holds the GameStats value. Both the local
 bridge and split match process pass it as `RoomOptions.eqLimit`; existing unrestricted room callers default to 0.
-The room applies the shared mode kit before spawning or replaying manual picks, applies the exact rewritten valves
-to `applyPicks`, and refuses stored profiles itself. A forged request cannot select a different limit.
+The room applies the shared mode kit before spawning or replaying manual picks.
 
-Optional `welcome.eqLimit` and `gameLobby.eqLimit` carry that held value under the current protocol. Missing or
-invalid enum metadata means 0 for compatibility with older servers. This is browser transport, not a claim about
-the original wire. A trusted staging world-report update resets incompatible next-kit choices; after launch the
+Optional `welcome.eqLimit` and `gameLobby.eqLimit` carry that held value under the current protocol.  This is browser transport, not a claim about
+the original wire. A staging update resets incompatible next-kit choices; after launch the
 room's restriction is fixed. The staging update policy is the controller's scoped browser adaptation, not an
 in-match mode-change feature. Reconnect/late-join welcomes, ordinary round resets, supported respawns and host
 migration reuse the same room value. A newly constructed room receives the created game's same placement value.
@@ -87,9 +85,8 @@ helper is shared, so there is no map-specific weapon exception. No firing or wor
 
 ## 4. Verification and remaining evidence
 
-- RED: a synthetic SEAL's M4A1 request was accepted in an EQlimit-1 room. Focused room regression was then green.
 - Synthetic unit coverage: forced/default and stored/manual kits, both teams, allowed shotgun alternatives,
-  forged rifle/locked-secondary refusals, reconnect and ordinary round reset, metadata/default compatibility,
+  reconnect and ordinary round reset, metadata/default compatibility,
   split-host staging updates/migration and immutable launched state; logical ARMORY context, entry reset and client
   bases. The existing central account-loadout flow covers actual GameStats-to-welcome-to-spawn on Frostfire.
 - Dev-disc transcription: one shared UI archive and weapon table, all four modes, all eight characters and C4

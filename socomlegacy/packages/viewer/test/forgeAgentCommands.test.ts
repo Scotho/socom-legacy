@@ -251,6 +251,124 @@ describe('Forge recipe plans use the existing layout and history', () => {
 });
 
 /**
+ * The Forge review of 2026-12-22, row 20 (a browser adaptation, the agent's own delete; no save format changes). A
+ * layout names its rows by their PLACE in a list: a damage trigger's prop (`triggers[].piece`), a switch's prop and its
+ * gate, a program's targets (a piece, a gate, a barrier), the Outliner's tree and order (`piece:3`, `door:0`). The agent's
+ * delete took rows out of the lists and left every such number as it was, so each one after the hole named the NEXT
+ * object: delete the crate at 0 and the fuel tank's trigger sat on the wall. The person's own delete is safe (the page
+ * works from the objects themselves). Every number after a removed row moves down with its row, and a link to the removed
+ * row itself is dropped as the page's own delete drops it: a trigger or a switch linked to nothing, a step that showed,
+ * hid, faded or ran it gone, a sound or an effect at no object.
+ */
+describe('row 20: an agent\'s delete keeps every link on the object it named', () => {
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const at = (x: number): number[] => { const m = [...identity]; m[12] = x; return m; };
+  /** Three props (a crate, a fuel tank, a wall), two gates, two spawns; a trigger on the tank, a switch on the wall opening the second gate, a program hiding the wall. */
+  const yard = (): ReturnType<typeof emptyLayout> => {
+    const l = emptyLayout({ kind: 'blank', library: 'floor' });
+    l.pieces = [{ asset: 'MP2:crate', m: at(0) }, { asset: 'MP2:tank', m: at(100) }, { asset: 'MP2:wall', m: at(200) }];
+    l.spawns = [{ team: 'A', p: [0, 0, 0], yaw: 0 }, { team: 'B', p: [50, 0, 0], yaw: 0 }];
+    return l;
+  };
+  const linked = (): ReturnType<typeof emptyLayout> => {
+    const l = yard();
+    l.triggers = [{ piece: 1, health: 10, armor: 0, shield: 0 }];
+    l.mapScript = { steps: [{ do: 'wait', seconds: 1 }, { do: 'hide', target: { piece: 2 } }], sequences: [{ name: 'later', steps: [{ do: 'show', target: { piece: 2 } }, { do: 'sound', name: 'door_open', at: { piece: 1 } }] }] };
+    l.tree = [['piece:2', 'piece:1'], ['spawn:1', 'piece:2']];
+    l.order = ['piece:0', 'piece:1', 'piece:2', 'spawn:0', 'spawn:1'];
+    return l;
+  };
+
+  it('deleting the first prop moves every later number down with its row: the trigger, the program, the tree and the order', () => {
+    const l = planForgeLayout(linked(), 'piece.delete', { refs: ['piece:0'] }, []);
+    expect(l.pieces.map((p) => p.asset)).toEqual(['MP2:tank', 'MP2:wall']);
+    expect(l.triggers).toEqual([{ piece: 0, health: 10, armor: 0, shield: 0 }]);                    // still on the fuel tank
+    expect(l.mapScript!.steps).toEqual([{ do: 'wait', seconds: 1 }, { do: 'hide', target: { piece: 1 } }]);   // still the wall
+    expect(l.mapScript!.sequences![0]!.steps).toEqual([{ do: 'show', target: { piece: 1 } }, { do: 'sound', name: 'door_open', at: { piece: 0 } }]);
+    expect(l.tree).toEqual([['piece:1', 'piece:0'], ['spawn:1', 'piece:1']]);
+    expect(l.order).toEqual(['piece:0', 'piece:1', 'spawn:0', 'spawn:1']);
+  });
+
+  it('deleting a spawn renumbers the spawns after it in the tree and the order, and leaves the props\' numbers alone', () => {
+    const l = planForgeLayout(linked(), 'piece.delete', { refs: ['spawn:0'] }, []);
+    expect(l.spawns.map((s) => s.team)).toEqual(['B']);
+    expect(l.tree).toEqual([['piece:2', 'piece:1'], ['spawn:0', 'piece:2']]);
+    expect(l.order).toEqual(['piece:0', 'piece:1', 'piece:2', 'spawn:0']);
+    expect(l.triggers![0]!.piece).toBe(1);
+  });
+
+  it('a deleted parent\'s child moves up to the nearest parent that stays, as the page\'s own delete moves it', () => {
+    // The second reader's point at 1f677044e6: the child went to the TOP, where the page's own delete (`removeRoot`)
+    // moves it up to the deleted row's own parent -- so an agent that deleted a wall took its lamp out of its folder.
+    const l = yard();
+    l.tree = [['piece:1', 'piece:0'], ['piece:2', 'piece:1']];                                      // crate > tank > wall
+    l.order = ['piece:0', 'piece:1', 'piece:2', 'spawn:0', 'spawn:1'];
+    const out = planForgeLayout(l, 'piece.delete', { refs: ['piece:1'] }, []);
+    expect(out.tree).toEqual([['piece:1', 'piece:0']]);                                              // the wall, now piece:1, under the crate
+    expect(out.order).toEqual(['piece:0', 'piece:1', 'spawn:0', 'spawn:1']);
+  });
+
+  it('a folder holds a wall that holds a lamp; the wall deleted: the lamp stays in the folder', () => {
+    const l = yard();
+    l.folders = [{ name: 'Hut' }];
+    l.tree = [['piece:1', 'folder:0'], ['piece:2', 'piece:1']];                                      // Hut > tank > wall
+    const out = planForgeLayout(l, 'piece.delete', { refs: ['piece:1'] }, []);
+    expect(out.tree).toEqual([['piece:1', 'folder:0']]);
+    expect(out.folders).toEqual([{ name: 'Hut' }]);
+  });
+
+  it('a parent and its own parent deleted in one call: the child moves up past both, to the folder or to the top', () => {
+    const inFolder = yard();
+    inFolder.folders = [{ name: 'Hut' }];
+    inFolder.tree = [['piece:0', 'folder:0'], ['piece:1', 'piece:0'], ['piece:2', 'piece:1']];      // Hut > crate > tank > wall
+    expect(planForgeLayout(inFolder, 'piece.delete', { refs: ['piece:1', 'piece:0'] }, []).tree).toEqual([['piece:0', 'folder:0']]);
+    const bare = yard();
+    bare.tree = [['piece:1', 'piece:0'], ['piece:2', 'piece:1']];
+    expect(planForgeLayout(bare, 'piece.delete', { refs: ['piece:0', 'piece:1'] }, []).tree ?? []).toEqual([]);
+  });
+
+  it('a link to the deleted row itself is dropped, as the page\'s own delete drops it: the trigger unlinked, the step gone, the sound at no object', () => {
+    const tank = planForgeLayout(linked(), 'piece.delete', { refs: ['piece:1'] }, []);
+    expect(tank.pieces.map((p) => p.asset)).toEqual(['MP2:crate', 'MP2:wall']);
+    expect(tank.triggers).toEqual([{ health: 10, armor: 0, shield: 0 }]);                             // linked to nothing: it does nothing
+    expect(tank.mapScript!.steps).toEqual([{ do: 'wait', seconds: 1 }, { do: 'hide', target: { piece: 1 } }]);
+    expect(tank.mapScript!.sequences![0]!.steps).toEqual([{ do: 'show', target: { piece: 1 } }, { do: 'sound', name: 'door_open' }]);
+    expect(tank.tree).toEqual([['spawn:1', 'piece:1']]);
+    const wall = planForgeLayout(linked(), 'piece.delete', { refs: ['piece:2'] }, []);
+    expect(wall.triggers![0]!.piece).toBe(1);
+    expect(wall.mapScript!.steps).toEqual([{ do: 'wait', seconds: 1 }]);                               // the step that hid the wall is gone
+    expect(wall.mapScript!.sequences![0]!.steps).toEqual([{ do: 'sound', name: 'door_open', at: { piece: 1 } }]);
+    expect(wall.tree, 'the spawn that stood under the wall moves up to the tank, the wall\'s own parent').toEqual([['spawn:1', 'piece:1']]);
+    expect(wall.order).toEqual(['piece:0', 'piece:1', 'spawn:0', 'spawn:1']);
+  });
+
+  it('a gate\'s switch follows its gate: the gate before it deleted, the number moves down; its own gate deleted, it opens none', () => {
+    const l = yard();
+    l.gates = [{ source: 'MP6', name: 'gate_a', at: [0, 0, 50], yaw: 0 }, { source: 'MP6', name: 'gate_b', at: [100, 0, 50], yaw: 0 }];
+    l.switches = [{ gate: 1, at: [90, 0, 40], yaw: 0 }];
+    l.mapScript = { steps: [{ do: 'wait', seconds: 1 }, { do: 'hide', target: { gate: 1 } }] };
+    const first = planForgeLayout(l, 'piece.delete', { refs: ['gate:0'] }, []);
+    expect(first.gates!.map((g) => g.name)).toEqual(['gate_b']);
+    expect(first.switches![0]!.gate).toBe(0);
+    expect(first.mapScript!.steps[1]).toEqual({ do: 'hide', target: { gate: 0 } });
+    const own = planForgeLayout(l, 'piece.delete', { refs: ['gate:1'] }, []);
+    expect(own.switches![0]!.gate).toBeUndefined();
+    expect(own.mapScript!.steps).toEqual([{ do: 'wait', seconds: 1 }]);
+  });
+
+  it('two rows deleted at once, out of order: each later number moves down by the rows gone before it', () => {
+    const l = yard();
+    l.pieces.push({ asset: 'MP2:barrel', m: at(300) }, { asset: 'MP2:sign', m: at(400) });
+    l.triggers = [{ piece: 4, health: 0, armor: 0, shield: 0 }, { piece: 1, health: 5, armor: 0, shield: 0 }];
+    l.order = ['piece:4', 'piece:3', 'piece:2', 'piece:1', 'piece:0'];
+    const out = planForgeLayout(l, 'piece.delete', { refs: ['piece:3', 'piece:0'] }, []);
+    expect(out.pieces.map((p) => p.asset)).toEqual(['MP2:tank', 'MP2:wall', 'MP2:sign']);
+    expect(out.triggers!.map((t) => t.piece)).toEqual([2, 0]);                                        // the sign, the tank
+    expect(out.order).toEqual(['piece:2', 'piece:1', 'piece:0']);
+  });
+});
+
+/**
  * FX-11a slice 4 (FX.R4; the pack format 0.2 spec section 5: "the agent gets the same act as `forge.export`"; a browser
  * adaptation with no original): the agent's pack export runs `exportForgePack` for the open layout and answers the file
  * list's paths and sizes and the pack reference -- never the bytes -- with the export's own refusals, each code named.

@@ -10,7 +10,7 @@ import { SUSPEND_MENU_INPUT } from '../../src/input/menuInput';
 import { GET_TEXT_INPUT } from '../../src/keyboard/frontEnd';
 import { SCREEN_COMMAND_ROWS } from '../../src/screens/screenCommands';
 import {
-  CAREER_STATS_WORDS, IOP_MODULE_SET, MC_CHANGED_SLOT_VALVE, MENU_COMMAND_ROWS, MENU_ENTRY_COMMANDS, MenuCommands, SAVE_GAME_SLOTS,
+  CAREER_STATS_WORDS, FRIEND_INVITATION_TEST_READING, IOP_MODULE_SET, MC_CHANGED_SLOT_VALVE, MENU_COMMAND_ROWS, MENU_ENTRY_COMMANDS, MenuCommands, SAVE_GAME_SLOTS,
   SAVE_HEADER_DUMMY_TEXT, type MenuCardIo, type MenuCommandsOptions,
 } from '../../src/screens/menuCommands';
 
@@ -177,6 +177,30 @@ describe('ClearUIVar and TestUIVar', () => {
     uiVars.add('N', null, 2);
     const t = (n: string) => run('TestUIVar', n).answer;
     expect(['I0', 'I1', 'R0', 'R1', 'S0', 'S1', 'A0', 'A1', 'N', 'MISSING'].map(t)).toEqual([false, true, false, true, false, true, false, true, false, false]);
+  });
+
+  it('TestUIVar of ConfirmationListVar / FriendConfirmationListVar (any case): whether a friend invitation is pending (r0004 0x00279180 D4:L130128-130132, D4:L130150-130152 with 0x0031eb30)', () => {
+    let pending = 0;
+    const { run, uiVars } = setup({ friendInvitationsPending: () => pending !== 0 });
+    const t = (n: string) => run('TestUIVar', n).answer;
+    expect(FRIEND_INVITATION_TEST_READING).toEqual(['ConfirmationListVar', 'FriendConfirmationListVar']);
+    // No variable yet: the find fails and nothing is asked (D4:L130132), whatever is pending.
+    pending = 1;
+    expect(['ConfirmationListVar', 'FriendConfirmationListVar'].map(t)).toEqual([false, false]);
+    // The rows' variable empty while an invitation is pending: true -- the count answers, not the rows.
+    uiVars.add('FriendConfirmationListVar', { type: 'array', value: [] }, 2);
+    expect(['ConfirmationListVar', 'confirmationlistvar', 'FriendConfirmationListVar', 'FRIENDCONFIRMATIONLISTVAR'].map(t)).toEqual([true, true, true, true]);
+    // Rows drawn but none pending: false (r0001's TestUIVar FUN_00278200 answered the rows, D:L123344-123364).
+    uiVars.set(uiVars.find('FriendConfirmationListVar')!, { type: 'array', value: [{ type: 'int', value: 1 }] });
+    pending = 0;
+    expect(['ConfirmationListVar', 'FriendConfirmationListVar'].map(t)).toEqual([false, false]);
+    // Another name is untouched: its own value.
+    uiVars.add('ConfirmationListVar2', { type: 'int', value: 1 }, 2);
+    expect(t('ConfirmationListVar2')).toBe(true);
+    // No seat for the count (a rig without the friends list): none pending.
+    const bare = setup();
+    bare.uiVars.add('FriendConfirmationListVar', { type: 'array', value: [{ type: 'int', value: 1 }] }, 2);
+    expect(bare.run('TestUIVar', 'ConfirmationListVar').answer).toBe(false);
   });
 });
 

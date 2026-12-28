@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { posedBoxes, type BoneBox } from '../../viewer/src/net/hitVolumes';
-import { aimRoot } from '../../viewer/src/net/shotCone';
+import { aimRoot, START_BODY_STAND_ROOT_READING } from '../../viewer/src/net/shotCone';
 import { cameraLook, type ShotVerdict } from '../../viewer/src/sim';
 import { PRONE_ROOT } from '../../viewer/src/mover';
 import { clipsFromPack, motionTableFromArchive } from '../../viewer/src/motionTable';
@@ -103,8 +103,11 @@ describe.skipIf(!MP2 || !PACK || !READERC)(`LATER 661: a prone body's hit volume
     // No poser (no motion) or a root not finite: the stance's PRONE_ROOT stands in, as before.
     expect(aimRoot(null, { action: null, posture: 'prone' }, () => null)).toBeNull();
     expect(aimRoot(null, { action: null, posture: 'prone' }, () => Number.NaN)).toBeNull();
-    // A traversal move's own root still comes first.
-    expect(aimRoot(3, { action: null, posture: 'prone' }, () => 2.289)).toBe(3);
+    // A traversal move's own root comes first for the START BODY, as before; the camera's frame stands on the posed
+    // root first (2026-12-19: the page camera's order, `FUN_0029a950`'s read) and on the move's with no pose on hand.
+    expect(aimRoot(3, { action: null, posture: 'prone' }, () => 2.289, START_BODY_STAND_ROOT_READING)).toBe(3);
+    expect(aimRoot(3, { action: null, posture: 'prone' }, () => 2.289)).toBe(2.289);
+    expect(aimRoot(3, { action: null, posture: 'prone' }, () => null)).toBe(3);
     console.log(`LATER 661 eye: the aim root follows the prone play (1.602..2.289) where it stood on PRONE_ROOT ${PRONE_ROOT.toFixed(3)} (up to ${(PRONE_ROOT - 1.602).toFixed(3)} u)`);
   });
 

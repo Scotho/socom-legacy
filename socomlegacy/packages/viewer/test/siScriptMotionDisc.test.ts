@@ -27,7 +27,8 @@ import { WorldState } from '../src/worldState';
  *   here; the page's JOINED meta resolves and poses it since R365 step 0 (`SI_SCRIPT_MOTION_PLACEHOLDER` point 3, closed;
  *   `chopperBodyRidesDisc.test.ts`).
  * - The airstrikes (the radio's actions): MP62's and MP82's `f18_plane` flies on the room's run and the page's
- *   presentation run alike; MP73's `chopper1` on the room's only (`CMD26_NET_RUN_PLACEHOLDER`: no `setairstrike` on the page).
+ *   presentation run alike; MP73's `chopper1` too since protocol 24 (lane MAPS piece 6: an aircraft action's page run
+ *   keeps its own valves, `SCENE_PRESENTATION_JOURNAL_ADAPTATION`), where before it flew on the room's only.
  */
 const DISC = process.env.SOCOM_DISC;
 const RUN = DISC ? resolve(DISC, 'RUN') : null;
@@ -165,13 +166,14 @@ describe.skipIf(!HAVE)(`CMD26: Desert Glory's F-18 flyovers and Wolf's Lair's ch
   });
 
   // C2: the airstrikes are actions (the radio's use). The page plays the room's `action` event as a presentation run
-  // (PF.R26: no node turned, no valve set): MP62's and MP82's f18_plane flies on it; MP73's chopper does not, because
-  // `airstrike`'s `control` flies follow_path1 / 2 only on the valve `setairstrike` 1 / 2, which `airstrike_1` / `_2`
-  // set before their CALL -- a valve write the presentation run skips (CMD26_NET_RUN_PLACEHOLDER's doc).
+  // (PF.R26: no world node turned, no world valve set): MP62's and MP82's f18_plane flies on it. MP73's chopper flies
+  // follow_path1 / 2 only on the valve `setairstrike` 1 / 2, which `airstrike_1` / `_2` set before their CALL; since
+  // protocol 24 an aircraft action's presentation run writes its valves to a private store (lane MAPS piece 6,
+  // `SCENE_PRESENTATION_JOURNAL_ADAPTATION`; research 174 s11.7), so the page's chopper flies from the room's tick too.
   const ACTIONS: { stem: string; valve: string; path: string; page: boolean; firstS: number }[] = [
     { stem: 'MP62', valve: 'airstrike_v1', path: 'worldmodel/f18_plane', page: true, firstS: 0 },   // posed in the action's own tick
     { stem: 'MP82', valve: 'airstrike1_valve', path: 'worldmodel/f18_plane', page: true, firstS: 4 + 1 / 60 },
-    { stem: 'MP73', valve: 'airstrike1', path: 'worldmodel/chopper1', page: false, firstS: 3 + 1 / 60 },
+    { stem: 'MP73', valve: 'airstrike1', path: 'worldmodel/chopper1', page: true, firstS: 3 + 1 / 60 },
   ];
   for (const a of ACTIONS) {
     it(`${a.stem} ${a.valve}: the room's run flies ${a.path.split('/').pop()} from ${a.firstS.toFixed(2)} s; the page's presentation run ${a.page ? 'too' : 'not at all (the valve unset)'}`, () => {

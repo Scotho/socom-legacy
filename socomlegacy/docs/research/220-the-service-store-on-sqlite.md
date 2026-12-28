@@ -99,7 +99,7 @@ Pragmas on every connection: `busy_timeout` (5000 for an open or a restore, 250 
 thread that ticks the rooms, which freeze while it waits), `journal_mode=DELETE`, `synchronous=FULL`, `foreign_keys=ON`. Before
 SQLite opens the file it is created if missing and narrowed to `DATA_FILE_MODE` (0600) on POSIX, at every open; the
 `-journal` takes the database file's mode, and a backup is still written by `writeAtomic` at 0600 (HARD-FLOOD-2,
-research 169 §6.6). A change sets no mode. On Windows no mode is set, as before.
+an unpublished note). A change sets no mode. On Windows no mode is set, as before.
 
 The crash tests: a throw before COMMIT rolls the rows back and the next create gets id 2; a child process killed by
 SIGKILL before COMMIT leaves only what was committed (its journal, when its header was never synced, is not hot and

@@ -87,7 +87,18 @@ research 186 pins (0.24995, 0.27321) hold at the defaults and move with the opti
   Their one-shot layers (`play`) took it already. Found by the owner's playtest: "the background wooshing sound was
   not connected to the sound slider".
 
-### 1.3 Which values reach a round (`SOUND_TUNER_SOURCE_PLACEHOLDER`)
+### 1.3 Which values reach a round (`SOUND_TUNER_SOURCE_PLACEHOLDER`, retired by H114)
+
+*(Updated 2026-12-14, H114: the owner's answer of 2026-12-13, R2503, his words "the idea was for those that are shared
+should update in both spots. but options has things pause menus values don't have, so we should read all from
+options".)* A round's four masters are the OPTIONS screen's values on the full pages -- the front end's menu match, `/testroom` and the Forge's match -- and on the production lightweight match (handed the front end's configured audio, viewer `xboxPrototype/matchLoader.ts`); NOT in the standalone renderer's round (viewer `xboxPrototype/main.ts`: its `GameAudio`, made at the sound button, binds no Options store, so saved non-default masters are not heard there; a LATER row owed) -- corrected 2026-12-15 on the review C91 (it said "on every page"); the placeholder is retired. As
+read at the source (a source reading, no run): the original's in-round START menu (`CZPauseTest`, research 266 s8) has
+no audio row; the Options opened over a match are the OPTIONS dialogs on the same store -- the menu match's round audio
+(`frontEnd.ts` `frontEndMatchSound`) and those Options (`connectNativeOptions`) share the session's `UiVarManager`;
+`/testroom` (`main.ts`) and the Forge (`playerSettings.ts` `applyAudio`) read those Options' state once open, else the
+card's stored OPTIONS -- so a shared value is one value, edited in either spot. A page with no card plays what a fresh
+OPTIONS screen holds, `InitSystemTuners`' starting values (`TUNER_DEFAULTS`, ui `SYSTEM_TUNERS`). Held by viewer
+`test/roundTunerSource.test.ts`. The history below is kept as it was written.
 
 The OPTIONS dialog's sliders write the session's uiVars. The front end's own `GameAudio` (`mountFrontEnd`'s `audio`,
 which plays HUDUI) can follow them with one line (s6). *(Updated 2026-10-11, PARITY-2 PAR-36 (b).)* The menu match's
@@ -135,16 +146,21 @@ lines play in the port.
 ### 2.4 A mission's close (R4P-250)
 
 The atlas-parity r0004 rule (row 64): at a mission's close r0004 drops the WAITING headset lines, r0001 keeps them to
-play after, and a line already playing on the TV is not cut. **Holds by construction today** (reading, pending review):
-the port's headset `stream` sink is unwired -- none of the six hosts that make a UI sound output passes one:
-`frontEnd.ts:1211` (`pageUiSounds`, `{ music }` only), `main.ts:694`, `playerSettings.ts:319`, `forge/match.ts:146`,
-`console/sounds.ts:62` and `tauntEditor.ts:45` -- so
-`uiSoundHost.ts:80` (`if (!opts.stream) return false`, reached from `headset.push` at :94) refuses every start, and
-`headsetQueue.ts`'s `drain` (:72-77) drops a refused line and frees the slot at once: no line waits, none plays, so there
-is nothing for a close to keep or cut. `roundAudio.ts`'s `reset()` (:300-306) leaves its own queue empty and stops the
-slot. Guarded by `packages/viewer/test/headsetCloseGuard.test.ts`. LATER 1452: WHEN the sink is wired, the r0004 rule
-(a close drops the waiting lines; a playing line is not cut) must be added, and that guard's first part replaced by its
-test.
+play after, and a line already playing on the TV is not cut. **Built with the sink** (HS-207,
+2026-12-22; reading, pending review): `uiSoundOutput` hands a voice line to the page's streamer
+(`packages/viewer/src/menuMusic.ts` `MenuMusic`) when the host gives it no other `stream`: the front end's
+(`frontEnd.ts` `pageUiSounds`), and one of its own for the Options over a match outside the front end
+(`overlayVoiceLines`: `main.ts`, `playerSettings.ts`). `MenuMusic.hold`, which the front end calls at a match's start and
+close, stops the line that sounds and refuses the ones waiting, so the queue drops them and is free; a host's `stop` does
+the same, and `playerSettings.ts` calls it when its mount stops. `main.ts` calls neither: in `/testroom` a sample plays
+out, a few seconds at most, over a match's start or close.
+`VagStreaming(OFF)` drops them too. Pinned by `packages/viewer/test/menuMusic.test.ts`. A host with no streamer
+(`console/sounds.ts`, `tauntEditor.ts`, `forge/match.ts`) still refuses every start, and `headsetQueue.ts`'s `drain`
+drops the line at once; `roundAudio.ts`'s `reset()` leaves its own queue empty and stops the slot: both guarded by
+`packages/viewer/test/headsetCloseGuard.test.ts`.
+*Corrected 2026-12-22 (reading, pending review):* the reset alone does not cut a playing line, but a mission's
+close does, in both builds: CMission::Close calls CSnd::Close first (D4:L160159), which stops every stream
+(D4:L264457-264459; r0001 D:L243220-243222).
 
 ## 3. Stop on exit
 
@@ -221,7 +237,7 @@ is rebuilt between rounds of one match was not read (202 s3.12); the page's `Wea
 |---|---|---|
 | `GROUP_MASTER_READING` | sound `musicStream.ts` | `{ sound: [0,3,4,5,14], music: [1], dialog: [2,6], headset: [7] }` (s1.1; 186 s3.1, s5). Owed: a recomp log of `SetMasterVolume` while each slider moves |
 | `BANK_GROUP_READING` | sound `musicStream.ts` | 0 (SOUND's), the group of a bank sound whose `VolGroup` is negative; a group at or past 989snd's 15 (`VOL_NUM_GROUPS`) takes no group stage at all; every disc bank's sound has its own group in 0-14 (s1.2) |
-| `SOUND_TUNER_SOURCE_PLACEHOLDER` | viewer `audio.ts` | `'defaults'`: a page with no card and no session (`?map=` on a fresh browser); the menu match reads the session's uiVars and `/testroom` the card's (PAR-36 (b), s1.3); the pause menu's values are H114's |
+| `SOUND_TUNER_SOURCE_PLACEHOLDER` | viewer `audio.ts` | retired 2026-12-14 (H114, the owner's ruling: the OPTIONS screen's values on the full pages and the production lightweight match, not the standalone renderer's round, which binds no Options store; a page with no card plays InitSystemTuners' starting values, s1.3) |
 | `HEADSET_QUEUE_READING` | sound `headsetQueue.ts` | `{ slots: 20, oneAtATime: true, online: 'direct' }` (s2.1). Owed: a capture of two `SND_HST_*` lines started together offline |
 | `HEADSET_ROUTE_READING` | sound `uiSounds.ts` | re-valued `'streamed'` (s2.1; 186 s3.1); was `'not streamed'` (122 s3) |
 | `STOP_ON_EXIT_FLAG_READING` | ui `sounds/uiSoundCues.ts` | re-valued `'stop or fade(+4)'` (s3.2; 186 s3.1); was `'no effect'` (122 s7) |
@@ -259,7 +275,7 @@ reaches the cues' stopInstance ...", "PF-32: the front end's GameAudio takes the
    ```
 
 Until then the headless pins stand: `uiSoundCues.test.ts` and `zanimRuntime.test.ts` (s3), `audio.test.ts` (s1).
-The round's own audio takes the stored tuners on both pages since PAR-36 (b) (s1.3); a page with no card stays on the defaults (`SOUND_TUNER_SOURCE_PLACEHOLDER`).
+The round's own audio takes the stored tuners on both pages since PAR-36 (b) (s1.3); since H114 (2026-12-14) a page with no card plays what a fresh OPTIONS screen holds, `InitSystemTuners`' starting values (s1.3; the placeholder retired).
 
 ## 7. Owed
 

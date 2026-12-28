@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LoadedMesh } from '../../src/loadMap';
-import { packGround } from '../../src/mover';
+import { groundGrid, packGround } from '../../src/mover';
+import { bareMeta, WorldState } from '../../src/worldState';
 import { importCollision, packCollision, hullOfMesh } from '../../src/forge/geometry/collision';
 import { displacementGrid, makeDisplacement, sculpt } from '../../src/forge/geometry/displacement';
 import { addCorner, addFace, addVert, edgeMap, faceNormal, facePoints, faceVerts, liveFaces, polygonNormal, triangulate, vertPos } from '../../src/forge/geometry/editMesh';
@@ -491,6 +492,56 @@ describe('Build: the hull from the edited geometry', () => {
     const built = buildHull(g)!;
     expect(Array.from(built.points.subarray(0, 3))).toEqual([10, 0, 0]);
     expect(Array.from(built.points.subarray(9, 12))).toEqual([1, 0, 0]);
+  });
+
+  it('a hidden node\'s hull stays off in play: at the round\'s start and after a reset', () => {
+    const g = geometryOfMap(map());
+    const hidden = g.objects[0]!;
+    hidden.hidden = true;
+    const ground = buildHull(g)!;
+    const off = ground.owners.map((o) => ((o.flags ?? 1) & 1) === 0);
+    expect(off).toContain(true);
+    expect(off).toContain(false);
+    const world = new WorldState(bareMeta(), ground, groundGrid(ground));
+    const now = (): boolean[] => ground.owners.map((o) => ((o.flags ?? 1) & 1) === 0);
+    world.applyInitial();
+    expect(now()).toEqual(off);
+    world.reset();
+    expect(now()).toEqual(off);
+  });
+
+  it('a prop placed under a hidden node is still drawn, so it stays solid: at the build, at the round\'s start and after a reset', () => {
+    const m = map();
+    m.ownerNodes = [0, 1, 0];
+    m.ground = packGround(grid, [
+      ...[0, 5].map((x, i) => ({ modelName: 'worldmodel', path: i ? 'worldmodel/wall' : 'worldmodel/hut', region: 0, ditype: 3, material: 7, ptcount: 3, cameratype: 0, points: new Float32Array([x, 0, 0, x, 0, 1, x + 1, 0, 0]) })),
+      { modelName: 'crate', path: 'worldmodel/hut/crate', region: 0, ditype: 3, material: 7, ptcount: 3, cameratype: 0, points: new Float32Array([0, 0, 3, 0, 0, 4, 1, 0, 3]) },
+    ], [{ modelName: 'worldmodel', path: 'worldmodel/hut', first: 0, count: 1 }, { modelName: 'worldmodel', path: 'worldmodel/wall', first: 1, count: 1 },
+      { modelName: 'crate', path: 'worldmodel/hut/crate', first: 2, count: 1 }]);
+    const g = geometryOfMap(m);
+    g.objects[0]!.hidden = true;
+    const ground = buildHull(g)!;
+    const onNow = (): string[] => ground.owners.filter((o) => ((o.flags ?? 1) & 1) === 1).map((o) => o.path);
+    expect(onNow()).toEqual(['worldmodel/wall', 'worldmodel/hut/crate']);
+    const world = new WorldState(bareMeta(), ground, groundGrid(ground));
+    world.applyInitial();
+    expect(onNow()).toEqual(['worldmodel/wall', 'worldmodel/hut/crate']);
+    world.reset();
+    expect(onNow()).toEqual(['worldmodel/wall', 'worldmodel/hut/crate']);
+  });
+
+  it('a node reshaped, then hidden: the hull made from its changed faces is off too, at the build and in play', () => {
+    const g = geometryOfMap(map());
+    const hut = g.objects[0]!;
+    markReshaped(hut);
+    const v = [...Array(hut.mesh.verts.length / 3).keys()].find((i) => Object.is(vertPos(hut.mesh, i)[0], -0) && vertPos(hut.mesh, i)[2] === 1)!;
+    transformVerts(hut.mesh, [v], translation([0, 5, 0]));
+    hut.hidden = true;
+    const ground = buildHull(g)!;
+    const onNow = (): string[] => ground.owners.filter((o) => o.count > 0 && ((o.flags ?? 1) & 1) === 1).map((o) => o.path);
+    expect(onNow()).toEqual(['worldmodel/wall']);
+    new WorldState(bareMeta(), ground, groundGrid(ground)).applyInitial();
+    expect(onNow()).toEqual(['worldmodel/wall']);
   });
 
   it('a node reshaped with nothing changed keeps the hull read (a ramp over drawn steps stays a ramp)', () => {

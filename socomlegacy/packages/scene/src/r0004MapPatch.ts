@@ -436,7 +436,7 @@ function apply(g: Graph, op: R0004Op): R0004Applied {
  * its ruling, as OT.R108 rejected r0004's standing-jump segment. The table keeps every one as read (it is the
  * transcription's, generated); `applyR0004MapPatch` skips it and its report names the ruling.
  *
- * - **OT.R127** (the owner, Craig, 2026-11-14, playtest 20261114-4874): mp72's new node at r4 0x2d8500, two
+ * - **OT.R127** (the owner, Scotho, 2026-11-14, playtest 20261114-4874): mp72's new node at r4 0x2d8500, two
  *   INVISIBLE_DI quads (word 0x44000c13) at y 60-80 across the front eaves of Crossroads' two gray market tents, about
  *   (1390-1440, 1549-1555) and (1156-1159, 1488-1538) in x and z. Its bottom is 16.5 above the floor, under a standing
  *   SEAL's head line, so the original stops a standing or crouch-running player there (rig Q21, tent 1: 5/5 each; a

@@ -138,7 +138,7 @@ export type TransportClient = Pick<ReplayClient,
   // MU2-14: the refusal's kind beside its sentence (`ReplayClient.refusedKind`), read by the viewer (`./view`), not the
   // bar; optional, so a client without it (a test's fake) is read by its words. RV2-05: the engine's hold
   // (`ReplayClient.held`, RV2-02), optional likewise -- a client without it is never held.
-  & Partial<Pick<ReplayClient, 'refusedKind' | 'held'>>;
+  & Partial<Pick<ReplayClient, 'refusedKind' | 'held' | 'speed' | 'replayLoop' | 'playbackRange' | 'startPending' | 'setReplayLoop' | 'beginPlayback' | 'restorePlayback'>>;
 
 // SEEK_NOTE, HELD_STATUS, MU_REPLAY_JUMP_SECONDS_ADAPTATION and (RB-33) the round text live in `./transportStrings` (dependency-free, so the e2e
 // specs can import them without this module's stylesheet; the RV2 batch review's F9) and are exported from here unchanged.
@@ -213,6 +213,12 @@ export function clockText(ticks: number, tickHz: number): string {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
   const two = (n: number): string => String(n).padStart(2, '0');
   return h > 0 ? `${h}:${two(m)}:${two(r)}` : `${m}:${two(r)}`;
+}
+
+/** Clock from integer ticks. Round the entire value before splitting, including at a minute rollover. */
+export function cutClockText(ticks: number, hz: number): string {
+  const value = Math.round(100 * ticks / hz);
+  return `${clockText(value, 100)}.${String(value % 100).padStart(2, '0')}`;
 }
 
 /**
@@ -320,7 +326,27 @@ function winnerOf(records: readonly ReplayRecord[], span: RoundSpan): Team | nul
   return null;
 }
 
+/** Arc only. One quiet horizontal dash per group, separated even when the recording is dense.
+ * Times and the event list stay exact. Recompute from source marks at each trim scale and resize. */
+export function eventClusters(marks: ReturnType<typeof killMarks>, span: Span, width: number) {
+  const groups: { tick: number; kind: KillMarkKind; count: number }[] = [];
+  const step = 12 * (span.end - span.start) / Math.max(1, width);
+  for (const mark of marks) {
+    if (mark.tick < span.start || mark.tick > span.end) continue;
+    const last = groups.at(-1);
+    if (last && mark.tick - last.tick < step) {
+      last.count++;
+      if (last.kind === 'other') last.kind = mark.kind;
+    } else groups.push({ ...mark, count: 1 });
+  }
+  return groups;
+}
+
 export interface TransportOptions {
+  /** Browser adaptation. While trimming, magnify the one rail without changing recording time. */
+  window?: () => Span | null;
+  /** A modified click handled by the range editor must never begin a seek drag. */
+  trimAt?: (tick: number) => boolean;
   /** The client's refusal as the caller kept it (the `refused` event fires once, maybe before this bar was built). */
   reason?: () => string | null;
   /** RV-3: the frame scheduler the bar's drag seeks on; absent, the window's `requestAnimationFrame`. */
@@ -355,13 +381,28 @@ export interface TransportOptions {
    */
   tools?: readonly HTMLElement[];
   /**
+   * REPLAY-CLIPS (a browser adaptation): the caller's own line, placed between the band and the controls (the viewer's
+   * clip line, `./clips`). The bar only places it: whether it is drawn (`hidden`) and all it does stay the caller's.
+   */
+  line?: HTMLElement;
+  /**
    * LUI-17 (RB.R9, the pad map's L3): the seat the world follows now (`SpectatorControls.followed`), read at the press:
    * `next-kill` seeks to its next kill (`nextKillTick`). Absent or null -- free, scenic, no world -- `next-kill` does nothing.
    */
   followed?: () => number | null;
+  /**
+   * REPLAY-CLIPS (#1067 review; a browser adaptation): whether the caller holds the transport now -- the viewer's, while
+   * a clip exports (`./clips` `busy`). Read at each action: true and every action `act` runs -- a control's, a key's, a
+   * hold's, the caller's own `act`, and one sent from outside the bar (`TRANSPORT_ACT_EVENT`: the console's pad map and
+   * its replay menu) -- does nothing, as does the seek bar's own input; a drag of the seek bar or a held jump found under
+   * way (at its queued flush, a move, its release, a repeat, each draw) is dropped, never resumed after. The export's
+   * own calls on the client are not the bar's and go on. Absent, never held.
+   */
+  locked?: () => boolean;
 }
 
 export interface Transport {
+  cancelInput(): void;
   readonly el: HTMLElement;
   /** Draws the client's state (once a frame). */
   render(): void;
@@ -452,6 +493,7 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
   divider.setAttribute('aria-hidden', 'true');
   const time = el('span', 'cx-replay-time');
   time.dataset['time'] = '';
+  const elapsed = doc.createElement('strong'), duration = doc.createElement('span');
   time.title = 'Time in the recording / the recording\'s length';
   const chip = el('span', 'cx-replay-chip');
   chip.dataset['roundChip'] = '';
@@ -488,6 +530,7 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
   // RB-34: the caller's toast is the note when it takes it; the bar's own is not drawn then
   if (opts.onSeekNote) bar.append(status, slider, row);
   else bar.append(status, note, slider, row);
+  if (opts.line) slider.after(opts.line);                    // REPLAY-CLIPS: the caller's line, under the band
   host.append(bar);
 
   let refusal: string | null = null;
@@ -501,7 +544,7 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
   const off = client.on((ev) => { if (ev.type === 'refused') refusal = ev.reason; });
   /** RV-2: the engine tells each seek; one reached by playing on, or landing where it stood, passed over nothing. */
   const offSeek = client.onSeek((s: ReplaySeek) => {
-    if (!s.folded || s.to === s.from) return;
+    if (s.wrap || !s.folded || s.to === s.from) return;
     if (dragging) { dragMoved = true; return; }             // RV-3: the drag's note is raised once, at its release
     rebuilt = true;
     rebuiltAt = s.to;
@@ -511,6 +554,8 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
   const open = (): boolean => client.state === 'open';
   /** RV2-05 (RV2.R2): the engine's hold; a client without `held` is never held. */
   const isHeld = (): boolean => client.held?.() ?? false;
+  /** REPLAY-CLIPS (#1067 review): the caller's hold on the transport (`TransportOptions.locked`); absent, never. */
+  const isLocked = (): boolean => opts.locked?.() === true;
   const tickHz = (): number => client.segment?.header.tickHz ?? 1;
 
   /** RV2-05: the rounds of the recording over its span, kept until the records or the span change. */
@@ -529,6 +574,20 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
     return spans;
   };
 
+  // In Arc only numbered rounds are destinations. A wait remains fully seekable
+  // on the timeline, including links and exact clip bounds in those ticks.
+  function stepRound(at: number, dir: -1 | 1): number | null {
+    const all = roundsNow(), grace = MU_REPLAY_ROUND_BACK_SECONDS_ADAPTATION * tickHz();
+    if (!host.hasAttribute('data-arc')) return roundStepTarget(all, at, dir, grace);
+    const rounds = all.filter(s => s.round !== null);
+    if (dir > 0) return rounds.find(s => s.start > at)?.start ?? null;
+    let i = rounds.length - 1;
+    while (i >= 0 && rounds[i]!.start > at) i--;
+    const current = rounds[i];
+    if (!current) return null;
+    return i > 0 && at < current.end && at - current.start < grace ? rounds[i - 1]!.start : current.start;
+  }
+
   /** RB-33: the press scale's pending releases, by button; cleared at dispose. */
   const pressTimers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>();
   const press = (a: TransportAction): void => {
@@ -541,7 +600,7 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
   };
 
   function act(a: TransportAction): void {
-    if (!open()) return;
+    if (!open() || isLocked()) return;                      // #1067 review: a clip exporting holds every action
     if (isHeld() && HELD_REFUSES.has(a)) return;            // RV2.R2: nothing plays or steps under the hold
     if (ROUND_STEPS.has(a) && roundsNow().length < 2) return;  // RV2-07: no round to step to
     press(a);
@@ -557,7 +616,7 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
       case 'start': client.seekStart(); break;
       case 'end': client.seekEnd(); break;
       case 'round-back': case 'round-forward': {
-        const to = roundStepTarget(roundsNow(), at, a === 'round-back' ? -1 : 1, MU_REPLAY_ROUND_BACK_SECONDS_ADAPTATION * tickHz());
+        const to = stepRound(at, a === 'round-back' ? -1 : 1);
         if (to !== null) client.seek(to);
         break;
       }
@@ -580,7 +639,7 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
   // RV-3: the range input's own change -- the walker's D-pad step (`data-pad-step`), a reader's, the browser's own keys
   // the bar does not take (Page Up, Page Down) -- seeks to its value.
   const onInput = (): void => {
-    if (!open()) return;
+    if (!open() || isLocked()) return;                      // #1067 review: the walker's step is an outside seek too
     client.seek(Number(input.value));
     render();
   };
@@ -592,14 +651,17 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
     const r = slider.getBoundingClientRect();
     return r.width > 0 ? (clientX - r.left) / r.width : 0;
   };
-  const tickAtX = (clientX: number): number => tickAt(fractionAt(clientX), client.span());
+  const rail = (): Span => opts.window?.() ?? client.span();
+  const tickAtX = (clientX: number): number => tickAt(fractionAt(clientX), rail());
   let pendingX: number | null = null;
   let scheduled = false;
   const flush = (): void => {
     scheduled = false;
     const x = pendingX;
     pendingX = null;
-    if (disposed || !dragging || x === null || !open()) return;
+    if (disposed) return;
+    if (isLocked()) { dropDrag(); return; }                 // #1067 review: a flush queued before the lock seeks nothing
+    if (!dragging || x === null || !open()) return;
     client.seek(tickAtX(x));
     render();
   };
@@ -611,7 +673,7 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
     if (!open()) { hover.hidden = true; return; }
     const span = client.span();
     const f = Math.min(1, Math.max(0, fractionAt(clientX)));
-    const tick = tickAt(f, span);
+    const tick = tickAt(f, rail());
     const at = clockText(tick - span.start, tickHz());
     const round = spanAt(roundsNow(), tick)?.round ?? null;
     hover.textContent = round === null ? at : `Round ${round} · ${at}`;
@@ -629,9 +691,30 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
     }
     dragMoved = false;
   };
+  /**
+   * REPLAY-CLIPS (#1067 review): a drag under way when the caller's lock is read is dropped -- no seek now, none at its
+   * release, no note (the inert bar cancels nothing already queued: the flush, the release). Read at the flush, a move,
+   * the release and each draw.
+   */
+  const dropDrag = (): void => {
+    if (!dragging) return;
+    dragging = false;
+    dragMoved = false;
+    pendingX = null;
+    hover.hidden = true;
+  };
   const onDown = (e: Event): void => {
-    if (!open()) return;
+    if (!open() || isLocked()) return;
     const p = e as PointerEvent;
+    if (p.button === 0 && p.isPrimary !== false && !p.ctrlKey && !p.metaKey && (p.altKey || p.shiftKey)
+        && opts.trimAt?.(tickAtX(p.clientX))) {
+      p.preventDefault();
+      dropDrag();
+      hover.hidden = true;
+      input.focus({ preventScroll: true });
+      render();
+      return;
+    }
     dragging = true;
     dragMoved = false;
     slider.dataset['motion'] = 'drag';                      // RB-33: the head follows the pointer with no transition
@@ -643,10 +726,12 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
   const onMove = (e: Event): void => {
     const x = (e as PointerEvent).clientX;
     showHover(x);
-    if (dragging) want(x);
+    if (dragging && isLocked()) dropDrag();                 // #1067 review
+    else if (dragging) want(x);
   };
   const onUp = (e: Event): void => {
     if (!dragging) return;
+    if (isLocked()) { dropDrag(); render(); return; }       // #1067 review: released under the lock, no seek
     pendingX = null;
     const landed = open() ? client.seek(tickAtX((e as PointerEvent).clientX)) : null;
     endDrag(landed);
@@ -684,7 +769,7 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
   const jumpOnce = (a: TransportAction): void => { act(a); stepped(); };
   /** A repeat: false (the hold ends) when nothing may play or the recording's edge is reached; skipped while in flight. */
   const repeatJump = (a: TransportAction): boolean => {
-    if (!open() || isHeld()) return false;
+    if (!open() || isHeld() || isLocked()) return false;   // #1067 review: the caller's lock lets the hold go
     const span = client.span(), at = client.serverTick();
     if (a === 'jump-back' ? at <= span.start : at >= span.end) return false;
     if (inFlight) return true;
@@ -786,6 +871,14 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
   doc.addEventListener('visibilitychange', onVisibility);
 
   let marksDrawn = '';
+  let pixels = 0;
+  const observer = view?.ResizeObserver && new view.ResizeObserver(entries => {
+    const width = Math.round(entries[0]?.contentRect.width ?? 0);
+    if (disposed || pixels === width) return;
+    pixels = width;
+    render();
+  });
+  observer?.observe(slider);
   let roundsDrawn = '';
   let roundEls: { span: RoundSpan; el: HTMLElement }[] = [];
   /**
@@ -793,15 +886,16 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
    * RB-33: a numbered span also holds its winner bar (`.cx-replay-band__win`) and names its winner (`data-winner`).
    */
   const drawRounds = (all: readonly RoundSpan[], span: Span): void => {
-    if (spansKey === roundsDrawn) return;
-    roundsDrawn = spansKey;
+    const key = `${spansKey}|${span.start}|${span.end}`;
+    if (key === roundsDrawn) return;
+    roundsDrawn = key;
     const w = span.end - span.start;
     const records = client.segment?.records ?? [];
-    roundEls = all.map((s) => {
+    roundEls = all.filter(s => s.end >= span.start && s.start <= span.end).map((s) => {
       const seg = el('div', s.round === null ? 'cx-replay-band__round is-idle' : 'cx-replay-band__round');
       seg.dataset['round'] = s.round === null ? '' : String(s.round);
       seg.style.left = pct(fractionOf(s.start, span));
-      seg.style.width = pct(w > 0 ? (s.end - s.start) / w : 1);
+      seg.style.width = pct(w > 0 ? fractionOf(s.end, span) - fractionOf(s.start, span) : 1);
       if (s.round !== null) {
         seg.append(el('span', 'cx-replay-band__num', String(s.round)));
         const winner = winnerOf(records, s);
@@ -816,6 +910,7 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
   };
 
   function render(): void {
+    if (isLocked()) { dropDrag(); endHold(); }             // #1067 review: what the lock found under way is let go
     const on = open();
     const held = on && isHeld();
     for (const b of buttons) b.disabled = !on || held;
@@ -846,18 +941,23 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
     const span = client.span();
     const tick = client.serverTick();
     const hz = tickHz();
-    const at = clockText(tick - span.start, hz), length = clockText(span.end - span.start, hz);
-    time.textContent = `${at} / ${length}`;
-    if (input.min !== String(span.start)) input.min = String(span.start);
-    if (input.max !== String(span.end)) input.max = String(span.end);
+    const digits = host.hasAttribute('data-arc') ? 5 : 0;
+    const at = clockText(tick - span.start, hz).padStart(digits, '0');
+    const length = clockText(span.end - span.start, hz).padStart(digits, '0');
+    if (time.firstChild !== elapsed) time.replaceChildren(elapsed, ' / ', duration);
+    if (elapsed.textContent !== at) elapsed.textContent = at;
+    if (duration.textContent !== length) duration.textContent = length;
+    const visible = rail();
+    if (input.min !== String(visible.start)) input.min = String(visible.start);
+    if (input.max !== String(visible.end)) input.max = String(visible.end);
     input.value = String(Math.floor(tick));
     input.setAttribute('aria-valuetext', `${at} of ${length}`);
-    input.dataset['padStep'] = String(MU_REPLAY_JUMP_SECONDS_ADAPTATION * hz);
-    const x = pct(fractionOf(tick, span));
+    input.dataset['padStep'] = String(visible.start !== span.start || visible.end !== span.end ? 1 : MU_REPLAY_JUMP_SECONDS_ADAPTATION * hz);
+    const x = pct(fractionOf(tick, visible));
     head.style.left = x;
     fill.style.width = x;
     const all = roundsNow();
-    drawRounds(all, span);
+    drawRounds(all, visible);
     // the round under the playhead: its segment marked current; RB-33: a numbered segment the playhead is at or past
     // the end of is finished (`data-done`, its winner bar drawn)
     const now = spanAt(all, tick);
@@ -881,13 +981,18 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
     // RB-33: the kill marks, redrawn when the records or the persona change
     const records = client.segment?.records ?? [];
     const persona = opts.persona?.() ?? null;
-    const marksKey = `${records.length}|${span.start}|${span.end}|${persona ?? ''}`;
+    const width = host.hasAttribute('data-arc') ? pixels || 420 : 0;
+    const marksKey = `${records.length}|${visible.start}|${visible.end}|${width}|${persona ?? ''}`;
     if (marksKey !== marksDrawn) {
       marksDrawn = marksKey;
-      marks.replaceChildren(...killMarks(records, persona).map((k) => {
+      const events = killMarks(records, persona);
+      const visibleMarks = width ? eventClusters(events, visible, width) :
+        events.filter(k => k.tick >= visible.start && k.tick <= visible.end).map(k => ({ ...k, count: 1 }));
+      marks.replaceChildren(...visibleMarks.map((k) => {
         const m = el('span', 'cx-replay-band__mark');
+        if (k.count > 1) m.dataset['cluster'] = String(k.count);
         m.dataset['mark'] = k.kind;
-        m.style.left = pct(fractionOf(k.tick, span));
+        m.style.left = pct(fractionOf(k.tick, visible));
         return m;
       }));
     }
@@ -895,6 +1000,7 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
 
   return {
     el: bar,
+    cancelInput() { dropDrag(); endHold(); },
     render,
     act,
     layout(phone: boolean): void {
@@ -904,6 +1010,7 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
     },
     dispose(): void {
       disposed = true;
+      observer?.disconnect();
       endHold();                                             // RVK-A
       view?.removeEventListener('blur', onLost);
       doc.removeEventListener('visibilitychange', onVisibility);

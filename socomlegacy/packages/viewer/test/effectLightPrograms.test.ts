@@ -7,6 +7,7 @@ import { FsAssetSource } from '@s2u/archive/node';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { loadMap } from '../src/loadMap';
 import { buildWorld } from '../src/world';
+import { setWorldMerge } from '../src/worldMerge';
 import { EffectLights } from '../src/effectLights';
 
 /**
@@ -172,16 +173,28 @@ describe('IP4: the effect lights\' instanced overlays share their programs', () 
 const FIXTURES = resolve(process.env.S2U_TEST_FIXTURES || resolve(dirname(fileURLToPath(import.meta.url)), '../../../test-fixtures'));
 const absent = fixture('RUN/MP72.ZDB') === null;
 
+/**
+ * MP72's world built with the world merge's arm (XBOX-PERF piece 5 task 2, `../src/worldMerge`) on or off, revealed, its
+ * overlays made. The pins below were measured on the UNMERGED world (one draw a prop packet), so that case builds it with
+ * the arm off; the arm-on sibling holds the same invariants on the merged world.
+ */
+async function overlaysOf(merge: boolean): Promise<{ view: ReturnType<typeof buildWorld>; overlays: Mesh[]; counts: Set<number> }> {
+  const map = await loadMap(new FsAssetSource(FIXTURES), 'RUN/MP72.ZDB');
+  setWorldMerge(merge);
+  const view = ((): ReturnType<typeof buildWorld> => { try { return buildWorld(map); } finally { setWorldMerge(true); } })();
+  for (const task of [...view.revealWorld, ...view.revealProps]) task();
+  const lights = new EffectLights();
+  lights.setReceivers(() => [view.group]);
+  lights.warmMeshes();
+  const overlays = overlaysUnder(view.group);
+  const counts = new Set(overlays.filter((o) => (o as InstancedMesh).isInstancedMesh).map((o) => (o as InstancedMesh).instanceMatrix.count));
+  return { view, overlays, counts };
+}
+
 describe.skipIf(absent)(`IP4 on MP72's world (the fixture)${absent ? ` (${FIXTURES_ABSENT})` : ''}`, () => {
   it('the overlays link one program a pass and instance count: none differs from another by a node id alone', async () => {
-    const map = await loadMap(new FsAssetSource(FIXTURES), 'RUN/MP72.ZDB');
-    const view = buildWorld(map);
-    for (const task of [...view.revealWorld, ...view.revealProps]) task();
-    const lights = new EffectLights();
-    lights.setReceivers(() => [view.group]);
-    lights.warmMeshes();
-    const overlays = overlaysUnder(view.group);
-    const counts = new Set(overlays.filter((o) => (o as InstancedMesh).isInstancedMesh).map((o) => (o as InstancedMesh).instanceMatrix.count));
+    // The world merge's arm OFF: every count here is the unmerged world's (one draw, one receiver, a prop packet).
+    const { view, overlays, counts } = await overlaysOf(false);
     // The fixture's world: 851 opaque receivers (843 before the LIBRARY-MODEL-JOIN's eight of `mp72_sky`, below), 121 of
     // them instanced, of seven instance counts (2, 3, 4, 6, 7, 8, 13).
     // 846 before LATER 707's draw gate (#703, research 383 section 5): r0004 switches off MP72's one `basket_open_up`
@@ -197,4 +210,31 @@ describe.skipIf(absent)(`IP4 on MP72's world (the fixture)${absent ? ` (${FIXTUR
     expect(instanced).toBe(2 * counts.size);
     view.dispose();
   }, 120_000);
+
+  it('the world merge on: the same overlays and programs a pass and instance count -- a merged run\'s members are the receivers', async () => {
+    const off = await overlaysOf(false);
+    const offInstanced = off.overlays.filter((o) => (o as InstancedMesh).isInstancedMesh).length;
+    const offCounts = [...off.counts].sort((a, b) => a - b);
+    const offLength = off.overlays.length;
+    off.view.dispose();
+    const { view, overlays, counts } = await overlaysOf(true);
+    // The review's F1: a merged run is the cameras' draw alone (`PROP_RUN_DRAW`, never a receiver); its MEMBERS, one mesh
+    // a packet (`PROP_RUN_MEMBER`), are the receivers the packets were. So the overlays are the unmerged world's, 1702 --
+    // the box's 1188 at bad86ee384 (one receiver a run, 514 overlays fewer) was the fault, and its pin goes.
+    let taken = 0;
+    for (const o of view.propObjects) taken += ((o.userData['propPieces'] as number | undefined) ?? 1) - 1;
+    expect(taken).toBeGreaterThan(0);                                  // the arm merged something here
+    expect(overlays).toHaveLength(1702);
+    expect(overlays.length).toBe(offLength);
+    // The arm merges single placements only: an instanced draw is never one, so the instanced overlays and their instance
+    // counts are the unmerged world's, read off it here rather than pinned again.
+    const instancedOverlays = overlays.filter((o) => (o as InstancedMesh).isInstancedMesh);
+    expect(instancedOverlays).toHaveLength(offInstanced);
+    expect([...counts].sort((a, b) => a - b)).toEqual(offCounts);
+    const instanced = programs(instancedOverlays, WGSLNodeBuilder);
+    expect(instanced).toBe(2 * counts.size);
+    // Pinned by nobody yet: for a box to give.
+    console.log(`WORLD-MERGE-OVERLAYS MP72 overlays=${overlays.length} taken=${taken} instancedOverlays=${instancedOverlays.length} counts=${counts.size} instancedPrograms=${instanced}`);
+    view.dispose();
+  }, 240_000);
 });

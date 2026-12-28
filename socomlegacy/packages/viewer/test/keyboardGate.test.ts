@@ -30,7 +30,7 @@ import { mountShell } from './console/shell';
  * capture; the Controls tabs' arrows), the audio unlock's gesture, a key clearing the pad's focus ring, and the
  * playtest room's instruments (its Mark key and its input heartbeat). Since OT.R62 (the owner, 2026-10-17) one player's
  * key besides: Escape closing the console's open popup, in every build (`console/input.ts`, MODAL-CLOSE). The launcher's
- * START is Craig's amendment of OT.R29 (2026-10-20: the launcher is excluded): Enter, Space, o and p, which also mark the
+ * START is Scotho's amendment of OT.R29 (2026-10-20: the launcher is excluded): Enter, Space, o and p, which also mark the
  * keyboard, on every build including a release (`console/input.ts`). The keymap, and
  * in-game controls, stay under the gate.
  */
@@ -147,15 +147,26 @@ const NOT_GAME_INPUT: readonly [string, string][] = [
   // soft keyboard's text entry does; and the replay viewer's layer, in a release build, takes keys away, reading none.
   ['console/input.ts', "on(doc, 'keydown', onFieldKey, true)"],            // :174 a printable key moves the focus into the open dialog's field
   ['console/input.ts', "on(doc, 'keydown', onFieldEnter)"],                // :194 Enter in the sign-in's fields sends it (CX-24)
+  ['console/input.ts', "on(doc, 'keydown', onSignInTab, true)"],           // Tab stays in the active sign-in dialog
+  ['console/input.ts', "on(doc, 'keydown', onProfileArrow)"],              // arrow keys on the profile radio group
   // LR-30 (LR.R24, the owner 2026-10-27: "wasd ... arrow keys for menu nav", "yes keyboard menu nav can reach release builds"):
   // the launcher's menu keys, every build -- the console's menus only (the overlay over a game reads none), never a game key.
   ['console/input.ts', "on(win, 'keydown', onMenuKey)"],
-  ['console/input.ts', "on(doc, 'keydown', onAccountKeys, true)"],          // browser account disclosure: native activation/accessibility; underlying keys stand down
+  // OSK-SHIFT (#1111; the owner 2026-12-14: "when held it should uppercase letters"; under LR.R24's widening above, the
+  // launcher's keyboard in every build, never the game's): the physical Shift held shows the on-screen keyboard's
+  // capitals. Each reads the Shift state only, and prevents and stops nothing, so every other listener sees every key.
+  ['console/input.ts', "on(win, 'keydown', onShiftDown, true)"],
+  ['console/input.ts', "on(win, 'keyup', onShiftUp, true)"],
+  ['console/input.ts', "on(doc, 'keydown', onAccountKeys, true)"],         // browser account disclosure: native activation/accessibility; underlying keys stand down
   ['console/donations.ts', "win.addEventListener('keydown', key, true)"],      // PR #824 :142 the donation meter's own keys: native activation (Enter, Space) on the meter, and its open dialog's Tab trap and Escape -- the launcher's, never a game key
   // RVK-B (LATER 966): the viewer takes its keys in every build now (`RVK_REPLAY_VIEWER` below); these three stay as they read.
   ['console/adapters/replays.ts', "layer.addEventListener('keydown', stopAll, true)"], // :257 a caller's `keyboard: false`: every key stops at the layer
   ['console/adapters/replays.ts', "layer.addEventListener('keyup', stopAll, true)"],   // :258 the same at keyup (a button's Space clicks there)
   ['console/adapters/replays.ts', "layer.addEventListener('keydown', stopTaken)"],     // :259 a key the viewer took goes no further (the console's menu keys)
+  // LATER 3151 (a browser adaptation): the launcher page's keys kept from it while its first-load veil hides it, and the
+  // release of one held as the veil lifts; it takes keys away and reads none, and ends with the first press made in sight.
+  ['firstLoadVeil.ts', "win.addEventListener('keydown', onKey, true);"],
+  ['firstLoadVeil.ts', "win.addEventListener('keyup', onKey, true);"],
   // CX-25 retired `modern/index.ts`'s sign-in panel Escape and `modern/settings/index.ts`'s three (the slider's keys, a
   // category's Escape, the list's roving focus) with the modern shell; CX-26 retired `modern/dialog.ts`'s Tab trap,
   // `modern/logoff.ts`'s and `modern/agreement/agreement.ts`'s two arrow keys, `modern/osk.ts`'s last-input mark and
@@ -172,10 +183,13 @@ const OT_R62_ESCAPE: readonly [string, string][] = [
   ['console/input.ts', "doc.addEventListener('keydown', onEscape, true)"],      // :151 OT.R62: Escape closes a popup in every build
   ['mobileLayoutEditor.ts', "d.addEventListener('keydown', (e) => { if (e.key === 'Escape')"], // :143 OT.R62: Escape closes the touch layout editor, as Cancel
   ['operatorToast.ts', "win?.addEventListener('keydown', onKey, true)"],     // OA-3 OT.R62: Escape closes the operator's say toast, ahead of the menu under it
+  // ROOM-BANS (CUSTOM_PANEL_ADAPTATION, research 463) OT.R62: Escape closes CREATE GAME's CUSTOM panel, as its DONE; bound
+  // only while the panel is up (`close` removes it), its handler reading Escape alone -- the panel's other keys are the pad's
+  ['createGameCustomPanel.ts', "doc.addEventListener('keydown', this.onKey);"],
 ];
 
 /**
- * The launcher's START on every build (OT.R29 amended 2026-10-20 by Craig: the launcher is excluded). The keymap stays
+ * The launcher's START on every build (OT.R29 amended 2026-10-20 by Scotho: the launcher is excluded). The keymap stays
  * folded away; these two listeners are the page's own START, not a game control. `console/input.ts` presses START
  * (Enter, Space, o, p) when the keymap is not attached, and marks the keyboard with it: no other key marks it (the
  * merge controller's call on #400's invite question, 2026-10-20).
@@ -204,6 +218,8 @@ const OT_R169_BOUND_KEYS: readonly [string, string][] = [
  * the literal gate.
  */
 const OT_R192_PAGE_BINDS: readonly [string, string][] = [
+  ['startMenuKeys.ts', "target.addEventListener('keydown', this.down as EventListener, true);"],   // BXR-2 Open start menu
+  ['startMenuKeys.ts', "target.addEventListener('keyup', this.up as EventListener, true);"],     // the release of a claimed START key
   ['scoreboardKeys.ts', "target.addEventListener('keydown', this.onDown as EventListener);"],
   ['scoreboardKeys.ts', "target.addEventListener('keyup', this.onUp as EventListener);"],
 ];
@@ -278,6 +294,12 @@ const OT_R114_TESTROOM: readonly [string, string][] = [
  * entry to one live line, outside the development fold, on an element of the viewer's.
  */
 const RVK_REPLAY_VIEWER: readonly [string, string][] = [
+  ['modern/replays/fullScreen.ts', "keyHost.addEventListener('keydown', keyed, true);"], // show controls within this viewer
+  // The focused clip time field alone. Enter applies an edit and Escape discards it.
+  ['modern/replays/clips.ts', "input.addEventListener('keydown', editTimeKey);"],
+  ['modern/replays/view.ts', "wrap.addEventListener('keydown', e => {"], // REPLAY-CLIPS: suppress viewer controls during export; Cancel/Tab only, no game input
+  ['modern/replays/clipTimeline.ts', "button.addEventListener('keydown', e => {"], // REPLAY-CLIPS: only the focused trim slider's editing keys
+  ['modern/replays/clipTimeline.ts', "button.addEventListener('keyup', e => { if (e.key !== 'Tab' && e.key !== 'Escape') e.stopPropagation(); });"],
   ['modern/replays/transport.ts', "host.addEventListener('keydown', onKey)"],         // the transport's keys, on the viewer's box
   ['modern/replays/transport.ts', "host.addEventListener('keyup', onKeyUp)"],         // J / L let go: the hold ends (RVK-A)
   ['modern/replays/transport.ts', "b.addEventListener('keydown', onButtonKey)"],      // << / >> held by Enter or Space (RVK-A)
@@ -466,7 +488,8 @@ describe('every game keyboard listener is a development build\'s only (OT.R29, "
     const src = readFileSync(resolve(SRC, 'scoreboardKeys.ts'), 'utf-8').split('\n');
     const dev = 'import.meta.en' + 'v.DEV';                          // split: the leak check's key-file name
     const gate = (l: string): boolean => l.includes(`if (${dev}`) && l.replace(/\/\/.*$/, '').trimEnd().endsWith('{');   // a block the gate opens
-    for (const [, frag] of OT_R192_PAGE_BINDS) {
+    for (const [file, frag] of OT_R192_PAGE_BINDS) {
+      const src = readFileSync(resolve(SRC, file), 'utf-8').split('\n');
       const at = src.flatMap((l, i) => (l.includes(frag) ? [i] : []));
       expect(at, frag).toHaveLength(1);
       expect(src.slice(Math.max(0, at[0]! - 3), at[0]! + 1).some(gate), 'not under a gate').toBe(false);
@@ -479,6 +502,7 @@ describe('every game keyboard listener is a development build\'s only (OT.R29, "
       "console/input.ts doc.addEventListener('keydown', onEscape, true)",
       "mobileLayoutEditor.ts d.addEventListener('keydown', (e) => { if (e.key === 'Escape')",
       "operatorToast.ts win?.addEventListener('keydown', onKey, true)",
+      "createGameCustomPanel.ts doc.addEventListener('keydown', this.onKey);",
     ]);
     for (const [file, frag] of OT_R62_ESCAPE) {
       expect(NOT_GAME_INPUT.some(([f, g]) => f === file && g === frag), `${file}: in OT.R62's group, not the accessibility keys'`).toBe(false);
@@ -490,6 +514,9 @@ describe('every game keyboard listener is a development build\'s only (OT.R29, "
     // The editor's handler reads Escape alone (its arrow nudge is its own listener, the accessibility group's).
     const editor = readFileSync(resolve(SRC, 'mobileLayoutEditor.ts'), 'utf-8').split('\n').find((l) => l.includes(OT_R62_ESCAPE[1]![1]))!;
     expect(editor).toMatch(/\{ if \(e\.key === 'Escape'\) \{ e\.preventDefault\(\); finish\(\); \} \}\);$/);
+    // The CUSTOM panel's handler reads Escape alone too, and only while the panel is up.
+    const panel = readFileSync(resolve(SRC, 'createGameCustomPanel.ts'), 'utf-8');
+    expect(panel).toMatch(/private readonly onKey = \(e: KeyboardEvent\): void => \{\n\s+if \(e\.code !== 'Escape' \|\| !this\.model\) return;/);
     expect(files).toContain('console/input.ts');
     const named = OT_R62_ESCAPE.filter(([file]) => file.startsWith('console/'));
     expect(named.map(([file, frag]) => `${file} ${frag}`)).toEqual(["console/input.ts doc.addEventListener('keydown', onEscape, true)"]);
@@ -924,7 +951,8 @@ describe('RB-8: the test room reads its keys in a release build while its predic
     expect(main).toContain("function testroomKbm(): boolean { return kbmAllowed(testroomKbmPage(REPLAY_WORLD !== null), net === null ? null : netUrl); }");
     // RPM-2 (its review's F1): the round's keyboard line is not online in the replay world, whose 'replay:' NetPage joins
     // no room, so a viewer's typing after a click on the frame is not swallowed by the frame's HUD line.
-    expect(main).toContain('online: () => net !== null && !solo && !REPLAY_WORLD,');
+    expect(main).toContain('const replayHud = !!REPLAY_WORLD || (TESTROOM_CAPABILITIES.replay && ' + dev + ' && DEV.tools &&');
+    expect(main).toContain('online: () => net !== null && !solo && !replayHud,');
     const ctor = lines.findIndex((l) => l.includes('new FlyCamera('));
     expect(lines.slice(ctor, ctor + 6).join('\n')).toMatch(/\bkbm: testroomKbm,/);
     // Every key listener main.ts attaches is under the literal gate or wrapped in the predicate's gate.
@@ -1005,6 +1033,28 @@ describe('LATER 2020: the scoreboard holds on its page bind (OT.R192; a browser 
     input.dispatchEvent(e);
     expect([e.defaultPrevented, board.held()]).toEqual([false, false]);
     input.remove();
+    board.unbindKey();
+  });
+  it('LATER 2207: both keys bound, one held and the other tapped -- the board stays until the last held key comes up', () => {
+    localStorage.setItem(FEATURE_BINDS_KEY, featureBindsRecord({ ...parseFeatureBinds(null), scoreboard: [{ kind: 'key', code: 'Tab' }, { kind: 'key', code: 'KeyB' }] }));
+    const board = new ScoreboardKeys(() => true);
+    board.bindKey(window);
+    down('Tab');
+    down('KeyB'); up('KeyB');                                            // the other key tapped while Tab is held
+    expect(board.held()).toBe(true);
+    down('KeyB');                                                        // both held, Tab let go first: B still holds it
+    up('Tab');
+    expect(board.held()).toBe(true);
+    up('KeyB');
+    expect(board.held()).toBe(false);
+    down('Tab'); down('KeyB');                                           // a blur lets go of every held key
+    window.dispatchEvent(new Event('blur'));
+    expect(board.held()).toBe(false);
+    down('KeyB');
+    expect(board.held()).toBe(true);
+    up('KeyB');
+    expect(board.held()).toBe(false);
+    localStorage.clear();
     board.unbindKey();
   });
 });

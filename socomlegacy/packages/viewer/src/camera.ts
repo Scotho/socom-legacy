@@ -5,8 +5,8 @@ import { GAME_FRAME_DT, GAME_FRAME_MAX_STEPS } from '@s2u/scene';
 import { PAD_DEAD_ZONE, padRaw, strongest } from './gamepad';
 import { moveStick } from './moveStick';
 import {
-  LookLaw, maxPitchRateOf, maxYawRateOf, nudgePitch, PITCH_HARD, ScreenShake, SCREEN, stepPitch, viewOffset, ViewBob,
-  type LookOptions, type LookState, type Shake,
+  LookLaw, nudgePitch, PITCH_HARD, ScreenShake, SCREEN, stepPitch, viewOffset, ViewBob,
+  type LookOptions, type LookState, type MountRates, type Shake,
 } from './look';
 import { wrapYaw, wrapYawRad } from './yaw';
 import { MAX_TICKS, TICK } from './mover';
@@ -234,6 +234,31 @@ export interface FlyCameraOptions {
   orbitBlocked?: (e: PointerEvent) => boolean;
   /** Clips and slides a proposed Forge camera translation against the scene when collision navigation is enabled. */
   constrainMovement?: (from: Vector3, to: Vector3, radius: number) => { position: Vector3; normals: Vector3[] };
+}
+
+/**
+ * CAMERA_CLIP_NEAR_SHARE_READING (C110's rendered check, 2026-12-16; research 90 §10.4; reading, pending review): the share
+ * of the map's `m_near_plane` the game's drawn camera clips at (`gameCameraNear`, which its callers pass). The original's
+ * camera update `FUN_00294070` (r0004 `FUN_00295600`) reads `m_near_plane` (`+0xE8`) twice. Whole, for the frame's
+ * view-to-clip it hands its renderer (D:L138947-138955, D:L138999; D4:L146820, D4:L146872): near 4. And x 0.05 for the
+ * camera's own world-to-clip (near 0.05 x `m_near_plane`, far `m_mid_plane`; D:L138915, D:L138957-138976, stored at
+ * `+0x330` D:L139001; D4:L146788, D4:L146830, D4:L146874) and for its clip set's near-plane point, that far ahead of the eye
+ * (D:L139059-139077; D4:L146932-146947): near 0.2. Which of the two the drawing clips at is unread (the VU1 microcode).
+ * What supports 0.2 is the captures: CAM-SEETHROUGH-r0004's N2, W2 and T1 frames draw the arcade leg solid with the eye
+ * 0.73 from it, which a clip at 4 cuts and a clip at 0.2 does not (`cameraClipNear.test.ts`). Settles it: the VU1
+ * microcode's clip, or a capture with a face between 0.2 and 4 of the eye straight ahead.
+ */
+export const CAMERA_CLIP_NEAR_SHARE_READING = 0.05;
+
+/**
+ * The near the game's own camera clips at, given the map's `m_near_plane`: `CAMERA_CLIP_NEAR_SHARE_READING` of it (0.2 on
+ * every disc map, whose records all carry 4). For the callers that draw the game's camera -- the match page
+ * (`./matchMount`), the test room (`./main`) and the Lite (`./xboxPrototype/walkingRuntime`) -- to pass to
+ * `FlyCamera.setClipPlanes`; a caller with no reading of the original (the forge's editor and its floor scenes) passes its
+ * own near unchanged. Research 90 §10.4 lists each caller.
+ */
+export function gameCameraNear(mapNear: number): number {
+  return mapNear * CAMERA_CLIP_NEAR_SHARE_READING;
 }
 
 /**
@@ -466,13 +491,15 @@ export class FlyCamera {
   }
 
   /**
-   * The near and far clip planes. Depth precision is spent in proportion to `far / near`, and a
-   * perspective depth buffer puts most of its resolution just past the near plane: at the 1 / 40000 the
-   * camera used to open with, two coplanar surfaces a few units apart land on the same depth value and
-   * flicker against each other as the camera moves. The game's own near plane is 4 (`m_near_plane` in
-   * `cameras/camera`, 4.0 on all 22 maps) and its far is a few hundred; the viewer keeps the near and
-   * takes a far from the map's extent, which is generous enough to fly around in and still ~26x the
-   * precision.
+   * The near and far clip planes, as the caller gives them: the method applies no rule of its own. A caller that draws
+   * the game's own camera passes `gameCameraNear(the map's m_near_plane)` (the original camera's own clip near, 0.2;
+   * research 90 §10.4); the forge's editor and floor scenes pass their 4. Depth precision is spent in proportion to
+   * `far / near`, and a perspective depth buffer puts most of its resolution just past the near plane: at the 1 / 40000
+   * the camera used to open with, two coplanar surfaces a few units apart land on the same depth value and flicker
+   * against each other as the camera moves. The game's map near is 4 (`m_near_plane` in `cameras/camera`, 4.0 on all 22
+   * maps); the pages take a far from the map's extent (`max(2000, extent x 1.6)`), which at the game camera's 0.2 stands
+   * 10000 times the near or more (500 at the 4; a GPU run is owed for coplanar faces at range). The default before a
+   * caller sets one is the map's 4.
    */
   setClipPlanes(near: number, far: number): void {
     if (!(far > near) || near <= 0) return;
@@ -829,6 +856,11 @@ export class FlyCamera {
     this.scoped = magnification > 1.01 || mode4;
   }
 
+  /** The held turret's rates (`./look` `MountRates`), or null on foot: asked by both pages each frame. */
+  setMount(rates: MountRates | null): void {
+    this.law.setMount(rates);
+  }
+
   /** The body the look rides (the bob's inputs): a view from the head or not, prone or not. `main.ts` sets it each frame. */
   setBody(eyeView: boolean, prone: boolean): void {
     this.eyeView = eyeView;
@@ -921,7 +953,11 @@ export class FlyCamera {
       const rim = Math.max(1, Math.hypot(this.lookX, this.lookY));
       const lookX = this.lookX / rim, lookY = this.lookY / rim;
       const turn = Math.abs(lookX) > Math.abs(arrowTurn) ? -lookX : arrowTurn;
-      const tilt = Math.abs(lookY) > Math.abs(arrowTilt) ? lookY : arrowTilt;
+      // LATER 2516 (SPECTATOR-FREE-INVERT-PITCH): INVERT PITCH's sign on the tilt, as the walk's look law gives it
+      // (`walkLook` -> `./look`). A spectator's free camera is this flying camera, and the original signs the pitch in
+      // every spectator mode: `FUN_002964f0` adds the look term times `DAT_003df198` at D:L140426, before its mode test at
+      // D:L140442 (mode 0, the free-motion camera) -- the scenic arm's `scenicLook` was already signed (a reading, re-read)
+      const tilt = (Math.abs(lookY) > Math.abs(arrowTilt) ? lookY : arrowTilt) * (this.law.options().invertPitch ? -1 : 1);
       if ((!this.forgeKbm || this.activeCamera !== this.orthographicCamera) && (turn !== 0 || tilt !== 0)) {
         const lookSpeed = this.forgeKbm ? this.lookSpeedMultiplier : 1;
         this.yaw = wrapYawRad(this.yaw + turn * ARROW_LOOK * dt * lookSpeed);
@@ -1057,6 +1093,16 @@ export class FlyCamera {
   /** Whether a menu holds the input (`setInputSuspended`). */
   inputSuspended(): boolean { return this.suspended; }
 
+  /** Browser HUD editing released a lock this camera already held. Recheck the page's opt-in on return. */
+  resumeHudPointer(): void {
+    if (!this.forgeKbm && (import.meta.env.DEV || (this.kbm && this.kbmNow()))) this.requestMouseLock();
+  }
+
+  private requestMouseLock(): void {
+    if (!import.meta.env.DEV) this.kbmLockAsked = KBM_POINTER_LOCK_SITE;   // RB-8: the build test's allow-list, by name
+    requestLock(this.canvas);
+  }
+
   /**
    * A pad's right stick (`./gamepad`, W2.7): x right, y up, in the unit disc. It turns the view at the arrow keys'
    * `ARROW_LOOK` scaled by the push, in walk mode as in fly, and moves nothing.
@@ -1082,9 +1128,9 @@ export class FlyCamera {
     const h = Math.min(Math.max(0, dt), WALK_LOOK_MAX_DT);
     const rates = this.law.frame(h, x, y);
     // TOUCH_LOOK_STICK_LAW_ADAPTATION: the finger's look moved toward its target at what the full stick leaves this frame.
-    const stick = this.law.options().stick;                // CONTROLLER OPTIONS: the look stick's full push (LATER 316)
-    const roomYaw = Math.max(0, (maxYawRateOf(stick) * this.law.zoom() - Math.abs(rates.yaw)) * h);
-    const roomPitch = Math.max(0, (maxPitchRateOf(stick) * this.law.zoom() - Math.abs(rates.pitch)) * h);
+    const full = this.law.fullPush();                      // CONTROLLER OPTIONS: the look stick's full push (LATER 316), or a held turret's
+    const roomYaw = Math.max(0, (full.yaw * this.law.zoom() - Math.abs(rates.yaw)) * h);
+    const roomPitch = Math.max(0, (full.pitch * this.law.zoom() - Math.abs(rates.pitch)) * h);
     const ty = Math.max(-roomYaw, Math.min(roomYaw, this.touchYaw));
     const tp = Math.max(-roomPitch, Math.min(roomPitch, this.touchPitch));
     this.touchYaw -= ty;
@@ -1311,8 +1357,7 @@ export class FlyCamera {
         // Raw mouse input where the browser offers it: the OS's pointer acceleration is for a cursor, not for a look. A
         // refusal of the raw request falls back to the plain one, and a refusal of that to the drag; none of them may
         // reach the console as an uncaught rejection (`./pointerLock`, `requestLock`).
-        if (!import.meta.env.DEV) this.kbmLockAsked = KBM_POINTER_LOCK_SITE;   // RB-8: the build test's allow-list, by name
-        requestLock(this.canvas);
+        this.requestMouseLock();
       }
     }
     if (e.pointerType !== 'touch') {

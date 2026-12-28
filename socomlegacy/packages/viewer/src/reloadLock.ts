@@ -19,8 +19,12 @@ import { overlayLifeSeconds, reloadClip, reloadLength, type ReloadClipSource, ty
  * - every other family (the prone ones, the shotgun reload, the pump): not at all after the cut -- nothing plays on.
  *   The magazine was filled at the start (research 84 §18), so nothing is lost.
  *
- * Uncut, the lock is the start's length as before (`./reloadClip` `reloadSeconds`), and a reload started moving (the
- * overlay from its first key) is never cut. RELOAD_LOCK_CARRY_READING names the rule (research 218 §5).
+ * Uncut, the still clip ends the lock at its pop (RELOAD-LOCK-POP, research 218 §2.2 -- built; was the start's length,
+ * `./reloadClip` `reloadSeconds`, which still lays it): the driver's end test (`reloadEnded`, PAR-69) takes the reload
+ * type off the stack and `FUN_005a7ab0` answers no more; on the port's 60 Hz commands the lock ends
+ * `RELOAD_POP_ROUND_COMMANDS` past the port's pop command.
+ * A reload started moving (the overlay from its first key) is never cut and keeps the start's length.
+ * RELOAD_LOCK_CARRY_READING names the cut's rule (research 218 §5).
  */
 
 /** The families whose cut still clip goes on as the family's moving overlay (`FUN_00550ef0` D:L418205-418225), not prone. */
@@ -46,6 +50,35 @@ export function carriesOn(family: ReloadItem, stance: ReloadStance): boolean {
 export const RELOAD_CUT_MARGIN_TICKS = 1;
 /** `RELOAD_CUT_MARGIN_TICKS` in seconds (a game tick, `./mover` `TICK`). */
 export const RELOAD_CUT_MARGIN_S = RELOAD_CUT_MARGIN_TICKS * TICK;
+
+/**
+ * RELOAD-LOCK-POP (research 218 §2.2, research 251 §12.5 "RELOAD-LOCK-POP"): the commands from the port's uncut still
+ * clip's pop command (`reloadEnded` on the 60 Hz commands: `FUN_00582540` D:L418193 -> `FUN_0028c6e0`
+ * D:L134281-134308) to the first command a round is taken on: a game frame (`GAME_FRAME_DT`, 2.002 commands) rounded, 2.
+ * In the original the round comes IN the pop's own frame: `FUN_001ec480` (D:L50920-50935) runs the driver (priority 4.6)
+ * before the post-tick (4.7), whose kit frame (`FUN_005506a0` D:L417907 -> `FUN_005c0ae0` D:L476442 -> `FUN_005a7de0`
+ * D:L462636 -> `FUN_005a7ab0`) finds the reload type already gone. The 2 is the gap between the port's 60 Hz pop and the
+ * original's pop on its own frame grid: the push-to-round totals are 47 and 51 game frames for the standing rifle and
+ * pistol (47 x G = 94.1 commands, the 95th; 51 x G = 102.1, the 103rd -- the port's pop, 93rd and 101st, plus 2), a
+ * reading backed by a capture summary (AUTORELOAD-ORIG-PC2, record 397ffcb2 in the bucket; the frame totals proven for
+ * the standing rifle and pistol). For the other families the frame-grid pop is not measured: there the build is 1-2
+ * commands late, never early (research 251's list). The room's `cutAt` ends `reloadUntil` there; the page's pose
+ * hands `Fire` its end (`poppedLockNote`).
+ */
+export const RELOAD_POP_ROUND_COMMANDS = Math.round(GAME_FRAME_DT / TICK);
+
+/**
+ * RELOAD-LOCK-POP (PTW.R3 with the room's `cutAt`): the note the page's pose hands `Fire` at an uncut still clip's pop --
+ * nothing carried on, the lock's life left `RELOAD_POP_ROUND_COMMANDS`; `Fire` adds its cut margin
+ * (`RELOAD_CUT_MARGIN_S`) as for any cut, so it frees a tick past the room's `reloadUntil`, never before it. The review's
+ * F1: the pose and `Fire` run on the render frame's dt, not a command's, so at 120 or 144 Hz (or 60 Hz with jitter) a
+ * note without the margin freed the page up to a command before the room, and that round was refused 'reload or empty'
+ * and spent (the start's length laid by `lockTicks` keeps a tick of the same slack). `reloadRun.test.ts` holds it on a
+ * 144 Hz and a jittered clock.
+ */
+export function poppedLockNote(): ReloadCutNote {
+  return { carried: false, left: RELOAD_POP_ROUND_COMMANDS * TICK };
+}
 
 /**
  * `FUN_00550ef0` (D:L418182-418185): the cut's axes -- the move axes `stick` (`actor+0x240`, `+0x244`) or the turn

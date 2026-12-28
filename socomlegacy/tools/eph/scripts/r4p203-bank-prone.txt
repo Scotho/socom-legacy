@@ -1,0 +1,10 @@
+# EPH script (tools/eph/script.ts grammar: <t_ms> <input> <pressure>). R4P-203 (walls: the obstacle slot; L119: a contact flatter than about 50 degrees is not kept), case r4p203-bank-prone.
+# Starts from r0004 save-state slot 5 (M51's insertion point, standing, Help off). The face: the 37-degree bank west of it (M51 worldmodel/land119/g20245, normals ~(0.60, 0.80, 0.05): normal Y over 0.64278, so r0004's SetObstacleHit 0x005b69e0 does NOT keep it, D4:L508535; r0001's FUN_005b0bb0 stored any hit).
+# Run: probe.ts --build r0004 --state 5 --raise --raise-records 1 --yaw-turns 500:<rel>:1.5 --trials 3 --shots, rel -95 (square to the bank, yaw ~85), -65 and -125 (30 degrees off).
+# Tests: walk (lup 0.65) toward the bank and let go short of its foot (square: the foot's slope begins near x 884; the walk ends near x 893 by the 2026-12-13 exploration); a full Triangle (prone) facing the bank: the prone gate's segments meet a face flatter than 50 degrees.
+# Look: prone granted or refused; the feet per frame from the press (no push expected on r0004); the floor normal under the feet at the press (still flat ground, not on the bank) -- a run that ends on the slope is said, not used.
+# The probe reads posture +0x174, action, top play, feet, floor normal, velocity per frame; --raise logs the rifle word +0xf74 (raiseWord) and the yaw. The obstacle slot +0x1120 is NOT read by the probe: the push is read off the feet per frame.
+3000 lup 0.65
+4400 lup 0
+5500 triangle 1
+5800 triangle 0

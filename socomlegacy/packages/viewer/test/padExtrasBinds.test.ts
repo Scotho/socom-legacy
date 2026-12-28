@@ -162,15 +162,16 @@ describe('BIND-COLUMN: the page features\' binds', () => {
  * toggled by the feature listener (`./streamerMode` `runFeatureBind`).
  */
 describe('LATER 2020: the page binds for the scoreboard, the chat and the damage report', () => {
-  it('four new rows with their defaults: Tab, Enter, Slash, D', () => {
+  it('page feature defaults include Tab, Enter, Slash, D and Escape', () => {
     const ids = PAGE_FEATURES.map((f) => f.id);
-    for (const id of ['scoreboard', 'chatAll', 'chatTeam', 'damageReport'] as const) expect(ids).toContain(id);
+    for (const id of ['scoreboard', 'chatAll', 'chatTeam', 'damageReport', 'startMenu'] as const) expect(ids).toContain(id);
     const d = parseFeatureBinds(null);
     expect(d.scoreboard).toEqual([{ kind: 'key', code: 'Tab' }, null]);
     expect(d.chatAll).toEqual([{ kind: 'key', code: 'Enter' }, null]);
     expect(d.chatTeam).toEqual([{ kind: 'key', code: 'Slash' }, null]);
     expect(d.damageReport).toEqual([{ kind: 'key', code: 'KeyD' }, null]);
-    expect(KEY_READ_FEATURES).toEqual(new Set(['scoreboard', 'chatAll', 'chatTeam', 'damageReport']));
+    expect(d.startMenu).toEqual([{ kind: 'key', code: 'Escape' }, null]);
+    expect(KEY_READ_FEATURES).toEqual(new Set(['scoreboard', 'chatAll', 'chatTeam', 'damageReport', 'startMenu']));
   });
   it('the damage report\'s default D yields (unbound) when another slot already holds D; a stored D stays', () => {
     const held = parseFeatureBinds(featureBindsRecord({ ...FEATURE_DEFAULT_BINDS, mic: [{ kind: 'key', code: 'KeyD' }, null] }));
@@ -206,7 +207,7 @@ describe('LATER 2020: the page binds for the scoreboard, the chat and the damage
   it('the feature listener never toggles one of them: runFeatureBind says nothing and changes nothing; featureOfKey skips them', () => {
     const store = new Map<string, string>();
     const settings = { get: (k: string) => store.get(k) ?? null, set: (k: string, v: string) => { store.set(k, v); } } as unknown as Parameters<typeof runFeatureBind>[1];
-    for (const f of ['scoreboard', 'chatAll', 'chatTeam', 'damageReport'] as const) expect(runFeatureBind(f, settings)).toBe('');
+    for (const f of ['scoreboard', 'chatAll', 'chatTeam', 'damageReport', 'startMenu'] as const) expect(runFeatureBind(f, settings)).toBe('');
     expect([...store.keys()]).toEqual([]);
     const ev = (code: string) => ({ code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false });
     for (const code of ['Tab', 'Enter', 'Slash', 'KeyD']) expect(featureOfKey(ev(code), settings), code).toBeNull();

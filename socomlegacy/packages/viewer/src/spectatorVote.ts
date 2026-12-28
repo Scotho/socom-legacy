@@ -70,7 +70,7 @@ export function voteRowsOpenByReading(gate: { cameraOnSelf: boolean; spectator: 
 
 /**
  * SPECTATOR_VOTE_ANY_VIEW_OWNER: the owner's departure (MISSION OT.R168, LATER 1621), not the original's. The owner,
- * Craig, ~01:40Z 2026-11-27, verbatim: "another one, while dead, players are only able to vote other players out while
+ * Scotho, ~01:40Z 2026-11-27, verbatim: "another one, while dead, players are only able to vote other players out while
  * on their dead body. allow that while spectating in any view with the normal permissions". The original disables both
  * vote rows unless the camera views the own body (`VOTE_ROWS_CAMERA_GATE_READING`, r4 0x2d1710 / 0x2d15c0, research 379
  * §1); here a dead player or a ghost keeps TEAMMATES > PLAYER n > VOTE RETAIN:REMOVE and SPECTATORS > VOTE ALL in every

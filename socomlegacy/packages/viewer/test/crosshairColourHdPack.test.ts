@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { Mesh, Vector2, type DataTexture, type MeshBasicMaterial, type Scene } from 'three';
+import { LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, Vector2, type DataTexture, type MeshBasicMaterial, type Scene } from 'three';
 import type { Rgba } from '@s2u/gs';
 import { crosshairTint } from '../src/crosshairColour';
-import { HdPackRuntime, hdTextures, type HdEntry, type HdManifest } from '../src/hdTexturePack';
+import { HdPackRuntime, hdTextures, reverseRows, type HdEntry, type HdManifest } from '../src/hdTexturePack';
+import { defaultHudPreferences, writeHudPreferences } from '../src/hudPreferences';
 import { Reticle, reticleTint } from '../src/reticle';
+import { nameGlyphs } from '../src/hudTextNode';
 import { sha256 } from '../src/texturePack';
 
 /**
@@ -28,6 +30,48 @@ async function packOf(src: Rgba, hd: Rgba): Promise<HdManifest> {
   return { format: 's2u-hd-texture-pack', version: 1, localOnly: true, game: 'SCUS-97275', name: 'crosshair colour', method: 'pcsx2 replacements',
     entries: [entry], totalBytes: hd.data.length };
 }
+
+describe('HUD font smoothing beside the HD texture pack', () => {
+  it.each([false, true])('keeps smoothing %s when the original name atlas returns', async smoothing => {
+    hdTextures.collect();
+    const font = decode(512, 128, 101), hd = decode(1024, 256, 102);
+    const r = new Reticle({ nameGlyphs });
+    const runtime = new HdPackRuntime(hdTextures, async () => hd);
+    const drawName = () => {
+      let map: DataTexture | undefined;
+      r.render({ autoClear: true, getDrawingBufferSize: v => v.set(960, 540), render: scene => {
+        scene.traverse(o => {
+          if (o instanceof Mesh && o.visible && o.userData.glyph === 'text') map = o.material.map;
+        });
+      } });
+      return map!;
+    };
+    try {
+      writeHudPreferences({ ...defaultHudPreferences(), smoothing: !smoothing });
+      r.setBitmaps({ fixed: decode(64, 64, 103), floating: decode(32, 32, 104), accuracy: null }, font);
+      r.setVisible(true);
+      r.setTarget('Marlin', 1);
+      await runtime.setPack(await packOf(reverseRows(font), hd));
+      expect(drawName().image.width).toBe(hd.width);
+      if (!smoothing) {
+        expect(drawName().minFilter).toBe(LinearMipmapLinearFilter);
+        writeHudPreferences({ ...defaultHudPreferences(), smoothing: false });
+        expect(drawName().minFilter).toBe(LinearMipmapLinearFilter);
+        writeHudPreferences(defaultHudPreferences());
+        expect(drawName().minFilter).toBe(LinearMipmapLinearFilter);
+      }
+      writeHudPreferences({ ...defaultHudPreferences(), smoothing });
+      await runtime.setPack(null);
+      const original = drawName(), expected = smoothing ? LinearFilter : NearestFilter;
+      expect(original.image.width).toBe(font.width);
+      expect([original.minFilter, original.magFilter]).toEqual([expected, expected]);
+    } finally {
+      await runtime.setPack(null);
+      r.setBitmaps(null);
+      writeHudPreferences(defaultHudPreferences());
+    }
+  });
+});
 
 describe('CROSSHAIR-COLOUR beside the HD texture pack: the pack swaps the image, the colour is the material\'s', () => {
   it("a pack's arm is drawn in the chosen colour, at the disc arm's size; the game's signals and the pack's removal change neither's part", async () => {

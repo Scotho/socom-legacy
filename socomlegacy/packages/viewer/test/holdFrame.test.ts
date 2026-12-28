@@ -92,8 +92,9 @@ describe('cps-frame-hash-2: every world clock of the frame loop reads the held f
   it('the world\'s scrolls advance by the frame\'s dt alone (world.ts `frame`)', () => {
     const world = src('world.ts');
     // PR #6: the Forge's cloud speed `k` (1 unless the Forge sets a sky's; `skyScroll.test.ts` holds who may) -- no clock.
-    expect(world).toContain('v.x = (v.x + s.du * k * dt * SKY_SCROLL_TICKS_READING) % 1;');
-    expect(world).toContain('v.y = (v.y + s.dv * k * dt * SKY_SCROLL_TICKS_READING) % 1;');
+    // C-4 #4: the game frames the dt has filled, a whole step each; a held frame (dt 0) fills none.
+    expect(world).toContain('for (let n = bandFrames.advance(dt); n > 0; n--) {');
+    expect(world).toContain('bandStep(s.offset.value, s.carry, s.du * k * SKY_SCROLL_TICKS_READING, s.dv * k * SKY_SCROLL_TICKS_READING);');
     expect(world).toContain('const k = s.sky ? skyScrollScale : 1;');
   });
 });

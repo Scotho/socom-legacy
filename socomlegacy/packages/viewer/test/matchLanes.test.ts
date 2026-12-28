@@ -172,7 +172,7 @@ describe('WEAPON EXCHANGE\'s held buttons ahead of the lanes (research 300 §3, 
     // baseline is owned too (no release edge after it); the ARMORY's keys are owned as the exchange's; the stance
     // button forgets a tap or a hold as a screen opens.
     expect(main).toMatch(/else if \(menu && padMerged\.fire\) trigger\(false\);/);
-    const loading = main.slice(at('if (loadingJoin.blocked) {'), at('pads.poll(navigator);                                // the toasts'));
+    const loading = main.slice(at('if (loadingJoin.blocked || hudEditor?.active()) {'), at('pads.poll(navigator);                                // the toasts'));
     expect(loading).toMatch(/flushedPad\(touchInput, heldInput\)\);[^]*padMerged = exchangeInput\.frame\(padMerged, false\);\n\s*padGame = exchangeInput\.frame\(padGame, false\);[^]*return;/);
     expect(main).toMatch(/if \(!e\.repeat\) armory\.key\(e\.code\);\n\s*exchangeInput\.key\(e\.code, true, true, e\.repeat\);/);
     expect(main).toMatch(/if \(over && !menuOver\) \{ cancelAction\(over\); stanceButton\.reset\(\); \}/);

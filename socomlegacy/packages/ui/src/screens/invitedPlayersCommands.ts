@@ -4,6 +4,7 @@ import type { UiVarManager, UiVarValue } from '../uiVars';
 import type { ZAnimUiCommand } from '../zanimRuntime';
 import { CLAN_INVITATIONS_QUERY, CLAN_INVITATION_STATUS, type ClanInvitationsQuery } from './clanInvitations';
 import type { LobbyClan } from './createClanCommands';
+import { sameSession } from './latestRequest';
 
 /**
  * INVITE PLAYERS (`dlgInvitedPlayers.rdr`, ONL-28, web sprint 18's clans' half; web research 273 §1-§2) and its five
@@ -32,7 +33,8 @@ import type { LobbyClan } from './createClanCommands';
  *
  * The transport is ours (OT.R27): `InvitedPlayersService` is the page's `/lobby/account-id`, `/lobby/chat`,
  * `/clan/invite`, `/clan/invitations-sent` and `/clan/revoke` with the session's ticket as the bearer
- * (`packages/viewer/src/clanInvitationsHost.ts`). A rejection is a request never answered.
+ * (`packages/viewer/src/clanInvitationsHost.ts`). A rejection is a request that failed
+ * (`REQUEST_FAILED_ADAPTATION`).
  *
  * Pure: no DOM, no viewer, no `tools/` (web sprint 6 package boundaries).
  */
@@ -41,6 +43,8 @@ import type { LobbyClan } from './createClanCommands';
 export const INVITED_PLAYERS = 'dlgInvitedPlayers.rdr';
 /** PLAYER_INVITE_NAME (S:0x3eee50): the name the keyboard writes and `InvitePlayerToClan` reads. */
 export const PLAYER_INVITE_NAME_VAR = 'PLAYER_INVITE_NAME';
+/** The animation that opens the name's keyboard (r4 0x41a188, `FUN_00198b80`: case ignored): `CanInviteMorePlayersToClan`. */
+const INVITE_PLAYER_ANIM = 'invite_player';
 /** INVITED_PLAYERS (S:0x3f3920; the lobby's +0xd4, added TEMPORARY at the session's start, D:L182215-182216): the sent list's rows. */
 export const INVITED_PLAYERS_VAR = 'INVITED_PLAYERS';
 /** The none row's text (S:0x3f40d0) and its second cell (S:0x3f3f18). */
@@ -84,10 +88,23 @@ const MEDIUS_REQUEST_DENIED = -985, MEDIUS_MAX_EXCEEDED = -956;
  * list), the revoke's (the revoke, then the list) and a response's (the response, then the received list) go on only
  * under the session's ticket they began with, as the ignore list's (`IGNORE_ADD_TICKET_ADAPTATION`). A chain cut so
  * ends as the invite's own failures end it, its state 3 (`DAT_0044f798`, D:L187068, D:L187107). The console's chain
- * dies with its connection; the page's HTTP answers can land after a logoff and another login. A browser adaptation
- * of the transport.
+ * dies with its connection; the page's HTTP answers can land after a logoff and another login. An invite whose lookup or
+ * invitation failed ends in the state 3 too, nothing said (`REQUEST_FAILED_ADAPTATION`, `./latestRequest`), so the next
+ * one is sent. A browser adaptation of the transport.
  */
 export const CLAN_INVITE_TICKET_ADAPTATION = 'an invite, a revoke or a response goes on only under the ticket it began with' as const;
+
+/**
+ * CLAN_INVITE_LIMIT_WORDS (OT.R335, the owner, 2026-12-24; an adaptation with no original: the disc has no popup for
+ * MediusRequestDenied, `FUN_002e7960`): what the inviting player is told when an invitation is refused for how many went
+ * out in a while (`CLAN_INVITE_RATE_ADAPTATION`, the server's), by the count its reply names: `week` the leader's or the
+ * clan's in seven days, `player` those to this one player. A reply that names none, or another refusal, says neither.
+ */
+export const CLAN_INVITE_LIMIT_WORDS = {
+  week: 'You or your clan sent 50 clan invitations this week. Try again in a few days.',
+  player: 'This player has been invited 3 times this week. Try again in a few days.',
+} as const;
+export type ClanInviteLimit = keyof typeof CLAN_INVITE_LIMIT_WORDS;
 
 /**
  * INVITED_PLAYERS_LATEST_REPLY_ADAPTATION: as the ignore list's (`IGNORE_LIST_LATEST_REPLY_ADAPTATION`), a sent list's
@@ -114,7 +131,7 @@ export interface SentInvitationReply {
   endOfList: boolean;
 }
 
-/** The page's half: each request sent, its reply back (a rejection is a request never answered). */
+/** The page's half: each request sent, its reply back (a rejection is a request that failed: `REQUEST_FAILED_ADAPTATION`, `./latestRequest`). */
 export interface InvitedPlayersService {
   /**
    * AccountGetID by name (Lobby 0x17, 0x46 bytes: the session key at +0x15, the name at +0x26:32; `FUN_00649e28`,
@@ -125,8 +142,8 @@ export interface InvitedPlayersService {
    * 2026-10-15.
    */
   accountId(q: { name: string }): Promise<{ status: number; accountId: number }>;
-  /** InvitePlayerToClan (Lobby 0x62, 0xf4 bytes): the account at +0x28, the text at +0x2c:200 (`FUN_00645b90`). */
-  invite(q: { playerAccountId: number; message: string }): Promise<{ status: number }>;
+  /** InvitePlayerToClan (Lobby 0x62, 0xf4 bytes): the account at +0x28, the text at +0x2c:200 (`FUN_00645b90`). `limit`: our transport's own (`CLAN_INVITE_LIMIT_WORDS`). */
+  invite(q: { playerAccountId: number; message: string }): Promise<{ status: number; limit?: ClanInviteLimit }>;
   /** ChatMessage (Lobby 0x3b, 0x70 bytes; `FUN_002f4d60` D:L194713-194738): the type +0x28, the target +0x2c, the text +0x30; no reply. Absent, not sent. */
   chat?(q: { messageType: number; targetId: number; message: string }): Promise<void>;
   /** GetClanInvitationsSent (Lobby 0x7a, 0x30 bytes: +0x28 0, the page size 999 at +0x2c; `FUN_00645cd8`). */
@@ -167,6 +184,8 @@ export interface InvitedPlayersCommandsOptions {
   service?: InvitedPlayersService;
   /** `DAT_0044f3c8(name, 0)`: a named event into the built dialog. */
   event?: (kind: number, text: string | null) => void;
+  /** A line of the page's own to the player (`CLAN_INVITE_LIMIT_WORDS`); absent, nothing is said. */
+  say?: (text: string) => void;
   /** The running animation's input string (`FUN_00272480(ctx + 0x18, 0)`): a row's INPUT_STRING. */
   inputString?: (cmd: ZAnimUiCommand) => string | null;
   /** The lobby session's +0x7d and its state byte +0x60 (`WORLD_LOBBY_STATE_READING`); absent, up in state 11. */
@@ -204,9 +223,7 @@ export class InvitedPlayersCommands {
 
   /** `CLAN_INVITE_TICKET_ADAPTATION`: whether the session's ticket is still the one held now (absent the hook, always). */
   private sameSession(): () => boolean {
-    if (this.o.ticket === undefined) return () => true;
-    const ticket = this.o.ticket();
-    return () => ticket !== null && this.o.ticket!() === ticket;
+    return sameSession(this.o.ticket);
   }
 
   /** The sent list's records, in their order. */
@@ -214,9 +231,17 @@ export class InvitedPlayersCommands {
   /** `DAT_0044f798`. */
   get state(): number { return this.inviteState; }
 
-  /** ELF 0x27a830 -> 0x2e5fe0: the roster's count (the leader's row among them) and the sent list's, together, under 16. */
-  CanInviteMorePlayersToClan: UiCommandHandler = (cmd) =>
-    this.answer('CanInviteMorePlayersToClan', cmd, this.o.clan.roster.length + this.sent.length < CLAN_INVITE_SEATS);
+  /**
+   * ELF 0x27a830 -> 0x2e5fe0: the roster's count (the leader's row among them) and the sent list's, together, under 16.
+   * r0004 (`FUN_0027b8f0` D4:L131493-131508; reading, pending review) first empties PLAYER_INVITE_NAME, where that variable is
+   * (Find, not Add), when the running animation is `invite_player`: its keyboard, opened next, takes a text equal to the
+   * variable's as a cancel, so on r0001 the last name typed could not be typed again.
+   */
+  CanInviteMorePlayersToClan: UiCommandHandler = (cmd) => {
+    const typed = caseless(cmd.anim, INVITE_PLAYER_ANIM) ? this.o.uiVars.find(PLAYER_INVITE_NAME_VAR) : undefined;
+    if (typed) this.o.uiVars.set(typed, str(''));
+    return this.answer('CanInviteMorePlayersToClan', cmd, this.o.clan.roster.length + this.sent.length < CLAN_INVITE_SEATS);
+  };
 
   /** ELF 0x277960 -> 0x2e7290 (`lw v0, -0x8dc(at)`; `sltu v0, zero, v0`): the sent list's count is not 0. */
   ClanHasInvitations: UiCommandHandler = (cmd) => this.answer('ClanHasInvitations', cmd, this.sent.length !== 0);
@@ -238,7 +263,7 @@ export class InvitedPlayersCommands {
     const seq = ++this.sentSeq;
     const ticket = this.o.ticket?.() ?? null;
     const current = (): boolean => seq === this.sentSeq && (this.o.ticket === undefined || (ticket !== null && this.o.ticket() === ticket));
-    this.o.service?.invitationsSent({ ...CLAN_INVITATIONS_QUERY }).then((rows) => { if (current()) for (const r of rows) this.sentReply(r); }, () => { /* never answered */ });
+    this.o.service?.invitationsSent({ ...CLAN_INVITATIONS_QUERY }).then((rows) => { if (current()) for (const r of rows) this.sentReply(r); }, () => { /* failed: empty until the page's next ask */ });
     return true;
   }
 
@@ -309,7 +334,7 @@ export class InvitedPlayersCommands {
     svc.accountId({ name }).then((found) => {
       if (!held()) { this.inviteState = 3; return; }                                // CLAN_INVITE_TICKET_ADAPTATION
       this.found(found, held);
-    }, () => { /* never answered: the state stays 1 */ });
+    }, () => { this.inviteState = 3; });                                            // REQUEST_FAILED_ADAPTATION
     return true;
   }
 
@@ -330,7 +355,7 @@ export class InvitedPlayersCommands {
     svc.invite({ playerAccountId: r.accountId, message: text }).then((s) => {
       if (!held()) { this.inviteState = 3; return; }                                // CLAN_INVITE_TICKET_ADAPTATION
       this.inviteReply(s);
-    }, () => { /* never answered: the state stays 2 */ });
+    }, () => { this.inviteState = 3; });                                            // REQUEST_FAILED_ADAPTATION
     this.inviteState = 2;
     svc.chat?.({ messageType: WHISPER, targetId: r.accountId, message: text }).catch(() => { /* ChatMessage has no reply */ });
   }
@@ -339,11 +364,13 @@ export class InvitedPlayersCommands {
    * `FUN_002e7960` (D:L187087-187108), the invitation's reply: a status (+0x18) not Success
    * ("MediusInvitePlayerToClanInvitation", S:0x3f4240) raises MP_CLAN_FULL (S:0x3f4268) for MediusMaxExceeded -956,
    * nothing for MediusRequestDenied -985, else MP_PLAYER_NOT_FOUND; a Success asks the sent list again. The state 3.
+   * Beside it, a -985 that names its limit is said on the page (`CLAN_INVITE_LIMIT_WORDS`).
    */
-  private inviteReply(s: { status: number }): void {
+  private inviteReply(s: { status: number; limit?: ClanInviteLimit }): void {
     if (s.status !== 0) {
       if (s.status === MEDIUS_MAX_EXCEEDED) this.post('MP_CLAN_FULL');
       else if (s.status !== MEDIUS_REQUEST_DENIED) this.post('MP_PLAYER_NOT_FOUND');
+      else if (s.limit) this.o.say?.(CLAN_INVITE_LIMIT_WORDS[s.limit]);
     } else {
       this.requestSent();
     }
@@ -372,7 +399,7 @@ export class InvitedPlayersCommands {
     const rec = name === null ? undefined : this.sent.find((s) => caseless(s.name, name));
     if (!rec) { this.post('MP_PLAYER_NOT_FOUND'); return true; }
     const held = this.sameSession();
-    this.o.service?.revoke({ playerAccountId: rec.accountId }).then(() => { if (held()) this.requestSent(); }, () => { /* never answered */ });   // CLAN_INVITE_TICKET_ADAPTATION
+    this.o.service?.revoke({ playerAccountId: rec.accountId }).then(() => { if (held()) this.requestSent(); }, () => { /* failed: nothing changes */ });   // CLAN_INVITE_TICKET_ADAPTATION
     return true;
   }
 

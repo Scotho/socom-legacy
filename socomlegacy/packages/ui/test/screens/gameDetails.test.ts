@@ -91,3 +91,36 @@ describe('GAME DETAILS (FUN_002e1f20)', () => {
     expect(d).toMatchObject({ rounds: 3, roundMinutes: 4, friendlyFire: true, mission: null });
   });
 });
+
+/**
+ * LOBBY-ROUND-SCORE (`GAME_DETAILS_LIVE_ADAPTATION`, a browser adaptation, no original; waits on the owner's ruling with
+ * HUD-ROUND-SCORE): a launched game's round now in ROUND COUNT's place ("ROUND 5 OF 11"), from central's list entry
+ * (`round`), so a player sees how far the game is before joining. It takes ROUND COUNT's row, no row of its own: the
+ * panel is no fuller than the original's. Without it, the original's caption exactly.
+ */
+describe('LOBBY-ROUND-SCORE: GAME DETAILS of a game in progress (a browser adaptation)', () => {
+  const live = (o: Partial<GameListEntry>) => gameDetails(game({ worldStatus: 3, gameStats: stats({ rounds: 11, minutes: 6, list: [51, 2] }), ...o }), MISSIONS).mission!.text;
+
+  it('ROUND n OF the count in ROUND COUNT\'s place; nothing else changes', () => {
+    expect(live({ round: 5 })).toBe('Map A\nSUPPRESSION\nROUND 5 OF 11\nROUND TIME:6\n');
+    expect(live({ round: 11 })).toBe('Map A\nSUPPRESSION\nROUND 11 OF 11\nROUND TIME:6\n');
+  });
+
+  it('no row of its own: a game with every line on keeps the original\'s row count', () => {
+    const full = (o: Partial<GameListEntry>) => gameDetails(game({ rulesSet: 3, gameStats: stats({ rounds: 11, minutes: 6, eq: 3, list: [51, 2] }), ...o }), MISSIONS).mission!.text;
+    expect(full({ round: 5 })).toBe('Map A\nSUPPRESSION\nROUND 5 OF 11\nROUND TIME:6\nFRIENDLY FIRE\nRESPAWN\nSNIPERS ONLY\n');
+    expect(full({ round: 5 }).split('\n')).toHaveLength(full({}).split('\n').length);
+  });
+
+  it('a round count of 0 (the server\'s own length): ROUND n alone in its place', () => {
+    const text = gameDetails(game({ gameStats: stats({ rounds: 0, minutes: 6, list: [51] }), round: 4 }), MISSIONS).mission!.text;
+    expect(text).toBe('Map A\nSUPPRESSION\nROUND 4\nROUND TIME:6\n');
+  });
+
+  it('no round, no next map: the original\'s caption, unchanged; UNAVAILABLE stays UNAVAILABLE', () => {
+    expect(live({})).toBe('Map A\nSUPPRESSION\nROUND COUNT:11\nROUND TIME:6\n');
+    expect(live({ nextMap: 'Crossroads' } as unknown as Partial<GameListEntry>)).toBe('Map A\nSUPPRESSION\nROUND COUNT:11\nROUND TIME:6\n');
+    const gone = gameDetails(game({ gameStats: stats({ list: [99] }), round: 5 }), MISSIONS).mission!;
+    expect(gone).toMatchObject({ available: false, text: 'UNAVAILABLE' });
+  });
+});
