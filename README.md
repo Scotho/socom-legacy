@@ -108,11 +108,8 @@ rest: **the original is the specification.** Everyone here follows the [code of 
 SOCOM Legacy is a community project, built and supported by a growing team of passionate fans.
 
 - **[@Scotho](https://github.com/Scotho)**: co-founder and technical lead.
-- **[@imbennyhim](https://github.com/imbennyhim)**: co-founder, outreach & moderation, core contributor.
-- **[@devoptic88](https://github.com/devoptic88)** (Fuse): core contributor and founder of HyperNode.
+- **[@msmitdev](https://github.com/msmitdev)** (Lightspeed): assistant technical lead, working on every part of the project.
 - **[@crispycrispy888](https://github.com/crispycrispy888)** (Crispy): core contributor and owner of the Forge.
-- **[@himynameisphil](https://github.com/himynameisphil)**: core contributor, and the SOCOM Legacy brand and artwork.
-- **[@msmitdev](https://github.com/msmitdev)** (Lightspeed): core contributor.
 - **[@firehuge](https://github.com/firehuge)**: server funding, setup, maintenance, monitoring and networking.
 - **Acidragon**: Community Moderator.
 - **Machete**: Competitive Scene Moderator.
@@ -121,6 +118,12 @@ SOCOM Legacy is a community project, built and supported by a growing team of pa
   valuable starting point.
 - **[SOCOM Unzipped](https://socomunzipped.com)**: our sister project, SOCOM II recompiled for the desktop.
 - And everyone who plays, tests and reads the original with us.
+
+### Past contributors
+
+- **[@imbennyhim](https://github.com/imbennyhim)**: co-founder, formerly outreach & moderation and core contributor.
+- **[@devoptic88](https://github.com/devoptic88)** (Fuse): former core contributor and founder of HyperNode.
+- **[@himynameisphil](https://github.com/himynameisphil)**: former core contributor, and the SOCOM Legacy brand and artwork.
 
 ## Licence
 
