@@ -34,7 +34,7 @@ npm run play:all "path/to/your disc.iso"
 ```
 
 The first start takes a while and needs about 7 GB of free space. Then your browser opens the game. From the second start on,
-you can leave the path out. Options go after `--`, for example `npm run play:all -- --no-open`. To stop, press **Ctrl+C**.
+you can leave the path to an .iso out; give an extracted folder every time. Options go after `--`, for example `npm run play:all -- --no-open`. To stop, press **Ctrl+C**.
 The rest of this guide does the same step by step.
 
 ## Run the client
@@ -45,7 +45,8 @@ From the repository root, run
 npm run dev
 ```
 
-Open the URL Vite prints, usually `http://localhost:5173/`. Click the disc icon at the bottom left and select **DISC ISO** for
+Open the URL Vite prints, usually `http://localhost:5173/`. For another port, type for
+example `npm run play -- --port 5310` instead: from the repository root, `npm run dev` doesn't take one. Click the disc icon at the bottom left and select **DISC ISO** for
 an image or **RETAIL DISC** for a folder or mounted disc. Connect a controller and press a button or use a
 touch screen to enable **Play SOCOM II**. The test room and the Forge work without Central or a Host.
 You need a controller or a touch screen for online matches. The test room and the Forge also work with
@@ -204,8 +205,8 @@ plugin's code with the match server's own rights: only do it for code you trust,
 ## Play a local round
 
 1. Open the printed link in **two browser windows**. Choose **ONLINE**, then **LOGIN**, and choose your own server in the list, **Private server**.
-2. Enter a different **PLAYER NAME** and a local password in each window. Select **CONNECT** and follow both
-   prompts: one registers the new name, one is the user agreement. One account can only be signed in once. The two
+2. Enter a different **PLAYER NAME** and a local password in each window. Select **CONNECT** and answer the prompts to the end:
+   among them **YES** to register the new name, and the user agreement. One account can only be signed in once. The two
    windows are for trying things out: both read the same controllers.
 3. Enter the same **BRIEFING ROOM** in both windows. In the first, choose **CREATE GAME** and pick a map such as
    **FROSTFIRE**. In the second, choose **JOIN GAME** and select that game.
@@ -258,7 +259,7 @@ and run the command inside `socomlegacy/`.
 | The disk is full | A Host with a full disk doesn't tidy its replays by itself. Free some space and restart it. Leave `REPLAYS_BUDGET_MB` unset, or keep more space free than the number you give it. |
 | A name that worked yesterday is unknown | Check which mode you started and which data directory the ready message lists. |
 
-For example, to run the full stack on other free ports, choose a Host port from 5343 through 5349 and run
+For example, inside `socomlegacy/`, to run the full stack on other free ports, choose a Host port from 5343 through 5349 and run
 
 ```sh
 npm run local -- --split --port 5350 --dev-port 5352 --door-port 5344

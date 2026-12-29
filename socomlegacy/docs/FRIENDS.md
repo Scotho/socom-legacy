@@ -8,7 +8,8 @@ friends.
 
 ## What you need
 
-- This project, [installed as the setup guide says](SETUP.md#install-once), and a folder that holds your disc's `RUN`
+- This project, [installed as the setup guide says](SETUP.md#install-once), on Windows
+  [inside your own user folder](#keep-the-file-to-yourself), and a folder that holds your disc's `RUN`
   ([how](SETUP.md#prepare-the-disc-for-multiplayer)). You can leave out its map index.
 - [Caddy](https://caddyserver.com/docs/install) 2.8 or later, the web server that stands in front. You install it yourself.
 - **Your own name**, such as `play.example.com`, that points to your internet address, with ports 80 and 443 of your router
@@ -25,18 +26,23 @@ A plain `http://` address doesn't work, also not at home: passwords would be rea
 
 ## Set it up once
 
-All commands run from the `socomlegacy/` folder, in Command Prompt, PowerShell or a terminal. Take new windows: one in which you
+All commands run from the `socomlegacy/` folder, in Command Prompt, PowerShell or a terminal. **In PowerShell, type `npm.cmd`
+instead of `npm`,** in every command on this page. Take new windows: one in which you
 followed the setup guide may still carry its settings.
 
 1. Copy `friends/friends.env.example` to `friends/friends.env`. Both programs read this one file.
-2. Make the word the two know each other by, and put it behind `S2U_PAGE_SERVER_WORD=`:
+   [Keep it to yourself](#keep-the-file-to-yourself), below.
+2. Make a secret word that only your game server and Caddy use. You never type it in the game and never send it to your friends.
+   This prints it in the window. Copy it behind `S2U_PAGE_SERVER_WORD=`, then close that window, and don't show or paste the
+   word anywhere else:
 
    ```
    node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
    ```
 
-3. Fill in `SOCOM_DISC` (the folder that holds `RUN`) and `DATA_DIR` (a new, empty folder outside this project). Write full
-   paths without quotes, such as `SOCOM_DISC=D:/Games/SOCOM-II` and `DATA_DIR=D:/socom-friends-data`. If you made the folder
+3. Fill in `SOCOM_DISC` (the folder that holds `RUN`) and `DATA_DIR` (a new, empty folder outside this project, on Windows
+   inside your user folder). Write full
+   paths without quotes, such as `SOCOM_DISC=D:/Games/SOCOM-II` and `DATA_DIR=C:/Users/<your name>/socom-friends-data`. If you made the folder
    from an ISO, it is `.disc` inside `socomlegacy/`.
 4. Put your name behind `S2U_NAME=`, and the same name with `https://` behind `ALLOWED_ORIGINS=`. No slash at the end, all small
    letters.
@@ -44,7 +50,17 @@ followed the setup guide may still carry its settings.
    [close sign-up](#who-can-make-an-account).
 6. Build the page: `npm run build`
 
-Keep `friends.env` to yourself. Whoever has the word and can run programs on your computer can pretend to be any visitor.
+### Keep the file to yourself
+
+Whoever has the word in `friends.env` and can run programs on your computer can pretend to be any visitor.
+
+- **Windows:** keep the whole project and your `DATA_DIR` inside your own user folder, `C:\Users\<your name>`. Other people's
+  accounts on that computer can't open it there, unless they are administrators. Don't run a friends' server from
+  anywhere else, such as directly on `C:`: there, other accounts may be able to change the program itself. If the project is
+  somewhere else, clone it again inside your user folder and make a new word.
+  If your `DATA_DIR` is outside it, stop the server, copy that folder inside your user folder, change the line and start the
+  server. When your friends can sign in again, delete the old folder.
+- **Mac and Linux:** type `chmod 600 friends/friends.env`.
 
 ## Start it
 
@@ -75,8 +91,8 @@ Send them the address and these steps. They install nothing.
    as an ISO or an extracted folder.
 2. Open the address, click the disc icon at the bottom left, choose **DISC ISO** or **RETAIL DISC** and point it at your copy.
 3. Select **Play SOCOM II**, then **ONLINE** and **LOGIN**. Choose your friend's server in the list. Enter a new
-   **PLAYER NAME** and a password you don't use elsewhere, select **CONNECT** and follow both prompts: one registers the
-   new name, one is the user agreement. This works while `S2U_SIGN_UP` is `open`.
+   **PLAYER NAME** and a password you don't use elsewhere, select **CONNECT** and answer the prompts to the end:
+   among them **YES** to register the new name, and the user agreement. This works while `S2U_SIGN_UP` is `open`.
 4. Enter the same **BRIEFING ROOM**. One of you chooses **CREATE GAME**, the others **JOIN GAME**.
 
 Without a disc you can open the page, but you can't play. An Xbox can't play on your server in this version: there is no way
@@ -122,7 +138,7 @@ when something seems wrong.
 Your server keeps no replays until you switch them on:
 
 1. Stop the game server and add a line to `friends.env` with a folder of its own, such as
-   `REPLAYS_DIR=D:/socom-friends-replays`.
+   `REPLAYS_DIR=C:/Users/<your name>/socom-friends-replays`.
 2. Start the game server again. From then on it records every game on your server, except in the Forge.
 3. Sign in, open **Profile** and choose **Replays**. You see the games you played in yourself, and so does each of your
    friends.
@@ -168,6 +184,8 @@ Your server runs only while your computer is awake and the windows are open.
 | The game server doesn't start and names `texts.json` | Mend what it names. Often a quote or a comma is missing. |
 | The page opens, but nobody can sign in | Is the game server's window still running? |
 | Caddy says `permission denied` for port 80 or 443 | On Linux, run the `setcap` command above. |
+| Caddy says port 80 is already in use | Another program has it. On Debian and Ubuntu, installing Caddy can also start it as a service in the background: stop and disable that `caddy` service, and start Caddy only with the command above. |
+| A warning that Frostroads is unavailable | Nothing is wrong: that seasonal map isn't part of your server. |
 | Caddy gets no certificate | Your name must point to your internet address, and ports 80 and 443 must reach this computer. |
 
 Not in this version: more than one host computer, and closing sign-up without a restart.

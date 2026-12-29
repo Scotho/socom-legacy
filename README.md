@@ -61,7 +61,8 @@ TypeScript and three.js, with online multiplayer on our own servers. It isn't an
 **Just want to play?** Open [socomlegacy.com](https://socomlegacy.com) with your own US disc (an ISO or a folder) and a
 controller or a touch screen. There is nothing to install.
 
-**Run your own copy** with [Node.js 24](https://nodejs.org) and [Git](https://git-scm.com):
+**Run your own copy** with [Node.js 24](https://nodejs.org) and [Git](https://git-scm.com).
+In PowerShell, type `npm.cmd` instead of `npm`, here and in every command below:
 
 ```sh
 git clone https://github.com/Scotho/socom-legacy.git
@@ -76,7 +77,7 @@ Then choose one:
 | `npm run play` | **The page alone.** For the test room and the Forge. |
 | `npm run play:all "path/to/your disc.iso"` | **The page and the servers,** for online rounds on this computer. |
 
-In PowerShell, type `npm.cmd` instead of `npm`. Each step in detail, and what to do next:
+Each step in detail, and what to do next:
 [Run your own copy](docs/RUNNING.md).
 
 ## How it fits together
