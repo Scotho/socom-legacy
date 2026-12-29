@@ -16,7 +16,9 @@
  * - **The match's own record** (`MatchFrameRecord`, LATER 883's first part): the whole match, not the ring's last
  *   minute -- each drawn frame's main-thread work time and the interval between drawn frames, in fixed histograms with
  *   like-for-like percentiles, the display's own interval (the most common raw frame interval), and the match's first,
- *   middle and last third by time. Not wired yet, and it sends nothing.
+ *   middle and last third by time. The page's sampler keeps one for the match being played (`matchStart`,
+ *   `matchFrame`; fed by `./matchMount` from the match's first frame), past a ten-second warm-up, and the performance
+ *   line prints it (`./perfLine`). It sends nothing.
  */
 
 /** The ring's size: about a minute of 60 Hz frames. A browser adaptation. */
@@ -158,6 +160,18 @@ export const MATCH_BIN_MS_ADAPTATION = 2000;
  * A browser adaptation.
  */
 export const MATCH_LONG_MS_ADAPTATION = 41.7;
+/**
+ * The pace a drawn interval is held to, ms: one over it is counted in `over34` (a 30 fps cap on a 60 Hz display draws
+ * 33.3 ms apart). A browser adaptation.
+ */
+export const MATCH_PACE_MS_ADAPTATION = 34;
+/** A drawn interval over this many ms is a late frame, counted in `over50`. A browser adaptation. */
+export const MATCH_LATE_MS_ADAPTATION = 50;
+/**
+ * The warm-up the page's match record leaves out, ms of frame time from the match's first frame: the programs and
+ * pictures still arriving then are the load's, not the match's pace. A browser adaptation.
+ */
+export const MATCH_WARMUP_MS_ADAPTATION = 10_000;
 
 /** One third of the match by time: `[frames, spanMs, long, meanWorkMs]` (`long`: drawn intervals of `MATCH_LONG_MS_ADAPTATION` and over). */
 export type MatchThird = [number, number, number, number];
@@ -166,6 +180,15 @@ export type MatchThird = [number, number, number, number];
 export interface MatchFrameSummary {
   /** The drawn frames counted. */
   drawn: number;
+  /** The drawn intervals counted (a drawn frame with no interval has none): what `over34` and `over50` are a share of. */
+  intervals: number;
+  /** The counted interval time, ms, to 0.1: how much of the match the record speaks for. */
+  spanMs: number;
+  /**
+   * The raw intervals over `MATCH_INTERVAL_MAX_MS_ADAPTATION` the record dropped by its own rule, the page not told
+   * hidden (`skipNext`) and the warm-up over: a stall that long is in no percentile and no `over50`, so it is said here.
+   */
+  gaps: number;
   /** The work time's median and 95th percentile (nearest rank), ms: the fine bucket's upper edge; the overflow reads 64. */
   wp50: number;
   wp95: number;
@@ -176,6 +199,11 @@ export interface MatchFrameSummary {
    */
   ip50: number | null;
   ip95: number | null;
+  /** The drawn interval's 99th percentile by the same rule; null with no interval counted. */
+  ip99: number | null;
+  /** The drawn intervals over `MATCH_PACE_MS_ADAPTATION` and over `MATCH_LATE_MS_ADAPTATION` (exact, not by bucket). */
+  over34: number;
+  over50: number;
   /** Counts by `MATCH_WORK_EDGES_MS_ADAPTATION` (8). */
   workHist: number[];
   /** Counts of drawn intervals by `MATCH_INTERVAL_EDGES_MS_ADAPTATION` (8). */
@@ -244,20 +272,40 @@ export class MatchFrameRecord {
   /** The counted interval time: where the next frame falls among the bins. */
   private elapsed = 0;
   private skip = false;
+  private over34 = 0;
+  private over50 = 0;
+  private gaps = 0;
+  /** The warm-up's frame time still to pass, ms. */
+  private warm: number;
+
+  /**
+   * `warmupMs`: the frame time left out at the start (0: none) -- every frame, drawn or not, until that much has passed,
+   * and on to the first drawn frame at or after it, so the first counted interval is a whole one between two drawn
+   * frames. A skipped interval is no frame time and does not shorten it.
+   */
+  constructor(warmupMs = 0) { this.warm = Number.isFinite(warmupMs) && warmupMs > 0 ? warmupMs : 0; }
 
   /**
    * One animation frame of the match: the time since the previous frame, the main-thread time its callback took, and
    * whether it was drawn (a frame cap skips draws). A non-finite or negative interval drops the frame; one over
-   * `MATCH_INTERVAL_MAX_MS_ADAPTATION` is a skip (`skipNext`). A drawn frame with a non-finite or negative work time
+   * `MATCH_INTERVAL_MAX_MS_ADAPTATION` is a skip (`skipNext`), counted in `gaps` unless the page said it was hidden. A drawn frame with a non-finite or negative work time
    * counts no work, its interval carried to the next drawn frame. A drawn frame with no interval (the match's first, 0)
-   * counts its work and no interval.
+   * counts its work and no interval. Inside the warm-up nothing is counted.
    */
   frame(intervalMs: number, workMs: number, drawn: boolean): void {
     if (!(Number.isFinite(intervalMs) && intervalMs >= 0)) return;
-    if (intervalMs > MATCH_INTERVAL_MAX_MS_ADAPTATION) this.skip = true;
+    if (intervalMs > MATCH_INTERVAL_MAX_MS_ADAPTATION) {
+      if (!this.skip && this.warm <= 0) this.gaps++;
+      this.skip = true;
+    }
     if (this.skip) {
       this.pending = 0;
       if (drawn) this.skip = false;
+      return;
+    }
+    if (this.warm > 0) {
+      this.warm -= intervalMs;
+      if (this.warm <= 0 && !drawn) this.skip = true;   // on to the next drawn frame: the interval it closes began in the warm-up
       return;
     }
     if (intervalMs >= MATCH_REFRESH_MIN_MS_ADAPTATION && intervalMs <= MATCH_REFRESH_MAX_MS_ADAPTATION) {
@@ -285,6 +333,8 @@ export class MatchFrameRecord {
       this.elapsed += ms;
       this.bins[b + 2]! += ms;
       if (ms >= MATCH_LONG_MS_ADAPTATION) this.bins[b + 3]!++;
+      if (ms > MATCH_PACE_MS_ADAPTATION) this.over34++;
+      if (ms > MATCH_LATE_MS_ADAPTATION) this.over50++;
     }
   }
 
@@ -329,10 +379,16 @@ export class MatchFrameRecord {
       : null);
     return {
       drawn: this.drawn,
+      intervals: this.intervals,
+      spanMs: tenth(t),
+      gaps: this.gaps,
       wp50: fineRank(this.fine, WORK_FINE, this.drawn, 0.5, MATCH_WORK_FINE_MS_ADAPTATION, MATCH_WORK_FINE_MAX_MS_ADAPTATION),
       wp95: fineRank(this.fine, WORK_FINE, this.drawn, 0.95, MATCH_WORK_FINE_MS_ADAPTATION, MATCH_WORK_FINE_MAX_MS_ADAPTATION),
       ip50: ip(0.5),
       ip95: ip(0.95),
+      ip99: ip(0.99),
+      over34: this.over34,
+      over50: this.over50,
       workHist: Array.from(this.work),
       intHist: Array.from(this.ints),
       refreshMs: this.refreshMs(),
@@ -398,6 +454,12 @@ export interface PageFrameSampler {
   ): void;
   /** The last frame's source; null before any frame. */
   source(): FrameSource | null;
+  /** A match drew its first frame: its record begins here (`MatchFrameRecord`, its warm-up `MATCH_WARMUP_MS_ADAPTATION`), the match's before let go. */
+  matchStart(): void;
+  /** One animation frame of the match since `matchStart` (`MatchFrameRecord.frame`); before any, nothing. */
+  matchFrame(intervalMs: number, workMs: number, drawn: boolean): void;
+  /** The last started match's record, past its warm-up; null with no match or nothing counted yet. */
+  match(): MatchFrameSummary | null;
   /** The long tasks since `sinceMs`; null where the browser does not report them. */
   longTasks(sinceMs: number): number | null;
 }
@@ -413,7 +475,8 @@ export function pageFrameSampler(): PageFrameSampler {
   let kind: FrameKind | null = null, backend: string | null = null, map: string | null = null, seats: number | null = null, at = 0;
   let canvasRef: WeakRef<HTMLCanvasElement> | null = null;
   const doc = globalThis.document as Document | undefined;
-  const onVisibility = (): void => { sampler.skipNext(); };
+  let record: MatchFrameRecord | null = null;
+  const onVisibility = (): void => { sampler.skipNext(); record?.skipNext(); };
   doc?.addEventListener('visibilitychange', onVisibility);
   unhook = () => { doc?.removeEventListener('visibilitychange', onVisibility); tasks?.dispose(); };
   shared = {
@@ -428,6 +491,9 @@ export function pageFrameSampler(): PageFrameSampler {
       if ((canvasRef?.deref() ?? null) !== (canvas ?? null)) canvasRef = canvas && typeof WeakRef === 'function' ? new WeakRef(canvas) : null;
     },
     source: () => (kind === null ? null : { kind, backend, map, seats, at, canvas: () => canvasRef?.deref() ?? null }),
+    matchStart() { record = new MatchFrameRecord(MATCH_WARMUP_MS_ADAPTATION); },
+    matchFrame(intervalMs, workMs, drawn) { record?.frame(intervalMs, workMs, drawn); },
+    match: () => record?.summary() ?? null,
     longTasks: (sinceMs) => (tasks ? tasks.count(sinceMs) : null),
   };
   return shared;

@@ -1463,6 +1463,7 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
   // BLACK-GAP (`./loadingHold`): the assets settled -- a frame drawn from here on is the world's.
   let worldIn = false;
   let firstDrawn = false;
+  let frameRecordOn = false;                           // the match's frame record begun (`./frameSampler`; an instrument)
   const firstHold = firstFrameHold();                  // XBOX-WARM (`./firstFrameHold`): the world's draws before the first frame
   const packHold = packRevealHold(undefined, (what, ms) => { const p = hdPack?.progress(); console.info(`[pack-hold] ${what} ${Math.round(ms)} ms ${p ? `${p.applied}/${p.total}` : '-'}`); });                  // B-48 (`./packRevealHold`; product track): the loading screen held while the HD pack applies, capped
   let worldDraws = 0;                                  // frames rendered since the world was ready to draw (IP3: and attached)
@@ -1809,6 +1810,11 @@ export function prepareMount(target: HTMLElement, first: MatchStageOne): Prepare
     if (adaptiveRatio.frame(frameTime.real(), now, ratioDefer.wrap(ratioTargetOf(renderer)), (o.blocked?.() ?? false) || picture === 'ps2')) fpsReadout?.tick();   // PAR-12: `./main`'s frame tail; the PS2 frame's size is the point; cq41E0VR's readout on its tick
     if (attached) perfPhases.frame(now, frameTime.real() * 1000, (globalThis.performance?.now() ?? now) - workFrom);   // LATER 1327 (b)
     pageFrameSampler().frame(frameTime.real() * 1000, 'match', renderer, canvas, map, net);   // CPS-5 (a browser adaptation): the performance line's sampler, the frame's real ms
+    // A browser adaptation with no original (`./frameSampler` `MatchFrameRecord`): the match's own frame record, begun at the
+    // later of its first world frame and the seat's spawn (a match with no room has no spawn to wait for) -- the frame's
+    // real ms, its main-thread work, and whether the world was drawn (a frame cap skips draws). It reads the page only.
+    if (!frameRecordOn && firstDrawn && (spawned || !net)) { frameRecordOn = true; pageFrameSampler().matchStart(); }
+    else if (frameRecordOn) pageFrameSampler().matchFrame(frameTime.real() * 1000, (globalThis.performance?.now() ?? now) - workFrom, drawWorld);
     if (autoProbe && videoV2.get().preset !== 'auto') { autoProbe.dispose(); autoProbe = null; }   // VS-10 F2: Automatic left -- the probe fed nothing more
     if (autoProbe && firstDrawn && worldDrawn && picture !== 'ps2' && !(o.blocked?.() ?? false)) autoProbe.frame(frameTime.real() * 1000, (ratioTargetOf(renderer)?.pixelRatio() ?? 0) >= adaptiveRatio.ratioCap());   // VS-7: drawn frames only, after the first world frame -- `worldDrawn` waits for the scene's warm (`warmEffects`) only, not `warmThrows` / `warmShadow` (review F1)
     if (firstWorldFrame) { firstDrawn = true; markLoad('first-frame'); loadOver = true; sound.audio.endLoad(); o.firstFrame?.();

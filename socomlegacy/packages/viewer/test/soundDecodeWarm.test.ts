@@ -49,8 +49,8 @@ describe('the performance line names the cold decodes (LATER 730)', () => {
   it('the sound part: cold plays, samples warmed, evicted; "?" without it', () => {
     soundDecodeRecord.cold = 2; soundDecodeRecord.warmed = 51; soundDecodeRecord.evicted = 0;
     expect(soundDecodeText()).toBe('cold 2, warmed 51, evicted 0');
-    expect(perfLine({ sound: soundDecodeText() })).toMatch(/ \| sound cold 2, warmed 51, evicted 0$/);
-    expect(perfLine({})).toMatch(/ \| sound \?$/);
+    expect(perfLine({ sound: soundDecodeText() })).toMatch(/ \| sound cold 2, warmed 51, evicted 0 \| match \?$/);   // the match's record is the line's last part
+    expect(perfLine({})).toMatch(/ \| sound \? \| match \?$/);
   });
 });
 

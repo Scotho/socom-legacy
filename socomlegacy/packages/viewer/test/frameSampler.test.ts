@@ -134,4 +134,43 @@ describe('pageFrameSampler: the page\'s one sampler, fed at the frame tail', () 
     f.frame(16, 'match', null, null, null, null);
     expect(f.sampler.stats()).toMatchObject({ frames: 2, max_ms: 16 });
   });
+
+  /** `n` match frames of `ms`, all drawn, `w` ms of work each. */
+  const play = (f: ReturnType<typeof pageFrameSampler>, n: number, ms: number, w = 4) => { for (let i = 0; i < n; i++) f.matchFrame(ms, w, true); };
+
+  it('the match\'s own record: none before a match starts, then the whole match past its ten-second warm-up', () => {
+    const f = pageFrameSampler();
+    expect(f.match()).toBeNull();
+    f.matchFrame(20, 4, true);                              // no match started: fed nowhere
+    expect(f.match()).toBeNull();
+    f.matchStart();
+    play(f, 500, 20);                                       // the warm-up's 10 s
+    expect(f.match()).toBeNull();
+    play(f, 47, 20);
+    play(f, 3, 60);
+    expect(f.match()).toMatchObject({ drawn: 50, ip99: 60.5, over34: 3, over50: 3 });
+  });
+
+  it('a second match starts a record of its own, warm-up and all; the last match\'s stays until then', () => {
+    const f = pageFrameSampler();
+    f.matchStart();
+    play(f, 500, 20);
+    play(f, 10, 60);
+    expect(f.match()).toMatchObject({ drawn: 10, over50: 10 });
+    f.matchStart();
+    expect(f.match()).toBeNull();
+    play(f, 500, 20);
+    play(f, 4, 20);
+    expect(f.match()).toMatchObject({ drawn: 4, over50: 0 });
+  });
+
+  it('the page coming back into view drops the match record\'s interval that spans its hidden time', () => {
+    const f = pageFrameSampler();
+    f.matchStart();
+    play(f, 501, 20);
+    document.dispatchEvent(new Event('visibilitychange'));
+    f.matchFrame(900, 4, true);                             // under the record's own absurd-interval rule: only the page says it was hidden
+    play(f, 1, 20);
+    expect(f.match()).toMatchObject({ drawn: 2, over50: 0 });
+  });
 });

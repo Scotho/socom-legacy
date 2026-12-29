@@ -68,7 +68,7 @@ import { ADAPTIVE_V2_ADAPTATION, AdaptiveRatio, PIXEL_RATIO_FLOOR_ADAPTATION } f
 import { AUTO_FLOOR_SHARE_ADAPTATION, FirstMatchProbe, VIDEO_AUTO_KEY } from '../src/autoQuality';
 import { pageRendererProbe } from '../src/deviceClass';
 import { beaconPerfPending, resetPageClientErrorBeaconForTest, type PerfReport } from '../src/clientErrorBeacon';
-import { resetPageFrameSamplerForTest } from '../src/frameSampler';
+import { pageFrameSampler, resetPageFrameSamplerForTest } from '../src/frameSampler';
 import { GRAPHICS_BACKEND_KEY } from '../src/graphicsBackend';
 import { renderCapFor, VIDEO_SETTINGS_DEFAULTS, VIDEO_SETTINGS_KEY, videoSettingsKeeper, videoSettingsKeeperV2, type FrameCap } from '../src/videoSettings';
 import { worldAnisotropyOn } from '../src/experimentalWorldSampling';
@@ -4052,6 +4052,59 @@ describe('VS-4: the frame cap in the front end\'s match skips draws, never steps
     } finally {
       delete proto.setTarget;
     }
+  });
+});
+
+// The console frame-rate work (product track, a browser adaptation with no original): the match feeds the page sampler's
+// match record (`../src/frameSampler` `MatchFrameRecord`) every animation frame from the later of its first world frame
+// and the seat's spawn, saying which frames it drew -- so under a 30 fps cap the record's interval is the drawn frames'
+// 33.3 ms, not the display's 16.7.
+describe('the match\'s frame record: fed from the first world frame and the spawn, drawn frames told apart', () => {
+  afterEach(() => { resetPageFrameSamplerForTest(); localStorage.clear(); });
+  /** A mount under `set`, the world in, the seat spawned 1 s later (unless `spawn` is false), then `frames` 60 Hz frames: the page's match record after them. */
+  async function record(frames: number, set?: Parameters<ReturnType<typeof videoSettingsKeeperV2>['set']>[0], spawn = true) {
+    resetPageFrameSamplerForTest();
+    localStorage.clear();
+    if (set) videoSettingsKeeperV2().set(set);
+    const x = handOff();
+    let assetsIn!: (a: MatchAssets | null) => void;
+    const t = options(x, { assets: new Promise((res) => { assetsIn = res; }) } as Partial<MatchMountOptions>);
+    const m = mountMatch(document.body, t.o);
+    await flush();
+    t.w.step(3, 1000 / 60);
+    const before = pageFrameSampler().match();
+    assetsIn({ map: synthetic(), clips: null }); await flush();
+    t.w.step(60, 1000 / 60);                                                            // the world drawn, the seat not yet stood
+    if (spawn) x.say({ type: 'spawn', id: 2, at: [0, 0, 0], yaw: 0, after: 0 } as unknown as ServerEvent);
+    t.w.step(frames, 1000 / 60);
+    const after = pageFrameSampler().match();
+    m.close();
+    return { before, after };
+  }
+
+  it('nothing before the world is drawn, nor in the ten seconds after the spawn', async () => {
+    const r = await record(540, { preset: 'balanced', frameCap: 0 });   // 9 s
+    expect(r.before).toBeNull();
+    expect(r.after).toBeNull();
+  });
+
+  it('a seat the room has not spawned yet: the wait before the spawn is not the match\'s', async () => {
+    const r = await record(900, { preset: 'balanced', frameCap: 0 }, false);
+    expect(r.after).toBeNull();
+  });
+
+  it('uncapped at 60 Hz: every frame drawn, 16.7 ms apart (the 0.5 ms bucket ending at 17)', async () => {
+    const r = await record(900, { preset: 'balanced', frameCap: 0 });   // 15 s
+    expect(r.after).toMatchObject({ ip50: 17, ip99: 17, over34: 0, over50: 0, refreshMs: 16.7 });
+    expect(r.after!.drawn).toBeGreaterThan(240);            // 5 s past the warm-up, less the frames before the first world frame
+    expect(r.after!.drawn).toBeLessThanOrEqual(300);
+  });
+
+  it('under the 30 fps cap: every other frame drawn, 33.3 ms apart (the bucket ending at 33.5), none over 34', async () => {
+    const r = await record(900, { frameCap: 30 });
+    expect(r.after).toMatchObject({ ip50: 33.5, ip99: 33.5, over34: 0, over50: 0, refreshMs: 16.7 });
+    expect(r.after!.drawn).toBeGreaterThan(120);
+    expect(r.after!.drawn).toBeLessThanOrEqual(150);
   });
 });
 
