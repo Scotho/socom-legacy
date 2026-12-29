@@ -32,7 +32,7 @@ describe('perfLine: one line, its parts in order', () => {
       's2u perf v0.4.2 | Chrome 142 Windows | ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Direct3D11 vs_5_0 ps_5_0, D3D11) | webgpu'
       + ' | dpr 1.5 | buffer 1707x1067 of 2560x1600 css | 165 Hz | balanced, shadows on | 16 seats Crossroads'
       + ' | last 60 s: 58 fps p50 17.1 p95 24.3 p99 41 max 88 ms, >33 ms 12, >100 ms 0, long tasks 2 | graphics ok'
-      + ' | sound cold 0, warmed 51, evicted 0');
+      + ' | sound cold 0, warmed 51, evicted 0 | match ?');
   });
 
   it('a software renderer says so after its string; shadows off; a fractional rate and times rounded', () => {
@@ -67,7 +67,7 @@ describe('perfLine: one line, its parts in order', () => {
   });
 
   it('nothing known: every part "?", never a throw', () => {
-    expect(perfLine({})).toBe('s2u perf v? | ? | ? | ? | dpr ? | buffer ? of ? css | ? Hz | ? | ? | no frames, long tasks ? | graphics ? | sound ?');
+    expect(perfLine({})).toBe('s2u perf v? | ? | ? | ? | dpr ? | buffer ? of ? css | ? Hz | ? | ? | no frames, long tasks ? | graphics ? | sound ? | match ?');
   });
 
   it('a renderer string is kept on one line and never splits the line\'s fields', () => {
@@ -147,7 +147,7 @@ describe('pagePerfLine: the page\'s parts gathered', () => {
   it('no frames ever: no match, no frames', () => {
     const line = pagePerfLine({ userAgent: '', probe: () => ({ renderer: 'R', software: false }), devicePixelRatio: 1, version: '0.4.2' });
     expect(line).toContain('| R | ? | dpr 1 | buffer ? of ? css | ? Hz | balanced, shadows on, class standard, automatic balanced | no match | no frames, long tasks ');
-    expect(line).toMatch(/\| graphics ok \| sound cold 0, warmed 0, evicted 0$/);   // LATER 730: the page's record
+    expect(line).toMatch(/\| graphics ok \| sound cold 0, warmed 0, evicted 0 \| match \?$/);   // LATER 730: the page's record
   });
 
   it('the graphics record on the line: the uncaptured errors the page kept (the tag-trails instrument, 2026-11-05)', () => {
@@ -157,5 +157,38 @@ describe('pagePerfLine: the page\'s parts gathered', () => {
     renderer.onError({ api: 'WebGPU', type: 'ValidationError', message: 'again' } as never);
     const line = pagePerfLine({ userAgent: '', probe: () => ({ renderer: 'R', software: false }), devicePixelRatio: 1, version: '0.4.2' });
     expect(line).toMatch(/\| graphics WebGPU ValidationError x2 "Destroyed texture used in a submit\." first 02:10:05Z \| sound /);
+  });
+});
+
+// The console frame-rate work (product track, a browser adaptation with no original): the match's own record -- the
+// interval between drawn frames over the whole match, past its warm-up -- as the line's last part.
+describe('perfLine: the match\'s own record, last', () => {
+  afterEach(() => { resetPageFrameSamplerForTest(); resetGraphicsRecordForTest(); });
+  const MATCH = {
+    drawn: 8951, intervals: 8950, spanMs: 298_400, gaps: 0, wp50: 6.5, wp95: 9, ip50: 33.5, ip95: 33.5, ip99: 34, over34: 3, over50: 0,
+    workHist: [], intHist: [], refreshMs: 16.7, thirds: [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
+  } satisfies PerfParts['match'];
+
+  it('the drawn frames, their interval\'s percentiles and the counts over 34 and 50 ms, then the work time', () => {
+    expect(perfLine({ ...FULL, match: MATCH })).toMatch(
+      / \| sound cold 0, warmed 51, evicted 0 \| match after 10 s: 298 s, 8950 intervals p50 33\.5 p95 33\.5 p99 34 ms, >34 ms 3, >50 ms 0, gaps >1 s 0, work p50 6\.5 p95 9 ms$/);
+  });
+
+  it('no match, or nothing counted yet: "?"; drawn frames with no interval between them print "?" for the percentiles', () => {
+    expect(perfLine(FULL)).toMatch(/ \| match \?$/);
+    expect(perfLine({ ...FULL, match: null })).toMatch(/ \| match \?$/);
+    expect(perfLine({ ...FULL, match: { ...MATCH, drawn: 1, intervals: 0, spanMs: 0, gaps: 2, ip50: null, ip95: null, ip99: null, over34: 0 } }))
+      .toMatch(/ \| match after 10 s: 0 s, 0 intervals p50 \? p95 \? p99 \? ms, >34 ms 0, >50 ms 0, gaps >1 s 2, work p50 6\.5 p95 9 ms$/);
+  });
+
+  it('the page\'s line reads the page sampler\'s match', () => {
+    const o = { userAgent: '', probe: () => ({ renderer: 'R', software: false }), devicePixelRatio: 1, version: '0.4.2' };
+    expect(pagePerfLine(o)).toMatch(/ \| match \?$/);
+    const f = pageFrameSampler();
+    f.matchStart();
+    for (let i = 0; i < 500; i++) f.matchFrame(20, 4, true);     // the warm-up
+    for (let i = 0; i < 99; i++) f.matchFrame(33, 4, true);
+    f.matchFrame(60, 4, true);
+    expect(pagePerfLine(o)).toMatch(/ \| match after 10 s: 3 s, 100 intervals p50 33\.5 p95 33\.5 p99 33\.5 ms, >34 ms 1, >50 ms 1, gaps >1 s 0, work p50 4\.5 p95 4\.5 ms$/);
   });
 });

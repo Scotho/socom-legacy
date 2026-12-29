@@ -1,5 +1,5 @@
 import { pageVersion } from './console/pageVersion';
-import { pageFrameSampler, type FrameStats } from './frameSampler';
+import { MATCH_INTERVAL_MAX_MS_ADAPTATION, MATCH_LATE_MS_ADAPTATION, MATCH_PACE_MS_ADAPTATION, MATCH_WARMUP_MS_ADAPTATION, pageFrameSampler, type FrameStats, type MatchFrameSummary } from './frameSampler';
 import type { SoftwareProbe } from './softwareRenderer';
 import { readVideoSettings, readVideoSettingsV2, type RenderScale, type Rows } from './videoSettings';
 import { detectDeviceClass, pageDeviceClass, pageRendererProbe, readDeviceSignals, type DeviceClass } from './deviceClass';
@@ -20,10 +20,14 @@ import { soundDecodeText } from './soundDecodeRecord';
  * renderer string (`./softwareRenderer` `probeSoftwareRenderer`, "SOFTWARE RENDERER" after it when it names one), the
  * page renderer's backend, the device pixel ratio, the drawing buffer and the canvas's CSS size, the display's refresh
  * (`refreshOf`), the video settings (`./videoSettings`), where the frames were drawn (`placeOf`) and the sampler's
- * statistics (`./frameSampler`), and last the graphics record (`./graphicsLost` `graphicsText`: "ok", or the first
+ * statistics (`./frameSampler`), then the graphics record (`./graphicsLost` `graphicsText`: "ok", or the first
  * uncaptured GPU error with its count and the lost device -- the tag-trails instrument, 2026-11-05), and after it the
  * sound decodes (`./soundDecodeRecord`: plays that decoded a sample in their own call, samples warmed at the load and let
- * go past the cap -- LATER 730). A part not known
+ * go past the cap -- LATER 730), and last the match's own record
+ * (`./frameSampler` `MatchFrameRecord`: the interval between drawn frames over the whole match past its first ten
+ * seconds -- the time and intervals counted, the percentiles (a 0.5 ms bucket's upper edge), the counts over 34 and
+ * 50 ms (exact), the gaps over a second it could not time, then the work time: `match after 10 s: 298 s, 8950
+ * intervals p50 33.5 p95 33.5 p99 34 ms, >34 ms 3, >50 ms 0, gaps >1 s 0, work p50 6.5 p95 9 ms`). A part not known
  * prints "?"; nothing here throws. It reads the page and changes nothing
  * the game does. It names no player, address or disc file.
  */
@@ -53,6 +57,8 @@ export interface PerfParts {
   graphics?: string | null;
   /** LATER 730: `soundDecodeText` -- the cold plays, the samples warmed, the samples let go. */
   sound?: string | null;
+  /** The match's own record (`./frameSampler` `MatchFrameRecord`): the whole match past its warm-up, not the ring's last minute. */
+  match?: MatchFrameSummary | null;
 }
 
 const num = (n: number | null | undefined): n is number => typeof n === 'number' && Number.isFinite(n);
@@ -72,6 +78,12 @@ export function perfLine(p: PerfParts): string {
   const frames = s && s.frames > 0
     ? `last ${Math.round(s.span_ms / 1000)} s: ${Math.round(s.fps_mean)} fps p50 ${d1(s.p50_ms)} p95 ${d1(s.p95_ms)} p99 ${d1(s.p99_ms)} max ${d1(s.max_ms)} ms, >33 ms ${s.over33}, >100 ms ${s.over100}`
     : 'no frames';
+  const m = p.match;
+  const ip = (n: number | null): string => (num(n) ? d1(n) : '?');
+  // The interval between DRAWN frames (a 30 fps cap reads 33.3, where the ring above reads the display's 16.7), then the work.
+  const match = m && m.drawn > 0
+    ? `after ${d1(MATCH_WARMUP_MS_ADAPTATION / 1000)} s: ${Math.round(m.spanMs / 1000)} s, ${m.intervals} intervals p50 ${ip(m.ip50)} p95 ${ip(m.ip95)} p99 ${ip(m.ip99)} ms, >${MATCH_PACE_MS_ADAPTATION} ms ${m.over34}, >${MATCH_LATE_MS_ADAPTATION} ms ${m.over50}, gaps >${d1(MATCH_INTERVAL_MAX_MS_ADAPTATION / 1000)} s ${m.gaps}, work p50 ${d1(m.wp50)} p95 ${d1(m.wp95)} ms`
+    : '?';
   return [
     `s2u perf v${p.version ? oneLine(p.version) : '?'}`,
     p.browser ? oneLine(p.browser) : '?',
@@ -85,6 +97,7 @@ export function perfLine(p: PerfParts): string {
     `${frames}, long tasks ${num(p.longTasks) ? p.longTasks : '?'}`,
     `graphics ${p.graphics ? oneLine(p.graphics) : '?'}`,
     `sound ${p.sound ? oneLine(p.sound) : '?'}`,
+    `match ${match}`,
   ].join(' | ');
 }
 
@@ -201,5 +214,6 @@ export function pagePerfLine(o: PagePerfOptions = {}): string {
     longTasks: stats ? frames.longTasks(now - stats.span_ms) : frames.longTasks(0),
     graphics: part(() => pageBeaconText()),
     sound: part(() => soundDecodeText()),
+    match: part(() => frames.match()),
   });
 }

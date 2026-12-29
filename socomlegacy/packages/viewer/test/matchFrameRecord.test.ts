@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   MATCH_BIN_MS_ADAPTATION, MATCH_INTERVAL_EDGES_MS_ADAPTATION, MATCH_INTERVAL_FINE_MAX_MS_ADAPTATION,
-  MATCH_INTERVAL_FINE_MS_ADAPTATION, MATCH_INTERVAL_MAX_MS_ADAPTATION, MATCH_LONG_MS_ADAPTATION,
+  MATCH_INTERVAL_FINE_MS_ADAPTATION, MATCH_INTERVAL_MAX_MS_ADAPTATION, MATCH_LATE_MS_ADAPTATION, MATCH_LONG_MS_ADAPTATION,
+  MATCH_PACE_MS_ADAPTATION, MATCH_WARMUP_MS_ADAPTATION,
   MATCH_REFRESH_MAX_MS_ADAPTATION, MATCH_REFRESH_MIN_MS_ADAPTATION, MATCH_REFRESH_STEP_MS_ADAPTATION,
   MATCH_WORK_EDGES_MS_ADAPTATION, MATCH_WORK_FINE_MAX_MS_ADAPTATION, MATCH_WORK_FINE_MS_ADAPTATION, MatchFrameRecord,
 } from '../src/frameSampler';
@@ -301,18 +302,18 @@ describe('MatchFrameRecord: skipNext and the absurd interval', () => {
     expect(s.intHist).toEqual([0, 0, 1, 0, 0, 0, 0, 0]);
   });
 
-  it('a 60 s interval is a skip: the counts, the histograms and the bins unchanged', () => {
+  it('a 60 s interval is a skip: the counts, the histograms and the bins unchanged -- only the gap is said', () => {
     const r = new MatchFrameRecord();
     run(r, 50, 16.7, 2);
     const before = r.summary();
     const bins = r.binCount();
     r.frame(60_000, 9, true);
-    expect(r.summary()).toEqual(before);
+    expect(r.summary()).toEqual({ ...before, gaps: 1 });
     expect(r.binCount()).toBe(bins);
     r.frame(16.7, 1, false);
     r.frame(60_000, 9, false); // undrawn: the pending time dropped, and the next drawn frame skipped
     r.frame(16.7, 9, true);
-    expect(r.summary()).toEqual(before);
+    expect(r.summary()).toEqual({ ...before, gaps: 2 });
     expect(r.binCount()).toBe(bins);
   });
 
@@ -402,5 +403,91 @@ describe('MatchFrameRecord: a long match', () => {
       expect(t[2]).toBe(0);
       expect(t[3]).toBe(2);
     }
+  });
+});
+
+/**
+ * The console frame-rate work's pass rule (product track, a browser adaptation with no original): 99% of drawn frames
+ * 34 ms apart or less, none over 50 ms, the first ten seconds of the match left out. The record says each part.
+ */
+describe('MatchFrameRecord: the pass rule\'s parts', () => {
+  it('the constants', () => {
+    expect([MATCH_PACE_MS_ADAPTATION, MATCH_LATE_MS_ADAPTATION, MATCH_WARMUP_MS_ADAPTATION]).toEqual([34, 50, 10_000]);
+  });
+
+  it('the 99th percentile of the drawn intervals, and how many were over 34 and over 50 ms', () => {
+    const r = new MatchFrameRecord();
+    run(r, 985, 33, 3);
+    run(r, 12, 40, 3);
+    run(r, 3, 60, 3);
+    // 1000 intervals: the 990th in order is a 40 ms one, whose 0.5 ms bucket ends at 40.5.
+    expect(r.summary()).toMatchObject({ drawn: 1000, ip99: 40.5, over34: 15, over50: 3 });
+  });
+
+  it('an interval of exactly 34 or 50 ms is not over it; under a cap the drawn interval is what is judged', () => {
+    const r = new MatchFrameRecord();
+    r.frame(34, 3, true);
+    r.frame(50, 3, true);
+    expect(r.summary()).toMatchObject({ over34: 1, over50: 0 });
+    const c = new MatchFrameRecord();
+    capped(c, 10, 17, 2);                                   // 34 ms between drawn frames
+    capped(c, 1, 17, 4);                                    // one of 68 ms
+    expect(c.summary()).toMatchObject({ drawn: 11, over34: 1, over50: 1 });
+  });
+
+  it('no interval counted: no 99th percentile', () => {
+    const r = new MatchFrameRecord();
+    r.frame(0, 3, true);
+    expect(r.summary()).toMatchObject({ drawn: 1, ip99: null, over34: 0, over50: 0 });
+  });
+
+  it('a warm-up leaves out the first frames whole, drawn or not, until that much frame time has passed', () => {
+    const r = new MatchFrameRecord(MATCH_WARMUP_MS_ADAPTATION);
+    run(r, 499, 20, 3);                                     // 9980 ms
+    r.frame(20, 3, false);                                  // 10 000 ms: the warm-up's last frame
+    r.frame(20, 3, true);                                   // drawn 40 ms after the last drawn one, 20 of them the warm-up's: not an interval
+    expect(r.summary()).toBeNull();
+    run(r, 100, 20, 5);
+    expect(r.summary()).toMatchObject({ drawn: 100, intervals: 100, spanMs: 2000, wp50: 5.5, over34: 0 });   // the counted time starts after the warm-up
+  });
+
+  it('under a cap, a warm-up that ends between two drawn frames does not cut the first counted interval short', () => {
+    const r = new MatchFrameRecord(1003);                   // ends on the 59th raw frame of 17 ms, an undrawn one
+    capped(r, 40, 17, 2);
+    const s = r.summary()!;
+    expect(s).toMatchObject({ drawn: 10, intervals: 10, spanMs: 340, ip50: 34.5, over34: 0 });   // every one 34 ms, none a lone 17
+  });
+
+  it('the counted time and intervals: what the counts over 34 and 50 ms are a share of', () => {
+    const r = new MatchFrameRecord();
+    r.frame(0, 3, true);                                    // the first drawn frame has no interval
+    run(r, 9, 30, 3);
+    expect(r.summary()).toMatchObject({ drawn: 10, intervals: 9, spanMs: 270 });
+  });
+
+  it('a gap over a second on a page not told hidden is counted as a gap, never lost: the worst stall is not a pass', () => {
+    const r = new MatchFrameRecord(1000);
+    r.frame(1200, 3, true);                                 // inside the warm-up: not the match's
+    run(r, 50, 20, 3);                                      // the warm-up's 1000 ms
+    run(r, 10, 20, 3);
+    expect(r.summary()).toMatchObject({ drawn: 10, gaps: 0 });
+    r.frame(1200, 3, true);
+    r.frame(5000, 3, false);                                // each interval over a second is one gap
+    r.frame(20, 3, true);
+    run(r, 2, 20, 3);
+    expect(r.summary()).toMatchObject({ drawn: 12, gaps: 2, over50: 0 });
+    r.skipNext();                                           // the page was hidden: its gap is nobody's stall
+    r.frame(30_000, 3, true);
+    run(r, 1, 20, 3);
+    expect(r.summary()).toMatchObject({ drawn: 13, gaps: 2 });
+  });
+
+  it('a slow frame inside the warm-up is not counted, and a hidden page\'s gap does not shorten it', () => {
+    const r = new MatchFrameRecord(1000);
+    run(r, 9, 100, 3);                                      // 900 ms, every one over 50
+    r.frame(30_000, 3, true);                               // a skip: no frame time
+    r.frame(100, 3, true);                                  // 1000 ms
+    run(r, 5, 20, 3);
+    expect(r.summary()).toMatchObject({ drawn: 5, over50: 0 });
   });
 });
